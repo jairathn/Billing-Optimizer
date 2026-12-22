@@ -712,16 +712,17 @@ def test_a_share_is_learned_from_later_procedures_under_a_modifier_that_does_not
     assert lines == ([(_key(31, LES), 5000)] if teaches else []), (case, lines)
 
 
-def test_a_later_procedure_short_of_its_share_by_less_than_two_dollars_is_no_money(kind):
-    """The audit's floor holds for a later procedure's share as for a rate: max($2, 3% of the rate). A second procedure
-    whose rate is $20 allowed $8.20 is $1.80 short of its half: no money. One allowed $7.50 is $2.50 short."""
+def test_a_later_procedure_short_of_its_share_by_less_than_a_dollar_is_no_money(kind):
+    """The audit's floor holds for a later procedure's share as for a rate: $1 and 3% of the rate (the owner's decisions of 22
+    Dec 2026; $2 until then). A second procedure whose rate is $10 allowed $4.05 is 95 cents short of its half: no money. One
+    allowed $3.80 is $1.20 short."""
     c = kind.conn
-    _rate(c, LES, 20, 60, start=400, charge=30)
+    _rate(c, LES, 10, 60, start=400, charge=30)
     _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
-    _day(c, 31, [_first(), (LES, 30, 8.2, [("CO", "59", 11.8)])])
-    _day(c, 32, [_first(), (LES, 30, 7.5, [("CO", "59", 12.5)])])
+    _day(c, 31, [_first(), (LES, 30, 4.05, [("CO", "59", 5.95)])])
+    _day(c, 32, [_first(), (LES, 30, 3.8, [("CO", "59", 6.2)])])
     r, lines, _w = _short(kind)
-    assert lines == [(_key(32, LES), 250)], lines
+    assert lines == [(_key(32, LES), 120)], lines
 
 
 @pytest.mark.parametrize("taught", [14, 13])

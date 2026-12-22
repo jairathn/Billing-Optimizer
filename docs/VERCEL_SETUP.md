@@ -1,5 +1,8 @@
 # Running RemitWatch on Vercel
 
+**This site is being retired** (the owner's decision of 22 Dec 2026): the server does everything it did. How to turn it
+off, and what to check first, is in [SERVER_RUNBOOK.md](SERVER_RUNBOOK.md), "Turning the Vercel site off".
+
 Pushing to `main` deploys the site on Vercel. Vercel keeps no files between requests and has no long-running process, so
 on Vercel the app runs in its serverless mode: the store lives in a private folder of the practice's own Dropbox and each
 update is one time-boxed run. Nothing else has to be hosted.

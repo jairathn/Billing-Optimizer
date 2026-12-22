@@ -57,8 +57,9 @@ WORK_TYPES: list[dict] = [
             "you found."},
     {"key": "bill", "label": "Bill the second payer", "needs": "The first payer's remittance and the second payer's details in EMA",
      "short": "Send the claim to the second payer.",
-     "how": "The first payer paid and left a share a second payer on file should pay, and nothing has come from it. Send the "
-            "claim to the second payer with the first payer's remittance before the date shown, then press Mark billed."},
+     "how": "The first payer left a share, and nothing has come from the second payer on file. The share may be all of the "
+            "bill, as with a deductible. Send the claim to the second payer with the first payer's remittance before the date "
+            "shown, then press Mark billed."},
     {"key": "post", "label": "Post the payment", "needs": "The 835 (or the payer's portal) and EMA's posting screen",
      "short": "Post the payment or the denial in EMA.",
      "how": "The payer's remittance is on file but EMA never posted it (or posted less). Find the deposit, post the payment or "
@@ -79,7 +80,7 @@ _WORK_OF = {
     "rule": {"PROCEDURE_BUNDLED", "ADDON_BUNDLED"},
     "rate": {"UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "MPPR_EXCESS", "DENIED_CONTRACT_RATE", "PROVIDER_RATE_GAP", "OLD_FEE_SCHEDULE"},
     "check": {"DENIED_NONCOVERED", "DENIED_DUPLICATE_UNPAID", "DENIED_PROVIDER", "DENIED_ENROLLMENT", "DENIED_TIMELY_FILING", "DENIED_OTHER", "DENIED_MISSING_PRIMARY",
-              "CODE_CHANGED", "EMA_DENIAL_AS_CONTRACTUAL", "CREDIT_BALANCE", "DENIED_COVERAGE_DATES", "DENIED_PLAN_EXCLUSION"},
+              "CODE_CHANGED", "EMA_DENIAL_AS_CONTRACTUAL", "CREDIT_BALANCE", "DENIED_COVERAGE_DATES", "DENIED_PLAN_EXCLUSION", "BUNDLED_IN_PART"},
 }
 SIGNAL_WORK = {sig: key for key, sigs in _WORK_OF.items() for sig in sigs}
 # A whole claim denied takes the work its reason needs: fixed and sent again when the detector says so, else by the
@@ -133,6 +134,8 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
     "REJECTED_PRE_PAYER": ("Never reached the payer: rejected, or still in EMA's print batch", "Correct it in EMA, or print it, and send it before the date shown."),
     "CLAIM_DENIED_UNPAID": ("Whole claim denied and never paid", "Read the reason: fix and resubmit if it names an error, appeal if not, let it go if the payer is right."),
     "UNDERPAID_VS_OWN_RATE": ("Paid less than this payer usually pays", "Ask the payer to reprocess at its usual rate; one request can list every claim for the code."),
+    "BUNDLED_IN_PART": ("Paid in part, the rest cut as bundled with another service", "Read the visit note: if the two services were separate, the cut "
+                                                                                      "is owed. Add the modifier the item names and ask for it."),
     "SECOND_RATE": ("Payer pays a second, lower amount for this code", "Ask the payer once about all the claims at this amount, giving the likely reason shown."),
     "PROVIDER_RATE_GAP": ("Payer pays one clinician below its usual rate", "Check the clinician's credentialing and the contract, then ask the payer once about every claim listed."),
     "OLD_FEE_SCHEDULE": ("Payer paid new-year services on its old fee schedule", "Send the payer one repricing request listing every claim at its new rates."),
@@ -185,6 +188,7 @@ SHORT_LABELS: dict[str, str] = {
     "DENIED_PROVIDER": "Clinician not enrolled", "DENIED_ENROLLMENT": "Enrollment question for the owner",
     "DENIED_DUPLICATE_UNPAID": "Called a duplicate, never paid", "DENIED_OTHER": "Paid $0, other reason",
     "CLAIM_DENIED_UNPAID": "Whole claim denied", "NO_ANSWER": "No answer from the payer", "REJECTED_PRE_PAYER": "Never reached the payer", "UNDERPAID_VS_OWN_RATE": "Below the payer's usual rate", "SECOND_RATE": "Payer's second, lower rate",
+    "BUNDLED_IN_PART": "Part cut as bundled",
     "MPPR_EXCESS": "Multiple-procedure cut too deep", "FEE_SKIM": "Payment fee", "TAKEBACK": "Money taken back",
     "CONTRACT_RATE_GAP": "Far below Medicare", "MA_BELOW_MEDICARE": "Below Medicare", "MPPR_POLICY": "Later procedures cut below half",
     "PROVIDER_RATE_GAP": "One clinician paid below rate", "OLD_FEE_SCHEDULE": "Paid on last year's fee schedule",
@@ -325,6 +329,10 @@ def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: 
     from .states import WORK_AGAIN, _today
     if rule == "decided_no_appeal" and state == "work_now":
         return decided_no_appeal_step(dict(item or {}, state_basis=basis), _today(today))
+    if signal == "TAKEBACK" and state == "work_now" and (item or {}).get("late_kind") == "corrected":
+        # past the payer's window to dispute a takeback a corrected or new claim can still go (Kentucky Medicaid: states'
+        # takeback_routes): its state's words say so and by when, where its signal's step still said to dispute it
+        return str(basis or "").strip() or None
     kind = WORK_AGAIN.get(rule or "")
     if not kind or work_type(signal, actionable, carc, rule) != kind:
         return None
@@ -781,7 +789,7 @@ CAUSES = {sig: SHORT_LABELS[sig] for sig in (
     "DENIED_AUTH", "DENIED_MISSING_INFO", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "DENIED_NONCOVERED", "DENIED_MEDICAL_NECESSITY",
     "DENIED_FREQUENCY", "DENIED_DUPLICATE_UNPAID", "DENIED_TIMELY_FILING", "DENIED_PROVIDER", "DENIED_MISSING_PRIMARY", "CLAIM_DENIED_UNPAID",
     "EM_BUNDLED_MOD25", "EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR", "PROCEDURE_BUNDLED", "EM_BUNDLED_MOD57_MAJOR", "ADDON_BUNDLED",
-    "EM_BUNDLED_MOD24")}
+    "EM_BUNDLED_MOD24", "BUNDLED_IN_PART")}
 
 
 def denial_causes(conn: sqlite3.Connection, newest: str | None) -> list[dict]:

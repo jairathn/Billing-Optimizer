@@ -8,10 +8,10 @@ lines. With fewer that agree (at least two at one amount, more than half of them
 figure was thrown out as if it were another payer's and the item kept the charge.
 
 Now the plan's own agreeing amounts count as its own (Detector.own_amounts): the plan's missing-referral denial is worth
-them. Medicare's fee schedule and other plans' typical amounts still never size a Medicaid plan's line. One to four lines of
-the year that do not agree size nothing (another year's agreeing amounts, else the charge); five or more are worth their
-middle, as they are for the plan's other denials (the gate review of the branch, r1left-1: the item was listed at the whole
-charge). Invented data only (the X12 builders of tests/test_features.py, detection over them), on the server's store file
+them. Medicare's fee schedule and other plans' typical amounts still never size a Medicaid plan's line. Five or more lines of
+the year that do not agree are worth their middle, as they are for the plan's other denials (the gate review of the branch,
+r1left-1: the item was listed at the whole charge). One to four are worth another year's agreeing amounts, else their own
+middle (the owner's decision of 22 Dec 2026, question 4: until then the charge). Invented data only (the X12 builders of tests/test_features.py, detection over them), on the server's store file
 and on the compact image.
 """
 from __future__ import annotations
@@ -30,16 +30,16 @@ TODAY = "2026-05-01"
 
 
 def _item(tmp_path, compact: bool, amounts: list[str], old: list[str] = (), cfi: str = "MC", code: str = "99203",
-          mods: str = "", pos: str = "11") -> tuple:
+          mods: str = "", pos: str = "11", charge: str = "210.00") -> tuple:
     """The plan (filed MC, unless `cfi` says otherwise): 25 clean visits of another code, the new-patient visits it allowed at
-    `amounts` (and in the year before at `old`), and the denied one (PR-288, the $210.00 charge put on the member). `code`,
+    `amounts` (and in the year before at `old`), and the denied one (PR-288, its `charge` put on the member). `code`,
     `mods` and `pos`: another service, a part of it or another setting, for the plan's lines and the denied one alike."""
     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi=cfi, plan="", dos=DOS)
     paid = [claim(100 + i, svc(code, "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS, mods=mods), cfi=cfi, plan="",
                   dos=DOS, pos=pos) for i, a in enumerate(amounts)]
     paid += [claim(200 + i, svc(code, "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=OLD, mods=mods), cfi=cfi, plan="",
                    dos=OLD, pos=pos) for i, a in enumerate(old)]
-    denied = claim(300, svc(code, "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods=mods or ("25" if code == "99203" else "")),
+    denied = claim(300, svc(code, charge, "0.00", None, f"CAS*PR*288*{charge}~", dos=DOS, mods=mods or ("25" if code == "99203" else "")),
                    cfi=cfi, plan="", dos=DOS, pos=pos)
     got = _run(tmp_path, compact, book + paid + [denied], PAY, "BIGCO HEALTH", "BIG01", today=TODAY)
     return got.pop("_store"), got["DENIED_REFERRAL"]
@@ -59,16 +59,6 @@ def test_the_plans_own_few_agreeing_amounts_size_its_missing_referral(tmp_path, 
         store.close()
 
 
-@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
-def test_amounts_of_its_own_that_do_not_agree_size_nothing(tmp_path, compact):
-    store, f = _item(tmp_path, compact, ["61.40", "61.40", "58.10", "58.10"])
-    try:
-        assert "payer_rate_cents" not in json.loads(f["evidence"])
-        assert f["shortfall_cents"] == 21000, f["shortfall_cents"]
-    finally:
-        store.close()
-
-
 # the year's own lines of the code that agree on no amount, fewer than a rate needs: one, two (too few for a middle,
 # _own_median), three or four (a middle of their own). Five or more: FIVE_OR_MORE, below
 SPLIT_YEARS = [["61.40"], ["61.40", "58.10"], ["61.40", "58.10", "60.00"], ["61.40", "61.40", "58.10", "58.10"]]
@@ -78,8 +68,8 @@ SPLIT_YEARS = [["61.40"], ["61.40", "58.10"], ["61.40", "58.10", "60.00"], ["61.
 @pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four"])
 def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_agree(tmp_path, compact, amounts):
     """The reviews of 14 Dec 2026 (M2, then its residual): the year's own few amounts do not agree and the year before's do.
-    For a Medicaid plan the few amounts that do not agree size nothing, so the year before's agreeing amounts, the plan's own
-    money, size the denial. With three or more the Detector read their middle (_own_median) first and the gate
+    For a Medicaid plan the year before's agreeing amounts, the plan's own money, say more than the few of the year that do not
+    agree, and size the denial. With three or more the Detector read their middle (_own_median) first and the gate
     (Detector.own_amounts) then refused it, so the item kept the whole charge, about 3.5 times the plan's own amounts of
     either year, while with one or two the year before's sized it. Before that, the gate said yes on the year before's lines
     while the year's middle sized the item."""
@@ -97,14 +87,141 @@ def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_ag
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
-@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four"])
-def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing(tmp_path, compact, amounts):
-    """With no other year's lines, one to four of the year's lines that do not agree size nothing: the charge (whether their
-    middle should size it is the owner's question, amounts-1 of the release review)."""
+@pytest.mark.parametrize("amounts, worth, words", [
+    (SPLIT_YEARS[0], 6140, "its one line that year"),
+    (SPLIT_YEARS[1], 5810, "the middle of its 2 lines that year (the lower of the two middle amounts)"),
+    (SPLIT_YEARS[2], 6000, "the middle of its 3 lines that year"),
+    (SPLIT_YEARS[3], 5810, "the middle of its 4 lines that year (the lower of the two middle amounts)")],
+    ids=["one", "two", "three", "four"])
+def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_it_by_their_middle(tmp_path, compact, amounts, worth, words):
+    """The owner's decision of 22 Dec 2026 (question 4): with no other year's lines, the plan's one to four payments of the
+    year size its missing referral by their middle, never the $210.00 charge, which is above anything the plan ever paid. The
+    list and the drawer say the same, and which payments it is read from."""
+    from remitwatch import story
     store, f = _item(tmp_path, compact, amounts)
     try:
-        assert "payer_rate_cents" not in json.loads(f["evidence"]), json.loads(f["evidence"]).get("payer_rate_basis")
-        assert f["shortfall_cents"] == 21000, f["shortfall_cents"]
+        ev = json.loads(f["evidence"])
+        assert ev.get("payer_rate_cents") == worth, ev.get("payer_rate_basis")
+        assert words in ev["payer_rate_basis"] and "for a rate of its own" in ev["payer_rate_basis"], ev["payer_rate_basis"]
+        assert (f["expected_cents"], f["shortfall_cents"]) == (worth, worth), (f["expected_cents"], f["shortfall_cents"])
+        assert story.next_step(store.conn, f["finding_id"], today=TODAY)["expected_cents"] == worth
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("old, worth, words", [
+    (["59.00"], 5900, "its one line that year"),
+    (["59.00", "63.00"], 5900, "the middle of its 2 lines that year"),
+    (["59.00", "63.00", "61.00"], 6100, "the middle of its 3 lines that year")], ids=["one", "two", "three"])
+def test_the_year_before_s_few_payments_size_it_where_the_year_has_none(tmp_path, compact, old, worth, words):
+    """No payment of the code in the service's year: the plan's few of the year before, though they agree on no amount, are
+    still its own money and size the denial; the words name their year."""
+    store, f = _item(tmp_path, compact, [], old=old)
+    try:
+        ev = json.loads(f["evidence"])
+        assert ev.get("payer_rate_cents") == worth and f["shortfall_cents"] == worth, (ev.get("payer_rate_basis"), f["shortfall_cents"])
+        assert "own 2025 payment" in ev["payer_rate_basis"] and words in ev["payer_rate_basis"], ev["payer_rate_basis"]
+        assert "none of its own for 2026" in ev["payer_rate_basis"], ev["payer_rate_basis"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_the_years_one_payment_comes_before_the_year_befores_that_do_not_agree(tmp_path, compact):
+    """Of two years whose payments do not settle a price, the service's own year is read."""
+    store, f = _item(tmp_path, compact, ["61.40"], old=["59.00", "63.00", "70.00"])
+    try:
+        ev = json.loads(f["evidence"])
+        assert ev.get("payer_rate_cents") == 6140 and "own 2026 payment" in ev["payer_rate_basis"], ev.get("payer_rate_basis")
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_a_middle_is_never_more_than_the_charge_of_the_denied_line(tmp_path, compact):
+    """A plan's one payment of the code above this line's charge: a payer allows the lesser of the two."""
+    store, f = _item(tmp_path, compact, ["61.40"], charge="55.00")
+    try:
+        assert f["shortfall_cents"] == 5500, (f["shortfall_cents"], f["evidence"])
+    finally:
+        store.close()
+
+
+# ------------------------------------------------ which payments the middle of a few is read from (the review of release 3)
+LATER = "20260424"
+
+
+def _sized(tmp_path, compact: bool, lines: list[str], later: list[str] = (), priced: str = "", cfi: str = "MC") -> tuple:
+    """The plan's `lines` for the new-patient visit beside its 25 clean visits of another code, `later` on a remittance of its
+    own two weeks on, and the denied visit (PR-288), with the plan's own allowed amount on it where `priced` names one."""
+    book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi=cfi, plan="", dos=DOS)
+    denied = claim(300, svc("99203", "210.00", "0.00", priced or None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi=cfi, plan="", dos=DOS)
+    store, _det = _detect(tmp_path, compact, [("BIGCO HEALTH", "BIG01", book + lines + [denied])], [("BIGCO HEALTH", "BIG01", list(later))])
+    f, = [dict(r) for r in store.query("SELECT * FROM findings WHERE signal='DENIED_REFERRAL' AND COALESCE(stale, 0) = 0")]
+    return store, f, json.loads(f["evidence"])
+
+
+def _ok(i: int, amount: str, dos: str = DOS) -> str:
+    return claim(i, svc("99203", "210.00", amount, amount, f"CAS*CO*45*{210 - float(amount):.2f}~", dos=dos), cfi="MC", plan="", dos=dos)
+
+
+def _back(i: int, amount: str) -> str:
+    """The same claim's payment taken back whole (claim status 22, every amount negative)."""
+    return claim(i, svc("99203", "-210.00", f"-{amount}", None, f"CAS*CO*45*-{210 - float(amount):.2f}~", dos=DOS), status="22",
+                 cfi="MC", plan="", dos=DOS)
+
+
+def _share(i: int, amount: str) -> str:
+    """The plan's share after another payer paid first, answered as if it were the first (claim status 1): the rest of the
+    charge is what the other payer's payment took off (OA-23)."""
+    return claim(i, svc("99203", "210.00", amount, amount, f"CAS*OA*23*{210 - float(amount):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("lines, later, worth, words", [
+    # the plan paid $30.00, took it back and paid $64.00: the visit is worth what stands
+    ([_ok(100, "30.00")], [_back(100, "30.00"), _ok(100, "64.00")], 6400, "its one line that year"),
+    # one of two payments taken back with no new answer: the other alone
+    ([_ok(100, "30.00"), _ok(101, "64.00")], [_back(100, "30.00")], 6400, "its one line that year"),
+    # its $4.00 after another payer is no price of the visit
+    ([_share(100, "4.00"), _ok(101, "64.00")], [], 6400, "its one line that year"),
+    # two that stand: their middle, the lower of the two, as before
+    ([_ok(100, "58.00"), _ok(101, "64.00")], [], 5800, "the middle of its 2 lines that year")],
+    ids=["reversed and paid again", "one of two taken back", "a share after another payer", "both stand"])
+def test_a_payment_taken_back_or_a_share_is_none_of_the_few(tmp_path, compact, lines, later, worth, words):
+    """The middle of one to four payments (question 4) is one payment's word, so each has to be a price the plan stands by.
+    A payment it has since taken back, and the few dollars it adds after another payer, each sized the denial before."""
+    store, f, ev = _sized(tmp_path, compact, lines, later)
+    try:
+        assert (f["shortfall_cents"], ev.get("payer_rate_cents")) == (worth, worth), (f["shortfall_cents"], ev.get("payer_rate_basis"))
+        assert words in ev["payer_rate_basis"], ev["payer_rate_basis"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("lines, later", [([_ok(100, "30.00")], [_back(100, "30.00")]), ([_share(100, "4.00")], [])],
+                         ids=["taken back whole", "a share alone"])
+def test_with_no_payment_that_stands_the_denial_keeps_its_charge(tmp_path, compact, lines, later):
+    """The plan's one payment of the code was taken back, or is a share after another payer: nothing of its own says what the
+    visit is worth, so the item keeps the $210.00 the plan put on the patient, and never asks for $30.00 or $4.00."""
+    store, f, ev = _sized(tmp_path, compact, lines, later)
+    try:
+        assert f["shortfall_cents"] == 21000 and not ev.get("payer_rate_cents"), (f["shortfall_cents"], ev.get("payer_rate_basis"))
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("amounts, worth", [(["58.00"], 7200), (["58.00", "64.00"], 7200), (["58.00"] * 2, 5800), (["58.00"] * 25, 5800)],
+                         ids=["one", "two apart", "two that agree", "a usual rate"])
+def test_the_plans_own_price_on_the_denied_line_comes_before_the_middle_of_a_few(tmp_path, compact, amounts, worth):
+    """The denial itself says what the plan allows for the visit ($72.00). That is the plan's word on this very service, so one
+    or two other payments that agree on nothing do not replace it. Amounts that agree, and a usual rate, still do, as before."""
+    store, f, ev = _sized(tmp_path, compact, [_ok(100 + i, a) for i, a in enumerate(amounts)], priced="72.00")
+    try:
+        assert f["shortfall_cents"] == worth, (f["shortfall_cents"], ev.get("payer_rate_basis"), ev.get("expected_basis"))
     finally:
         store.close()
 
@@ -212,19 +329,20 @@ def test_a_plan_that_is_not_medicaid_keeps_the_years_own_middle_before_another_y
         store.close()
 
 
-def _detect(tmp_path, compact: bool, sets: list[tuple]) -> tuple:
-    """Detection over each (payer, payer id, claims) of `sets` in one store: (store, the Detector after its run)."""
+def _detect(tmp_path, compact: bool, sets: list[tuple], later: list[tuple] = ()) -> tuple:
+    """Detection over each (payer, payer id, claims) of `sets` in one store, then of `later`, paid at LATER: (store, the
+    Detector after its run)."""
     from remitwatch.detect import Detector, ensure_schema
     from remitwatch.store import Store
     from tests.test_remitwatch import remit
     store = Store(":memory:", compact=True) if compact else Store(str(tmp_path / "two.sqlite"))
     paths, n = [], 0
-    for payer, pid, claims in sets:
+    for paid_on, (payer, pid, claims) in [(PAY, x) for x in sets] + [(LATER, x) for x in later]:
         for i in range(0, len(claims), 20):
             n += 1
             p = tmp_path / f"{pid}{int(compact)}{n:03d}.RMT"
             p.write_bytes(remit("".join(claims[i:i + 20]), "100.00", payer=payer, payer_id=pid, seg_count=99,
-                                isa_ctrl=f"{n:09d}", pay_date=PAY))
+                                isa_ctrl=f"{n:09d}", pay_date=paid_on))
             paths.append(str(p))
     store.ingest_835_paths(paths)
     ensure_schema(store.conn)
@@ -258,8 +376,8 @@ def _two_denials(tmp_path, compact: bool, old: list[str], plan: str = "") -> tup
 @pytest.mark.parametrize("old", [["59.00", "59.00"], []], ids=["other_year", "no_other_year"])
 def test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first(tmp_path, compact, old):
     """The merge review of 14 Dec 2026 (B): only what archive rule 8 raises and gates as a denial the plan put on the patient
-    (here the missing referral: amounts that do not agree size nothing there; never its CO-147 line, L1) reads another
-    year's agreeing amounts before the year's own middle. Every other
+    (here the missing referral; never its CO-147 line, L1) reads another year's agreeing amounts before the year's own middle,
+    which sizes it where no other year's agree (the owner's decision of 22 Dec 2026). Every other
     denial of the same Medicaid plan has no such gate, so the check of 11 Dec 2026 stands for it: the year's own middle
     sizes it, whether or not another year's lines agree. The reorder had sat in _yardstick, so a missing authorization in
     the same store was sized by 2025's amounts where they agreed and by the 2026 middle where there were none."""
@@ -269,15 +387,15 @@ def test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first(tmp_path
         assert auth["payer_kind"] == "medicaid"
         assert auth["expected_cents"] == 6000, (auth["expected_cents"], json.loads(auth["evidence"]).get("basis"))
         assert "own 2026 median" in json.loads(auth["evidence"]).get("basis", ""), json.loads(auth["evidence"]).get("basis")
-        # the gated item beside it in the same store: another year's agreeing amounts, else the charge
+        # the gated item beside it in the same store: another year's agreeing amounts, else the same middle
         ev = json.loads(ref["evidence"])
         if old:
             assert ev.get("payer_rate_cents") == 5900 and "own 2025 amount" in ev["payer_rate_basis"], ev.get("payer_rate_basis")
             assert "its 3 lines of 2026 agree on no amount" in ev["payer_rate_basis"], ev["payer_rate_basis"]
             assert ref["shortfall_cents"] == 5900, ref["shortfall_cents"]
         else:
-            assert "payer_rate_cents" not in ev, ev.get("payer_rate_basis")
-            assert ref["shortfall_cents"] == 21000, ref["shortfall_cents"]
+            assert ev.get("payer_rate_cents") == 6000, ev.get("payer_rate_basis")
+            assert ref["shortfall_cents"] == 6000, ref["shortfall_cents"]
     finally:
         store.close()
 

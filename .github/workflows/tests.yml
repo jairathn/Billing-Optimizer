@@ -1,8 +1,17 @@
+# The whole suite on GitHub's machine, in Python 3.12 (what the server's image runs). Since 22 Dec 2026 it runs only when a
+# person starts it (the repository's Actions tab, "tests", "Run workflow"), never on a push or a pull request: it takes one to
+# two and a half hours there, and every push of a day's work started one. A release is checked in the four environments before
+# it is pushed (CLAUDE.md, "Tests" and "Releasing"). A run that passes three hours is stopped, and a newer run of the same
+# branch stops the older one.
 name: tests
-on: [push, pull_request]
+on: workflow_dispatch
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

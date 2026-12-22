@@ -40,11 +40,10 @@ PAY_FILTERS = {"fees": {"payer"}, "takebacks": {"payer", "takebacks"}, "payments
 POLICY_FILTERS = {"given_up": {"payer", "reason", "month"}, "patterns": {"payer", "reason", "code"}, "rarely_paid": {"payer", "code"},
                   "contractual": {"payer", "reason"}, "skin": set(), "codes": set(), "hidden": {"payer"}, "staff": {"payer", "reason"}}
 
-# the Fees tab's takebacks (desk.js feesDesk): open and started, what the rules still find, the last 90 days counted back
-# from the newest payment on file (api._filters' paid), every one, and those of $5,000 or more
-TAKEBACK_LISTS = {"last_90_days": 90, "all": 0}
-TAKEBACK_LIST_WORDS = {"last_90_days": "Taken back, 90 days", "all": "All takebacks"}
-TAKEBACK_DAYS = 90
+# the Fees tab's takebacks (desk.js feesDesk): what the rules still find, those to check (the Worklist's Work now and
+# follow-ups due, whatever their age), every one open or started, and those of $5,000 or more
+TAKEBACK_LISTS = {"to_check": {"state": "todo", "status": "all"}, "all": {}}
+TAKEBACK_LIST_WORDS = {"to_check": "To check", "all": "All takebacks"}
 TAKEBACK_BIG_DOLLARS = 5000
 MONTHS_SHOWN = 24               # payments_by_month with no months asked: its 24 newest months
 HELD_MONTHS_SHOWN = 12          # held_back with no months asked: its 12 newest months
@@ -58,7 +57,8 @@ MIPS_TITLE = "Medicare quality program (MIPS)"
 MIPS_WORDS = "Net adjustment on Medicare lines; a positive number is a bonus."
 SEQ_TITLE = "Federal 2% reduction"
 SEQ_WORDS = "Withheld on Medicare and Medicare Advantage lines by law; not recoverable."
-TAKEBACK_TODO = "Match each takeback to the payer's letter; dispute any not owed."
+TAKEBACK_TODO = ("Match each takeback to the payer's letter. Not owed: dispute it. Taken because the claim was wrong: send a "
+                 "corrected or new claim.")
 FEE_TODO = "Ask each payer or its vendor for direct deposit with no fee."
 
 FEE_WORDS = ("Payment fees: what payment vendors (such as Zelis) take out of a payer's payments, one row per payer as the "
@@ -68,10 +68,12 @@ FEE_WORDS = ("Payment fees: what payment vendors (such as Zelis) take out of a p
              "'asked' are those asked and waiting for the change. On the Fees & takebacks tab each payer opens its request "
              "letter.")
 TAKEBACK_WORDS = ("Takebacks: money a payer took back out of a later payment (an overpayment recovery of $500 or more, or a "
-                  "payment taken back in full), open or started, as the Fees & takebacks tab lists them. The 90 days count back "
-                  "from the newest payment on file. still_disputable: the window to dispute has not closed (the route's own "
-                  "'window open' filter). days_left_to_dispute is the tab's Dispute by: below zero, it closed that many days "
-                  "ago; none, no date. What to do: " + TAKEBACK_TODO)
+                  "payment taken back in full), as the Fees & takebacks tab lists them. to_check: those in Work now and those "
+                  "with a follow-up due, whatever their age. all: every one open or started. still_disputable: the window to "
+                  "dispute has not closed (the route's own 'window open' filter). days_left_to_dispute: below zero, it closed "
+                  "that many days ago; none, no date. days_left_to_send_a_claim: for a takeback whose dispute has closed and "
+                  "whose payer still takes a corrected or new claim for the service (Kentucky Medicaid, 12 months). What to "
+                  "do: " + TAKEBACK_TODO)
 VOLUME_WORDS = ("Insurer payments from the remittances (835s): what payers paid on their remittances (the payment amounts, net "
                 "of what they held back), by payment month since January 2023; patient payments are not in it. By payer and "
                 "year lists only a payer-year over $10,000, the 60 largest. No page draws these two lists yet (the Fees & "
@@ -228,9 +230,9 @@ PAYMENTS_TOOL = {
     "name": "payments",
     "description": "The Fees & takebacks tab and the payments behind it, from the tab's own code. view fees (default): what "
                    "payment vendors such as Zelis take out of payments, by payer: the last 12 full months, since the first fee, "
-                   "the vendors, and the payers already asked. view takebacks: money payers took back: the last 90 days and "
+                   "the vendors, and the payers already asked. view takebacks: money payers took back: those to check and "
                    "every one (counts, dollars, how many at $5,000 or more, how many can still be disputed) and the takebacks "
-                   "themselves (payer, month taken, dollars, days left to dispute, status). view payments_by_month: what "
+                   "themselves (payer, month taken, dollars, days left to dispute or to send a claim, status). view payments_by_month: what "
                    "insurers paid by payment month, and by payer and year, from the remittances (no patient payments). view "
                    "held_back: money held back from payments by month and reason (taken back, payment fees, interest and the "
                    "rest). view mips_sequestration: Medicare's MIPS adjustment and the federal 2% reduction by year.",
@@ -239,7 +241,7 @@ PAYMENTS_TOOL = {
         "payer": {"type": "string", "description": "Only this payer: part of its name as the page shows it (fees, "
                                                    "payments_by_month) or of its payer group (takebacks)."},
         "takebacks": {"type": "string", "enum": list(TAKEBACK_LISTS),
-                      "description": "Which takebacks to list: last_90_days (default, as the tab opens) or all."},
+                      "description": "Which takebacks to list: to_check (default, as the tab opens) or all."},
         "from": {"type": "string", "description": "First month, YYYY-MM (payments_by_month, held_back)."},
         "to": {"type": "string", "description": "Last month, YYYY-MM (payments_by_month, held_back)."},
         "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIST, "description": "Rows of a list (default 10)."}},
@@ -335,32 +337,34 @@ def _counted(res: dict) -> dict:
 
 def _takebacks(args: dict) -> dict:
     from .insights import STATUS_LABELS
-    which = args.get("takebacks") or "last_90_days"
+    which = args.get("takebacks") or "to_check"
     if not isinstance(which, str) or which not in TAKEBACK_LISTS:
-        raise ToolError("takebacks is last_90_days or all.")
+        raise ToolError("takebacks is to_check or all.")
     lim = _limit(args)
     payer = _takeback_payer(args)
     find = _takeback_finds(payer)
     a = _api()
-    tb90, tb_all, tb_big = find(paid=TAKEBACK_DAYS), find(), find(min=TAKEBACK_BIG_DOLLARS)
+    todo = TAKEBACK_LISTS["to_check"]
+    now, tb_all, tb_big = find(**todo), find(), find(min=TAKEBACK_BIG_DOLLARS)
     # the tab's "Most: <payer> (n)": the first payer pile of the first kind of work, as the tab reads it from /api/desk
-    dk = _call(a.desk, category="fees", payer=payer, min=0, status="open,in_progress", deadline=None, signal="TAKEBACK",
-               paid=TAKEBACK_DAYS, tiles=0, kind=None, reason=None, q=None, year=None, handling=None, ema=None, state=None,
+    dk = _call(a.desk, category="fees", payer=payer, min=0, status=todo["status"], deadline=None, signal="TAKEBACK",
+               paid=0, tiles=0, kind=None, reason=None, q=None, year=None, handling=None, ema=None, state=todo["state"],
                tileset="all", owner=None, pattern=None, family=None, request=_Req(), _="ask")
     kinds = ((dk or {}).get("scope") or {}).get("kinds") or []
     top = ((kinds[0].get("piles") or [None])[0] if kinds else None) or None
     # still disputable: the same lists under the route's own "window still open" filter (api._filters' valid: the day
-    # to dispute by, the tab's Dispute by, has not passed)
-    open90, open_all = find(paid=TAKEBACK_DAYS, deadline="valid"), find(deadline="valid")
-    listed = find(paid=TAKEBACK_LISTS[which], sort="paid", limit=lim)        # the tab's list: newest taken first
+    # to dispute by has not passed)
+    open_now, open_all = find(deadline="valid", **todo), find(deadline="valid")
+    listed = find(sort="paid", limit=lim, **TAKEBACK_LISTS[which])           # the tab's list: newest taken first
     items = [r for r in listed.get("items") or [] if isinstance(r, dict)][:lim]
     rows = [{"payer": r.get("payer_group"), "month_taken": str(r.get("payment_date") or "")[:7] or None,
              "dollars": _dollars(r.get("shortfall_cents")), "days_left_to_dispute": _days_left(r.get("appeal_deadline")),
+             **({"days_left_to_send_a_claim": _days_left(r.get("closes_on"))} if r.get("late_kind") == "corrected" else {}),
              "status": STATUS_LABELS.get(str(r.get("status") or ""), r.get("status"))} for r in items]
     out = {"view": "takebacks", "words": TAKEBACK_WORDS,
-           "last_90_days": dict(_counted(tb90), still_disputable=_counted(open90)),
+           "to_check": dict(_counted(now), still_disputable=_counted(open_now)),
            "all": dict(_counted(tb_all), still_disputable=_counted(open_all), at_5000_or_more=_counted(tb_big)),
-           "most_in_last_90_days": {"payer": top.get("payer"), "items": _count(top.get("n")), "dollars": _usd(top.get("cents"))}
+           "most_to_check": {"payer": top.get("payer"), "items": _count(top.get("n")), "dollars": _usd(top.get("cents"))}
            if isinstance(top, dict) else None,
            "list": TAKEBACK_LIST_WORDS[which], "rows": rows, "shown": len(rows),
            "left_out": max(0, int(listed.get("total") or 0) - len(rows))}

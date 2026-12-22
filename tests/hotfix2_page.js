@@ -42,7 +42,9 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
   // ---------------------------------------------------------------- H11: the address bar takes only RemitWatch's names
   out.hash = {};
   for (const h of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
-    await page.goto(base + '#' + h); await page.waitForFunction(() => !/loading/.test((document.querySelector('#view') || {}).innerText || '')); await sleep(200);
+    await page.goto(base + '#' + h);
+    // (a page whose script has not run yet shows nothing, "loading" neither: its first sign of being drawn is the tab it marks)
+    await page.waitForFunction(() => document.querySelector('nav a.active') && !/loading/.test((document.querySelector('#view') || {}).innerText || '')); await sleep(200);
     out.hash[h] = await page.evaluate(() => ({ hash: location.hash, active: (document.querySelector('nav a.active') || {}).dataset ? document.querySelector('nav a.active').dataset.tab : null }));
   }
 

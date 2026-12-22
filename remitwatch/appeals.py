@@ -17,6 +17,7 @@ import re
 from datetime import date
 from typing import Any
 
+from . import part_cut
 from .codes import CARC, LEGAL, RARC, appeal_rule, member_number
 
 def _fax_line(number: str | None) -> str:
@@ -248,7 +249,7 @@ GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative
 # payer answered of a claim, a first payer known to EMA alone, an 835 with no trace number): a caller holding rows without the
 # evidence column (the Worklist export) reads it for the items step_reads_evidence names
 STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "EM_BUNDLED_NO_MODIFIER",
-                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED")
+                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED", part_cut.SIGNAL)
 
 
 def step_reads_evidence(r: dict) -> bool:
@@ -308,6 +309,10 @@ def next_step(f: dict) -> str | None:
         return said
     if f.get("signal") in ("NO_ANSWER", "REJECTED_PRE_PAYER"):
         return None
+    if f.get("signal") == part_cut.SIGNAL:
+        # cut in part as bundled: the note first, then the request its window takes (part_cut)
+        from .states import LATE_KIND_RULES
+        return part_cut.next_step(f, f.get("late_kind") if f.get("state_rule") in LATE_KIND_RULES else None)
     if late_fix(f):
         return LATE_FIX_NEXT
     if late_dispute(f):
@@ -425,7 +430,7 @@ def _closing(d: dict, ask: str) -> str:
     kind, sig = f.get("payer_kind"), f.get("signal") or ""
     legal: list[str] = []
     if kind in ("commercial", "supplement", "other"):
-        if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
+        if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", part_cut.SIGNAL):
             legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_708"])
         if sig == "TAKEBACK":
             legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_714"])
@@ -688,6 +693,9 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             ask = (f"Requested action: reprocess CPT {billed} as billed at the expected allowed amount of {money(f.get('expected_cents'))} "
                    f"(versus {money(f.get('allowed_cents'))} allowed), with the member's cost share and the plan's payment recalculated on it.")
         attachments += ["Complete progress note for the date of service, signed", "Any orders, results, outside records and prescriptions referenced in the note", "AMA CPT E/M MDM table (2021 guidelines) with the applicable rows highlighted"]
+    elif sig == part_cut.SIGNAL:
+        subject, body, ask = part_cut.letter(dict(f, evidence=ev0), money, _cost_share_words(ev0))
+        attachments += ["The note of the date of service, with the part that shows the two services were separate"]
     elif late_dispute(f) and named_change(f):
         # a corrected claim's denial past the payer's corrected-claim limit whose line went out wrong in a way its own facts
         # name (named_change): the dispute asks for that change, never for the line as billed, which is what the plan denied
@@ -1020,6 +1028,9 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc')} {f.get('rarc') or ''}) and submit a corrected claim (frequency code 7).",
             "DENIED_MISSING_INFO": f"Supply the missing information named by the remark code ({f.get('rarc')}) and resubmit (corrected claim or attachment, per the payer's instructions).",
             "CLAIM_DENIED_UNPAID": "Correct the error named by the reason and remark codes and resubmit the claim.",
+            part_cut.SIGNAL: (part_cut.fix_words(f) + (":" if (part_cut.of(f).get("fix") or {}).get("done") else " and")
+                              + " submit a corrected claim (frequency code 7, original payer claim number in the "
+                              f"reference field), then ask the payer to pay {code} without the reduction."),
         }
         g79 = ev0.get("global_79") if isinstance(ev0, dict) else None
         if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
@@ -1055,6 +1066,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                                             f"Change modifier 57 to 25 on {code}: {minor57}." if minor57 else
                                             f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'})."),
                 "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc') or ''} {f.get('rarc') or ''}).".replace("( ", "(").replace(" )", ")"),
+                part_cut.SIGNAL: f"{part_cut.fix_words(f)}, so that {code} is paid without the reduction.",
             }.get(sig, "Correct the error the reason and remark codes name.")
             if route == "new_claim":
                 corrected_claim = (f"Medicare returned this claim as unprocessable (MA130), so it has no appeal rights. Fix what the remark codes name "

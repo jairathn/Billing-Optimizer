@@ -314,36 +314,45 @@ def test_payment_fees_are_the_fees_tabs_own_figures(pay_site):
 
 
 def test_takebacks_are_the_fees_tabs_own_counts_and_list(pay_site):
+    """What the tab asks the site for (desk.js feesDesk) is what the tool counts and lists: the takebacks to check (the
+    Worklist's Work now and follow-ups due, whatever their age), every one open or started, and those of $5,000 or more."""
     c, run = pay_site.c, pay_site.run
-    tb90, tb_all = c.get(TB + "&paid=90&limit=1").json(), c.get(TB + "&limit=1").json()
+    todo = "/api/findings?signal=TAKEBACK&status=all&state=todo&live=1"
+    now, tb_all = c.get(todo + "&limit=1").json(), c.get(TB + "&limit=1").json()
     big = c.get(TB + "&min=5000&limit=1").json()
-    open90, open_all = c.get(TB + "&paid=90&deadline=valid&limit=1").json(), c.get(TB + "&deadline=valid&limit=1").json()
-    desk = c.get("/api/desk?category=fees&signal=TAKEBACK&status=open,in_progress&paid=90&tiles=0").json()
+    open_now, open_all = c.get(todo + "&deadline=valid&limit=1").json(), c.get(TB + "&deadline=valid&limit=1").json()
+    desk = c.get("/api/desk?category=fees&signal=TAKEBACK&status=all&state=todo&tiles=0").json()
     top = desk["scope"]["kinds"][0]["piles"][0]
     got = run("payments", {"view": "takebacks"})
-    assert got["last_90_days"] == {"items": tb90["total"], "dollars": d(tb90["shortfall_cents"]),
-                                   "still_disputable": {"items": open90["total"], "dollars": d(open90["shortfall_cents"])}}
+    assert got["to_check"] == {"items": now["total"], "dollars": d(now["shortfall_cents"]),
+                               "still_disputable": {"items": open_now["total"], "dollars": d(open_now["shortfall_cents"])}}
     assert got["all"] == {"items": tb_all["total"], "dollars": d(tb_all["shortfall_cents"]),
                           "still_disputable": {"items": open_all["total"], "dollars": d(open_all["shortfall_cents"])},
                           "at_5000_or_more": {"items": big["total"], "dollars": d(big["shortfall_cents"])}}
-    assert got["most_in_last_90_days"] == {"payer": top["payer"], "items": top["n"], "dollars": d(top["cents"])}
-    # the invented world: $650 and $5,200 in the 90 days; four in all, $7,570, one of $5,000 or more; the $900 one's window closed
-    assert (got["last_90_days"]["items"], got["last_90_days"]["dollars"]) == (2, 5850.0)
+    assert got["most_to_check"] == {"payer": top["payer"], "items": top["n"], "dollars": d(top["cents"])}
+    # the invented world: four in all, $7,570, one of $5,000 or more. The $900 one's window closed, so it is on no list of work;
+    # the $820 one, 200 days old, is still to check, which the list of the last 90 days left out
+    assert (got["to_check"]["items"], got["to_check"]["dollars"]) == (3, 6670.0)
     assert (got["all"]["items"], got["all"]["dollars"], got["all"]["at_5000_or_more"]["items"]) == (4, 7570.0, 1)
     assert got["all"]["still_disputable"] == {"items": 3, "dollars": 6670.0}
     # the list as the tab draws it: newest taken first, the month taken, the dollars, the days left to dispute, the status
-    for which, paid in (("last_90_days", "&paid=90"), ("all", "")):
-        listed = c.get(TB + paid + "&sort=paid&limit=10").json()
+    for which, url in (("to_check", todo), ("all", TB)):
+        listed = c.get(url + "&sort=paid&limit=10").json()
         mine = run("payments", {"view": "takebacks", "takebacks": which})
         want = [(r["payer_group"], r["payment_date"][:7], d(r["shortfall_cents"]),
                  (dt.date.fromisoformat(r["appeal_deadline"][:10]) - T).days, {"open": "To do", "in_progress": "Started"}[r["status"]])
                 for r in listed["items"]]
         assert [(r["payer"], r["month_taken"], r["dollars"], r["days_left_to_dispute"], r["status"]) for r in mine["rows"]] == want
         assert mine["shown"] == len(want) and mine["left_out"] == listed["total"] - len(want)
+    assert [r["dollars"] for r in run("payments", {"view": "takebacks"})["rows"]] == [650.0, 5200.0, 820.0], "the list the tab opens on"
     every = run("payments", {"view": "takebacks", "takebacks": "all"})
     assert [r["dollars"] for r in every["rows"]] == [650.0, 5200.0, 820.0, 900.0] and every["list"] == "All takebacks"
     assert [r["status"] for r in every["rows"]] == ["To do", "To do", "Started", "To do"]
     assert every["rows"][3]["days_left_to_dispute"] < 0 <= every["rows"][2]["days_left_to_dispute"]
+    assert not any("days_left_to_send_a_claim" in r for r in every["rows"]), "neither payer takes a claim once the dispute has closed"
+    for bad in ("last_90_days", 7):
+        out, err = api_chat.run_tool("payments", {"view": "takebacks", "takebacks": bad}, {"files": []})
+        assert err and "to_check or all" in str(out), out
     # cut to the rows asked for, with the rest counted; one payer group, named in part, as the route filters by it
     cut = run("payments", {"view": "takebacks", "takebacks": "all", "limit": 1})
     assert (cut["shown"], cut["left_out"]) == (1, 3)
@@ -768,7 +777,7 @@ def test_the_words_are_the_pages_own():
     page = dict(re.findall(r"'?([A-Z0-9]+)'?\s*:\s*'([^']+)'", m.group(1)))
     assert page == ask_money.PLB_WORDS
     for words in (ask_money.MIPS_TITLE, ask_money.MIPS_WORDS, ask_money.SEQ_TITLE, ask_money.SEQ_WORDS, ask_money.FEE_TODO,
-                  "Taken back, 90 days", "All takebacks", "Each line keeps one reason off the lists for one payer"):
+                  "To check", "All takebacks", "Each line keeps one reason off the lists for one payer"):
         assert words.replace("'", "\\'") in desk or words in desk, words
     assert ask_money.TAKEBACK_TODO.replace("'", "") in desk.replace("'", "").replace('"', "")
     policy = (STATIC / "policy.js").read_text()

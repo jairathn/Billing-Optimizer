@@ -2,15 +2,15 @@
 A Medicaid plan's CO-147 line (the clinician's contracted rate not on file) keeps the year's own middle first.
 
 Archive rule 8 (pr_group_denials) raises two kinds of line. A patient-group denial (PR-288 no referral, PR-204 not covered,
-and the rest) is sized as a denial: for a Medicaid plan its amounts that do not agree size nothing, so its own agreeing
-amounts of another year come before the middle of the year's own lines (Detector._medicaid_other_year_first, read on the
-copy of the line the rule marks `own_only`). A CO-147 line is often a line the plan paid, priced without the contract: its
+and the rest) is sized as a denial: a Medicaid plan's own agreeing amounts of another year come before the middle of the
+year's own few lines (Detector._medicaid_other_year_first, read on the copy of the line the rule marks `own_only`), and
+without them that middle sizes it (Detector._few_middle, the owner's decision of 22 Dec 2026). A CO-147 line is often a line the plan paid, priced without the contract: its
 size is the gap between the plan's usual rate and what it allowed. The merge review of 14 Dec 2026 (L1) found that the
 mark reached the CO-147 line too, so another year's agreeing amounts called a paid line short where the year's own lines
 showed the plan pays less: $90.00 expected and $50.00 short, where the plan allowed 58.10 to 61.40 that year. The lead's
 decision (14 Dec 2026, option b): the other-year order covers only the patient-group denials; a CO-147 line keeps the
 year's middle first, as it did before the order was added, and with three or more of the year's lines that agree on no
-amount its size is not known (the plan's amounts that do not agree size nothing). The older path stays as it is: with one
+amount its size is not known (the plan's amounts that do not agree call no paid line short). The older path stays as it is: with one
 or two of the year's lines (too few for a middle) another year's agreeing amounts size a CO-147 line, as they did before.
 
 Invented data only (the X12 builders of tests/test_features.py, detection over them), on the server's store file and on
@@ -105,9 +105,9 @@ def test_five_of_the_years_lines_size_what_the_plan_put_on_the_member_and_never_
 @pytest.mark.parametrize("old", [OTHER, []], ids=["other_year", "no_other_year"])
 def test_the_plans_patient_group_denials_beside_it_keep_another_years_amounts_first(tmp_path, compact, old):
     """In the same store, what the plan put on the member keeps the other-year order: its missing referral is worth the year
-    before's agreeing 90.00 (the plan's own money; the year's amounts that do not agree size nothing), and its service not
-    covered names that figure as the plan's rate beside the share it put on the member. With no other year's lines the
-    referral keeps the charge and neither names a rate."""
+    before's agreeing 90.00 (the plan's own money, before the year's amounts that do not agree), and its service not
+    covered names that figure as the plan's rate beside the share it put on the member. With no other year's lines both read
+    the middle of the year's three, 60.00 (the owner's decision of 22 Dec 2026; until then the referral kept the charge)."""
     from remitwatch import story
     store, got = _store(tmp_path, compact, THREE, old)
     try:
@@ -122,8 +122,10 @@ def test_the_plans_patient_group_denials_beside_it_keep_another_years_amounts_fi
             assert story.next_step(store.conn, ref["finding_id"], today=TODAY)["expected_cents"] == 9000
         else:
             for f in (ref, exc):
-                assert "payer_rate_cents" not in json.loads(f["evidence"]), (f["signal"], _basis(f))
-            assert ref["shortfall_cents"] == 21000, ref["shortfall_cents"]
+                ev = json.loads(f["evidence"])
+                assert ev.get("payer_rate_cents") == 6000 and "the middle of its 3 lines that year" in ev["payer_rate_basis"], (
+                    f["signal"], ev.get("payer_rate_basis"))
+            assert (ref["expected_cents"], ref["shortfall_cents"]) == (6000, 6000), (ref["expected_cents"], ref["shortfall_cents"])
         assert (exc["expected_cents"], exc["shortfall_cents"]) == (21000, 21000), (exc["expected_cents"], exc["shortfall_cents"])
     finally:
         store.close()

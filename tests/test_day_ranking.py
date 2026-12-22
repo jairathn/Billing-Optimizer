@@ -232,13 +232,13 @@ def test_a_day_short_by_the_tops_missing_part_lists_it(tmp_path, kind):
     w.store.close()
 
 
-def _group_day(w: World, site_claim: str) -> None:
+def _group_day(w: World, site_claim: str, mohs: str = "292.56") -> None:
     """Humana Medicare Advantage 2026: 17311 $585.12 at the office, 14060 $516.92 at the surgery center. The day: the office
-    Mohs paid $292.56 (half) and the surgery center's 14060 paid $516.92 in full."""
+    Mohs paid $292.56 (half), or `mohs`, and the surgery center's 14060 paid $516.92 in full."""
     types(w, (DOC, "127.80", DR, 1))
     w.remit(many(100, 25, "17311", "900.00", "585.12", cfi="16") + many(240, 6, "14060", "900.00", "516.92", cfi="16", pos="24"),
             "20260301", **HUM)
-    w.remit([visit(800, "17311", "900.00", "292.56", cfi="16", pat=800, dos="20260302"), site_claim], "20260410", **HUM)
+    w.remit([visit(800, "17311", "900.00", mohs, cfi="16", pat=800, dos="20260302"), site_claim], "20260410", **HUM)
 
 
 def test_a_repair_on_a_claim_that_names_no_clinician_ranks_the_groups_day(tmp_path, kind):
@@ -250,6 +250,17 @@ def test_a_repair_on_a_claim_that_names_no_clinician_ranks_the_groups_day(tmp_pa
     _group_day(w, no_clinician(visit(801, "14060", "900.00", "516.92", cfi="16", pat=800, dos="20260302", pos="24")))
     w.run(today="2026-06-15")
     assert short_items(w) == [("UNDERPAID_VS_OWN_RATE", pcn(800), "17311", 58512, 3410)]
+    w.store.close()
+
+
+@pytest.mark.parametrize("mohs, short", [("300.00", 2666), ("309.10", 1756), ("309.11", None)])
+def test_a_day_is_short_from_the_same_three_percent_as_a_single_line(tmp_path, kind, mohs, short):
+    """The same day with the Mohs paid a little more: what the day still owes on it is listed from 3 percent of its $585.12
+    ($17.56), as any short payment is (the owner's decision of 22 Dec 2026; from 5 percent before)."""
+    w = World(tmp_path, kind)
+    _group_day(w, visit(801, "14060", "900.00", "516.92", cfi="16", pat=800, dos="20260302", pos="24"), mohs)
+    w.run(today="2026-06-15")
+    assert short_items(w) == ([("UNDERPAID_VS_OWN_RATE", pcn(800), "17311", 58512, short)] if short else [])
     w.store.close()
 
 

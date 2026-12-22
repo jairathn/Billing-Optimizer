@@ -705,13 +705,14 @@ def _public(r: dict, **extra) -> dict:
     """The rule as the call sites read it: days (the length in days, for a caller that counts days; a window in months or
     to a year's end is longer or equal), label, source, verified, months, year_end, receipt_days, legal, since and before
     (a window that applies from an effective date, and the one before it), no_appeal (and no_appeal_step, the words of the
-    work a no-appeal payer takes instead), cob (how the payer counts a claim it gets as the second payer:
+    work a no-appeal payer takes instead; takeback_step, what it still takes for a payment it took back once its window to
+    dispute that has closed), cob (how the payer counts a claim it gets as the second payer:
     second_claim_window), and the clock, its date-of-service alternative (or_dos), resubmit_denials, the earliest date, or
     the words of the payer's own process for the letter and the next step ('process', 'channel') where the rule has them."""
     out = {k: r[k] for k in ("days", "label", "source", "verified")}
     out.update(months=r.get("months"), year_end=r.get("year_end"), receipt_days=int(r.get("receipt_days") or 0), legal=r.get("legal"),
                since=r.get("since"), before=_public(r["before"]) if r.get("before") else None, no_appeal=bool(r.get("no_appeal")),
-               no_appeal_step=r.get("no_appeal_step"), cob=r.get("cob"))
+               no_appeal_step=r.get("no_appeal_step"), takeback_step=r.get("takeback_step"), cob=r.get("cob"))
     for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement"):
         if k in r:
             out[k] = r[k]
@@ -834,6 +835,9 @@ FEHBP_MANUAL = ("Anthem Blue Cross and Blue Shield Kentucky Provider Manual (202
                 "Submission of Claims under the FEHBP and PSHBP")
 KY_FFS_NO_APPEAL_STEP = ("send a corrected or new claim within 12 months of the date of service (907 KAR 1:673); Kentucky Medicaid "
                          "takes no appeal of an ordinary claim denial (907 KAR 1:671)")
+# and what can still go for a payment it took back, past its 30 days to dispute that (the owner's decision of 22 Dec 2026,
+# question 1: such a takeback stays on the list until the claim's own limit, states.takeback_routes)
+KY_FFS_TAKEBACK_STEP = "a corrected or new claim can be paid within 12 months of the date of service (907 KAR 1:673)"
 # a payer the name rules do not know (its group is its own name) whose claims carry Medicare's filing indicator (MA, MB):
 # payer_group_kind calls it Medicare, but it is not Medicare, and Medicare's windows are not its own
 NOT_MEDICARE_ITSELF = r"^(?!Medicare\b|Railroad Medicare\b)"
@@ -1002,7 +1006,7 @@ APPEAL_RULES: list[dict] = [
               "of claim payment or denial' (the date on the RA); an appeal of the review's decision within 15 calendar days of it",
      "source": "IHCP Provider Reference Module, Claim Administrative Review and Appeals (published March 24, 2026), Introduction"},
     {"match": r"^Medicaid KY$", "kinds": {"medicaid"}, "days": 30, "verified": True, "legal": {"days": 35}, "no_appeal": True,
-     "no_appeal_step": KY_FFS_NO_APPEAL_STEP,
+     "no_appeal_step": KY_FFS_NO_APPEAL_STEP, "takeback_step": KY_FFS_TAKEBACK_STEP,
      "label": "Kentucky Medicaid (fee-for-service) takes no appeal of an ordinary claim denial: its dispute resolution, 'within thirty (30) "
               "calendar days of the date the notice was received', is only for the department's own determinations (an overpayment to "
               "repay, a sanction, payments withheld: 907 KAR 1:671 Sections 8 and 9). A denied claim is fixed by a corrected or new "
@@ -1177,7 +1181,8 @@ AGREEMENT_FILING_NOTE = (" For a corrected claim the filing limit in the partici
 
 # What a Medicare Part B reopening can fix: a clerical error, such as a wrong or missing modifier or code. Information or
 # records the claim lacked go in a redetermination, because a reopening takes no documents.
-MEDICARE_CLERICAL_SIGNALS = {"EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR", "DENIED_MISSING_MODIFIER", "DENIED_CODING"}
+# A line cut in part as bundled (part_cut) is one where a modifier was missing from its pair (states.medicare_reopening asks it)
+MEDICARE_CLERICAL_SIGNALS = {"EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "BUNDLED_IN_PART"}
 MEDICARE_CLERICAL_CARCS = {"4", "5", "6", "11", "146", "181", "182", "199"}         # a whole claim denied for its codes or modifiers
 
 
@@ -1234,7 +1239,7 @@ def _appeal_one(grp: str, kind: str, f: dict) -> dict:
     days, label = APPEAL_DEFAULTS.get(kind, APPEAL_DEFAULTS["other"])
     return {"days": days, "label": label, "source": "default by payer type", "verified": kind == "medicare", "months": None, "year_end": None,
             "receipt_days": APPEAL_DEFAULT_RECEIPT.get(kind, 0), "legal": APPEAL_LEGAL_DEFAULTS.get(kind), "since": None, "before": None,
-            "no_appeal": False, "no_appeal_step": None, "cob": None}
+            "no_appeal": False, "no_appeal_step": None, "takeback_step": None, "cob": None}
 
 
 def _span(rule: dict, last: bool = False) -> float:
@@ -1515,7 +1520,7 @@ def filing_rule(payer_group: str | None, payer_kind: str | None, **facts) -> dic
     known = kind if kind in FILING_DEFAULTS else "other"
     return {"days": days, "label": label, "source": "common limit for this kind of payer", "verified": kind == "medicare",
             "earliest": FILING_EARLIEST.get(known), "months": FILING_DEFAULT_MONTHS.get(known), "year_end": None, "receipt_days": 0,
-            "legal": None, "since": None, "before": None, "no_appeal": False, "no_appeal_step": None, "cob": None}
+            "legal": None, "since": None, "before": None, "no_appeal": False, "no_appeal_step": None, "takeback_step": None, "cob": None}
 
 
 def window_end(start: str | None, rule: dict) -> str | None:

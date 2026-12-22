@@ -817,7 +817,7 @@ def test_ema_only_denials_leave_out_policy_codes_products_patient_rows_voids_and
     rows = (c5_rows(link=2, cpt="G2211") + c5_rows(link=3, cpt="99024") + c5_rows(link=4, amount=1)
             + c5_rows(link=5, reason="OA-209") + c5_rows(link=6, status="Inactive/Voided")
             + c5_rows(link=7) + [adj(F.link_no(7), "CO-197", -150, patient=1, posted=D(2026, 4, 12), payer=P["commercial"])]
-            + c5_rows(link=8, amount=4))
+            + c5_rows(link=8, amount=0.90))         # (under a dollar: from $1 a denial is listed, the owner, 22 Dec 2026)
     denial_world(store, ledger, tmp_path, rows)
     assert c5(store) == []
 

@@ -203,8 +203,9 @@ def test_no_double_counting_for_swaps_secondary_remits_and_reprocessed_reduction
     claims = clean_visits(1, 25, "99214", "223.65", "117.60") + clean_visits(100, 25, "99213", "156.66", "76.15")
     # line swap whose replacement line also carries the level 4 charge and the original code
     claims.append(claim(200, svc("99214", "223.65", "0.00", None, "CAS*CO*150*223.65~") + svc("99213", "223.65", "76.15", "76.15", "CAS*CO*45*147.50~", orig="99214")))
-    # a primary downcode and the supplement plan echoing the same code change on its own remittance
-    claims.append(claim(201, svc("99213", "223.65", "76.15", "76.15", "CAS*CO*45*147.50~", orig="99214")))
+    # a primary downcode and the supplement plan echoing the same code change on its own remittance, where it pays the $10.00
+    # the primary left on the patient (money beyond that share would be part of what is missing: states.rest_missing)
+    claims.append(claim(201, svc("99213", "223.65", "66.15", "76.15", "CAS*CO*45*147.50~CAS*PR*2*10.00~", orig="99214")))
     claims.append(claim(201, svc("99213", "223.65", "10.00", "76.15", "CAS*OA*23*66.15~", orig="99214"), status="2"))
     # a level-of-care reduction that the payer reprocessed and paid in full a month later
     claims.append(claim(202, svc("99214", "223.65", "76.15", "76.15", "CAS*CO*186*41.45~CAS*CO*45*106.05~")))

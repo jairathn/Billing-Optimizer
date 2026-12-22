@@ -5,8 +5,8 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 22 Dec 2026, 09:20 UTC (the "Now" block: release 2 is live on both sites; a faster analysis for the Vercel site
-follows it; what is left waits on the owner's answers).
+Last updated: 22 Dec 2026, 23:00 UTC (the "Now" block: release 3, the owner's eight answers, goes live; the Vercel site is being
+retired).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -33,7 +33,93 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (22 Dec 2026, 09:20 UTC, session on `claude/epic-davinci-imb6tj`): release 2 is live; what is left waits on the owner's answers
+### Now (22 Dec 2026, 23:00 UTC, session on `claude/epic-davinci-imb6tj`): release 3, the owner's eight answers
+
+**Start here.** The owner answered every question of the block below on 22 Dec, and release 3 builds the answers. It goes to main as one
+commit once every check passed (the owner's rule: "Release when all checks pass"); /api/health says whether the server runs it. The next
+session reads this block, then `plans/progress/money-gaps.md` on the work branch (its newest "Resume here").
+
+**The owner's answers, in their words, and what the software does now:**
+1. Kentucky Medicaid takebacks stay on the list 12 months: "yes". The item says both windows: dispute it within 30 days, or send a
+   corrected or new claim within 12 months of the service. Past the first, only the second.
+2. List payments 3 to 5 percent short: "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary insurance
+   etc". Listed from 3 percent and $1. Everybody's money on the service counts (the payer's later answers, the next insurers, the patient,
+   the claim's other lines of the code): the item closes where it reaches what the service is worth, else it asks only for the rest.
+3. "Bundled" cuts on lines paid in part: "Yes and explain the cuts clearly for a biller to read it and not think it was just "fine"".
+   A new item (BUNDLED_IN_PART, remitwatch/part_cut.py): what was cut, for which service of that day, why it looks like an ordinary
+   write-down, when it is right, and which modifier the claim lacked. A person reads the visit note before anything is sent.
+4. A Medicaid missing-referral denial whose plan has few payments that disagree: "Whatever you think is best". Sized at their middle.
+5. Small amounts: "I think we should include it all in case we get to a future where AI can send the appeals, then chasing even $1 is
+   worth it". One floor of $1 everywhere. A denial asks for what was refused there, never for the whole visit.
+6. A copy refused as a duplicate (CO-18) opens no new window: "Yes". It was so already; tests hold it now.
+7. A bill the first payer put wholly on the patient (a deductible) with a second payer on file that never answered: "Yes". Listed, ranked
+   by what that second payer did with this patient's last such bill, else by its own record.
+8. The Vercel site: "We're retiring the Vercel site". docs/SERVER_RUNBOOK.md, "Turning the Vercel site off", has the steps. Its owner turns
+   it off, nobody else. Nothing is left on it to move: its journal is empty and the last work recorded there is of 13 Nov, before the move.
+   Until it is off, main still deploys it, so its code and tests stay. When it is off, they can go: `vercel.json`, `api/`, cloud.py's cycle
+   and the compact image, and the Python 3.11 test environment.
+
+**What it measured** (the private world of 11 Dec; what was live, then release 3):
+- Lines with money still recoverable that have an item or a person's decision (coverage by lines): 92.99%, then 94.26% (2,322 of 2,497,
+  then 2,415 of 2,562). In dollars, where a line has a size, 95.6%, then 96.4%. Still missed: 175 lines, $5,867, then 147, $5,012.
+- Work now with no sign of being settled (precision): 97.58%, then 98.06% (54 items with a sign, then 45).
+- Work now: 2,570 items, then 2,665. New there: 74 bills for a second payer, 7 short payments, 6 payments EMA never posted, 5 small
+  denials, 4 bundled cuts ($602) and one question for the owner. Six left: four are now listed once, under the claim sent since; one
+  denial and one payment were no money. Everything the judges had read as right stays.
+- The first run of this code on a store the code before it had left held nothing, every self-check passed and the alerts stayed the same.
+  Detection takes about as long as before, with the same memory (1.66 GB at its peak).
+- An earlier note said 24 of the lines missed waited on question 2. They did not: 20 were mistakes of the weekly check itself (fixed), 3
+  were payments 3 to 4.4 percent short ($66) and one a bundled cut ($130).
+
+**The review:** four readers who tried to refute the answers found 48 problems, and one more read the fixes together and found nine. All that
+can meet a real claim were fixed, each with a test. The worst was older than this release: when a payer refused a claim whole, naming no
+service, and paid it later, the item closed on a bare date, the self-check found no proof (`closure_proof`) and held the whole list from
+that run on. A closing now names its payment. If the server's list had stopped changing before this release, look for that check in its
+runs first; the release's first run lets it go. Known and left, each named here so that nobody finds it as a surprise:
+- *Refused parts.* A part refused beside a same-day payment of half the usual rate or more, with no 835 on file, is neither listed nor
+  counted. A line paid in part under half the usual rate still asks for the whole rate. EMA keeps one row a reason code, so two payers
+  that refuse one line under the same code read as one refusal.
+- *A share beside a denial or a bundled cut of the same service* is left to that denial, also where the denial has no open item: no item
+  for the share, counted (snb_denied_beside), and the weekly check shows it as missed.
+- *Second payers.* A CO-22 answer with service lines ("another payer pays first") reads as done, and the weekly check shows it. No item
+  where the first payer answered on paper only, where EMA holds the claim under another company's name, or where the claim was entered
+  again (the last two are counted). Medicaid as the second payer of a bill left wholly to the patient is counted, never listed: a
+  question for the owner (snb_medicaid_second_whole: 11 lines, $688, on the private copy).
+- *A share the first payer pays itself, on an 835, after a biller billed it:* the item leaves the lists by a named route and does not
+  close as done. A share let go, then refused with its whole claim, comes back as a new item.
+- *Procedures of one day.* A second procedure 3 to 5 percent under its half is not listed (HALF_BAND; the same before this release). A first
+  answer left wholly on the deductible, then a second answer that pays with a part cut, reads as two procedures: no item, and the weekly
+  check shows it. The weekly check ranks the day by the amounts after a cut, so it can size a cut on the day's first procedure too low;
+  the list has the right amount.
+- *Several units on one line* are not compared with the usual amount. On the private copy about 219 payments since January 2025 look short
+  that way ($5,921, not yet sorted from plans that simply pay less): the next small step.
+- *Two copies of one item, or none,* in a few old and rare shapes: a new claim refused PR-243 after a takeback (no item, shown by the
+  weekly check); a lump withheld after a reversal that carried nothing forward (two items for the first 35 days); a second lesion $10
+  under its half beside a first one paid in full (closed).
+
+**The checks:** the whole suite (25,817 tests) passed in the four environments, and the two node checks. The private words, the store's ids,
+real amounts, long numbers and secrets were looked for in every added line: none. Two runs in a row on a private copy of the store gave
+the same lists and counts.
+
+**GitHub's test run no longer starts by itself.** tests.yml runs only when a person starts it (Actions, "tests", Run workflow), with a time
+limit. The suite runs in the session's own container before each release (CLAUDE.md, "Tests"). The server's deploy waits for no check of
+GitHub's: what is on main is what runs, so nothing goes to main before every check passed.
+
+**Next, in this order:**
+- The insurer map's own pages (the owner, 22 Dec: "We have to move on to the insurer map soon"). They are designed: on the work branch,
+  `plans/progress/insurer-map-pages.md` (what each page shows, the tables, the units to build and their tests), and their building has begun
+  there. The map's first part, the rates by product and plan, has been live since 8 Dec (plans/progress/insurer-map.md). The fee schedules
+  of the practice's payer contracts come from the owner later; until then the pages show what each plan really pays.
+- Payments a payer took back in part (a repricing, by an entry at the end of a remittance): counted on the Data tab, on no list. On the
+  private copy 54 payments, $3,242; 16 of them are now below the payer's usual amount, by $1,340. The owner's fifth answer covers them.
+- The lines the weekly check still counts as missed (147 on the private copy, $5,012 where they have a size): scattered, most for a reason
+  of their own. The largest group is 15 G6001 lines of one Medicare Advantage plan that wanted a prior authorization (it paid that code
+  almost never, so the check puts no dollars on them).
+- Payments of several units on one line, never compared with the usual amount (the known limits above).
+- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
+- The list "Left, and known" of the block below still stands, but for what the answers above changed.
+
+### Earlier on 22 Dec (09:20 UTC, same session): release 2 is live; what is left waits on the owner's answers
 
 **Start here.** Release 2 (the money no list named) passed every check of the owner's rule ("Release when all checks
 pass") and is live: main `a7c4d820`, 22 Dec, 08:49 UTC; Vercel built it, and the server's /api/health showed it at 08:51.
@@ -62,8 +148,7 @@ the whole and one last fix round:
 
 **What it measured** (the private world of 11 Dec, plans/tools/world3/measure.sh; main, then release 2):
 - Lines with money still recoverable that have an item or a person's decision: 64.7%, then 93.0% (2,322 of 2,497; by
-  dollars, where a line has a size, 61.4% then 95.6%). For 95% by lines about 51 more must be named or settled; 24 of the
-  lines missed wait on question 2 below.
+  dollars, where a line has a size, 61.4% then 95.6%). For 95% by lines about 51 more must be named or settled.
 - Work now with no sign of being settled (precision): 97.66%, then 97.58%. Work now 2,489 items, then 2,570 (none left the
   list, 81 joined).
 - The judge's verdicts of 11 Dec: every one of the 107 items read as right is still listed; 23 with a right item and a wrong step
@@ -165,7 +250,7 @@ work branch: sk_audit, sk_pages, sk_unposted, sk_second, last_readers, r3_fix_a 
   EMA's carrier; a waiting item a person starts changes in the drawer only after the next analysis; a pattern whose only money is in
   a later window sorts as $0.
 
-**The owner's questions** (each keeps today's behaviour until answered):
+**The owner's questions** (1 to 7 were answered on 22 Dec: the block above; 8 still stands):
 1. **Kentucky Medicaid takes a payment back: which clock counts?** The list gives 30 days from the takeback (the time to
    dispute it). The weekly audit keeps counting the money for 12 months (the time to send a corrected claim). Keep the item on
    the list for the 12 months, or stop the audit at 30 days? (TB11)
@@ -185,20 +270,8 @@ work branch: sk_audit, sk_pages, sk_unposted, sk_second, last_readers, r3_fix_a 
    own), AW3 (capitation on lines no 835 covers), NA8 (a whole claim hidden for one product line), NA4 (a claim nobody can
    check yet: held, or a gap?), NP9 (a Production report older than 14 days), SB4 and SB8 (the second payer's share).
 
-**The Vercel site** (as in release 1, found while timing release 2). Nobody has pressed "Run the analysis now" there since the
-daily run stopped: its lists stand as the analysis of 24 Nov left them (status.json and the store's own date, read 22 Dec). And a
-press may no longer finish. It saves nothing when it is stopped, and the page says it. The server is not affected.
-- Timed side by side on a copy of its image, on the test machine: the analysis step alone took 368 seconds with release 2, and
-  202 with the small release after it (states._keep_persons and _export_rows, settled.fees_stopped, detect._lines_837,
-  stakes._bill_lines: what the image has no index for is read once, or by the claims). The same 19,263 items, to the row.
-- In November that site ran about 1.75 times slower than the test machine: expect about 350 seconds there. A run has 300
-  seconds and 2,278 MB, and the peak is 2,175 MB here in both. So the fix alone is not enough on the plan it has.
-- What would come next (counted in one run of 210 seconds): letting go of the tables only the rules read before the save (the peak
-  was then 2,014 MB, the same items); the match of every payer recoupment with every claim id, done again for each 2,000 items
-  (most of states._r835's 14 seconds); the titles of second payers' takebacks, which read every adjustment 24 times (10 seconds);
-  split_codes, read 20 times (3 seconds). About 25 seconds in all: not enough on their own either.
-- The owner's choice: Vercel's Pro plan (800 seconds and 4 GB, docs/VERCEL_SETUP.md says what to set), a cheaper analysis, or that
-  site showing what the server worked out.
+**The Vercel site** is being retired (the block above). Its analysis was last run on 24 Nov, and a run of release 2 no longer finished
+within its 300 seconds; nothing more is built for it.
 
 **Private files** (never in git): the private download (the judge's verdicts, the word lists, main's measure) is needed again
 in a new container; the measures can be made again with measure.sh. Results, with no private value, are in

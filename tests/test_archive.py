@@ -451,6 +451,33 @@ def test_a_new_pattern_measured_on_what_the_archive_left_is_dropped_and_its_line
     store.close()
 
 
+@pytest.mark.parametrize("signal", ["UNDERPAID_VS_OWN_RATE", "BUNDLED_IN_PART"])
+def test_a_short_line_of_a_locked_year_is_never_listed_beside_the_pattern_that_holds_it(tmp_path, signal):
+    """A routine-rate finding kept from before the archive took the year's bills lists the line L-1; the analysis of what is left
+    lists L-1 again on its own, as a short payment or as one cut in part as "bundled": left out, the kept finding speaks for it.
+    L-2, which a pattern measured on what is left had taken, has its own item already: nothing is listed for it again."""
+    store = crafted("compact", tmp_path)
+    store.conn.execute("""INSERT INTO findings (finding_id, signal, category, year, status, work_state, shortfall_cents, evidence)
+                          VALUES ('kept', 'SECOND_RATE', 'underpayment', '2023', 'in_progress', 'work_now', 5000, ?)""",
+                       (json.dumps({"line_keys": ["L-1"]}),))
+    store.conn.commit()
+    archive._meta_put(store.conn, archive.META_LOCKED, ["2023"])
+    line = lambda fid, lk: {"finding_id": fid, "signal": signal, "year": "2023", "line_key": lk, "claim_key": "C-" + lk,  # noqa: E731
+                            "patient_control_number": "KA01AAAAAC017", "shortfall_cents": 5000}
+
+    class Det:
+        conn = store.conn
+        lines: list = []
+        findings = {"one-1": line("one-1", "L-1"), "one-2": line("one-2", "L-2"),
+                    "new-pattern": {"finding_id": "new-pattern", "signal": "SECOND_RATE", "year": "2023",
+                                    "evidence": json.dumps({"line_keys": ["L-2"]})}}
+    det = Det()
+    out = archive.carry_locked_aggregates(det)
+    assert sorted(det.findings) == ["kept", "one-2"], sorted(det.findings)
+    assert (out["kept"], out["dropped"], out["folded"], out["late_lines"], out["uncovered"]) == (1, 1, 1, 0, 0), out
+    store.close()
+
+
 def test_the_baseline_hook_at_the_end_of_build_baselines_rewrites_the_locked_years_rows(tmp_path):
     store = Store(":memory:", compact=True)
     ingest(store, tmp_path, [(visits(1, 12, OLD), "20220415")])

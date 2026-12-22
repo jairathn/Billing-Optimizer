@@ -395,6 +395,32 @@ def test_which_lines_in_emas_books_are_a_payers_denial_and_what_counts_as_paid_l
     assert f"{TESTCARE}|17110" not in r["levels"]["gc"]
 
 
+def test_a_small_cut_weighs_what_was_refused_in_the_payers_rate(kind):
+    """Riverbend denied ten whole visits ($150.00 each) and paid five of them $90.00 later: 60% of the dollars it denied. On ten
+    other visits it left $90.00 to the deductible, wrote $58.50 down and refused $1.50. Denials are read from $1.00 now, and
+    each $1.50 was weighed as a whole denied visit, so the rate fell to 33% and Riverbend's real denials ranked lower. A
+    refusal of part of a line weighs the part refused: $15.00 in all."""
+    c = kind.conn
+    ema_newest(c)
+    for i in range(10):
+        ema_denial(c, cpt="99213", cents=15_000, reason=("CO", "16"), name_key=8_000 + i, paid=("2026-03-01", 9_000) if i < 5 else None)
+    kind.reopen()
+    c = kind.conn
+    before = sc.recovery_rates(c)["levels"]["gc"][f"{RIVERBEND}|99213"]
+    assert (before["n"], before["denied_cents"], before["paid_cents"], before["rate"]) == (10, 75_000, 45_000, 0.6)
+    for i in range(10):
+        link = ema_denial(c, cpt="99213", cents=15_000, reason=("CO", "104"), name_key=8_100 + i)
+        c.execute("UPDATE ema_line_reasons SET noncontractual = 150 WHERE link = ?", (link,))
+        c.execute("UPDATE ema_lines SET noncontractual = 150, nonroutine = 150, contractual = 5850, balance = 9000 WHERE link = ?", (link,))
+    c.commit()
+    kind.reopen()
+    r = sc.recovery_rates(kind.conn)
+    got = r["levels"]["gc"][f"{RIVERBEND}|99213"]
+    assert (got["n"], got["denied_cents"], got["paid_cents"], got["rate"]) == (20, 75_000 + 1_500, 45_000, 0.5882)
+    small = r["levels"]["gcr"][f"{RIVERBEND}|99213|104"]
+    assert (small["n"], small["denied_cents"], small["paid_cents"]) == (10, 1_500, 0)
+
+
 def test_facts_the_run_did_not_write_as_counts_are_left_out(kind):
     """The run's facts are read as counts only: a pair that is not an object, counts that are text, true or negative, or
     more paid than answered decide nothing (the levels do). A payer's name in another script is named as it is."""

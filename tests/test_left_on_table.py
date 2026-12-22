@@ -744,7 +744,7 @@ def test_e2_n1_a_line_left_unpaid_after_the_payer_answered_is_listed(tmp_path, k
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("case", ["answered_recently", "an_835_on_file", "the_visits_835_without_the_line", "the_patients_share",
-                                  "charged_after_the_answer", "paid_since", "under_5_dollars", "settled_in_ema",
+                                  "charged_after_the_answer", "paid_since", "under_a_dollar", "settled_in_ema",
                                   "rejected_before_the_payer", "the_payment_taken_back", "n1_answered_recently",
                                   "n1_another_payers_write_down", "n1_paid_since", "n1_taken_back_recently", "n1_taken_back_and_paid_again",
                                   "n1_another_payers_payment_taken_back"])
@@ -752,7 +752,7 @@ def test_e2_n1_control_a_line_answered_paid_moved_or_too_recent_is_not_listed(tm
     """Guards: the payer's answer under UNPAID_WAIT_DAYS old (EMA may still post the rest); the visit's 835 on file (it
     decides), with the line or without it (EMA's postings of the other lines are that 835's payment); the patient paid part
     of the line (the payer's answer went to the patient); the line charged after the payer answered the others (a late
-    charge the payer has not seen); the payer paid the line since; under $5 open; the claim settled in EMA; rejected before
+    charge the payer has not seen); the payer paid the line since; under $1 open; the claim settled in EMA; rejected before
     it reached the payer (its own rule's); the payer took its payment of the other lines back (no answer of the biopsy
     stands: those lines are their own N1 story). N1: answered recently; the write-down posted by another payer than the
     first; paid since; taken back recently; taken back and paid again; another payer's payment taken back (not the first
@@ -791,8 +791,8 @@ def test_e2_n1_control_a_line_answered_paid_moved_or_too_recent_is_not_listed(tm
         elif case == "paid_since":
             rows = _e2_rows(svc, extra=[TW.pay(LINK_E2, "PAPER-E2B", 70, cpt="11102", posted=svc + dt.timedelta(days=95),
                                                payer=P["commercial"], **kw)])
-        elif case == "under_5_dollars":
-            rows = _e2_rows(svc, biopsy=4.50)
+        elif case == "under_a_dollar":
+            rows = _e2_rows(svc, biopsy=0.90)
         elif case == "settled_in_ema":
             rows = _e2_rows(svc, status="Resolved/Other")
         elif case == "rejected_before_the_payer":

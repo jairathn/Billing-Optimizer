@@ -409,10 +409,22 @@ def test_b_a_note_that_says_to_allow_days_sets_the_wait(store, ledger, tmp_path)
     assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "takeback_call_pending", "2026-05-07"), (x["rule"], x["state_basis"])
 
 
-@pytest.mark.parametrize("case", ["call_before", "other_kind", "no_note", "not_pending", "zero", "undated_first_ar", "other_payer"])
+def test_b_a_note_that_the_claim_was_sent_again_after_the_takeback_waits_on_the_payer(store, ledger, tmp_path):
+    """A billing note says the claim was sent again a week after Blue Cross took its payment back: that is the takeback's work, so
+    the item waits for the payer's answer to it (the review of release 3; until then the takeback stayed on Work now and told the
+    biller to send the claim that had just gone out)."""
+    takeback(store)
+    tb_ema(store, ledger, tmp_path, line_row(note="Test note: resubmitted fixture claim 4/27/26"))
+    x = st(store, "2026-05-06")
+    assert (x["work_state"], x["rule"], x["work"]["date"]) == ("waiting", "work_waiting", "2026-04-27"), (x["rule"], x["state_basis"])
+    due = st(store, after(x["follow_up_on"]))
+    assert (due["work_state"], due["rule"]) == ("work_now", "follow_up_due"), (due["rule"], due["state_basis"])
+
+
+@pytest.mark.parametrize("case", ["call_before", "sent_before", "no_note", "not_pending", "zero", "undated_first_ar", "other_payer"])
 def test_b_controls_keep_the_takeback_on_work_now(store, ledger, tmp_path, case):
-    """Controls, each work now as before ('find out why, then dispute'): a call note dated before the takeback; a note of
-    another kind (a resubmission); no note; the line Denied, not Payment Pending; a $0 balance; a call note with no date
+    """Controls, each work now as before ('find out why, then dispute'): a call note, or a note that the claim was sent again, dated
+    before the takeback; no note; the line Denied, not Payment Pending; a $0 balance; a call note with no date
     of its own already on the very first A/R (its date unknown, so maybe before the takeback); and the line's row on
     another payer's claim (the call was not to the payer that took the money back)."""
     takeback(store)
@@ -422,7 +434,7 @@ def test_b_controls_keep_the_takeback_on_work_now(store, ledger, tmp_path, case)
              ar_rows=[line_row(note=CALLED), other_row(dt.date(2026, 5, 4))])
     else:
         row = {"call_before": line_row(note=f"{CALLED} 4/15/26"),
-               "other_kind": line_row(note="Test note: resubmitted fixture claim 4/27/26"),
+               "sent_before": line_row(note="Test note: resubmitted fixture claim 4/10/26"),
                "no_note": line_row(), "not_pending": line_row(note=f"{CALLED} 4/27/26", status="Denied"),
                "zero": line_row(note=f"{CALLED} 4/27/26", balance=0.0),
                "other_payer": line_row(note=f"{CALLED} 4/27/26", primary=TCARE)}[case]

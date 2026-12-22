@@ -918,6 +918,154 @@ def test_one_remainder_is_counted_once_when_the_first_payers_denial_of_it_is_lis
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("left", ["60.00", None], ids=["the_837_says_the_share", "ema_says_the_share"])
+@pytest.mark.parametrize("cut,off", [(2, False), (20, False), (20, True), (64, False)],
+                         ids=["a_small_cut", "a_cut", "the_share_written_off", "a_cut_larger_than_the_share"])
+def test_a_small_cut_of_the_first_payer_takes_nothing_off_the_second_payers_share(tmp_path, kind, monkeypatch, left, cut, off):
+    """Visit March 5 (11102 at $160.00): Medicare paid $30.00, wrote down its price, refused `cut` dollars (CO-16) and left
+    $60.00, which EMA still holds open (or the practice wrote off with no answer: `off`); the bill went to Blue Cross as the
+    second payer on March 9 and Blue Cross never answered. The refused dollars and the share are two sums of money: Medicare's
+    denial asks for the cut alone, and the claim to Blue Cross for all $60.00. Before, the denial asked for the share too and
+    the claim to Blue Cross for nothing; then the cut was taken off the share (finding S4 of the review of the small
+    amounts). A cut larger than the share put the claim to Blue Cross away under it, as if they were one sum."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import adj, charge, pay
+    MED, BCP = F.PAYERS["medicare"], F.PAYERS["bcbs"]
+    both = {"primary": MED, "secondary": BCP}
+    v = {"cpt": "11102", "patient": 1, "svc": D(2026, 3, 5)}
+    rows = [charge(F.link_no(73), amount=160, posted=D(2026, 3, 5), **v, **both),
+            pay(F.link_no(73), "PAPER-73A", 30, posted=D(2026, 3, 6), payer=MED, **v, **both),
+            adj(F.link_no(73), "CO-45", 70 - cut, posted=D(2026, 3, 6), payer=MED, contractual=True, **v, **both),
+            adj(F.link_no(73), "CO-16", cut, posted=D(2026, 3, 6), payer=MED, **v, **both)]
+    if off:
+        rows.append(adj(F.link_no(73), "PR-2", 60, posted=D(2026, 4, 12), payer=MED, **v, **both))
+    ar = [] if off else [F.ar_row(claim=F.claim_id(73, sub=1), link=F.link_no(73), coverage="Secondary", current=60, cpt="11102",
+                                  svc=D(2026, 3, 5), patient=1, aging=D(2026, 4, 25), primary=MED, secondary=BCP)]
+    s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
+    sub2 = F.claim_id(73, sub=2)
+    send(s, tmp_path, [clm837_second(sub2, [("11102", "160.00", "20260305")], BC, "MEMBER000073", paid="30.00", left=left,
+                                     who=F.x12_name(1))], "20260309")
+    det, listed, unseen = _run(s, lg)
+    denial = [dict(r) for r in s.query("SELECT finding_id, shortfall_cents FROM findings WHERE signal='EMA_DENIED' "
+                                       "AND ema_link=? AND COALESCE(stale,0)=0", (F.link_no(73),))]
+    s.close()
+    assert sub2 in listed and [d["shortfall_cents"] for d in denial] == [cut * 100], (sorted(listed), denial)
+    # (where EMA alone says what was left, its figure holds the refused part too, posted as no price: that part is the denial's)
+    ev = json.loads(listed[sub2]["evidence"])
+    assert (listed[sub2]["shortfall_cents"], listed[sub2]["work_state"]) == (6_000, "work_now"), listed[sub2]
+    assert [x["cents"] for x in ev.get("remainder_also_on") or []] == ([] if left else [cut * 100]), ev
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_denial_of_one_service_takes_nothing_off_the_second_payers_share_of_another(tmp_path, kind, monkeypatch):
+    """The same visit with a second service: Medicare paid $30.00 for the 11102 and left $60.00 of it, and refused the whole
+    99213 ($100.00, CO-16). Blue Cross, the second payer, never answered the claim for both. Its $60.00 is of the 11102, the
+    denial's $45.00 (what the plans pay for it) of the 99213: neither is taken off the other. Before, the claim to Blue Cross was
+    left at $15.00."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import adj, charge, pay
+    MED, BCP = F.PAYERS["medicare"], F.PAYERS["bcbs"]
+    both = {"primary": MED, "secondary": BCP, "patient": 1, "svc": D(2026, 3, 5)}
+    rows = [charge(F.link_no(73), amount=150, posted=D(2026, 3, 5), cpt="11102", **both),
+            pay(F.link_no(73), "PAPER-73A", 30, posted=D(2026, 3, 6), payer=MED, cpt="11102", **both),
+            adj(F.link_no(73), "CO-45", 60, posted=D(2026, 3, 6), payer=MED, cpt="11102", contractual=True, **both),
+            charge(F.link_no(73), amount=100, posted=D(2026, 3, 5), cpt="99213", **both),
+            adj(F.link_no(73), "CO-16", 100, posted=D(2026, 3, 6), payer=MED, cpt="99213", **both)]
+    ar = [F.ar_row(claim=F.claim_id(73, sub=1), link=F.link_no(73), coverage="Secondary", current=60, cpt="11102",
+                   svc=D(2026, 3, 5), patient=1, aging=D(2026, 4, 25), primary=MED, secondary=BCP)]
+    s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
+    sub2 = F.claim_id(73, sub=2)
+    send(s, tmp_path, [clm837_second(sub2, [("11102", "150.00", "20260305"), ("99213", "100.00", "20260305")], BC, "MEMBER000073",
+                                     paid="30.00", left="60.00", who=F.x12_name(1))], "20260309")
+    det, listed, unseen = _run(s, lg)
+    denial = [dict(r) for r in s.query("SELECT finding_id, shortfall_cents FROM findings WHERE signal='EMA_DENIED' "
+                                       "AND ema_link=? AND COALESCE(stale,0)=0", (F.link_no(73),))]
+    s.close()
+    assert sub2 in listed and [d["shortfall_cents"] for d in denial] == [4_500], (sorted(listed), denial)
+    assert listed[sub2]["shortfall_cents"] == 6_000, listed[sub2]
+
+
+def _second_share(tmp_path, kind, monkeypatch, on_ar=True, before_sent=None):
+    """Medicare paid $30.00 of an 11102 on paper on March 6 and left $60.00; the bill went to Blue Cross, the visit's second payer,
+    on March 9 and nobody answered it. `before_sent`: what happens before the 837s are read, a function of the store. Returns the
+    store, its ledger and the claim id of the second bill."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import adj, charge, pay
+    MED, BCP = F.PAYERS["medicare"], F.PAYERS["bcbs"]
+    both = {"primary": MED, "secondary": BCP}
+    v = {"cpt": "11102", "patient": 1, "svc": D(2026, 3, 5)}
+    rows = [charge(F.link_no(73), amount=150, posted=D(2026, 3, 5), **v, **both),
+            pay(F.link_no(73), "PAPER-73A", 30, posted=D(2026, 3, 6), payer=MED, **v, **both),
+            adj(F.link_no(73), "CO-45", 60, posted=D(2026, 3, 6), payer=MED, contractual=True, **v, **both)]
+    ar = [F.ar_row(claim=F.claim_id(73, sub=1), link=F.link_no(73), coverage="Secondary", current=60, cpt="11102",
+                   svc=D(2026, 3, 5), patient=1, aging=D(2026, 4, 25), primary=MED, secondary=BCP)] if on_ar else []
+    s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
+    if before_sent:
+        before_sent(s)
+    sub2 = F.claim_id(73, sub=2)
+    send(s, tmp_path, [clm837_second(sub2, [("11102", "150.00", "20260305")], BC, "MEMBER000073", paid="30.00", left="60.00",
+                                     who=F.x12_name(1))], "20260309")
+    return s, lg, sub2
+
+
+def _share_items(s, sub2) -> tuple[dict, dict]:
+    """The claim nobody answered, and the bill to the same payer."""
+    from tests import ema_fixtures as F
+    got = {r["signal"]: dict(r) for r in s.query("SELECT signal, finding_id, work_state, state_rule, shortfall_cents, state_basis, status FROM findings "
+                                                 "WHERE signal IN ('NO_ANSWER', 'SECONDARY_NOT_BILLED') AND COALESCE(stale, 0) = 0 "
+                                                 "AND (ema_link = ? OR patient_control_number = ?)", (F.link_no(73), sub2))}
+    return got["NO_ANSWER"], got["SECONDARY_NOT_BILLED"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("on_ar", [True, False], ids=["on_the_ar", "not_on_the_ar"])
+@pytest.mark.parametrize("person", [False, True], ids=["nobody_worked_it", "a_person_billed_it"])
+def test_a_claim_sent_to_the_second_payer_and_the_bill_to_it_are_one_item(tmp_path, kind, monkeypatch, on_ar, person):
+    """Medicare paid $30.00 of the 11102 on paper and left $60.00; the bill went to Blue Cross, the second payer, on March 9 and Blue
+    Cross never answered. The $60.00 was on two items in Work now: the claim nobody answered, and a bill to send to Blue Cross
+    (which said to bill it, where the A/R does not name the claim). The claim that was sent carries the work and the money; the
+    other waits under it. An item a person worked is never put away: then the claim waits under that one."""
+    from remitwatch import actions
+
+    def billed(s):
+        # listed first with no 837 on file, and a person billed it; the 837s come after
+        Detector(s, run_id="one", today="2026-05-02").run()
+        (bill,) = s.query("SELECT finding_id FROM findings WHERE signal = 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0")
+        assert actions.apply_status(s.conn, bill["finding_id"], "in_progress", "billed it", None, "Biller One", at="2026-05-02T15:00:00+00:00")
+        s.conn.commit()
+    s, lg, sub2 = _second_share(tmp_path, kind, monkeypatch, on_ar, billed if person else None)
+    _run(s, lg)
+    claim, bill = _share_items(s, sub2)
+    s.close()
+    away, kept = (claim, bill) if person else (bill, claim)
+    assert (away["work_state"], away["state_rule"], kept["state_rule"] != "listed_under", kept["shortfall_cents"]) == (
+        "waiting", "listed_under", True, 6_000), (claim, bill)
+    assert kept["finding_id"] in away["state_basis"] and "denial" not in away["state_basis"], away
+    assert person or kept["work_state"] == "work_now", kept
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("status,words", [("dismissed", "let go there"), ("resolved", "marked paid or done there")], ids=["let_go", "paid"])
+def test_the_bill_is_no_new_work_once_a_person_decided_on_the_claim(tmp_path, kind, monkeypatch, status, words):
+    """A biller let the never-answered claim go, or marked it paid. The bill of the same $60.00, which had waited under it, came into
+    Work now on the next run as if it were new. The decision covers the share: the bill waits under it, and says so. When the
+    biller takes the decision back, the claim is in Work now again and the bill waits under it as before."""
+    from remitwatch import actions
+    s, lg, sub2 = _second_share(tmp_path, kind, monkeypatch)
+    _run(s, lg)
+    claim = _share_items(s, sub2)[0]
+    for n, (to, state) in enumerate([(status, "decided"), ("open", "work_now")]):
+        assert actions.apply_status(s.conn, claim["finding_id"], to, "not worth more calls", 6_000 if to == "resolved" else None, "Biller One",
+                                    at=f"2026-05-0{4 + n}T15:00:00+00:00")
+        s.conn.commit()
+        _run(s, today=f"2026-05-0{5 + n}")
+        now, bill = _share_items(s, sub2)
+        assert (bill["work_state"], bill["state_rule"], claim["finding_id"] in bill["state_basis"]) == ("waiting", "listed_under", True), bill
+        assert (words in bill["state_basis"]) == (state == "decided") and (now["work_state"] == "work_now") == (state == "work_now"), (now, bill)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("after", ["payment", "write_off"])
 def test_the_first_payers_posting_never_answers_a_second_payers_claim_found_by_its_bill(tmp_path, kind, monkeypatch, after):
     """The guard of G6 when the claim's EMA claim is found by its bill rather than its content (review gapfix-r2-4). Visit

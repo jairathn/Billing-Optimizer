@@ -257,13 +257,14 @@ def _days(a: str | None, b: str | None) -> int | None:
 def _medicare_first(f: dict, route: str) -> tuple[str, str]:
     """(the first request Original Medicare takes for this item, why): a payment fixed by reopening the claim, a clerical
     error reopened, an unprocessable claim sent again as a new claim, else the redetermination. An item whose route is now
-    a call (the payer answered work sent on it) is read by its signal: a rate or repricing signal was a payment fix."""
-    from . import states
+    a call (the payer answered work sent on it) is read by its signal: a rate or repricing signal was a payment fix, and a
+    part cut as bundled was a missing modifier's reopening or, billed right, a dispute (part_cut)."""
+    from . import part_cut, states
     from .appeals import _medicare_route
     how = _medicare_route(dict(f, evidence=f.get("evidence") or {}))
     sig, cat = str(f.get("signal") or ""), str(f.get("category") or "")
     dispute = route in ("rate", "repricing") or (route == "call" and (sig in states.BATCH or sig in RATE_SIGNALS or (
-        cat in states.SHORT and not sig.startswith("DOWNCODE"))))
+        cat in states.SHORT and not sig.startswith("DOWNCODE") and sig != part_cut.SIGNAL)))
     if dispute:
         return "medicare_reopening", "Original Medicare fixes a payment by reopening the claim."
     if how == "reopening":

@@ -781,24 +781,31 @@ async function contractsDetails(el, b){
 }
 
 // ---------------------------------------------------------------- Fees & takebacks
-// Its tiles switch the list: payment fees by payer (a request to each payer, fixed once), the takebacks of the last 90
-// days (to check against the payer's letter) and every takeback (the record).
+// Its tiles switch the list: payment fees by payer (a request to each payer, fixed once), the takebacks to check against
+// the payer's letter (the Worklist's own Work now and follow-ups due, whatever their age: Kentucky Medicaid takes a
+// corrected or new claim for 12 months, the owner's decision of 22 Dec 2026) and every takeback (the record).
+// A takeback's day and its color are the Worklist's (dueOf), in this page's words: dispute it, or send a claim for the
+// service where that is the window still open. The two pages never name another day, or gray out what the other lists.
+function takebackDue(b, r){
+  const d = dueOf(b, r);
+  return Object.assign({}, d, {l1: String(d.l1).replace(/^(Decide|Due) by /, 'Dispute by ').replace(/^Correct by /, 'Send a claim by ')});
+}
 async function feesDesk(v){
   const run = state.run;
   const b = await brief();
   if(run !== state.run) return;
   if(!b.ready){ v.innerHTML = '<div class="panel"><h2>Nothing analysed yet</h2></div>'; return; }
-  const f = Object.assign({list:'takebacks', paid:'90'}, state.filt.feesDesk||{});
+  const f = Object.assign({list:'takebacks', show:'todo'}, state.filt.feesDesk||{});
   state.lim = state.lim || {}; const lim = state.lim.feesDesk || ROWS;
-  const tb = {signal:'TAKEBACK', status:'open,in_progress', live:1};
-  const tbUrl = n => '/api/findings?'+qs(Object.assign({}, tb, {paid:f.paid, sort:'paid', limit:n}));
-  const [tb90, tbAll, tbBig, dk, tbl, fp] = await Promise.all([
-    api('/api/findings?'+qs(Object.assign({}, tb, {paid:90, limit:1}))), api('/api/findings?'+qs(Object.assign({}, tb, {limit:1}))),
+  const tb = {signal:'TAKEBACK', status:'open,in_progress', live:1}, tbTodo = {signal:'TAKEBACK', status:'all', state:'todo', live:1};
+  const tbUrl = n => '/api/findings?'+qs(Object.assign({}, f.show === 'todo' ? tbTodo : tb, {sort:'paid', limit:n}));
+  const [tbNow, tbAll, tbBig, dk, tbl, fp] = await Promise.all([
+    api('/api/findings?'+qs(Object.assign({}, tbTodo, {limit:1}))), api('/api/findings?'+qs(Object.assign({}, tb, {limit:1}))),
     api('/api/findings?'+qs(Object.assign({}, tb, {min:5000, limit:1}))),
-    api('/api/desk?'+qs({category:'fees', signal:'TAKEBACK', status:'open,in_progress', paid:90, tiles:0})),
+    api('/api/desk?'+qs({category:'fees', signal:'TAKEBACK', status:'all', state:'todo', tiles:0})),
     api(tbUrl(lim)), api('/api/fees/payers')]);
   if(run !== state.run) return;
-  const onFees = f.list === 'fees', on90 = !onFees && f.paid === '90', onAll = !onFees && !f.paid;
+  const onFees = f.list === 'fees', onTodo = !onFees && f.show === 'todo', onAll = !onFees && !onTodo;
   if(onFees){ state.worklist = null; state.wlNext = null; state.wlTotal = null; state.wlKey = null; }
   else {
     state.worklist = tbl.items.map(r=>r.finding_id); state.wlTotal = tbl.total; state.wlKey = 'fees';
@@ -814,29 +821,29 @@ async function feesDesk(v){
   const top = ((dk.scope.kinds[0]||{}).piles||[])[0], since = ((state.meta||{}).remits||{}).first_payment;
   const fh = fp.history || {cents12: fp.cents12, payers12: fp.payers12, cents: fp.cents, since: fp.since};       // what vendors took, asked or not
   const older = fp.payers.length - fp.payers12;
-  const startLbl = onFees ? (fp.payers.length ? 'Start with the biggest payer' : '') : (on90 && tbl.items.length ? 'Start with the newest takeback' : '');
+  const startLbl = onFees ? (fp.payers.length ? 'Start with the biggest payer' : '') : (onTodo && tbl.items.length ? 'Start with the newest takeback' : '');
   // one header row, as on the other Work views (DESIGN P11): the three lists as segments, their detail on hover; what to
   // do with each lives under the list
   const plain = h => String(h).replace(/<[^>]+>/g, '');
   v.innerHTML = `${dataLine(b)}
     <div class="wk-head"><h1 class="page-title wk-title">Fees & takebacks</h1><div class="segs wk-segs" role="group" aria-label="Which list">
       <button class="seg ${onFees?'on':''}" data-l="fees" aria-pressed="${onFees}" title="${esc(plain(`${fp.from ? `${esc(rwMonth(fp.from))} to ${esc(rwMonth(fp.to))}, ${pl(fh.payers12, 'payer')}` : ''}${fh.since ? `; ${money(fh.cents)} since ${esc(rwMonth(fh.since))}` : ''}`))}">Payment fees, 12 months <span class="wk-c">${money(fh.cents12)}</span></button>
-      <button class="seg ${on90?'on':''}" data-l="takebacks" data-paid="90" aria-pressed="${on90}" title="${esc(plain(`check each one`))}">Taken back, 90 days <b>${tb90.total ? num(tb90.total) : 'None'}</b>${tb90.total ? `<span class="wk-c">${short$(tb90.shortfall_cents)}</span>` : ''}</button>
-      <button class="seg ${onAll?'on':''}" data-l="takebacks" data-paid="" aria-pressed="${onAll}" title="${esc(plain(`${since ? 'since '+esc(rwMonth(since.slice(0,7)))+' · ' : ''}${tbBig.total ? `${num(tbBig.total)} at $5,000 or more` : 'None at $5,000 or more'}`))}">All takebacks <b>${num(tbAll.total)}</b>${tbAll.total ? `<span class="wk-c">${short$(tbAll.shortfall_cents)}</span>` : ''}</button></div>
+      <button class="seg ${onTodo?'on':''}" data-l="takebacks" data-show="todo" aria-pressed="${onTodo}" title="${esc(plain(`every takeback to check, and each follow-up due`))}">To check <b>${tbNow.total ? num(tbNow.total) : 'None'}</b>${tbNow.total ? `<span class="wk-c">${short$(tbNow.shortfall_cents)}</span>` : ''}</button>
+      <button class="seg ${onAll?'on':''}" data-l="takebacks" data-show="" aria-pressed="${onAll}" title="${esc(plain(`${since ? 'since '+esc(rwMonth(since.slice(0,7)))+' · ' : ''}${tbBig.total ? `${num(tbBig.total)} at $5,000 or more` : 'None at $5,000 or more'}`))}">All takebacks <b>${num(tbAll.total)}</b>${tbAll.total ? `<span class="wk-c">${short$(tbAll.shortfall_cents)}</span>` : ''}</button></div>
       ${startLbl ? `<button class="primary wk-go" id="startFirst">${startLbl}</button>` : ''}</div>
-    ${onFees ? feeListHtml(fp, older) : `<div class="list-head wk-bar" id="listHead" tabindex="-1"><span class="lh-count"><b>${pl(tbl.total, 'takeback')}</b> · <b>${money(tbl.shortfall_cents)}</b>${on90 ? ' in the last 90 days' : ', every one in the files'}</span></div>
+    ${onFees ? feeListHtml(fp, older) : `<div class="list-head wk-bar" id="listHead" tabindex="-1"><span class="lh-count"><b>${pl(tbl.total, 'takeback')}</b> · <b>${money(tbl.shortfall_cents)}</b>${onTodo ? ' to check' : ', every one in the files'}</span></div>
         <div class="bulk" id="bulk" hidden><span id="bulkN"></span>${['in_progress','appealed','dismissed','open'].map(s=>`<button data-bulk="${s}">${BULK_WORDS[s]}</button>`).join('')}</div>
-        <div class="scroll"><table class="wl wk"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Select every takeback shown"></th><th>Taken</th><th>Dispute by</th><th>Payer</th><th class="num">Taken back</th></tr></thead>
-        <tbody>${tbl.items.map(r=>{ const c = closesText(r.appeal_deadline), live = ['open','in_progress'].includes(r.status);
-          return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" ${live && r.appeal_deadline && daysUntil(r.appeal_deadline) < 0 ? 'data-closed="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this takeback"></td><td>${esc(rwMonth((r.payment_date||'').slice(0,7)))}</td><td class="day">${r.appeal_deadline ? `<span class="${live?c.cls:'muted'}" title="${esc(r.deadline_basis||'')}">${esc(c.text)}</span>` : '<span class="muted">no date</span>'}</td><td class="payer">${esc(r.payer_group)}${skinTagHtml(r) ? ' ' + skinTagHtml(r) : ''}</td><td class="num"><b>${money2(r.shortfall_cents)}</b>${r.status!=='open'?`<div><span class="st st-${esc(r.status)}">${esc(STATUS_WORDS[r.status]||r.status)}</span></div>`:''}</td></tr>`; }).join('')}</tbody></table></div>
-        ${tbl.items.length ? '' : `<div class="empty">${on90 ? 'No takebacks in the last 90 days. Every takeback is under All takebacks above.' : 'No takebacks.'}</div>`}
+        <div class="scroll"><table class="wl wk"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Select every takeback shown"></th><th>Taken</th><th>Due</th><th>Payer</th><th class="num">Taken back</th></tr></thead>
+        <tbody>${tbl.items.map(r=>{ const due = takebackDue(b, r), live = ['open','in_progress'].includes(r.status);
+          return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" ${live && due.closed ? 'data-closed="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this takeback"></td><td>${esc(rwMonth((r.payment_date||'').slice(0,7)))}</td><td class="day" title="${esc(due.title||'')}"><span class="l1 ${esc(due.cls||'')}">${esc(due.l1)}</span><span class="l2">${esc(due.l2||'')}</span></td><td class="payer">${esc(r.payer_group)}${skinTagHtml(r) ? ' ' + skinTagHtml(r) : ''}</td><td class="num"><b>${money2(r.shortfall_cents)}</b>${r.status!=='open'?`<div><span class="st st-${esc(r.status)}">${esc(STATUS_WORDS[r.status]||r.status)}</span></div>`:''}</td></tr>`; }).join('')}</tbody></table></div>
+        ${tbl.items.length ? '' : `<div class="empty">${onTodo ? 'No takebacks to check. Every takeback is under All takebacks above.' : 'No takebacks.'}</div>`}
         ${tbl.total > tbl.items.length ? `<button class="ghost" id="moreRows">Show ${Math.min(ROWS, tbl.total-tbl.items.length)} more</button>` : ''}`}
     <div class="wk-below">    <div class="todo-list"><div class="sec">What to do</div>
       <div class="todo-row ${onFees?'on':''}" role="button" tabindex="0" data-l="fees"><span class="fo-tag">Fix once</span><span class="tr-do">Ask each payer or its vendor for direct deposit with no fee.</span><span class="tr-n"><b>${pl(fp.payers12, 'payer')}</b> to ask · ${money(fp.cents12)} in 12 months</span><span class="tr-pile small muted">${fp.payers[0] ? 'Most: '+esc(fp.payers[0].payer_name) : ''}</span></div>
-      <div class="todo-row ${on90?'on':''}" role="button" tabindex="0" data-l="takebacks" data-paid="90"><span class="kind k-check">Check first</span><span class="tr-do">${tb90.total ? "Match each takeback to the payer's letter; dispute any not owed." : 'No takebacks in the last 90 days.'}</span><span class="tr-n"><b>${num(tb90.total)}</b> · ${money(tb90.shortfall_cents||0)}</span><span class="tr-pile small muted">${top ? `Most: ${esc(top.payer)} (${num(top.n)})` : ''}</span></div></div></div>
+      <div class="todo-row ${onTodo?'on':''}" role="button" tabindex="0" data-l="takebacks" data-show="todo"><span class="kind k-check">Check first</span><span class="tr-do">${tbNow.total ? "Match each takeback to the payer's letter. Not owed: dispute it. Taken because the claim was wrong: send a corrected or new claim." : 'No takebacks to check.'}</span><span class="tr-n"><b>${num(tbNow.total)}</b> · ${money(tbNow.shortfall_cents||0)}</span><span class="tr-pile small muted">${top ? `Most: ${esc(top.payer)} (${num(top.n)})` : ''}</span></div></div></div>
     <details class="fold" id="fold" ${foldIsOpen('fees')?'open':''}><summary>Details: money held back by month, MIPS and the 2% reduction</summary><div id="foldBody" class="muted small">Loading…</div></details>`;
-  const go = (l, paid) => { state.filt.feesDesk = {list: l, paid: paid || ''}; state.lim.feesDesk = ROWS; render(); };
-  v.querySelectorAll('[data-l]').forEach(el=>{ const fn = () => go(el.dataset.l, el.dataset.paid != null ? el.dataset.paid : f.paid);
+  const go = (l, show) => { state.filt.feesDesk = {list: l, show: show || ''}; state.lim.feesDesk = ROWS; render(); };
+  v.querySelectorAll('[data-l]').forEach(el=>{ const fn = () => go(el.dataset.l, el.dataset.show != null ? el.dataset.show : f.show);
     el.onclick = fn; el.onkeydown = e => { if((e.key==='Enter'||e.key===' ') && e.target===el){ e.preventDefault(); fn(); } }; });
   v.querySelectorAll('.go-data').forEach(a=>a.onclick=e=>{ e.preventDefault(); state.tab='data'; location.hash='data'; render(); });
   v.querySelectorAll('button.fee-again').forEach(bt=>bt.onclick=()=>openFeeLetter(fp.asked[Number(bt.dataset.a)]));

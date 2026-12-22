@@ -15,8 +15,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
         claim for lacks the money, counted (never listed) where no EMA claim is on file; copies of one such remittance
         are one payment.
   NP12  A large check EMA posted short by no more than max($1, 0.5%) of it was taken as posted in full, though a claim
-        lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack at
-        least $25, never for more than the check lacks; rounding pennies spread over its claims stay no item. So is a
+        lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack more
+        than $1, never for more than the check lacks; rounding pennies spread over its claims stay no item. So is a
         check split over several 835s (NP2): one of them EMA never posted left the list once the rest was posted.
   NP6   A payment one of whose claims is for a service before Production's service box was dropped whole, though its
         other claim EMA never posted is in the box. It is now judged on the claims Production covers, and what it paid on
@@ -25,8 +25,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
         as a whole: any new 835, about anything, let it leave as "new facts" when a rule stopped making it. It is now
         fingerprinted by the bills of the payment's own claims (and EMA's checks of it), versioned so the build's first
         run never excuses a fingerprint the build before stored.
-  NP4a  C4 dropped a check posted short by less than $25 (SHORT_MIN) with no trace in its summary. The floor stays (the
-        owner sets it); what it leaves off the list is counted (short_small_n, short_small_cents) and shown on the Data tab.
+  NP4a  C4 dropped a check posted short by less than $25 with no trace in its summary; it was counted next, and never
+        listed. Every check posted short by more than $1 is listed now (the owner's decision of 22 Dec 2026).
   NP11  A payment item a person worked (in progress) left the lists, stale, by new facts alone. A worked item about a
         payment EMA did not post now leaves only by EMA posting it, its remittance superseded or a person's decision.
   N3    (the review of this branch) EMA's checks of an 835's own trace never show a split check's member, an 835 with no
@@ -45,7 +45,7 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
         no trace is judged on its other claims only, and not at all when it has none.
   L1-L5 (the review of this branch, its lows) The drawer of a split check adds up when EMA holds some of its money on the
         check's other claims (L1). What EMA shows posted of a claim partly before Production's box is taken off once, so it
-        never hides what another claim lacks (L2). $1 or less left after an offset is not counted under the $25 floor (L3).
+        never hides what another claim lacks (L2). $1 or less left after an offset is rounding, on no list (L3).
         A number a payer used for payments months apart is not called one check, and a trace of punctuation alone is no
         trace (L4). An older payment under the number, too old to be judged, keeps EMA's posting of its own claims, so a
         newer payment EMA never posted is listed (L5).
@@ -200,7 +200,7 @@ def test_a_check_split_over_two_835s_ema_posted_one_of_lists_the_other(world, tm
 
 def test_a_split_check_whose_other_claim_ema_posted_lists_the_first(world, tmp_path):
     """The mirror: EMA posted claim 2's $80 under the number, and the ledger gave the check to the first 835 (claim 1,
-    $100). The first read "$20 short" (under the $25 floor, so dropped) and the second was skipped: claim 1's $100 was on
+    $100). The first read "$20 short" (under the $25 floor of the time, so dropped) and the second was skipped: claim 1's $100 was on
     no list. Now the first 835's $100 is listed."""
     store, lg = world
     a, b, rows, ar = _split(store, {2: 80})
@@ -421,7 +421,7 @@ def test_pennies_spread_over_a_large_split_check_stay_rounding(world, tmp_path):
     run(store)
     assert said(store, a) == [] and said(store, b) == [], (said(store, a), said(store, b))
     s = summary(store)
-    assert (s["n"], s["short_n"], s["over_n"], s["short_small_n"], s["accounted_n"]) == (0, 0, 0, 0, 0), s
+    assert (s["n"], s["short_n"], s["over_n"], s["accounted_n"]) == (0, 0, 0, 0), s
 
 
 def _two_payers(store, *, b_payer="AETNA", posted_b=None, b_claim=2, b_status="1", b_paid=70, b_on="2026-03-25"):
@@ -887,7 +887,7 @@ def test_a_claim_paid_under_the_number_before_and_again_keeps_emas_posting_with_
     run(store)
     assert (said(store, a), said(store, b)) == ([], []), (said(store, a), said(store, b))
     s = summary(store)
-    assert (s["over_n"], s["accounted_n"], s["short_small_n"]) == (0, 0, 0), s
+    assert (s["over_n"], s["accounted_n"], s["short_n"]) == (0, 0, 0), s
 
 
 # ----------------------------------------------------------------------------------- NP10: an 835 with no trace number
@@ -1485,7 +1485,7 @@ def _edge(store, *, b_posted=None, a_posted=50):
 def test_what_ema_shows_posted_of_a_claim_partly_before_productions_box_never_hides_what_another_claim_lacks(world, tmp_path):
     """L2 (the review of this branch). Claim 1 has a service on each side of the box's first day, so Production covers it
     only in part, and EMA shows $50 of its $90 posted. Claim 2's $70 was never posted. The claim's whole $90 was taken off
-    what the check lacks ($110), though $50 of it is in EMA's total already: $20 was left, under the $25 floor, and claim
+    what the check lacks ($110), though $50 of it is in EMA's total already: $20 was left, under the $25 floor of the time, and claim
     2's $70 was on no list. Only the $40 the report cannot show is taken off: listed $70 short, and the figures add up."""
     store, lg = world
     tk, rows, ar = _edge(store)
@@ -1499,7 +1499,7 @@ def test_what_ema_shows_posted_of_a_claim_partly_before_productions_box_never_hi
     assert d["expected"] == 7000 and "$110.00 less" in d["text"] and "$70.00 short" in d["text"], d["text"]
     assert "$40.00 is on claims for services before EMA's Production report starts" in d["text"], d["text"]
     s = summary(store)
-    assert (s["short_cents"], s["outside_box_n"], s["outside_box_cents"], s["short_small_n"], s["offset_n"]) == (7000, 1, 4000, 0, 0), s
+    assert (s["short_cents"], s["outside_box_n"], s["outside_box_cents"], s["offset_n"]) == (7000, 1, 4000, 0), s
 
 
 @pytest.mark.parametrize("a_posted,left", [(50, 4000), (90, 0)], ids=["the_line_in_the_box", "all_of_it_on_that_line"])
@@ -1512,7 +1512,7 @@ def test_a_check_ema_posted_beside_a_claim_partly_before_productions_box_is_no_i
     run(store)
     assert said(store, tk) == [], said(store, tk)
     s = summary(store)
-    assert (s["n"], s["short_n"], s["short_small_n"], s["outside_box_cents"]) == (0, 0, 0, left), s
+    assert (s["n"], s["short_n"], s["outside_box_cents"]) == (0, 0, left), s
 
 
 def test_a_claim_before_productions_box_with_no_ema_claim_never_hides_the_other_claim_of_a_payment_with_no_trace(world, tmp_path):
@@ -1716,24 +1716,26 @@ def test_a_worked_payment_item_leaves_once_ema_posts_what_it_lists(world, tmp_pa
     assert ("stale", "detect:no_longer_listed") in logged, logged
 
 
-def test_a_worked_payment_item_posted_only_in_part_stays_while_money_is_missing(world, tmp_path):
-    """N3's guard. The biller posted $30 of claim 2's $50: the check is still $20 short, under the $25 floor C4 lists a check
-    posted short at. C4 still sees money missing: the item a person is working stays on the list (it leaves only when
-    nothing is left to post, the person decides, or the floor changes). An item nobody worked leaves as before, by the
-    counter that names it."""
+@pytest.mark.parametrize("worked", [True, False], ids=["a_person_is_working_it", "nobody_worked_it"])
+def test_a_payment_posted_only_in_part_stays_listed_for_the_rest(world, tmp_path, worked):
+    """N3's guard. The biller posted $30 of claim 2's $50: the check is still $20 short. The item stays on the list for those
+    $20, the person's status with it, whether or not anyone was working it. (Under the $25 floor of before, only an item a
+    person was working stayed, at its old amount; one nobody worked left the list with $20 still to post.)"""
     from remitwatch.detect import _fid
     store, lg = world
     tk, rows, ar = _taken_back_beside(store)
     load(store, lg, tmp_path, rows, ar)
     run(store)
     fid = listed(store, tk)[0]["finding_id"]
-    _start(store, fid)
+    if worked:
+        _start(store, fid)
     rows += [pay(F.link_no(2), F.check_no(1), 30, patient=1, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
     load(store, lg, tmp_path, rows)
     det = run(store, today="2026-05-04")
-    assert [(f["finding_id"], f["status"]) for f in listed(store, tk)] == [(fid, "in_progress")], said(store, tk)
-    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_not_listed", det.retired
-    assert (summary(store)["short_small_n"], summary(store)["short_small_cents"]) == (1, 2000), summary(store)
+    assert [(f["finding_id"], f["status"], f["shortfall_cents"]) for f in listed(store, tk)] == [
+        (fid, "in_progress" if worked else "open", 2000)], said(store, tk)
+    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) is None, det.retired
+    assert (summary(store)["short_n"], summary(store)["short_cents"]) == (1, 2000), summary(store)
     assert not _vanished(store)["info"]["routes"].get("unposted_explained"), _vanished(store)
 
 
@@ -1863,41 +1865,64 @@ def test_a_worked_item_on_a_payment_with_no_trace_stays_when_its_claim_loses_its
     assert [f["finding_id"] for f in listed(store, tk)] == ([fid] if worked else []), (said(store, tk), _vanished(store))
 
 
-# ------------------------------------------------------------------------- NP4 (a): what the $25 floor leaves off the list
-def test_a_check_posted_15_dollars_short_is_counted_under_the_floor_not_listed(world, tmp_path):
-    """A check of two claims paid $500; EMA posted $485 (claim 2 is $15 short). Under the $25 floor for a check posted short
-    (the owner sets it): no item, as before, but counted with its dollars (short_small_n, short_small_cents), so the floor
-    is visible."""
+# ------------------------------------- F7 (the review of release 3): a check posted a little short, once Production is old
+@pytest.mark.parametrize("worked", [True, False], ids=["worked", "nobody_worked"])
+def test_a_check_posted_a_little_short_stays_listed_when_production_turns_old(world, tmp_path, worked):
+    """A $10,000 check EMA posted $40 short on claim 3 is on the list. Nobody pulls a new Production report, and it turns 15 days
+    old: C4 judges nothing then, and the self-check said "EMA now holds it", because $40 is under half a percent of the check.
+    EMA still lacks the $40, so the item stays, a biller's work on it too."""
+    store, lg = world
+    tk = _big(store, tmp_path, lg, {3: 460})
+    assert got(store, tk) == [("post_payment", 4000)], said(store, tk)
+    fid = listed(store, tk)[0]["finding_id"]
+    if worked:
+        _start(store, fid)
+    for today in ("2026-05-18", "2026-05-19"):
+        run(store, today=today)
+        assert [(f["finding_id"], f["shortfall_cents"]) for f in listed(store, tk)] == [(fid, 4000)], (said(store, tk), _vanished(store))
+        assert "posted_in_ema" not in _vanished(store)["info"]["routes"], _vanished(store)
+
+
+def test_a_check_posted_but_for_pennies_on_every_claim_leaves_as_posted(world, tmp_path):
+    """The mirror: a $20,000 check of 40 claims was never posted, and EMA then posts each claim 75 cents short ($30 in all). No
+    claim lacks more than $1, so EMA holds the check: the item leaves, though the next analysis comes when Production is too old
+    for C4 to judge anything, and compares no facts (the first of a new build)."""
+    store, lg = world
+    tk = _big(store, tmp_path, lg, {k: 0 for k in range(1, 41)}, n=40)
+    assert got(store, tk) == [("post_payment", 2_000_000)], said(store, tk)
+    rows = [charge(F.link_no(k), amount=800) for k in range(1, 41)]
+    rows += [pay(F.link_no(k), F.check_no(1), 499.25, posted=D(2026, 5, 2)) for k in range(1, 41)] + [later(posted=D(2026, 5, 3))]
+    load(store, lg, tmp_path, rows)
+    sc.meta_set(store.conn, sc.K_FACTS_VERSION, "an older build")
+    store.conn.commit()
+    run(store, today="2026-05-20")
+    assert listed(store, tk) == [], (said(store, tk), _vanished(store))
+    assert _vanished(store)["info"]["routes"] == {"posted_in_ema": 1}, _vanished(store)
+
+
+# ------------------------------------------------------------------------- NP4 (a): a check posted short by a small amount
+@pytest.mark.parametrize("posted,short", [(235, 1500), (248.99, 101), (249, 0), (249.5, 0)],
+                         ids=["15_dollars", "a_dollar_and_a_cent", "a_dollar", "50_cents"])
+def test_a_check_posted_short_by_more_than_a_dollar_is_listed(world, tmp_path, posted, short):
+    """A check of two claims paid $500, and EMA posted less of claim 2's $250. More than $1 short, the rest is listed as money to
+    post, as a check EMA never posted is (the owner's decision of 22 Dec 2026: "chasing even $1 is worth it"; under $25 it was
+    counted and never listed). $1 or less is rounding."""
     store, lg = world
     tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
                claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]},
                        {"pcn": F.claim_id(2), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]}])
     load(store, lg, tmp_path, [charge(F.link_no(1), amount=400), charge(F.link_no(2), amount=400),
-                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), 235), later()], pairs(1, 2))
+                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), posted), later()], pairs(1, 2))
     run(store)
-    assert said(store, tk) == [], said(store, tk)
+    assert got(store, tk) == ([("post_payment", short)] if short else []), said(store, tk)
     s = summary(store)
-    assert (s["short_small_n"], s["short_small_cents"], s["short_n"]) == (1, 1500, 0), s
-    assert ec.SHORT_MIN == 2500                         # the floor itself is the owner's to set
+    assert (s["short_n"], s["short_cents"], s["n"]) == ((1, short, 0) if short else (0, 0, 0)), s
 
 
-def test_a_check_posted_50_cents_short_stays_silent(world, tmp_path):
-    """Guard: a check EMA posted 50 cents short is rounding: no item and nothing counted under the floor."""
-    store, lg = world
-    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
-               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]}])
-    load(store, lg, tmp_path, [charge(F.link_no(1), amount=400), pay(F.link_no(1), F.check_no(1), 249.50), later()], pairs(1))
-    run(store)
-    assert said(store, tk) == [], said(store, tk)
-    s = summary(store)
-    assert (s["short_small_n"], s["short_small_cents"]) == (0, 0), s
-
-
-@pytest.mark.parametrize("held,small", [(99.40, (0, 0)), (98.50, (1, 150))], ids=["60_cents", "1_dollar_50"])
-def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_under_the_floor(world, tmp_path, held, small):
-    """L3 (the review of this branch). EMA filed claim 1's $100 under the payer's next check, 60 cents short. The guide says
-    a check short by $1 or less is not counted under the $25 floor, but those 60 cents were, as one check posted short. They
-    are rounding now. Guard: $1.50 left is counted."""
+@pytest.mark.parametrize("held,left", [(99.40, 0), (98.50, 150)], ids=["60_cents", "1_dollar_50"])
+def test_what_is_left_once_another_check_holds_the_rest_is_listed_above_a_dollar(world, tmp_path, held, left):
+    """L3 (the review of this branch). EMA filed claim 1's $100 under the payer's next check, 60 cents short: rounding, on no list.
+    $1.50 short, the $1.50 is listed (until the owner's decision of 22 Dec 2026 it was counted and never listed)."""
     store, lg = world
     tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[_cl(1, 100), _cl(3, 40)])
     tk2 = remit(store, trace=F.check_no(2), paid_on="2026-03-21", claims=[_cl(2, 80)])
@@ -1906,9 +1931,69 @@ def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_
                                pay(F.link_no(1), F.check_no(2), held), later()],
          pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
     run(store)
-    assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
+    assert got(store, tk) == ([("post_payment", left)] if left else []) and said(store, tk2) == [], (said(store, tk), said(store, tk2))
     s = summary(store)
-    assert (s["short_small_n"], s["short_small_cents"]) == small and s["offset_n"] == 1, s
+    assert (s["short_n"], s["short_cents"], s["offset_n"]) == ((1, left, 1) if left else (0, 0, 1)), s
+
+
+# ------------------------ what EMA holds under the number on no claim it can be read on is an unreadable claim's money first
+def _explained_beside_unread(store, how, *, split=False):
+    """A check that paid claim 1 $110 and claim 2 $50. $20 of claim 1's is money nobody posts: with `how` "kept_back" the payer
+    added it to the line and kept it back on the same remittance (a PLB WO), with "taken_back" it took it back a week later
+    on a check so large that EMA's silence on it is inside its rounding. With `split`, claim 2 came on a second 835 of the
+    check. Returns the keys of the two claims' remittances."""
+    one = {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 110, [("CO", "45", 60), ("CO", "45", -20)])]} if how == "kept_back" else \
+        {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 110, [("CO", "45", 40)])]}
+    kept = dict(plb=[("WO", "RECOVERY 0001", 20)]) if how == "kept_back" else {}
+    if split:
+        a = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[one], **kept)
+        b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(2, 50)])
+    else:
+        a = b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[one, _cl(2, 50)], **kept)
+    if how == "taken_back":
+        remit(store, trace=F.check_no(6), paid_on="2026-03-27", claims=[
+            {"pcn": F.claim_id(1), "status": "22", "lines": [ln("99213", -150, -110, [("CO", "45", -40)])]},
+            {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 90, [("CO", "45", 60)])]},
+            {"pcn": F.claim_id(3), "last": F.x12_name(2)[0], "first": F.x12_name(2)[1],
+             "lines": [ln("15275", 9000, 8000, [("CO", "45", 1000)])]}])
+    return a, b
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["one_835", "two_835s"])
+@pytest.mark.parametrize("how", ["kept_back", "taken_back"])
+@pytest.mark.parametrize("on_2,left", [(50, 0), (30, 20), (0, 50)], ids=["posted_in_full", "posted_in_part", "never_posted"])
+def test_money_another_claim_explains_is_never_to_post_on_a_claim_nobody_can_read(world, tmp_path, how, on_2, left, split):
+    """The check is short in EMA by the $20 nobody posts and by what EMA lacks of claim 2's $50. Claim 2's link with its EMA
+    claim is in conflict, so nothing shows EMA's side of it, and all of its $50 read as missing, up to what the check is
+    short by: $20 to post on a claim EMA had posted in full. (Found when the owner's decision of 22 Dec 2026 took away the
+    $25 floor that hid it; a real check did carry money this way.) What EMA holds under the number on no claim it can be
+    read on is claim 2's money first: only what EMA lacks of it is listed."""
+    store, lg = world
+    a, b = _explained_beside_unread(store, how, split=split)
+    rows = [charge(F.link_no(n), patient=n - 1) for n in (1, 2)] + [charge(F.link_no(3), cpt="15275", amount=9000, patient=2), later()]
+    rows += [pay(F.link_no(1), SPLIT, 90)] + ([pay(F.link_no(2), SPLIT, on_2, patient=1)] if on_2 else [])
+    if how == "taken_back":
+        rows += [pay(F.link_no(3), F.check_no(6), 8000, cpt="15275", patient=2, posted=D(2026, 4, 1))]
+    load(store, lg, tmp_path, rows, [r for n in (1, 2, 3) for r in pairs(n, patient=n - 1)])
+    _unread(store, 2)
+    run(store)
+    assert got(store, b) == ([("post_payment", left * 100)] if left else []), (said(store, a), said(store, b))
+    if split:
+        assert got(store, a) == [], said(store, a)
+
+
+@pytest.mark.parametrize("dollars", [20, 40], ids=["under_the_old_floor", "over_it"])
+def test_a_payers_own_recovery_on_a_claim_nobody_can_read_is_never_to_post(world, tmp_path, dollars):
+    """The payer added `dollars` to claim 1's line and kept the same back on the same remittance (P4): EMA's posting of the
+    deposit is the whole payment. With claim 1's link in conflict, the $25 floor alone kept $20 off the list, and $40 was
+    listed as money to post."""
+    store, lg = world
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", plb=[("WO", "RECOVERY 0001", dollars)],
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 90 + dollars, [("CO", "45", 60), ("CO", "45", -dollars)])]}])
+    load(store, lg, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 90), later()], pairs(1))
+    _unread(store, 1)
+    run(store)
+    assert got(store, tk) == [], said(store, tk)
 
 
 # ----------------------------------------------- a payment the payer took back before it paid again was not paid twice (K8)

@@ -2209,7 +2209,7 @@ def carry_locked_aggregates(det: Any) -> dict:
     covered = {lk for d in stored.values() for lk in _line_keys(d)}
     if covered:
         for fid, f in list(findings.items()):
-            if f.get("signal") == ONE_OFF and f.get("line_key") in covered and fid not in stored:
+            if f.get("signal") in (ONE_OFF, "BUNDLED_IN_PART") and f.get("line_key") in covered and fid not in stored:
                 del findings[fid]
                 out["folded"] += 1
     taken: dict[str, str] = {}
@@ -2227,7 +2227,7 @@ def carry_locked_aggregates(det: Any) -> dict:
             if d["finding_id"] not in findings:
                 findings[d["finding_id"]] = d
                 out["put_back"] += 1
-    listed = {f.get("line_key") for f in findings.values() if f.get("signal") == ONE_OFF and f.get("line_key")}
+    listed = {f.get("line_key") for f in findings.values() if f.get("signal") in (ONE_OFF, "BUNDLED_IN_PART") and f.get("line_key")}
     listed |= {x for f in findings.values() if f.get("signal") == "SECOND_RATE" for x in _line_keys(f)}
     late: dict[str, list[str]] = defaultdict(list)
     for k, fid in taken.items():

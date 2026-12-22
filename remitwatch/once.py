@@ -462,7 +462,12 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
 
 # --------------------------------------------------------------------------- one piece of work, one item (C10, F)
 KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the denial EMA shows", "denial": "the payer's denial item",
-                "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer"}
+                "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer", "TAKEBACK": "the item of the payment taken back",
+                "short": "the item of the short payment somebody worked before it was taken back",
+                "NO_ANSWER": "the item of the claim sent since, which nobody answered",
+                "REJECTED_PRE_PAYER": "the item of the claim sent since, which never reached the payer",
+                "NOT_SENT": "the item of the claim made since, which was never sent",
+                "SECONDARY_NOT_BILLED": "the item of the bill to this second payer, which somebody works"}
 STATE_WORDS = {"expired": "expired there", "done": "settled there"}
 CARRIER_DECIDED = tuple(STATE_WORDS)     # the states of a decided carrier a claim nobody answered waits under (C10)
 # a person's decision on a line's denial item (by their own press, or by a rule the owner made): the never-answered item of
@@ -497,6 +502,7 @@ def _svc_keys(f: dict, ev: dict | None = None) -> set[tuple]:
     return {(b, d, str(c)) for c in (f.get("procedure_code"), f.get("original_procedure_code")) if c} if d else set()
 
 
+_CLAIMS_SENT = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")     # a claim's own items: nobody answered it, or it never arrived
 _LISTS_LINES = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")   # items whose evidence 'lines' are [code, date, ...]
 
 
@@ -719,11 +725,18 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            (EMA posted the takeback, which made the credit);
       C10  a TAKEBACK under the payer's denial of the same service (its code, or the code it was billed as) answered with the
            takeback or after it: the reprocessing's denial is the work;
+      C10  a TAKEBACK under the item of the claim sent for its service since (nobody answered it, or it was turned back before
+           it reached the payer): the money taken back can only come back once, through that claim. Where a person's own
+           status keeps the takeback listed, the claim nobody answered waits under it instead. Or under the short payment of the
+           same line that a person worked before the payer took it all back (detect._fold_measured folds one nobody worked);
       K15  an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day under the newest one, when the newest
            lists every code the older one does: one claim-level item per bill;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the items that already carry its remainder
-           (remainder_also_on) and nothing of its own is left. When the items it names were decided by the clock or the
+           (remainder_also_on) and nothing of its own is left. A claim to the visit's second payer (evidence
+           'visit_ema_claim') waits by the first of these under that payer's own denial alone: what the first payer refused
+           and the share it left are two sums, and what the two have in common has come off the claim already
+           (detect._second_remainder_once). When the items it names were decided by the clock or the
            payer (expired, settled), their verdict is this money's: it waits under the first of them all the same
            (77e83f2c), never listed again for dollars counted there; a person's write-off in EMA (accepted) is no answer;
       C10  a NO_ANSWER for lines a claim's payer left open when it answered the others (evidence 'answered_in_part', NA9)
@@ -731,6 +744,11 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            person decided (let go, marked lost, or paid: decided_there, NEW-1 of the review of 17 Dec 2026). That
            decision covers the money, whether or not the denial item is still raised, until it is taken back or the claim
            goes out again. A denial item the clock expired carries nothing here: the never-answered item has its own date;
+      S4   a SECONDARY_NOT_BILLED under the NO_ANSWER of the claim that went to that second payer for the same service of
+           the visit (its evidence names EMA's claim: 'visit_ema_claim'): the share is one sum, and the claim that was sent
+           says what to do about it, as does a person's decision on that claim. Where a person works the bill, the claim
+           waits under that one instead, when each of its lines has one (the review of 22 Dec 2026: $60.00 owed by the
+           second payer was $120.00 in Work now);
       Q    with `conn` (the store: its EMA lines), the items still listed on one EMA line whose money together is more
            than the line can still be owed (_line_caps): the newest answer's item carries the line, the others wait under
            it as far as they go past what is left (two answers to one unit are one item; two units each denied once are
@@ -765,6 +783,15 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         if sig == "CREDIT_BALANCE":
             for k in _svc_keys(f, ev(fid)):
                 keepers[k].append(("credit", fid))
+        elif sig == "TAKEBACK" and f.get("line_key"):
+            for k in _svc_keys(f):
+                keepers[k].append(("takeback", fid))
+        elif sig in _CLAIMS_SENT:
+            for k in _svc_keys(f, ev(fid)):
+                keepers[k].append(("claim", fid))
+        elif f.get("category") in ("underpayment", "downcoding") and f.get("line_key"):
+            for k in _svc_keys(f):
+                keepers[k].append(("short", fid))
         elif _is_denial(f):
             for k in _svc_keys(f, None if f.get("line_key") else ev(fid)):
                 keepers[k].append(("denial", fid))
@@ -773,7 +800,7 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
 
     def wait(fid: str, keep: str, why: str | None = None) -> None:
         k = rows[keep]
-        what = KEEPER_WORDS.get(k.get("signal") or "") or KEEPER_WORDS["denial"]
+        what = KEEPER_WORDS.get(k.get("signal") or "") or KEEPER_WORDS["short" if k.get("category") in ("underpayment", "downcoding") else "denial"]
         text = why or (f"Listed under {what} ({keep}): the same money on this service, worked there and counted once. It comes "
                        "back on its own if that item leaves the lists")
         st = dict(got.get(fid) or {})
@@ -859,6 +886,10 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             taken_on = str(tb.get("date") or "")[:10]
             keep = find(fid, "denial", lambda k: _same_payer(k.get("payer_group"), f.get("payer_group"))
                         and bool(taken_on) and str(k.get("payment_date") or "")[:10] >= taken_on)
+        if not keep:
+            # the claim sent for the service since, that nobody answered or that never reached the payer: it carries the money
+            keep = find(fid, "claim", lambda k: bool(taken_on) and str(sent_on(ev(k["finding_id"])) or "")[:10] >= taken_on) \
+                or find(fid, "short", lambda k: k.get("line_key") == f.get("line_key"))
         if keep:
             wait(fid, keep)
     for fid in sorted(rows):                                            # C10: a claim nobody answered, and its denial
@@ -886,8 +917,9 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             keys = _svc_keys(f, ev(fid))
             by_key = {}
             for key in keys:
-                c = [k for kd, k in keepers.get(key, ()) if kd == "denial" and listed(k) and k not in under
-                     and (rows[k].get("signal") == "EMA_DENIED" or _same_payer(rows[k].get("payer_group"), f.get("payer_group")))]
+                c = [k for kd, k in keepers.get(key, ()) if kd in ("denial", "takeback") and listed(k) and k not in under
+                     and (rows[k].get("signal") == "EMA_DENIED" and ev(fid).get("visit_ema_claim") is None
+                          or _same_payer(rows[k].get("payer_group"), f.get("payer_group")))]
                 if c:
                     by_key[key] = min(c, key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k))
             money = sum(int(rows[k].get("shortfall_cents") or 0) for k in set(by_key.values()))
@@ -911,9 +943,71 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
                                               keep=keep, how=decided_there(rows[keep]))
         if keep:
             wait(fid, keep, why)
+    _second_bill_once(rows, ev, listed, may_wait, wait, under)
+    _newer_answer_once(rows, listed, may_wait, wait)
     if conn is not None:
         _one_line_once(rows, got, conn, listed, may_wait, wait, under)
     return len(under)
+
+
+def _second_bill_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> None:
+    """S4: the bill to a visit's second payer, and the claim that went to that payer and nobody answered, are one share. The
+    claim keeps it: it was sent, so what is left to do is to ask the payer about it, never to bill it. A person's decision on
+    the claim (let go, lost, paid: decided_there) covers the share too, so the bill is no new work after it. A bill a person
+    works is never put away: the claim waits under it when each of the claim's lines has such a bill."""
+    from .states import _same_payer
+    bills: dict[tuple, list] = defaultdict(list)            # (EMA's claim or the bill, date, code) -> the bills to its second payer
+    for fid in sorted(rows):
+        f = rows[fid]
+        if f.get("signal") != "SECONDARY_NOT_BILLED" or not listed(fid) or fid in under:
+            continue
+        for who in (f.get("ema_link"), _bill(f.get("patient_control_number"))):
+            for code in {f.get("procedure_code"), f.get("original_procedure_code")} if who else ():
+                bills[(str(who), str(f.get("service_date") or "")[:10], str(code or ""))].append(fid)
+    for fid in sorted(rows) if bills else ():
+        f = rows[fid]
+        if f.get("signal") != "NO_ANSWER" or f.get("stale") or fid in under or ev(fid).get("visit_ema_claim") is None \
+                or int(f.get("shortfall_cents") or 0) <= TOLERANCE_CENTS:
+            continue
+        how = None if listed(fid) else decided_there(f, sent_on(ev(fid)))
+        if not how and not listed(fid):
+            continue
+        by_line = []
+        for x in ev(fid).get("lines") or ():
+            if isinstance(x, (list, tuple)) and len(x) > 1:
+                there = {b for who in (ev(fid)["visit_ema_claim"], _bill(f.get("patient_control_number"))) if who
+                         for b in bills.get((str(who), str(x[1] or "")[:10], str(x[0])), ())}
+                by_line.append([b for b in sorted(there) if b not in under
+                                and _same_payer(ev(b).get("second_payer"), f.get("payer_group"))])
+        worked = [[b for b in bs if not may_wait(b)] for bs in by_line]
+        if worked and all(worked) and may_wait(fid):
+            wait(fid, worked[0][0])
+            continue
+        for b in sorted({b for bs in by_line for b in bs if may_wait(b)}):
+            wait(b, fid, PERSON_WORDS.format(what=KEEPER_WORDS["NO_ANSWER"], keep=fid, how=how) if how else None)
+
+
+NEWER_ANSWER_WORDS = ("Listed under the item of the payer's earlier answer ({keep}), which a person is working: the same money on this "
+                      "service, worked there and counted once. It comes back on its own if that item leaves the lists")
+
+
+def _newer_answer_once(rows: dict, listed, may_wait, wait) -> None:
+    """P1 (22 Dec 2026): a payer's newer answer of a service it paid short before, still short, whose earlier answer's item
+    a person holds (archive_rules.same_payer_paid_before, 'held_by'): the rest is one piece of work, so the newer answer's
+    item waits under the person's while that one is listed, or under what they decided since the newer answer came (let go,
+    lost, paid: decided_there)."""
+    for fid in sorted(rows):
+        f = rows[fid]
+        if f.get("category") not in ("underpayment", "downcoding") or '"held_by"' not in str(f.get("evidence") or "") or not may_wait(fid):
+            continue
+        keep = (_ev(f).get("archive_rule") or {}).get("held_by")
+        if keep not in rows or keep == fid:
+            continue
+        how = None if listed(keep) else decided_there(rows[keep], f.get("payment_date"))
+        if listed(keep):
+            wait(fid, keep, NEWER_ANSWER_WORDS.format(keep=keep))
+        elif how and not rows[keep].get("stale"):
+            wait(fid, keep, PERSON_WORDS.format(what="the item of the payer's earlier answer", keep=keep, how=how))
 
 
 def _claimed(f: dict) -> int:
@@ -1008,7 +1102,8 @@ RETURN_MODIFIERS = frozenset({"78", "79"})
 
 def _person_lines(conn, f: dict, lo: str, hi: str) -> list[dict]:
     """The 835 lines of the item's patient (detection's same person: the member record by its core, and the name; the
-    record is matched, never shown) with dates of service from lo to hi, standing answers only."""
+    record is matched, never shown) with dates of service from lo to hi, no reversals. 'paid' is what still stands of each
+    payment (_taken_of): one the payer took back pays nothing, so it is never the proof that a visit was paid."""
     from .states import _cols, _same_patient_rows, _table
     if not f.get("claim_key") or not lo or not hi or not _table(conn, "claims") or not _table(conn, "lines"):
         return []
@@ -1027,7 +1122,25 @@ def _person_lines(conn, f: dict, lo: str, hi: str) -> list[dict]:
             WHERE l.service_date >= ? AND l.service_date <= ? AND COALESCE(t.superseded, 0) = 0 AND rw_member_core(c.patient_id) = ?""",
         (lo, hi))
     keys = ("pcn", "status", "code", "mods", "paid", "allowed", "npi", "svc", "line_key", "date")
-    return [dict(zip(keys, r)) for r in rows if str(r[1] or "") != "22"]
+    out = [dict(zip(keys, r)) for r in rows if str(r[1] or "") != "22"]
+    gone = _taken_of(conn, [x["line_key"] for x in out if (x["paid"] or 0) > 0])
+    return [dict(x, paid=max(0, (x["paid"] or 0) - gone[x["line_key"]])) if gone.get(x["line_key"]) else x for x in out]
+
+
+def _taken_of(conn, line_keys: list) -> dict[str, int]:
+    """What the payer took back of each of these payments, as the run's ledger paired it (detect._save_taken): its reversals,
+    and its recoupments that no item of their own carries (a listed takeback is worked there, so the payment still answers the
+    service's other items: the same money is never worked twice)."""
+    from .states import _table
+    out: dict[str, int] = defaultdict(int)
+    for table, cents, where in (("ledger_taken", "taken_cents", " AND COALESCE(listed, 0) = 0"), ("ledger_reversed", "reversed_cents", "")):
+        if not _table(conn, table):
+            continue
+        for i in range(0, len(line_keys), 500):
+            part = line_keys[i:i + 500]
+            for lk, n in conn.execute(f"SELECT line_key, {cents} FROM {table} WHERE line_key IN ({','.join('?' * len(part))}){where}", part):
+                out[lk] += int(n or 0)
+    return out
 
 
 def _mods(v: Any) -> set[str]:

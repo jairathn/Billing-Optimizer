@@ -88,6 +88,19 @@ FAMILIES: dict[str, dict] = {
     "underpayment": {"label": "underpayment against its own rate", "where": "category='underpayment'", "scope": "all"},
 }
 LIVE = "status != 'dismissed' AND COALESCE(stale,0) = 0"       # findings that count toward a rate
+# The rules of release 3 (detect.DETECT_RULES 2.14, the owner's answers of 22 Dec 2026) list payments 3 to 5 percent or $1 to $2
+# short, and cuts called "bundled" inside a paid line. Their first run lists only those still inside the payer's window, so weeks
+# and months compared with the time before it held them on one side alone: a payer that had always paid so was said to be climbing
+# (the review of release 3). A comparison that reaches back past that first run counts the short payments both versions list.
+SHORT_RULES = (2, 14)
+SHORT_BEFORE = ("signal <> 'BUNDLED_IN_PART' AND COALESCE(shortfall_cents, 0) >= 200 "
+                "AND COALESCE(shortfall_cents, 0) * 20 >= COALESCE(expected_cents, 0)")
+
+
+def _rules_of(version) -> tuple:
+    """(2, 14) of a run's version '2.14-<hash of the rule files>'; () of anything else."""
+    parts = str(version or "").split("-")[0].split(".")
+    return tuple(int(x) for x in parts) if all(x.isdigit() for x in parts) else ()
 
 
 def _aid(*parts) -> str:
@@ -344,6 +357,7 @@ class AlertEngine:
         self.recent_start = _shift(self.asof, -RECENT_DAYS)
         self.base_start = _shift(self.recent_start, -BASELINE_DAYS)
         self.active: dict[str, dict] = {}
+        self.short_since: str | None = None     # the day the rules of SHORT_RULES first ran (_where); "" when no run is on file
         self.names = {r["npi"]: r["name"] for r in conn.execute("SELECT npi, name FROM providers")}
 
     # ------------------------------------------------------------------ helpers
@@ -362,6 +376,18 @@ class AlertEngine:
             out[(r["payer_group"], r["npi"]) if by_npi else r["payer_group"]] = r["n"] or 0
         return out
 
+    def _where(self, fam: str, start: str) -> str:
+        """The items of a family that a comparison reaching back to `start` counts (SHORT_BEFORE, above)."""
+        where = FAMILIES[fam]["where"]
+        if fam != "underpayment":
+            return where
+        if self.short_since is None:
+            have = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='detection_runs'").fetchone()
+            first = [r["at"] for r in self.conn.execute("SELECT version, MIN(started_at) at FROM detection_runs GROUP BY version")
+                     if r["at"] and _rules_of(r["version"]) >= SHORT_RULES] if have else []
+            self.short_since = min(first)[:10] if first else ""
+        return f"({where}) AND {SHORT_BEFORE}" if self.short_since > start else where
+
     # ------------------------------------------------------------------ rules
     def ramp_rules(self) -> None:
         for fam, spec in FAMILIES.items():
@@ -371,7 +397,8 @@ class AlertEngine:
             cents = Counter()
             sig_recent: dict[str, Counter] = defaultdict(Counter)
             for r in self.conn.execute(f"""SELECT payer_group, signal, payment_date d, shortfall_cents c FROM findings
-                                           WHERE {spec['where']} AND {LIVE} AND payment_date IS NOT NULL AND payer_group IS NOT NULL"""):
+                                           WHERE {self._where(fam, self.base_start)} AND {LIVE} AND payment_date IS NOT NULL
+                                             AND payer_group IS NOT NULL"""):
                 p, d = r["payer_group"], r["d"]
                 if self.recent_start < d <= self.asof:
                     recent[p] += 1
@@ -431,8 +458,8 @@ class AlertEngine:
             exp_base = self._exposure(spec["scope"], base_start, recent_start)
             recent, base, cents = Counter(), Counter(), Counter()
             for r in self.conn.execute(f"""SELECT payer_group, payment_date d, shortfall_cents c FROM findings
-                                           WHERE {spec['where']} AND {LIVE} AND payment_date > ? AND payment_date <= ? AND payer_group IS NOT NULL""",
-                                       (base_start, self.asof)):
+                                           WHERE {self._where(fam, base_start)} AND {LIVE} AND payment_date > ? AND payment_date <= ?
+                                             AND payer_group IS NOT NULL""", (base_start, self.asof)):
                 if r["d"] > recent_start:
                     recent[r["payer_group"]] += 1
                     cents[r["payer_group"]] += max(r["c"] or 0, 0)

@@ -1403,10 +1403,9 @@ def test_SB5_a_credit_that_is_not_the_second_payers_payment_of_the_share_settles
         posting(c, 16, 2900)
     kind.reopen()
     got = lines(kind.conn)
-    # the first payer's duplicate leaves the 11102 at a credit, its own $30 share never billed: detection lists it as a share
-    # EMA wrote off (a balance of $1 or less), and so does the audit (other finding 5)
-    dup = [("ZZ00T0016|2026-03-02|11102", "secondary_not_billed", "share_written_off", 3000)] if case == "first_payers_duplicate" else []
-    assert [x[:4] for x in got["gap"]] == dup + [("ZZ00T0016|2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)], got
+    # the 11102 the first payer's duplicate left at a credit is no line of its own: that payer paid its $30 itself, and nobody
+    # wrote it off (D1 of the review of 22 Dec 2026)
+    assert [x[:4] for x in got["gap"]] == [("ZZ00T0016|2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)], got
 
 
 TWO_E2E = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
@@ -1443,10 +1442,10 @@ def test_SB5_the_first_payers_duplicate_on_the_other_line_is_listed_on_both_side
     got, _ = w.audit(TODAY)
     mine = {lst: [x[:4] for x in v if x[0].endswith("99213")] for lst, v in got.items()}
     assert mine == {**EMPTY, "listed": [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)]}, got
-    # the 11102 the duplicate left at a credit: its own $30 share, listed by detection as written off by EMA, and counted
-    # with that item by the audit (other finding 5)
+    # the 11102 the duplicate left at a credit: the first payer paid its own $30 share too, so while that payment stands no second
+    # payer owes it and EMA wrote nothing off (D1 of the review of 22 Dec 2026); the credit is work of its own
     dup = {lst: [x[:4] for x in v if x[0].endswith("11102")] for lst, v in got.items()}
-    assert dup == {**EMPTY, "listed": [("2026-03-02|11102", "secondary_not_billed", "share_written_off", 3000)]}, got
+    assert dup == EMPTY and wiring(w).get("snb_answered_since_cents") == 3000, (got, wiring(w))
 
 
 def test_OB3_the_supplements_lump_on_the_other_line_is_done_on_both_sides(w):

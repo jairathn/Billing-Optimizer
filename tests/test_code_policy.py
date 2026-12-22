@@ -649,6 +649,14 @@ def test_the_report_checks_claims_and_emas_denials_leave_77600_out(tmp_path, kin
     assert got["evidence"]["not_pursued"] == {"codes": [CODE], "cents": 15000, "lines": [[CODE, "2026-09-14", 15000]]}
     assert got["claim"]["charge_cents"] == 90000 and got["claim"]["procedure_code"] == "17311"
     assert got["title"].endswith("no remittance on file: 17311 on 2026-09-14"), got["title"]
+    # a denial that took a part of each line: the 17311 keeps what it asks for ($386) and what it should bring in all ($650), and
+    # the 77600 leaves with both of its own
+    part = dict(denied, expected_cents=80000, shortfall_cents=53600,
+                evidence=dict(denied["evidence"], line_expected=[15000, 38600], line_worth=[15000, 65000]))
+    got = det._owner_split_proto(part)
+    assert (got["expected_cents"], got["shortfall_cents"]) == (65000, 38600), got
+    assert (got["evidence"]["line_expected"], got["evidence"]["line_worth"]) == ([38600], [65000]), got["evidence"]
+    assert got["evidence"]["not_pursued"]["cents"] == 15000
     unsent = {"signal": "NOT_SENT", "title": "Never left EMA: Batched for Printing since 2026-09-15: 17311, 77600", "claim": dict(claim),
               "expected_cents": None, "shortfall_cents": None,
               "evidence": {"codes": ["17311", CODE], "lines": [["17311", "2026-09-14", 90000], [CODE, "2026-09-14", 40000]],

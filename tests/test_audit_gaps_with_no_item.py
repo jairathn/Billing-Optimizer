@@ -1781,7 +1781,7 @@ def test_a_price_the_payer_put_on_the_patient_on_the_denied_line_itself_is_never
     assert "part paid, or put on the patient, with no usual payment on file" in words(kind)
 
 
-# ================================================================ 10. a second payer never asked about an all-patient share
+# ================================================================ 10. a share all on the patient that the second payer never answered
 def second_row(kind) -> tuple[dict, str]:
     """The second payer row's figures, and what it says it counted apart (the page's own words)."""
     kind.reopen()
@@ -1795,42 +1795,66 @@ def with_second(c, n: int, second: str | None = "OTHERCARE PLAN", *, svc: str = 
              **{"secondary_payer": second, "balance": 9000, "contractual": 6000, "status_class": "paid", **kw})
 
 
-def test_a_second_payer_nobody_asked_about_a_share_all_on_the_patient_is_named_with_its_dollars(kind):
+def test_a_share_all_on_the_patient_that_no_second_payer_answered_is_a_line_of_the_row(kind):
     """The first payer paid nothing: it put the whole $90 on the patient (the deductible). The second payer on file may cover it, and
-    sent no answer. No list holds such a share and no line of the row counts it, since both read the first payer's payment, and
-    nothing on the page said so. The row names them with their dollars, never in the money on the table."""
+    sent no answer. Since the owner's decision of 22 Dec 2026 (question 7) it is a line as a share beside a payment is, whether
+    the first payer sent the claim on (782) or not (781): a gap where no item holds it. The row says how much of it is of this kind."""
     c = kind.conn
     for n in (781, 782):
         answer(c, n, "2026-09-25", 0, ON_PATIENT, status="19" if n == 782 else "1")      # sent on by the first payer, or not
         with_second(c, n)
-    r, said = second_row(kind)
-    assert (r["on_patient_n"], r["on_patient_cents"], r["gap_n"], r["gap_cents"], r["listed_n"]) == (2, 18000, 0, 0, 0)
-    assert "2 services" in said and "$180" in said and "put wholly on the patient" in said and "\u2014" not in said, said
+    kind.reopen()
+    got = audit(kind.conn)["rows"]
+    notes = {x["key"]: " ".join(x["notes"]) for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"]}
+    for row_, category, bill in (("second_payer", "secondary_not_billed", "ZZ00T0781"), ("open_balance", "open_balance_in_window", "ZZ00T0782")):
+        r = got[row_]
+        assert (r["on_patient_n"], r["on_patient_cents"], r["gap_n"], r["gap_cents"], r["listed_n"]) == (1, 9000, 1, 9000, 0), (row_, r)
+        assert [(x["key"][:9], x["cents"]) for x in sc.audit_lists(kind.conn, "gap", limit=100) if x["category"] == category] == [(bill, 9000)]
+        said = notes[row_]
+        assert "$90 of this row is 1 service" in said and "whole allowed amount on the patient" in said and "\u2014" not in said, said
+
+
+def test_a_row_the_rules_before_stored_still_says_they_were_counted_apart(kind):
+    """An audit by version 5's rules counted these shares apart, and its row is the newest until the week's audit runs: its words
+    say so, never that they are money of the row."""
+    c = kind.conn
+    answer(c, 781, "2026-09-25", 0, ON_PATIENT)
+    with_second(c, 781)
+    _r, said = second_row(kind)
+    assert "of this row is" in said and "Not counted" not in said, said
+    au = sc.meta_get(kind.conn, "selfcheck:audit", {})
+    au["latest"]["audit_version"] = "5"
+    sc.meta_set(kind.conn, "selfcheck:audit", au)
+    kind.conn.commit()
+    row_ = next(x for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"] if x["key"] == "second_payer")
+    was = " ".join(row_["notes"])
+    assert "of this row is" not in was and "put wholly on the patient" in was and "Not counted" in was, was
 
 
 @pytest.mark.parametrize("why", ["second_answered", "second_answered_status_1", "second_in_ema", "patient_paid",
-                                 "patient_paid_all_but_a_dollar", "closed", "medicaid",
-                                 "self_pay", "no_second", "same_company", "taken_back", "paid_since", "too_soon", "past_the_limit",
-                                 "listed", "decided", "token"])
-def test_a_share_all_on_the_patient_is_not_named_where_nothing_is_left_to_ask(kind, why):
+                                 "patient_paid_all_but_a_dollar", "medicaid",
+                                 "self_pay", "no_second", "same_company", "taken_back", "paid_since", "too_soon",
+                                 "too_soon_after_a_crossover", "past_the_limit", "token"])
+def test_a_share_all_on_the_patient_is_no_line_where_nothing_is_left_to_ask(kind, why):
     """Each reason that leaves nothing to ask a second payer: it answered (as second payer, with claim status 1, or in EMA alone);
-    the patient paid; EMA holds nothing open; Medicaid is second (it pays only up to its own rate, and its member is never
-    billed), the patient is, nobody is, or the first payer's own company is; the first payer took its answer back, or paid since;
-    fewer than 45 days have passed; its filing limit has; an item holds the service, or a person decided it; $1 is left."""
+    the patient paid; Medicaid is second (it pays only up to its own rate, and its member is never billed), the patient is, nobody
+    is, or the first payer's own company is; the first payer took its answer back, or paid since; fewer than 30 days have passed, or
+    45 where the first payer sent the claim on; its filing limit has; $1 is left."""
     c = kind.conn
-    n, day, put, svc, line = 783, "2026-09-25", ON_PATIENT, SVC, {}
+    n, day, put, svc, line, status = 783, "2026-09-25", ON_PATIENT, SVC, {}, "1"
     if why == "too_soon":
-        day = "2026-10-20"
+        day = "2026-10-25"
+    if why == "too_soon_after_a_crossover":
+        day, status = "2026-10-20", "19"
     if why == "past_the_limit":
         svc, day = "2025-01-10", "2025-01-25"
     if why == "token":
         put = [("CO", "45", 149), ("PR", "1", 1)]
         line = {"balance": 100}
-    answer(c, n, day, 0, put, svc=svc)
+    answer(c, n, day, 0, put, svc=svc, status=status)
     second = {"medicaid": "KENTUCKY MEDICAID", "self_pay": "SELF PAY", "no_second": None,
               "same_company": "TESTCARE HEALTH"}.get(why, "OTHERCARE PLAN")
-    line = {"patient_paid": {"pat_paid_joined": 9000}, "patient_paid_all_but_a_dollar": {"pat_paid_joined": 8900},
-            "closed": {"balance": 0}}.get(why, line)
+    line = {"patient_paid": {"pat_paid_joined": 9000}, "patient_paid_all_but_a_dollar": {"pat_paid_joined": 8900}}.get(why, line)
     with_second(c, n, second, svc=svc, **line)
     if why in ("second_answered", "second_answered_status_1"):
         answer(c, n, "2026-10-05", 0, [("OA", "23", 60), ("PR", "1", 90)], svc=svc,
@@ -1841,12 +1865,23 @@ def test_a_share_all_on_the_patient_is_not_named_where_nothing_is_left_to_ask(ki
         back(c, f"ZZ00T{n:04d}C001", "2026-10-05", "99213", 150, 0, put, svc=svc)
     elif why == "paid_since":
         answer(c, n, "2026-10-05", 90, [("CO", "45", 60)], svc=svc)
-    elif why in ("listed", "decided"):
-        add_item(c, "F-783", signal="SECONDARY_NOT_BILLED", category="secondary", patient_control_number=f"ZZ00T{n:04d}C001",
-                 service_date=svc, payment_date=day, procedure_code="99213",
-                 **({"status": "lost", "work_state": "done"} if why == "decided" else {"work_state": "work_now"}))
     r, said = second_row(kind)
-    assert (r["on_patient_n"], r["on_patient_cents"]) == (0, 0) and "put wholly on the patient" not in said, (r, said)
+    assert (r["on_patient_n"], r["on_patient_cents"], r["gap_n"], r["listed_n"], r["held_n"]) == (0, 0, 0, 0, 0), (why, r)
+    assert "on the patient" not in said, said
+    past = next(x for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"] if x["key"] == "second_payer")["past"]
+    assert (past["n"], past["cents"]) == ((1, 9000) if why == "past_the_limit" else (0, 0)), (why, past)
+
+
+@pytest.mark.parametrize("decided,held", [(False, "listed"), (True, "held")])
+def test_the_item_of_a_share_all_on_the_patient_holds_its_line(kind, decided, held):
+    """Detection's item of the service holds the line, and so does a person's decision on it."""
+    c = kind.conn
+    answer(c, 783, "2026-09-25", 0, ON_PATIENT)
+    with_second(c, 783)
+    add_item(c, "F-783", signal="SECONDARY_NOT_BILLED", category="secondary", patient_control_number="ZZ00T0783C001", service_date=SVC,
+             payment_date="2026-09-25", procedure_code="99213", **({"status": "lost", "work_state": "done"} if decided else {"work_state": "work_now"}))
+    r, _said = second_row(kind)
+    assert (r[held + "_n"], r[held + "_cents"], r["gap_n"], r["on_patient_n"], r["on_patient_cents"]) == (1, 9000, 0, 1, 9000), r
 
 
 @pytest.mark.parametrize("cents,want", [(9000, ("2026-09-25", 9000)), (101, ("2026-09-25", 101)), (100, None), (0, None)])
@@ -1855,18 +1890,19 @@ def test_a_dollar_or_less_on_the_patient_is_no_share_at_all(cents, want):
     assert sc._put_on_patient(ans, *sc._group_kind("TESTCARE HEALTH", "12")) == want
 
 
-def test_a_share_all_on_the_patient_is_named_at_what_is_left_of_it(kind):
+def test_a_share_all_on_the_patient_is_worth_what_is_left_of_it(kind):
     """The first payer put $90 on the patient, who paid $30 of it: $60 is left (791). EMA holds $50 of it open: $50 (792). Answered
-    twice, the newest answer's share counts, never both (793). G2211 is the owner's question, on no list: not named (794)."""
+    twice, the newest answer's share counts, never both (793). G2211 is the owner's question, on no list: no line (794). EMA wrote
+    the $90 off (its balance is $0, with nothing from the patient or a second payer): still that payer's to answer (795)."""
     c = kind.conn
-    for n, line in ((791, {"pat_paid_joined": 3000}), (792, {"balance": 5000}), (793, {})):
+    for n, line in ((791, {"pat_paid_joined": 3000}), (792, {"balance": 5000}), (793, {}), (795, {"balance": 0, "noncontractual": 9000})):
         answer(c, n, "2026-09-25", 0, ON_PATIENT)
         with_second(c, n, **line)
     answer(c, 793, "2026-10-01", 0, [("CO", "45", 80), ("PR", "1", 70)])
     answer(c, 794, "2026-09-25", 0, [("CO", "45", 134), ("PR", "1", 16)], code="G2211")
     with_second(c, 794, cpt="G2211", balance=1600)
     r, _said = second_row(kind)
-    assert (r["on_patient_n"], r["on_patient_cents"]) == (3, 6000 + 5000 + 7000)
+    assert (r["on_patient_n"], r["on_patient_cents"], r["gap_n"], r["gap_cents"]) == (4, 6000 + 5000 + 7000 + 9000, 4, 27000)
 
 
 def test_what_the_second_payer_said_decides_whether_its_denied_share_is_a_line(kind):

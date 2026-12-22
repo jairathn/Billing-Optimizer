@@ -283,6 +283,33 @@ def test_rule5_a_split_claim_measured_across_its_halves(store):
     assert (a["action"], a["counts_as_recovery"], a["paid_cents"]) == ("close_with_proof", False, 0)
 
 
+@pytest.mark.parametrize("second,want", [
+    (200.00, ("close_with_proof", None)),       # $350.00 of $350.00
+    (190.00, ("close_with_proof", None)),       # $10.00 short: 2.9 percent, no short payment
+    (189.00, ("reclassify", 1100)),             # $11.00 short: 3.1 percent, listed at that
+    (100.00, ("reclassify", 10000)),
+])
+def test_rule5_the_halves_of_a_split_line_pay_it_within_the_same_three_percent(store, second, want):
+    """The two halves together are held to what makes a short payment (3 percent and $1): closed under it, else the rest is asked for,
+    once. (95 percent closed it before: $17.00 of $350.00 read as paid.)"""
+    lks = remit(store, "2026-03-20", [cl("CB0000513C017", [ln("77600", 819.53, 150.00, 150.00, [("CO", "45", 669.53)], lcn="1")], rem=["MA15"]),
+                                      cl("CB0000513C017", [ln("77600", 819.53, second, second, [("CO", "45", 819.53 - second)], lcn="1")],
+                                         rem=["MA15"])], trace="TRCSPLIT2")
+    a = only(ar.same_day_answers(store.conn, [item(store, lks[0], "UNDERPAID_VS_OWN_RATE", "underpayment", expected=35000, shortfall=20000)]))
+    assert (a["action"], a.get("shortfall_cents") or None) == want, a
+
+
+@pytest.mark.parametrize("missing,size", [(100, 100), (99, None)])
+def test_rule5_a_dollar_still_missing_on_a_split_line_is_asked_for(store, missing, size):
+    """A small line in two halves: $1 still missing is asked for, 99 cents is rounding (the owner's decision of 22 Dec 2026)."""
+    second = 20.00 - missing / 100
+    lks = remit(store, "2026-03-20", [cl("CB0000523C017", [ln("77401", 36.50, 5.00, 5.00, [("CO", "45", 31.50)], lcn="1")], rem=["MA15"]),
+                                      cl("CB0000523C017", [ln("77401", 36.50, second, second, [("CO", "45", 36.50 - second)], lcn="1")],
+                                         rem=["MA15"])], trace="TRCSPLIT3")
+    a = only(ar.same_day_answers(store.conn, [item(store, lks[0], "UNDERPAID_VS_OWN_RATE", "underpayment", expected=2500, shortfall=2000)]))
+    assert (a["action"], a.get("shortfall_cents") or None) == (("reclassify", size) if size else ("close_with_proof", None)), a
+
+
 def test_rule5_a_line_dropped_on_the_practices_corrected_claim_is_done(store):
     lks = remit(store, "2026-03-20", [cl("CB0000504C017", [ln("77401", 36.50, 0, None, [("CO", "151", 36.50)], lcn="1"),
                                                            ln("77401", 36.50, 0, None, [("CO", "151", 36.50)], mods=("59",), lcn="2")])])

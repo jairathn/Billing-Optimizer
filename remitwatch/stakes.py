@@ -352,8 +352,14 @@ def retire_remainders(det: Any) -> None:
         from . import runlog
         runlog.caught(exc, "stakes:c5_left_out", level="warning")         # their items are then kept as before
         return
-    for lk, cls in (got.get("pricing_remainder") or {}).get("keys") or []:
+    pr = got.get("pricing_remainder") or {}
+    for lk, cls in pr.get("keys") or []:
         retire(det, _fid("EMA_DENIED", lk, cls), "ema_pricing_remainder", 0)
+    for lk, cls, grp in pr.get("payer_keys") or []:         # a claim's other payer had an item of its own (ema_denials)
+        if [lk, cls] in pr["keys"]:
+            det._retire(_fid("EMA_DENIED", lk, cls, grp), "ema_pricing_remainder")      # (counted just above)
+        else:
+            retire(det, _fid("EMA_DENIED", lk, cls, grp), "ema_pricing_remainder", 0)
 
 
 # ------------------------------------------------------------------------------------- the same patient's other claims
@@ -658,7 +664,8 @@ def settle_em25(det: Any) -> None:
             dc = max(seen.get((grp, year, code), 0), nc)
             if nc < EM25_MIN_LINES or nc / dc < EM25_MIN_SHARE:
                 for l, allowed, _rate, r, one_off in mine:
-                    det._emit_underpaid(l, allowed, r, one_off)
+                    if one_off:                 # (none: the half is under a bundling reason, part_cut.hold: its own item follows)
+                        det._emit_underpaid(l, allowed, r, one_off)
                 continue
             hs += mine
             n += nc
@@ -677,6 +684,7 @@ def settle_em25(det: Any) -> None:
             n, den, per[code] = n + nc - nc0, den + dc - dc0, [nc, dc]
             hs += tm
         from .detect import _fid
+        det.__dict__.setdefault("_em25_lines", set()).update(h[0]["line_key"] for h in hs)     # (part_cut.settle: no item beside it)
         for l, allowed, rate, _r, _o in hs:
             # the line's one-off leaves by rule: its dollars are on the owner's question (key below)
             retire(det, _fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), "em25_policy", rate - allowed)
@@ -705,7 +713,9 @@ def settle_em25(det: Any) -> None:
 def _thin_unlisted(det: Any, thin: list) -> None:
     """Halved visits with 25 on a rate fewer than 20 lines back that no owner's question took: unlisted (a thin rate calls
     no line short), counted with their dollars so the run's log shows what is left."""
-    for _l, allowed, rate, _r, _o in thin:
+    for _l, allowed, rate, _r, one_off in thin:
+        if not one_off:
+            continue                    # (its half is under a bundling reason: part_cut.settle reads the payer's own price)
         det.ema_counts["em25_thin_unlisted"] += 1
         det.ema_counts["em25_thin_unlisted_cents"] += rate - allowed
 

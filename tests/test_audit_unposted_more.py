@@ -1575,18 +1575,20 @@ def test_np11_guard_with_a_trusted_link_the_recovery_is_explained_as_before(worl
 
 def test_np11_a_recovery_that_does_not_match_the_money_added_is_never_netted(world, monkeypatch):
     """The payer added $5 to the line and kept back $20: the two do not match (C4 nets only to $1), so the recovery is no
-    own offset. EMA posted the $90 deposit of the $110 the claim was paid: $20 short, still money to post (no item: C4's
-    posted-short floor), as before."""
+    own offset. EMA posted the $90 deposit of the $110 the claim was paid: $20 short, still money to post. C4 lists it (from $1
+    since the owner's decision of 22 Dec 2026; its $25 floor left it a gap no item held), so the audit holds it."""
     o = posted_after(world, monkeypatch, conflict=True, added=5)
-    assert [g[:3] for g in o["gaps"]] == [gap(101, 2000, "posted_short")[:3]], (o["gaps"], o["row"])
-    assert not o["row"].get("explained_cents"), o["row"]
+    assert o["items"] == [(2000, "work_now", "post_payment")]
+    assert o["gaps"] == [] and not o["row"].get("explained_cents"), (o["gaps"], o["row"])
 
 
-def test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_longer_netted(world, monkeypatch):
+@pytest.mark.parametrize("linked", [False, True], ids=["link_in_conflict", "linked"])
+def test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_longer_netted(world, monkeypatch, linked):
     """The payer reversed claim 101 on 1 Apr ($110, the $20 it had added and kept back among it) and answered it again at
     $100; EMA posted all of it ($80 in all). The P4 payment is no longer the payer's last word, so C4 no longer nets the $20
-    (its bring-back), and neither does the audit: the payer took that $20 twice, and it stays counted (C4's $25 floor lists
-    nothing: a gap), never explained away."""
+    (its bring-back), and neither does the audit: the payer took that $20 twice, and it stays counted, never explained away.
+    With a link it can read, C4 lists it (from $1 since the owner's decision of 22 Dec 2026); with the link in conflict C4 sees
+    nothing of the claim in EMA, both checks are posted in full, and the $20 is a gap no item holds."""
     w = world
     rows, pcns = [], []
     own_recovery(w.s, rows, pcns)
@@ -1602,11 +1604,13 @@ def test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_long
     pcns += [102]
     frame(w.s, rows, pcns)
     G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
-    w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
-    w.s.conn.commit()
+    if not linked:
+        w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
+        w.s.conn.commit()
     G.run(w.s, today=TODAY)
     o = observe(w, TODAY, monkeypatch)
-    assert [g[:3] for g in o["gaps"]] == [gap(101, 2000, "posted_short")[:3]], (o["gaps"], o["row"])
+    assert items(w) == ([(2000, "work_now", "post_payment")] if linked else []), items(w)
+    assert [g[:3] for g in o["gaps"]] == ([] if linked else [gap(101, 2000, "posted_short")[:3]]), (o["gaps"], o["row"])
     assert not o["row"].get("explained_cents"), o["row"]
 
 

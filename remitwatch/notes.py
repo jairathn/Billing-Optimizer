@@ -34,6 +34,7 @@ from html.parser import HTMLParser
 from email.message import EmailMessage
 from typing import Any
 
+from . import part_cut
 from .appeals import DOWNCODE_LETTER_SIGNALS, HELD_WORDS, PRACTICE, build_packet, global_modifier, global_period_remarks, money
 from .codes import EM_CODES
 
@@ -314,6 +315,22 @@ def dispute_context(detail: dict) -> dict:
                  f"{', '.join(ev.get('same_day_codes') or []) or 'on the claim'}. The appeal must show it was distinct: a separate "
                  "lesion, site or session, or an add-on reported with its primary procedure.")
         mode = "procedure"
+    elif sig == part_cut.SIGNAL:
+        # cut in part as bundled: the question the item's step and letter argue
+        w = part_cut.of(f).get("with") or {}
+        beside = w.get("code") or " and ".join(p["code"] for p in part_cut._named(f)) or "another service of that day the remittance does not name"
+        issue = (f"The payer took a part off {code} as bundled with {beside}. The request must show the two were separate services: "
+                 "another problem, another lesion or specimen, another site or session. If one was a part of the other, recommend "
+                 "against it.")
+        at = part_cut.decided(f)
+        if at:
+            issue = (f"The payer took a part off {code} as bundled with {beside}. The request must show that the {at[1]}, a surgery with a "
+                     f"90-day global period, was decided at the {at[0]} (modifier 57). If it was already planned before that visit, such as at "
+                     "a biopsy visit, recommend against it.")
+        if w.get("gone"):
+            issue = (f"The payer took a part off {code} as bundled with {beside}, and has taken back its payment for {beside} since, so it pays "
+                     f"nothing for it now. The request rests on that: the note only has to show that {code} was done.")
+        mode = "modifier_25" if "visit" in (part_cut.kind(code), part_cut.kind(w.get("code"))) else "procedure"
     elif sig.startswith("EM_BUNDLED"):
         issue = (f"The payer denied the visit {code} (modifiers {f.get('modifiers') or 'none'}) as included in the same-day procedure(s) "
                  f"{', '.join(ev.get('same_day_codes') or []) or 'on the claim'}.")

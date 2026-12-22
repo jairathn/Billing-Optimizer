@@ -93,16 +93,19 @@ def test_k10_the_first_payment_taken_back_after_the_corrected_claim_paid_is_no_w
 
 
 def test_k10_control_both_payments_taken_back_stays_listed(world):
-    """Control: the payer took back both payments ($1,888.82). Nothing of the day stands: the takeback is work."""
+    """Control: the payer took back both payments ($1,888.82). Nothing of the day stands: the takeback is work. The practice is
+    owed each service once, so each has one item, its newest payment's, with the first payment named on it (the review of
+    release 3; it was two items a service, $1,811.26 for services worth $922.78)."""
     store, _lg = world
     svc, cid = D(2026, 1, 5), F.claim_id(1)
     first_and_corrected(store, cid, svc)
     recoup(store, "880000103", svc + dt.timedelta(days=69), f"PC100 {cid}", 1888.82)
     run(store, today="2026-09-01")
     got = listed(store, "TAKEBACK")
-    # every payment of 14040 and 17311 is listed (99213's is named on its own denial item of the original claim)
-    assert sorted(r["procedure_code"] for r in got) == ["14040", "14040", "17311", "17311"], brief(items(store, "TAKEBACK"))
-    assert sum(r["shortfall_cents"] for r in got) == 181126, brief(got)
+    # 14040 and 17311 are listed (99213's payment is named on its own denial item of the original claim)
+    assert sorted(r["procedure_code"] for r in got) == ["14040", "17311"], brief(items(store, "TAKEBACK"))
+    assert sum(r["shortfall_cents"] for r in got) == 92278, brief(got)
+    assert sorted(b["cents"] for r in got for b in json.loads(r["evidence"])["taken_back"]["before"]) == [28175, 60673], brief(got)
     assert not any(r["state_rule"] == "takeback_netted" for r in items(store, "TAKEBACK"))
 
 

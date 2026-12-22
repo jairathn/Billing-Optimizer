@@ -185,8 +185,34 @@ twice). Follow-ups that fall due in those days go after the cutover.
    sends faxes from now on.
 4. Dropbox app console, Settings, Webhooks: replace the Vercel address with `https://<SITE_ADDRESS>/api/dropbox/webhook`.
 5. ModMed: register `https://<SITE_ADDRESS>/.well-known/jwks.json` as the app's key address (and keep `MODMED_CLIENT_ID`).
-6. Turn the Vercel project off (delete it, or remove its environment variables and redeploy), so that two sites never
-   pull the same files or send the same fax.
+6. Turn the Vercel project off (below), so that two sites never pull the same files or send the same fax.
+
+### Turning the Vercel site off (the owner's decision of 22 Dec 2026)
+
+The server does all that the Vercel site did: it reads the files, analyses every day, sends the mail and the faxes, and
+is where the billers work. Nothing on the server reads the Vercel site or its folder once the move is done. Three
+addresses may still point at the old site, so check them first:
+
+1. Staff open the server's address. A bookmark of the old one stops working.
+2. Dropbox app console, Settings, Webhooks: the server's address is there (`https://<SITE_ADDRESS>/api/dropbox/webhook`),
+   and the Vercel one is removed.
+3. ModMed, only if the app was registered with a key address: it is the server's
+   (`https://<SITE_ADDRESS>/.well-known/jwks.json`). ModMed reads the key there, so with the old address the visit notes
+   stop. If the key itself was given to ModMed, there is nothing to change.
+
+Then, in Vercel: the project, Settings, General, Delete Project. Its page stops answering, it no longer builds each new
+version, and its daily call for the fax line ends. That call does nothing while the server sends the faxes. If Vercel has
+`REMITWATCH_FAX_SENDER=serverless`, the faxes go out from there: give the server the fax settings first and remove that name
+on both sites (`configure.sh`; the server is the sender by default).
+
+- **Do not revoke a key or a password because it was on Vercel.** The server uses the same ones: the Dropbox app's access,
+  the Claude key, the mail and fax passwords. To replace one, make the new one, set it on the server (`configure.sh`), see
+  a cycle finish, and only then revoke the old one.
+- **Keep the site's folder in Dropbox for now** (`/RemitWatch-state`). It holds the old site's store, with patient data,
+  and the server never reads it. When the site has been off for a month and nobody missed anything, delete the folder in
+  Dropbox.
+- Tell whoever works on the code that it is off. The parts only that site used can then go: `vercel.json`, `api/`, the
+  serverless cycle and its store image, and the test environment with Vercel's SQLite.
 
 ## What carries over, and what does not
 

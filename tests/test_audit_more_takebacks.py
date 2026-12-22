@@ -502,8 +502,8 @@ def _svc_line(code: str, charge: str, paid: str, billed: str = "") -> str:
 @pytest.mark.parametrize("case", ["one_of_two", "two_stages", "paid_twice"])
 def test_detection_and_the_audit_read_a_takeback_filed_under_another_code_alike(tmp_path, wkind, case):
     """The review of TB14, read by detection and by the audit from remittance files. (i) 11102 $90 and 11103 answered as
-    11102 $50 on one answer, the $50 taken back under 11102: detection lists a TAKEBACK (beside the code change), and the
-    audit lists $50 under 11103. (iii) the two Mohs stages answered as 17311 on one answer ($600, $300), the $300 taken back
+    11102 $50 on one answer, the $50 taken back under 11102: detection lists a TAKEBACK (the code change was measured on the
+    payment that is gone: the service is one item, the review of release 3), and the audit lists $50 under 11103. (iii) the two Mohs stages answered as 17311 on one answer ($600, $300), the $300 taken back
     with SVC06 17312: a TAKEBACK, and $300 listed under 17312. 17311 paid $200 on two answers and $200 taken back with
     SVC06 17312: a duplicate returned, nothing listed by either."""
     w = World(tmp_path, wkind)
@@ -514,7 +514,7 @@ def test_detection_and_the_audit_read_a_takeback_filed_under_another_code_alike(
         w.remit([_answer_as(bill, "1", "250.00", "140.00", _svc_line("11102", "150.00", "90.00")
                             + _svc_line("11102", "100.00", "50.00", "11103"), "12")], "20260520", **TESTCARE)
         w.remit([_answer_as(bill, "22", "-100.00", "-50.00", _svc_line("11102", "-100.00", "-50.00"), "12")], "20260610", **TESTCARE)
-        want = ([("DOWNCODE_SVC06", "work_now"), ("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 5000)])
+        want = ([("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 5000)])
     else:
         w.remit(clean_visits(1, 25, "17311", "900.00", "600.00") + clean_visits(30, 25, "17312", "450.00", "300.00"), "20260301",
                 **TESTCARE)
@@ -1570,17 +1570,17 @@ def test_two_takebacks_on_the_newest_day_are_read_in_the_order_of_their_keys(kin
 
 @pytest.mark.parametrize("wkind", ["file", "compact"])
 @pytest.mark.parametrize("case,want", [
-    ("taken_again", ([("TAKEBACK", "work_now"), ("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
-    ("taken_again_by_umr", ([("TAKEBACK", "work_now"), ("TAKEBACK", "work_now")],
-                            [("listed", "taken_back_in_window", 11760)])),
+    ("taken_again", ([("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
+    ("taken_again_by_umr", ([("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
     ("repaid_stands", ([], [])),
 ])
 def test_detection_and_the_audit_read_a_repayment_its_companys_reversal_took_again_alike(tmp_path, wkind, case, want):
     """The fifth review of takebacks-2, the price, read by detection and by the audit. UMR's usual for 99214 is $80. UMR
     paid C024's visit $117.60 on Apr 20 (PC300B) and Wausau reversed it on May 1 naming PC300B; UMR paid it again on May
-    20 (PC300C) and Wausau reversed that on Jun 10 naming PC300C. Detection lists both TAKEBACKs in Work now, and the
-    audit lists $117.60, one payment's worth, as when UMR takes both back itself (it listed $80: UMR's usual, read as
-    the price of a repayment that no longer stood). A repayment not taken again settles the service in both."""
+    20 (PC300C) and Wausau reversed that on Jun 10 naming PC300C. The visit is owed once: detection lists one TAKEBACK in Work
+    now, the newest payment's (it listed one for each payment before the review of release 3), and the audit lists $117.60,
+    one payment's worth, as when UMR takes both back itself (it listed $80: UMR's usual, read as the price of a repayment
+    that no longer stood). A repayment not taken again settles the service in both."""
     w = World(tmp_path, wkind)
     pcn = f"{WORLD_BILL}C024"
     rev = UMR if case.endswith("_by_umr") else WAUSAU

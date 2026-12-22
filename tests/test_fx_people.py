@@ -982,18 +982,26 @@ def test_f1need_a_primarys_takeback_keeps_its_own_words(tmp_path, tbkind):
 
 def test_f1need_a_medicaid_plans_share_taken_back_is_never_billed_to_its_member(tmp_path, tbkind):
     """The same takeback by the member's Medicaid plan as second payer: Medicaid's payment is payment in full, so the
-    share is not the member's. Inside the plan's window the item stays the takeback's own work (find out why, dispute it,
-    or find the plan that covered the day); past it, nothing can be recovered (expired). Neither says bill the patient."""
+    share is not the member's. Inside the plan's windows the item stays the takeback's own work (find out why, dispute it
+    or send the claim again, or find the plan that covered the day): Kentucky Medicaid takes a new claim for 12 months from
+    the service (the owner's decision of 22 Dec 2026), so the item outlives the 30 days to dispute; past both, nothing can
+    be recovered (expired). None of them says bill the patient."""
     from remitwatch import story
     from remitwatch import states as S
     w, r = _taken_back_item(tmp_path, tbkind, gap={"payer": "KENTUCKY MEDICAID", "payer_id": "TMCD1"}, today="2026-08-10")
     assert r["payer_kind"] == "medicaid", r["payer_kind"]
     assert not S.second_share_back(r), "a Medicaid plan's share is never billed to its member (Billed the patient does not apply)"
     assert (r["work_state"], r["state_rule"]) == ("work_now", "fees"), r["state_basis"]
-    assert "a Medicaid member is not billed for it" in r["state_basis"] and "bill the patient" not in r["state_basis"], r["state_basis"]
+    assert "A Medicaid member is not billed for it" in r["state_basis"] and "bill the patient" not in r["state_basis"], r["state_basis"]
     nxt = story.explain(w.store.conn, r["finding_id"], today="2026-08-10")["next_step"]
     assert nxt["route"] == "fees" and "Bill the patient" not in nxt["action"], nxt["action"]
     w.run("r2", today="2026-09-20")
+    (later,) = w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")
+    assert later["work_state"] == "work_now" and "send a corrected or new claim by Apr 1, 2027" in later["state_basis"], later["state_basis"]
+    assert "A Medicaid member is not billed for it" in later["state_basis"] and "bill the patient" not in later["state_basis"], later["state_basis"]
+    nxt = story.explain(w.store.conn, later["finding_id"], today="2026-09-20")["next_step"]
+    assert nxt["route"] == "fees" and "Bill the patient" not in nxt["action"], nxt["action"]
+    w.run("r3", today="2027-04-10")
     (late,) = w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")
     assert late["work_state"] == "expired" and "bill the patient" not in (late["state_basis"] or ""), late["state_basis"]
     w.store.close()

@@ -112,6 +112,7 @@ const SIGNAL_HELP = {
   NO_ANSWER:'EMA shows the claim sent and unpaid, and no remittance answers it. Look it up on the payer\'s portal or call. If the payer has no record of it, send it again by the first-filing limit that the item\'s filing window gives.',
   REJECTED_PRE_PAYER:'EMA shows the claim rejected before it reached the payer (at the clearinghouse), or still waiting in its print batch, never sent. Correct it in EMA, or print it, and send it before the filing date shown.',
   UNDERPAID_VS_OWN_RATE:'Allowed below the payer\'s own usual rate for this code and provider type, with no reduction reason reported.',
+  BUNDLED_IN_PART:'Paid in part, and the rest taken off as bundled (CO-97, B10, 234 or 236), usually the exact price of another service of that day. It looks like a normal write-down. If the note shows two separate services, the cut is owed.',
   MPPR_EXCESS:'Multiple-procedure reduction deeper than policy, or applied to an add-on code.',
   FEE_SKIM:'Payment fees withheld from the remittance (Zelis transaction fees, origination fees). Opt out: demand fee-free standard EFT.',
   TAKEBACK:'Overpayment recovery withheld from a later remittance (PLB WO). Review the reason and the recoupment notice.',

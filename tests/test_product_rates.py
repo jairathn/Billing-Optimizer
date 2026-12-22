@@ -221,7 +221,7 @@ def test_the_lines_derived_values_are_pinned():
     assert detect.LINE_DERIVED == ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan",
                                    "month", "provider_tier", "surg_rank", "surg_count", "clean", "office_837", "iprod",
                                    "rate_base")
-    assert detect.DETECT_RULES == "2.13"
+    assert detect.DETECT_RULES == "2.14"
 
 
 def test_each_line_carries_its_product_and_rate_base(tmp_path, kind):

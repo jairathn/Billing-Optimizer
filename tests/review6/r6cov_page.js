@@ -14,7 +14,8 @@ const [port, user, pass] = process.argv.slice(2);
     page.on('response', r => { if (r.status() >= 400) failed.push(r.status() + ' ' + r.url()); });
     await page.goto(`http://127.0.0.1:${port}/#data`);
     await page.waitForFunction(() => /What is loaded/.test((document.querySelector('#view') || {}).innerText || ''), null, { timeout: 20000 });
-    await page.waitForTimeout(500);
+    await page.waitForLoadState('networkidle');       // the weeks are drawn once their own answer is in, however long it takes
+    await page.waitForTimeout(100);
     out[name] = await page.evaluate(() => {
       const panels = [...document.querySelectorAll('#view .panel')];
       const ema = panels.find(p => /EMA charge exports that miss visits/.test((p.querySelector('h2') || {}).innerText || ''));

@@ -99,26 +99,29 @@ def test_a_line_allowed_below_the_rate_and_put_on_the_copay_is_listed_at_the_gap
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_rate_rules_still_hold_for_a_line_on_the_patient(tmp_path, kind):
-    """Allowed at the full rate on the deductible: nothing short. Below the rate by under 5 percent: no item, as for a paid
-    line. A part of the allowed amount on the patient and the rest denied ($0 paid, PR-1 short of the allowed amount): not
-    a rate question for this rule."""
+    """Allowed at the full rate on the deductible: nothing short. Below the rate by under 3 percent: no item, as for a paid
+    line; by 4 percent it is listed, as a paid line is (the owner's decision of 22 Dec 2026: from 3 percent, not 5). A part
+    of the allowed amount on the patient and the rest denied ($0 paid, PR-1 short of the allowed amount): not a rate
+    question for this rule."""
     s = _store(tmp_path, kind)
     base(s, tmp_path)
     _remits(s, tmp_path, [
         bill(410, svc("99213", "156.00", "0.00", "94.00", "CAS*PR*1*94.00~CAS*CO*45*62.00~"), pr="94.00"),
-        bill(411, svc("99213", "156.00", "0.00", "90.00", "CAS*PR*1*90.00~CAS*CO*45*66.00~"), pr="90.00"),
+        bill(411, svc("99213", "156.00", "0.00", "91.50", "CAS*PR*1*91.50~CAS*CO*45*64.50~"), pr="91.50"),
+        bill(413, svc("99213", "156.00", "0.00", "90.00", "CAS*PR*1*90.00~CAS*CO*45*66.00~"), pr="90.00"),
         bill(412, svc("99213", "156.00", "0.00", "76.00", "CAS*PR*1*40.00~CAS*CO*45*80.00~CAS*CO*16*36.00~"), pr="40.00"),
     ], "20260515")
     rows = run(s, today=TODAY)
     for i in (410, 411, 412):
         assert not one(rows, i), (i, one(rows, i))
+    assert [x["shortfall_cents"] for x in one(rows, 413)] == [400], one(rows, 413)
     s.close()
 
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_no_dollar_floor_for_a_line_on_the_patient_and_the_floor_stays_for_a_paid_line(tmp_path, kind):
     """The owner set no dollar floor for these lines: $0.50 below a $3.00 rate (17 percent) is listed. A paid line $0.50
-    short keeps the $2.00 floor of a one-off appeal."""
+    short keeps the $1.00 floor of a one-off appeal (under a dollar is rounding: the owner's decision of 22 Dec 2026)."""
     s = _store(tmp_path, kind)
     _remits(s, tmp_path, _visits(300, 25, "36415", "10.00", "3.00"), "20260415")
     _remits(s, tmp_path, [

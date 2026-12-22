@@ -646,7 +646,7 @@ def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_
 
 @pytest.mark.parametrize("status", ["in_progress", "appealed"], ids=["started", "sent"])
 @pytest.mark.parametrize("more, rest", [
-    ([("99213", 150, 5, [("CO", "45", 145)], SVC, {"allowed": 5})], 0),
+    ([("99213", 150, 5, [("CO", "45", 145)], SVC, {"allowed": 5})], 4500),
     ([("99213", 150, 5, [("CO", "45", 105), ("OA", "23", 40)], SVC, {"allowed": 45})], 4500),
 ], ids=["five_more", "five_more_allowed_45"])
 def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_proof(kind, status, more, rest):
@@ -658,7 +658,9 @@ def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_p
     mode, which holds every automatic closure of the practice and kept the review listed at its $50 beside C003's own
     underpayment of $45 (allowed $45): $95 on the lists for $45 of money. The closure now names the newest payment that
     answered the review's claims again (its claim and trace): the checks pass, the review is paid with the $5 it brought,
-    and the rest is on C003's own item alone, as when the review is marked Lost."""
+    and the rest is on C003's own item alone, as when the review is marked Lost. The rest is $45 whichever way the payer states
+    the $5: as an allowed amount of its own beside the $40 (the two payments add up, the owner's decision 2 of 22 Dec 2026:
+    until then that case left an open item of $0) or as $45 in all."""
     _paid_in_a_review(kind.conn, "routine", 40)
     detect(kind)
     c = kind.conn

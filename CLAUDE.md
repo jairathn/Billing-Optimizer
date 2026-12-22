@@ -6,7 +6,9 @@ Production report), and turns them into a worklist: claims that are losing money
 its evidence, its verdict and its exact next step, and claims that look open but were already worked or settled, which
 must not cost anyone time. It runs itself every day on two hosts from the same code: a server (AWS, Docker, store on
 disk) and a serverless site (Vercel, store image in a private Dropbox folder). The billers and the practice manager use
-it in a browser; the software is meant to become the source of truth, so a silent mistake is the worst kind.
+it in a browser; the software is meant to become the source of truth, so a silent mistake is the worst kind. The Vercel
+site is being retired (the owner's decision of 22 Dec 2026; docs/SERVER_RUNBOOK.md, "Turning the Vercel site off"): until
+it is off, main still deploys it, so its code and its tests stay, and nothing new is built for it alone.
 
 Read this file first, then plans/HANDOFF.md (its newest block says where the work stands and the plan), and
 docs/TROUBLESHOOTING.md when something is wrong. README.md and ARCHITECTURE.md describe the product and the design in
@@ -127,7 +129,8 @@ The store
   (serving.sqlite.gz), the journal of people's actions, locks and budgets.
 Analysis (rules only)
 - detect.py: the detection run, in the order of the design's amendment 4.5; its save keeps people's work. archive_rules.py:
-  what the 835 archive alone proves. ema_checks.py: what EMA's reports add. states.py: the one place an item's state is
+  what the 835 archive alone proves. part_cut.py: a paid line with a part cut as "bundled", its rule and its words.
+  ema_checks.py: what EMA's reports add. states.py: the one place an item's state is
   decided (work now, waiting, done, accepted, expired, can't check). story.py: each item's story, verdict and next step.
   codes.py, fees.py, pfs.py, mpfs.py, ascfs.py, ascrates.py: reference tables. alerts.py, insights.py, report.py: alerts, the
   home screen, the weekly summary. activity.py, calculator.py: the owner's provider and practice figures. results.py:
@@ -193,13 +196,16 @@ its check is rebuilt once, a lock left by a dead run is removed). It never edits
   install (requirements.txt pins every one, the owner's decision of 5 Dec 2026; install the same file in the two
   environments below). To move a version, change it in requirements.txt on a branch and run all four with it: FastAPI
   and Starlette change behaviour between versions.
-- Python 3.12 with SQLite 3.45: what the AWS image (python:3.12-slim) and CI run. SQL must not name an outer table
+- Python 3.12 with SQLite 3.45: what the AWS image (python:3.12-slim) runs. SQL must not name an outer table
   inside a subquery's ORDER BY.
 - Python 3.11 with SQLite 3.40.0: Vercel's SQLite (`uv python install 3.11.1`; that build carries SQLite 3.40.0). No SQL
   function newer than 3.40 (unhex, octet_length, timediff, concat, concat_ws, string_agg, ORDER BY inside an aggregate,
   jsonb_*, IF() as a function). Only tests that serialize a store image may fail there (no Connection.serialize in
   that build; Vercel has it).
 - `node tests/calc_model_check.js` and `node tests/lab_review_check.js` when static/ changed.
+Run them on your own machine or in the session's container, in parts side by side. No push runs them for you: GitHub's check
+(.github/workflows/tests.yml, Python 3.12) starts only when a person starts it, since 22 Dec 2026 (the whole suite takes one
+to two and a half hours there, and every push had started one).
 Every bug gets a failing test first. Tests use invented data and cover edge cases: empty, duplicate, malformed, huge,
 unicode, leap-day and year-end dates, reversals, negative and zero amounts, two people acting at once, both hosts.
 

@@ -1990,15 +1990,17 @@ def test_the_unposted_line_counts_every_row_of_its_file(page_run):
     assert "1 payment the payer reported but never sent, $524 (ask the payer for it)" in text
 
 
-def test_the_unposted_line_names_what_the_25_dollar_floor_leaves_off_the_list(page_run):
-    """The money-gaps work, NP4 (a): a check EMA posted short by less than $25 (ema_checks.SHORT_MIN, the owner's to set)
-    is not listed. The Data tab's line names those payments and their dollars, so the floor is never silent."""
+def test_the_unposted_line_names_every_check_posted_short(page_run):
+    """A check EMA posted short is listed from $1.01 (the owner's decision of 22 Dec 2026), so the Data tab's line names two
+    kinds of payments, not posted and posted short, and no third kind too small to list. A figure an earlier run saved for that
+    kind (short_small_n) says nothing any more."""
     out, ans = page_run()
     data = json.loads(json.dumps(ans["/api/ema/data"]))
-    data["reconcile"]["c4"].update(short_small_n=2, short_small_cents=2730)
+    data["reconcile"]["c4"].update(short_n=2, short_cents=2730, short_small_n=2, short_small_cents=2730)
     out, _ = page_run({"/api/ema/data": data})
     text = re.sub(r"<[^>]+>", "", out["data_html"])
-    assert "2 payments posted short by less than $25, $27.30, not listed" in text, text[:2000]
+    assert re.search(r"2 payments posted short, \$27(\.30)?\b", text), text[:2000]
+    assert "not listed" not in text and "less than $25" not in text, text[:2000]
 
 
 def test_today_and_the_pattern_counts_take_the_practices_day_not_utcs(server, monkeypatch):

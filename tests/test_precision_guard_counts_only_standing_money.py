@@ -461,3 +461,51 @@ def test_control_a_plb_after_a_reversal_still_takes_a_payment_the_reversal_left(
     remit(c, "2026-08-01", f"{bill}C019", [("99213", 150.00, 70.00, [("CO", "45", 80.00)])])
     r = guard(kind)
     assert r["examples"] == ["F-left"], (r["examples"], r["info"])
+
+
+@pytest.mark.parametrize("read_as, flagged", [("proven", []), ("likely", ["F-one", "F-two"])])
+def test_each_items_counted_payment_is_left_out_of_its_services_money(kind, read_as, flagged):
+    """Two removals of one code on one claim, each paid $80.00 where the plan pays $100.00, each sent $14.00 more on its own line:
+    two items of $6.00, each sized after its own later payment (its archive rule's proof). The service's later money is neither of
+    them. A reading that is only likely changed no size: there the $28.00 is still money the $12.00 may have been paid with."""
+    c = kind.conn
+    bill = "ZZ00PG031"
+    lks = remit(c, "2026-03-20", f"{bill}C017", [("11200", 200.00, 80.00, [("CO", "45", 120.00)])] * 2)
+    more = remit(c, "2026-04-20", f"{bill}C017", [("11200", 14.00, 14.00, [])] * 2)
+    for fid, lk, later in zip(("F-one", "F-two"), lks, more):
+        add_item(c, fid, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", carc=None, line_key=lk, procedure_code="11200",
+                 patient_control_number=f"{bill}C017", paid_cents=8000, shortfall_cents=600, payment_date="2026-03-20",
+                 evidence=json.dumps({"archive_rule": {"reclass": "partly_topped_up", "strength": read_as, "size_before_cents": 2000,
+                                                       "proof": [{"line_key": later, "decisive": True, "amount_cents": 1400},
+                                                                 {"line_key": lk, "decisive": False, "amount_cents": 8000}]}}))
+    r = guard(kind)
+    assert sorted(r["examples"]) == flagged, (r["examples"], r["info"])
+
+
+def denied_after(c, fid: str, bill: str) -> None:
+    """Testcare pays the 99213 $60.00 on Mar 20 and refuses it (CO-16) on a claim of its own on May 20: an item of $60.00."""
+    remit(c, "2026-03-20", f"{bill}C017", [("99213", 150.00, 60.00, [("CO", "45", 90.00)])])
+    lk = remit(c, "2026-05-20", f"{bill}C018", [("99213", 150.00, 0, [("CO", "16", 150.00)])])[0]
+    add_item(c, fid, signal="DENIED_INFO", category="denial", carc="16", line_key=lk, patient_control_number=f"{bill}C018",
+             shortfall_cents=6000, payment_date="2026-05-20")
+
+
+@pytest.mark.parametrize("since, settled", [
+    ("nothing", True), ("reversed that day", False), ("reversed later", False), ("recouped later", False),
+    ("reversed and paid again that day", True), ("reversed and paid again later", True)])
+def test_paid_before_counts_what_still_stands(kind, since, settled):
+    """The weekly check's "settled already: paid before". The March payment settles the refused copy only while it stands: not once
+    the payer took it back (a reversal on the item's own remittance, or a reversal or a recoupment later), and again once it paid
+    the visit anew (the review of release 3: a reversal dated on the item's own day was not read)."""
+    c = kind.conn
+    bill = "ZZ00PB001"
+    denied_after(c, "F-copy", bill)
+    if since.startswith("reversed"):
+        day = "2026-05-20" if since.endswith("that day") else "2026-06-20"
+        remit(c, day, f"{bill}C017", [("99213", -150.00, -60.00, [("CO", "45", -90.00)])], status="22")
+        if "paid again" in since:
+            remit(c, day, f"{bill}C017", [("99213", 150.00, 60.00, [("CO", "45", 90.00)])])
+    elif since.startswith("recouped"):
+        plb_takeback(c, "2026-07-20", f"{bill}C017", 60.00)
+    kind.reopen()
+    assert [x["reason"] for x in sc._precision(kind.conn, "2026-08-01")] == (["paid_before"] if settled else [])

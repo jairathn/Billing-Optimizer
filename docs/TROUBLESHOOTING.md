@@ -143,7 +143,8 @@ delivered twice; or a rule that stops raising it on purpose and counts its dolla
 `snb_past_limit`, a second payer's share a month past its last day, named with its dollars on the Data tab's "Running on
 its own" panel every run; `snb_ema_voided`, a second payer's share on a claim EMA voided with no other entered for it;
 `snb_second_answered_835`, a share the second payer's remittance answered, on the claim EMA entered in the void one's
-place or beside a first payment only EMA shows; `second_share_paid_in_ema`, a share a second payer denied and another
+place, beside a first payment only EMA shows, or for the whole claim with no service lines; `snb_refusal_read`, a refusal of
+a whole claim listed at $0.00 whose bill has an item of its own; `second_share_paid_in_ema`, a share a second payer denied and another
 plan paid half or more of by a check only EMA shows; `second_share_rest_denied_again`, a second denial of the rest of
 such a share, which the first item of that rest carries; `unseen`, a claim no source can show the answer to, when EMA's
 claim for it was not found while it waits or its payer sends no ERA and the store has no EMA report;
@@ -159,9 +160,9 @@ lines the files can no longer tell about (below); `g2211_not_denials`, `g2211_pa
 `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
 paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
 `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
-`unposted_not_listed`, one with money still missing that the check does not list (less than the $25 floor for a check
-posted short, or set against another check of the payer) or that it can no longer check (an 835 with no trace number none
-of whose claims has an EMA claim on file any more), `unposted_copy`, a payment that is a copy or an earlier version of
+`unposted_not_listed`, one with money still missing that the check does not list (set against another check of the payer)
+or that it can no longer check (an 835 with no trace number none of whose claims has an EMA claim on file any more),
+`unposted_copy`, a payment that is a copy or an earlier version of
 another 835 of the payer, with no trace number or under the same one (that 835's item carries its money, and takes the
 person's Started and their note), and `unposted_bonus`, a payer's bonus
 check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
@@ -407,8 +408,12 @@ after voiding the first; a claim rejected before it reached the payer; a second 
 left by a first payer that had first answered as the second; a check of money to post judged as one payer's and posted
 in full only within $1; an item holding only the money it is about (never another payer's on the service, nor money a
 credit gives back: a line an item about other money held is a gap now); and a line with no date of its own read on its
-claim's day (version 5). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
-this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+claim's day (version 5); a payment $1 to $2 below the payer's usual one (3% of it or more: these are payments under $67);
+a payment its payer cut in part as bundled with another service of the day; a share the first payer put wholly on the
+patient where a second payer on file sent no answer (a deductible, or a copay or a coinsurance as large as the price); and
+a payment Kentucky Medicaid took back less than 12 months after the service (version 6: the owner's answers of 22 Dec
+2026). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
 **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the

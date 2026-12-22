@@ -980,6 +980,29 @@ def test_the_first_audit_of_release_2s_rules_names_only_them(kind):
     assert "\u2014" not in title and "_" not in title
 
 
+def test_the_first_audit_of_the_owners_answers_of_22_december_names_only_them(kind):
+    """An audit by version 5's rules (release 2), then this build's: the new line is named as counted for the first time by the
+    rules of version 6, in plain words, and by none of the versions before it."""
+    c = kind.conn
+    usual(c)
+    audit(c, "2026-11-15")
+    s = json.loads(c.execute("SELECT summary FROM selfcheck_audits").fetchone()[0])
+    s["audit_version"] = "5"
+    c.execute("UPDATE selfcheck_audits SET summary = ?", (json.dumps(s),))
+    c.commit()
+    denial(c, 1)
+    kind.reopen()
+    a = audit(kind.conn)
+    assert a["new_rules"] is True and a["rules_since"] == "5" and a["new_gaps_n"] == 1
+    title = next(x for x in sc.alert_candidates(kind.conn, today=TODAY) if x["kind"] == "AUDIT_GAPS")["title"]
+    assert "first audit with its new rules (a payment $1 to $2 below the payer's usual one" in title, title
+    for word in ("bundled with another service of the day", "put wholly on the patient (a deductible)", "Kentucky Medicaid took back"):
+        assert word in title, title
+    for older in ("takebacks, credits", "claims denied as a whole", "allowed beside the patient's share", "takebacks judged by"):
+        assert older not in title, title
+    assert "\u2014" not in title and "_" not in title
+
+
 def test_a_new_credit_alone_raises_the_alert_with_no_money_to_recover(kind):
     """Decision 9: any new gap of any kind raises AUDIT_GAPS. A week whose only new gap is a credit owed back: the alert is
     raised and counts it, its money to recover is none, and its words name the credit with its dollars."""
@@ -1836,13 +1859,15 @@ def _paid_since(c, case: str) -> None:
         _paid_line(c, 33, 20, [("CO", "45", 60), ("OA", "B13", 70)], allowed=90, paid_on="2026-05-20")
     elif case == "corrected_claim_paid_in_full":
         _paid_line(c, 33, 90, [("CO", "45", 60)], paid_on="2026-05-20", suffix="C002")
-    elif case == "another_payer_paid_since":
+    elif case == "another_payer_paid_the_rest_since":
         _paid_line(c, 33, 20, [("CO", "45", 130)], paid_on="2026-05-20", payer=OTHER)
+    elif case == "another_payer_paid_part_of_the_rest":
+        _paid_line(c, 33, 12, [("CO", "45", 138)], paid_on="2026-05-20", payer=OTHER)
 
 
 PAID_SINCE = {"reversed_and_paid_again_at_the_rate": 0, "reprocessed_at_the_same_amount": 2000,
               "paid_again_with_the_patients_share": 0, "supplemental_payment": 0, "corrected_claim_paid_in_full": 0,
-              "another_payer_paid_since": 2000}
+              "another_payer_paid_the_rest_since": 0, "another_payer_paid_part_of_the_rest": 800}
 
 
 @pytest.mark.parametrize("case", sorted(PAID_SINCE))
@@ -1850,8 +1875,10 @@ def test_a_short_payment_the_same_payer_made_up_since_is_no_money(kind, case):
     """A visit paid $70 against the payer's $90. The same payer made it up since: a reversal and a payment again at $90, a
     payment again of $60 with $30 on the deductible ($90 allowed), a supplemental $20 (OA-B13 for what it paid before), or
     the corrected claim paid $90. RemitWatch closes such an item with its proof (states: paid_later_835), and the audit,
-    reading on its own, finds nothing left either. A reprocessing at the same $70, or another payer's $20, leaves the $20
-    (thirty lines at $90: two at $70 are no schedule of the payer's own)."""
+    reading on its own, finds nothing left either. Another payer's $20 brings the visit to its $90 too: the money came from
+    elsewhere, so nothing is owed (the owner, 22 Dec 2026), and another payer's $12 leaves $8: only what is still missing is
+    owed, on the list and here. A reprocessing at the same $70 leaves the $20 (thirty lines at $90: two at $70 are no schedule
+    of the payer's own)."""
     c = kind.conn
     usual(c, n=30, paid=90)
     _paid_since(c, case)
@@ -1936,7 +1963,7 @@ def test_a_line_the_payer_split_is_judged_by_its_pieces_together(kind, case):
 EMA_PAID = {
     # case: (EMA's patient payments, its balance, its charges for the service; the gap it leaves)
     "paid_in_full": (2000, 0, 15000, 0),
-    "patient_paid_less": (1000, 0, 15000, 2000),
+    "patient_paid_less": (1000, 0, 15000, 1000),
     "balance_left": (2000, 1000, 15000, 2000),
     "two_lines_on_the_claim": (2000, 0, 30000, 2000),
 }
@@ -1945,8 +1972,8 @@ EMA_PAID = {
 @pytest.mark.parametrize("case", sorted(EMA_PAID))
 def test_a_short_payment_ema_shows_paid_in_full_is_no_money(kind, case):
     """A visit paid $70 against the payer's $90, and EMA's line for it shows $70 from insurance and $20 from the patient,
-    no balance (states: paid_in_full_ema). Nothing is owed. With $10 from the patient, or a balance left, or two lines
-    of the code on EMA's claim (its charges twice the line's), the $20 stays."""
+    no balance (states: paid_in_full_ema). Nothing is owed. With $10 from the patient, $10 is still missing. With a balance
+    left, or two lines of the code on EMA's claim (its charges twice the line's), the $20 stays."""
     c = kind.conn
     usual(c, n=20, paid=90)
     pat, bal, charges, gap = EMA_PAID[case]
