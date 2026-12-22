@@ -1291,11 +1291,14 @@ index 26f409be93b1c6759a432a2b575f420bba245adf..18380e2a66ad8a148982d0643c4f402c
      for r in conn.execute("""SELECT payer_group, code, tier, mode_cents, medicare_cents FROM payer_rates
                               WHERE year=? AND pos_class='office' AND n >= 20 AND medicare_cents > 0 AND mode_cents > 0""", (year,)):
 diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
-index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d992dd043 100644
+index 908b9033d691033e222f5ed597559fd57a3ec768..d707312ac10d03327e13fc6df2226476fe88123a 100644
 --- a/remitwatch/insurer_map.py
 +++ b/remitwatch/insurer_map.py
-@@ -16,9 +16,18 @@
+@@ -14,11 +14,21 @@
+ import hashlib
+ import hmac
  import json
++import re
  import secrets
  import sqlite3
 +import time
@@ -1315,7 +1318,7 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
  
  VERSION = "1"                   # bump when the tables or the way they are filled change: the next analysis makes them again
  INFO_KEY, ERROR_KEY, KEY_KEY = "imap:info", "imap:error", "imap:key"        # rows of the meta table
-@@ -30,8 +39,9 @@
+@@ -30,8 +40,9 @@
  # ------------------------------------------------------------------------------------- what a figure needs before it is shown
  # (what detection owns is read from detect, here or where it is used: short_enough, SECOND_ROLE, professional_service...)
  MIN_PATIENTS = 11               # before a plan or a payer's name is shown, or a code row leaves the screen: a row may never be one person
@@ -1327,7 +1330,7 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
  #   (detect.py has no name for 20 and 5: tests/test_insurer_map_frame.py holds them to what those two functions do)
  PRICE_SHARE = FULL_SHARE        # of those lines at one amount, or there is no one price
  SAME_PRICE = SAME_BAND          # two amounts this near are one price
-@@ -70,14 +80,14 @@
+@@ -70,14 +81,14 @@
  # that may find nothing, since not every practice's remittances carry that claim id. Its fee is never compared with a clinician's)
  PLACES = {"office": "Office", "facility": "Facility", "center": "Surgery center's own fee"}
  # 'any': a drug, a supply or a test, whose price is not the clinician's (detect.professional_service). 'unnamed': no clinician
@@ -1345,7 +1348,7 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
  MEDICARE_FROM = {"published": "Medicare's published fee", "paid": "What Medicare paid you"}
  # How a plan under MIN_PATIENTS is folded, step by step, until the fold has them: with the insurer's others of its line of
  # business on one price list, on any, with the insurer's others, with the other small insurers. Past that it has no row of its
-@@ -213,17 +223,6 @@
+@@ -213,17 +224,6 @@
      return VERSION not in (info(conn).get("version"), last_error(conn).get("version"))
  
  
@@ -1363,7 +1366,19 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
  # --------------------------------------------------------------------------------------------------------------------- the ids
  # An address may hold these ids. They are keyed: insurer_key.product_id has no key, so anyone could test a guessed group number
  # against it. What goes in is the internal label of a contract class (InsurerProduct.cc_label), never the value itself
-@@ -276,6 +275,701 @@
+@@ -265,8 +265,9 @@
+         return "skin"
+     if codes.is_radiation_code(code):
+         return "radiation"
+-    # (the pricing family also holds pass-through drugs and supplies: priced by the dose, like a drug)
+-    c = (code or "").strip().upper()
++    # (the pricing family also holds pass-through drugs and supplies: priced by the dose, like a drug. The code alone: some
++    # insurers send its modifiers in the same field, "J3301 JZ")
++    c = re.split(r"[\s:\-,/]", (code or "").strip().upper().removeprefix("HC:"))[0]
+     return "drugs" if codes.DRUG_RE.match(c) or codes.SKIN_SUBSTITUTE_RE.match(c) else "services"
+ 
+ 
+@@ -276,6 +277,702 @@
      return (2 * n + d) // (2 * d)
  
  
@@ -1843,10 +1858,11 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
 +            return made[kind, year]
 +
 +        def newest(kind: str) -> tuple[str | None, _Price]:
-+            """The newest year of service, or the one before it where the newest has too few payments and that one has more."""
++            """The newest year of service, or the one before it where the newest has too few payments and that one has more. (Where
++            that one's agree on no price, the newest year's few that do say more: each January most rows are at that point.)"""
 +            tried = [(year, price(kind, year)) for year in self.years]
-+            for enough in (("plan", "list", "differ"), ("few",)):
-+                for year, p in tried:
++            for enough, of in ((("plan", "list", "differ"), tried[:1]), (("plan", "list"), tried), (("few",), tried), (("differ",), tried)):
++                for year, p in of:
 +                    if p.source in enough:
 +                        return year, p
 +            return None, tried[0][1] if tried else _Price("none", None, 0, None, None)
@@ -2065,7 +2081,7 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
  # ------------------------------------------------------------------------------------------------------ the shapes of the answers
  # One unit for each kind of figure, everywhere: money is whole cents; a share, a percent or a change is a fraction with four
  # decimals (0.8 is 80 percent, a change of -0.05 is 5 percent down), never a percent number. Only the request's own `pct` is one
-@@ -372,14 +1066,20 @@
+@@ -372,14 +1069,20 @@
    quiet               [QuietRow]  the plans on neither of the other two lists, the newest payment first: of every kind, whatever is shown
    second              [SecondRow] what second insurers paid in the months, the most first: of every kind, whatever is shown
    accounting          Accounting
@@ -2090,7 +2106,7 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
  Together: no practice gets all of this
    year_allowed_cents  cents
    share               share
-@@ -439,7 +1139,8 @@
+@@ -439,7 +1142,8 @@
    medicare_cents      cents?      Medicare's fee for one unit that year, by the states its lines were seen in; null where there is none
    medicare_next_cents cents?      the year after, where it is published
    medicare_from       medicare_from?
@@ -2100,7 +2116,7 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..5eb133bcfdebdf4ca8909d502dea433d
    pct                 share?      price_cents of against_cents
    others_cents        cents?      the middle of the other insurers of its kind; null under OTHERS_MIN of them
    others_n            count       how many have a price
-@@ -475,6 +1176,7 @@
+@@ -475,6 +1179,7 @@
    questions           [ItemRow]   its price list's contract questions: every year on file, where the gain is one year
  ChangeRow + Service
    allowed_cents       cents
@@ -4573,10 +4589,10 @@ index b4b043b5320e3d136d22abf3cec4e807b19837cf..c7affe7f8533e7bb011f40a363f9dbeb
  def test_a_fixed_claim_runs_on_the_corrected_claim_clock_where_the_payer_publishes_one(tmp_path):
 diff --git a/tests/test_insurer_map.py b/tests/test_insurer_map.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9b036f47b62d95a859f48c551c4b869e62b6da0
+index 0000000000000000000000000000000000000000..8284c78eefd2ad894b4635bc854fa074d25be5d7
 --- /dev/null
 +++ b/tests/test_insurer_map.py
-@@ -0,0 +1,1121 @@
+@@ -0,0 +1,1134 @@
 +"""The build of the insurer map (remitwatch/insurer_map.py, refresh): what the step after detection saves of a finished run.
 +
 +Its rows for one whole invented practice are compared one by one with those tests/imap_world.py works out by counting. The
@@ -5047,6 +5063,19 @@ index 0000000000000000000000000000000000000000..a9b036f47b62d95a859f48c551c4b869
 +    r = {r["code"]: r for r in cells(w, "Anthem commercial PPO")}
 +    assert (r["99213"]["price_year"], r["99213"]["price_cents"], r["99213"]["last_cents"]) == ("2025", 7200, None)
 +    assert (r["11102"]["price_year"], r["11102"]["price_cents"], r["11102"]["last_cents"], r["11102"]["last_list_cents"]) == ("2026", 9000, 8800, 8800)
++
++
++def test_a_few_payments_that_agree_say_more_than_last_years_that_do_not(w):
++    """In January: 24 payments of last year at two amounts and 6 of the new year at one. The new year's price is shown, as one on
++    few payments. Where the new year's 24 agree on none, that is what is shown, whatever last year's price was."""
++    staff(w)
++    w.remit(many(100, 12, *FULL, dos="20251001") + many(120, 12, "99213", "160.00", "61.00", dos="20251001")
++            + many(140, 24, "11102", "150.00", "88.00", dos="20251001"), "20251015", *ANTHEM)
++    w.remit(many(170, 6, "99213", "160.00", "75.00") + many(180, 12, "11102", "150.00", "90.00") + many(200, 12, "11102", "150.00", "70.00"),
++            PAID, *ANTHEM)
++    run(w)
++    r = {r["code"]: (r["price_from"], r["price_cents"], r["price_year"], r["price_lines"], r["last_cents"]) for r in cells(w, "Anthem commercial PPO")}
++    assert r == {"99213": ("few", 7500, "2026", 6, None), "11102": ("differ", None, "2026", 24, None)}
 +
 +
 +def nobody(i: int, allowed: str, **kw) -> str:
@@ -5699,7 +5728,7 @@ index 0000000000000000000000000000000000000000..a9b036f47b62d95a859f48c551c4b869
 +    db.close()
 +    store.close()
 diff --git a/tests/test_insurer_map_frame.py b/tests/test_insurer_map_frame.py
-index a3334c1ac92b3a73c27eb9b27411d5bac55723f4..b713434c91d8a3e096a543841d60804ebcc5b268 100644
+index a3334c1ac92b3a73c27eb9b27411d5bac55723f4..297e30a1500aeda666697b2a6f371060a763ffed 100644
 --- a/tests/test_insurer_map_frame.py
 +++ b/tests/test_insurer_map_frame.py
 @@ -140,19 +140,19 @@
@@ -5728,7 +5757,18 @@ index a3334c1ac92b3a73c27eb9b27411d5bac55723f4..b713434c91d8a3e096a543841d60804e
      assert caught == [("OSError", "insurer_map")]
  
  
-@@ -493,7 +493,7 @@
+@@ -191,7 +191,9 @@
+ 
+ 
+ @pytest.mark.parametrize("code, group", [("99213", "services"), ("88305", "services"), ("j3301", "drugs"), ("Q4101", "skin"), ("15271", "skin"),
+-                                         ("C9399", "drugs"), ("77427", "radiation"), ("G6012", "radiation"), ("", "services"), (None, "services")])
++                                         ("C9399", "drugs"), ("77427", "radiation"), ("G6012", "radiation"), ("", "services"), (None, "services"),
++                                         ("J3301 JZ", "drugs"), ("J3301-JZ", "drugs"), ("hc:j3301:jz", "drugs"), ("Q4101 JZ", "skin"),
++                                         ("77427 26", "radiation"), ("99213 25", "services"), ("J33012", "services")])
+ def test_the_group_of_a_code(code, group):
+     assert im.group_of(code) == group
+ 
+@@ -493,7 +495,7 @@
                           (lambda b, p, r: r.update(gain_cents=973.5), "is no cents")):
          assert [says in m for m in world.misfits(changed(change), "PlanAnswer")] == [True], says
      for change, says in ((lambda b, p, r: p.update(pct=p["pct"] + 0.0001), []),
@@ -5737,7 +5777,7 @@ index a3334c1ac92b3a73c27eb9b27411d5bac55723f4..b713434c91d8a3e096a543841d60804e
                           (lambda b, p, r: r.update(gain_cents=1), [".rows[0].gain_cents: 1, not 97336"]),
                           (lambda b, p, r: r.pop("code"), [".rows[0].code: missing"]),
                           (lambda b, p, r: b.update(extra=1), [".extra: not expected"])):
-@@ -512,12 +512,13 @@
+@@ -512,12 +514,13 @@
      """Maple's figures, worked out on paper: what its services were allowed over what Medicare's fee would have brought."""
      row = world.answers()["plan"]["body"]["plan"]
      # code, clinician: allowed in the year, the price, Medicare's fee (by the states its lines were seen in; 60.00 is the charge)

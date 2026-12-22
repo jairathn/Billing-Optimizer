@@ -1,3 +1,12 @@
+027369da68cd1b2d0a54a744e105bc5ab2e40677 942d68f84e2f764e4005a6bd547c7e9387db28db
+The map: a drug's code sent with its modifier is a drug, and this year's few payments that agree come before last year's that do not
+
+Some insurers send a code's modifiers in the same field ("J3301 JZ"): the drug counted as a service.
+In January a code whose payments of last year agreed on no price showed "no one price" although the few of the new year agree.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 942d68f84e2f764e4005a6bd547c7e9387db28db 1cf4376dd063097204647cad8244942e04c7768b
 Before its first figures the Insurers page links to the Data tab it names [skip ci]
 
