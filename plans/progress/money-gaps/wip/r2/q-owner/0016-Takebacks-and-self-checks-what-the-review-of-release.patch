@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 17:30:36 +0000
-Subject: [PATCH 11/11] Takebacks and self-checks: what the review of release 3
+Subject: [PATCH 16/20] Takebacks and self-checks: what the review of release 3
  found, each with a test that failed first [skip ci]
 
 Takebacks

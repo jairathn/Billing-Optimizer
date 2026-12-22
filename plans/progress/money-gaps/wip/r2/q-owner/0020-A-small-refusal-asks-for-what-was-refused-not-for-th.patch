@@ -1,0 +1,409 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 17:43:00 +0000
+Subject: [PATCH 20/20] A small refusal asks for what was refused, not for the
+ patient's share, and stays listed beside it [skip ci]
+
+Three mistakes in how a denial only EMA shows was sized (findings S3, S7 and S5 of the review):
+
+- A $2.00 cut beside an open $90.00 deductible told the biller to appeal $92.00. What EMA leaves open is the payer's only
+  while EMA waits for it with nothing paid (Payment Pending or Denied); once the payer answered it is the patient's share.
+- A $38.00 level cut was asked for twice, $76.00, where the payer's allowed amount was what it paid and the patient's part.
+- $50.00 refused beside $100.00 paid and a $500.00 deductible was on no list, and an item listed before was closed: the
+  payment in the same answer read as money that came in since. Only money posted after the refusal is money since now. The
+  item keeps what the payer paid with the refusal and the patient's part of each line (line_paid_with, line_patient_part),
+  so what closes an item reads it the same way, and the patient's payment of its own share settles no refusal.
+
+A whole refusal keeps its size, its day and its payer. A line paid half the usual rate or more in the answer that refused
+the rest is still left out, as before this release. A cut under 3 percent of the payment is still counted as a fee.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                |  13 ++--
+ remitwatch/detect.py              |   3 +
+ remitwatch/ema_checks.py          |  68 ++++++++++++------
+ remitwatch/story.py               |   3 +-
+ tests/test_every_dollar_listed.py | 115 ++++++++++++++++++++++++++++--
+ 5 files changed, 170 insertions(+), 32 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 0f8708ea81de2c8a086e0f3ccb0995a585e07e39..720d9b3f0b2d77849359bbeb083f38802a5748d3 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -426,10 +426,15 @@
+ supplement the same way. A denial only EMA shows is sized by the same rule (the judge's reads of 11 Dec 2026: a VA
+ referral denial was sized at the typical amount of commercial plans, about two thirds of what the VA pays). Where
+ Medicare's own remittances price no such code, the other plans' typical amount is used, as before. Such a denial is
+-listed from $1, however small (the owner's decision of 22 Dec 2026), and asks for what it took in EMA (its reasons and
+-what is still open), never for the whole service where the payer paid a part of it. A cut of less than 3 percent beside
+-the payment is no denial: it is a fee or a price, counted and not listed. The newest export decides a claim's status: a
+-spreadsheet's own creation time, or for a CSV the newest date among its rows.
++listed from $1, however small (the owner's decision of 22 Dec 2026), and asks for what it took in EMA, never for the
++whole service where the payer paid a part of it. What EMA still holds open is part of it only while EMA waits for the
++payer with nothing paid: once the payer answered, the open part is the patient's share (a $2.00 cut beside an open $90.00
++deductible asks for $2.00). Money posted in the same answer is the part the payer paid; only money posted after it can
++settle what was refused, and the patient's payment of its own share never does. A cut of less than 3 percent beside
++the payment is no denial: it is a fee or a price, counted and not listed. An item names one payer and has the day of its
++largest refusal: lines two payers refused are an item for each, and a smaller refusal posted earlier is named beside the
++date with the end of its own window. The newest export decides a claim's status: a spreadsheet's own creation time, or for
++a CSV the newest date among its rows.
+ 
+ Claims are read as far back as an item can still be open (the longest first-filing limit and appeal window); one sent
+ before the remittances on file begin is not judged. The date on each is the payer's limit for a first filing, counted from the date of service. Medicare's 1 year is the
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 46e1de96a19900569815a1692cbc6dbc104387a1..94527e834c06a6c7f8a0cb286236e53449b58c5c 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -17981,6 +17981,9 @@
+             if isinstance(ev.get("line_worth"), list) and len(ev["line_worth"]) == len(lines):
+                 ev["line_worth"] = [int(ev["line_worth"][i] or 0) for i, _ln in kept]
+                 worth = sum(ev["line_worth"])
++            for name in ("line_paid_with", "line_patient_part"):
++                if isinstance(ev.get(name), list) and len(ev[name]) == len(lines):
++                    ev[name] = [ev[name][i] for i, _ln in kept]
+         elif priced:
+             expected = sum(int(ln[3] or 0) for ln in rest) if any(ln[3] for ln in rest) else None
+         else:
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 7169e16bd187dc6a11fc689f67d76d75355d4347..b87307554de57fdbad9278f44fbf33f52943cc31 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -6293,6 +6293,10 @@
+     # posted on a line after it is money since, though the item's day, its largest refusal's (denial_day), came later
+     own_day = {i: str(x[4])[:10] for i, x in enumerate(_ev(f).get("lines") or []) if isinstance(x, (list, tuple)) and len(x) > 4 and x[4]} \
+         if ema_item else {}
++    # ... and where the payer paid a part of a line in the answer that refused the rest (C5 names the lines), that money is
++    # neither before nor since the refusal, and the patient's payment of its own part of the line settles no refusal
++    paid_with = dict(enumerate(_ev(f).get("line_paid_with") or [])) if ema_item else {}
++    patients_part = dict(enumerate(_ev(f).get("line_patient_part") or [])) if ema_item else {}
+     for k, ln in chosen:
+         key = (ln["link"], ln["svc"], ln["cpt"])
+         prows = pays.get(key, [])
+@@ -6351,6 +6355,9 @@
+                     # another payer's payment posted the day of an EMA-only denial came before it (C5's own rule): the first
+                     # payer's payment on the posting that also carried the second payer's denial never pays that denial
+                     after = False
++                elif after and (p["posted"] or "") == anchor and paid_with.get(k):
++                    res["paid_with"] = res.get("paid_with", 0) + p["cents"]
++                    continue
+             row = {"check": p["check"], "posted": p["posted"], "payer": p["payer"], "group": p["group"], "cents": p["cents"],
+                    "kind": "835" if via835 else "ema", "same": same(p["group"], f, p["payer"]),
+                    "link": ln["link"], "date_835": p["date_835"] if via835 else None, "svc": ln["svc"], "cpt": ln["cpt"]}
+@@ -6402,7 +6409,7 @@
+             counted.append(dict(z, anchor=anchor, cents=cents, own=mine_reason))
+             if z["last"] and anchor and z["last"] > anchor:
+                 others_later = True
+-        res["patient_after"] += ln["pat_after_denial"] or 0
++        res["patient_after"] += max(0, (ln["pat_after_denial"] or 0) - (patients_part.get(k) or 0))
+         res["patient_paid"] = res.get("patient_paid", 0) + (ln["pat_paid_joined"] or 0)
+     res["anchor"], res["anchor_basis"] = anchors[0] if anchors else (None, None)
+     if ema_item:
+@@ -7245,9 +7252,11 @@
+          for that bill and date. A claim the map could not tie to a bill counts as having none only when none of its
+          checks is an 835 trace and no 835 line exists for its patient, date and code (E17; the ASC's facility claims,
+          whose twin carries that key, are judged by their own checks);
+-      3. not paid since: insurance payments after the first denial posting, and the denying payer's own payments posted that
+-         same day (C6 counts them too: a line paid on the posting that carried the adjustment was paid, not denied), are
+-         under half of what it is expected to bring (less the share the payer's own allowed amount leaves to the patient);
++      3. not paid since: insurance payments after its denial, with the denying payer's own payments posted that same day (a
++         line paid on the posting that carried the adjustment was paid, not denied), are under half of what it is expected
++         to bring, and the payments posted after that day alone under half of the payer's part of it (the patient's share
++         left out) and under what was asked for. A payment posted with the refusal is the part the payer paid: the item keeps
++         it (evidence line_paid_with), and C6 never reads it as money since;
+       4. not paid on another claim: insurance payments for the same patient, date and code on another of EMA's claims (a
+          resubmission; never the ASC's facility claim) are under half of it too.
+     Left out: G2211, 99024 and charges of $1 or less, products, patient-side rows, voided lines, denials that net to 0.
+@@ -7255,7 +7264,8 @@
+     asked for the most has the claim's item and the other one of its own. Expected: the usual rate x units, else EMA's allowed amount,
+     else the charge x the group's paid/charge ratio, else 45% of the charge, capped at the charge; when another payer
+     paid the line before the denial, the balance left at the denial (E17). That is the line's worth (expected_cents); the
+-    item asks for no more of it than the denial took (shortfall_cents: its reasons and what EMA still holds open). A reducible procedure that the payer paid
++    item asks for no more of it than the denial took (shortfall_cents: its reasons, and what EMA still holds open where it
++    waits for the payer with nothing paid; once the payer answered, the open part is the patient's). A reducible procedure that the payer paid
+     beside a procedure worth more on the patient's claims of that day (_paid_day_procedures: the same EMA claim, or the
+     patient's other professional claims that day) was a later procedure: it is expected at the payer's share for a
+     second procedure (`share(group)`, detection's learned share; 50% without it), and one paid that much since is no
+@@ -7444,7 +7454,7 @@
+         if covered and not _first_payers_own_denial(conn, ln, dgrp, later_only[key]):
+             continue                # the 835 on file is the denying payer's own, or the denial is not the first payer's (E1)
+         # 3. not paid since; and what the line is expected to bring
+-        paid_after, paid_before = 0, []
++        paid_after, since, paid_before = 0, 0, []       # since: posted after the refusal; paid_after: with it, too
+         for p in pays.get(key, []):
+             if not p[4] or not first_denial:
+                 continue
+@@ -7454,6 +7464,7 @@
+             ar_partial = bool(ar_row) and net < DENIAL_MIN
+             if day > first_denial or (day == first_denial and _same_payer_named(p[3], p[2], dgrp) and not ar_partial):
+                 paid_after += p[4]
++                since += p[4] if day > first_denial else 0
+             else:
+                 paid_before.append(p)
+         charge = ln["charges"] or 0
+@@ -7537,19 +7548,31 @@
+             routine_contr = (ln["contractual"] or 0) - sum(r[4] for r in rs)
+             left = charge - sum(p[4] for p in paid_before) - max(0, routine_contr)
+             expected, basis = max(0, left), "the balance left when this payer denied it, after the first payer's payment"
+-        # what is left to ask for (`ask`): never more than the denial took there, its reasons and what is still open, as the
+-        # drawer says it (story._expected): $2.40 refused beside a payment is $2.40, never the code's whole rate (the owner's
+-        # decision of 22 Dec 2026: every dollar is listed, however small, so its size has to be right). The share this payer's
+-        # own allowed amount leaves to the patient is neither refused nor its to pay: it is no part of what is open, nor of the
+-        # worth (`due`) its payments are measured by. The worth itself stays the line's (expected_cents): what came in since is
+-        # measured by it here and in C6, so $264 paid of a $650 line never passes for payment in full of the $386 refused
+-        due, ask = expected or 0, expected or 0
++        # what is left to ask for (`ask`): never more than the denial took there, as the drawer says it (story._expected): $2.40
++        # refused beside a payment is $2.40, never the code's whole rate (the owner's decision of 22 Dec 2026: every dollar is
++        # listed, however small, so its size has to be right). What is still open is the payer's only where EMA still waits for
++        # it with nothing paid (a second payer's denial: with none of the share the first left paid by it): an answer's payment,
++        # write-down, refused part and patient's share add up to the charge, so once the payer answered the open part is the
++        # patient's (a $2.00 cut beside an open $90.00 deductible asked the payer for $92.00: the review of that day). The
++        # patient's part, what the payer allowed (the charge less the write-down where no payment says it) less what was paid,
++        # never more than what is open or the patient paid, is no part of the worth (`due`) its payments are measured by. The
++        # worth itself stays the line's (expected_cents): what came in since is measured by it here and in C6, so $264 paid of
++        # a $650 line never passes for payment in full of the $386 refused
++        due, ask, waiting, to_patient = expected or 0, expected or 0, False, 0
+         if expected and not unpaid and net >= DENIAL_MIN:
+-            to_patient = (max(0, allowed_by.get(key, 0) - (ln["ins_paid"] or 0) - net)
+-                          if allowed_by.get(key) and not other_first else 0)
++            open_, by_patient = ln["balance"] or 0, max(0, ln["pat_paid_joined"] or 0)
++            written_down = max(0, (ln["contractual"] or 0) - sum(r[4] for r in rs))
++            own_paid = (ln["ins_paid"] or 0) - sum(p[4] for p in other_first)
++            waiting = own_paid <= 0 and ln["status_class"] in ("pending", "denied") and (bool(other_first) or not by_patient)
++            to_patient = 0 if waiting or other_first else max(0, min(
++                (allowed_by.get(key) or charge - written_down) - (ln["ins_paid"] or 0), open_ + by_patient))
+             due = max(0, expected - to_patient)
+-            ask = min(expected, net + max(0, (ln["balance"] or 0) - max(0, to_patient - (ln["pat_paid_joined"] or 0))))
+-        if expected and paid_after > 0 and paid_after >= PAID_SINCE_SHARE * due:
++            ask = min(expected, net + (max(0, open_) if waiting else 0))
++        # paid: half or more of the line's worth came in, or, of money posted after the refusal, half of the payer's part of it (all
++        # that was asked for, where that is less). Money posted with the refusal is the part the payer paid, never an answer to
++        # the refused part (S5 of the review: $50.00 refused beside $100.00 paid and a $500.00 deductible was on no list)
++        if expected and paid_after > 0 and (paid_after >= PAID_SINCE_SHARE * expected or since > 0
++                                            and since >= PAID_SINCE_SHARE * min(due if ask >= expected else max(due, ask), ask + since)):
+             # paid as the later procedure it was, or by what the payer itself allowed (where the releases before read EMA's
+             # allowed amount once for every row, or the patient's share as the payer's): counted, and named for the self-check
+             # (an item an earlier release listed for it leaves by this route: detect._retire_paid_at_day_share)
+@@ -7584,10 +7607,10 @@
+         # never the ASC's facility claim)
+         if not (ln["facility"] or 0) and ln["name_key"] is not None:
+             got = sum(v for lk2, v in paid_elsewhere.get((ln["name_key"], ln["svc"], ln["cpt"]), {}).items() if lk2 != ln["link"])
+-            if got > 0 and got >= PAID_SINCE_SHARE * due:
++            if got > 0 and got >= PAID_SINCE_SHARE * ask:
+                 continue
+         if ask < expected:
+-            basis += "; at most what the denial took in EMA (its reasons and what is still open)"
++            basis += f"; at most what the denial took in EMA (its reasons{' and what is still open' if waiting else ''})"
+         m = measure(pgrp, ln["cpt"])
+         pol = never_paid(m)
+         # a payer and code the research covers for this payer group counts too (remitwatch.rarely_paid, the owner's
+@@ -7624,7 +7647,8 @@
+                   "expected": 0, "ask": 0, "charge": 0, "bases": set(), "status": ln["status"]}
+             mine.append(it)
+         it["lines"].append([ln["cpt"], ln["svc"], charge, _reason_text(top, ln), first_denial,
+-                            sum(r[4] for r in rs), ask, expected])
++                            sum(r[4] for r in rs), ask, expected, max(0, paid_after - since) if ask < expected else 0,
++                            to_patient if ask < expected else 0])
+         it["reasons"][f"{top[0]}-{top[1]}" if top[0] else ""] += top[4]
+         it["expected"] += expected
+         it["ask"] += ask
+@@ -7675,6 +7699,10 @@
+             # bring in all, where the denial took only a part of it
+             evidence={"lines": [[x[0], x[1], x[2], x[3], x[4], x[5]] for x in ls], "line_expected": asks,
+                       **({"line_worth": [x[7] for x in ls]} if it["ask"] < it["expected"] else {}),
++                      # of a line refused in part: what the payer paid in that same answer, and the patient's part of the line
++                      # (C6 reads neither as money since: _outcome_of)
++                      **({"line_paid_with": [x[8] for x in ls]} if any(x[8] for x in ls) else {}),
++                      **({"line_patient_part": [x[9] for x in ls]} if any(x[9] for x in ls) else {}),
+                       "ema_link": lk, "reason_class": cls,
+                       "first_denial_posted": first, "expected_basis": sorted(it["bases"]), "posting_lag_days": lag,
+                       "ema_status": it["status"], "facility": bool(it["facility"]), "source": "ema"},
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index faabca7a11c91e4407d9897e57ae04ab65a11b89..10ec7a48be4e0fd7213b79d081bcc0135606ff4a 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -5702,7 +5702,8 @@
+         if (took + open_ > 0 and took + open_ < exp) or (sc or 0) < (f.get("expected_cents") or 0):
+             # (the check sizes it so already where the denial took only a part of the line: ema_checks.ema_denials)
+             exp = min(exp, took + open_) if took + open_ > 0 else exp
+-            basis = "what the denial took in EMA (its write-off and what is still open)"
++            basis = ("what the denial took in EMA (its write-off and what is still open)" if exp > took or not open_ else
++                     "what the denial took in EMA (its write-off); what is still open there is the patient's or another payer's")
+     return max(0, int(exp or 0)), basis
+ 
+ 
+diff --git a/tests/test_every_dollar_listed.py b/tests/test_every_dollar_listed.py
+index 2cf76896c9b11c8b5785ea3f7698daf0edcca67f..4a38c08f0f3dac34f3602789809957756ee54316 100644
+--- a/tests/test_every_dollar_listed.py
++++ b/tests/test_every_dollar_listed.py
+@@ -85,14 +85,14 @@
+ @pytest.mark.parametrize("kind", KINDS)
+ @pytest.mark.parametrize("charge,allowed,paid,written_down,refused,rate,want", [
+     (650, 0, 264, 0, ("CO-16", 386), 66_000, (65_000, 38_600)),             # $264 of a $650 line: the $386 refused is the item
+-    (650, 0, 100, 0, ("CO-16", 50), 65_000, (65_000, 55_000)),              # $50 refused and $500 never answered
++    (650, 0, 100, 0, ("CO-16", 50), 65_000, (65_000, 5_000)),               # $50 refused; the open $500 is the patient's
+     (2000, 800.00, 780.00, 1200, ("OA-274", 20), None, None),      # paid $780.00 of the $800.00 it allowed: no denial
+     (2000, 1400.00, 682.50, 600, ("OA-274", 17.50), None, None),      # ... and the open $700.00 is the patient's half
+ ], ids=["most_of_it_refused", "most_of_it_left_open", "paid_less_a_small_cut", "half_is_the_patients"])
+ def test_a_line_paid_in_part_is_judged_by_all_it_could_bring(tmp_path, kind, ema_env, charge, allowed, paid, written_down, refused,
+                                                              rate, want):
+     """The payer paid part of a line and refused part of it. What came in is measured by the line's whole worth, and the item asks
+-    for the part refused or still open: measured by that part alone, $264 paid of $650 passed for payment in full. The allowed
++    for the part refused: measured by that part alone, $264 paid of $650 passed for payment in full. The allowed
+     amount is the one the payer posted: EMA repeats it on every row (the charge, the payment, each adjustment), and their sum
+     made a flap paid $780.00 of $800.00 a denial of its whole $2,000.00 charge. A balance that amount leaves to the patient was
+     never refused."""
+@@ -130,18 +130,19 @@
+ 
+ 
+ @pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("rate", [12_000, 20_000, 10_000], ids=["usual", "usual_is_more", "usual_is_the_patients"])
+ @pytest.mark.parametrize("again,want", [(0, [2_000]), (4, [2_000]), (15, [])])
+-def test_a_small_part_refused_is_settled_by_its_own_size_on_another_claim(tmp_path, kind, ema_env, again, want):
++def test_a_small_part_refused_is_settled_by_its_own_size_on_another_claim(tmp_path, kind, ema_env, again, want, rate):
+     """Aetna allowed a $150 visit $120: $100 of it the patient's deductible and $20 refused (CO-16). The refused part was sent on a
+     claim of its own and paid $15 there. That is most of the $20: nothing is left to work, though it is little beside the
+     visit's $120. $4 of it, or nothing, leaves the denial listed."""
+     on, other = SVC + dt.timedelta(days=30), F.link_no(4)
+-    kw = dict(cpt="99213", patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending", payer=P["commercial"], allowed=120)
++    kw = dict(cpt="99213", patient=2, svc=SVC, primary=P["commercial"], status="Resolved/Paid", payer=P["commercial"], allowed=120)
+     rows = [TW.charge(LINK, amount=150, **kw), TW.pay(LINK, "PAPER-1", 0, posted=on, **kw),
+             TW.adj(LINK, "CO-45", 30, posted=on, contractual=True, **kw), TW.adj(LINK, "CO-16", 20, posted=on, **kw)]
+     if again:
+         rows += [TW.charge(other, amount=20, **kw), TW.pay(other, "PAPER-2", again, posted=SVC + dt.timedelta(days=60), **kw)]
+-    got = _world(tmp_path, kind, rows, rate=lambda g, c, y: 12_000)
++    got = _world(tmp_path, kind, rows, rate=lambda g, c, y: rate)
+     assert [i["shortfall_cents"] for i in got] == want, [(i["shortfall_cents"], i["evidence"]) for i in got]
+ 
+ 
+@@ -328,6 +329,13 @@
+     return TW.items(s, "signal = 'EMA_DENIED' AND COALESCE(stale, 0) = 0 AND ema_link = ?", LINK)
+ 
+ 
++def _sent(s) -> None:
++    """The biller sent the appeal of EMA claim 3's denial."""
++    from remitwatch import actions
++    for item in _denied(s):
++        assert actions.apply_status(s.conn, item["finding_id"], "appealed", "sent the appeal", None, "Biller One", at="2026-05-01T15:00:00+00:00")
++
++
+ def _drawer(s, item: dict, today: str) -> dict:
+     from remitwatch import story
+     return story.next_step(s.conn, item["finding_id"], today=today)
+@@ -466,14 +474,14 @@
+ 
+     def sent(s):
+         before.extend(_denied(s))
+-        s.conn.execute("UPDATE findings SET status = 'submitted' WHERE signal = 'EMA_DENIED'")
++        _sent(s)
+     before: list[dict] = []
+     with _run(tmp_path, kind, monkeypatch, (lines(), 60), sent, (lines(("CO-16", 2, 70, "commercial")), 85)) as (s, _det, _today):
+         (item,) = before
+         got = {i["payer_name"]: i for i in _denied(s)}
+         same = got[P["medicare"]]
+         assert (same["finding_id"], same["status"], same["shortfall_cents"], same["appeal_deadline"]) == (
+-            item["finding_id"], "submitted", 65_000, item["appeal_deadline"]), same
++            item["finding_id"], "appealed", 65_000, item["appeal_deadline"]), same
+         assert (got[P["commercial"]]["status"], got[P["commercial"]]["shortfall_cents"]) == ("open", 1_400), got
+ 
+ 
+@@ -500,3 +508,96 @@
+         assert [i["payer_name"] for i in _denied(s)] == [P["medicare"]]
+         assert det.retired.get(gone) == "ema_pricing_remainder" and det.ema_counts["ema_pricing_remainder"] == 1, det.retired
+         assert (det.selfcheck or {}).get("kept", 0) == 0, det.selfcheck
++
++
++SHARE = [  # (code, charge, what EMA posted, the line's words, the usual rate where it is not RATES', (the line's worth, what is asked for))
++    # nothing paid, the $90.00 allowed all on the deductible, $2.00 cut: EMA shows the allowed amount on no payment
++    ("99213", 150, [("CO-45", 58, 30), ("CO-104", 2, 30)], dict(allowed=90, status="Resolved/Paid"), None, (9_200, 200)),
++    # ... the same with $40.00 of it paid by the patient, before EMA closed the line
++    ("99213", 150, [("CO-45", 58, 30), ("CO-104", 2, 30), ("patient", 40, 50)], dict(allowed=90), None, (9_200, 200)),
++    # paid $30.00, $60.00 open, $10.00 refused, no allowed amount anywhere
++    ("99214", 300, [("paid", 30, 30), ("CO-45", 200, 30), ("CO-16", 10, 30)], {}, None, (13_000, 1_000)),
++    # the payer allowed what it paid and the patient's $60.00: the $38.00 it refused is no part of that
++    ("99214", 220, [("paid", 32, 30), ("CO-45", 90, 30), ("CO-150", 38, 30)], dict(allowed=92), None, (13_000, 3_800)),
++    # ... and allowed the refused $38.00 with them: the same $38.00
++    ("99214", 220, [("paid", 32, 30), ("CO-45", 90, 30), ("CO-150", 38, 30)], dict(allowed=130), None, (13_000, 3_800)),
++    # a cut of 2 percent beside $100.00 paid and $100.00 of the patient's is a fee, never twice its size
++    ("99214", 500, [("paid", 100, 30), ("CO-45", 298, 30), ("OA-274", 2, 30)], dict(allowed=200), 30_000, None),
++    # EMA still waits for the payer, which paid nothing: what is open is its own, beside the $6.00 it cut
++    ("99213", 150, [("paid", 0, 30), ("CO-45", 60, 30), ("CO-16", 6, 30)], dict(allowed=90), None, (9_200, 9_000)),
++    ("99213", 150, [("paid", 0, 30), ("CO-45", 60, 30), ("CO-16", 6, 30)], dict(status="Denied"), None, (9_200, 9_000)),
++    # a second plan refused $2.00 of the $14.00 Medicare left: all $14.00 while EMA waits for it, else the $2.00
++    ("11301", 70, [("paid", 56, 20), ("CO-16", 2, 45, "commercial")], dict(primary="medicare", secondary="commercial"), None, (1_400, 1_400)),
++    ("11301", 70, [("paid", 56, 20), ("CO-16", 2, 45, "commercial")], dict(primary="medicare", secondary="commercial", status="Resolved/Paid"),
++     None, (1_400, 200)),
++    # a whole refusal keeps its size, whatever the patient paid at the visit
++    ("99213", 150, [("CO-16", 150, 30), ("patient", 40, 0)], {}, None, (9_200, 9_200)),
++]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("cpt,charge,posted,line,rate,want", SHARE, ids=["all_deductible", "deductible_part_paid", "no_allowed_amount",
++                         "allowed_without_the_cut", "allowed_with_the_cut", "fee_beside_the_share", "still_waiting", "still_denied",
++                         "second_payer_awaited", "second_payer_answered", "refused_whole"])
++def test_the_patients_open_share_is_no_part_of_a_denial(tmp_path, kind, ema_env, monkeypatch, cpt, charge, posted, line, rate, want):
++    """An answer's payment, write-down, refused part and patient's share add up to the charge, so what EMA leaves open once the payer
++    answered is the patient's. A $2.00 cut beside an open $90.00 deductible asked the payer for $92.00, and a refused $38.00 was
++    asked for twice where the payer's allowed amount was what it paid and the patient's share. The open part is the payer's only
++    where EMA still waits for it with nothing paid."""
++    with _run(tmp_path, kind, monkeypatch, (_line(cpt, charge, *posted, **line), 90), rates={cpt: rate} if rate else None) as (s, _det, today):
++        got = _denied(s)
++        assert [(i["expected_cents"], i["shortfall_cents"]) for i in got] == ([want] if want else []), got
++        if want:
++            assert _drawer(s, got[0], today)["expected_cents"] == want[1]
++        else:
++            left = ec._meta(s.conn, ec.C5_LEFT_OUT_KEY, {})["pricing_remainder"]
++            assert (left["n"], left["cents"]) == (1, 200), left
++
++
++PART = [  # (code, charge, what EMA posted, the line's words, what is asked for, its state)
++    # paid $100.00 with $50.00 refused and a $500.00 deductible: the $100.00 is the part the payer paid
++    ("17311", 650, [("paid", 100, 30), ("CO-16", 50, 30)], dict(allowed=600), 5_000, "work_now"),
++    ("17311", 650, [("paid", 100, 30), ("CO-16", 50, 30)], dict(status="Resolved/Paid"), 5_000, "work_now"),
++    # a level cut beside an open copay, which needs the record looked at first (C16)
++    ("99214", 220, [("paid", 60, 30), ("CO-45", 90, 30), ("CO-150", 40, 30)], dict(allowed=130), 4_000, "cant_check"),
++    # the patient's payment of its own share says nothing of the part refused
++    ("17311", 650, [("paid", 100, 30), ("off CO-16", 50, 30), ("patient", 500, 45)], dict(allowed=600, status="Resolved/Paid"), None, None),
++    ("17311", 650, [("paid", 100, 30), ("off CO-16", 50, 30), ("patient", 500, 45)], dict(status="Resolved/Paid"), 5_000, "work_now"),
++    # money that came after the refusal settles it from what was asked for
++    ("17311", 650, [("paid", 100, 30), ("CO-16", 50, 30), ("paid", 50, 60)], dict(allowed=600), None, None),
++    ("17311", 650, [("paid", 100, 30), ("CO-16", 50, 30), ("paid", 10, 60)], dict(allowed=600), 5_000, "work_now"),
++    # the whole usual price is the patient's, $20.00 was refused beside it and $5.00 of that came later: the $20.00 is not settled
++    ("99213", 150, [("paid", 0, 30), ("CO-45", 30, 30), ("CO-16", 20, 30), ("paid", 5, 60)], dict(allowed=100, status="Resolved/Paid"),
++     2_000, "work_now"),
++    # refused at more than the usual price, then allowed at $100.00: $40.00 paid, and the patient's $60.00 is no part of the payer's
++    ("99214", 250, [("CO-16", 150, 30), ("paid", 40, 60)], dict(allowed=100, status="Resolved/Paid"), None, None),
++    ("99214", 250, [("CO-16", 150, 30), ("paid", 20, 60)], dict(allowed=100, status="Resolved/Paid"), 13_000, "work_now"),
++    # a part under 3 percent of the payment is a fee, counted and not listed
++    ("17311", 650, [("paid", 100, 30), ("CO-16", 3, 30)], dict(allowed=600), None, None),
++]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("cpt,charge,posted,line,ask,state", PART, ids=["deductible", "no_allowed_amount", "level_cut", "paid_to_the_allowed_amount",
++                         "patient_paid_its_share", "paid_since", "a_little_since", "price_all_the_patients", "then_paid_its_part", "then_paid_little", "a_fee"])
++def test_the_part_a_payer_refused_stays_listed_beside_the_patients_share(tmp_path, kind, ema_env, monkeypatch, cpt, charge, posted, line, ask, state):
++    """The payer paid $100.00 of a $650.00 surgery, refused $50.00 and left $500.00 to the patient, all in one answer. The $100.00
++    read as money that came in since the refusal, so the $50.00 was on no list. Only money posted after the refusal is money
++    since."""
++    with _run(tmp_path, kind, monkeypatch, (_line(cpt, charge, *posted, **line), 90)) as (s, _det, _today):
++        got = _denied(s)
++        assert [(i["shortfall_cents"], i["work_state"], i["status"]) for i in got] == ([(ask, state, "open")] if ask else []), got
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("came,still", [(50, False), (10, True)])
++def test_an_appeal_of_a_refused_part_names_only_the_money_that_came_since(tmp_path, kind, ema_env, monkeypatch, came, still):
++    """An appeal for the $50.00 refused beside $100.00 paid was sent. The item says what the payer paid since, never the $100.00 of
++    the first answer; once the whole $50.00 is posted the refusal is no denial any more, and the item only asks to read the answer."""
++    def lines(*more):
++        return _line("17311", 650, ("paid", 100, 30), ("CO-16", 50, 30), *more, allowed=600)
++    with _run(tmp_path, kind, monkeypatch, (lines(), 60),
++              _sent, (lines(("paid", came, 70)), 85)) as (s, _det, _today):
++        (got,) = TW.items(s, "signal = 'EMA_DENIED' AND ema_link = ?", LINK)
++        assert (got["shortfall_cents"], not got["stale"], got["state_rule"]) == (5_000, still, "work_answered"), got["state_basis"]
++        assert f"(paid ${came}.00)" in got["state_basis"] and "$100.00" not in str(got["hint"]), (got["state_basis"], got["hint"])
+-- 
+2.43.0
+

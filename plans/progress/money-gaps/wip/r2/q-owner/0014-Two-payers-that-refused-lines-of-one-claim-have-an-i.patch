@@ -1,0 +1,272 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 17:27:55 +0000
+Subject: [PATCH 14/20] Two payers that refused lines of one claim have an item
+ each [skip ci]
+
+A denial only EMA shows is one item per claim and kind of reason, and it took its payer from the first line read. Where a
+second plan refused $2.00 of a share and Medicare refused the claim's $650.00 surgery, the item named the second plan: its
+portal, its corrected claim and a deadline 20 months later than Medicare's.
+
+- An item names one payer now. The payer that is asked for the most keeps the claim's item and its id, so an appeal sent or
+  a note recorded on it stays with it; the other payer's lines are an item of their own with their own amount and window.
+- One payer that EMA posted under two of its names is still one item.
+- A second payer's own item that turns out to be a rounding of the price, or paid as allowed, leaves by the named route the
+  self-check knows (payer_keys in meta ema:c5_left_out).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/detect.py              |  6 +--
+ remitwatch/ema_checks.py          | 40 +++++++++++-----
+ remitwatch/stakes.py              |  8 +++-
+ tests/test_every_dollar_listed.py | 78 +++++++++++++++++++++++++++++--
+ 4 files changed, 114 insertions(+), 18 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 3a30eb090c0a3d7813f95ed2dee9316726b3e614..46e1de96a19900569815a1692cbc6dbc104387a1 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -18385,9 +18385,9 @@
+             return
+         for name in ("paid_at_day_share", "paid_as_allowed"):
+             got = (lo.get(name) or {}) if isinstance(lo, dict) else {}
+-            for k in got.get("keys") or []:
+-                if isinstance(k, list) and len(k) == 2:
+-                    self._retire(_fid("EMA_DENIED", k[0], k[1]), "ema_" + name)
++            for k in (got.get("keys") or []) + (got.get("payer_keys") or []):       # (payer_keys: a claim's other payer's item)
++                if isinstance(k, list) and len(k) in (2, 3):
++                    self._retire(_fid("EMA_DENIED", *k), "ema_" + name)
+             self.ema_counts["ema_" + name] = int(got.get("n") or 0)
+ 
+     def _auth_on_every_send(self, signal: str, carc: str | None, base: dict, fid: str, rems: str = "") -> bool:
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 4b5b91a76ac4c9d3f09fad59e3c0a29beb866275..7169e16bd187dc6a11fc689f67d76d75355d4347 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -7251,7 +7251,8 @@
+       4. not paid on another claim: insurance payments for the same patient, date and code on another of EMA's claims (a
+          resubmission; never the ASC's facility claim) are under half of it too.
+     Left out: G2211, 99024 and charges of $1 or less, products, patient-side rows, voided lines, denials that net to 0.
+-    One EMA_DENIED item per (claim number, reason class). Expected: the usual rate x units, else EMA's allowed amount,
++    One EMA_DENIED item per (claim number, reason class) and payer: where two payers refused lines of one claim, the one
++    asked for the most has the claim's item and the other one of its own. Expected: the usual rate x units, else EMA's allowed amount,
+     else the charge x the group's paid/charge ratio, else 45% of the charge, capped at the charge; when another payer
+     paid the line before the denial, the balance left at the denial (E17). That is the line's worth (expected_cents); the
+     item asks for no more of it than the denial took (shortfall_cents: its reasons and what EMA still holds open). A reducible procedure that the payer paid
+@@ -7360,7 +7361,7 @@
+     claim_ids = _claim_id_of_links(conn, {ln["link"] for ln in lines})
+     # what each claim's 837 says of its lines (#694): the payer and payer id it went to, the clinician, the place of service
+     sends = _sends_837(conn, set(claim_ids.values()) | {ln["claim_id"] for ln in lines if ln.get("claim_id")})
+-    items: dict[tuple, dict] = {}
++    items: dict[tuple, list[dict]] = {}         # (claim, kind of reason) -> one entry per payer that refused lines of it
+     sec_groups: dict[str, tuple] = {}
+     from .detect import SHORT_MIN_SHARE
+     left_out: dict[str, dict] = {}          # lines a rule leaves out, counted (meta ema:c5_left_out): never a silent drop
+@@ -7561,6 +7562,7 @@
+                 lo["cents"] += paid_after
+                 if [ln["link"], cls] not in lo["keys"]:
+                     lo["keys"].append([ln["link"], cls])
++                lo.setdefault("payer_keys", []).append([ln["link"], cls, pgrp])
+             continue
+         if not expected:
+             continue
+@@ -7576,6 +7578,7 @@
+             rk = f"{top[0]}-{top[1]}" if top[0] else "A/R Denied"
+             lo["by_reason"][rk] = lo["by_reason"].get(rk, 0) + 1
+             lo["keys"].append([ln["link"], cls])
++            lo.setdefault("payer_keys", []).append([ln["link"], cls, pgrp])
+             continue
+         # 4. not paid on another claim: the same patient, date and code paid on another of EMA's claims (a resubmission;
+         # never the ASC's facility claim)
+@@ -7610,11 +7613,16 @@
+                 lo["cents"] += ask
+                 lo["lines"].append(list(key))       # (so that the never-answered passes' count of the same line is one)
+                 continue
+-        ik = (ln["link"], cls)
+-        it = items.setdefault(ik, {"lines": [], "group": pgrp, "kind": pkind, "payer": top[3], "facility": ln["facility"] or 0,
+-                                   "bill": ln["bill"] if ln["map_method"] != "conflict" else None, "link": ln["link"],
+-                                   "claim_id": claim_ids.get(ln["link"]), "reasons": Counter(),
+-                                   "expected": 0, "ask": 0, "charge": 0, "bases": set(), "status": ln["status"]})
++        # an item names one payer: the lines another payer of the claim refused for the same kind of reason are an item of their
++        # own (a supplement's $2.00 gave Medicare's $650.00 its name, its portal and its deadline: the review of 22 Dec 2026)
++        mine = items.setdefault((ln["link"], cls), [])
++        it = next((x for x in mine if (top[3] and x["payer"] == top[3]) or _same_payer(x["group"], pgrp)), None)
++        if it is None:
++            it = {"lines": [], "group": pgrp, "kind": pkind, "payer": top[3], "facility": ln["facility"] or 0,
++                  "bill": ln["bill"] if ln["map_method"] != "conflict" else None, "link": ln["link"],
++                  "claim_id": claim_ids.get(ln["link"]), "reasons": Counter(),
++                  "expected": 0, "ask": 0, "charge": 0, "bases": set(), "status": ln["status"]}
++            mine.append(it)
+         it["lines"].append([ln["cpt"], ln["svc"], charge, _reason_text(top, ln), first_denial,
+                             sum(r[4] for r in rs), ask, expected])
+         it["reasons"][f"{top[0]}-{top[1]}" if top[0] else ""] += top[4]
+@@ -7622,8 +7630,15 @@
+         it["ask"] += ask
+         it["charge"] += charge
+         it["bases"].add(basis)
++    # the payer that is asked for the most (on a tie, of the first line) keeps the claim's item, its id and so what people
++    # recorded on it, and the claim's chase; another payer's has its group in its id
++    raised: dict[tuple, dict] = {}
++    for ik in sorted(items):
++        for i, it in enumerate(sorted(items[ik], key=lambda x: (-x["ask"], min((ln[1] or "", ln[0] or "") for ln in x["lines"])))):
++            raised[ik if not i else (*ik, it["group"])] = it
+     out = []
+-    for (lk, cls), it in sorted(items.items(), key=lambda kv: (kv[0][0], kv[0][1])):
++    for kp, it in raised.items():
++        lk, cls = kp[:2]
+         ls = sorted(it["lines"], key=lambda x: (x[1] or "", x[0] or ""))
+         top_reason = max(it["reasons"].items(), key=lambda kv: (kv[1], kv[0]))[0] if it["reasons"] else ""
+         carc = top_reason.split("-", 1)[1] if "-" in top_reason else None
+@@ -7649,10 +7664,10 @@
+             title = f"Not paid in EMA ({why}), no remittance on file: {label} on {ls[0][1]}"
+         if it["facility"]:
+             title = f"ASC facility claim: denied in EMA ({top_reason or 'A/R Denied'}: {word}): {label} on {ls[0][1]}"
+-        heirs = [("EMA_OPEN_CLAIM", it["claim_id"])] if it["claim_id"] else []
++        heirs = [("EMA_OPEN_CLAIM", it["claim_id"])] if it["claim_id"] and len(kp) == 2 else []
+         out.append(_proto(
+             "EMA_DENIED", _class_category(cls, top_line[0]), "high" if soon and it["ask"] >= HIGH_EXPECTED else "medium",
+-            _actionable(cls), title, key_parts=(lk, cls),
++            _actionable(cls), title, key_parts=kp,
+             claim=dict(claim, procedure_code=top_line[0]),
+             expected=it["expected"], shortfall=it["ask"], carc=carc, deadline=deadline, basis=dbasis,
+             # each line's part of the item's dollars beside it ('line_expected', in the lines' order): a line the owner's rule for
+@@ -7668,7 +7683,10 @@
+     # guard JLM (C17): an item whose every line was a pricing remainder is no longer raised: its key, for the run's route out
+     pr = left_out.get("pricing_remainder")
+     if pr:
+-        pr["keys"] = sorted({tuple(k) for k in pr["keys"]} - set(items))
++        pr["keys"] = sorted({tuple(k) for k in pr["keys"]} - set(raised))
++    for lo in left_out.values():            # ... and the item of its own a claim's other payer may have had (its group in its id)
++        if lo.get("payer_keys"):
++            lo["payer_keys"] = sorted({tuple(k) for k in lo["payer_keys"]} - set(raised))
+     _set_meta(conn, C5_LEFT_OUT_KEY, {"at": t, **left_out})
+     return out
+ 
+diff --git a/remitwatch/stakes.py b/remitwatch/stakes.py
+index 2c7b75635d2d730d4639b7fc1e0d77799d1c93c7..918f78ef9d19c6ba3671470ba6c1c2da801baa43 100644
+--- a/remitwatch/stakes.py
++++ b/remitwatch/stakes.py
+@@ -352,8 +352,14 @@
+         from . import runlog
+         runlog.caught(exc, "stakes:c5_left_out", level="warning")         # their items are then kept as before
+         return
+-    for lk, cls in (got.get("pricing_remainder") or {}).get("keys") or []:
++    pr = got.get("pricing_remainder") or {}
++    for lk, cls in pr.get("keys") or []:
+         retire(det, _fid("EMA_DENIED", lk, cls), "ema_pricing_remainder", 0)
++    for lk, cls, grp in pr.get("payer_keys") or []:         # a claim's other payer had an item of its own (ema_denials)
++        if [lk, cls] in pr["keys"]:
++            det._retire(_fid("EMA_DENIED", lk, cls, grp), "ema_pricing_remainder")      # (counted just above)
++        else:
++            retire(det, _fid("EMA_DENIED", lk, cls, grp), "ema_pricing_remainder", 0)
+ 
+ 
+ # ------------------------------------------------------------------------------------- the same patient's other claims
+diff --git a/tests/test_every_dollar_listed.py b/tests/test_every_dollar_listed.py
+index 1e1c2bad84ad53b602eee50fafd3662dbc0c44b1..2cf76896c9b11c8b5785ea3f7698daf0edcca67f 100644
+--- a/tests/test_every_dollar_listed.py
++++ b/tests/test_every_dollar_listed.py
+@@ -284,7 +284,7 @@
+     kw = dict(cpt=cpt, patient=2, svc=SVC, primary=P[primary], secondary=P[secondary] if secondary else None, status=status, units=units)
+     rows = [TW.charge(link, amount=charge, payer=P[primary], **kw)]
+     for i, (what, dollars, day, *who) in enumerate(posted):
+-        on, payer = SVC + dt.timedelta(days=day), P[who[0] if who else primary]
++        on, payer = SVC + dt.timedelta(days=day), (P.get(who[0], who[0]) if who else P[primary])
+         if what == "patient":
+             rows.append(F.production_row(payer="Patient", link=None, cpt=cpt, patient=2, svc=SVC, posted=on, pat_paid=dollars))
+         elif what == "paid":
+@@ -302,12 +302,17 @@
+ @contextlib.contextmanager
+ def _run(tmp_path, kind, monkeypatch, *reports, rates=None):
+     """Whole runs of one store: reports, (EMA's rows, the day after the visit it runs on) each, Production posted through five days
+-    before it. Yields the store, the last run and its day."""
++    before it; or what a person does between two of them, a function of the store. Yields the store, the last run and its day."""
+     from remitwatch.detect import Detector
+     monkeypatch.setattr(Detector, "_rate", lambda self, g, c, y=None, *a, **k: {**RATES, **(rates or {})}.get(c))
+     s, lg = _ema_world(tmp_path, kind)
+     try:
+-        for rows, day in reports:
++        for report in reports:
++            if callable(report):
++                report(s)
++                s.conn.commit()
++                continue
++            rows, day = report
+             later = TW.charge(F.link_no(99), cpt="99212", patient=3, svc=SVC + dt.timedelta(days=day - 25),
+                               posted=SVC + dt.timedelta(days=day - 5), status="Payment Pending")
+             TW.load(s, lg, tmp_path, [*rows, later])
+@@ -428,3 +433,70 @@
+     (tmp_path / "alone").mkdir()
+     (alone,) = _world(tmp_path / "alone", kind, rows[2:], rate=lambda g, c, y: RATES.get(c))
+     assert alone["appeal_deadline"] == "2026-08-21" and "refused first" not in alone["deadline_basis"], alone["deadline_basis"]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_two_payers_that_refused_lines_of_one_claim_have_an_item_each(tmp_path, kind, ema_env, monkeypatch):
++    """Medicare refused a $650.00 surgery whole; the plan behind it refused $2.00 of the $14.00 Medicare left on a shave (CO-16
++    both). One item named the second plan, its portal and its deadline 20 months later for Medicare's $650.00. Each payer has its
++    own item now: the one that is asked for more keeps the claim's item, so the work recorded on it stays with it."""
++    rows = (_line("11301", 70, ("paid", 56, 30), ("CO-16", 2, 45, "commercial"), primary="medicare", secondary="commercial")
++            + _line("17311", 650, ("CO-16", 650, 30), primary="medicare", secondary="commercial"))
++    from remitwatch.detect import _fid
++    with _run(tmp_path, kind, monkeypatch, (rows, 100)) as (s, _det, today):
++        got = {i["payer_name"]: i for i in _denied(s)}
++        assert sorted(got) == sorted([P["medicare"], P["commercial"]]), got
++        first, second = got[P["medicare"]], got[P["commercial"]]
++        assert (first["shortfall_cents"], first["procedure_code"], first["work_state"], first["appeal_deadline"]) == (
++            65_000, "17311", "work_now", "2026-07-22"), first
++        assert first["finding_id"] == _fid("EMA_DENIED", LINK, "information"), first["finding_id"]
++        assert (second["shortfall_cents"], second["procedure_code"], second["payment_date"]) == (1_400, "11301", _day(45)), second
++        assert second["appeal_deadline"] > first["appeal_deadline"], second
++        # the drawer says each payer's own amount
++        assert [_drawer(s, i, today)["expected_cents"] for i in (first, second)] == [65_000, 1_400]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_work_on_a_denial_stays_with_its_payer_when_a_second_one_refuses_a_little(tmp_path, kind, ema_env, monkeypatch):
++    """An appeal to Medicare for $650.00 was sent, then the second plan refused $2.00 of another line's share: the item sent stays
++    Medicare's, with its amount, its status and its deadline, and the second plan's refusal is new work of its own."""
++    def lines(*more):
++        return (_line("11301", 70, ("paid", 56, 30), *more, primary="medicare", secondary="commercial")
++                + _line("17311", 650, ("CO-16", 650, 30), primary="medicare", secondary="commercial"))
++
++    def sent(s):
++        before.extend(_denied(s))
++        s.conn.execute("UPDATE findings SET status = 'submitted' WHERE signal = 'EMA_DENIED'")
++    before: list[dict] = []
++    with _run(tmp_path, kind, monkeypatch, (lines(), 60), sent, (lines(("CO-16", 2, 70, "commercial")), 85)) as (s, _det, _today):
++        (item,) = before
++        got = {i["payer_name"]: i for i in _denied(s)}
++        same = got[P["medicare"]]
++        assert (same["finding_id"], same["status"], same["shortfall_cents"], same["appeal_deadline"]) == (
++            item["finding_id"], "submitted", 65_000, item["appeal_deadline"]), same
++        assert (got[P["commercial"]]["status"], got[P["commercial"]]["shortfall_cents"]) == ("open", 1_400), got
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_one_payer_under_two_names_is_one_item(tmp_path, kind, ema_env):
++    """EMA posted one payer's two refusals under two of its names: still one item for the claim."""
++    rows = (_line("11301", 70, ("CO-16", 70, 30, "Medicare Part B Test"), primary="medicare")
++            + _line("17311", 650, ("CO-16", 650, 30), primary="medicare"))
++    (got,) = _world(tmp_path, kind, rows, rate=lambda g, c, y: RATES.get(c))
++    assert (got["shortfall_cents"], got["key_parts"], len(got["evidence"]["lines"])) == (72_000, (LINK, "information"), 2), got
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_the_second_payers_own_item_leaves_by_a_named_route(tmp_path, kind, ema_env, monkeypatch):
++    """The second plan's $1.00 on a line Medicare and the patient have since paid in full is a rounding of the price: its own item
++    leaves by the route the self-check knows, and Medicare's stays."""
++    def lines(*more):
++        return (_line("11301", 70, ("paid", 56, 30), ("CO-16", 1, 45, "commercial"), *more, primary="medicare", secondary="commercial",
++                      allowed=70) + _line("17311", 650, ("CO-16", 650, 30), primary="medicare", secondary="commercial"))
++    before: list[dict] = []
++    with _run(tmp_path, kind, monkeypatch, (lines(), 60), lambda s: before.extend(_denied(s)), (lines(("patient", 13, 70)), 85)) as (s, det, _t):
++        assert sorted(i["payer_name"] for i in before) == sorted([P["medicare"], P["commercial"]])
++        gone = next(i["finding_id"] for i in before if i["payer_name"] == P["commercial"])
++        assert [i["payer_name"] for i in _denied(s)] == [P["medicare"]]
++        assert det.retired.get(gone) == "ema_pricing_remainder" and det.ema_counts["ema_pricing_remainder"] == 1, det.retired
++        assert (det.selfcheck or {}).get("kept", 0) == 0, det.selfcheck
+-- 
+2.43.0
+
