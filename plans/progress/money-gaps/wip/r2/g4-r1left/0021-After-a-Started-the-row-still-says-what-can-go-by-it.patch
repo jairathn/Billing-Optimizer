@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:32:52 +0000
-Subject: [PATCH 21/23] After a Started, the row still says what can go by its
+Subject: [PATCH 21/25] After a Started, the row still says what can go by its
  last day: correct, dispute or reopen, never only "Act by"
 
 Past its own last day, an item still open for a corrected claim says "Correct by Apr 1, 2027, late, in 91 days" on the

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:32:53 +0000
-Subject: [PATCH 23/23] The count of Medicaid claims kept for a check drops one
+Subject: [PATCH 23/25] The count of Medicaid claims kept for a check drops one
  a person marks Sent at once, not at the next analysis
 
 The Data tab and Ask count the claims to a Medicaid plan that stay on Work now for a person to check the plan's answer. A

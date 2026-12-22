@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 20:55:11 +0000
-Subject: [PATCH 12/23] The corrected claim named in a dispute's or Medicare's
+Subject: [PATCH 12/25] The corrected claim named in a dispute's or Medicare's
  step keeps its "if the claim already did, let it go"
 
 The biller read, in the step that checks the agreement's corrected-claim limit before a dispute (and in Medicare's new

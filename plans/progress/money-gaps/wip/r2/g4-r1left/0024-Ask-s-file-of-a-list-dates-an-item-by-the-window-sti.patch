@@ -1,3 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:59:10 +0000
+Subject: [PATCH 24/25] Ask's file of a list dates an item by the window still
+ open, as the export does, never by two days gone by
+
+A document Ask makes of a list has two day columns, "Act by" and "Last day". For a denial past its window to appeal whose
+corrected claim can go until Apr 1, 2027, the file of Dec 31, 2026 said "Act by 2026-08-08, Last day 2026-09-12": two days
+gone by, and nothing beside them that says what is still open. For a corrected claim past its limit, with a dispute open
+until Apr 6, 2027, it gave one day gone by and no last day. A biller who works from the file passes over both. This branch
+caused it: since the rows name the last day of the item's own request, the file lost the later day it showed before.
+
+Now Act by is the day the Worklist's export says to file by, and Last day is the payer's own limit while that is the later of
+the two, else the same day. Ask's own queries read the store's columns, so what they are told of the payer's last day now
+says that on some items it is a corrected claim's limit, not the appeal's, and which columns name the window still open.
+
+Found while answering r1left-4, whose defect this is the other half of. Checked on the server's store and the serverless copy.
+OPERATIONS.md says what the two days are.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md          |  8 ++--
+ remitwatch/api_chat.py      | 14 ++++++-
+ remitwatch/ask_query.py     |  6 ++-
+ tests/test_ask_file_days.py | 79 +++++++++++++++++++++++++++++++++++++
+ 4 files changed, 100 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test_ask_file_days.py
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 629dba661db2d2b1f794a74c02e76d639a8dc0f6..fc495f64684cf4ac4334ad75da1461d4e79e07e2 100644
 --- a/docs/OPERATIONS.md
@@ -145,3 +174,6 @@ index 0000000000000000000000000000000000000000..0d3691c0e7ec859c033d5ca1b7175b44
 +    have = {r[1] for r in w.store.conn.execute("PRAGMA table_info(findings)")}
 +    named = {"appeal_deadline", "legal_deadline", "closes_on", "late_kind", "late_until"}
 +    assert named <= have and all(re.search(rf"\b{c}\b", said) for c in named), said
+-- 
+2.43.0
+

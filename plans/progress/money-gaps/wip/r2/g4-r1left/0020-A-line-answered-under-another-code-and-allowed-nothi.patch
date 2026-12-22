@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:32:52 +0000
-Subject: [PATCH 20/23] A line answered under another code and allowed nothing
+Subject: [PATCH 20/25] A line answered under another code and allowed nothing
  is worth what the billed code's plain denial is worth
 
 A payer allowed five biopsies of one code at $50, $60, $70, $80 and $200 in a year. A plain denial of that biopsy was
