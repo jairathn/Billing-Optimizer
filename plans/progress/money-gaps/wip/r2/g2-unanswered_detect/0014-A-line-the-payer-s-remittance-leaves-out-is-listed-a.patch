@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 01:29:57 +0000
-Subject: [PATCH 14/15] A line the payer's remittance leaves out is listed as
+Subject: [PATCH 14/16] A line the payer's remittance leaves out is listed as
  never answered (NA1)
 
 A claim goes out with a visit and a procedure. The payer's remittance (835) pays the visit and does not name the

@@ -1,0 +1,498 @@
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index ebf39478a1e1b6c04d4262da3302e0cb49b3562e..ee89d9a6b063053755eb03a93ce4645f44c8934d 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1109,8 +1109,8 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple], earlier: Se
+     on}, 'posted': cents, 'none': whether all EMA holds there is another payment's, 'zero_only': bool, 'split': key or None,
+     'before': the payer's earlier use of the number, {'remittances', 'last', 'cents': EMA's postings of it} or None}} for
+     each payment of such a number, `earlier` never among them; splits {key:
+-    {'members': [transaction keys, oldest first], 'paid', 'posted', 'apart'}} for the payers with two or more 835s under one
+-    number: one check, judged together (unposted_remits). 'apart': their first and last day, when more than ONE_CHECK_DAYS
++    {'members': [transaction keys, oldest first], 'paid', 'posted', 'paid_of' ({transaction key: cents}), 'apart'}} for the
++    payers with two or more 835s under one number: one check, judged together (unposted_remits, _whole_check). 'apart': their first and last day, when more than ONE_CHECK_DAYS
+     lie between them: the payer used one number for several payments (a placeholder, say), and the item says so (the review
+     of this branch, L4); None for one check. A key of punctuation alone is no number: its 835s are never one check."""
+     old = {r[0] for r in earlier}
+@@ -1221,6 +1221,7 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple], earlier: Se
+                 days = sorted(str(r[1] or "")[:10] for r in v)
+                 splits[split] = {"members": [r[0] for r in sorted(v, key=lambda r: (r[1] or "", r[0]))],
+                                  "paid": sum(int(r[5] or 0) for r in v), "posted": posted,
++                                 "paid_of": {r[0]: int(r[5] or 0) for r in v},
+                                  "apart": (days[0], days[-1]) if (_days(days[0], days[-1]) or 0) > ONE_CHECK_DAYS else None}
+             for r in v:
+                 own[r[0]] = {"checks": {c: frozenset(only[f][c]) if c in only[f] else None for c in cs}, "posted": posted,
+@@ -1269,6 +1270,51 @@ def _held_on_own_bills(conn: sqlite3.Connection, tks: Sequence[str], ckeys: set[
+     return paid_of, posts
+ 
+ 
++def _whole_check(sp: dict, read: dict, nets: dict) -> None:
++    """One check of a payer that came on several 835s (`sp`, a split of _shared_numbers), judged as a whole from what the
++    claim by claim reading (`read`, _claims_unposted's results) found of each. An 835 of it can take money back, and EMA's
++    posting of a takeback is no money EMA holds for another 835's claims, posted exactly or not at all (the release review
++    of 22 Dec 2026, G1: read as money posted too much, it was set off against a claim EMA never posted, and that claim was
++    on no list). Adds to `sp`:
++      'held'   {835: what EMA holds under the number of its own claims, a takeback EMA posted counting below $0};
++      'any'    {835: whether EMA holds anything of its own claims there};
++      'over'   {835: what of its own takebacks EMA has not posted, beyond what EMA lacks of its payments};
++      'back'   the same, less what nets another 835's payment of the same claim (below);
++      'lacks'  what EMA lacks of the check: what it paid less what EMA holds under the number, 'back' put back in (a
++               takeback to post and a payment to post are two postings, never one that hides the other).
++    One 835 can take a claim's payment back and another pay it again: where EMA has posted neither, it still holds the
++    older payment, and only what the new one adds is to post. `nets` ({835: {bill: cents}}) receives that takeback, for the
++    paying 835's own reading, each dollar of it once.
++    A takeback of a claim no EMA claim on file is linked to cannot be seen on the claim: what EMA holds under the number
++    beyond the claims it can be seen on says whether EMA posted it. Where that comes to what the check paid and took back
++    on such claims, all of them are posted; else what is below $0 there is the takeback, as far as it went."""
++    of = lambda m, k: (read.get(m) or {}).get(k)      # noqa: E731
++    sp["held"] = {m: int(of(m, "held") or 0) for m in sp["members"]}
++    sp["any"] = {m: bool(of(m, "any")) for m in sp["members"]}
++    blind = {m: of(m, "blind") or (0, 0) for m in sp["members"]}        # (paid, taken back) on claims with no EMA claim on file
++    sp["over"] = {m: max(0, sp["held"][m] - sp["paid_of"][m] - blind[m][1]) for m in sp["members"]}
++    hidden = sum(took for _gave, took in blind.values())
++    if hidden:
++        rest = sp["posted"] - sum(sp["held"].values())
++        hidden = 0 if abs(rest - sum(g - t for g, t in blind.values())) <= DIFF_MIN else max(0, hidden + min(0, rest))
++        for m in sp["members"]:
++            take = min(blind[m][1], hidden)
++            sp["over"][m] += take
++            hidden -= take
++    back = dict(sp["over"])
++    for m in sp["members"]:
++        for b, (lack, owed) in sorted((of(m, "owed") or {}).items()):
++            for t, cents in sorted(owed.items()):
++                take = min(lack, cents, back.get(t, 0))
++                if take > 0:
++                    on = nets.setdefault(m, {})
++                    on[b] = on.get(b, 0) + take
++                    lack -= take
++                    back[t] -= take
++    sp["back"] = back
++    sp["lacks"] = sp["paid"] - sp["posted"] + sum(back.values())
++
++
+ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save: bool = True,
+                     taken: dict | None = None, gone: dict | None = None) -> list[dict]:
+     """C4: the 835 payments EMA did not post. One REMIT_NOT_POSTED item per 835 payment (not superseded) dated within 365
+@@ -1404,6 +1450,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     mates = {tk: set(sp["members"]) - {tk} for sp in splits.values() for tk in sp["members"]}
+     pre = _claims_unposted(conn, [{"tk": r[0], "paid_on": r[1]} for r in rows if (own.get(r[0]) or {}).get("split")], taken,
+                            own_checks={tk: o["checks"] for tk, o in own.items()}, mates=mates) if splits else {}
++    nets: dict[str, dict] = {}          # an 835 of such a check -> bill -> what another one of it took back there, to post beside
++    for sp in splits.values():
++        _whole_check(sp, pre, nets)
+     shared_done: list[str] = []         # the payments of a shared number EMA holds in full: an item listed before leaves on purpose
+     diffs = []
+     for tk, paid_on, grp, kind, payer, paid, deposit, trace, ema, zero_only, unmatched, informational, _ckey in rows:
+@@ -1427,23 +1476,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 unmatched = not sh["checks"] or sh["none"]
+                 ema = None if unmatched else sh["posted"]
+             else:
+-                g = split["paid"] - split["posted"]
+-                if abs(g) <= max(DIFF_MIN, DIFF_SHARE * abs(split["paid"])) and g < SHORT_MIN:
++                lacks, rounding = split["lacks"], max(DIFF_MIN, DIFF_SHARE * abs(split["paid"]))
++                if lacks < 0 or (lacks <= rounding and lacks < SHORT_MIN):
+                     # EMA holds the payer's whole check under its number (short by what an item lists, a large check is
+-                    # rounding only when its claims say so: NP12, below)
+-                    shared_done.append(tk)
+-                    continue
+-                if g < 0:
+-                    # EMA holds more under the number than the whole check paid: one over-posting of the payer, on the first
+-                    if tk != split["members"][0]:
++                    # rounding only when its claims say so: NP12, below), but for the takebacks it has not posted: each is
++                    # its own 835's over-posting. What EMA holds beyond the whole check is one over-posting more, on the first
++                    over = split["over"][tk] + (-lacks if -lacks > rounding and tk == split["members"][0] else 0)
++                    if over <= DIFF_MIN:
+                         shared_done.append(tk)
+                         continue
+-                    paid, ema, unmatched = split["paid"], split["posted"], False
++                    ema, unmatched = paid + over, False
+                 else:
+-                    # what EMA holds of this payment's own claims under the number (K8 on the check's postings): the rest of
+-                    # the check's money sits on the payer's other remittances' claims
+-                    ema = min(max(paid, 0), int((pre.get(tk) or {}).get("under_check") or 0))
+-                    unmatched = ema <= 0
++                    # what EMA holds of this payment's own claims under the number, signed (K8 on the check's postings): a
++                    # takeback EMA posted counts below $0, as it does in what the payment paid. The rest of the check's money
++                    # sits on the payer's other remittances' claims
++                    ema, unmatched = split["held"][tk], not split["any"][tk]
+                     if informational:
+                         split["told"] = split.get("told", 0) + max(0, paid - ema)       # by_split, below
+                     if not unmatched and abs(paid - ema) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and paid - ema < SHORT_MIN:
+@@ -1579,7 +1626,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     # claims, bonus_on_claims)
+     judged = _claims_unposted(conn, [d for d in diffs if d["diff"] > 0 or d.get("bonus_maybe")], taken, fees,
+                               own_checks={d["tk"]: d["own"] for d in diffs if d.get("own") is not None},
+-                              leave={tk: part["keys"] for tk, part in copied.items()}, mates=mates)
++                              leave={tk: part["keys"] for tk, part in copied.items()}, mates=mates, nets=nets)
+     # a payer's bonus EMA may hold on a claim ('maybe'): a claim, or the claims together, holding the bonus beyond what the
+     # payment left on them under its check, or on the lines it paid there (bonus_on_claims; when EMA holds more under the
+     # check than its claims paid, the claims together holding the bonus and at most what the check's own claims lack
+@@ -1671,7 +1718,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+         if d.get("split") and d["diff"] > 0:
+             by_split[d["split"]].append(d)
+     for key, ds in by_split.items():
+-        lacks = max(0, splits[key]["paid"] - splits[key]["posted"])
++        lacks = max(0, splits[key]["lacks"])
+         room = max(0, lacks - int(splits[key].get("told") or 0))
+         shown = {d["tk"]: min(d["left"], sum(int(m.get("cents") or 0) for m in (d.get("judged") or {}).get("missing_claims") or ()
+                                              if m.get("how") != "no_ema_claim"
+@@ -1714,8 +1761,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 s["explained"] -= take
+                 room -= take
+             # only a payment whose story this one shares (_offset_touches): a stranger's shortfall is never what EMA
+-            # over-posted here (the judge read of 11 Dec 2026)
++            # over-posted here (the judge read of 11 Dec 2026). Never another 835 of the same check: what EMA holds under
++            # the number is shared out among them already (_whole_check), and a takeback on one, posted exactly or not at
++            # all, is no money EMA holds for another's claims (the release review of 22 Dec 2026, G1)
+             near = sorted((s for s in shorts if s["left"] > 0 and s["tk"] in mine
++                           and not (o.get("split") and s.get("split") == o["split"])
+                            and _within(s["paid_on"], o["paid_on"], OFFSET_DAYS)),
+                           key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
+             for s in near:
+@@ -1786,6 +1836,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 ev["shared_check"]["first"], ev["shared_check"]["last"] = sp["apart"]
+             if moved:
+                 ev["shared_check"]["on_other_claims_cents"] = moved
++            back = sum(max(0, c + min(0, int((bonus.get(m) or {}).get("cents") or 0))) for m, c in sp["back"].items() if m != d["tk"])
++            if back > DIFF_MIN:
++                # what the check's other 835s took back of other claims and EMA has not posted (never a payer's bonus, which
++                # EMA does not post): the step says to post it too
++                ev["shared_check"]["takeback_unposted_cents"] = back
+         if d.get("before"):
+             # the payer used the number on an earlier payment too (L5): EMA's posting of that one is not this one's
+             ev["number_before"] = d["before"]
+@@ -1810,7 +1865,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             # what the claims explained, for the drawer: the person sees why the item is less than the trace's difference
+             ev["claims_explained_cents"] = accounted
+             ev["claims_missing"] = j["claims_missing"]
+-            for k in ("taken_back", "elsewhere", "twice", "fee", "copy", "offset_self", "credited"):
++            for k in ("taken_back", "elsewhere", "twice", "fee", "copy", "offset_self", "credited", "check_takeback"):
+                 if j.get(k):
+                     ev[k + "_cents"] = j[k]
+         if d.get("bonus"):
+@@ -2368,6 +2423,38 @@ def _on_others_lines(rows: Sequence[tuple], lines_of: dict, items: set, others:
+                for line, cents in on_line.items() if line not in items)
+ 
+ 
++def _part_of_check(x: dict, rows: Sequence[tuple], lines_of: dict, theirs: Sequence[tuple],
++                   tk: str) -> tuple[int, int, int, dict[str, int]]:
++    """A bill of a payment whose check came on several 835s (one check, NP2): what of EMA's postings there under the check
++    (`rows`, _claims_unposted's) is this payment's. `theirs`: the other 835s' processings of the bill. What sits on lines only
++    another of them paid is that one's (_on_others_lines). Where an 835 of the check took money back from the claim, EMA's
++    negative postings are that takeback first, as far as it went, and only the rest takes from what the check paid there
++    (the release review of 22 Dec 2026, G1: one 835 takes a payment back and another pays the claim again; read as one sum,
++    the takeback made what EMA holds of the payment smaller, or the payment hid the takeback). Returns (this payment's
++    postings; what EMA holds of what it paid there; what EMA posted of what it took back there; {another 835: what it took
++    back there and EMA has not posted})."""
++    took = {tk: x["took"]} if x["took"] else {}
++    for p in theirs:
++        if p[3] < 0:
++            took[p[0]] = took.get(p[0], 0) - p[3]
++    if not took:
++        part = sum(r[6] for r in rows) - _on_others_lines(rows, lines_of, x["items"], theirs)
++        return part, max(0, min(x["gave"], part)), 0, {}
++    neg = -sum(r[6] for r in rows if r[6] < 0)
++    left = min(neg, sum(took.values()))                 # the takebacks EMA posted
++    gave = sum(r[6] for r in rows if r[6] > 0) - (neg - left)
++    gave -= _on_others_lines([r for r in rows if r[6] > 0], lines_of, x["items"], [p for p in theirs if p[3] > 0])
++    mine, owed = 0, {}
++    for t, cents in sorted(took.items()):
++        seen = min(cents, left)
++        left -= seen
++        if t == tk:
++            mine = seen
++        elif cents > seen:
++            owed[t] = cents - seen
++    return gave - mine, max(0, min(x["gave"], gave)), mine, owed
++
++
+ def _standing(procs_of: Sequence[tuple], tk: str, me: tuple) -> list[tuple]:
+     """The payer's payments of one claim id on other remittances than `tk` that no later remittance took back (CLP02 22)."""
+     ps = [p for p in procs_of if _same_835_payer(p[4], me)]
+@@ -2875,7 +2962,8 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+ 
+ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
+                      fees: dict[str, int] | None = None, own_checks: dict[str, dict] | None = None,
+-                     leave: dict[str, set] | None = None, mates: dict[str, set] | None = None) -> dict[str, dict]:
++                     leave: dict[str, set] | None = None, mates: dict[str, set] | None = None,
++                     nets: dict[str, dict] | None = None) -> dict[str, dict]:
+     """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
+     payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
+     bill (the claim id less its submission suffix).
+@@ -2905,7 +2993,12 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+     `leave` ({transaction key: claim keys}): claims never judged here, as another 835 of the payer carries their money
+     (_no_trace_copies). `mates` ({transaction key: the other 835s of its check}, NP2): a claim two of them paid, each on
+     lines of its own, is read line by line: what EMA holds under the check on a line only the other one paid is that
+-    one's, at most what it paid there.
++    one's, at most what it paid there, and a takeback of one is never the other's posting (_part_of_check). For such a
++    payment the result also says 'held' (what EMA holds of its own claims under the check, its takebacks EMA posted below
++    $0), 'any' (whether EMA holds anything of them there), 'owed' ({bill: (what EMA lacks of the payment there, {another
++    835 of the check: what it took back there and EMA has not posted})}) and 'blind' (what it paid and what it took back on
++    claims with no EMA claim on file), for _whole_check; `nets` ({transaction key: {bill: cents}}, _whole_check's) is what of
++    that comes off its money to post ('check_takeback').
+     Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
+     'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
+     'over_claims' where any (_missing_claim), 'own_overs' where any (what of the over claims' excess sits on the lines
+@@ -2922,7 +3015,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+     own: dict[str, list] = defaultdict(list)            # payment -> [(claim key, claim id, status, paid)]
+     lines_of: dict[str, list] = defaultdict(list)       # claim key -> [(line key, code, date, paid)]
+     bonus_of: dict[str, int] = defaultdict(int)         # payment -> its payer's bonus paid as claims of their own
+-    for part in _chunks(tks):
++    for part in _chunks(sorted(set(tks) | {m for tk in tks for m in (mates or {}).get(tk) or ()})):
+         _temp(conn, "ec_jt", ["tk TEXT PRIMARY KEY"], [(x,) for x in part])
+         for tk, pid, pname in conn.execute("""SELECT transaction_key, payer_id, payer_name FROM transactions
+                                               WHERE transaction_key IN (SELECT tk FROM temp.ec_jt)"""):
+@@ -3107,7 +3200,12 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+         only = bool(names) and zr[0] > 0 and zr[0] == zr[1]
+         res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
+                "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
+-               "bonus": bonus_of.get(tk, 0), "credited": 0}
++               "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
++               "blind": (0, 0)}
++        beside: dict[str, list] = defaultdict(list)     # bill -> what the other 835s of the check did there (NP2, _part_of_check)
++        for m in sorted((mates or {}).get(tk) or ()):
++            for ck, pcn, st, paid in own.get(m, ()):
++                beside[_bill(pcn) or ck].append((m, "", st, paid, who.get(m), ck))
+         off = own_off.get(tk)
+         cut = dict(off["by_bill"]) if off else {}
+         cap = [int(off["cents"]) if off else 0]
+@@ -3177,8 +3275,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+         for ck, pcn, st, paid in own[tk]:
+             b = _bill(pcn) or ck
+             x = by_bill.setdefault(b, {"paid": 0, "kept": 0, "statuses": set(), "lines": [], "pcns": set(), "word": False,
+-                                       "items": set(), "kept_all": True})
++                                       "items": set(), "kept_all": True, "gave": 0, "took": 0})
+             x["paid"] += paid
++            x["gave"] += max(0, paid)
++            x["took"] += max(0, -paid)
+             x["statuses"].add(st)
+             if pcn:
+                 x["pcns"].add(pcn)
+@@ -3208,7 +3308,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+         for b, x in by_bill.items():
+             if b in cut and answered_since(x["pcns"]):
+                 del cut[b]                  # P4's bring-back: a newer answer of the bill by the payer
+-            kept = max(0, x["kept"])
++            kept, net = max(0, x["kept"]), 0
+             res["paid"] += x["paid"]
+             res["kept"] += kept
+             res["taken_back"] += max(0, x["paid"] - kept)
+@@ -3218,6 +3318,17 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+             mine = {c for c in all_mine if c not in held_at or b in held_at[c]} if held_at else all_mine
+             under = sum(r[6] for r in rows if (r[2], r[3]) in mine)
+             told[b] = (0, max(0, x["paid"] - max(0, under)))        # until the bill proves short, below
++            part, owed = under, {}
++            if (mates or {}).get(tk):
++                # NP2: the other 835s of the check may have paid this claim too, on other lines, or taken it back
++                part, gave, took, owed = _part_of_check(x, [r for r in rows if (r[2], r[3]) in mine], lines_of,
++                                                        beside.get(b) or (), tk)
++                res["held"] += gave - took
++                res["any"] = res["any"] or gave > 0 or took > 0
++                if owed:
++                    res["owed"][b] = (x["gave"] - gave, owed)
++                if not links:
++                    res["blind"] = (res["blind"][0] + x["gave"], res["blind"][1] + x["took"])
+             if links and (x["paid"] < 0 or x["word"]):
+                 # the payer's later word lowered what this payment left on the claim, or this payment took money back: what
+                 # EMA holds from the payer in all must still reach the payer's final word (the review's RIGHT check: EMA
+@@ -3237,10 +3348,13 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+             if kept <= 0:
+                 continue
+             if (mates or {}).get(tk):
+-                # NP2: the other 835s of the check may have paid this claim too, on other lines
+-                under -= _on_others_lines([r for r in rows if (r[2], r[3]) in mine], lines_of, x["items"],
+-                                          [p for pcn in x["pcns"] for p in procs.get(pcn, ()) if p[0] in mates[tk]])
++                under = part
+                 told[b] = (0, max(0, x["paid"] - max(0, under)))
++                # another 835 of the check took money back from this very claim, and EMA has not posted that either: only the
++                # rest is to post (_whole_check)
++                net = max(0, min(kept - under, int(((nets or {}).get(tk) or {}).get(b) or 0)))
++                res["check_takeback"] += net
++                kept -= net
+             if not links:
+                 rest = took_back(b, kept)           # no EMA claim on file for it: nothing shows it posted
+                 if rest > 0 and (rest > 100 or rest == kept):
+@@ -3312,6 +3426,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                 theirs = set().union(*(checks_other.get(t) or checks_of.get(t) or () for t in them)) - mine
+                 held = sum(r[6] for r in rows if (r[2], r[3]) in theirs) - sum(
+                     p[3] for pcn in x["pcns"] for p in procs.get(pcn, ()) if p[0] in them and p[5] not in unfiled)
++                # a takeback on another 835 of this very check: EMA posts it under this payment's own number, and what EMA has
++                # not posted of it came off the money to post already
++                held -= sum(-p[3] for p in beside.get(b) or () if p[0] in them and p[3] < 0) - sum(
++                    c for t, c in owed.items() if t in them) + net
+                 by, first = {py for _c, py in theirs}, min(p[1] for pcn in x["pcns"] for p in procs.get(pcn, ()) if p[0] in them)
+                 for r in rows:
+                     if held > 0 and r[6] < 0 and not r[7] and (r[2], r[3]) not in mine and r[3] in by and str(r[4] or "")[:10] >= first:
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..44f87fe8ed4c783bda4cff97f1970508104bd11b 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4134,6 +4134,15 @@ def _shared_check_words(ev: dict, payer: str, left: Any = None) -> str | None:
+     if left is not None and sc.get("on_other_claims_cents"):
+         words += (f" EMA holds {usd(sc['on_other_claims_cents'])} of this remittance's money on the other remittances' claims, more "
+                   f"than they were paid: move that to this remittance's claims, then post the {usd(left)} left.")
++    # a takeback on another remittance of the check that EMA has not posted (the release review of 22 Dec 2026, G1): of the
++    # same claim, it comes off what is listed; of another claim, it is a posting of its own that the check needs to add up
++    this = "of this check" if not sc.get("first") else "under this number"
++    if int(ev.get("check_takeback_cents") or 0) > 0:
++        words += (f" The payer also took back {usd(ev['check_takeback_cents'])} on another remittance {this} for the same claim, and EMA "
++                  "has not posted that either. So post both: the payment this remittance shows, and that takeback.")
++    if int(sc.get("takeback_unposted_cents") or 0) > 0:
++        words += (f" The payer also took back {usd(sc['takeback_unposted_cents'])} of other claims on another remittance {this}, and EMA "
++                  "has not posted it: post that takeback too. It is not part of the amount listed here.")
+     return words
+ 
+ 
+@@ -4170,7 +4179,8 @@ _EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "po
+               ("twice", "paid twice, with EMA holding the other payment"), ("fee", "the payment's own fee"),
+               ("copy", "the same payment on another remittance, which EMA holds"),
+               ("offset_self", "added and taken back on the same remittance"),
+-              ("credited", "a takeback EMA posted twice that the payer's credit gave back"))
++              ("credited", "a takeback EMA posted twice that the payer's credit gave back"),
++              ("check_takeback", "taken back on another remittance under this number, which EMA has not posted either"))
+ 
+ 
+ def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 94b9340823a70ae6e447557c4579062165d29afb..96e0decd3e58811fd150bd010df2b18a441ab970 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -2049,3 +2049,138 @@ def test_a_payment_the_payer_took_back_lends_its_posting_under_a_deposits_number
+     run(store)
+     j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-27"}])[tk]
+     assert (j["missing"], j["elsewhere"]) == (0, 8000), j
++
++
++# ------------- one check on two 835s, one of which takes money back (the release review of 22 Dec 2026, G1)
++OLDER = F.check_no(1)
++
++
++def _two_parts(store, a, b, posted, *, older=(), plb=(), b_on="2026-03-20"):
++    """One payer's check on two 835s under one number (SPLIT): `a` and `b` are their claims, [(claim, dollars)] with dollars
++    below 0 for a takeback. `older`: [(claim, dollars)] the payer paid on an earlier check, which EMA posted. EMA holds
++    `posted` ([(claim, dollars)]) under the split check's number. Returns both keys, EMA's rows and the A/R pairs."""
++    if older:
++        remit(store, trace=OLDER, paid_on="2026-03-05", claims=[_cl(n, d) for n, d in older])
++    parts = [[_cl(n, d, "22" if d < 0 else "1") for n, d in part] for part in (a, b)]
++    ta = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=parts[0])
++    tb = remit(store, trace=SPLIT, paid_on=b_on, claims=parts[1], plb=plb)
++    rows, ar = _ema(*sorted({n for n, _d in (*a, *b, *older)}))
++    rows += [pay(F.link_no(n), OLDER, d, patient=n - 1, posted=D(2026, 3, 9)) for n, d in older]
++    rows += [pay(F.link_no(n), SPLIT, d, patient=n - 1) for n, d in posted]
++    return ta, tb, rows, ar
++
++
++@pytest.mark.parametrize("a,b,older,posted,plb,want", [
++    ([(1, 100)], [(2, -100)], [(2, 100)], [(2, -100)], (), 100),
++    ([(1, 100)], [(2, -50)], [(2, 50)], [(2, -50)], (), 100),
++    ([(1, 100)], [(2, -100)], [(2, 100)], [(2, -100)], [("FB", SPLIT, -100)], 100),
++    ([(1, 100), (3, 60)], [(4, 40), (2, -90)], [(2, 90)], [(1, 100), (4, 40), (2, -90)], (), 60),
++    ([(1, 100)], [(2, -50)], [(2, 50)], [], (), 100),
++    ([(1, 100)], [(2, -100)], [(2, 100)], [], (), 100),
++], ids=["as_large_as_the_payment", "smaller", "carried_forward", "beside_a_payment", "not_posted", "not_posted_as_large"])
++def test_a_takeback_on_one_835_of_a_check_never_hides_what_ema_lacks_of_the_other(world, tmp_path, a, b, older, posted, plb, want):
++    """G1. The payer sent one check on two 835s: the first pays claim 1 $100, the second takes back an older payment of
++    claim 2, which EMA posted. EMA never posted claim 1's $100. EMA's posting of the takeback, exact, read as money posted
++    too much and was set off against claim 1's: nothing was listed, though one check's claims on one 835 list it. Each 835
++    of the check is now compared, signed, with what EMA holds of its own claims, and its takeback is never offered to the
++    other one, posted or not (posting claim 1's payment is work either way). The step says to post it, not to move it."""
++    store, lg = world
++    ta, tb, rows, ar = _two_parts(store, a, b, posted, older=older, plb=plb)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, ta) == [("post_payment", want * 100)] and listed(store, tb) == [], (said(store, ta), said(store, tb))
++    f = listed(store, ta)[0]
++    ev = json.loads(f["evidence"])
++    lacks = max(a, key=lambda c: c[0]) if len(a) > 1 else a[0]
++    assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(lacks[0]), lacks[1] * 100)], ev
++    d = _drawer(store, f, "2026-05-03")
++    assert d["expected"] == want * 100 and "move that" not in d["text"], d["text"]
++
++
++@pytest.mark.parametrize("posted,want", [([], 3000), ([(1, -100)], 13000), ([(1, 130)], 0), ([(1, -100), (1, 130)], 0), ([(1, 30)], 0)],
++                         ids=["neither", "the_takeback", "the_payment", "both", "both_as_one_sum"])
++def test_a_claim_taken_back_on_one_835_of_a_check_and_paid_again_on_the_other(world, tmp_path, posted, want):
++    """G1. The payer corrected claim 1 from $100 to $130, and the check came on two 835s: one pays $130 (and claim 3's $60,
++    which EMA posted), the other takes the $100 back. With neither posted, EMA holds the older $100 and lacks $30; with the
++    takeback alone posted it lacks the whole $130, of which only $30 was listed. The step names the takeback left to post
++    beside the payment, never money to move."""
++    store, lg = world
++    ta, tb, rows, ar = _two_parts(store, [(1, 130), (3, 60)], [(1, -100)], [*posted, (3, 60)], older=[(1, 100)])
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert sum(c for _r, c in got(store, ta)) == want and listed(store, tb) == [], (said(store, ta), said(store, tb))
++    if not want:
++        return
++    d = _drawer(store, listed(store, ta)[0], "2026-05-03")
++    assert d["expected"] == want and "move that" not in d["text"], d["text"]
++    assert ("took back $100.00 on another remittance of this check for the same claim" in d["text"]) == (want == 3000), d["text"]
++    if want == 3000:
++        # the figures reconcile to the cent: $190 paid, $60 held, $100 taken back beside, $30 to post
++        assert "$130.00 less" in d["text"] and "$30.00 short" in d["text"], d["text"]
++
++
++def test_a_payment_and_a_takeback_of_one_claim_on_two_835s_of_a_check_never_posted_name_the_takeback(world, tmp_path):
++    """G1, the same with nothing posted under the number: the first 835 pays claim 1 $100, the second takes back its older
++    $50. EMA lacks $50 of the claim: the item is $50 of the $100, and its step says that the other $50 is the takeback on
++    the check's other remittance, which EMA has not posted either."""
++    store, lg = world
++    ta, tb, rows, ar = _two_parts(store, [(1, 100)], [(1, -50)], [], older=[(1, 50)])
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, ta) == [("post_payment", 5000)] and listed(store, tb) == [], (said(store, ta), said(store, tb))
++    d = _drawer(store, listed(store, ta)[0], "2026-05-03")
++    assert "took back $50.00 on another remittance of this check for the same claim" in d["text"], d["text"]
++    assert "move that" not in d["text"] and d["expected"] == 5000, d["text"]
++
++
++@pytest.mark.parametrize("posted,want", [([(1, 60), (4, -90), (2, 80)], 4000), ([(1, 100), (4, -90), (2, 80)], 5000),
++                                         ([(1, 100), (3, 50), (4, -90), (2, 80)], 0)],
++                         ids=["a_claim_short", "a_claim_never_posted", "all_posted"])
++def test_an_835_of_a_check_that_pays_and_takes_back_is_judged_on_both(world, tmp_path, posted, want):
++    """G1. The first 835 of the check pays claims 1 ($100) and 3 ($50) and takes back claim 4's older $90 (net $60); the
++    second pays claim 2 $80. EMA posted the takeback and claim 2, but a claim of the first 835 short or not at all. What
++    EMA held of the first 835 was read as its payments alone, without the takeback: $60 or more against a net of $60, so it
++    read as posted in full. The same claims on one 835 list what the claim lacks."""
++    store, lg = world
++    a = [(1, 100), (3, 50), (4, -90)] if want != 4000 else [(1, 100), (4, -90)]
++    ta, tb, rows, ar = _two_parts(store, a, [(2, 80)], posted, older=[(4, 90)])
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert sum(c for _r, c in got(store, ta)) == want and listed(store, tb) == [], (said(store, ta), said(store, tb))
++    assert summary(store)["over_n"] == 0, summary(store)
++
++
++def test_a_listed_payment_stays_when_the_check_s_takeback_835_arrives(world, tmp_path):
++    """G1, over two days. EMA never posted claim 1's $100: it is listed. Then the check's second 835 arrives, a takeback of
++    claim 2's older $100, and EMA posts it. The item left the list though nothing of claim 1 was posted. It stays, open or
++    being worked."""
++    store, lg = world
++    remit(store, trace=OLDER, paid_on="2026-03-05", claims=[_cl(2, 100)])
++    ta = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(1, 100)])
++    rows, ar = _ema(1, 2)
++    rows.append(pay(F.link_no(2), OLDER, 100, patient=1, posted=D(2026, 3, 9)))
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    fid = listed(store, ta)[0]["finding_id"]
++    remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(2, -100, "22")])
++    rows += [pay(F.link_no(2), SPLIT, -100, patient=1, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
++    load(store, lg, tmp_path, rows)
++    run(store, today="2026-05-04")
++    assert [(f["finding_id"], f["shortfall_cents"]) for f in listed(store, ta)] == [(fid, 10000)], said(store, ta)
++
++
++@pytest.mark.parametrize("posted,want", [([], 15000), ([(1, 100)], 5000), ([(2, -100)], 15000), ([(1, 100), (2, -100)], 5000),
++                                         ([(3, 50), (2, -100)], 10000), ([(1, 100), (3, 50)], 0), ([(1, 100), (3, 50), (2, -100)], 0)],
++                         ids=["none", "claim_1", "the_takeback", "claim_1_and_the_takeback", "claim_3_and_the_takeback",
++                              "all_but_the_takeback", "all"])
++def test_a_takeback_of_a_claim_no_ema_claim_is_linked_to_is_read_from_the_check_s_total(world, tmp_path, posted, want):
++    """G1, where RemitWatch has no EMA claim on file for claim 3 (paid $50 on the first 835, beside claim 1's $100) nor for
++    claim 2 (its older $100 taken back on the second): only the check's total in EMA shows what of them is posted. Money
++    EMA lacks is listed, posted money is not."""
++    store, lg = world
++    ta, tb, rows, ar = _two_parts(store, [(1, 100), (3, 50)], [(2, -100)], posted, older=[(2, 100)])
++    load(store, lg, tmp_path, rows, ar)
++    for n in (2, 3):
++        _unread(store, n)
++    run(store)
++    assert sum(c for _r, c in got(store, ta)) == want and listed(store, tb) == [], (said(store, ta), said(store, tb))

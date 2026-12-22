@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 21:13:12 +0000
-Subject: [PATCH 08/15] A claim answered in part waits from its payer's newest
+Subject: [PATCH 08/16] A claim answered in part waits from its payer's newest
  answer, and names it
 
 A biller saw a claim's open line listed the day after its payer had just paid the visit, with a step that sent them to an

@@ -1,0 +1,313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:27:33 +0000
+Subject: [PATCH 1/4] Audit: a second payer's denial EMA wrote off is no longer
+ held by the first payer's item
+
+The weekly self-audit asks of each line of recoverable money whether a list
+holds it. A second payer denied its $20 share of a visit, and EMA's posting
+rule wrote the $20 off. The only item on the visit was about the first payer,
+which had paid it short. The audit said the $20 was on the lists. When a
+person let the first payer's item go, it said a person had decided the $20.
+Nobody was asking the second payer for it.
+
+The audit knew whose turn the money was, but read the holding by the line's
+category, and an automatic write-off's category is the first payer's. It now
+reads the turn. A next payer's line, written off or not, is held only by an
+item that works that payer. Where two next payers denied one share, either
+one's item holds it.
+
+Such a line with no item of its own is now a gap, so the coverage figure can
+go down: the lists never held it.
+
+Tests on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md              |   5 +-
+ remitwatch/selfcheck.py         |  54 ++++++++------
+ tests/test_audit_other_money.py | 121 ++++++++++++++++++++++++++++++++
+ 3 files changed, 158 insertions(+), 22 deletions(-)
+ create mode 100644 tests/test_audit_other_money.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 38e4bc4d9feda40a63f248e3c23b2eb708b7a533..839aa0c088a5e74609ce73b5a026109da88703f6 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1300,7 +1300,10 @@ dropped.
+   postings also reads the payments EMA never posted (or that are too recent to check), so those dollars are never said
+   twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
+   never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
+-  decided or a gap by the items on its own service.
++  decided or a gap by the items on its own service that are about its own money. A next payer's line (a second payer never
++  billed, or its denial of the share, whether or not EMA wrote that denial off) is held only by an item that works that
++  payer. The first payer's item on the service asks nobody for that share, so neither the item nor a person's decision on
++  it holds the line.
+ - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791a594367d 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5190,6 +5190,15 @@ def _taken(ln: dict) -> tuple[str | None, str]:
+     return took, (min(str(ln.get("paid_on") or "")[:10] or took, took) if took else "")
+ 
+ 
++def _next_groups(ln: dict) -> tuple:
++    """The payer groups a next payer's line (_line_turn) may be asked of: the second payer on file, or every next payer whose
++    denial of the share an 835 shows ('second_group': one name, or several), else the payer that denied it. Never the
++    first payer: EMA's write-off of the share names the first payer where EMA does not say who denied it
++    (_cov_auto_writeoffs)."""
++    g = ln.get("second_group") or (ln.get("payer_group") if ln.get("category") in DENIAL_CATEGORIES else None)
++    return (g,) if isinstance(g, str) else tuple(g or ())
++
++
+ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+     """The whole-claim items of a line's bill that hold it: each whose evidence lists the line's service, or lists none (a
+     claim with no service lines: its whole bill), as detection reads the services it pursues (idx['whole_of'],
+@@ -5212,7 +5221,7 @@ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+     for e in (idx.get("whole") or {}).get(parts[0]) or ():
+         answered, services, paid = whole_of.get(e[0], ("", None, frozenset()))
+         if (services is not None and (len(parts) < 3 or not ({(parts[1], parts[2]), (None, parts[2])} & services))
+-                and not (share and parts[2] in paid and _same_payer(groups.get(e[0]), ln.get("payer_group")))):
++                and not (share and parts[2] in paid and any(_same_payer(groups.get(e[0]), g) for g in _next_groups(ln)))):
+             continue                    # a service it does not list (a pair with no date lists its code on any date)
+         if took is not None and not (since and answered and answered >= since):
+             continue                    # its denial came before the payment the payer took back
+@@ -5311,15 +5320,15 @@ def _live(idx: dict, ents: list, more: list, ln: dict) -> tuple[list, list]:
+     return [e for e in ents if held_by(e)], [e for e in more if held_by(e)]
+ 
+ 
+-def _next_payers_entries(idx: dict, ents: list, second_group: Any) -> list:
++def _next_payers_entries(idx: dict, ents: list, second_groups: Iterable[Any]) -> list:
+     """The items of a service that hold a next payer's line (other finding 2 of the money-gaps catalog): those that ask
+-    someone to bill or chase that next payer (NEXT_PAYER_SIGNALS, or an item of the second payer on file itself, its group
+-    matched as detection matches two: ema_checks._same_payer). A first payer's item on the service (a downcode, a rate
++    someone to bill or chase that next payer (NEXT_PAYER_SIGNALS, or an item of one of its payers itself: _next_groups, the
++    group matched as detection matches two: ema_checks._same_payer). A first payer's item on the service (a downcode, a rate
+     review, its denial) asks nobody to bill the next payer, and a person's decision on it (let go, marked paid) is no
+     decision about the next payer's money: neither holds the line, and a gap names only the next payer's items."""
+     from .ema_checks import _same_payer
+-    groups = idx.get("groups") or {}
+-    return [e for e in ents if e[3] in NEXT_PAYER_SIGNALS or (second_group and _same_payer(groups.get(e[0]), second_group))]
++    groups, names = idx.get("groups") or {}, [g for g in second_groups if g]
++    return [e for e in ents if e[3] in NEXT_PAYER_SIGNALS or any(_same_payer(groups.get(e[0]), g) for g in names)]
+ 
+ 
+ def _g2211_em_items(idx: dict, parts: tuple) -> list:
+@@ -5392,7 +5401,8 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     decision on any item of the service still holds it (_decided: the decision owns the service's money), one on an item
+     the rules no longer raise only when it was about the posting (_live, LINE_WORKS). An item of another kind on the
+     service (a short payment's in Work now, a denial's RemitWatch set aside) neither lists it nor is named by its gap.
+-    A next payer's line (NEXT_PAYER) has only the items that work that next payer (_next_payers_entries), with the next
++    A next payer's line (by its turn, never its category: _line_turn; EMA's write-off of a next payer's denial is one) has
++    only the items that work that next payer (_next_payers_entries), with the next
+     payer's claim items that list it while they are open or decided, those of the voided line it took the place of (its
+     'also_keys': _entered_again), and a G2211's with the second payer item listed on an E/M of its bill and date
+     (_g2211_em_items)."""
+@@ -5400,13 +5410,14 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     if own is not None:
+         return own
+     parts = tuple(str(ln["key"]).split("|"))
+-    cat = ln.get("category")
+-    if cat in NEXT_PAYER:
+-        # a next payer's line: only the items that work that next payer (_next_payers_entries; its group: 'second_group', or
+-        # the payer that denied it), the claim items that list it among them (SB19), and a G2211 nothing else holds: the
++    if _line_turn(ln) == "next":
++        # a next payer's line: only the items that work that next payer (_next_payers_entries; its groups: _next_groups),
++        # the claim items that list it among them (SB19), and a G2211 nothing else holds: the
+         # E/M's listed item (SB8). A line that took the place of one EMA voided is held by the voided one's items too
+-        # ('also_keys': the remittance the item bills names the voided claim)
+-        second = ln.get("second_group") or (ln.get("payer_group") if cat == "second_payer_denied" else None)
++        # ('also_keys': the remittance the item bills names the voided claim). Read by whose turn the money is: the first
++        # payer's item held a next payer's denial once EMA's posting rule had written it off, under the first payer's
++        # category (the release review's holdings-2)
++        second = _next_groups(ln)
+         keys = [parts] + [tuple(str(k).split("|")) for k in ln.get("also_keys") or ()]
+         ents = list(idx["service"].get(parts) or ())
+         ents += [e for k in keys[1:] for e in idx["service"].get(k) or () if e not in ents]
+@@ -6105,10 +6116,10 @@ def _past_window(past: list[tuple], inwin: set, idx: dict, today: str) -> tuple[
+             if not sized:
+                 r["recent_unsized_n"] += 1
+                 r["recent_unsized_charge_cents"] += int(charge or 0)
+-            if cat in NEXT_PAYER:
++            if turn == "next":
+                 # only an item that works that next payer, as a line inside its window is held (never the first payer's)
+-                ents = _line_entries(idx, {"key": key, "category": cat, "payer_group": grp, "second_group": second,
+-                                           "also_keys": also})
++                ents = _line_entries(idx, {"key": key, "category": cat, "turn": turn, "payer_group": grp,
++                                           "second_group": second, "also_keys": also})
+             else:
+                 ents = _key_entries(idx, key)
+                 ents = idx["service"].get(tuple(str(key).split("|"))) if ents is None else ents
+@@ -8729,8 +8740,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # EMA wrote off the denial an 835 shows this payer gave as the second payer (the first payer's own answer is no
+         # denial: _second_denials), whichever next payer's it is where EMA names none: that payer's money, one line with the
+         # denial rule's, never the first payer's. Where the denials row counts that denial already, no figure of this rule
+-        # counts it again
+-        of_next = any(not dgrp or _same_payer(g, dgrp) for k in keys for g in facts.second_denied.get(k, ()))
++        # counts it again. It is one share, so an item for any next payer that denied it is its work ('second_group')
++        nexts = sorted({g for k in keys for g in facts.second_denied.get(k, ()) if g})
++        of_next = any(not dgrp or _same_payer(g, dgrp) for g in nexts)
+         counted = of_next and facts.share_counted(keys)
+         if any(facts.denial_closed(k, lambda who: who[3] == "gone" and _same_payer(who[2], grp)) for k in keys) or (
+                 not dgrp and any(facts.next_closed(k) for k in keys)):
+@@ -8779,7 +8791,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         if alt:
+             hold["alt"] = alt
+         if of_next:
+-            hold["turn"] = "next"
++            hold.update(turn="next", second_group=nexts)
+         held = _covered(_line_entries(idx, hold))
+         # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
+         # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
+@@ -8827,7 +8839,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
+               "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
+               "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who, "denied_on": denied_on}
+-        for k in ("alt", "turn"):               # every reader of the line finds the same items (_line_entries)
++        for k in ("alt", "turn", "second_group"):       # every reader of the line finds the same items (_line_entries)
+             if hold.get(k):
+                 ln[k] = hold[k]
+         if only_timely and deadline >= facts.today:
+@@ -10544,7 +10556,7 @@ def _zero_answered(facts: _Facts, idx: dict, ln: dict, named: list, said: set) -
+             grp, kind = _group_kind(payer, cfi)
+             as_denied = {"category": "second_payer_denied", "payer_group": grp}
+             ents = [e for x in named for e in [*(idx["service"].get(x) or ()), *_whole_entries(idx, x, as_denied)]]
+-            if _covered(_next_payers_entries(idx, ents, grp)) is not None:
++            if _covered(_next_payers_entries(idx, ents, (grp,))) is not None:
+                 return "held"
+             ends.append(_appeal_end(grp, kind, str(day)[:10], k[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid,
+                                                                                     cfi=cfi, paid=False)))
+diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c293579dc8779f15e9ee32a4a0518a24b1803326
+--- /dev/null
++++ b/tests/test_audit_other_money.py
+@@ -0,0 +1,121 @@
++"""
++The weekly self-audit answers one question for each line of recoverable money: does a list hold it? An item holds only the
++money it is about (selfcheck._line_entries). The release review found lines the audit called held because of an item about
++other money on the same service or bill, so the coverage figure read better than the lists were:
++
++- H2: a next payer's denial of the share, once EMA's posting rule wrote it off, read as held by the first payer's item on
++  the service, or by a person's decision on that item.
++
++Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
++tests/test_audit_more_writeoffs.py). Every test runs on the server's file store, the serverless host's compact store and
++that store's image opened again.
++"""
++from __future__ import annotations
++
++import json
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
++from tests.test_audit_money_rules import _env, audit, gaps, kind  # noqa: E402,F401  (kind, _env: fixtures)
++from tests.test_audit_more_writeoffs import _second_denied_and_written_off  # noqa: E402
++from tests.test_selfcheck import add_item, remit  # noqa: E402
++
++WRITTEN_OFF, SHORT = "auto_written_off_appealable", "short_vs_payer_rate"
++
++
++def lines(c, lst: str) -> list[tuple]:
++    """A list of the audit's newest run: (its key, its category, its cents, the item that holds it)."""
++    return sorted((x["key"], x["category"], x["cents"], x["finding_id"]) for x in gaps(c, lst=lst))
++
++
++# ================================================================================== H2: a next payer's denial EMA wrote off
++SHARE_KEY = "ZZ00T0690|2026-03-02|99213"
++DECIDED = dict(status="dismissed", work_state="accepted")
++# the first payer's item on bill 690's 99213: Blue Cross paid less than it usually does
++FIRST_PAYERS = dict(signal="UNDERPAID", category="underpayment", payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST",
++                    patient_control_number="ZZ00T0690C001", service_date="2026-03-02", procedure_code="99213", ema_link=690,
++                    payment_date="2026-03-25", shortfall_cents=4000)
++# the next payer's own: Otherplan denied the $20 share
++NEXT_PAYERS = dict(FIRST_PAYERS, signal="DENIED_MISSING_INFO", category="denial", payer_group="Otherplan Health",
++                   payer_name="OTHERPLAN HEALTH", payment_date="2026-03-27", shortfall_cents=2000)
++
++
++@pytest.mark.parametrize("decided", [False, True], ids=["in_work_now", "let_go"])
++@pytest.mark.parametrize("who", ["another_plan", "no_payer_named"])
++def test_the_first_payers_item_never_holds_a_next_payers_denial_ema_wrote_off(kind, who, decided):
++    """Bill 690's 99213: Blue Cross allowed $50 where it usually pays $90 ($40 short) and left $20, Otherplan denied that $20,
++    and EMA's posting rule wrote it off. The one item on the service asks Blue Cross for its $40 (in Work now, or let go by a
++    person): it holds the $40 alone. Nobody asks Otherplan for the $20, so it is a gap with no item, whether or not EMA names
++    who denied it."""
++    c = kind.conn
++    _second_denied_and_written_off(c, who, 90)
++    add_item(c, "F-first-690", **{**FIRST_PAYERS, **(DECIDED if decided else {})})
++    kind.reopen()
++    a = audit(kind.conn, "2026-05-03")
++    assert lines(kind.conn, "gap") == [(SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, None)]
++    assert lines(kind.conn, "held" if decided else "listed") == [(SHARE_KEY + "|short_payments", SHORT, 4000, "F-first-690")]
++    assert a["totals"]["gap_cents"] == 2000 and a["totals"]["listed_cents"] == (0 if decided else 4000), a["totals"]
++    assert a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 2000}]
++
++
++@pytest.mark.parametrize("item,lst", [({}, "listed"), (DECIDED, "held")], ids=["in_work_now", "let_go"])
++@pytest.mark.parametrize("who", ["another_plan", "no_payer_named"])
++def test_the_next_payers_own_item_holds_its_denial_ema_wrote_off(kind, who, item, lst):
++    """The same $20 with Otherplan's own denial on the lists, or let go by a person: that item holds it, whether or not EMA
++    names who denied it, and never Blue Cross's $40."""
++    c = kind.conn
++    _second_denied_and_written_off(c, who, 90)
++    add_item(c, "F-next-690", **{**NEXT_PAYERS, **item})
++    kind.reopen()
++    audit(kind.conn, "2026-05-03")
++    assert (SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, "F-next-690") in lines(kind.conn, lst)
++    assert not [x for x in lines(kind.conn, "gap") if x[1] == WRITTEN_OFF]
++
++
++def test_a_next_payers_denial_ema_wrote_off_past_its_window_never_names_the_first_payers_item(kind):
++    """The same denial of a March 2025 service, Medicaid's: its window closed on March 3, 2026. The list of money past its
++    window names the item that holds a line; Blue Cross's own item on the service is none of Medicaid's $5."""
++    c = kind.conn
++    _second_denied_and_written_off(c, "medicaid", 50, svc="2025-03-03", days=("2025-03-17", "2025-03-19", "2025-03-20"))
++    add_item(c, "F-first-690", **{**FIRST_PAYERS, "service_date": "2025-03-03", "payment_date": "2025-03-17"})
++    kind.reopen()
++    audit(kind.conn, "2026-05-03")
++    assert lines(kind.conn, "past_window") == [("ZZ00T0690|2025-03-03|99213", WRITTEN_OFF, 500, None)]
++    assert not _listed_holders_of_gaps(kind.conn)
++
++
++@pytest.mark.parametrize("group,held", [("Otherplan Health", True), ("Cigna", True), ("Anthem / BCBS", False)])
++def test_a_share_two_next_payers_denied_is_held_by_either_ones_item(kind, group, held):
++    """Otherplan and then a third payer, Cigna, denied the $20, and EMA wrote Otherplan's denial off. It is one share, so the
++    item of either next payer's denial works it; the first payer's works none of it."""
++    c = kind.conn
++    _second_denied_and_written_off(c, "another_plan", 50)
++    remit(c, "2026-04-01", "ZZ00T0690C001", [("99213", 150, 0, [("OA", "23", 130), ("CO", "16", 20)], "2026-03-02")], status="3",
++          payer="CIGNA TEST", payer_id="CG001")
++    add_item(c, "F-690", **{**NEXT_PAYERS, "payer_group": group, "payer_name": group.upper(), "payment_date": "2026-04-01"})
++    kind.reopen()
++    audit(kind.conn, "2026-05-03")
++    want = (SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, "F-690" if held else None)
++    assert (lines(kind.conn, "listed"), lines(kind.conn, "gap")) == (([want], []) if held else ([], [want]))
++
++
++@pytest.mark.parametrize("group,held", [("Otherplan Health", True), ("Anthem / BCBS", False)])
++def test_a_next_payers_denial_of_the_whole_claim_works_the_share_when_ema_names_no_denier(kind, group, held):
++    """Otherplan denied the whole claim, EMA wrote the 99213's $20 share off and does not say who denied it (its line then
++    reads under Blue Cross, the first payer). The 835 says it was Otherplan, so Otherplan's item for the claim, which names
++    the 99213 as paid by another payer, works the $20. Blue Cross's own item for the claim works none of it."""
++    c = kind.conn
++    _second_denied_and_written_off(c, "no_payer_named", 90)
++    add_item(c, "F-cdu-690", signal="CLAIM_DENIED_UNPAID", payer_group=group, payer_name=group.upper(), procedure_code=None,
++             patient_control_number="ZZ00T0690C001", service_date="2026-03-02", payment_date="2026-03-27",
++             evidence=json.dumps({"codes": ["11102"], "unpaid": [["11102", "2026-03-02"]], "codes_paid_on_the_bill": ["99213"]}))
++    kind.reopen()
++    audit(kind.conn, "2026-05-03")
++    want = (SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, "F-cdu-690" if held else None)
++    assert want in lines(kind.conn, "listed" if held else "gap"), (lines(kind.conn, "listed"), lines(kind.conn, "gap"))
+-- 
+2.43.0
+

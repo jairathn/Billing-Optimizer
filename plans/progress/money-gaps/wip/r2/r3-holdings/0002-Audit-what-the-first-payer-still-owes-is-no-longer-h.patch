@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:28:20 +0000
+Subject: [PATCH 2/4] Audit: what the first payer still owes is no longer held
+ by an item about other money
+
+A first payer paid a visit $40 below its usual rate, and the second payer was
+never billed its $30 share. The only item was the one that says "Bill the
+second payer". The weekly self-audit called both the $30 and the $40 listed.
+Nobody was asking the first payer for the $40. The second payer's own denial
+of the share, or a credit to give back on the visit, hid the $40 the same way,
+and so did a person's decision on any of them.
+
+An item that bills a second payer or gives a credit back never holds what the
+first payer owes on the service now: a short payment, a denial or a takeback.
+A short payment is held only by an item for the payer that paid short (its
+company, whichever of its plans the item names), or by one that names no
+payer.
+
+Such a line with no item of its own is now a gap, so the coverage figure can
+go down. The first audit with these rules says so in its alert ("an item
+holding only the money it is about").
+
+Tests on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                 |  2 +-
+ docs/OPERATIONS.md              |  4 +-
+ docs/TROUBLESHOOTING.md         |  5 +-
+ remitwatch/selfcheck.py         | 63 ++++++++++++++++------
+ tests/test_audit_other_money.py | 92 ++++++++++++++++++++++++++++++++-
+ 5 files changed, 145 insertions(+), 21 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 3609e089740d86e8ca54c39b1b42ad0b8bf2aa2d..749a382ad7a1f3f5dd2db8b733558459ea935092 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -324,7 +324,7 @@ Every number on Today is a link to a worklist filter that lists exactly the item
+ 
+ Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
+ 
+-The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting and a later procedure held to the payer's own share of its rate, 5 since takebacks judged by what came back for them, a second payer's denial counted beside the first payer's money, a second lesion denied as a copy counted as detection counts it, a denied service read where it was paid, billed again or withdrawn since, a claim never answered dated and waited for as detection dates its item, checks of money to post judged as one payer's, and a second payer's share EMA wrote off counted, with a next payer's $0 answer and what the last analysis could not check of its lines counted apart (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and with its turn too where its category does not say it (`bill|date|code|denials|next`: EMA's own write-off of a second payer's denial), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
++The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting and a later procedure held to the payer's own share of its rate, 5 since takebacks judged by what came back for them, a second payer's denial counted beside the first payer's money, a second lesion denied as a copy counted as detection counts it, a denied service read where it was paid, billed again or withdrawn since, a claim never answered dated and waited for as detection dates its item, checks of money to post judged as one payer's, a second payer's share EMA wrote off counted, with a next payer's $0 answer and what the last analysis could not check of its lines counted apart, and an item holding only the money it is about (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and with its turn too where its category does not say it (`bill|date|code|denials|next`: EMA's own write-off of a second payer's denial), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
+ 
+ Rules that keep the two modes equal: a file keeps its own name and date when it is ingested, the most common rate of a group does not depend on the order files were read in (`usual_amount`), and when a payer sends the same payment twice the copy from the newer file wins.
+ 
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 839aa0c088a5e74609ce73b5a026109da88703f6..c04c06ee0c2f45c25d88964ab01b28aa66273527 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1303,7 +1303,9 @@ dropped.
+   decided or a gap by the items on its own service that are about its own money. A next payer's line (a second payer never
+   billed, or its denial of the share, whether or not EMA wrote that denial off) is held only by an item that works that
+   payer. The first payer's item on the service asks nobody for that share, so neither the item nor a person's decision on
+-  it holds the line.
++  it holds the line. The other way round, an item that bills the second payer for its share, or a credit to give back,
++  never holds what the first payer still owes on the service. A short payment is not held by another company's item
++  either, such as the second payer's own denial: only the payer that paid short can pay the rest.
+ - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 74e054add8b956b5987d042c48c7418273aa5e3b..085cdbe69b2a4143326e7a5ef823b3d18f3ddfbd 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -398,8 +398,9 @@ reaches half of the usual amount on its own; a second lesion denied as the first
+ newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
+ waits; a claim EMA calls resolved with no answer and a balance open; a claim rejected before it reached the payer; a
+ second payer's share EMA wrote off; a check of money to post judged as one payer's and posted in full only within $1;
+-and a line with no date of its own read on its claim's day (version 5). Most were there before. Read the Data tab's
+-gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
++an item holding only the money it is about (never another payer's on the service, nor money a credit gives back: a line
++an item about other money held is a gap now); and a line with no date of its own read on its claim's day (version 5).
++Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+ 
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5331,6 +5331,32 @@ def _next_payers_entries(idx: dict, ents: list, second_groups: Iterable[Any]) ->
+     return [e for e in ents if e[3] in NEXT_PAYER_SIGNALS or any(_same_payer(groups.get(e[0]), g) for g in names)]
+ 
+ 
++# the items on a service that are never about the first payer's money there: the share a next payer was never billed for,
++# and a credit on the claim (it names the claim's largest line, whatever is owed back). A claim the first payer sent on
++# (FORWARDED_TO_CARRIER) is not among them: it is raised on that payer's own $0 answer to the service
++NOT_THE_FIRST_PAYERS = frozenset({"SECONDARY_NOT_BILLED", "CREDIT_BALANCE"})
++
++
++def _first_payers_entries(idx: dict, ents: list, ln: dict) -> list:
++    """The items of a service that hold a first payer's line of money to collect: all but those about other money there
++    (NOT_THE_FIRST_PAYERS), as _next_payers_entries reads a next payer's line. An item that bills the second payer, or a
++    credit to give back, asks the first payer for nothing, and a person's decision on it is none about the first payer's
++    money. A short payment is not held by an item of another company either (the second payer's own denial of its share,
++    say): only the payer that paid short can pay the rest. A denial and a takeback are: the claim sent to the right payer
++    and denied there is the work on the service, whoever denied it first or took its payment back. An item that names no
++    payer, or another plan of the line's own company, holds the line as before. Money to post keeps its own reading
++    (_line_entries)."""
++    if _kind_of(ln) != "collect":
++        return ents
++    ents = [e for e in ents if e[3] not in NOT_THE_FIRST_PAYERS]
++    grp = ln.get("payer_group")
++    if ln.get("category") != "short_vs_payer_rate" or not grp:
++        return ents
++    from .detect import payer_company
++    groups, own = idx.get("groups") or {}, payer_company(grp)
++    return [e for e in ents if not groups.get(e[0]) or payer_company(groups[e[0]]) == own]
++
++
+ def _g2211_em_items(idx: dict, parts: tuple) -> list:
+     """The second payer items listed on an E/M of a G2211's bill and date (SB8 and OB5 of the money-gaps catalog). Detection
+     makes no second payer item for a G2211 (it leaves G2211 out), and the work of the E/M's item bills the claim, the G2211
+@@ -5386,8 +5412,9 @@ def _alt_entries(idx: dict, ln: dict) -> list:
+ 
+ def _line_entries(idx: dict, ln: dict) -> list:
+     """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
+-    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
+-    holds it, the items that name no code but are about the line (_more_entries): an unanswered claim's bill (a claim
++    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, less those about other money
++    there (_first_payers_entries), and when nothing on the service holds it, the items that name no code but are about the
++    line (_more_entries): an unanswered claim's bill (a claim
+     item), the whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a
+     payment the denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year
+     (its 'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence
+@@ -5428,14 +5455,15 @@ def _line_entries(idx: dict, ln: dict) -> list:
+         if len(parts) >= 3 and parts[2] == "G2211" and _covered(got) is None:
+             got = got + _g2211_em_items(idx, parts)
+         return got
+-    mine = idx["service"].get(parts) or []
++    # its service's items, but those about other money there (a share to bill to the second payer, a credit...)
++    mine = _first_payers_entries(idx, idx["service"].get(parts) or [], ln)
+     # the same service under another key (the code that replaced it on the claim, the bill it was billed again on, the
+     # code a payer filed it under): the work on that key is the work on this line (a denial of the bill billed again is
+     # listed for it), weighed as its own service's items are, so a stale decision on it holds only what it was about
+-    also = [e for k in ln.get("also_keys") or () for e in idx["service"].get(tuple(str(k).split("|"))) or ()
+-            if e not in mine]
++    also = _first_payers_entries(idx, [e for k in ln.get("also_keys") or ()
++                                       for e in idx["service"].get(tuple(str(k).split("|"))) or () if e not in mine], ln)
+     about = _more_entries(idx, parts, ln)
+-    ents, more = _live(idx, list(mine) + also, about + _alt_entries(idx, ln), ln)
++    ents, more = _live(idx, list(mine) + also, about + _first_payers_entries(idx, _alt_entries(idx, ln), ln), ln)
+     if ln.get("category") == "era_payment_not_posted":
+         # an item in Work now about other money on the service asks nobody to post this, and one set aside by itself is no
+         # item about it (NP-L): the payments' items, then the service's items of the posting kind (another bill's items of
+@@ -5834,12 +5862,14 @@ ON_TABLE_KINDS = ("collect", "post")
+ # first's copy counted as detection's duplicate rule counts it (critic-3); a denied service read on every answer its
+ # payer gave it, on whatever claim, bill or code (_Answers); the never-answered review's (NA2: a claim EMA calls
+ # resolved with no answer and its balance open; NA3: detection's own clock, and a claim rejected before the payer, which
+-# waits for no answer; NA10: a remittance line dated by its service period or statement); and a second payer's share EMA
+-# wrote off (other finding 5). A rule that only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6;
+-# one service under two bills counted once; a G2211 EMA wrote off held by the question of the payer its 835 names;
+-# takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and NP12's payment fee; a G2211 detection would not list counted apart; the
+-# denials review's DN3, DN4, DN5, DN9, DN10 and TB12; NA2's dates, NA1c, NA5 and NA6; what the patient paid of a denied
+-# service) needs no new version.
++# waits for no answer; NA10: a remittance line dated by its service period or statement); a second payer's share EMA
++# wrote off (other finding 5); and an item holding only the money it is about (the release review's holdings: a next
++# payer's line read by its turn, _next_payers_entries; a first payer's never held by a share to bill to the second payer
++# or a credit, _first_payers_entries), which counts as a gap a line an item about other money held. A rule that only
++# takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a
++# G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and
++# NP12's payment fee; a G2211 detection would not list counted apart; the denials review's DN3, DN4, DN5, DN9, DN10 and
++# TB12; NA2's dates, NA1c, NA5 and NA6; what the patient paid of a denied service) needs no new version.
+ # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
+ AUDIT_VERSION = "5"
+ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
+@@ -5868,8 +5898,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "read on the payer's newest answer, whatever bill or code that answer is under; a claim never "
+                         "answered waited for as long as its item waits; a claim EMA calls resolved with no answer and a "
+                         "balance open; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a "
+-                        "check of money to post judged as one payer's and posted in full only within $1; and a line with no "
+-                        "date of its own read on its claim's day"}
++                        "check of money to post judged as one payer's and posted in full only within $1; an item holding "
++                        "only the money it is about (never another payer's on the service, nor money a credit gives back); "
++                        "and a line with no date of its own read on its claim's day"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -6122,7 +6153,9 @@ def _past_window(past: list[tuple], inwin: set, idx: dict, today: str) -> tuple[
+                                            "second_group": second, "also_keys": also})
+             else:
+                 ents = _key_entries(idx, key)
+-                ents = idx["service"].get(tuple(str(key).split("|"))) if ents is None else ents
++                if ents is None:        # a service's: its items about the line's own money, as inside its window
++                    ents = _first_payers_entries(idx, idx["service"].get(tuple(str(key).split("|"))) or [],
++                                                 {"category": cat, "payer_group": grp})
+             _how, fid = _held_as(ents or [])
+             recent.append({"key": key if key not in stored else f"{key}|{row_of(cat)}", "category": cat, "reason": reason,
+                            "payer_group": grp, "month": month, "cents": int(cents or 0), "deadline": deadline,
+diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
+index c293579dc8779f15e9ee32a4a0518a24b1803326..f82f25b44f02eafba32d23a44f0822ba1a15f5ef 100644
+--- a/tests/test_audit_other_money.py
++++ b/tests/test_audit_other_money.py
+@@ -5,6 +5,8 @@ other money on the same service or bill, so the coverage figure read better than
+ 
+ - H2: a next payer's denial of the share, once EMA's posting rule wrote it off, read as held by the first payer's item on
+   the service, or by a person's decision on that item.
++- H1: a first payer's short payment read as held by the item that bills the second payer for its share, by the second
++  payer's own denial, or by a credit to give back.
+ 
+ Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
+ tests/test_audit_more_writeoffs.py). Every test runs on the server's file store, the serverless host's compact store and
+@@ -22,9 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import selfcheck as sc  # noqa: E402
+ from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
+-from tests.test_audit_money_rules import _env, audit, gaps, kind  # noqa: E402,F401  (kind, _env: fixtures)
++from tests.test_audit_money_rules import _env, _paid_then_taken, audit, gaps, kind, plus  # noqa: E402,F401  (kind, _env: fixtures)
+ from tests.test_audit_more_writeoffs import _second_denied_and_written_off  # noqa: E402
+-from tests.test_selfcheck import add_item, remit  # noqa: E402
++from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
+ 
+ WRITTEN_OFF, SHORT = "auto_written_off_appealable", "short_vs_payer_rate"
+ 
+@@ -119,3 +121,89 @@ def test_a_next_payers_denial_of_the_whole_claim_works_the_share_when_ema_names_
+     audit(kind.conn, "2026-05-03")
+     want = (SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, "F-cdu-690" if held else None)
+     assert want in lines(kind.conn, "listed" if held else "gap"), (lines(kind.conn, "listed"), lines(kind.conn, "gap"))
++
++
++# ================================================================================== H1: a first payer's money, and the other money on its service
++SVC = "2026-03-02"
++SHORT_KEY = f"ZZ00T0008|{SVC}|99213"
++CIGNA = "CIGNA TEST PLAN"
++ON_508 = dict(patient_control_number="ZZ00T0008C001", service_date=SVC, procedure_code="99213", ema_link=508)
++NEVER_BILLED = dict(ON_508, signal="SECONDARY_NOT_BILLED", category="denial", payer_group="Testcare Health", shortfall_cents=3000)
++
++
++def _short_beside_a_share(c) -> None:
++    """Bill 8's 99213: Testcare allowed $80 where it allows $90 on every other one (24 lines), so it paid $10 short, and left
++    $30 of coinsurance; Cigna is the second payer on file, and EMA's $30 balance waits for it."""
++    for i in range(24):
++        remit(c, "2026-02-20", f"ZZ00T{600 + i:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-02")])
++    remit(c, "2026-04-01", "ZZ00T0008C001", [("99213", 150, 50, [("CO", "45", 70), ("PR", "2", 30)], SVC, {"allowed": 80})])
++    ema_line(c, 508, svc=SVC, cpt="99213", bill="ZZ00T0008", secondary_payer=CIGNA, primary_payer="TESTCARE HEALTH",
++             ins_paid=5000, balance=3000, pat_paid_joined=0, last_ins_paid="2026-04-03", first_charge_posted=SVC)
++    payment(c, 508, "2026-04-03", 5000, svc=SVC, in_835=1, payer="TESTCARE HEALTH")
++
++
++@pytest.mark.parametrize("item,share", [
++    (NEVER_BILLED, "listed"),                                                       # bill Cigna for its $30
++    (dict(NEVER_BILLED, **DECIDED), "held"),                                        # the same, let go by a person
++    (dict(ON_508, signal="DENIED_MISSING_INFO", category="denial", payer_group="Cigna", payer_name=CIGNA,
++          shortfall_cents=3000), "listed"),                                         # Cigna's own denial of the $30
++    (dict(ON_508, signal="CREDIT_BALANCE", category="refund", payer_group="Testcare Health"), "gap"),     # money to give back
++], ids=["never_billed", "never_billed_let_go", "the_second_payers_denial", "a_credit"])
++def test_a_first_payers_short_payment_is_never_held_by_other_money_on_its_service(kind, item, share):
++    """Testcare owes $10 more on the 99213, and no item asks it for them. An item on the same service that asks Cigna for its
++    $30, a person's decision on that item, and a credit to give back are about other money: the $10 is a gap with no item.
++    Cigna's $30 is held by the items that are about it."""
++    c = kind.conn
++    _short_beside_a_share(c)
++    add_item(c, "F-508", **item)
++    kind.reopen()
++    a = audit(kind.conn, "2026-05-10")
++    first = (SHORT_KEY, SHORT, 1000, None)
++    assert first in lines(kind.conn, "gap"), {lst: lines(kind.conn, lst) for lst in ("gap", "listed", "held")}
++    second = [(lst, x[2], x[3]) for lst in ("gap", "listed", "held") for x in lines(kind.conn, lst) if x[1] == "secondary_not_billed"]
++    assert second == [(share, 3000, None if share == "gap" else "F-508")]
++    assert a["rows"]["short_payments"]["gap_cents"] == 1000 and not _listed_holders_of_gaps(kind.conn)
++
++
++@pytest.mark.parametrize("item,lst", [
++    (dict(signal="UNDERPAID", category="underpayment", payer_group="Testcare Health"), "listed"),
++    (dict(signal="UNDERPAID", category="underpayment", payer_group="Testcare Health Medicare Advantage"), "listed"),
++    (dict(signal="UNDERPAID", category="underpayment", payer_group=None), "listed"),
++    (dict(signal="UNDERPAID", category="underpayment", payer_group="Testcare Health", **DECIDED), "held"),
++], ids=["its_item", "another_plan_of_the_company", "no_payer_named", "let_go"])
++def test_a_first_payers_short_payment_is_held_by_the_items_that_ask_it_for_more(kind, item, lst):
++    """An item that asks Testcare for the $10 lists it, under any plan of the company and when the item names no payer; a
++    person's decision on it holds it."""
++    c = kind.conn
++    _short_beside_a_share(c)
++    add_item(c, "F-508", **ON_508, **item)
++    kind.reopen()
++    audit(kind.conn, "2026-05-10")
++    assert (SHORT_KEY, SHORT, 1000, "F-508") in lines(kind.conn, lst)
++
++
++@pytest.mark.parametrize("signal,category", [("SECONDARY_NOT_BILLED", "denial"), ("CREDIT_BALANCE", "refund")])
++def test_a_takeback_is_never_held_by_a_share_to_bill_or_a_credit(kind, signal, category):
++    """Testcare took its $90 back and never paid again. Billing the second payer for its share, or giving a credit back, asks
++    nobody for the $90: a gap with no item."""
++    c = kind.conn
++    _paid_then_taken(c, n=21)
++    add_item(c, "F-21", signal=signal, category=category, payer_group="Testcare Health", patient_control_number="ZZ00T0021C001",
++             service_date="2026-03-02", procedure_code="99213")
++    kind.reopen()
++    audit(kind.conn, "2026-06-01")
++    assert [x for x in lines(kind.conn, "gap") if x[1] == "taken_back_in_window"] == [
++        ("ZZ00T0021|2026-03-02|99213", "taken_back_in_window", 9000, None)]
++
++
++def test_a_short_payment_past_its_window_never_names_the_item_about_other_money(kind):
++    """The list of money past its window names the item that holds each line: the item that bills Cigna is none of the $10
++    Testcare still owed when its window closed."""
++    c = kind.conn
++    _short_beside_a_share(c)
++    add_item(c, "F-508", **NEVER_BILLED)
++    kind.reopen()
++    closed = sc._appeal_end("Testcare Health", "other", "2026-04-01", SVC, payer_name="TESTCARE HEALTH", paid=True)
++    audit(kind.conn, plus(closed, 10))
++    past = [x for x in lines(kind.conn, "past_window") if x[1] == SHORT]
++    assert past == [(SHORT_KEY, SHORT, 1000, None)], lines(kind.conn, "past_window")
+-- 
+2.43.0
+

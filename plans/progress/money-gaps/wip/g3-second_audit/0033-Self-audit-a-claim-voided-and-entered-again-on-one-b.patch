@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:16:23 +0000
+Subject: [PATCH 33/33] Self-audit: a claim voided and entered again on one
+ bill is read by the payers of the claim that stands (L1)
+
+EMA voided a claim and the practice entered it again, and both claims pair with one bill (no A/R row names the new one). The
+weekly self-audit read who pays the service, first and second, from whichever claim came first in the table: a second payer
+the practice added when it entered the claim again was read as none (the share was in no figure), and one it took off was
+still counted. A second payer's answer on the voided claim closed the share too, although it went with that claim.
+
+Now the payers on file and the second payer's answer in EMA are those of the claim that stands, as detection reads them.
+
+Tests on the three stores: a second payer added, taken off and changed at the new entry, and an answer on the voided claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |  3 +-
+ remitwatch/selfcheck.py               | 30 ++++++++++++++-----
+ tests/test_audit_second_payer_more.py | 43 +++++++++++++++++++++++++++
+ 3 files changed, 67 insertions(+), 9 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index a67e0243481dbcad570b42582f06eac56f54494a..7de80482502f2b144599ca6238c2bbc613ccd55d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -836,7 +836,8 @@ dropped.
+   A claim EMA voided owes no share, whatever its remittance left: its charge was taken back, so nothing is billed on it.
+   EMA's charge postings show that, never its status alone. Where EMA entered the claim again and moved the first payer's
+   payment to it (the same patient, date and code, or the code the payer paid), the new claim's share is counted, once,
+-  by the voided claim's remittance, and the item on that remittance holds it.
++  by the voided claim's remittance, and the item on that remittance holds it. The payers are read from the new claim, so
++  a second payer the practice added, changed or took off when it entered the claim again is read as it is now.
+   Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. When
+   that answer paid $0 (a denial, or the share put on its own deductible), the line is not counted, but its dollars are
+   named in the row's note: no other figure counts the next payer's $0 answer yet, so a wrong denial is never silent.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index a2ed7794b207b8d833fd956ba37b069f9a2b354e..27cce530c6a03093dd0d168249c34c632f26a197 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6010,8 +6010,16 @@ class _Facts:
+                                          "plan": (plan or "").strip() or None, "charges": 0, "ins_charges": 0,
+                                          "ins_paid": 0, "balance": 0, "nonroutine": 0, "den_first": None, "first_ans": None,
+                                          "last_paid": None, "status": set(), "facility": False, "answers": 0, "first_charge": None,
+-                                         "pat_paid": 0, "several": False, "allowed": 0, "persons": set()}
++                                         "pat_paid": 0, "several": False, "allowed": 0, "persons": set(), "void": ()}
++                taken = _voided_line({"charges": charges, "first_charge": first_charge})
++                if not taken and e["links"] and len(e["void"]) == len(e["links"]):
++                    # EMA voided a claim and entered it again, and both pair with one bill (no A/R row names the new claim):
++                    # who pays the service, first and second, is read from the claim that stands, as detection reads it,
++                    # never from the voided one (L1 of the review of N1)
++                    e.update(group=grp, kind=kind, second=second, payer=payer, plan=(plan or "").strip() or None)
+                 e["links"].append(link)
++                if taken:
++                    e["void"] += (link,)        # the claims EMA voided among the line's (almost always none)
+                 if person is not None:
+                     e["persons"].add(person)
+                 for k, v in (("charges", charges), ("ins_charges", ins_charges), ("ins_paid", ins), ("balance", bal),
+@@ -7444,10 +7452,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     share_written_off (_written_off_share: other finding 5). A line whose charge EMA took back (a claim voided) owes no
+     share, whatever its 835 left (_voided_line, as the write-off rule reads one: N1 of the review of part B); where EMA
+     entered the claim again, the live line is read by the voided one's 835 answers and held by its items
+-    (_entered_again), so one share is counted once. Another payer group's answer on or after the first payer's
+-    payment, at any status and paying nothing (its denial, the share put on its own deductible), answers the line, as
+-    detection reads one (SB2, OB2): the line is counted apart in its row (second_zero), since no other kind counts that
+-    $0 answer (other finding 8), with the part an item of the payer that answered works or a person decided
++    (_entered_again), so one share is counted once; and where both claims pair with one bill, the payers on file and the
++    second payer's answer in EMA are the new claim's (L1 of that review). Another payer group's answer on or after the
++    first payer's payment, at any status and paying nothing (its denial, the share put on its own deductible), answers the
++    line, as detection reads one (SB2, OB2): the line is counted apart in its row (second_zero), since no other kind
++    counts that $0 answer (other finding 8), with the part an item of the payer that answered works or a person decided
+     (second_zero_held: its denial item, DENIED_OTHER, or its whole claim's) and the part nobody did that is too late to
+     appeal (second_zero_past), so the row names the part a person can still work (_zero_answered)."""
+     conn = facts.conn
+@@ -7470,7 +7479,12 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         second = e["second"]
+         if e["facility"] or not second or second in ("", "None"):
+             continue
+-        if any((link, key[1], key[2]) in answered for link in e["links"]):
++        # where the claim EMA voided and the one entered in its place pair with one bill, only the new claim's answers count:
++        # one on the voided claim went with it, as detection reads it (_snb_voided), and a payment left there is found as
++        # money on the patient's other claim (_paid_for_person)
++        links = [lk for lk in e["links"] if lk not in e["void"]] if e["persons"] else []
++        links = links or e["links"]
++        if any((link, key[1], key[2]) in answered for link in links):
+             continue
+         if _voided_line(e):
+             # EMA took the charge back (a claim voided): nothing is billed on the line, so nobody owes a share of it, the
+@@ -7513,7 +7527,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         # the line's group by ema_checks._same_payer, as detection reads the payer behind a reason on EMA's line
+         # (_ema_lines_for): never by the exact group name
+         if _has_table(conn, "ema_line_reasons") and any(
+-                who != e.get("payer") and not _same_payer(payer_group_of(conn, who)[0], own_group) for link in e["links"]
++                who != e.get("payer") and not _same_payer(payer_group_of(conn, who)[0], own_group) for link in links
+                 for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
+                                               AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2]))):
+             continue
+@@ -7526,7 +7540,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         # DN7), so the line is counted apart in its row with its dollars, never dropped silently
+         zero = {lk for d, _p, _st, py, cfi, _pr, lk in ans
+                 if str(d or "")[:10] >= str(paid_on)[:10] and not _own_payer(*_group_kind(py, cfi), own_group, own_kind)}
+-        if e["persons"] and _paid_for_person(conn, e["persons"], e["links"], key, own_group, own_kind, paid_on):
++        if e["persons"] and _paid_for_person(conn, e["persons"], links, key, own_group, own_kind, paid_on):
+             # the second payer paid the service on another of the patient's EMA claims (SB11, OB4; SB20: the payment the
+             # item a person billed closed on), as detection reads one: answered
+             continue
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 22a7c4b1f49ca5da8f148b5b1ed077419c1172b8..2f1176bd515aeb736f448629480d061331d0ca55 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -3410,3 +3410,46 @@ def test_G2_a_store_summarized_before_is_made_again_once(w):
+         assert not el.refresh(w.s, w.lg, parts="auto", log=WR.Log())["part_a"]
+     w.run(TODAY)
+     assert w.snb() == [] and w.audit(TODAY)[0] == EMPTY
++
++
++# ------------------------------------- the review of N1 (L1): who pays, read from the claim that stands on one bill
++@pytest.mark.parametrize("ar_names", [True, False])
++@pytest.mark.parametrize("case", ["added", "taken_off", "changed"])
++def test_L1_the_second_payer_is_read_from_the_claim_that_stands(w, case, ar_names):
++    """The practice voided claim 8 and entered it again as claim 9 to correct the second payer: Cigna put on file, taken
++    off, or a supplement carrier in its place. With no A/R row for claim 9 both claims pair with bill 8, and the audit read
++    the second payer from the voided one: a share detection rightly lists was not counted, one nobody owes was a $30 gap,
++    and the carrier's year read as Cigna's 90 days. It reads the claim that stands, as detection does."""
++    was, now = {"added": ("None", CIGNA), "taken_off": (CIGNA, "None"), "changed": (CIGNA, SUP)}[case]
++    first_payer(w, 8)
++    w.load(ema_claim(8, second=was) + void_rows(8, secondary=was) + again(second=now) + [late(D(2026, 5, 8))],
++           [ar(8, second=was, current=0)] + ([ar(9, second=now)] if ar_names else []))
++    bills = {lk: b for lk, b in w.conn.execute("SELECT link, bill FROM ema_lines WHERE svc = ?", (S,))}
++    assert ar_names or bills == {F.link_no(8): F.bill_id(8), F.link_no(9): F.bill_id(8)}, bills
++    w.run(TODAY)
++    got, _ = w.audit(TODAY)
++    if case == "taken_off":
++        assert w.snb() == [] and got == EMPTY, (w.snb(), got)
++        return
++    f = item(w)
++    assert (f["work_state"], f["shortfall_cents"], f["ema_link"]) == ("work_now", 3000, F.link_no(9)), f
++    assert got["gap"] == [] and [x[3] for x in got["listed"]] == [3000], got
++    assert w.deadlines() == [f["appeal_deadline"]] == ["2026-05-31" if case == "added" else "2027-03-02"]
++
++
++@pytest.mark.parametrize("ar_names", [True, False])
++@pytest.mark.parametrize("paid", [0, 30])
++def test_L1_a_second_payers_answer_on_the_voided_claim_reads_the_same_on_one_bill(w, paid, ar_names):
++    """Cigna's posting on claim 8 before the void, with or without an A/R row for claim 9. Its $0 answer went with the void:
++    the new claim was never billed to it, so the $30 is listed and counted (before, on one bill, the audit read the share
++    as answered). Its payment still there is the share paid: nothing is listed or counted."""
++    first_payer(w, 8)
++    old = [WR.pay(F.link_no(8), "PAPER-9", paid, posted=D(2026, 4, 10), payer=CIGNA, **KK)]
++    if not paid:
++        old += [WR.adj(F.link_no(8), "CO-96", 30, posted=D(2026, 4, 10), payer=CIGNA, **KK),
++                WR.adj(F.link_no(8), "CO-96", -30, posted=D(2026, 4, 20), payer=CIGNA, **KK)]
++    w.load(ema_claim(8) + old + void_rows(8) + again() + [late(D(2026, 5, 8))], [ar(8, current=0)] + ([ar(9)] if ar_names else []))
++    w.run(TODAY)
++    got, _ = w.audit(TODAY)
++    want = [] if paid else [3000]
++    assert ([x[4] for x in w.snb()], got["gap"], [x[3] for x in got["listed"]]) == (want, [], want), (w.snb(), got)
+-- 
+2.43.0
+

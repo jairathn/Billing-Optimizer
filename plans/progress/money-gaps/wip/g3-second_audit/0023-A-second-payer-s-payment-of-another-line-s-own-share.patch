@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 21:56:46 +0000
-Subject: [PATCH 23/32] A second payer's payment of another line's own share
+Subject: [PATCH 23/33] A second payer's payment of another line's own share
  settles nothing beside the first payer's duplicate (N2)
 
 What the biller saw: the first payer left $30 on each of a claim's two

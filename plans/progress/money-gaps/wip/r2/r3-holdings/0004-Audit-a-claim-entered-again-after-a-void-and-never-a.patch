@@ -1,0 +1,309 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:33:48 +0000
+Subject: [PATCH 4/4] Audit: a claim entered again after a void and never
+ answered is counted
+
+EMA voided a visit's claim and entered it again under the same bill, and the
+payer never answered the second one. RemitWatch lists it ("No answer", $90).
+The weekly self-audit left the whole visit out, because one of its two EMA
+claims was voided: no line, no gap and no figure. Had the list missed it,
+nothing would have said so.
+
+The never-answered rule now reads the claims EMA did not void alone: their
+payer, amounts, answers, status and first charge. The voided claim says
+nothing of the one that stands. A visit with every claim voided is still no
+line.
+
+The coverage figure goes up where the item is on the lists and down where no
+item holds the line. The first audit with these rules names them.
+
+Tests on the file store, the compact store and its image, and through the
+whole run (detection, then the audit).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md             |   6 +-
+ docs/TROUBLESHOOTING.md        |  11 +--
+ remitwatch/selfcheck.py        |  52 ++++++++++---
+ tests/test_audit_same_money.py | 137 +++++++++++++++++++++++++++++++++
+ 4 files changed, 189 insertions(+), 17 deletions(-)
+ create mode 100644 tests/test_audit_same_money.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 7b3e5621cb8bb13ff35420324f1ecb8e9a1aa90f..7944fb38d08c945fd75f5fe30462e72a505d3f01 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1486,8 +1486,10 @@ dropped.
+ - **Claims never answered.** A line on a claim EMA billed to insurance, with a balance open and no answer in EMA or in
+   the 835s, is worth the payer's usual payment less what came in, up to EMA's own amount. Whatever EMA's status says,
+   only a voided claim is left out: a claim EMA calls Resolved/Paid or Resolved/Other, with no answer on file and its
+-  balance open, is money never answered all the same, as detection lists it. The audit dates such a line, and waits for
+-  its answer, the way detection does ("Claims the payer never answered", above):
++  balance open, is money never answered all the same, as detection lists it. Where EMA voided a claim and entered it
++  again under the same bill, the claim that stands is counted: its payer, its amounts and its first charge are read,
++  never the voided claim's. The audit dates a line never answered, and waits for its answer, the way detection does
++  ("Claims the payer never answered", above):
+   - Its last day. Medicare's year runs from the date of service and is firm. A claim first sent after the payer's
+     first-filing limit ends with that limit; with no send on file, the first charge EMA posted decides. A claim that
+     never reached the payer ends with the limit too. Any other claim runs the payer's appeal window past the limit. The
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 085cdbe69b2a4143326e7a5ef823b3d18f3ddfbd..d4c8f402d1285a163255ae7942f5cfeca3d70160 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -396,11 +396,12 @@ again with a denial counted as that denial; a second payer's denial counted as a
+ payer's money or the patient's deductible; a second payer's share settling a denial or a takeback only where it
+ reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial read on the payer's
+ newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
+-waits; a claim EMA calls resolved with no answer and a balance open; a claim rejected before it reached the payer; a
+-second payer's share EMA wrote off; a check of money to post judged as one payer's and posted in full only within $1;
+-an item holding only the money it is about (never another payer's on the service, nor money a credit gives back: a line
+-an item about other money held is a gap now); and a line with no date of its own read on its claim's day (version 5).
+-Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
++waits; a claim EMA calls resolved with no answer and a balance open; a claim never answered that EMA entered again
++after voiding the first; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a check of
++money to post judged as one payer's and posted in full only within $1; an item holding only the money it is about
++(never another payer's on the service, nor money a credit gives back: a line an item about other money held is a gap
++now); and a line with no date of its own read on its claim's day (version 5). Most were there before. Read the Data
++tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+ 
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index d8d5f89007d17bae07ca3b24db2f88d59d0a28de..178f64954829318422f3753b34d126fade5026fa 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5889,9 +5889,10 @@ ON_TABLE_KINDS = ("collect", "post")
+ # payer gave it, on whatever claim, bill or code (_Answers); the never-answered review's (NA2: a claim EMA calls
+ # resolved with no answer and its balance open; NA3: detection's own clock, and a claim rejected before the payer, which
+ # waits for no answer; NA10: a remittance line dated by its service period or statement); a second payer's share EMA
+-# wrote off (other finding 5); and an item holding only the money it is about (the release review's holdings: a next
+-# payer's line read by its turn, _next_payers_entries; a first payer's never held by a share to bill to the second payer
+-# or a credit, _first_payers_entries), which counts as a gap a line an item about other money held. A rule that only
++# wrote off (other finding 5); an item holding only the money it is about (the release review's holdings: a next payer's
++# line read by its turn, _next_payers_entries; a first payer's never held by a share to bill to the second payer or a
++# credit, _first_payers_entries), which counts as a gap a line an item about other money held; and that review's lines
++# left out (H6: a claim never answered that EMA entered again after voiding the first). A rule that only
+ # takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a
+ # G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and
+ # NP12's payment fee; a G2211 detection would not list counted apart; the denials review's DN3, DN4, DN5, DN9, DN10 and
+@@ -5923,10 +5924,11 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial "
+                         "read on the payer's newest answer, whatever bill or code that answer is under; a claim never "
+                         "answered waited for as long as its item waits; a claim EMA calls resolved with no answer and a "
+-                        "balance open; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a "
+-                        "check of money to post judged as one payer's and posted in full only within $1; an item holding "
+-                        "only the money it is about (never another payer's on the service, nor money a credit gives back); "
+-                        "and a line with no date of its own read on its claim's day"}
++                        "balance open; a claim never answered that EMA entered again after voiding the first; a claim "
++                        "rejected before it reached the payer; a second payer's share EMA wrote off; a check of money to "
++                        "post judged as one payer's and posted in full only within $1; an item holding only the money it is "
++                        "about (never another payer's on the service, nor money a credit gives back); and a line with no "
++                        "date of its own read on its claim's day"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -8982,10 +8984,36 @@ def _not_sent_listed(today: str, day: Any, word: Any, first: Any) -> bool:
+     return age is not None and age >= (INVALID_DAYS if str(word or "").strip().lower() == "invalid" else NOT_SENT_DAYS)
+ 
+ 
++def _claims_that_stand(facts: _Facts, key: tuple, e: dict) -> dict | None:
++    """The EMA line of a service some of whose EMA claims were voided, read on the claims EMA did not void alone, as G8 reads
++    each claim by itself: what the never-answered rule reads of it (its payer and plan, its claims, charges, balance, money,
++    answers, status and first charge; the newest claim names the payer). None when every one was voided. EMA voids a claim
++    and enters it again under the same bill, and the voided one says nothing of the one that stands: neither its status, nor
++    its payer, its answer or the day it was first charged (the release review's H6)."""
++    from .ema_checks import line_answered_sql
++    if e["status"] == {"void"}:
++        return None
++    rows = facts.conn.execute(
++        f"""SELECT l.link, l.payer_group, l.payer_kind, l.primary_payer, l.plan, COALESCE(l.charges, 0), COALESCE(l.ins_charges, 0),
++                   COALESCE(l.ins_paid, 0), COALESCE(l.balance, 0), COALESCE(l.facility, 0), {line_answered_sql('l')}, l.first_charge_posted,
++                   l.status_class
++            FROM ema_lines l WHERE l.link IN ({",".join("?" * len(e["links"]))}) AND l.svc = ? AND l.cpt = ?
++              AND COALESCE(l.status_class, '') <> 'void'
++            ORDER BY l.first_charge_posted DESC, l.link DESC""", (*e["links"], key[1], key[2])).fetchall()
++    if not rows:
++        return None
++    _lk, group, kind, payer, plan = rows[0][:5]
++    return {**e, "links": [r[0] for r in rows], "group": group, "kind": kind, "payer": payer, "plan": (plan or "").strip() or None,
++            "charges": sum(r[5] for r in rows), "ins_charges": sum(r[6] for r in rows), "ins_paid": sum(r[7] for r in rows),
++            "balance": sum(r[8] for r in rows), "facility": any(r[9] for r in rows), "answers": sum(r[10] for r in rows),
++            "first_charge": min((r[11] for r in rows if r[11]), default=None), "status": {r[12] for r in rows}}
++
++
+ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     """Unanswered claims (answer key R7, R11, simplified): a 2025+ EMA line billed to insurance with no answer in EMA or in
+     the 835 archive and a balance open, whatever EMA's status says but voided (Resolved/Paid or Resolved/Other with no
+-    answer on file is never answered all the same, as G8 lists it), whose answer is due by detection's own clock (NA3: a
++    answer on file is never answered all the same, as G8 lists it; a line one of whose EMA claims was voided is read on
++    the ones that stand, _claims_that_stand), whose answer is due by detection's own clock (NA3: a
+     bill that went out, by its newest send, ema_checks.sent_due; a claim EMA alone knows, by its first charge,
+     ema_checks.g8_due), up to the last day its item
+     is worked, as detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of
+@@ -9013,12 +9041,16 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+     out, found = [], []
+     for key, e in facts.ema.items():
+-        if e["facility"] or e["answers"] > 0 or e["ins_charges"] <= 0 or e["balance"] <= 0 or not e["first_charge"]:
+-            continue
+         if "void" in e["status"]:
++            # read on the claims EMA did not void, where one stands (entered again under the same bill): before, one voided
++            # claim left the whole service out, so a claim never answered was in no line and in no figure (H6)
+             # (a claim EMA calls Resolved/Paid or Resolved/Other with no answer on file and its balance open is never
+             # answered all the same: G8 drops only a claim not sent, rejected or voided, and the 837 and exports' passes keep
+             # the status as context. Before, such a line was dropped, money a biller works in no row and in no gap)
++            e = _claims_that_stand(facts, key, e)
++            if e is None:
++                continue
++        if e["facility"] or e["answers"] > 0 or e["ins_charges"] <= 0 or e["balance"] <= 0 or not e["first_charge"]:
+             continue
+         if (e["charges"] if e["charges"] > 0 else e["ins_charges"]) < TOKEN_CHARGE_CENTS:
+             continue                    # billed under $1: nothing is owed on the line
+diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..407e499d4c01f085aeb84961d7ad421d279a5b0d
+--- /dev/null
++++ b/tests/test_audit_same_money.py
+@@ -0,0 +1,137 @@
++"""
++The weekly self-audit counts the money the lists count: it drops no line without a word, and a line is worth in it what
++detection's item for it is worth. The release review found where the two differed:
++
++- H6: EMA voided a claim and entered it again under the same bill. The never-answered rule left the whole service out, since
++  one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
++
++Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
++tests/test_detect_second_payer_more.py). Every test runs on the server's file store, the serverless host's compact store and
++that store's image opened again.
++"""
++from __future__ import annotations
++
++import datetime as dt
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
++from tests.test_detect_second_payer_more import P, charge, first_payer, late, pay, w  # noqa: E402,F401  (w: a fixture)
++from tests.test_selfcheck import add_item, ema_line  # noqa: E402
++
++D = dt.date
++SVC = "2026-03-02"
++UNANSWERED = "unanswered_in_filing_limit"
++
++
++def lines(c, category: str | None = None) -> list[tuple]:
++    """Every line of the audit's newest run (of one category): (its list, its key, its cents, the item that holds it)."""
++    return sorted((lst, x["key"], x["cents"], x["finding_id"]) for lst in ("gap", "listed", "held", "past_window")
++                  for x in gaps(c, lst=lst) if category in (None, x["category"]))
++
++
++# ============================================================================ H6: a claim EMA voided and entered again
++BILL_81 = "ZZ00T0081"
++KEY_81 = f"{BILL_81}|{SVC}|99213"
++VOIDED = dict(charges=0, ins_charges=0, balance=0, status_class="void")
++
++
++def _entered_again(c, voided: dict | None = None, **stands) -> None:
++    """Bill 81's visit: EMA's claim 800, charged on March 3 and voided, and claim 801, charged on March 10 under the same bill,
++    never answered. Testcare usually pays $90 of the $150 visit."""
++    usual(c, paid=90)
++    ema_line(c, 800, svc=SVC, bill=BILL_81, **{**VOIDED, "first_charge_posted": "2026-03-03", **(voided or {})})
++    ema_line(c, 801, svc=SVC, bill=BILL_81, **{**dict(first_charge_posted="2026-03-10"), **stands})
++
++
++@pytest.mark.parametrize("voided", [
++    {},                                                                                  # its charge taken back
++    dict(charges=15000, ins_charges=15000, balance=15000),                               # its charge not taken back yet
++    dict(ins_answer_rows=1),                                                             # its payer had answered it
++    dict(payer_group="Cigna", primary_payer="CIGNA TEST PLAN"),                          # entered under the wrong payer first
++], ids=["taken_back", "still_charged", "answered", "another_payer"])
++def test_a_claim_entered_again_after_a_void_and_never_answered_is_counted(kind, voided):
++    """The claim that stands is never answered: $90, under its own payer, dated by its own charge. It was in no line and in no
++    figure, because EMA had voided the first claim of the bill."""
++    c = kind.conn
++    _entered_again(c, voided)
++    kind.reopen()
++    a = audit(kind.conn, "2026-05-10")
++    assert lines(kind.conn, UNANSWERED) == [("gap", KEY_81, 9000, None)], (lines(kind.conn), a["rows"]["never_answered"])
++    ln, = gaps(kind.conn, "never_answered")
++    assert (ln["payer_group"], ln["deadline"]) == ("Testcare Health", _last_day(kind, "2026-03-10")), ln
++
++
++def _last_day(kind, first_charge: str) -> str:
++    """The last day the audit gives the same line where EMA holds one claim for it, first charged on this day."""
++    c = kind.conn
++    ema_line(c, 881, svc=SVC, bill="ZZ00T0088", first_charge_posted=first_charge)
++    audit(c, "2026-05-10")
++    ln, = [x for x in gaps(c, "never_answered") if x["key"].startswith("ZZ00T0088")]
++    return ln["deadline"]
++
++
++def test_the_item_of_a_claim_entered_again_holds_its_line(kind):
++    c = kind.conn
++    _entered_again(c)
++    add_item(c, "F-801", signal="NO_ANSWER", category="denial", payer_group="Testcare Health", patient_control_number=BILL_81 + "C002",
++             ema_link=801, service_date=SVC, procedure_code="99213")
++    kind.reopen()
++    a = audit(kind.conn, "2026-05-10")
++    assert lines(kind.conn, UNANSWERED) == [("listed", KEY_81, 9000, "F-801")] and a["rows"]["never_answered"]["listed_cents"] == 9000
++
++
++@pytest.mark.parametrize("stands", [
++    VOIDED,                                             # voided as well: nothing stands
++    dict(ins_answer_rows=1),                            # the claim that stands was answered
++    dict(balance=0),                                    # nothing is open on it
++    dict(facility=1),                                   # the surgery center's claim: not this rule's
++], ids=["voided_too", "answered", "nothing_open", "facility"])
++def test_a_claim_entered_again_that_owes_nothing_is_no_line(kind, stands):
++    c = kind.conn
++    _entered_again(c, dict(charges=15000, ins_charges=15000, balance=15000), **stands)
++    kind.reopen()
++    row = audit(kind.conn, "2026-05-10")["rows"]["never_answered"]
++    assert lines(kind.conn, UNANSWERED) == [] and (row["gap_n"], row["unsized_n"], row["waiting_n"]) == (0, 0, 0), row
++
++
++def test_a_claim_entered_again_no_usual_payment_sizes_shows_its_own_charge_once(kind):
++    """No usual payment is on file for the code. The voided claim's charge is not taken back yet: the line shows the $150 of the
++    claim that stands, not the $300 of both."""
++    c = kind.conn
++    ema_line(c, 800, svc=SVC, bill=BILL_81, **{**VOIDED, **dict(charges=15000, ins_charges=15000, balance=15000)})
++    ema_line(c, 801, svc=SVC, bill=BILL_81, first_charge_posted="2026-03-10")
++    kind.reopen()
++    a = audit(kind.conn, "2026-05-10")
++    row = a["rows"]["never_answered"]
++    assert (row["unsized_n"], row["unsized_charge_cents"]) == (1, 15000), row
++
++
++def test_a_claim_entered_again_is_listed_and_counted_alike(w):
++    """The whole path. EMA voided the visit's claim of March 4 on March 18 and entered it again on March 20 under the same bill;
++    Blue Cross never answered it. Detection lists the claim that stands, and the audit counts its line as listed."""
++    who = dict(patient=2, secondary="", primary=P["bcbs"])
++    for i in range(8):          # what Blue Cross usually pays for the visit: $90
++        first_payer(w, 30 + i, last="OTHER", first="PAT" + chr(65 + i), lines=[("2026-02-02", "99213", 150, 90, [("CO", "45", 60)], {"allowed_cents": 9000})])
++    rows = [charge(F.link_no(8), cpt="99213", amount=150, svc=D(2026, 3, 2), posted=D(2026, 3, 4), status="Voided", **who),
++            charge(F.link_no(8), cpt="99213", amount=-150, svc=D(2026, 3, 2), posted=D(2026, 3, 18), status="Voided", **who),
++            charge(F.link_no(9), cpt="99213", amount=150, svc=D(2026, 3, 2), posted=D(2026, 3, 20), status="Payment Pending", **who),
++            # Blue Cross answers other claims meanwhile, so its answers are on file up to May 20
++            charge(F.link_no(60), cpt="99212", amount=80, svc=D(2026, 5, 1), posted=D(2026, 5, 4), patient=3, primary=P["bcbs"]),
++            pay(F.link_no(60), F.check_no(660), 60, cpt="99212", svc=D(2026, 5, 1), posted=D(2026, 5, 20), payer=P["bcbs"],
++                patient=3, primary=P["bcbs"]), late(D(2026, 5, 22))]
++    w.load(rows, [F.ar_row(claim=F.claim_id(8, 1), link=F.link_no(8), status="Voided", current=0.01, aging=D(2026, 3, 4),
++                           svc=D(2026, 3, 2), **who),
++                  F.ar_row(claim=F.claim_id(8, 2), link=F.link_no(9), status="Payment Pending", current=150, aging=D(2026, 3, 20),
++                           svc=D(2026, 3, 2), **who)])
++    w.run("2026-05-25")
++    item, = w.items("signal = 'NO_ANSWER' AND COALESCE(stale, 0) = 0")
++    assert (item["work_state"], item["ema_link"], item["shortfall_cents"]) == ("work_now", F.link_no(9), 9000), item
++    sc.self_audit(w.conn, today="2026-05-25", force=True)
++    assert lines(w.conn, UNANSWERED) == [("listed", f"{F.bill_id(8)}|{SVC}|99213", 9000, item["finding_id"])], lines(w.conn)
+-- 
+2.43.0
+

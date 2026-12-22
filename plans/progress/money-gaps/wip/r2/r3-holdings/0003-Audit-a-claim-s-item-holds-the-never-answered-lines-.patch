@@ -1,0 +1,287 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:30:09 +0000
+Subject: [PATCH 3/4] Audit: a claim's item holds the never-answered lines it
+ lists, and no other
+
+A payer paid a visit's office service and left its biopsy and its destruction
+off the remittance. RemitWatch listed the biopsy, $100, and set the
+destruction aside, because no file on hand can tell whether the payer answered
+it. The weekly self-audit called both listed, $200 of $200, because any item
+on the claim held every line of it. A person who let the biopsy go was said to
+have decided the destruction too.
+
+An item for a claim no payer answered, one rejected before the payer or one
+never sent now holds the lines it lists. An item that lists no line still
+holds its whole claim. A gap names the item that listed its line and was
+closed since, never one that did not list it.
+
+A line set aside on purpose is now a gap beside its listed neighbour, as it
+already was alone, so the coverage figure can go down.
+
+Tests on the file store, the compact store and its image, and through the
+whole run (detection, then the audit).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md              |  5 +-
+ remitwatch/selfcheck.py         | 52 +++++++++++++-----
+ tests/test_audit_other_money.py | 95 ++++++++++++++++++++++++++++++++-
+ 3 files changed, 137 insertions(+), 15 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c04c06ee0c2f45c25d88964ab01b28aa66273527..7b3e5621cb8bb13ff35420324f1ecb8e9a1aa90f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1505,7 +1505,10 @@ dropped.
+     counted apart and never a gap. Each answered line takes one copy, so a second service that day stays a gap. A claim
+     the practice withdrew is no answered service: the claim sent in its place is still money never answered.
+   - A G2211 beside a visit its payer answered billed with modifier 25 that day is no money, as in the denials.
+-  - An item for a claim no payer answered holds the lines of the EMA claim it names, as well as its own bill's.
++  - An item for a claim no payer answered, one rejected before the payer or one never sent holds the lines it lists, on
++    the EMA claim it names as well as on its own bill. An item that lists no line holds its whole claim. A line of the
++    same claim that the item does not list is a line no item holds: one that no file can tell about, say, or a code the
++    payer never pays that waits for the owner. A decision to let the item go is no decision on that line.
+ - **A remittance line with no date of its own.** It is read on the one day its service period names, else on its claim's
+   one-day statement, as detection reads it. So its answer answers EMA's line of that day, its denial is a denial of that
+   day, and its payment is money to post on that day. A period of several days names no one day: such a line keeps no
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d59d0a28de 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -4919,7 +4919,9 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+     the day of its status), and the day of the answer each item about a takeback's money, or decided and no longer raised,
+     was raised on ('answered'). And each item's payer group ('groups'), so a next payer's line is held only by that payer's
+     own items (_line_entries), and the lines each claim item lists while it is listed or decided ('claim_lines': a next
+-    payer's lines only, SB19)."""
++    payer's lines only, SB19). And what each claim item lists, whatever its state ('claim_names': {finding: its lines}; an
++    item that lists none is not there): a never-answered line is held by a claim item of its bill that lists it, or that
++    lists no line at all (_more_entries)."""
+     from .runtime import practice_date
+     from .stakes import WHOLE_CLAIM_SIGNALS
+     link_bill = _link_bills(conn)
+@@ -5006,8 +5008,11 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+     # claim's largest line) and lists every line of its claim in its evidence: for a next payer's line it holds each of
+     # them (SB19), only while it is listed or a person decided it, so a closure the rules made (a wrong one included: the
+     # first payer's own payment read as the next payer's) never holds a line it does not name. Whose claim it is decides
+-    # whether it holds a next payer's line at all (_next_payers_entries); the first payer's lines never read these
++    # whether it holds a next payer's line at all (_next_payers_entries); the first payer's lines never read these. The
++    # first payer's never-answered lines read what each item lists (claim_names), whatever its state: a gap names the item
++    # that listed its line and was closed since
+     by_claim_lines: dict[tuple, list] = defaultdict(list)
++    claim_names: dict[str, frozenset] = {}
+     if "evidence" in cols:
+         for fid, pcn, wk, st, sig, is_auto, lk, ev, stale in conn.execute(
+                 f"""SELECT finding_id, patient_control_number, {ws}, status, signal, {auto}, {link}, evidence, COALESCE(stale, 0)
+@@ -5015,9 +5020,14 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+                 CLAIM_SIGNALS):
+             b = bill_of(pcn) or ((link_bill.get(int(lk)) or _link_key(lk)) if lk is not None else None)
+             entry = (fid, wk, st, sig, bool(is_auto))
+-            if not b or (stale and not _decided(entry)) or _covered([entry]) is None:
++            if not b or (stale and not _decided(entry)):
+                 continue
+-            for code, svc in _listed_lines(ev):
++            named = _named_lines(ev)
++            if named:
++                claim_names[fid] = frozenset(named)
++            if _covered([entry]) is None:
++                continue
++            for code, svc in _dated(named):
+                 if entry not in by_claim_lines[(b, svc, code)]:
+                     by_claim_lines[(b, svc, code)].append(entry)
+     # the owner's G2211 question (one per payer and service year: detect's _g2211_counts) holds that payer's G2211 lines of
+@@ -5039,7 +5049,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "whole_of": whole_of,
+             "payment": by_payment, "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211,
+             "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on, "answered": answered,
+-            "groups": groups, "claim_lines": by_claim_lines}
++            "groups": groups, "claim_lines": by_claim_lines, "claim_names": claim_names}
+ 
+ 
+ def _whole_services(evidence: Any, svc: Any) -> tuple[frozenset | None, frozenset]:
+@@ -5072,9 +5082,9 @@ def _whole_services(evidence: Any, svc: Any) -> tuple[frozenset | None, frozense
+     return frozenset(got) or None, frozenset(c for c in (paid if isinstance(paid, list) else []) if isinstance(c, str) and c)
+ 
+ 
+-def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
+-    """The (code, date of service) of each line an item's evidence lists ({"lines": [[code, date, ...], ...]}); nothing
+-    from evidence that cannot be read so (an item still holds its own code)."""
++def _named_lines(evidence: Any) -> list[tuple[str, str | None]]:
++    """The (code, date of service) of each line an item's evidence lists ({"lines": [[code, date, ...], ...]}), None for the
++    date of a line listed with none; nothing from evidence that cannot be read so (an item still holds its own code)."""
+     try:
+         lines = (json.loads(evidence) or {}).get("lines") if isinstance(evidence, (str, bytes)) else None
+     except (TypeError, ValueError, AttributeError) as exc:
+@@ -5082,8 +5092,18 @@ def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
+         return []
+     if not isinstance(lines, list):
+         return []
+-    return [(str(x[0]), str(x[1])[:10]) for x in lines
+-            if isinstance(x, (list, tuple)) and len(x) >= 2 and isinstance(x[0], str) and x[0] and isinstance(x[1], str) and x[1]]
++    return [(str(x[0]), str(x[1])[:10] if x[1] else None) for x in lines
++            if isinstance(x, (list, tuple)) and len(x) >= 2 and isinstance(x[0], str) and x[0] and (x[1] is None or isinstance(x[1], str))]
++
++
++def _dated(named: list[tuple[str, str | None]]) -> list[tuple[str, str]]:
++    """The lines of _named_lines that have a date of service: the ones a service's key finds."""
++    return [(code, svc) for code, svc in named if svc]
++
++
++def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
++    """The (code, date of service) of each dated line an item's evidence lists (_named_lines)."""
++    return _dated(_named_lines(evidence))
+ 
+ 
+ def _rate_lines(evidence: Any) -> tuple[list[str], list]:
+@@ -5376,7 +5396,13 @@ def _more_entries(idx: dict, parts: tuple, ln: dict) -> list:
+     """The items that name no code but are about a line, by its category (_line_entries)."""
+     cat = ln.get("category")
+     if cat == "unanswered_in_filing_limit":
+-        return idx["bill"].get(parts[0]) or []
++        # the claim items of its bill that list it (its code on its date, or on a line with no date), or that list no line:
++        # their whole claim. An item for some lines of a claim (its payer's remittance left them out) held every line of
++        # the bill, so a line detection set aside on purpose (no file tells whether it was answered, the owner has not
++        # decided the code) read as listed because of its neighbour (the release review's H23)
++        names = idx.get("claim_names") or {}
++        return [e for e in idx["bill"].get(parts[0]) or () if len(parts) < 3 or e[0] not in names
++                or not names[e[0]].isdisjoint({(parts[2], parts[1]), (parts[2], None)})]
+     if cat in WHOLE_CLAIM_HELD:
+         more = _whole_entries(idx, parts, ln)
+         who = ln.get("g2211")
+@@ -5414,8 +5440,8 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
+     holding): a credit's or a month's payment fees' own (_key_entries); else its service's, less those about other money
+     there (_first_payers_entries), and when nothing on the service holds it, the items that name no code but are about the
+-    line (_more_entries): an unanswered claim's bill (a claim
+-    item), the whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a
++    line (_more_entries): for a never-answered line, the claim items of its bill that list it, or that list no line; the
++    whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a
+     payment the denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year
+     (its 'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence
+     lists a short payment's line ('rate': a routine-rate review, a clinician's rate gap, a repricing request); and the
+diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
+index f82f25b44f02eafba32d23a44f0822ba1a15f5ef..0d6bc0e0377cade956d02e24ca486518ea82d4a7 100644
+--- a/tests/test_audit_other_money.py
++++ b/tests/test_audit_other_money.py
+@@ -7,6 +7,7 @@ other money on the same service or bill, so the coverage figure read better than
+   the service, or by a person's decision on that item.
+ - H1: a first payer's short payment read as held by the item that bills the second payer for its share, by the second
+   payer's own denial, or by a credit to give back.
++- H23: every never-answered line of a claim read as held by an item that lists only some of its lines.
+ 
+ Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
+ tests/test_audit_more_writeoffs.py). Every test runs on the server's file store, the serverless host's compact store and
+@@ -23,12 +24,14 @@ import pytest
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import selfcheck as sc  # noqa: E402
++from tests import test_detect_line_left_out as left_out  # noqa: E402
+ from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
+-from tests.test_audit_money_rules import _env, _paid_then_taken, audit, gaps, kind, plus  # noqa: E402,F401  (kind, _env: fixtures)
++from tests.test_audit_money_rules import _env, _paid_then_taken, audit, gaps, kind, plus, usual  # noqa: E402,F401  (kind, _env: fixtures)
+ from tests.test_audit_more_writeoffs import _second_denied_and_written_off  # noqa: E402
+ from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
+ 
+ WRITTEN_OFF, SHORT = "auto_written_off_appealable", "short_vs_payer_rate"
++LEFT_OUT_KINDS = left_out.KINDS        # the stores the whole path runs on (detection, then the audit)
+ 
+ 
+ def lines(c, lst: str) -> list[tuple]:
+@@ -207,3 +210,93 @@ def test_a_short_payment_past_its_window_never_names_the_item_about_other_money(
+     audit(kind.conn, plus(closed, 10))
+     past = [x for x in lines(kind.conn, "past_window") if x[1] == SHORT]
+     assert past == [(SHORT_KEY, SHORT, 1000, None)], lines(kind.conn, "past_window")
++
++
++# ================================================================================== H23: a claim's item holds the lines it lists
++BILL_9, CLAIM_9 = "ZZ00T0009", "ZZ00T0009C001"
++
++
++def _never_answered(c) -> None:
++    """Bill 9's visit of March 2: an 11102 ($200) and a 17110 ($130), charged on March 3 and never answered. Testcare usually
++    pays $100 for each."""
++    for code, charge, start in (("11102", 200, 420), ("17110", 130, 430)):
++        usual(c, code=code, paid=100, charge=charge, start=start)
++        ema_line(c, 509, svc=SVC, cpt=code, bill=BILL_9, charges=charge * 100, ins_charges=charge * 100, balance=charge * 100)
++
++
++def _claims_item(c, fid: str = "F-509", evidence: dict | None = None, **kw) -> None:
++    """The item that chases claim 9: it names the code of the largest line it lists, and lists its lines in its evidence."""
++    add_item(c, fid, **{**dict(signal="NO_ANSWER", category="denial", payer_group="Testcare Health", patient_control_number=CLAIM_9,
++                               ema_link=509, service_date=SVC, procedure_code="11102", evidence=json.dumps(evidence or {})), **kw})
++
++
++def never_answered(c) -> dict[str, tuple]:
++    """Each never-answered line of bill 9: {its code: (the list it is on, its cents, the item it names)}."""
++    return {x[0].split("|")[2]: (lst, x[2], x[3]) for lst in ("gap", "listed", "held") for x in lines(c, lst)
++            if x[1] == "unanswered_in_filing_limit" and x[0].startswith(BILL_9)}
++
++
++@pytest.mark.parametrize("signal", ["NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"])
++@pytest.mark.parametrize("decided", [False, True], ids=["in_work_now", "let_go"])
++def test_a_claims_item_holds_only_the_never_answered_lines_it_lists(kind, signal, decided):
++    """The item that chases the claim lists the 11102 alone (the payer's remittance left it out; nothing on file tells about
++    the 17110). In Work now, or let go by a person, it holds the $100 of the 11102. The 17110's $100 is on no list: a gap
++    with no item, never counted as listed because another line of its claim is."""
++    c = kind.conn
++    _never_answered(c)
++    _claims_item(c, evidence={"codes": ["11102"], "lines": [["11102", SVC, 20000, 10000]]}, signal=signal,
++                 **(DECIDED if decided else {}))
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-01")
++    assert never_answered(kind.conn) == {"11102": ("held" if decided else "listed", 10000, "F-509"), "17110": ("gap", 10000, None)}
++    assert a["rows"]["never_answered"]["gap_cents"] == 10000 and a["gaps_by_holding"] == [{"held_as": "no_item", "n": 1, "cents": 10000}]
++
++
++@pytest.mark.parametrize("evidence,held", [
++    ({"codes": ["11102", "17110"], "lines": [["11102", SVC, 20000, 10000], ["17110", SVC, 13000, 10000]]}, True),
++    ({}, True),                                                             # it lists no line (an earlier build's): its whole claim
++    ({"lines": [["11102", None, 20000], ["17110", None, 13000]]}, True),    # its lines have no date: the code on any date
++    ({"lines": [["11102", SVC, 20000], ["17110", "2026-03-05", 13000]]}, False),        # the 17110 of another day
++], ids=["lists_both", "lists_none", "no_dates", "another_day"])
++def test_a_claims_item_that_lists_a_line_or_none_holds_it(kind, evidence, held):
++    c = kind.conn
++    _never_answered(c)
++    _claims_item(c, evidence=evidence)
++    kind.reopen()
++    audit(kind.conn, "2026-06-01")
++    assert never_answered(kind.conn) == {"11102": ("listed", 10000, "F-509"),
++                                         "17110": ("listed", 10000, "F-509") if held else ("gap", 10000, None)}
++
++
++def test_a_never_answered_gap_names_the_closed_item_that_listed_it_and_no_other(kind):
++    """An item RemitWatch closed by itself holds nothing. The gap names it, so a person can open it, for the lines it listed
++    alone: the 17110 it left out has no item."""
++    c = kind.conn
++    _never_answered(c)
++    _claims_item(c, evidence={"lines": [["11102", SVC, 20000, 10000]]}, work_state="done", status="resolved", auto_note="closed")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-01")
++    assert never_answered(kind.conn) == {"11102": ("gap", 10000, "F-509"), "17110": ("gap", 10000, None)}
++    assert {(h["held_as"], h["cents"]) for h in a["gaps_by_holding"]} == {("closed_by_remitwatch", 10000), ("no_item", 10000)}
++
++
++@pytest.mark.parametrize("store", LEFT_OUT_KINDS)
++def test_a_line_no_file_tells_about_is_no_part_of_its_claims_item(tmp_path, store, monkeypatch):
++    """The whole path. Claim 412: Blue Cross paid the 99214, left the 11102 out, and names a 17110 over several days, with no
++    day. Detection lists the 11102 and counts the 17110 as one nothing can tell about (left_out_undated). The weekly audit
++    says the same: $100 on the lists, and the 17110's $100 a gap no item holds."""
++    s, lg = left_out._world(tmp_path, store, monkeypatch)
++    left_out._rates(s, {"11102": (200, 100), "17110": (130, 100)})
++    left_out._visit(s, lg, tmp_path, "ema", 412, billed=[("99214", 180), ("17110", 130), ("11102", 200)])
++    left_out._answer(s, 412, [left_out.PAID, (left_out.SVC, "17110", 130, 60, [("CO", "45", 70)])])
++    left_out._period(s, left_out.F.claim_id(412), left_out.SVC, "2026-03-05")
++    det = left_out.run(s, lg)
++    item, = left_out._chased(s, 412)
++    assert json.loads(item["evidence"])["codes"] == ["11102"] and det.ema_counts["left_out_undated"] == 1
++    a = sc.self_audit(s.conn, today=left_out.TODAY, force=True)
++    got = {(lst, x[0].split("|")[2]): (x[2], x[3]) for lst in ("gap", "listed", "held") for x in lines(s.conn, lst)
++           if x[0].startswith(left_out.F.bill_id(412))}
++    assert got == {("listed", "11102"): (10000, item["finding_id"]), ("gap", "17110"): (10000, None)}, got
++    assert (a["rows"]["never_answered"]["listed_cents"], a["rows"]["never_answered"]["gap_cents"]) == (10000, 10000)
++    lg.close()
++    s.close()
+-- 
+2.43.0
+

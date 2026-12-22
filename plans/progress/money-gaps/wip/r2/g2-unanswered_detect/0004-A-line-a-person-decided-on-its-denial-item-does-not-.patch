@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 20:44:16 +0000
-Subject: [PATCH 04/15] A line a person decided on its denial item does not
+Subject: [PATCH 04/16] A line a person decided on its denial item does not
  come back as never answered
 
 A payer paid a claim's visit and left the wart treatment beside it with

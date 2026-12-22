@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 18:17:02 +0000
-Subject: [PATCH 19/32] Audit: a next payer's $0 answer answers its share and
+Subject: [PATCH 19/33] Audit: a next payer's $0 answer answers its share and
  is counted apart, with the part an item works (SB2, OB2)
 
 The biller saw no item for the share (detection reads the second payer's own 835 after the first payer's payment as

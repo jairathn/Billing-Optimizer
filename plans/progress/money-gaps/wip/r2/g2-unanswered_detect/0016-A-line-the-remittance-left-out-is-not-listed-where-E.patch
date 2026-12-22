@@ -1,3 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:16:05 +0000
+Subject: [PATCH 16/16] A line the remittance left out is not listed where
+ EMA's weekly exports show its answer
+
+What a biller saw: a claim its payer answered, with one service missing from the remittance on file, was listed as never
+answered although EMA's own weekly export showed the payer's answer on that very service (an ERA line, or an insurer's
+payment nobody took back), or showed its charge voided. The remittance with that answer never came here.
+
+What the rule does now: such a line leaves the list, counted with its dollars as left_out_in_exports. Where a newer
+Production report still shows the line open, the line stays, and the item says to read that answer in EMA first. An item a
+person works keeps its lines. The exports are read once for all the claims asked about.
+
+Tests on the file store, the compact store and the serverless image: each way the exports show an answer, what answers
+nothing (a bare $0 row, a payment taken back, another part of the service), the rules beside it, and a person's item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |   5 +-
+ docs/TROUBLESHOOTING.md            |  25 +++--
+ remitwatch/detect.py               |  12 ++-
+ remitwatch/ema_checks.py           | 116 +++++++++++++++++++--
+ tests/test_detect_line_left_out.py | 157 ++++++++++++++++++++++++++++-
+ 5 files changed, 289 insertions(+), 26 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 6d0e4704b5de39de9d093dfec6fab99754a0b028..45f87fe992e944624e37181e57bbdcb744c76d21 100644
 --- a/docs/OPERATIONS.md
@@ -472,3 +499,6 @@ index 62dcf08092ea5ee0c9d5de926673963734ead913..b265fd11b42434496a0161d13287c4e5
      lg.close()
      s.close()
  
+-- 
+2.43.0
+

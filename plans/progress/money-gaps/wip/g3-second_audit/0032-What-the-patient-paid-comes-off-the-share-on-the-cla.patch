@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 02:01:09 +0000
-Subject: [PATCH 32/32] What the patient paid comes off the share on the claim
+Subject: [PATCH 32/33] What the patient paid comes off the share on the claim
  entered again, though EMA posts it with no claim number (G2)
 
 EMA voided a claim and entered it again, and the patient had paid the $30

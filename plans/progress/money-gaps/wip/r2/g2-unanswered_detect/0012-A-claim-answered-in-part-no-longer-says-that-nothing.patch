@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:34:32 +0000
-Subject: [PATCH 12/15] A claim answered in part no longer says that nothing is
+Subject: [PATCH 12/16] A claim answered in part no longer says that nothing is
  posted on it
 
 A claim the payer answered on one line only (NA9) and that EMA calls paid or
