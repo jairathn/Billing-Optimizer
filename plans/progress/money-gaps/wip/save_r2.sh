@@ -1,7 +1,7 @@
 #!/bin/bash
 # save_r2.sh (17 Dec): save.sh for release 2's worktrees made at release 1's code 5a4e0ae9 (the two detection groups,
-# critic5, release 1's leftovers and the merge worktree m-r2 on merge/r2), into r2/ beside this script. m-r2 is saved as a
-# git bundle (merges cannot be patches) beside its diff and messages as text.
+# critic5, release 1's leftovers and the merge worktrees: m-r2 on merge/r2, r2-next, and sim-r2, the release tree), into r2/
+# beside this script. A merge worktree is saved as a git bundle (merges cannot be patches) beside its diff and messages as text.
 # Save the build agents' worktrees beside this script, a checkpoint that apply.sh makes them again from: for each
 # worktree below that exists in <folder of the worktrees>, its commits since 0a348cbd as `git format-patch` files (zero
 # commit ids and full blob ids, so a save of the same work gives the same files in any clone), and its work in hand
@@ -34,12 +34,12 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2; do
   w="$WT/$name"; d="$HERE/$name"
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD)
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
-  if [ "$name" = m-r2 ] || [ "$name" = r2-next ]; then
+  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ]; then
     # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then

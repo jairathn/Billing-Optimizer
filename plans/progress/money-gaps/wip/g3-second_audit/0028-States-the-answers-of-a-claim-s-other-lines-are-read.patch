@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:39:37 +0000
-Subject: [PATCH 28/30] States: the answers of a claim's other lines are read
+Subject: [PATCH 28/32] States: the answers of a claim's other lines are read
  from the bill's own list, whole (N2)
 
 No change for the biller. The rule of N2 reads what the claim's other lines

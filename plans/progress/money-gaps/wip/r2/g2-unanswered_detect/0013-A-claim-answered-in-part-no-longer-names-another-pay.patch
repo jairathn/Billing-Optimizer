@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:00:27 +0000
-Subject: [PATCH 13/13] A claim answered in part no longer names another payer
+Subject: [PATCH 13/15] A claim answered in part no longer names another payer
  ID or a lost batch
 
 What the biller saw: a claim its payer answered on some of its lines stays

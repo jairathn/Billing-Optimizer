@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:52:46 +0000
-Subject: [PATCH 14/30] Audit: only an item that works the next payer holds a
+Subject: [PATCH 14/32] Audit: only an item that works the next payer holds a
  second payer's line (other finding 2)
 
 The self-audit held a second payer's share by any item on the service: a first payer's downcode in Work now made

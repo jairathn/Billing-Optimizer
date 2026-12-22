@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:06:00 +0000
-Subject: [PATCH 11/13] A code the owner accepted as a payer's policy is not
+Subject: [PATCH 11/15] A code the owner accepted as a payer's policy is not
  listed as never answered
 
 The owner can accept, on the Write-off policy page, that a payer does not pay a code. The denials of that code leave Work

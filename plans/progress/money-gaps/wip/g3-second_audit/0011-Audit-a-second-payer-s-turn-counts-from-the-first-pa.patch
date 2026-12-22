@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:47:50 +0000
-Subject: [PATCH 11/30] Audit: a second payer's turn counts from the first
+Subject: [PATCH 11/32] Audit: a second payer's turn counts from the first
  payer's payment that left the share, as detection dates its item (SB1 and OB1
  review)
 

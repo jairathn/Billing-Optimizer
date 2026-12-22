@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:09:19 +0000
-Subject: [PATCH 25/30] Audit: a next payer's line past its window names only
+Subject: [PATCH 25/32] Audit: a next payer's line past its window names only
  an item that works that payer (N6)
 
 The review's N6, there before part B. The Data tab lists the lines past their

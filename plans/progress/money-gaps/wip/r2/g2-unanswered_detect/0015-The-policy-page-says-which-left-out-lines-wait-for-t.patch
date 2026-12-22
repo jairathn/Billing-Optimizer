@@ -1,0 +1,434 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 01:44:44 +0000
+Subject: [PATCH 15/15] The policy page says which left-out lines wait for the
+ owner (NA1)
+
+A line a payer's remittance leaves out, of a code that payer never pays, is on no list until the owner presses Pursue
+for the code: there is no denial to appeal, only a call to make. The page that decides it said nothing of such lines,
+and showed the code as pursued already.
+
+Now that code's row on the Write-off policy page says how many lines remittances left out and their dollars, and that
+they are on no list until someone presses Pursue. It waits for a decision, first in the table, while the code's denials
+stay in the Worklist as before. The page's totals, the Accept question, Today, the Data tab and Ask count those lines
+with their dollars and say what they are. Pursue is sent when the owner presses it, though it is already the default for
+the denials. Once decided, no page counts the lines as waiting.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  5 +-
+ docs/TROUBLESHOOTING.md            |  3 +-
+ remitwatch/api_ema.py              | 33 ++++++++----
+ remitwatch/ask_money.py            | 25 ++++++---
+ remitwatch/ask_status.py           |  2 +
+ remitwatch/static/data.js          |  2 +-
+ remitwatch/static/policy.js        | 31 +++++++----
+ remitwatch/static/today.js         |  3 ++
+ tests/test_detect_line_left_out.py | 85 ++++++++++++++++++++++++++++++
+ 9 files changed, 160 insertions(+), 29 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 9062dbf3b5acce894567f8b6af8ad13d84811dd3..6d0e4704b5de39de9d093dfec6fab99754a0b028 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -278,8 +278,9 @@ then denies the line, the denial is the item to work: it takes the notes, and is
+ 
+ A code the payer never pays waits for the owner (5% or less of the services it answered, or the payer's published rule says
+ so). The line has no denial to appeal, only a call to make, so it is on no list until the owner presses Pursue for that code
+-on the Write-off policy page. Accept counts it with the lines set aside. A practice with no EMA report on file has no such
+-page, so there the line is listed like any other.
++on the Write-off policy page. The page shows such a code first, with how many lines were left out and their dollars. Accept
++counts them with the lines set aside. A practice with no EMA report on file has no such page, so there the line is listed
++like any other.
+ 
+ EMA's word for the claim is said first. When EMA calls it Rejected, not sent, Denied or Ready for Posting, the item says
+ what to read or send in EMA before anyone calls. The payer did answer this claim, so once the item is due it takes the place
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 94dbbebac7cf8bb9a1daf0b83d2bb9c9ecff9bc9..fcec20a5d11da2b1b25ef6d7e551002682f236f7 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -181,7 +181,8 @@ did), `left_out_other_lines` (the payer's answer names nothing the practice bill
+ answered before its first send on file), `left_out_g2211_unsure` (nothing on file shows the visit beside the G2211) and
+ `left_out_g2211_policy` (a payer that paid half or fewer of its G2211 that year). These are counted before EMA's postings
+ are read, so EMA may show some of them settled; the weekly self-audit names the ones EMA leaves open as money no item
+-holds. A code the payer never pays is counted in meta ema:payer_policy as `left_out_n` and `left_out_cents`. An item from Production's check that leaves as `left_out_in_837_item` has its lines on the item from the
++holds. A code the payer never pays is on the Write-off policy page, and in meta ema:payer_policy as `left_out_n` and
++`left_out_cents`. An item from Production's check that leaves as `left_out_in_837_item` has its lines on the item from the
+ claim's own 837. To do: when one count is large, read ten of its claims by hand.
+ 
+ **An item to work was already paid** (the self-check `precision_guard`, critical: it holds the run past 5 new items). It
+diff --git a/remitwatch/api_ema.py b/remitwatch/api_ema.py
+index 391d82afd16336f367ffeb317b008cf21ca6d9d8..394da6081482b3b128b574a73fef6e36fdd9fb01 100644
+--- a/remitwatch/api_ema.py
++++ b/remitwatch/api_ema.py
+@@ -1007,14 +1007,17 @@ def _why_of(key: str, ev: dict | None) -> dict:
+ 
+ def decide_totals(c: sqlite3.Connection) -> dict:
+     """The codes a payer almost never pays that wait for the owner's decision (no person decided them): their count, the
+-    denials the run set aside and those denials' dollars. What the policy page's totals.decide says, from meta alone (so
+-    Today does not count the whole table)."""
++    denials the run set aside and those denials' dollars, with the lines a remittance left out (NA1: 'left_out_n' of them,
++    on no list until the owner decides). What the policy page's totals.decide says, from meta alone (so Today does not
++    count the whole table)."""
+     stored = _meta(c, "ema:policy_summary", {}) or {}
+     decided = _meta(c, "ema:writeoff_policy", {}) or {}
+     decided = decided if isinstance(decided, dict) else {}
+     waiting = [p for k, p in _payer_policies(c, stored if isinstance(stored, dict) else {}).items()
+                if not (isinstance(decided.get(k), dict) and decided[k].get("decision"))]
+-    return {"patterns": len(waiting), "items": sum(int(p.get("n") or 0) for p in waiting), "cents": sum(int(p.get("cents") or 0) for p in waiting)}
++    left = sum(int(p.get("left_out_n") or 0) for p in waiting)
++    return {"patterns": len(waiting), "items": sum(int(p.get("n") or 0) for p in waiting) + left,
++            "cents": sum(int(p.get("cents") or 0) + int(p.get("left_out_cents") or 0) for p in waiting), **({"left_out_n": left} if left else {})}
+ 
+ 
+ def _blank(key: str) -> dict:
+@@ -1030,7 +1033,10 @@ def policy_table(c: sqlite3.Connection) -> dict:
+         undecided means pursue (the items stay in Work now);
+       - the codes a payer almost never pays (kind payer_policy), as the run folded them (meta ema:payer_policy): their
+         denials stay in Work now, pursued in a batch per payer, until the owner accepts the pattern (PLAN decision 14:
+-        never accepted by default; the owner's decision 16: pursue at any win rate), so an undecided one is 'pursue';
++        never accepted by default; the owner's decision 16: pursue at any win rate), so an undecided one is 'pursue'. The
++        lines a remittance of the payer left out (NA1) have no denial to appeal: 'left_out_n' and 'left_out_cents' count
++        them, on no list until the owner chooses Pursue, and such a row waits for the decision (totals.decide, first in
++        the table);
+       - the reasons EMA posts as contractual (kind contractual, PLAN decision 3: 'group|||reason'), from the live
+         EMA_DENIAL_AS_CONTRACTUAL items, their written-off dollars said apart (outside every money total).
+     The archive's later-paid share comes from what the run stored (meta ema:policy_summary); the decision from meta
+@@ -1077,6 +1083,8 @@ def policy_table(c: sqlite3.Connection) -> dict:
+         pats[key] = dict(_blank(key), kind="payer_policy", items=n, cents=cents, appealable=None, appealable_cents=None,
+                          legal_only=None, legal_only_cents=None, auto=None, at_posting=None, rule_proven=None, by_policy=None,
+                          open=None, paid=pp.get("paid"), answered=pp.get("answered"))
++        if pp.get("left_out_n"):
++            pats[key].update(left_out_n=int(pp["left_out_n"]), left_out_cents=int(pp.get("left_out_cents") or 0))
+         pats[key].update(_why_of(key, why_pairs.get(key)))
+     # the reasons EMA posts as contractual: one key per payer group and reason (the items are one per posted year)
+     if "evidence" in fcols:
+@@ -1138,14 +1146,19 @@ def policy_table(c: sqlite3.Connection) -> dict:
+             p["pending"] = not run_at or _after(d.get("at"), run_at)
+         p["basis"] = BASIS["policy" if kind == "write_off" else kind]
+         out.append(p)
+-    first = {"decide": 0}
++
++    def left_out_waits(p: dict) -> bool:
++        """A code whose left-out lines wait for the owner: nobody has decided it (its denials are pursued meanwhile)."""
++        return bool(p.get("left_out_n")) and not p.get("decided_by") and not p.get("decided_at")
+ 
+     def order(p: dict) -> tuple:
+-        return (first.get(p["decision"], 1), -(p.get("appealable_cents") or 0), -(p.get("cents") or 0), -(p.get("written_off_cents") or 0),
+-                p["pattern"])
++        return (0 if p["decision"] == "decide" or left_out_waits(p) else 1, -(p.get("appealable_cents") or 0), -(p.get("cents") or 0),
++                -(p.get("written_off_cents") or 0), p["pattern"])
+     out.sort(key=order)
+     wo = [p for p in out if p["kind"] == "write_off"]
+     undecided = [p for p in out if p["kind"] == "payer_policy" and p["decision"] == "decide"]
++    left = [p for p in out if left_out_waits(p)]
++    left_n = sum(p["left_out_n"] for p in left)
+     c7 = [p for p in out if p.get("contractual_items")]
+     from . import settled
+     return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c), "switches": settled.switch_view(c, run_at),
+@@ -1155,8 +1168,10 @@ def policy_table(c: sqlite3.Connection) -> dict:
+                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
+                        "legal_only": sum(p["legal_only"] for p in wo), "legal_only_cents": sum(p["legal_only_cents"] for p in wo),
+                        "accepted": sum(1 for p in out if p["decision"] == "accept"),
+-                       "decide": {"patterns": len(undecided), "items": sum(p["items"] for p in undecided),
+-                                  "cents": sum(p["cents"] for p in undecided)},
++                       "decide": {"patterns": len({p["pattern"] for p in undecided + left}),
++                                  "items": sum(p["items"] for p in undecided) + left_n,
++                                  "cents": sum(p["cents"] for p in undecided) + sum(p["left_out_cents"] for p in left),
++                                  **({"left_out_n": left_n} if left_n else {})},
+                        "contractual": {"patterns": len(c7), "items": sum(p["contractual_items"] for p in c7),
+                                        "written_off_cents": sum(p.get("written_off_cents") or 0 for p in c7)}}}
+ 
+diff --git a/remitwatch/ask_money.py b/remitwatch/ask_money.py
+index 67984885f1808f3e9e7404e1c03aa1ae1851cdf3..0c70762c88f369eff160e54be3623d434d0bafd0 100644
+--- a/remitwatch/ask_money.py
++++ b/remitwatch/ask_money.py
+@@ -668,8 +668,7 @@ def _patterns(args: dict) -> dict:
+                       "only_inside_the_payers_own_limit_items": _count(tot.get("legal_only")),
+                       "only_inside_the_payers_own_limit_dollars": _usd(tot.get("legal_only_cents")),
+                       "patterns_accepted": _count(tot.get("accepted")),
+-                      "codes_a_payer_almost_never_pays_waiting_for_your_decision": {
+-                          "codes": _count(dc.get("patterns")), "denials": _count(dc.get("items")), "dollars": _usd(dc.get("cents"))},
++                      "codes_a_payer_almost_never_pays_waiting_for_your_decision": _waits(dc),
+                       "reasons_ema_posts_as_contractual": {"reasons": _count(c7.get("patterns")), "items": _count(c7.get("items")),
+                                                            "written_off_dollars": _usd(c7.get("written_off_cents"))}},
+            "rows": [dict({"payer": p.get("payer_group"), "code": p.get("code") or None, "modifier": p.get("modifier") or None,
+@@ -687,6 +686,14 @@ def _patterns(args: dict) -> dict:
+     return out
+ 
+ 
++def _waits(dc: dict) -> dict:
++    """What the policy page's totals say waits for the owner under the codes a payer almost never pays (totals.decide):
++    denials, and the lines a remittance left out where there are any (policy.js policyWaits)."""
++    left = int(dc.get("left_out_n") or 0)
++    return {"codes": _count(dc.get("patterns")), "denials": _count(int(dc.get("items") or 0) - left),
++            **({"lines_a_remittance_left_out": _count(left)} if left else {}), "dollars": _usd(dc.get("cents"))}
++
++
+ def _rarely_paid(args: dict) -> dict:
+     flt = _pattern_filters(args)
+     lim = flt[-1]
+@@ -701,12 +708,18 @@ def _rarely_paid(args: dict) -> dict:
+                      "share_paid": p.get("later_paid_share"), "lines_paid": _count(p.get("paid")),
+                      "lines_answered": _count(p.get("answered")), "denials": _count(p.get("items")), "dollars": _usd(p.get("cents")),
+                      "research": r.get("verdict_words") or ("Not researched yet" if not r else None),
+-                     "decided_for_every_date": True if p.get("decided_on") else None}, **_decision(p))
++                     "decided_for_every_date": True if p.get("decided_on") else None,
++                     # NA1: lines a remittance of the payer left out, apart from its denials (policy.js polLeftOut)
++                     **({"lines_a_remittance_left_out": {"lines": _count(p["left_out_n"]), "dollars": _usd(p.get("left_out_cents")),
++                                                         "on_no_list_until_pursue": not (p.get("decided_by") or p.get("decided_at"))}}
++                        if p.get("left_out_n") else {})}, **_decision(p))
+     return {"view": "rarely_paid", "words": POLICY_WORDS, "kind": KIND_WORDS["payer_policy"],
+             "how": "Their denials stay in the Worklist, pursued (nothing is accepted by default); Accept takes them off Work "
+-                   "now at the next run. share_paid: of the lines this payer answered for the code, the share it paid.",
+-            "waiting_for_your_decision": {"codes": _count(dc.get("patterns")), "denials": _count(dc.get("items")),
+-                                          "dollars": _usd(dc.get("cents"))},
++                   "now at the next run. share_paid: of the lines this payer answered for the code, the share it paid."
++                   + (" A line a remittance of the payer left out (it answered the claim's other lines and did not name this "
++                      "one) has no denial to appeal: it is on no list until someone presses Pursue for the code."
++                      if any(p.get("left_out_n") for p in rows) else ""),
++            "waiting_for_your_decision": _waits(dc),
+             "rows": [row(p) for p in shown], "shown": len(shown), "left_out": left,
+             **({"filter_words": FILTER_WORDS} if any(flt[:3]) else {})}
+ 
+diff --git a/remitwatch/ask_status.py b/remitwatch/ask_status.py
+index ca2bd00f21ae7a6ac7d7441002baa670e54f9930..562bf90fd36d653b9c4e42f9a8c04d25b6c9c3dc 100644
+--- a/remitwatch/ask_status.py
++++ b/remitwatch/ask_status.py
+@@ -367,6 +367,8 @@ def _owner_lines(b: dict, td: dict) -> dict:
+     dc = td.get("decide") or {}
+     out["write_off_patterns_waiting_for_the_owner"] = {"patterns": int(dc.get("patterns") or 0), "items": int(dc.get("items") or 0),
+                                                        "dollars": _dollars(dc.get("cents")),
++                                                       **({"of_them_lines_a_remittance_left_out": int(dc["left_out_n"])}
++                                                          if dc.get("left_out_n") else {}),
+                                                        "basis": (td.get("basis") or {}).get("payer_policy")}
+     return out
+ 
+diff --git a/remitwatch/static/data.js b/remitwatch/static/data.js
+index 6edf36a9f1fed4e0681d6fab20abd3dccc57c1ff..79694fbd571a2287d4f6901ee8df0efbe502e0ff 100644
+--- a/remitwatch/static/data.js
++++ b/remitwatch/static/data.js
+@@ -344,7 +344,7 @@ function dtPolicyHtml(e){
+   return `<div class="panel" id="dtPolicy"><div class="panel-head"><h2>Denials written off in EMA</h2></div>
+     ${p.patterns ? `<div class="small">The write-off policy page lists <b>${esc(pl(p.patterns, 'pattern'))}</b> (payer, code, reason) for the owner to decide.
+       ${p.cents || p.appealable_cents ? `Denials written off in EMA, by its posting rules or later by a person: <span title="${esc(bs.policy || '')}">${money(p.cents)} in all, ${money(p.appealable_cents)} still appealable (estimates)</span>${p.legal_only_cents ? `, of it ${money(p.legal_only_cents)} only inside the payer's own limit (one at a time)` : ''}.` : ''}
+-      ${dc.patterns ? `<b>${esc(pl(dc.patterns, 'code'))} a payer almost never pays</b> (${esc(pl(dc.items, 'denial'))}, <span title="${esc(bs.payer_policy || '')}">${money(dc.cents)} est.</span>) ${dc.patterns===1?'waits':'wait'} for the owner's decision: out of Work now until then.` : ''}
++      ${dc.patterns ? `<b>${esc(pl(dc.patterns, 'code'))} a payer almost never pays</b> (${esc(policyWaits(dc))}, <span title="${esc(bs.payer_policy || '')}">${money(dc.cents)} est.</span>) ${dc.patterns===1?'waits':'wait'} for the owner's decision: out of Work now until then.` : ''}
+       ${c7.patterns ? `EMA posts ${esc(pl(c7.patterns, 'payer denial reason'))} as contractual: <span title="${esc(bs.contractual || '')}">${money(c7.written_off_cents)}</span> written off that way, in no total.` : ''}
+       ${p.accepted ? esc(pl(p.accepted, 'pattern')) + ' accepted so far. ' : ''}<a href="#policy" class="dtGo" data-tab="policy">Decide them on the write-off policy page</a>.</div>` : ''}
+     ${ub.n ? `<div class="small muted mt-1">${esc(pl(ub.n, 'open item'))} ${ub.n===1?'has':'have'} no price, because no rate covers the line. EMA wrote off up to ${money(ub.cents)} on them (the charge less what was paid): an upper bound, left out of every total.</div>` : ''}</div>`;
+diff --git a/remitwatch/static/policy.js b/remitwatch/static/policy.js
+index 45ac8a45d76177268edbb38131d669373eadfd2d..7f1c2cca0ec52a6826bfa6a7715a99e15b5c0afb 100644
+--- a/remitwatch/static/policy.js
++++ b/remitwatch/static/policy.js
+@@ -4,7 +4,8 @@
+ //    written off by the policy; they stay findable, and Pursue brings them back);
+ //  - codes a payer almost never pays, or that its published rule does not pay: their denials stay in the Worklist, pursued
+ //    (nothing is accepted by default, the owner's decision 4); each row says why the payer does not pay the code (the run's
+-//    evidence, the researched rule and its source); Accept takes them off Work now at the next run;
++//    evidence, the researched rule and its source); Accept takes them off Work now at the next run. The lines a remittance of
++//    the payer left out have no denial to appeal: they are counted beside them, on no list until someone presses Pursue;
+ //  - denial reasons EMA posts as contractual (the payer's reason on every code): Accept as policy, or Pursue (have EMA
+ //    post the reason as non-contractual so its lines reach the denial queue).
+ // Any signed-in person may decide, as with the hide rules; the name given and the date are kept. A decision changes its
+@@ -28,7 +29,15 @@ function polShare(p){
+   const pc = Math.round(100 * x);
+   return `<span title="Of this pattern's earlier unpaid denials, the share the payer paid later">${pc}%</span>${pc === 0 ? '<div class="small muted">never paid later</div>' : (pc >= 20 ? '<div class="small ok">often paid later</div>' : '')}`;
+ }
++// a code nobody has decided whose payer's remittances left lines out: those lines wait for the decision, though its denials
++// are pursued meanwhile
++function polLeftOpen(p){ return p.kind === 'payer_policy' && Number(p.left_out_n) > 0 && !p.decided_by && !p.decided_at; }
++function polLeftOut(p){
++  if(!(Number(p.left_out_n) > 0)) return '';
++  return `${esc(pl(p.left_out_n, 'line'))} a remittance left out, ${money(p.left_out_cents)} est.: ${polLeftOpen(p) ? 'on no list until you press Pursue' : p.decision === 'accept' ? 'set aside with them at the next run' : 'listed at the next run'}`;
++}
+ function polWhen(p){
++  if(polLeftOpen(p) && p.decision !== 'decide') return `<div class="small sev-medium">Waits for your decision${p.items ? '. Its denials stay in the Worklist meanwhile' : ''}</div>`;
+   if(p.decision === 'decide') return `<div class="small sev-medium">Waits for your decision${p.kind === 'payer_policy' ? ': out of Work now until then' : ''}</div>`;
+   if(!p.decided_by) return '';
+   return `<div class="small muted">${esc(p.decision === 'accept' ? 'Accepted' : 'Set to pursue')} by ${esc(p.decided_by)} on ${esc(longDate(practiceDate(p.decided_at)))}${p.decided_on ? ` for ${esc(p.code || 'this code')} at every date` : ''}${p.pending ? '; the next run applies it' : ''}</div>`;
+@@ -39,7 +48,7 @@ function polWho(p){ return `${p.payer_group}, ${p.code ? polCode(p) : 'every cod
+ function polTotalsHtml(t, pats){
+   const tot = t.totals || {}, dc = tot.decide || {}, c7 = tot.contractual || {};
+   return `<b>${esc(pl(pats.length, 'pattern'))}</b> · <span title="Estimate: the shortfall against the payer's usual rate">${money(tot.cents)} written off in all (est.)</span> · <b>${money(tot.appealable_cents)}</b> still appealable (${esc(pl(tot.appealable, 'item'))})${tot.legal_only_cents ? `, of it ${money(tot.legal_only_cents)} only inside the payer's own limit` : ''} · ${esc(pl(tot.accepted||0, 'pattern'))} accepted`
+-    + (dc.patterns ? ` · <b class="sev-medium">${esc(pl(dc.patterns, 'code'))} a payer almost never pays ${dc.patterns === 1 ? 'waits' : 'wait'} for your decision</b> (${esc(pl(dc.items, 'denial'))}, ${money(dc.cents)} est.)` : '')
++    + (dc.patterns ? ` · <b class="sev-medium">${esc(pl(dc.patterns, 'code'))} a payer almost never pays ${dc.patterns === 1 ? 'waits' : 'wait'} for your decision</b> (${esc(policyWaits(dc))}, ${money(dc.cents)} est.)` : '')
+     + (c7.patterns ? ` · ${esc(pl(c7.patterns, 'reason'))} EMA posts as contractual, ${money(c7.written_off_cents)} written off that way (in no total)` : '');
+ }
+ 
+@@ -303,7 +312,7 @@ function polAppealable(p){
+   return `<b title="${esc(p.basis || '')}">${money(p.appealable_cents)}</b><div class="small muted">${esc(pl(p.appealable, 'item'))}${p.legal_only ? `; ${esc(pl(p.legal_only, 'item'))} only by the payer's own limit, one at a time` : ''}</div>`;
+ }
+ function polItemsCell(p, i){
+-  if(p.kind === 'payer_policy') return `<span title="${p.decision === 'accept' ? 'Denials the run took off Work now as the accepted policy' : 'Denials in the Worklist while this is pursued (the default); Accept takes them off Work now at the next run'}">${Number(p.items||0).toLocaleString()}</span>`;
++  if(p.kind === 'payer_policy') return `<span title="${p.decision === 'accept' ? 'Denials the run took off Work now as the accepted policy' : 'Denials in the Worklist while this is pursued (the default); Accept takes them off Work now at the next run'}">${Number(p.items||0).toLocaleString()}</span>${p.left_out_n ? `<div class="small muted" title="The payer answered the claim on its other lines and did not name these. There is no denial to appeal, only a call about a code it almost never pays">+ ${polLeftOut(p)}</div>` : ''}`;
+   return p.items ? `<a href="#" class="polItems" data-i="${i}" title="List these items">${Number(p.items).toLocaleString()}</a>` : '0';
+ }
+ function polRow(p, i){
+@@ -339,15 +348,15 @@ function polWindow(x){
+ }
+ 
+ function polSegs(p, i){
+-  const acc = p.decision === 'accept', pur = p.decision === 'pursue';
+-  const tip = p.kind === 'payer_policy' ? ['Pursue (the default): every one of these denials stays in the Worklist', 'Accept: the next run takes them off Work now; they stay counted here']
++  const acc = p.decision === 'accept', pur = p.decision === 'pursue' && !polLeftOpen(p);
++  const tip = p.kind === 'payer_policy' ? [polLeftOpen(p) ? 'Pursue: its denials stay in the Worklist, and the next run lists the lines a remittance left out too' : 'Pursue (the default): every one of these denials stays in the Worklist', 'Accept: the next run takes them off Work now; they stay counted here']
+     : p.kind === 'contractual' ? ['Pursue: have EMA post this reason as non-contractual, so its lines reach the denial queue', 'Accept: EMA is right to post it as contractual']
+     : ['Pursue: the items stay in the work queue', 'Accept: the next run takes the items off the work queue; they stay findable'];
+   return `<div class="segs" role="group" aria-label="Decision"><button class="seg ${pur?'on':''}" data-dec="pursue" data-i="${i}" aria-pressed="${pur}" title="${esc(tip[0])}">Pursue</button><button class="seg ${acc?'on':''}" data-dec="accept" data-i="${i}" aria-pressed="${acc}" title="${esc(tip[1])}">Accept</button></div>${polWhen(p)}`;
+ }
+ function polCard(p, i){
+   const what = p.kind === 'contractual' ? `${money(p.written_off_cents)} written off as contractual (in no total)${p.inside_cents ? ` · <b>${money(p.inside_cents)}</b> inside a window` : ''}`
+-    : p.kind === 'payer_policy' ? `${esc(pl(p.items, 'denial'))} ${p.decision === 'accept' ? 'set aside' : 'in the Worklist'}, ${money(p.cents)} est.${p.answered ? ` · the payer paid ${Number(p.paid||0).toLocaleString()} of ${Number(p.answered).toLocaleString()} lines` : ''}`
++    : p.kind === 'payer_policy' ? `${esc(pl(p.items, 'denial'))} ${p.decision === 'accept' ? 'set aside' : 'in the Worklist'}, ${money(p.cents)} est.${p.left_out_n ? ` · ${polLeftOut(p)}` : ''}${p.answered ? ` · the payer paid ${Number(p.paid||0).toLocaleString()} of ${Number(p.answered).toLocaleString()} lines` : ''}`
+     : `${esc(pl(p.items, 'item'))}, ${money(p.cents)} est.${p.upper_n ? ` (+ up to ${money(p.upper_cents)} not priced)` : ''}${p.appealable ? ` · <b>${money(p.appealable_cents)}</b> still appealable${p.legal_only ? ` (${esc(pl(p.legal_only, 'item'))} only by the payer's own limit)` : ''}` : ' · none still appealable'} · ${Number(p.auto||0).toLocaleString()} by EMA's rule${p.later_paid_share != null ? ` · ${Math.round(100*p.later_paid_share)}% paid later before` : ''}`;
+   return `<div class="lab-card" data-i="${i}"${i >= POL_SHOW ? ' hidden' : ''} data-find="${esc(polFindText(p))}">
+     <div><b>${esc(p.payer_group || '–')}</b> · ${p.code ? esc(polCode(p)) : 'every code'}${p.reason ? ' · ' + esc(p.reason) : ''}</div>
+@@ -379,7 +388,7 @@ function polBind(v, pats, t){
+ function polBindSegs(v, el, pats, t){
+   el.querySelectorAll('[data-dec]').forEach(b=>b.onclick=async()=>{
+     const i = Number(b.dataset.i), p = pats[i], dec = b.dataset.dec, err = v.querySelector('#polErr');
+-    if(!p || p.decision === dec) return;
++    if(!p || (p.decision === dec && !polLeftOpen(p))) return;
+     if(dec === 'accept' && !(await RWShell.ask(b, polAcceptWords(p), {yes: 'Yes, accept'}))) return;
+     const nameBox = v.querySelector('#polName'), name = (nameBox ? nameBox.value : polName()).trim().slice(0, 40);
+     polRemember(name);
+@@ -387,11 +396,13 @@ function polBindSegs(v, el, pats, t){
+     if(cell) cell.querySelectorAll('[data-dec]').forEach(x=>x.disabled = true);
+     try {
+       const r = await api('/api/ema/policy', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pattern: p.pattern, decision: dec, name})});
+-      const was = p.decision;
++      const was = p.decision, leftOpen = polLeftOpen(p);
+       Object.assign(p, {decision: r.decision || dec, decided_by: r.by || name, decided_at: r.at || new Date().toISOString(), pending: true});
+       const tot = t.totals || (t.totals = {});
+       tot.accepted = (tot.accepted || 0) + (p.decision === 'accept' ? 1 : 0) - (was === 'accept' ? 1 : 0);
+-      if(was === 'decide' && p.kind === 'payer_policy' && tot.decide){ tot.decide = {patterns: tot.decide.patterns - 1, items: tot.decide.items - (p.items||0), cents: tot.decide.cents - (p.cents||0)}; }
++      if((was === 'decide' || leftOpen) && p.kind === 'payer_policy' && tot.decide){ const lo = leftOpen ? p.left_out_n : 0, all = was === 'decide';
++        tot.decide = {patterns: tot.decide.patterns - 1, items: tot.decide.items - (all ? p.items||0 : 0) - lo, left_out_n: (tot.decide.left_out_n||0) - lo,
++          cents: tot.decide.cents - (all ? p.cents||0 : 0) - (lo ? p.left_out_cents||0 : 0)}; }
+       const c2 = v.querySelector(`.polDec[data-i="${i}"]`); if(c2){ c2.innerHTML = polSegs(p, i); polBindSegs(v, c2, pats, t); }
+       const tl = v.querySelector('#polTotals'); if(tl) tl.innerHTML = polTotalsHtml(t, pats);
+       if(err) err.textContent = '';
+@@ -401,7 +412,7 @@ function polBindSegs(v, el, pats, t){
+ }
+ function polAcceptWords(p){
+   const who = polWho(p);
+-  if(p.kind === 'payer_policy') return `Accept this payer's policy (${who})?${p.research && p.research.verdict !== 'never_payable' ? `\n\nThe research says this is ${String(p.research.verdict_words || '').toLowerCase()}: some of these may still be paid.` : ''}\n\n${pl(p.items, 'denial')} worth ${money(p.cents)} (est.) leave Work now at the next run and stay counted here. Pursue brings them back.`;
++  if(p.kind === 'payer_policy') return `Accept this payer's policy (${who})?${p.research && p.research.verdict !== 'never_payable' ? `\n\nThe research says this is ${String(p.research.verdict_words || '').toLowerCase()}: some of these may still be paid.` : ''}\n\n${pl(p.items, 'denial')} worth ${money(p.cents)} (est.) leave Work now at the next run and stay counted here.${p.left_out_n ? ` The ${pl(p.left_out_n, 'line')} a remittance left out (${money(p.left_out_cents)}, est.) ${p.left_out_n === 1 ? 'is' : 'are'} counted with them.` : ''} Pursue brings them back.`;
+   if(p.kind === 'contractual') return `Accept that EMA posts ${p.reason || 'this reason'} as contractual for ${p.payer_group}?\n\n${money(p.written_off_cents)} was written off that way. The item about it is closed at the next run as the policy. Pursue brings it back.`;
+   return `Accept this pattern (${who})?\n\n${pl(p.items, 'item')} worth ${money(p.cents)} (est.)${p.appealable ? `, ${money(p.appealable_cents)} of it still appealable,` : ''} leave the work queue at the next run, as written off by the policy. They stay findable, and Pursue brings them back.`;
+ }
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 2c0c1145eb5494be8cc59688c8fd472959b1f6b0..e507abb86a153535733486197bb26bf4e89d698a 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -104,6 +104,9 @@ function ownKindFor(b, r){
+   return lb.work || ({correct_and_resubmit:'fix', appeal:'rule'}[r.actionable] || 'check');
+ }
+ const pl = (n, one, many) => `${Number(n||0).toLocaleString()} ${Number(n) === 1 ? one : (many || one + 's')}`;
++// what waits under the codes a payer almost never pays: denials, and the lines a remittance left out (on no list until decided)
++const policyWaits = dc => { const lo = Number(dc.left_out_n || 0), n = Number(dc.items || 0) - lo;
++  return [n || !lo ? pl(n, 'denial') : '', lo ? pl(lo, 'line') + ' a remittance left out' : ''].filter(Boolean).join(' and '); };
+ function kindBadge(b, k){ return `<span class="kind ${KIND_STYLE[k]||''}">${esc(kindOf(b,k).label)}</span>`; }
+ 
+ // ---------------------------------------------------------------- the first-visit guide
+diff --git a/tests/test_detect_line_left_out.py b/tests/test_detect_line_left_out.py
+index 81a5471020e521a158bb463cad3f193bcf13e4ff..62dcf08092ea5ee0c9d5de926673963734ead913 100644
+--- a/tests/test_detect_line_left_out.py
++++ b/tests/test_detect_line_left_out.py
+@@ -536,6 +536,91 @@ def test_NA1_guard_a_code_the_payer_never_pays_is_an_item_only_when_the_owner_pu
+     s.close()
+ 
+ 
++# The policy page's own code (policy.js) with the scripts it stands on, in node, on the table the site gives it: what the
++# row, the phone card, the totals and the Accept question say, and what pressing Pursue sends.
++POLICY_PAGE_JS = r"""
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8'), html = read('index.html');
++const grab = re => { const m = html.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /function qs\([^\n]*\n/].map(grab).join('\n');
++const calls = [];
++const ctx = {console, state: {}, $: () => null, window: {}, document: {querySelector: () => null, querySelectorAll: () => []},
++  localStorage: {getItem: () => '', setItem() {}}, setTimeout: () => 0, RWShell: {ask: async () => true},
++  api: async (p, o) => { const b = JSON.parse(o.body); calls.push([p, b.pattern, b.decision]); return {decision: b.decision, by: 'Owner Test', at: '2026-06-10T15:00:00+00:00'}; }};
++vm.createContext(ctx);
++vm.runInContext(helpers + read('today.js') + read('policy.js') + read('data.js'), ctx);
++const t = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')), p = t.patterns[0], out = {};
++const say = () => ({row: ctx.polRow(p, 0), card: ctx.polCard(p, 0), totals: ctx.polTotalsHtml(t, t.patterns), segs: ctx.polSegs(p, 0), decide: t.totals.decide});
++const press = async dec => { const b = {dataset: {i: '0', dec}}; ctx.polBindSegs({querySelector: () => null}, {querySelectorAll: () => [b]}, t.patterns, t); await b.onclick(); };
++(async () => {
++  out.before = say(); out.accept = ctx.polAcceptWords(p); out.data = ctx.dtPolicyHtml({policy: Object.assign({patterns: 1}, t.totals)});
++  await press('pursue'); out.calls = calls.slice(); out.after = say();
++  calls.length = 0; await press('pursue'); out.again = calls.length;
++  console.log(JSON.stringify(out));
++})().catch(e => { console.error(e); process.exit(1); });
++"""
++
++
++def _owners_table(s) -> dict:
++    from remitwatch import api_ema
++    s.conn.row_factory = None
++    return api_ema.policy_table(s.conn)
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_the_owners_policy_page_holds_the_lines_left_out_until_someone_decides(tmp_path, kind, monkeypatch):
++    """Claim 430 again, a 17110 Blue Cross never pays. The line is on no list, so the page that decides it says so: the row
++    waits for a decision, first in the table, with the line and its dollars, and so do the page's totals, the counts Today
++    and the Data tab show, and Ask. Once the owner chooses to pursue the code the line is an item, and no page counts it."""
++    import shutil
++    import subprocess
++    from remitwatch import api_ema, ask_money
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    key = _never_pays_17110(s, None)
++    _visit(s, lg, tmp_path, "ema", 430)
++    _answer(s, 430, [PAID])
++    run(s, lg)
++    t = _owners_table(s)
++    row = t["patterns"][0]
++    assert (row["pattern"], row["decision"], row["decided_by"], row["left_out_n"], row["left_out_cents"], row["items"]) == (
++        key, "pursue", None, 1, 5850, 25), row
++    assert t["totals"]["decide"] == {"patterns": 1, "items": 1, "cents": 5850, "left_out_n": 1}, t["totals"]["decide"]
++    today = api_ema.decide_totals(s.conn)           # (Today counts the code's 25 denials too, each in the Worklist at no price)
++    assert (today["patterns"], today["left_out_n"], today["cents"]) == (1, 1, 5850), today
++    monkeypatch.setattr(ask_money, "_policy_table", lambda: t)
++    said = ask_money._rarely_paid({})
++    assert said["waiting_for_your_decision"] == {"codes": 1, "denials": 0, "lines_a_remittance_left_out": 1, "dollars": 58.5}, said
++    assert said["rows"][0]["lines_a_remittance_left_out"] == {"lines": 1, "dollars": 58.5, "on_no_list_until_pursue": True}, said["rows"][0]
++    assert "on no list until someone presses Pursue" in said["how"], said["how"]
++    node = shutil.which("node")
++    if node:                                        # (the four environments all have it; a bare one still checks the rest)
++        js, data = tmp_path / "page.js", tmp_path / "table.json"
++        js.write_text(POLICY_PAGE_JS, encoding="utf-8")
++        data.write_text(json.dumps(t), encoding="utf-8")
++        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch", "static")
++        res = subprocess.run([node, str(js), static, str(data)], capture_output=True, text=True, timeout=60)
++        assert res.returncode == 0, res.stderr[-1500:]
++        page = json.loads(res.stdout)
++        for where in ("row", "card"):
++            assert "1 line a remittance left out, $59 est.: on no list until you press Pursue" in page["before"][where], page["before"][where]
++            assert "Waits for your decision. Its denials stay in the Worklist meanwhile" in page["before"][where], page["before"][where]
++        for text in (page["before"]["totals"], page["data"]):
++            assert "1 code a payer almost never pays" in text and "(1 line a remittance left out, " in text, text
++        assert "The 1 line a remittance left out ($59, est.) is counted with them" in page["accept"], page["accept"]
++        assert 'data-dec="pursue" data-i="0" aria-pressed="false"' in page["before"]["segs"], page["before"]["segs"]
++        assert page["calls"] == [["/api/ema/policy", key, "pursue"]], page["calls"]     # (an explicit Pursue is sent, though it is the default)
++        assert (page["after"]["decide"]["patterns"], page["after"]["decide"]["items"], page["after"]["decide"]["cents"], page["again"]) == (0, 0, 0, 0), page
++        assert "listed at the next run" in page["after"]["row"] and "for your decision" not in page["after"]["totals"], page["after"]
++    _owner_decides(s, key, "pursue")
++    run(s, lg, today="2026-06-11")
++    t = _owners_table(s)
++    assert (t["patterns"][0].get("left_out_n"), t["totals"]["decide"], api_ema.decide_totals(s.conn)) == (
++        None, {"patterns": 0, "items": 0, "cents": 0}, {"patterns": 0, "items": 0, "cents": 0}), (t["patterns"][0], t["totals"]["decide"])
++    assert [_ev(f)["codes"] for f in _chased(s, 430)] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 430)]
++    lg.close()
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_NA1_a_code_never_paid_is_listed_where_the_owner_has_no_table_to_decide_on(tmp_path, kind, monkeypatch):
+     """Claim 433, at a practice with no report of EMA's on file: the owner's table of payers' policies is built from those
+-- 
+2.43.0
+

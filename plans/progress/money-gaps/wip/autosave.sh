@@ -23,7 +23,15 @@ once() {
   bash $HERE/save_r2.sh .claude/worktrees > /dev/null || { echo "save_r2.sh failed"; return 1; }
   mkdir -p $HERE/results/journals
   for r in ${RUNS:-}; do  # only the runs named: the 837 fetch runs carry the private namespace id in their prompts
-    [ -f "$JOURNALS/$r/journal.jsonl" ] && cp "$JOURNALS/$r/journal.jsonl" "$HERE/results/journals/$r.jsonl"
+    # a journal's copy is for reading: a long number an agent invented is masked and an em dash made a hyphen, so that a
+    # report's own words never hold up the save of the code (the checks below still read the copy)
+    [ -f "$JOURNALS/$r/journal.jsonl" ] && ALLOW="$ALLOW" python3 -I -B -c '
+import os, re, sys
+allow = set(os.environ.get("ALLOW", "").split())
+t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+t = t.replace("\u2014", "-").replace("\\u2014", "-")
+t = re.sub(r"(?<![A-Za-z0-9])\d{7,}(?![A-Za-z0-9])", lambda m: m.group() if m.group() in allow else "[number]", t)
+open(sys.argv[2], "w", encoding="utf-8").write(t)' "$JOURNALS/$r/journal.jsonl" "$HERE/results/journals/$r.jsonl"
   done
   git add $HERE
   if git diff --cached --quiet; then echo "nothing new"; return 0; fi

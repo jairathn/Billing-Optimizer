@@ -1,3 +1,28 @@
+a2c41aaf82c0980431bf79a723a549595c355723 c4642156e835496091d53a105ab980c24131b5d8
+Money on the table: a next payer's denied share is named in one place, whichever rule meets it
+
+After the merge the denials row counts a next payer's denial of the share,
+and three other rules read the same dollars too: EMA's write-off of it, the
+timely-filing rule, and the second payer rows. So one share could stand in
+two places: a gap beside "answered", "withdrawn" or "no Medicaid rate on
+file", or a "filed late" figure beside the denial's own line.
+
+Now a line on the table wins over a figure counted apart, because it is what
+detection lists and it hides no money. What the denials row counted apart of
+a share is taken back when a later rule names the same share itself, and the
+write-off and timely rules count no figure for a share the denials row holds.
+
+EMA's write-off of a denial that the next payer has answered since is no
+line, as on the first payer's side. That rule came from the audit rules of
+g5 and held after the merge only when the rates on file happened to help.
+
+The tests name every place an audit puts a share, across the status EMA
+gives the claim, the denial's reason and what happened after it, and ask for
+exactly one place.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 c4642156e835496091d53a105ab980c24131b5d8 bc749d92289e573e32b576383df2499469bc532e
 Docs: ARCHITECTURE names what second_audit added to the audit's version 4
 

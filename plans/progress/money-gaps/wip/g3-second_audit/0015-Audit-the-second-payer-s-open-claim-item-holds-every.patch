@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:55:28 +0000
-Subject: [PATCH 15/30] Audit: the second payer's open claim item holds every
+Subject: [PATCH 15/32] Audit: the second payer's open claim item holds every
  line it lists (SB19)
 
 EMA's A/R showed the claim to Cigna not sent, rejected or never answered, and detection made one claim item for Cigna
