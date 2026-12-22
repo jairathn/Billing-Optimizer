@@ -58,7 +58,7 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 22 Dec, 18:10 UTC (release 3: the owner's answers; session on `claude/epic-davinci-imb6tj`)
+## Resume here, 22 Dec, 20:00 UTC (release 3: the owner's answers; session on `claude/epic-davinci-imb6tj`)
 
 **The owner answered HANDOFF's questions and the Vercel one on 22 Dec, in their words:** 1 (Kentucky Medicaid takebacks stay 12
 months) "yes". 2 (list payments 3 to 5% short) "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary
@@ -68,16 +68,22 @@ small? I think we should include it all in case we get to a future where AI can 
 (a duplicate refusal opens no new window) "Yes". 7 (bills left wholly to the deductible with a second insurer nobody asked) "Yes". 8:
 "We're retiring the Vercel site".
 
-**Release 3 is built in the worktree `q-owner`**, made at main's 6bc83a2b and saved in `wip/r2/q-owner/`. To make it again: `git
-worktree add -b q-owner .claude/worktrees/q-owner 6bc83a2b`, then `git am` its patches in order and `git apply` its uncommitted.diff.
-- 18:10 UTC: all eight answers are built (question 6 needed only a test, question 8 a runbook section). Four readers who tried to refute
-  them found 48 problems; the fixes come from four builders' worktrees (`q-small`, `q-cuts`, `q-short`, `q-second`, all merged into
-  `q-owner` as they come, the last ones at 19:15 UTC). Known and left: see HANDOFF's new block (`wip/scratch/release/handoff_r3.py`
-  writes it).
-- Then, in this order: the four environments, both node checks, the measure on the private copy against m_fast (coverage by lines,
-  precision, the self-checks of a first run, no hold), HANDOFF's new block, the privacy scans, one signed commit on main on top of
-  6bc83a2b with [skip ci], the server's /api/health.
-- After the release: the insurer map's own pages (the owner: "We have to move on to the insurer map soon").
+**Release 3 is the branch `q-owner`**, made at main's 6bc83a2b and saved as a bundle in `wip/r2/q-owner/`. `bash
+plans/progress/money-gaps/wip/apply_r2.sh .claude/worktrees` makes its worktree again, and the insurer map's (`im-*`, below).
+- 20:00 UTC: all code is written, reviewed and merged. The review found 48 problems and a last reader of everything together nine
+  more. All that can meet a real claim are fixed; the rest are named in HANDOFF's new block (`wip/scratch/release/handoff_r3.py`
+  writes it, `limits_r3.md` beside it). The last one was the worst, and main has it too: a payer that refuses a claim whole and
+  pays it later froze the whole list (`closure_proof`). A store frozen by main's code is released by the first run of this one (tried).
+- Running: the full suite on the newest Python, then the pinned libraries, 3.12 and 3.11 (`wip/scratch/release/queue.sh`), and the
+  measure on the private copy against m_fast.
+- Then, in this order: both node checks, HANDOFF's new block, the privacy scans, one signed commit on main on top of 6bc83a2b with
+  [skip ci] (`make_release_r3.sh`), the server's /api/health.
+
+**The insurer map's own pages come next** (the owner: "We have to move on to the insurer map soon"). The design is
+`plans/progress/insurer-map-pages.md`. Unit 0 (the tables, the shape of every answer, an invented practice) is done on `im-0`; units 1
+(the build), 2 with 3 (the readers and endpoints) and 4 (the page) are being built on `im-1`, `im-2` and `im-4`. Then 5 (Ask) and 7 (an
+independent check), then 6 (the older pages agree), the check on a copy of the store, the documents, and a release of its own. The
+map's branches start from q-owner's code: once release 3 is on main, what they add is `git diff q-owner im-0`.
 
 **GitHub's checks no longer start by themselves (22 Dec).** The owner asked us to change how we work if we were the cause of a warning
 about GitHub minutes. The warning turned out to be about another account, and this repository's runs are free (public, billed $0.00).
