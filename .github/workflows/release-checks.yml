@@ -1,7 +1,7 @@
-# Work branch only, never on main: the whole suite on a release candidate, in three of the four test environments
+# Work branch only, never on main: the whole suite on a release candidate, in the four test environments
 # (CLAUDE.md, "Tests: four environments"), split into parts so that it takes minutes and not hours. The candidate is the
-# commit plans/progress/money-gaps/ci/ref.txt names: one of this branch, or one a saved worktree's bundle holds. The fourth
-# environment (python3 of the development machine) runs there. Tests hold invented data only.
+# commit plans/progress/money-gaps/ci/ref.txt names: one of this branch, or one a saved worktree's bundle holds. "newest" is
+# the development machine's own Python 3.13 with the library versions installed there (ci/newest.txt). Invented data only.
 name: release checks
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [pinned, py312, py311]
+        env: [newest, pinned, py312, py311]
         part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
@@ -40,18 +40,20 @@ jobs:
         run: |
           set -eu
           pipx install uv > /dev/null
+          REQ=/tmp/code/requirements-dev.txt
           case "${{ matrix.env }}" in
+            newest) uv python install 3.13; PY=3.13; REQ=plans/progress/money-gaps/ci/newest.txt ;;
             pinned) uv python install 3.13; PY=3.13 ;;
             py312)  PY=/usr/bin/python3.12 ;;                  # Ubuntu 24.04's own: SQLite 3.45
             py311)  uv python install 3.11.1; PY=3.11.1 ;;     # Vercel's SQLite, 3.40.0
           esac
           uv venv -q --python "$PY" /tmp/env
-          uv pip install -q --python /tmp/env/bin/python -r /tmp/code/requirements-dev.txt
+          uv pip install -q --python /tmp/env/bin/python -r "$REQ"
           /tmp/env/bin/python - "${{ matrix.env }}" <<'PY'
           import sqlite3, sys
           v = sqlite3.sqlite_version
           print("Python", sys.version.split()[0], "SQLite", v)
-          want = {"pinned": ("3.5",), "py312": ("3.45.",), "py311": ("3.40.0",)}[sys.argv[1]]
+          want = {"newest": ("3.5",), "pinned": ("3.5",), "py312": ("3.45.",), "py311": ("3.40.0",)}[sys.argv[1]]
           sys.exit(0 if v.startswith(want) else f"SQLite {v} is not the one this environment stands for")
           PY
       - name: The tests
