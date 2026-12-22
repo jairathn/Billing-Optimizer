@@ -1,0 +1,143 @@
+[
+ {
+  "verdict": "fix",
+  "findings": [
+   {
+    "id": "U1-funded-835-called-copy-of-a-$0-one",
+    "severity": "high",
+    "commit": "bc5e370d",
+    "summary": "A funded 835 that EMA never posted is called a copy of a $0 835 under the same number, so its money is on no list and in no figure. The shape is rare, but the money is hidden, and both older trees list it.",
+    "scenario": "Claim 2 was paid $100 on an old check, posted. The payer's 835 number S of 17 March pays claim 1 $100 and takes claim 2's $100 back ($0 in all). A second 835 under number S on 19 March (or the same day, or with the funded one first) pays claim 1 $100 with a $100 deposit. EMA posted neither. b4d11366 lists nothing. b3e5dc70 and 5a4e0ae9 list $100, work now, post the payment. It happens when the payer's claim numbers are equal or missing (not when they differ), and also when the $0 one is method NON. Cause: unposted_remits' SQL flag for 'moved no money' (rows[11]) now also needs claim_paid_total_cents > 0. _no_trace_copies still reads that flag for 'an 835 that moved no money never stands for one that did', so a $0 835 now stands for a funded one.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_last_unposted/file.jsonl, worlds X4, X4b, X4h, X4k, T4, on the FILE store. S = /tmp/claude-0/s/############/scratchpad/sk_last_unposted. Run: python3 -B S/runp3.py S/<new|mid|old> S/file.jsonl S/out --detect --kind file. Outputs: S/file_new.out ({}), S/file_mid.out and S/file_old.out ($100). The compact store gives the same (S/h2.jsonl). Random worlds g11 (compact): mix11_411 and mix11_432 lose $75 and $80 the same way.",
+    "live_now_has_it": false,
+    "fix": "One line in _no_trace_copies (remitwatch/ema_checks.py): give the copy rule its own 'moved no money' test. head = {r[0]: (_d(r[1]), str(r[1] or \"\")[:10], int(r[5] or 0), bool(r[11]) or (int(r[5] or 0) <= 0 and not int(r[6] or 0))) for r in rows}. Tried in S/new2 and S/new5: all five worlds list $100 again."
+   },
+   {
+    "id": "U2-first-payers-paper-check-hides-second-payers-share",
+    "severity": "medium",
+    "commit": "b4d11366",
+    "summary": "With two payers under one check number, any posting in the first payer's name under a number no 835 carries is now read as the second payer's money, whatever its amount. The second payer's unposted share leaves the list or is listed too low.",
+    "scenario": "First payer B and second payer A share number S. EMA filed A's $40 for claim 3 in B's name. On claim 2, B's $100 is posted and B also paid $100 by a paper check. A's $60 for claim 2 was never posted. b4d11366 lists nothing; b3e5dc70 lists $60. With a $25 paper check, b4d11366 lists $35 and b3e5dc70 lists $60. Live lists nothing in either case, so this is a gain of b3e5dc70 that is lost again. In 3,000 random two-payer worlds b4d11366 was better than b3e5dc70 in 34 and worse in 5; all 5 have this shape.",
+    "probe": "S/file.jsonl, worlds P100_other_bill, P25_other_bill, two5_2874, two5_1904, two5_510, on the FILE store, same command as U1. Generator and comparison: S/gen3.py, S/g3.jsonl, S/cmp2p.py.",
+    "live_now_has_it": true,
+    "fix": "In _claims_unposted's `names |= {...}` (where held_at is set), also require that the posting no 835 carries comes to the payment's own amount: add `and any(r[3] == py and not r[7] and abs(r[6] - x[\"paid\"]) <= 100 for r in rows)`. Tried in S/new2 and S/new5. On the 3,000 worlds: 18 better than b3e5dc70 and none worse. Three of the worlds the commit had improved go back to b3e5dc70's answer."
+   },
+   {
+    "id": "U3-older-payment-listed-too-low-beside-a-$0-remittance",
+    "severity": "low",
+    "commit": "bc5e370d",
+    "summary": "When a later $0 remittance takes a claim back and pays it again, the older payment's missing money on that claim is no longer listed, because the takeback EMA posted under the $0 remittance is not seen.",
+    "scenario": "Check A of 5 March pays claim 1 $100 and claim 2 $50; EMA posted neither. $0 remittance N of 17 March takes claim 1's $100 back and pays it again. EMA posted N's takeback, and the $100 under a mistyped number. EMA holds $0 of claim 1 and the payer left $100, so $150 is missing. b4d11366 lists $50; b3e5dc70 and live list $150. Cause: N is now judged in the same _claims_unposted call as A. `checks_other` leaves out the checks of payments judged together, so A's final word does not see N's posted -$100. It needs a posting under a wrong number, so it is rare.",
+    "probe": "S/file.jsonl, worlds Z2 and Z3_A_under_typ_and_other_claim_missing, on the FILE store, same command as U1. Random world mix11_1144 (compact): b4d11366 nothing, b3e5dc70 $100 and $60, $100 truly missing.",
+    "live_now_has_it": false,
+    "fix": "In _claims_unposted, leave out of `others` only the judged payments that moved money: moved = {the tks whose transactions.claim_paid_total_cents <> 0}; others = sorted({p[0] for v in procs.values() for p in v} - moved). Tried in S/new4 and S/new5: Z2 and Z3 give $150 again. On 2,400 random worlds, 9 were better and 2 worse. Safe to leave until after the release. Do not pass every judged payment's checks (S/new3): that made about as many worlds worse as better."
+   },
+   {
+    "id": "U4-item-for-a-payment-the-payer-took-back-later",
+    "severity": "low",
+    "commit": "bc5e370d",
+    "summary": "A payment made again on a correction is listed as 'post the payment' although a later provider-level takeback (PLB WO) took it back and the payer left $0, which is what EMA holds.",
+    "scenario": "A pays $100 (posted). N takes it back and pays $100 (or $130) again, and EMA posted only N's takeback. A later remittance's WO for the claim takes that payment back, not posted. EMA holds $0 and the payer left $0. b4d11366 lists $100, work now, post the payment. b3e5dc70 and live list nothing. Where EMA did post the WO, the payment really is missing and b4d11366 is the one that is right.",
+    "probe": "S/file.jsonl, worlds H1, H1b (unposted WO), H1c (WO posted) and Z10, Z10b, on the FILE store, same command as U1.",
+    "live_now_has_it": false,
+    "fix": "Leave it for after the release. The one-word fix I tried (`and x[\"kept_all\"]` in the `kept <= 0 and not (x[\"gave\"] and x[\"took\"] and part < -100)` condition) removes the item, but it also drops $130 that is truly missing where two corrections follow each other (random world mix11_2306)."
+   },
+   {
+    "id": "U5-two-second-procedures-at-half-read-as-the-rate",
+    "severity": "low",
+    "commit": "60072d6c",
+    "summary": "One physician's line and one PA/NP's line of a code this year, both second procedures paid at half, are now read together as '2 of its 2 lines' and size a denial at half the payer's rate, even where last year's lines show the full rate.",
+    "scenario": "A payer that pays PAs and NPs in full. In 2026 it paid one physician $50 and one PA $50 for a surgical code, both halves; in 2025 it paid $96 on several lines. A new denial of either clinician is sized at $50 by b4d11366, and at $96 to $100 by b3e5dc70. Live also says $50, so this is live's old answer back. Apart from this, crossing 1 to 5 paid lines (commercial) and 1 to 4 (Medicare Advantage and Medicaid), PA/NP at 85% or in full, found b4d11366 never further from the true rate than b3e5dc70, except by 4 to 8% where it uses the payer's own older or slightly different amount.",
+    "probe": "S/amt2.py <tree> compact COM full 5 <out> DdNnOP, compared by S/camt.py (S/fCOMfull_new.out, _mid.out, _old.out), cases dn, dnO, dnP, dnOP, dnPP, dnOOO. Compact store only.",
+    "live_now_has_it": true,
+    "fix": "In _few_own, for the joint reading (`cnt is every`) only, also drop an amount that is about half of one the payer paid for the code in the year before or after: add yard_obs[(g, year-1 or year+1, code, pos, comp)] to `beside`. Tried in S/new2: 18 crossed cases go back to 96 to 100% of the rate, and tests/test_pa_np_lines_apart.py passes (34). It can wait."
+   }
+  ],
+  "suspected": [
+   "Random world mix11_83 (compact, not reduced): an older payment with a PLB takeback is listed at $210, and a later $0 correction of the same claim is listed at $80 as well, so $80 is counted twice; b3e5dc70 lists the true $210.",
+   "Random world mix11_238 (compact, not reduced): one 835 pays and takes back $60, the $60 was posted under a mistyped number, and another takeback sits under a number no 835 carries; b4d11366 lists $60 where nothing is owed, b3e5dc70 nothing.",
+   "Random world mix11_652 (compact): the parts rule of _offset_touches leaves one claim's unposted $75 takeback to offset another claim's missing $100, so $25 is listed; b3e5dc70 lists $100, live nothing.",
+   "_undone_here grows with the square of the claims reversed and paid again under one number: 400 claims 0.08 s, 1,600 claims 1.25 s (b3e5dc70 0.65 s). By that growth 5,000 claims would take about 12 s; I know of no remittance that large.",
+   "Audit, 4bcbee6d (read only, no probe): with no usual payment on file, even a small copay on a denied line moves it from the gap to 'part paid, counted apart' although the payer paid nothing. The commit's own test asks for this, so it is a choice, not a slip."
+  ],
+  "older_faults": [
+   "A $0 remittance that pays one claim with another claim's money, with none of it posted, lists nothing in all three trees (S/h3.jsonl, world Z8).",
+   "An older payment made on paper, taken back and paid again on an 835, with only the takeback posted in EMA: nothing listed in any tree (S/h1.jsonl, H3b and H3c).",
+   "Two physicians' second procedures at half this year size a denial at half although last year's lines show the full rate, in all three trees (case ddOO).",
+   "An employer plan's denial takes the network's agreeing amount, $100, although the plan's own single line says $60 (case ADD in S/amtp.py); b3e5dc70 does it too, live not run.",
+   "One posting under a made-up number is counted for two payments of the same claim (random world mix11_1677: $55 of $100 listed)."
+  ],
+  "read": "The diffs of 4bcbee6d, 60072d6c, bc5e370d and b4d11366 in my three areas. ema_checks.py: unposted_remits, _claims_unposted, _no_trace_copies, _undone_here, _offset_touches, _takebacks_used_once, _final_word_gap. detect.py: _few_own, _own_median, _few_own_other_year, _halves_dropped, _yardstick, no_rate_size. The denial part of selfcheck.py's _cov_denials. The words in story.py (_shared_check_words, _earlier_takeback_words), printed for six worlds with several takebacks; none was untrue, though _earlier_takeback_words printed no line in any of them, so I only read that one. I changed nothing in the repository: the worktree is clean at b4d11366. Everything is in /tmp/claude-0/s/############/scratchpad/sk_last_unposted (S above), with notes in NOTES.md and fixed copies in new2 to new5. new5 holds the fixes of U1, U2 and U3 together.",
+  "tests_run": "All data invented, one process at a time. Never-posted: 2,400 random worlds with detection on the three trees (compact store), about 60 hand-made worlds (compact), 29 of them again on the file store on the three trees, and 3,000 random two-payer worlds (compact); no crash or error in the release tree. On the 2,400, b4d11366 differs from b3e5dc70 in 205, and about 137 of those are closer to the truth. Amounts: 461 mixes of paid lines for a commercial payer with PA/NP at 85% and in full (three trees), and 209 for Medicare Advantage and Medicaid, 494 with small steps and a year further back, and 329 for an employer plan with its own schedule (b4d11366 and b3e5dc70). Speed: up to 1,600 claims under one number. Repository tests on scratch copies only: 258 of the 561 in tests/test_detect_unposted_more.py passed with the fixes of U1, U2 and U4 (the whole file did not finish in 100 s, so 303 were not run); tests/test_pa_np_lines_apart.py, 34 passed with the fix of U5. On new5 a smaller selection showed no failure, but the time limit cut its summary line, so run the unposted tests again with whichever fixes you take. The audit change was read, not probed."
+ },
+ {
+  "verdict": "fix",
+  "findings": [
+   {
+    "id": "F1",
+    "severity": "high",
+    "commit": "8eee24ec",
+    "summary": "The detection run crashes with TypeError: 'int' object is not callable in detect.py _share_by_line. `total` is a lambda (line 9402), then reused as the int pool (line 9410) when the first payer has fewer lines on file than the second payer, and then called at line 9431. The exception leaves Detector.run(), so the whole analysis stops, on every run, until the code changes.",
+    "scenario": "The first payer paid two lesions of one code and day by a paper check (EMA only), or on one 835 line of two units, or re-answered only one line. The second payer denies both lines, then on a later or same-day remittance pays one or puts one on the patient. In f1.py 6 of 10 such cases crash on b4d11366 and none on b3e5dc70 or 5a4e0ae9. In 230 random cases of every first-payer shape (r1.py), 44 crash.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_last_second/f1.py, run with rn.py in the same folder: `python3 -B rn.py tnew f1 --kind compact` and `--kind file`. Shown on both store kinds.",
+    "live_now_has_it": false,
+    "fix": "Give the pool another name: `left = rest = max(0, ...)` and `int(round(rest * x[\"charge_cents\"] / charges))`. Tried in a scratch copy: all 10 f1 cases come out right on both store kinds. The commit's own tests do not reach this path, so add one with the first payer on paper and one with a single line of two units."
+   },
+   {
+    "id": "F2",
+    "severity": "high",
+    "commit": "8eee24ec",
+    "summary": "Money hidden without a word. The rest of a share still owed on one lesion is closed as Paid (or as put on the patient) by the other lesion's own smaller answer. _paid_part_of_share(whole=True) counts any later payment of the same code and day up to the rest \"however small\", and _rest_on_patient takes any later patient share up to the rest. When each lesion is answered on a claim with one line, nothing tells the lesions apart. The item goes to Done, nothing is on Work now, and the audit shows no gap.",
+    "scenario": "Shares of $60 and $15. The second payer denies lesion 1, then pays $20 and denies the other $40 again. Then lesion 2's own answer arrives: $15 paid, or $15 on the patient, or $5 paid with CO-45 for the rest. The $40 item closes with 'Paid on a later remittance ($15.00)'. b3e5dc70 keeps the $40 on Work now. The same happens with shares of $30 and $5, with the same or new claim ids, and with $30 and $20 when lesion 2 goes to the patient or is priced lower. 30 of the 45 cases are worse than b3e5dc70. The live version lists no item for these either, but its audit shows the gap with its amount; b4d11366 shows neither.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_last_second/s9.py (results in s9.fix.json, s9.old.json, s9.live.json). Confirmed on the file store with the untouched release tree: s9.newfile.json against s9.oldfile.json, 12 of 12 hidden.",
+    "live_now_has_it": false,
+    "fix": "Require the answer to cover the rest. In _paid_part_of_share, for `whole`: abs(paid + the line's PR + its CO-45 - expected) <= 100. In _rest_on_patient: c > 0 and abs(c - rest['cents']) <= 100. Tried in tfix2: every $60/$15 and $30/$5 case is as right as before the commits. What stays wrong is $30/$20, where the other lesion's amount equals the rest. 200 random cases are unchanged by it, and 180 of the part's own tests pass (-k \"rest or price or patient\")."
+   },
+   {
+    "id": "F3",
+    "severity": "medium",
+    "commit": "358ecc71 with 8eee24ec",
+    "summary": "First payer on paper (EMA only), two lesions: when the second payer's later answer puts a denied lesion on the patient, the item stays on Work now although nothing is owed, and money a part-paid line had denied again is counted in two items. archive_rules.other_payer_paid_first needs an 835 line of the first payer, so nothing closes these. With an 835 from the first payer, or with one lesion on paper, they close. Seen only once F1 is fixed, because these cases crash today.",
+    "scenario": "Shares of $30 and $30, first payer by paper check. Both denied, then both put on the patient: two $30 items stay with $0 owed (b3e5dc70 lists none). Both denied, then one put on the patient: $60 listed, $30 owed. Both denied, then one paid $10 with the rest denied and the other denied again: $20 and $50 listed, $50 owed in all. Over 201 cases 76 are worse than b3e5dc70 and 92 better, and the total error falls from $4,910 to $2,157, so the commits help on balance here.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_last_second/s2.py (s2.fix.json against s2.old.json). Confirmed on the file store with F1 fixed: f2.fixfile.json against f2.oldfile.json, 5 of 5.",
+    "live_now_has_it": false,
+    "fix": "Not tried. Where _share_by_line gives a later answer that is wholly patient share to a denied line of a paper first payer, write that on the item's second_share evidence (as rest_on_patient does) and let other_payer_paid_first close it before it asks for the first payer's 835 line. No need to leave the commits out for this: b3e5dc70 misses more money in the same shapes than these add."
+   },
+   {
+    "id": "F4",
+    "severity": "low",
+    "commit": "8eee24ec",
+    "summary": "First payer's 835 has one line of two units, the second payer has two lines: one denied and one part paid with the rest denied. When the part-paid line is then paid or put on the patient, that money comes off the wrong part and the item asks for too much. The `unpaid.update(...)` line in _share_by_line also applies where the share was only split, not told apart line by line. Seen only once F1 is fixed, because these cases crash today.",
+    "scenario": "Shares of $30 and $30. Line 1 denied, line 2 paid $10 with $20 denied; then line 2 is paid. Owed $30: the item says $50 (b3e5dc70 says $30). If both lines are then put on the patient, $0 is owed and a $20 item stays (b3e5dc70 lists none). With $40 and $20: $53 listed, $40 owed. 14 of 201 cases are worse than b3e5dc70.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_last_second/s4.py (s4.fix.json against s4.old.json). Confirmed on the file store: f3.fixfile.json against f3.oldfile.json, 5 of 5.",
+    "live_now_has_it": false,
+    "fix": "Do that update only where the lines were told apart: `pooled = len(rows) < len(denied) + len(beside)` before the branch, and `and not pooled` in the comprehension. Tried in tfix2 on 54 cases: 11 come right and none gets worse. One case of a payer's own lower price (line 1 denied, line 2 priced lower, then line 1 denied again beside a copy) stays wrong. With all three tried fixes in, 132 of the part's tests on lesions, units and copies pass."
+   },
+   {
+    "id": "F5",
+    "severity": "low",
+    "commit": "f837cc7f",
+    "summary": "One lookup per line reads the whole findings table: detect.py line 9243 runs SELECT finding_id FROM findings WHERE line_key = ?, and neither store kind has an index on findings.line_key (the plan says SCAN findings).",
+    "scenario": "Every denied line of a second payer where EMA shows a paper payment since of half the share or more. 17 ms a line with 60,000 invented items on the compact store, so a few hundred such lines would add several seconds to a run that has 300 seconds on Vercel. Few lines reach it, so it is slow, not wrong.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_last_second/ix.py (the plan on both store kinds) and ix2.py (the timing). The timing is of the query alone, not of a full run.",
+    "live_now_has_it": false,
+    "fix": "WHERE claim_key = ? AND line_key = ? with l[\"claim_key\"]: it uses the index ix_f_claim that is there already. Timed at 0.01 ms a line; not run inside a full detection."
+   }
+  ],
+  "older_faults": [
+   "A second payer's FIRST answer that part-pays the share and denies the rest is not listed for that rest (one lesion on paper: nothing listed; two lines, one denied and one part paid: $30 of $50).",
+   "Two lesions, one denied then paid under half at the payer's own lower price (CO-45 for the rest): the rest stays listed with nothing owed; one lesion alone closes.",
+   "Two lesions on claims of their own, one part paid with the rest denied, then the other part paid with its rest denied: only the second rest is listed (60/15: $10 of $50).",
+   "Both lesions denied, then one denied again alone: $30 of $60 is listed.",
+   "Two lesions with shares of $40 and $20 denied on a claim with one line: the item is $30 (split by charge), not $40 or $20."
+  ],
+  "suspected": [
+   "A person's Started, Sent or noted item and a new open item of the same share now both show when the claim comes back with the paid lesion refused as a copy and the other denied again (s6.py: 30/30 paid+denied then copy+denied). b3e5dc70 showed only the person's, but every version does this for a plain second denial, and the fold's own comment says a worked item is never folded, so it looks intended.",
+   "6 of 230 random cases fail the precision_guard self-check only on the new tree (with F1 fixed), for example 60/15, both denied, then denied and paid, first payer on paper. Not looked into; probably the items not owed of F3 and F4.",
+   "selfcheck _cov_auto_writeoffs, `nexts = sorted({*nexts, grp})` (0ecfe775): read, not probed.",
+   "No full detection run on large data was timed, only the one query of F5."
+  ],
+  "read": "All seven commits (358ecc71, 14de6231, f837cc7f, b1c4843d, 3b1b22bc, 0ecfe775, 8eee24ec): messages, the full diffs of archive_rules.py, states.py, selfcheck.py and story.py, part of ema_checks.py, every function of this part in detect.py in full, the new tests in tests/test_second_payer_denies_the_share.py and the harness. No file in the worktree was changed (only the checkout of b4d11366 that the task asked for); everything else is in /tmp/claude-0/s/############/scratchpad/sk_last_second/, with the notes in NOTES.md there. The scratch tree tfix2 holds the tried fixes for F1, F2 and F4; `diff tnew/remitwatch/detect.py tfix2/remitwatch/detect.py` shows them. F3 and F4 were measured with F1 fixed, since the crash hides them on the release tree.",
+  "tests_run": "Invented cases only, one process at a time. Compact store, new (F1 fixed) against b3e5dc70: one lesion on paper 96 cases, 0 worse, 24 better; two lesions with an 835 first payer 201, 0 worse, 28 better; paper 201, 76 worse, 92 better; one line of two units 201, 14 worse, 12 better; a payer's own price 120, 20 worse, 24 better; random over all shapes 230, 50 worse, 65 better; random with an 835 first payer 200, 17 worse, 74 better; a person's work with late files 130 (15 could not be built by my own case builder), 7 worse, 49 better, and no person's item lost that b3e5dc70 keeps; part paid then denied beside a copy 180, 0 worse; two lesions on claims of their own 45, 30 worse (F2). F1 to F4 confirmed on the file store, and tried on 5a4e0ae9 for live_now_has_it. Repository tests on tfix2, from tests/test_second_payer_denies_the_share.py: 180 passed (-k \\\"rest or price or patient\\\", before the F4 change) and 132 passed (-k \\\"lesion or units or taken or copy or copies\\\", with all three fixes). The whole file of 672 tests did not finish inside the 100 second limit, so it was never run in full. Python 3 on this machine only; the other three environments were not run."
+ }
+]

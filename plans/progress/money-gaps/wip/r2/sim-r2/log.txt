@@ -1,3 +1,14 @@
+9906b729932ec0c15ba5ae60e404a646e5e91083 13b3ec4e52d0e9330cb6eb1cf44addb54b060cca
+The rest of one lesion's share is never closed by the other lesion's smaller answer
+
+A second payer paid part of one lesion's share and denied the rest again. Its own answer of the other lesion, for less
+than that rest, then closed the rest as Paid (or as put on the patient): the money was on no list and in no figure of the
+audit. An answer closes the rest now only where what it paid, its own price cut and what it put on the patient come to
+that rest. Beside it, one lookup of an item by its line read the whole table: it uses the index on the claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 13b3ec4e52d0e9330cb6eb1cf44addb54b060cca 86a59d2ae997b3c8f9534007c2cc664c1df66361
 Two lesions with one known share: one the second payer has put on the patient since is no work
 
