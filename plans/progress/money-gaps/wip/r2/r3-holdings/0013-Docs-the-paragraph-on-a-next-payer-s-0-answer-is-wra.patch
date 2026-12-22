@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:13:59 +0000
+Subject: [PATCH 13/13] Docs: the paragraph on a next payer's $0 answer is
+ wrapped like the rest
+
+The commit before this one left a line of 170 characters in
+docs/OPERATIONS.md. Same words, wrapped.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 3c51360337d4c85ceacc5f8640f3993141d53c85..06b863fbef0e2a6829385c23d2be0073aa450857 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1644,11 +1644,12 @@ dropped.
+   payment to it (the same patient, date and code, or the code the payer paid), the new claim's share is counted, once,
+   by the voided claim's remittance, and the item on that remittance holds it.
+   Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. So does an
+-  answer it gave as the second payer, whatever its day. A $0 answer that denies the share, on a claim EMA does not call paid, is in the denials row: a line of its own ("a second
+-  payer's denial inside its window"), or counted apart there when no payer owes it. Any other $0 answer (a denial on a
+-  claim EMA calls paid, or the share put on that payer's own deductible) is not counted, but its dollars are named in the
+-  row's note, so a wrong answer is never silent. The dollars are the share the first payer left. What the next payer put on
+-  its own deductible is that same share, so it is never added to it.
++  answer it gave as the second payer, whatever its day. A $0 answer that denies the share, on a claim EMA does not call
++  paid, is in the denials row: a line of its own ("a second payer's denial inside its window"), or counted apart there when
++  no payer owes it. Any other $0 answer (a denial on a claim EMA calls paid, or the share put on that payer's own
++  deductible) is not counted, but its dollars are named in the row's note, so a wrong answer is never silent. The dollars
++  are the share the first payer left. What the next payer put on its own deductible is that same share, so it is never
++  added to it.
+   The note says how much of it an item of the payer that answered works or a person decided: its denial of the service, or
+   of the whole claim when that item lists the service or names it as paid. An item that says nothing of the service works
+   nothing here. Of the rest, the note says how much is past that payer's appeal window, counted from the day it answered.
+-- 
+2.43.0
+

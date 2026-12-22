@@ -1,8 +1,203 @@
+e2596df2d2f0451f5317fed41390fcdde02c81e6 2a8fdf836c513b55d6f94f5f7f65d23ad5f5985b
+A physician's denial never takes a PA's or NP's amount, and a step is dated by its own window (the review of the leftovers)
+
+The second review of the amounts and late-window changes found four things; the first two and the third are release 2's own.
+- A payer whose only few lines of a code are a PA's or NP's sized a physician's denial at their 85 percent, and cut theirs a
+  second time ($85.00 for $98.00, $72.25 for $85.00). The few agreeing lines now leave the PA and NP lines out, theirs size
+  their own denials uncut, and a payer that paid nobody else for the code is still sized by them.
+- Two lines of two years ago came before last year's forty that agree on no amount. The year beside the service comes first.
+- Past the window to appeal, the drawer dated an appeal (or a dispute) by the day a corrected claim could still go. It names
+  the day that passed; a corrected claim denied again no longer says another can still go.
+- A claim answered twice under one claim number handed the corrected claim's limit to its appeal: every page said the appeal
+  could go until next April. It hands on the appeal's own last day. Release 1 has this one too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2a8fdf836c513b55d6f94f5f7f65d23ad5f5985b 95724cc21961a49dd4947c1be4287c1ca5a0d825 c9674ef13a6236e6e13ac97f9bc6695ede2b83f6
+Merge r3-unposted (to c9674ef1): one check on several remittances, its takebacks and its payments read apart (G1, G2)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+95724cc21961a49dd4947c1be4287c1ca5a0d825 0f27083607525a13934c6bb80749c6db9c4c5b91 b338379fe6cd62d9c8565a8758fecce4ac971716
+Merge r3-pages: the export, Ask and the What to do box say the drawer's own step; the policy page dates an item by its own last day
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0f27083607525a13934c6bb80749c6db9c4c5b91 836432c4598217a9d0d1c43af7933ddc3bf9b9a4 f58997a56319c54ea9c97ae78d025651cfdf0fec
+Merge r3-holdings (to f58997a5): the strip of weeks says where the self-audit's rules changed
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+836432c4598217a9d0d1c43af7933ddc3bf9b9a4 271d2849c0150d7460c01d39717485396d14bcf3
+Audit: a copay beside a denial is no price of the line, and money to post by bill has its missing tests
+
+What the denying answer put on the patient comes off the line's worth only when it is the line's price (half of its worth or
+more). A $20 copay beside a capitation denial, or a share that nets below zero, changed the amount of a denial (found by the
+whole suite on GitHub). Four pieces of the bill by bill reading of money to post had no test that saw them undone: two lines of
+one bill, one payment's fee beside another's shortfall, a posting elsewhere by another payer, a claim answered again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+271d2849c0150d7460c01d39717485396d14bcf3 fb6b244bd78ff7dffb788c7115458eafa20f675c 8f74a1ae4680704d4d5b4b1da59d27353b025145
+Merge r3-holdings (to 8f74a1ae): an item holds only the money it is about, and lines the audit left out are counted
+
+The release review's holdings findings: a next payer's line is held only by the items that work that payer, a first payer's
+never by a share to bill or a credit, a never-answered line only by a claim item that lists it; a claim entered again after a
+void, a share known to EMA alone and a share whose first payer had first answered as the second are counted as detection lists
+them. With it, one condition here: the first payer's own word in second place that another payer pays first, while its payment
+as the first stands and EMA names another second payer, is no second payer's denial (the share stays one never billed).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c9674ef13a6236e6e13ac97f9bc6695ede2b83f6 6219d7b220128e781d41352633d52b3d4a9b2939
+One posting of a claim a check paid twice counts for one of the two payments (G1)
+
+One payer check can come on three remittances: the first pays a claim, the second takes that payment back, the third pays
+the claim again. EMA's one posting of the payment counted for both payments, so the payment EMA never posted was on no
+list, or was listed for only part of its money. A payment and a takeback EMA posted on the same day show only as their
+difference, and that was read as nothing posted at all.
+
+RemitWatch now matches EMA's money on the claim to the check's own answers, one by one: which payments and which takebacks
+come to what EMA holds, the oldest first. What is left over is listed on the remittance it belongs to. When no choice of
+them comes to it (EMA posted one of them short), the takebacks take EMA's negative postings first and the older payment
+holds EMA's money first. The step now says how much a takeback on another remittance of the check takes off the amount
+listed, in words that hold when only part of it does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f58997a56319c54ea9c97ae78d025651cfdf0fec 25645328eaa4cfd60492220280982934a6221412
+Audit tests: a first payer that only ever paid as the second leaves no share
+
+The fix that counts a share although its first payer had first answered as
+the second reads that payer's own payment: while its payment as the first
+stands, its answer as second settles nothing. The test beside it did not
+prove the other half. This one does: Blue Cross, first on file in EMA, paid
+its $90 as the second payer, so the $30 it left is not a second payer's to
+pay. Detection lists nothing. Without the condition the audit called the $30
+a gap.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b338379fe6cd62d9c8565a8758fecce4ac971716 a6ae61c1550813e80719c8bcf1dd9773d06013dd
+An item listed twice names the other item by its problem, not by its id (low)
+
+When a service is on more than one open item, the line under "Why" named the
+other one by its id: "Listed twice: the same service as item" and 24 letters
+and digits. No page shows that id and no search finds it, so a biller could
+not act on it. The line now gives what a biller can find on the claim, the
+other item's problem and the day of the answer it stands on: "Listed twice:
+the same service is also listed as "Second payer never billed" (the answer of
+Apr 1, 2026)". Six are named, and the rest counted, as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a6ae61c1550813e80719c8bcf1dd9773d06013dd bfb54dd6d3ccba8a823029a6de11b32f2212fbca
+The Why line of a claim that never left EMA says so once (low)
+
+A claim still in EMA's print batch read "Never left EMA: Never left EMA:
+Batched for Printing since 2026-04-03: 99213". The item's title already opens
+with those words, and the line put them before it once more. It now says them
+once, for a surgery center's claim too. A rejected claim's line is unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+25645328eaa4cfd60492220280982934a6221412 8f74a1ae4680704d4d5b4b1da59d27353b025145
+Results and Ask: the strip of weeks says where the self-audit's rules changed
+
+What people saw: Results shows 26 weeks of the self-audit side by side, one
+box per week, and Ask lists the same weeks. The first audit made by newer
+money rules counts lines the older rules never counted, so its box can step
+down (or up) with no change in the practice's money. Nothing on the strip or
+in Ask said so. The alert of that one week names the new rules; the strip
+shows the step for half a year.
+
+What it does now: each week keeps the version of the rules that counted it.
+On the strip, the first week counted by other rules than the weeks before it
+has a thick left edge, its hover says so, and a sentence under the boxes
+names the week: "The boxes before a change and from it on are not counted
+the same way: a step there can come from the rules, not from the money." Ask
+gives each week's rules and says the same. The next audit reads the version
+of every older week from that week's own stored summary, so the weeks the
+last release counted are marked too. Weeks counted by one version, and weeks
+stored with no version until that next audit, say nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bfb54dd6d3ccba8a823029a6de11b32f2212fbca 6bf66c8f7fd64c7f503febd043c6f7539aa555d9
+The Write-off policy page counts an item by its own last day, and says what a later window still holds (C)
+
+The page said "$88 still appealable, only by the payer's own limit, one at a
+time" on Sep 20 for an appeal that had closed on Sep 12. The row under that
+count said "Correct by Apr 1, 2027, late", which is right. The count read the
+store's day, which keeps the later limit of another request (here the
+corrected claim). The live build counts the same way.
+
+The count now reads the item's own last day, as its row does. That alone would
+have shown the owner "none still appealable" for money a corrected claim can
+still bring back, on the page where a pattern is accepted as a loss. So what
+only a later window still holds is counted beside it: "1 item ($88) past its
+own deadline, with a later window still open". The question asked before a
+pattern is accepted says it too, and so do the Data tab's line and Ask. A
+Medicare reopening still open after its window to appeal was in no count
+before; it is in this one.
+
+No item moves, and no amount or state changes. With no such item, the page,
+the Data tab and Ask say what they said before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 fb6b244bd78ff7dffb788c7115458eafa20f675c 8bda6b5271858b574586c85b3e81e66287c89f23
 Audit: the lines a payer allowed on another claim are read once, and the cut price's own limits have tests
 
 _Answers.copied hands on the lines it allowed there, so the question whether a refused line is another lesion reads no
 second list. A cut price is the price of the very units its payer had paid, by a payment it took back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8f74a1ae4680704d4d5b4b1da59d27353b025145 41f9a457327ebb74e30f1e3716ad01ae960c516e
+Audit: the owner's accepted policy holds a line its payer left out
+
+Blue Cross never pays a 17110, and the owner accepted that on the Write-off
+policy page. Its remittance then paid a visit and did not name the 17110 billed
+with it. RemitWatch leaves that line out of the claim's item and counts it on
+the owner's page. The weekly self-audit called it a gap with no item, or, until
+a claim's item was read by the lines it lists, listed because of the line
+beside it.
+
+The owner's decision now holds such a line, from the day it is left out. Where
+the owner chose to pursue the code its item holds it, and where nobody has
+decided it is still a gap.
+
+These false gaps leave the coverage figure, so it goes up.
+
+Tests through the whole run (detection, then the audit) on the file store and
+the compact store, alone and beside a line on the lists.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+41f9a457327ebb74e30f1e3716ad01ae960c516e 9393c5d89f615d0087c0e77b45eefce6b0d928f5
+Audit tests: the item that bills the second payer holds no first payer's money
+
+An older test still said that the item asking someone to bill the second payer
+also holds the first payer's denial, short payment or write-off on the same
+service. That is the fault the release review found (H1): the first payer's $40
+short payment read as on the lists while the only item there asked for the
+second payer's share. The rule was fixed earlier on this branch;
+the test now says what the rule does.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -21,11 +216,168 @@ paid: read at a first procedure's usual payment, a service paid again on a check
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+9393c5d89f615d0087c0e77b45eefce6b0d928f5 b660bf72a0f7ed778eef17a5c534a38dd57073eb
+Audit: a line its payer left out waits 60 days, as on the lists
+
+Blue Cross's remittance of April 20 paid a visit and did not name the 17110
+billed with it. RemitWatch waits 60 days for the rest of that answer before it
+lists the line. The weekly self-audit did not: it called the $100 a gap no list
+held, from the day the claim's own answer was due until its item came.
+
+The audit now waits for such a line as the lists do, on what the remittances
+or EMA's postings show, from the payer's newest answer. Until then the line is
+counted with its dollars among those not yet due, and the row's note says so.
+From the day the wait is over it is listed, or a gap. The wait never moves the
+line's last day. Another payer's answer starts no wait.
+
+These false gaps leave the coverage figure, so it goes up.
+
+Tests on the file store, the compact store and its image, and through the
+whole run (detection, then the audit) for claims EMA alone knows and claims a
+claim file shows sent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6bf66c8f7fd64c7f503febd043c6f7539aa555d9 cb3400dac03d6abcdeb5f1b724f1e62a69fd17ce
+The Why line of a claim answered in part says what the payer answered (B)
+
+The payer had answered one line of the visit, and EMA had posted that
+answer. The item's title and step both said so, and the step starts with
+reading that answer. The line under "Why" said "Unanswered: no answer from
+any payer in 93 days", so a biller could take the claim for lost in the
+payer's system and send all of it again.
+
+It now says "Unanswered in part: Anthem / BCBS answered 99213 on Apr 1, 2026,
+and nothing is posted in EMA for 17000; no answer for it in 93 days". The line
+of a claim whose remittance names what it answered already said this, and its
+words did not change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cb3400dac03d6abcdeb5f1b724f1e62a69fd17ce 65f4d31439cb9fc2d9fb14311382d450a26f8ce1
+The export, Ask and the What to do box say the item's own step where its evidence says more than its problem (A)
+
+A biller who worked from the Worklist export, from Ask, or from the item's
+What to do box was told the usual step for the kind of problem, and for some
+of release 2's new items that is the wrong work. A claim the payer had
+answered but for one line said to look the claim up and send it again. A
+denial the payer had since paid in part said to send the records and
+resubmit, or to appeal. A second payer's share said to send the first payer's
+remittance, which is not on file. A payment with no trace number said to post
+it under the trace shown. The item's panel said the right thing.
+
+Each of those steps is now worded once, in story.py. The panel says it and
+adds its detail, and the export, Ask and the box say the same words, with the
+day a claim sent now must reach the payer by. That day can come before the
+export's File by. The panel's own words did not change. Under a follow-up, a
+check first, another state, or a rule that gives the panel another step, the
+three say what they said before.
+
+For a claim answered in part, and for one EMA last called Rejected or not
+sent, the export's What happened and Ask no longer say "Sent, and the payer
+never answered".
+
+The export reads the evidence of these items with the one it already read for
+modifier denials, 500 items a query. The box reads its step on the state the
+lists show, so an item a person started since the run says it too.
+
+The step for a claim to send under another payer ID, which release 1's export
+did not say either, comes with it.
+
+Tests on both hosts, for each kind of item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6219d7b220128e781d41352633d52b3d4a9b2939 86e992853f26f1d2c1449dd6cac72c99ed2c448b
+What EMA holds too much under a split check's number is read where it sits (G2)
+
+When EMA held more under a number than the payer's check on two 835s paid, the
+extra was one sum put on the first 835, and only the 835 EMA's rows name was
+looked at for where it sits. So a later payment posted under the split check's
+number was listed as "not posted in EMA" when the two 835s were dated a day
+apart. And the extra on one claim, or a takeback EMA never posted, hid another
+payment that EMA really lacks.
+
+The extra is now the over-posting of the 835 whose claims hold it, and it is
+looked for on the whole check's claims. A takeback EMA never posted is its own
+835's, and it explains no payment of another claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b660bf72a0f7ed778eef17a5c534a38dd57073eb 87be8ec658f64bceb1c6bf80a939d49f0be87ed3
+Audit: a second payer's share known to EMA alone is worth what its item says
+
+The first payer paid a $150 visit by a check no remittance on file carries,
+and EMA never posted its write-down. RemitWatch lists the second payer's share
+at $30: what the first payer allowed, less what it paid. The weekly self-audit
+counted all $60 EMA shows open. Where the first payer had allowed no more than
+it paid, there is no share and no item, and the audit still called the $60 a
+gap no list held. It also called 50 cents open a gap.
+
+The audit now sizes such a line as the item is sized: EMA's balance, never
+more than the allowed amount leaves once the first payer's payment and the
+patient's come off. $1 or less is no line.
+
+False gaps leave the coverage figure, so it can go up, and the dollars of the
+listed lines go down to what the items say.
+
+Tests through the whole run (detection, then the audit) on the file store, the
+compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+86e992853f26f1d2c1449dd6cac72c99ed2c448b 65f4d31439cb9fc2d9fb14311382d450a26f8ce1
+A takeback on one 835 of a check never hides a payment on another that EMA lacks (G1)
+
+A payer can send one check on two 835s, and one of them can take money back.
+EMA's exact posting of that takeback read as money posted too much, and it was
+set off against a claim of the other 835 that EMA never posted. That claim was
+then on no list, though the live rules list it. The same happened when EMA had
+posted neither, and when one of the 835s both paid and took back.
+
+Each 835 of such a check is now compared, signed, with what EMA holds of its
+own claims under the number, and its takeback is never offered to the check's
+other 835s, posted or not. Where one 835 takes a claim's older payment back and
+another pays the claim again, and EMA has posted neither, only the difference is
+listed; the step names the takeback to post with the payment. A takeback of a
+claim with no EMA claim on file is read from the check's total in EMA.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 dbed2646695dfdb54dc120f3c164bec5f74c4ed3 09bd35c8a4758806905002dd61eee8d2350693f2
 A payer that takes its payment back and denies the service in one remittance gave a new word, not a next payer's
 
 An answer is placed by what stood on its day; a reversal of that very day counts as given (the sister company's case of
 tests/test_audit_gaps_with_no_item.py).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+87be8ec658f64bceb1c6bf80a939d49f0be87ed3 a749b054fd4ce435ab7b5ed700afa91c62253794
+Audit: a share is counted though its first payer had first answered as the second
+
+Blue Cross answered a visit as the second payer first, paying nothing (CO-22,
+"another payer pays first"). Told that it pays first, it paid $90 and left the
+patient's $30. Nobody billed the second payer. RemitWatch lists the $30, but
+the weekly self-audit had it in no line, no gap and no figure: it read the
+first payer's own earlier answer as the second payer's.
+
+Only another payer's answer answers the share now, as on the lists. The first
+payer's own answer as second payer leaves the share to count while its payment
+as the first payer stands. Where it took that payment back and answered as the
+second payer, there is no share, as before.
+
+The coverage figure goes up where the item is on the lists and down where no
+item holds the share. The first audit with these rules names them.
+
+Tests through the whole run (detection, then the audit) on the file store, the
+compact store and its image.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -59,6 +411,102 @@ The audit reads a denial on a claim EMA calls paid, and one share once (the rele
   deductible is none, as the state's rules read them (before: both added up where EMA wrote the share off).
 - The question whether another payer answered first is asked once for every service, not once a service (a compact
   store has no index on the adjustments).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a749b054fd4ce435ab7b5ed700afa91c62253794 8e83993450e2c990772d9c8a637757098f0f219b
+Audit: a claim entered again after a void and never answered is counted
+
+EMA voided a visit's claim and entered it again under the same bill, and the
+payer never answered the second one. RemitWatch lists it ("No answer", $90).
+The weekly self-audit left the whole visit out, because one of its two EMA
+claims was voided: no line, no gap and no figure. Had the list missed it,
+nothing would have said so.
+
+The never-answered rule now reads the claims EMA did not void alone: their
+payer, amounts, answers, status and first charge. The voided claim says
+nothing of the one that stands. A visit with every claim voided is still no
+line.
+
+The coverage figure goes up where the item is on the lists and down where no
+item holds the line. The first audit with these rules names them.
+
+Tests on the file store, the compact store and its image, and through the
+whole run (detection, then the audit).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8e83993450e2c990772d9c8a637757098f0f219b d3433cdf4e07ef5929b5c358e68eaa1abc53951b
+Audit: a claim's item holds the never-answered lines it lists, and no other
+
+A payer paid a visit's office service and left its biopsy and its destruction
+off the remittance. RemitWatch listed the biopsy, $100, and set the
+destruction aside, because no file on hand can tell whether the payer answered
+it. The weekly self-audit called both listed, $200 of $200, because any item
+on the claim held every line of it. A person who let the biopsy go was said to
+have decided the destruction too.
+
+An item for a claim no payer answered, one rejected before the payer or one
+never sent now holds the lines it lists. An item that lists no line still
+holds its whole claim. A gap names the item that listed its line and was
+closed since, never one that did not list it.
+
+A line set aside on purpose is now a gap beside its listed neighbour, as it
+already was alone, so the coverage figure can go down.
+
+Tests on the file store, the compact store and its image, and through the
+whole run (detection, then the audit).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d3433cdf4e07ef5929b5c358e68eaa1abc53951b 728425477f1418282734d2878243d89027e37872
+Audit: what the first payer still owes is no longer held by an item about other money
+
+A first payer paid a visit $40 below its usual rate, and the second payer was
+never billed its $30 share. The only item was the one that says "Bill the
+second payer". The weekly self-audit called both the $30 and the $40 listed.
+Nobody was asking the first payer for the $40. The second payer's own denial
+of the share, or a credit to give back on the visit, hid the $40 the same way,
+and so did a person's decision on any of them.
+
+An item that bills a second payer or gives a credit back never holds what the
+first payer owes on the service now: a short payment, a denial or a takeback.
+A short payment is held only by an item for the payer that paid short (its
+company, whichever of its plans the item names), or by one that names no
+payer.
+
+Such a line with no item of its own is now a gap, so the coverage figure can
+go down. The first audit with these rules says so in its alert ("an item
+holding only the money it is about").
+
+Tests on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+728425477f1418282734d2878243d89027e37872 65f4d31439cb9fc2d9fb14311382d450a26f8ce1
+Audit: a second payer's denial EMA wrote off is no longer held by the first payer's item
+
+The weekly self-audit asks of each line of recoverable money whether a list
+holds it. A second payer denied its $20 share of a visit, and EMA's posting
+rule wrote the $20 off. The only item on the visit was about the first payer,
+which had paid it short. The audit said the $20 was on the lists. When a
+person let the first payer's item go, it said a person had decided the $20.
+Nobody was asking the second payer for it.
+
+The audit knew whose turn the money was, but read the holding by the line's
+category, and an automatic write-off's category is the first payer's. It now
+reads the turn. A next payer's line, written off or not, is held only by an
+item that works that payer. Where two next payers denied one share, either
+one's item holds it.
+
+Such a line with no item of its own is now a gap, so the coverage figure can
+go down: the lists never held it.
+
+Tests on the file store, the compact store and its image.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

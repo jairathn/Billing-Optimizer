@@ -1,0 +1,239 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:12:47 +0000
+Subject: [PATCH 12/13] Audit: a second payer's $0 answer given as the second
+ payer is named in the row
+
+What was wrong: the first payer paid a visit and left $30, and the second
+payer answered with $0: it refused the $30, or put it on its own deductible.
+EMA never posted that answer. docs/OPERATIONS.md say the row's note names
+such dollars, so that a wrong answer is never silent. It did when the second
+payer answered as if it came first. When it answered as the second payer, as
+it nearly always does, the audit said nothing: no line, no figure, no note.
+
+The same rule added what the second payer put on its own deductible to the
+share the first payer left, though both are the same $30. Where EMA never
+posted the first payer's write-down, the audit counted $60 where the item
+says $30. Where the patient had paid the $30, it called $30 a gap that
+nobody owes.
+
+What the rule does now: another payer's payment settles the line, as before.
+Its $0 answer as the second payer is counted apart in the row, with its
+dollars, and with whether an item works it. The share is read from the first
+payer's own answers only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md             |  7 ++--
+ remitwatch/selfcheck.py        | 52 +++++++++++++++----------
+ tests/test_audit_same_money.py | 70 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 106 insertions(+), 23 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index d19833b8daee8d94d3ed9fb378053dbbcc6e35da..3c51360337d4c85ceacc5f8640f3993141d53c85 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1643,11 +1643,12 @@ dropped.
+   EMA's charge postings show that, never its status alone. Where EMA entered the claim again and moved the first payer's
+   payment to it (the same patient, date and code, or the code the payer paid), the new claim's share is counted, once,
+   by the voided claim's remittance, and the item on that remittance holds it.
+-  Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. A $0
+-  answer that denies the share, on a claim EMA does not call paid, is in the denials row: a line of its own ("a second
++  Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. So does an
++  answer it gave as the second payer, whatever its day. A $0 answer that denies the share, on a claim EMA does not call paid, is in the denials row: a line of its own ("a second
+   payer's denial inside its window"), or counted apart there when no payer owes it. Any other $0 answer (a denial on a
+   claim EMA calls paid, or the share put on that payer's own deductible) is not counted, but its dollars are named in the
+-  row's note, so a wrong answer is never silent.
++  row's note, so a wrong answer is never silent. The dollars are the share the first payer left. What the next payer put on
++  its own deductible is that same share, so it is never added to it.
+   The note says how much of it an item of the payer that answered works or a person decided: its denial of the service, or
+   of the whole claim when that item lists the service or names it as paid. An item that says nothing of the service works
+   nothing here. Of the rest, the note says how much is past that payer's appeal window, counted from the day it answered.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 238e5c1d492a792f5bc8699b64988590a0d46a3c..cc7e776bf1457d43a48e7d5b39b7122a4bac57a3 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -10356,6 +10356,13 @@ def _own_payments(ans: list, own_group: Any, own_kind: Any) -> list[tuple]:
+     return [(d, sh, d >= back) for d, sh in paid]
+ 
+ 
++def _own_answers(ans: list, own_group: Any, own_kind: Any) -> list:
++    """The first payer's own answers of a service (_Facts.second_answers' rows): they say the share it left a next payer. The
++    share another payer's $0 answer puts on the patient (its own deductible) is that same share said once more, never money
++    beside it. All of the answers where none is the first payer's by name."""
++    return [a for a in ans if _own_payer(*_group_kind(a[3], a[4]), own_group, own_kind)] or ans
++
++
+ def _put_on_patient(ans: list, own_group: Any, own_kind: Any) -> tuple[str, int] | None:
+     """(the day, the share) of the first payer's newest answer of a service it paid nothing on (_first_paid_on found no payment):
+     more than $1 put on the patient (a deductible, a coinsurance or a copay; _Facts.second_answers' share), and no reversal
+@@ -10536,11 +10543,13 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     share, whatever its 835 left (_voided_line, as the write-off rule reads one: N1 of the review of part B); where EMA
+     entered the claim again, the live line is read by the voided one's 835 answers and held by its items
+     (_entered_again), so one share is counted once. Another payer group's answer on or after the first payer's
+-    payment, at any status and paying nothing (its denial, the share put on its own deductible), answers the line, as
+-    detection reads one (SB2, OB2): the line is counted apart in its row (second_zero), since no other kind counts that
+-    $0 answer (other finding 8), with the part an item of the payer that answered works or a person decided
+-    (second_zero_held: its denial item, DENIED_OTHER, or its whole claim's) and the part nobody did that is too late to
+-    appeal (second_zero_past), so the row names the part a person can still work (_zero_answered).
++    payment, at any status and paying nothing (its denial, the share put on its own deductible), or as the second payer
++    whatever its day, answers the line, as detection reads one (SB2, OB2; H21): the line is counted apart in its row
++    (second_zero), since no other kind counts that $0 answer (other finding 8), with the part an item of the payer that
++    answered works or a person decided (second_zero_held: its denial item, DENIED_OTHER, or its whole claim's) and the part
++    nobody did that is too late to appeal (second_zero_past), so the row names the part a person can still work
++    (_zero_answered). The share is what the first payer's own answers left: the next payer's own deductible is that same
++    share, never money beside it (_own_answers).
+     A service the first payer paid nothing on and put on the patient (a deductible) is no line, and no list holds it: the
+     second payers paid well under half of such shares where they were asked, so whether to list them is the owner's to say.
+     Where nobody asked and nothing else settles it, it is counted apart in the row with what is left of it (on_patient)."""
+@@ -10588,11 +10597,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         # EMA closed the line at $1 or less with the share still the second payer's (other finding 5): EMA wrote the share
+         # off, as detection reads it ('EMA wrote the share off': the share less what the patient paid, never capped by a
+         # balance EMA wrote off). Read from the 835s only: with no 835 answer there is no share to name
++        own_group, own_kind = e["group"], e["kind"]
+         ans = [a for k in named for a in facts.second_answers(k)] if e["balance"] <= 100 else None
+-        written = _written_off_share(ans, e["pat_paid"]) if ans else 0
++        written = _written_off_share(_own_answers(ans, own_group, own_kind), e["pat_paid"]) if ans else 0
+         if e["balance"] <= 0 and c209 <= 0 and written <= 0:
+             continue
+-        own_group, own_kind = e["group"], e["kind"]
+         # the day the first payer paid the service, the one day both waits and the second payer's limit count from, as
+         # detection counts them from the first payer's remittance that left the share: its newest own 835 payment that
+         # left more than $1 of it and still stands, else its newest own payment (_first_paid_on; a check EMA never posted
+@@ -10615,20 +10624,22 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+                 for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
+                                               AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2]))):
+             continue
+-        # another payer's payment, or an answer as second payer, answers the line. The first payer's own answer as second payer
+-        # does not while its payment as the first stands: it had answered so before it was told it pays first (CO-22), and
+-        # detection reads only another payer's (H25: the share was in no figure). Where it took that payment back, or never
+-        # paid as the first, it is the second payer, and leaves no share
++        # another payer's payment settles the line. So does the first payer's own answer as second payer, but not while its
++        # payment as the first stands: it had answered so before it was told it pays first (CO-22), and detection reads only
++        # another payer's (H25: the share was in no figure). Where it took that payment back, or never paid as the first, it is
++        # the second payer, and leaves no share
+         stands = any(ok for _d, _sh, ok in _own_payments(ans, own_group, own_kind))
+         if any((st in SECOND_ANSWER and not stands) if _own_payer(*_group_kind(py, cfi), own_group, own_kind)
+-               else (p > 0 or st in SECOND_ANSWER) for _d, p, st, py, cfi, _pr, _lk in ans):
+-            continue
+-        # another payer group's answer on or after the first payer's payment that left the share, at any status (1, 4, 19,
+-        # 22, 23) and paying nothing (a payment is settled above): the next payer answered, as detection reads its 835
+-        # (snb_second_answered_835: SB2, OB2). No other kind counts that $0 answer (other finding 8: no item works it yet,
+-        # DN7), so the line is counted apart in its row with its dollars, never dropped silently
+-        zero = {lk for d, _p, _st, py, cfi, _pr, lk in ans
+-                if str(d or "")[:10] >= str(paid_on)[:10] and not _own_payer(*_group_kind(py, cfi), own_group, own_kind)}
++               else p > 0 for _d, p, st, py, cfi, _pr, _lk in ans):
++            continue
++        # another payer group's answer that paid nothing, given as the second payer (whatever its day) or at any other status
++        # (1, 4, 19, 22, 23) on or after the first payer's payment that left the share: the next payer answered, as detection
++        # reads its 835 (snb_second_answered_835: SB2, OB2). No other kind counts that $0 answer (other finding 8: no item
++        # works it yet, DN7), so the line is counted apart in its row with its dollars, never dropped silently (H21: one given
++        # as the second payer, the usual way, was)
++        zero = {lk for d, _p, st, py, cfi, _pr, lk in ans
++                if (st in SECOND_ANSWER or str(d or "")[:10] >= str(paid_on)[:10])
++                and not _own_payer(*_group_kind(py, cfi), own_group, own_kind)}
+         if e["persons"] and _paid_for_person(conn, e["persons"], e["links"], key, own_group, own_kind, paid_on):
+             # the second payer paid the service on another of the patient's EMA claims (SB11, OB4; SB20: the payment the
+             # item a person billed closed on), as detection reads one: answered
+@@ -10682,7 +10693,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+                 # payer's write-down is no second payer's money; a refund to the patient pays none of it), and $1 or less
+                 # is no second payer's money (detection makes no item of it). The patient's payment pays the patient's
+                 # share, never the 209 money a next payer may owe
+-                share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans) - max(0, int(e["pat_paid"] or 0))
++                share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in _own_answers(ans, own_group, own_kind)) \
++                    - max(0, int(e["pat_paid"] or 0))
+                 cents, basis = min((share if share > 100 else 0) + c209, int(e["balance"])), "835"
+             else:
+                 # no 835 answered it: EMA's balance, as far as the first payer's allowed amount leaves it to a next payer
+diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
+index a8f82169cf02e68e226fea9da5d777e06672d151..dddb2c97442ef2a0382e429b75424fc816b59e60 100644
+--- a/tests/test_audit_same_money.py
++++ b/tests/test_audit_same_money.py
+@@ -6,6 +6,9 @@ detection's item for it is worth. The release review found where the two differe
+   one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
+ - H25: the first payer first answered as the second payer (CO-22), then paid as the first and left a share. The rule for a
+   second payer never billed read the first payer's own earlier answer as the second payer's, so the share was in no figure.
++- H21: the next payer answered with $0 as the second payer, the way it always does, on a remittance EMA never posted. No line,
++  no figure and no note said so. The audit also added the share that payer put on its own deductible to the share the first
++  payer left: the same money twice.
+ - H19, H20: the first payer's payment is known to EMA alone. The audit counted all of EMA's balance as the second payer's
+   share, where detection's item is worth no more than the first payer's allowed amount leaves, and counted a balance of
+   cents as a line.
+@@ -209,6 +212,73 @@ def test_another_payers_answer_as_second_still_answers_the_share(w):
+     assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
+ 
+ 
++# ============================================================================ H21: the next payer's $0 answer
++# Cigna's $0 answer to the visit: the $30 Blue Cross left put on Cigna's own deductible, or refused for want of information
++OWN_DEDUCTIBLE = [(SVC, "99213", 150, 0, [("CO", "45", 120), ("PR", "1", 30)], {"allowed_cents": 3000})]
++REFUSED = [(SVC, "99213", 150, 0, [("CO", "16", 30), ("OA", "23", 120)], {})]
++ANSWERS = [("2026-04-24", "1"), ("2026-04-24", "2"), ("2026-04-24", "3"), ("2026-03-20", "2")]
++ANSWER_IDS = ["as_the_first", "as_the_second", "as_the_third", "as_the_second_before_the_first_paid"]
++
++
++def _answered_with_0(w, on: str, status: str, said: list, rows: list = (), ema: dict | None = None, current: float = 30) -> dict:
++    """Blue Cross paid $90 of the visit and left the patient's $30; Cigna, second on file, answered with $0 on a remittance EMA
++    never posted. The audit's second payer row of May 25, with its notes."""
++    first_payer(w, 8)
++    first_payer(w, 8, paid_on=on, status=status, trace=F.check_no(170), payer="CIGNA TEST", lines=said)
++    w.load(ema_claim(8, **(ema or {})) + [*rows, late(D(2026, 5, 22))], [ar(8, current=current)])
++    w.run("2026-05-25")
++    sc.self_audit(w.conn, today="2026-05-25", force=True)
++    return next(r for r in sc.money_table(w.conn, "2026-05-25")["latest"]["rows"] if r["key"] == "second_payer")
++
++
++@pytest.mark.parametrize("on,status", ANSWERS, ids=ANSWER_IDS)
++def test_a_next_payers_0_answer_is_named_in_the_row_whatever_place_it_gave_itself(w, on, status):
++    """Cigna answered, so nobody lists the $30, and nobody sees a wrong answer. The row names it with its dollars, as
++    docs/OPERATIONS.md says, also where Cigna answered as the second payer (claim status 2 or 3): the way it always does. That
++    answer was in no line, no figure and no note."""
++    row = _answered_with_0(w, on, status, OWN_DEDUCTIBLE)
++    assert _shares(w) == [] and lines(w.conn) == [], lines(w.conn)
++    assert (row["second_zero_n"], row["second_zero_cents"]) == (1, 3000), row
++    assert any(n.startswith("$30 on 1 line the next payer answered with $0") for n in row["notes"]), row["notes"]
++
++
++@pytest.mark.parametrize("on,status", ANSWERS[:2], ids=ANSWER_IDS[:2])
++def test_the_item_on_a_next_payers_denial_works_the_0_answer_the_row_names(w, on, status):
++    """Cigna refused the $30 for want of information, and detection lists that denial. The row says an item works it, the same
++    whatever place Cigna gave itself."""
++    row = _answered_with_0(w, on, status, REFUSED)
++    assert [(f["signal"], f["work_state"], f["shortfall_cents"]) for f in w.items("COALESCE(stale, 0) = 0")] == [
++        ("DENIED_MISSING_INFO", "work_now", 3000)]
++    held = [r for r in sc.money_table(w.conn, "2026-05-25")["latest"]["rows"] if r["key"] == "denials" and r["listed_n"]]
++    assert held or (row["second_zero_n"], row["second_zero_cents"], row["second_zero_held_n"]) == (1, 3000, 1), row
++
++
++@pytest.mark.parametrize("on,status", ANSWERS, ids=ANSWER_IDS)
++def test_a_next_payers_own_deductible_is_never_added_to_the_share_it_answered(w, on, status):
++    """EMA never posted Blue Cross's write-down, so its balance is $60. Cigna put the same $30 on its own deductible: that is the
++    $30 Blue Cross left, said once more. The row names $30. It named $60."""
++    row = _answered_with_0(w, on, status, OWN_DEDUCTIBLE, ema=dict(co45=0), current=60)
++    assert (row["second_zero_n"], row["second_zero_cents"]) == (1, 3000), row
++
++
++def test_a_share_is_worth_what_its_first_payer_left_not_what_a_next_payer_said_before_it(w):
++    """Cigna first answered as if it paid first: $0, the $30 on its deductible. Then Blue Cross paid as the first and left $30, and
++    nobody billed Cigna again. Detection lists $30. EMA's balance is $60, and the audit counted $60 of it as listed."""
++    _answered_with_0(w, "2026-03-20", "1", OWN_DEDUCTIBLE, ema=dict(co45=0), current=60)
++    (state, cents, fid), = _shares(w)
++    assert (state, cents) == ("work_now", 3000)
++    assert lines(w.conn, NEVER_BILLED) == [("listed", SHARE_KEY, 3000, fid)], lines(w.conn)
++
++
++@pytest.mark.parametrize("on,status", [("2026-03-20", "1"), *ANSWERS], ids=["as_the_first_before_the_first_paid", *ANSWER_IDS])
++def test_a_share_the_patient_paid_is_nobodys_though_the_next_payer_named_it_too(w, on, status):
++    """The patient paid the $30, so nothing is left for Cigna. Cigna's own $30 beside it is the same money: no gap, and nothing to
++    name in the row."""
++    row = _answered_with_0(w, on, status, OWN_DEDUCTIBLE, rows=[patient_paid(8, 3000, posted=D(2026, 5, 1))], current=0.01)
++    assert _shares(w) == [] and lines(w.conn) == [], lines(w.conn)
++    assert row["second_zero_n"] == 0, row
++
++
+ # ============================================================================ H19, H20: a share known to EMA alone
+ IN_EMA = dict(on_link=True, secondary=SEC, primary=P["bcbs"])
+ 
+-- 
+2.43.0
+

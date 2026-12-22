@@ -1,0 +1,144 @@
+[
+ {
+  "commits": [
+   {
+    "sha": "f6a53f176d626aacfaa4fc765b1d6f6cd8679f21",
+    "subject": "A worked payment item leaves once nothing is left to post on its own claims (N3)",
+    "answers": [
+     "N3",
+     "L4"
+    ]
+   },
+   {
+    "sha": "828a2bdd2e0deb48060ca29db021166c7ab57950",
+    "subject": "Another payer's payment EMA filed under the first payer's name on a shared number is posted (N1)",
+    "answers": [
+     "N1"
+    ]
+   },
+   {
+    "sha": "6f7480dc116d17557b415185ce992cd26a6bb1c3",
+    "subject": "A claim another 835 of the payer already carries is not listed again on one with no trace (N2)",
+    "answers": [
+     "N2"
+    ]
+   },
+   {
+    "sha": "3274414cb6d8ece88c7dfd9bc6b7449872320f62",
+    "subject": "A payment posted on a shared number, or beside a payer's bonus, leaves the list too (N3)",
+    "answers": [
+     "N3"
+    ]
+   },
+   {
+    "sha": "4f31e49524ecf90b37569475975ac81334f73317",
+    "subject": "What EMA filed under another payer's name on a shared number is read claim by claim, for every payer (N1)",
+    "answers": [
+     "N1"
+    ]
+   },
+   {
+    "sha": "fa291803fc1f4247560eadcd69518b9c3ce1cd94",
+    "subject": "A small remittance of a large split check stays listed when only the large one is posted (NP2 with NP12, N3)",
+    "answers": [
+     "N3"
+    ]
+   },
+   {
+    "sha": "9d206418da902c0e8d1c6f6b5ef1894a6c2a9c84",
+    "subject": "The drawer of a split check posted short names the money EMA holds on the check's other claims (L1)",
+    "answers": [
+     "L1"
+    ]
+   },
+   {
+    "sha": "8479ebb84490fe99c96c780c6572277882641267",
+    "subject": "A claim partly before the report's dates no longer hides what another claim of the payment lacks (L2)",
+    "answers": [
+     "L2"
+    ]
+   },
+   {
+    "sha": "1d451c08023389cae82c7f360e2e0a80e6a4b919",
+    "subject": "A check a dollar or less short after an offset is not counted under the $25 floor (L3)",
+    "answers": [
+     "L3"
+    ]
+   },
+   {
+    "sha": "27e414db7093910802385143144261e58375af9a",
+    "subject": "A number a payer used for separate payments is not called one check (L4)",
+    "answers": [
+     "L4"
+    ]
+   },
+   {
+    "sha": "98f775ec13c4c1b5bced7a35696296a44907b3c8",
+    "subject": "A payment under a number the payer used before is judged without the older one (L5)",
+    "answers": [
+     "L5"
+    ]
+   },
+   {
+    "sha": "60b43ac571bf691d46fdd8ace672f400f0bb5966",
+    "subject": "One claim paid on both remittances of a split check is read line by line (NP2)",
+    "answers": []
+   },
+   {
+    "sha": "536792d74ac04fba8dfa6e6b6ae95a570a6feaef",
+    "subject": "Money a payer added when it corrected a claim is listed to post, not held as paid twice",
+    "answers": []
+   },
+   {
+    "sha": "68f1166acadf4061d839ee674f32e83c7e2ecb0d",
+    "subject": "A posting under a deposit's own number holds only the payment that paid its line",
+    "answers": []
+   }
+  ],
+  "outcomes": [
+   {
+    "id": "N3",
+    "status": "fixed",
+    "how": "C4 now tells the self-check why it stopped listing a payment. When nothing is left to post on its own claims, even an item a person is working leaves, with their status and notes kept. While money is still missing (under the $25 floor, or set against another check of the payer), a worked item stays. The earlier try's f6a53f17 held up (12 tests fail without it) but missed two kinds: a payment on a number two payers share, and one with a payer's bonus beside its claims. 3274414c adds both, and keeps a worked no-trace item whose claim lost its EMA link (22 fail without it). Checking this showed that the new route let a never-posted $90 remittance of a large split check leave the list. fa291803 keeps it listed (6 fail without it)."
+   },
+   {
+    "id": "N1",
+    "status": "fixed",
+    "how": "What EMA posted under a shared number on the claims only one payer's 835s paid is that payer's, whatever name EMA filed it under, up to what those 835s paid there. The earlier try's 828a2bdd held up for a payer with no EMA check of its own (8 tests fail without it). It missed a payer whose money EMA filed partly under its own name and partly under the other's, and that could also hide the first payer's money. 4f31e495 reads every payer of the number claim by claim (12 fail without it)."
+   },
+   {
+    "id": "N2",
+    "status": "fixed",
+    "how": "A claim that another 835 of the payer, dated within 7 days, paid the same (same lines, same amounts) is one payment. An 835 with no trace is judged on its other claims only, and is never judged when it has none. All three of the review's cases are tests (28 fail without the fix). I disagree on one point: the review suggested keeping the newest version. When a claim was paid a different amount, it stays on both, because nothing shows which one the payer meant and dropping one could hide real money. Test: test_a_claim_paid_another_amount_with_no_trace_is_judged_on_both_as_the_store_counts_traced_versions."
+   },
+   {
+    "id": "L1",
+    "status": "fixed",
+    "how": "The drawer's sentence now names the money EMA holds on the check's other claims, so its figures add up to the amount listed. The amount and the steps did not change. The new test failed on both stores before the fix."
+   },
+   {
+    "id": "L2",
+    "status": "fixed",
+    "how": "Only what Production does not show as posted on such a claim is taken off, so it no longer hides what another claim of the payment lacks. The same money was also taken off twice on an 835 with no trace; it now counts once. 6 tests fail without the fix."
+   },
+   {
+    "id": "L3",
+    "status": "fixed",
+    "how": "The count of checks under the $25 floor now starts above $1, as the guide says. The new test counted 60 cents before the fix. A $1.50 case guards the other side."
+   },
+   {
+    "id": "L4",
+    "status": "fixed",
+    "how": "When a number's first and last remittances are more than 7 days apart, the title says \"a number this payer used on 3 remittances\". The step gives their dates and says to find the deposit by date and amount. A trace of punctuation alone is now treated as no trace everywhere (8 of 10 test cases fail without this). The guide's sentence on when a worked item leaves was corrected in f6a53f17."
+   },
+   {
+    "id": "L5",
+    "status": "fixed",
+    "how": "Older remittances under a number now take part without being judged. What EMA posted on their own claims stays theirs, so the newer unposted payment is listed, and its step says why. On a claim both paid, the newer payment counts first, so nothing is listed to post twice. 12 of 14 test cases fail without the fix."
+   }
+  ],
+  "tests_run": "All at the final head 68f1166a, on a clean copy of the branch.\n\nPython 3.13 (SQLite 3.53): 5,139 passed, 1 skipped, 0 failed. This covers test_detect_unposted_more, the EMA check, page and wiring tests, the self-check, vanished-item and hook tests, story, states and docs, the audit money rules, and every other test file that names a changed function, signal or rule.\n\nPython 3.11 (SQLite 3.40): 3,495 passed, 466 skipped, 69 failed, 89 errors. I checked the reason for each failure and error: all are that build's missing Connection.serialize or deserialize. Not run on 3.11 at this head: 24 files that name only the self-check's vanished rule or sit beside it. They passed on 3.13, and selfcheck.py has not changed since 3274414c.\n\nBoth node checks pass (run at 60b43ac5; no page files changed this round).\n\nBreak checks: every fix was undone and its tests failed for the reason found, or its new tests were seen failing before the fix (L1, L3). The code was then restored exactly.\n\nRandom invented data, base code against this branch:\n- 300 payment trials: the base got 93 right, this branch 299. No payment the base read right is read wrong now.\n- 200 claim histories (paid, taken back, corrected): the base got 184 right, this branch 200.",
+  "head": "68f1166acadf4061d839ee674f32e83c7e2ecb0d",
+  "notes": "All eight findings are fixed. The worktree is clean, and nothing was pushed or amended. Scratch tests are in /tmp/claude-0/s/878973820359/scratchpad/work_unposted_detect/scratch_tests.\n\nFOUR COMMITS GO BEYOND THE REVIEW\n- fa291803 and 60b43ac5 finish this branch's own split-check rule.\n- 536792d7 and 68f1166a close older gaps that are also in the base. They change the claim-by-claim reading (K8) used for every payment, and the audit uses it too (payment_shortfalls). Measure these two first. To drop any of them, undo the newest first, because 68f1166a builds on the two before it.\n- 536792d7 matters most. When a payer took a claim back and paid it corrected on one remittance, and EMA never posted the correction, the added money read \"Overpaid ... paid the same lines twice\". The biller was told to wait or refund. It is now listed to post.\n\nTO MEASURE ON THE PRIVATE COPY (I had no real data)\n- How many payment items come and go, and how many \"Overpaid\" items become \"Post the payment\".\n- \"Overpaid\" items a person already closed: their decision stands, but the app may have wrongly told them the claim was paid twice. Someone should look at those again.\n\nFOR THE MERGE\n- selfcheck.py changes only in the vanished-item check, not in the audit's rules.\n- L5, 60b43ac5 and 68f1166a list payments that were hidden before. I did not check them against the g2-unposted branch.\n- OPERATIONS.md and TROUBLESHOOTING.md changed.\n\nSTILL OPEN\nCan hide money:\n- A takeback EMA posted under a paper number, or under none, can still be set off against another payment of the payer within 60 days. This was the main cause of 19 wrong results in 400 harder invented histories, the same 19 as at the base.\n- Two payments of exactly the same amount on two lines of one claim, with one posted under a deposit's own number: the other still reads as posted.\n- A line that two payments of a claim both paid cannot be told apart, so one posting can count for both.\n- A claim partly before Production's dates whose visible line was never posted is named in the step, but not listed on its own.\nCan list too much:\n- A claim both payers paid under one number, with both postings filed under the first payer's name, still lists the second payer's share.\nResults tab:\n- It finds posted money by the 835's own check match only, so it can miss money EMA filed under another payer's name on a shared number."
+ }
+]
