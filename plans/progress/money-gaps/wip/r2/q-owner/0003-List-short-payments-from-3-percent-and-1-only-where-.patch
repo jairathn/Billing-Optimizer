@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 13:13:47 +0000
-Subject: [PATCH 3/3] List short payments from 3 percent and $1, only where
+Subject: [PATCH 3/7] List short payments from 3 percent and $1, only where
  nothing else paid the rest
 
 The owner's decision of 22 Dec 2026: list payments 3 to 5 percent short, "but make sure 100% they haven't been paid
