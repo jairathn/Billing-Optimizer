@@ -58,6 +58,36 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 22 Dec (release 2: the last fixes, then the release; session on `claude/epic-davinci-imb6tj`)
+
+**The release tree is the branch `sim-r2`** (saved as a bundle of commits in `wip/r2/sim-r2/`): every group of release 2, merged and
+reviewed, and the answers to the whole release's review of 21 Dec (`wip/results/release_review_answers_a.json` and `_b.json`,
+`r3_r1left_review.json`). It is not `merge/r2`, which stopped at an earlier merge.
+
+**Being finished on 22 Dec, 05:30 UTC** (last fix round, then one fresh read; nothing new is started after it):
+- Builders on their own branches, merged into sim-r2 as they commit: `r3-unposted` (payments EMA never posted, read by whole check:
+  G1, G2 in, G3 and the rest coming), `r3-second` (a second payer's denial of the share: A, B, D in, C, F, E, G, H coming),
+  `r3-holdings` (what an audit item holds: all in), `r3-pages` (the export, Ask and the box say the drawer's step: all in).
+  A commit with an open fault that matters and that release 1 does not have stays out.
+- Fresh readers of everything changed since 054e1f76, by part (`wip/scratch/release/mk_skeptic.py`): the self-audit, the amounts,
+  days and pages, then payments and second payers.
+
+**Then, in this order:**
+1. The measure of the final head: fresh (plans/tools/world3/measure.sh against main's copy) and from main's own measured copy, which
+   is what the live server's first run after the update sees. The self-audit alone on the third measure's store read 94.50% of
+   the lines on 22 Dec (release 1: 64.67%), precision 97.6% (release 1: 97.66%).
+2. The checks: `wip/scratch/release/ci_run.sh <sha>` runs the suite in the three pinned environments on GitHub (never across 05:00
+   UTC, midnight at the practice); the newest Python here with plans/tools/shard.sh; the two node checks; the privacy scans
+   (plans/tools/privwords) on `git diff origin/main <release tree>`.
+3. `wip/scratch/release/release_tree.sh <sha of sim-r2> <HANDOFF.md as written for the release>` prints the release's tree: main and
+   sim-r2 merged on release 1's code (5a4e0ae9), main's own plans/, no work-branch workflow. On 22 Dec it merged with no
+   conflict: 97 files, none deleted, every test of main still there. Then `git commit-tree -S <tree> -p origin/main`, a
+   fast-forward of main, and plans/tools/poll_health.py for both sites.
+4. HANDOFF's new block from `wip/scratch/release/handoff_draft.md`, the owner's questions from `owner_questions.md` beside it.
+
+**To remember:** the private copy's results stay on the machine; a new container needs the owner's private download again and about
+two hours to rebuild it. Without it the release can still go after steps 2 and 3: the last measure is written above.
+
 ## Resume here, 21 Dec (release 2, session on `claude/epic-davinci-imb6tj`): what is merged, what is running, the steps left
 
 The owner, 21 Dec: "I want you to finish all of your work now." So the session carries release 2 to main without a stop, as
