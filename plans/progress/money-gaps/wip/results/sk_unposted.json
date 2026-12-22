@@ -1,0 +1,113 @@
+[
+ {
+  "verdict": "fix",
+  "findings": [
+   {
+    "id": "SKU-1",
+    "severity": "high",
+    "commit": "86e99285",
+    "summary": "A takeback already set against another 835 of its own check is offered a second time to the payer's next check. An unposted payment on that next check leaves the list, or loses part of its amount.",
+    "scenario": "Check S comes on two 835s of 17 Mar: one pays claim 1 $100, the other takes the $100 back. Check N of 24 Mar pays claim 1 $100 again. EMA posted none of it. Live and 054e1f76 list $100 on N. b3e5dc70 lists nothing, and the self-audit shows a $100 gap. With $45, -$45 and then $80: live and 054e1f76 list $80, b3e5dc70 lists $35, and the audit counts the whole $80 as listed, so the missing $45 shows nowhere.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/find.jsonl, cases F1a and F1b. In that folder: python3 runw.py $PWD/../new find.jsonl out.jsonl --kind compact --detect (also --kind file; ../old is 054e1f76, ../live is 5a4e0ae9). Same answers on both stores.",
+    "live_now_has_it": false,
+    "fix": "In unposted_remits, in the branch where the check lacks nothing (ema_checks.py line 1547), use split[\"back\"][tk] in place of split[\"over\"][tk]. Tried in /tmp/claude-0/s/############/scratchpad/sk_unposted/fix and fix2: both cases are right again and the tests I ran there pass."
+   },
+   {
+    "id": "SKU-2",
+    "severity": "high",
+    "commit": "86e99285",
+    "summary": "On a check that came on several 835s, a later takeback of a claim EMA holds in full now comes off an unposted payment to another patient, on another 835 of that check. At 054e1f76 the 835 that paid the claim used that takeback up first.",
+    "scenario": "S of 17 Mar pays claim 2 $100 (posted). A second 835 of S, 18 Mar, pays claim 1 $100 (another patient, never posted). N of 24 Mar takes claim 2's $100 back (not posted yet). 054e1f76 lists claim 1's $100; b3e5dc70 and live list nothing (audit gap $100). Where claim 1 was paid $150 beside a posted claim, 054e1f76 lists $150 and b3e5dc70 $50, and the audit counts all $150 as listed. Any routine takeback after a split check can do this.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/find.jsonl, cases F3a, F3c and F3d (runw.py --detect, file and compact). The $150 case with six claims is Q10 in q10.jsonl, same folder, run with runp.py on both stores.",
+    "live_now_has_it": true,
+    "fix": "Let the check's 835s that EMA holds in full keep using up the room of a later takeback of their own claims, as at 054e1f76. Tried in /tmp/claude-0/s/############/scratchpad/sk_unposted/fix2: every case above is right, but case Q7 of min5.jsonl still lists $30 of $130. A narrower fix in the folder fix (_offset_touches skips the 835 EMA's check row names when another 835 of the check carries the bill) mends F3a and Q10 but not F3c or F3d."
+   },
+   {
+    "id": "SKU-3",
+    "severity": "high",
+    "commit": "86e99285",
+    "summary": "A claim that a second 835 of the same check takes back and pays again at the same total is on no list when EMA posted the takeback but never the new payment. The 835's money on that claim nets to $0, so the claim is skipped, and the first 835 no longer lists it either. Where the second 835 pays nothing else, the loss starts with c9674ef1.",
+    "scenario": "S of 17 Mar pays claim 1 $100. A second 835 of S, 18 Mar, takes it back, pays it again at $100 and pays claim 2 $45. EMA posted 100, -100 and 45, never the new $100. 054e1f76 lists $100; b3e5dc70 and live list nothing (audit gap $100). It is the same when the $100 moves between two lines of the claim. With both 835s on one day, live still lists $55, 054e1f76 $100 and b3e5dc70 nothing.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/find.jsonl, cases F2a, F2b and F2c (runw.py --detect, file and compact). The version with no other claim is C1 in min1.jsonl, same folder: live and 054e1f76 $100, b3e5dc70 nothing.",
+    "live_now_has_it": true,
+    "fix": "In _claims_unposted (line 3580), replace `if kept <= 0: continue` with `if kept <= 0 and not (x[\"took\"] and (part if (mates or {}).get(tk) else under) < 0): continue`. Tried in the folders fix and fix2: the $100 is listed on the second 835. C1, where the second 835 comes to $0 in all, stays unlisted even so and needs a line of its own."
+   },
+   {
+    "id": "SKU-4",
+    "severity": "medium",
+    "commit": "02597cd3",
+    "summary": "The rule that counts a claim on two versions of one remittance once also calls a payment a copy when the other 835 took that very payment back itself. The payment that stands then drops out of the amount.",
+    "scenario": "S of 17 Mar pays claim 1 $100, takes it back, and pays claim 4 $40. A second 835 of S the same day pays claim 1 $100 and claim 2 $50. Nothing is posted. Live and 054e1f76 list $40 and $150; b3e5dc70 lists $40 and $50, and the step calls claim 1's $100 a payment already on the other remittance. With everything posted except the new $100 (second 835 a day later): 054e1f76 $100, live $60, b3e5dc70 nothing (audit gap $100).",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/find.jsonl, cases F4a and F4b (runw.py --detect, file and compact).",
+    "live_now_has_it": false,
+    "fix": "In _no_trace_copies, for 835s under one number: a claim is no copy when the 835 that is kept carries a reversal, not itself among the entries sent again, that undoes one of the payments sent (same lines, same amount). Tried in the folders fix and fix2 (line 2139): both cases are right, and a repeated reversal of an older payment still counts once."
+   },
+   {
+    "id": "SKU-5",
+    "severity": "low",
+    "commit": "34f54fce",
+    "summary": "Where two payers' 835s share a paper number, the second payer's share is now listed as never posted although EMA holds it under a number no 835 carries, in the first payer's name. This happens even where EMA also holds the first payer's own payment under its own number, so the extra posting cannot be the first payer's.",
+    "scenario": "The first payer paid claim 1 $130 on its own 835, and EMA holds it there. The second payer's 835, under a number another 835 of the first payer carries too, pays claims 1 ($45) and 2 ($35). EMA filed both in the first payer's name: claim 2 under the shared number, claim 1 under a number typed wrong. Live, 054e1f76 and the commit before list nothing; b3e5dc70 lists $45 to post. In 3,000 invented cases with a known answer, the commit mended 31 and spoiled 30 that were right.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/lent.jsonl, cases L1 and L2, run with runw2.py in the same folder (--detect, file and compact). The random set is two1.jsonl, run with runp2.py.",
+    "live_now_has_it": false,
+    "fix": "Keep the commit, but let the lent name stand on a bill where EMA already holds the lending payer's own posting under a number an 835 carries. Tried in /tmp/claude-0/s/############/scratchpad/sk_unposted/fix3: L1 and L2 list nothing, the commit's own case still lists its $60, all 31 mended cases stay right and 24 of the 30 spoiled ones are right again."
+   },
+   {
+    "id": "SKU-6",
+    "severity": "low",
+    "commit": "86e99285",
+    "summary": "One payment is listed on two items when one of the two versions of the remittance comes to $0 in all. The copy rule never lets a $0 remittance be the one that stands, and the $0 remittance now lists its own payments in full.",
+    "scenario": "A paid claim 1 $90 (posted). S of 12 Mar takes the $90 back, pays claim 1 $30 and claim 2 $60, so it comes to $0. A second version of 13 Mar pays claim 2 $60 and claim 3 $70. EMA lacks only claim 2's $60. Live and 054e1f76 list $60 once; b3e5dc70 lists $60 on each of the two remittances. The 5 cases that became too high in 2,500 random versions with corrections all have this shape.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/find.jsonl, case F5a (runw.py --detect, file and compact); also b2.jsonl in the same folder.",
+    "live_now_has_it": false,
+    "fix": "In _no_trace_copies, for 835s under one number, leave a claim off the version that came to $0 when another version that moved money carries the same claim. I did not try this fix."
+   },
+   {
+    "id": "SKU-7",
+    "severity": "low",
+    "commit": "86e99285",
+    "summary": "The time to judge one check number grows with the square of the 835s that carry it. For each 835, _claims_unposted walks every claim of every other 835 of the number, and does so twice. It matters only for a payer that puts one placeholder number on hundreds of payments.",
+    "scenario": "One number on 200, 400 and 800 remittances of four claims each, compact store: 054e1f76 takes 0.34, 0.43 and 0.59 s in unposted_remits; b3e5dc70 takes 0.75, 3.4 and 10.6 s. At 400, in a run while the machine was busy, the commit's parent took 0.88 s and the commit 3.95 s. The profile shows 1.29 million _bill calls.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/scale.py, run as: python3 scale.py $PWD/../new 400 4 (scalep.py prints the profile). Timed on the compact store only.",
+    "live_now_has_it": false,
+    "fix": "Build one map per check once ({bill: the claims of its 835s}) and read the other 835s' claims of a bill from it, instead of walking every other 835 for each one. I did not try this fix."
+   },
+   {
+    "id": "SKU-8",
+    "severity": "low",
+    "commit": "63a9aac4",
+    "summary": "The step's new sentence about the payer's earlier payment gives a wrong amount when EMA posted that payment short. It uses what EMA lacks of the takeback, not what EMA holds of the payment.",
+    "scenario": "A paid claim 1 $165 and EMA posted $100 of it. B took the $165 back and C paid it again; neither is posted. The item on C says \"EMA still holds $165.00 of the payer's earlier payment\", while the item on A says EMA holds $100.00. The amounts listed are right.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/words.py with words.jsonl, case W2: python3 words.py $PWD/../new words.jsonl W2 (compact store).",
+    "live_now_has_it": false,
+    "fix": "Where earlier_takebacks is filled, use the smaller of what EMA holds of the earlier payment and what it lacks of the takeback. I did not try this fix."
+   },
+   {
+    "id": "SKU-9",
+    "severity": "low",
+    "commit": "86e99285",
+    "summary": "The step names the check's unposted takeback after netting, as money taken back \"of other claims\", so the figure matches nothing on the remittance.",
+    "scenario": "A paid claim 1 $130 (posted). Check S comes on three 835s: one takes the $130 back, one pays claim 1 $100 again, one pays claim 2 $50; none is posted. The only item (claim 2, $50) says \"The payer also took back $30.00 of other claims on another remittance of this check\". The payer took back $130.00, and nothing tells the biller to post the $100.00.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_unposted/fz/words.py with words.jsonl, cases W1 and W4 (compact store).",
+    "live_now_has_it": false,
+    "fix": "Fill takeback_unposted_cents from what the check's 835s took back that EMA lacks, before it is set against their payments. Or name both amounts: took back $130.00 and paid $100.00 again. I did not try this fix."
+   }
+  ],
+  "suspected": [
+   "By the G1 design the items of a split check can add up to more than its deposit lacks, since a takeback is named and not taken off (140 of about 6,000 check numbers in one random set, none at 054e1f76). The step names the takeback wherever the copy rule does not explain the difference, but dollar totals over the worklist would count the gross amount; I did not check those pages.",
+   "K2 (63a9aac4): the self-audit counts each bill net, so the money of the new K2 items is in none of its figures (cases K2a, g, h, l, r, t in fz/min6.jsonl). No false gap or false alarm results, but the commit's sentence that the audit reads the payment the same way holds only for payment_shortfalls.",
+   "G3 (02597cd3): two real payments of one claim with equal lines and amounts, on two 835s of one number within 7 days and with no payer claim number, count once. The records alone cannot tell them from two versions.",
+   "34f54fce: 6 of the 30 random cases it spoiled stay wrong with the fix I tried for SKU-5; I did not look at them one by one."
+  ],
+  "older_faults": [
+   "One EMA posting stands for two payments of one line by two 835s of a check (claim 1 paid $100 on one and $60 on the other, $100 posted): the $60 is on no list on all three trees.",
+   "An unposted takeback explains the payment it took back and also nets its own remittance's other payment (A pays claim 2 $90; N takes it back and pays claim 1 $150; none posted): $60 of the $150 is listed on all three trees.",
+   "With one 835 per number, an unposted takeback of a posted claim comes off another, unposted claim of the same 835: $150 is listed as $50 on all three trees.",
+   "With one 835 per number, a claim taken back and paid again at the same total, with only the takeback posted, is on no list on all three trees. The fix for SKU-3 mends it too.",
+   "K2 does not reach a takeback and the new payment on two 835s of one number: A $165 posted; B1 -165 and +300; B2 +165. 054e1f76 and b3e5dc70 list $135 where EMA lacks $300; live also shows the $165, as an item to wait on.",
+   "Where claims explain part of a payment, the step says the 835 paid the reduced amount and to find the deposit for it (\"paid $50.00\", while the 835 and the bank deposit are $150): 054e1f76 does it too."
+  ],
+  "read": "All six commits (their diffs in remitwatch and their tests), and in b3e5dc70 the parts of unposted_remits, _whole_check, _part_of_check, _posted_of, _offset_touches, _excess_places, _no_trace_copies, _sent_again, _claims_unposted, _takebacks_used_once and _shared_numbers they touch; story.py's words for them; selfcheck.py's _cov_unposted, _by_whole_check and _whole_checks. My worktree is unchanged at b3e5dc70. Notes: /tmp/claude-0/s/############/scratchpad/sk_unposted/NOTES.md.\n\nRandom comparison of b3e5dc70 with 054e1f76, compact store:\n- Every 835 under its own number: no difference in 3,000 cases. With equal amounts, 12 differences, all better (K2).\n- Several 835s under one number (three sets of 3,000): hundreds of cases are better. The worse ones led to SKU-1 to SKU-4 or to faults 054e1f76 already had.\n- Two versions of one remittance, right answer known (2,500 cases): b3e5dc70 is right on every true version within 7 days; 054e1f76 listed 482 of them too high.\n- Two payers under one paper number (3,000 cases, the commit against its parent): see SKU-5.\n- No case listed more than EMA lacked over all its claims.\n- 21 hand-made K2 chains add up to what EMA lacks, except two older faults.",
+  "tests_run": "SKU-1 to SKU-6 were run through full detection on the file and the compact store, on b3e5dc70, 054e1f76 and 5a4e0ae9, with the same answers on both stores. SKU-7, SKU-8 and SKU-9 were run on the compact store only. The random sets ran on the compact store, through unposted_remits.\n\nThe project's own tests were run only on my patched scratch copies, on the default python3 (3.13):\n- fix: tests/test_detect_unposted_more.py, 495 passed.\n- fix2: tests/test_detect_unposted_more.py, tests/test_guard_unposted_claims.py and tests/test_unposted_list_fixes.py, 729 passed.\n- fix3: the 152 tests of tests/test_detect_unposted_more.py on payers and numbers, all passed.\n\nI did not run the tests on b3e5dc70 itself, nor on Python 3.12 or 3.11. The fixes of SKU-1, SKU-3, SKU-4 and the wider one of SKU-2 were tested together (fix2); the fix of SKU-5 was tested alone (fix3)."
+ }
+]
