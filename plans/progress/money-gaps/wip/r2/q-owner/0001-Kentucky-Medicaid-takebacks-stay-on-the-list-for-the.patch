@@ -1,0 +1,494 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 12:03:56 +0000
+Subject: [PATCH] Kentucky Medicaid takebacks stay on the list for the 12
+ months a new claim can go in
+
+The owner's decision of 22 Dec 2026 (question 1). Kentucky Medicaid gives 30 days to dispute a payment it takes
+back, and takes a corrected or new claim within 12 months of the date of service. The item was closed as lost 35
+days after the takeback while the self-audit still counted its money as recoverable. Both now keep it until the
+later of the two last days, and the words name what can still go: the dispute by its day while it is open, and
+past it only the corrected or new claim, by its own day.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/codes.py                       |  11 +-
+ remitwatch/detect.py                      |  44 ++++++-
+ remitwatch/insights.py                    |   4 +
+ remitwatch/selfcheck.py                   |  18 ++-
+ remitwatch/states.py                      |  38 +++++-
+ remitwatch/story.py                       |  34 ++++-
+ tests/test_kentucky_medicaid_takebacks.py | 149 ++++++++++++++++++++++
+ 7 files changed, 283 insertions(+), 15 deletions(-)
+ create mode 100644 tests/test_kentucky_medicaid_takebacks.py
+
+diff --git a/remitwatch/codes.py b/remitwatch/codes.py
+index c2183cc188f0f762f3564de865a373e5d11dd8f7..d5ed5f00632b39a45ec5469950a07b46d395b534 100644
+--- a/remitwatch/codes.py
++++ b/remitwatch/codes.py
+@@ -711,7 +711,7 @@ def _public(r: dict, **extra) -> dict:
+     out = {k: r[k] for k in ("days", "label", "source", "verified")}
+     out.update(months=r.get("months"), year_end=r.get("year_end"), receipt_days=int(r.get("receipt_days") or 0), legal=r.get("legal"),
+                since=r.get("since"), before=_public(r["before"]) if r.get("before") else None, no_appeal=bool(r.get("no_appeal")),
+-               no_appeal_step=r.get("no_appeal_step"), cob=r.get("cob"))
++               no_appeal_step=r.get("no_appeal_step"), takeback_step=r.get("takeback_step"), cob=r.get("cob"))
+     for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement"):
+         if k in r:
+             out[k] = r[k]
+@@ -834,6 +834,9 @@ FEHBP_MANUAL = ("Anthem Blue Cross and Blue Shield Kentucky Provider Manual (202
+                 "Submission of Claims under the FEHBP and PSHBP")
+ KY_FFS_NO_APPEAL_STEP = ("send a corrected or new claim within 12 months of the date of service (907 KAR 1:673); Kentucky Medicaid "
+                          "takes no appeal of an ordinary claim denial (907 KAR 1:671)")
++# and what can still go for a payment it took back, past its 30 days to dispute that (the owner's decision of 22 Dec 2026,
++# question 1: such a takeback stays on the list until the claim's own limit, states.takeback_routes)
++KY_FFS_TAKEBACK_STEP = "a corrected or new claim can be paid within 12 months of the date of service (907 KAR 1:673)"
+ # a payer the name rules do not know (its group is its own name) whose claims carry Medicare's filing indicator (MA, MB):
+ # payer_group_kind calls it Medicare, but it is not Medicare, and Medicare's windows are not its own
+ NOT_MEDICARE_ITSELF = r"^(?!Medicare\b|Railroad Medicare\b)"
+@@ -1002,7 +1005,7 @@ APPEAL_RULES: list[dict] = [
+               "of claim payment or denial' (the date on the RA); an appeal of the review's decision within 15 calendar days of it",
+      "source": "IHCP Provider Reference Module, Claim Administrative Review and Appeals (published March 24, 2026), Introduction"},
+     {"match": r"^Medicaid KY$", "kinds": {"medicaid"}, "days": 30, "verified": True, "legal": {"days": 35}, "no_appeal": True,
+-     "no_appeal_step": KY_FFS_NO_APPEAL_STEP,
++     "no_appeal_step": KY_FFS_NO_APPEAL_STEP, "takeback_step": KY_FFS_TAKEBACK_STEP,
+      "label": "Kentucky Medicaid (fee-for-service) takes no appeal of an ordinary claim denial: its dispute resolution, 'within thirty (30) "
+               "calendar days of the date the notice was received', is only for the department's own determinations (an overpayment to "
+               "repay, a sanction, payments withheld: 907 KAR 1:671 Sections 8 and 9). A denied claim is fixed by a corrected or new "
+@@ -1234,7 +1237,7 @@ def _appeal_one(grp: str, kind: str, f: dict) -> dict:
+     days, label = APPEAL_DEFAULTS.get(kind, APPEAL_DEFAULTS["other"])
+     return {"days": days, "label": label, "source": "default by payer type", "verified": kind == "medicare", "months": None, "year_end": None,
+             "receipt_days": APPEAL_DEFAULT_RECEIPT.get(kind, 0), "legal": APPEAL_LEGAL_DEFAULTS.get(kind), "since": None, "before": None,
+-            "no_appeal": False, "no_appeal_step": None, "cob": None}
++            "no_appeal": False, "no_appeal_step": None, "takeback_step": None, "cob": None}
+ 
+ 
+ def _span(rule: dict, last: bool = False) -> float:
+@@ -1515,7 +1518,7 @@ def filing_rule(payer_group: str | None, payer_kind: str | None, **facts) -> dic
+     known = kind if kind in FILING_DEFAULTS else "other"
+     return {"days": days, "label": label, "source": "common limit for this kind of payer", "verified": kind == "medicare",
+             "earliest": FILING_EARLIEST.get(known), "months": FILING_DEFAULT_MONTHS.get(known), "year_end": None, "receipt_days": 0,
+-            "legal": None, "since": None, "before": None, "no_appeal": False, "no_appeal_step": None, "cob": None}
++            "legal": None, "since": None, "before": None, "no_appeal": False, "no_appeal_step": None, "takeback_step": None, "cob": None}
+ 
+ 
+ def window_end(start: str | None, rule: dict) -> str | None:
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index c6af5c4caa962bd6a4d2f2cf92b1be7edc5916e6..410240435a617a3f393823214b7eca81a053dbd6 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -7287,6 +7287,16 @@ class Detector:
+             if signal == "TAKEBACK":
+                 deadline_basis += (". Counted from the remittance that took the money back; the payer's overpayment letter, which the "
+                                    "remittance does not carry, may start the clock earlier")
++                if rule.get("takeback_step") and pay_date:
++                    # the owner's decision of 22 Dec 2026 (question 1): past the 30 days Kentucky Medicaid gives to dispute a
++                    # takeback, a corrected or new claim for the service is still paid inside its filing limit, so the item
++                    # stays on the list until that day: a later window of its own route, never more time to dispute
++                    again, words = self._claim_again_until(base, grp, kind, carc, pay_date, facts)
++                    if again and deadline and again > (legal or deadline):
++                        later = {"process": "corrected", "date": again, "own_limit": legal if legal and legal > deadline else None,
++                                 "basis": words}
++                        legal = again
++                        deadline_basis += f". A corrected or new claim for the service can still go until {again}: {words}"
+             if actionable == "correct_and_resubmit":
+                 deadline_basis += AGREEMENT_FILING_NOTE
+             if signal == "FORWARDED_TO_CARRIER":
+@@ -7315,6 +7325,27 @@ class Detector:
+                                            f"until {cdate}: {alt['label']}")
+         return deadline, legal, deadline_basis, later
+ 
++    def _claim_again_until(self, base: dict, grp: str | None, kind: str | None, carc: str | None, pay_date: str | None,
++                           facts: dict) -> tuple[str | None, str]:
++        """The last day a corrected or new claim for a service the payer took back can go to it, with the words of the rule
++        that says so: (day, words), (None, "") where the payer's rule or the date of service is not known. Counted from the date
++        of service, or where the payer was billed after Medicare, from Medicare's answer when that is later (codes'
++        'crossover': 907 KAR 3:005), as a denied claim's corrected claim is (_dated)."""
++        fix = corrected_rule(grp, kind, None, "TAKEBACK", carc, **facts)
++        if not fix:
++            return None, ""
++        safe, last = corrected_window(fix, self._first_service_day(base), pay_date)
++        until = last or safe
++        words = fix["label"] + ("" if fix["verified"] else " (not confirmed against the payer's current manual)")
++        cross = fix.get("crossover")
++        xday = self._first_answer_of(base, cross["kinds"], grp) if cross else None
++        if xday:
++            xend = _codes.add_months(date.fromisoformat(xday[:10]), int(cross["months"])).isoformat()
++            if until and xend > until:
++                until = xend
++                words += f". Medicare answered it first on {xday}, so it may go until {xend}"
++        return until, words
++
+     def _emit_old_schedule(self, kp: tuple, year: str, group: list, start: str | None, gone: list, continues: str | None,
+                            worked: bool = False, own_start: dict | None = None) -> None:
+         """One OLD_FEE_SCHEDULE item: a payer's services of `year` paid on its previous year's schedule (`group`: (line,
+@@ -20932,11 +20963,19 @@ class Detector:
+             ev["second_payer"] = True
+             title = self._second_payer_takeback_title(p, day, cents, grp, code)
+         else:
+-            title = f"{code} paid, then taken back by {grp} on {day}: find out why, then dispute or bill the right payer"
++            title = f"{code} paid, then taken back by {grp} on {day}: find out why" + (
++                f"; {self._takeback_step(p)}" if self._takeback_step(p) else ", then dispute or bill the right payer")
+         self._emit("TAKEBACK", "fees", "high" if cents >= 500000 else "medium", "review", title,
+                    None, cents, cents, None, None, ev, key_parts=(p["line_key"],), claim=base, resolved_by=resolved_by)
+         self.taken_listed.add(p["line_key"])
+ 
++    @staticmethod
++    def _takeback_step(p) -> str | None:
++        """What the payer of a line it took back still takes past its window to dispute that, in its rule's own words
++        (codes' takeback_step: Kentucky Medicaid's corrected or new claim within 12 months of the service), or None."""
++        plan = p.get("plan") or (p.get("contract_class") or "").strip() or None
++        return appeal_rule(p.get("payer_group"), p.get("payer_kind"), **rule_facts(p, plan=plan)).get("takeback_step")
++
+     def _second_payer_takeback_title(self, p, day: str, cents: int, grp: str, code) -> str:
+         """The title of a second payer's share taken back in full. It says bill the patient only as far as the first payer's
+         standing answer left the amount on the patient (states.first_payer_answer, the rule the item's state follows): a first
+@@ -20944,7 +20983,8 @@ class Detector:
+         work, and a Medicaid plan's member is never billed for it (review fx-people, F1's title)."""
+         lead = f"{code}: {grp} paid its share as second payer, then took it back on {day}"
+         if p.get("payer_kind") == "medicaid":
+-            return lead + ": a Medicaid member is not billed for it; find out why, then dispute the takeback"
++            return lead + ": a Medicaid member is not billed for it; find out why" + (
++                f"; {self._takeback_step(p)}" if self._takeback_step(p) else ", then dispute the takeback")
+         from . import states as S
+         # the item as the state reads it: its bill, its line and its service (the 835 rows are read for its services)
+         item = {"finding_id": "_", "signal": "TAKEBACK", "patient_control_number": p.get("patient_control_number"),
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index c465e2b59486bf8dedfc49812212a0e7097e5ebb..808cd9cf98c2495738afd9bcf1c4303ded44d1ee 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -325,6 +325,10 @@ def due_now(signal: str | None, actionable: str | None, carc: str | None, rule:
+     from .states import WORK_AGAIN, _today
+     if rule == "decided_no_appeal" and state == "work_now":
+         return decided_no_appeal_step(dict(item or {}, state_basis=basis), _today(today))
++    if signal == "TAKEBACK" and state == "work_now" and (item or {}).get("late_kind") == "corrected":
++        # past the payer's window to dispute a takeback a corrected or new claim can still go (Kentucky Medicaid: states'
++        # takeback_routes): its state's words say so and by when, where its signal's step still said to dispute it
++        return str(basis or "").strip() or None
+     kind = WORK_AGAIN.get(rule or "")
+     if not kind or work_type(signal, actionable, carc, rule) != kind:
+         return None
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e8bf0cfa2dff75f87bbb56680134e77245b2483d..7f41ff9c4a2e9255c5a72c9158f5071d13534df7 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -4861,18 +4861,24 @@ def _rule_facts(**facts: Any) -> dict:
+     return out
+ 
+ 
+-def _appeal_end(group: str | None, kind: str | None, answered: str | None, svc: str | None, **facts: Any) -> str | None:
++def _appeal_end(group: str | None, kind: str | None, answered: str | None, svc: str | None, taken_back: bool = False,
++                **facts: Any) -> str | None:
+     """The last day to work a line the payer answered on `answered`, as the product dates its item (states.windows, with the
+     plan facts codes.rule_facts gives): the payer's dispute window from that answer, its own limit where later
+     (codes.window_end, codes.legal_deadline); for a payer that takes no appeal of an ordinary claim denial (Kentucky
+-    Medicaid, 907 KAR 1:671) its corrected or new claim's window from the date of service (codes.corrected_rule)."""
++    Medicaid, 907 KAR 1:671) its corrected or new claim's window from the date of service (codes.corrected_rule). A payment
++    it took back (`taken_back`) it does hear a dispute of: the later of the two windows (the owner's decision of 22 Dec 2026,
++    question 1: on the list until the claim's limit, detect._dated)."""
+     try:
+         from . import codes
+         r = codes.appeal_rule(group, kind, **facts)
++        ends = [d for d in (codes.window_end(answered, r), codes.legal_deadline(answered, r)) if d]
+         if r.get("no_appeal"):
+             cr = codes.corrected_rule(group, kind, **facts)
+-            return codes.window_end(svc, cr) if cr and svc else None
+-        ends = [d for d in (codes.window_end(answered, r), codes.legal_deadline(answered, r)) if d]
++            again = codes.window_end(svc, cr) if cr and svc else None
++            if not taken_back:
++                return again
++            ends += [again] if again else []
+         return max(ends) if ends else None
+     except Exception as exc:          # noqa: BLE001  (a rule that cannot date the line dates it by the usual 180 days)
+         _caught(exc, "selfcheck.appeal_end")
+@@ -11837,8 +11843,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         if taken_from is not None:
+             payer, cfi, plan, pid = taken_from[3], taken_from[4], taken_from[5], taken_from[6]
+         grp, kind = _group_kind(payer, cfi)
+-        deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
+-                                                                           paid=True))
++        deadline = _appeal_end(grp, kind, d["day"], key[1], True, **_rule_facts(plan=plan, payer_name=payer, payer_id=pid,
++                                                                                 cfi=cfi, paid=True))
+         if key[2] in ("G2211", "99024"):
+             # detection never chases these codes' takebacks (a post-op visit or G2211 is nothing to pursue, as on a denial):
+             # counted apart, never a line
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 783252a322c3f860923bb71663b69be8c62988ca..4f10a526fdaf2ab35c153797ba19bf24cca4d0f0 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3361,6 +3361,35 @@ def legal_route(f: dict) -> dict | None:
+     return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
+ 
+ 
++def takeback_routes(f: dict, deadline: str | None = None) -> dict | None:
++    """What can still go for a payment the payer took back, where its rule takes a corrected or new claim past its window to
++    dispute the takeback (Kentucky Medicaid, codes' takeback_step; the owner's decision of 22 Dec 2026, question 1):
++    {'dispute': the day to dispute it by, 'dispute_last': the last day the payer hears a dispute, 'claim': the last day for
++    the claim, 'basis': the rule that says so}. None for any other item, or while the two windows are not told apart (the
++    dispute's outlasts the claim's: it is then the item's only window)."""
++    later = legal_route(f) if f.get("signal") == "TAKEBACK" else None
++    if not later or later.get("process") != "corrected":
++        return None
++    due = str(deadline or f.get("appeal_deadline") or "")[:10] or None
++    return {"dispute": due, "dispute_last": _later(due, later.get("own_limit")), "claim": str(later["date"])[:10], "basis": later.get("basis")}
++
++
++def _takeback_work(f: dict, today: str, deadline: str | None) -> str | None:
++    """The work a takeback with two windows takes on `today`, in a sentence's words after what happened (takeback_routes):
++    while the dispute is open, both requests with their days; past it, the claim alone and the day the dispute closed. None
++    for a takeback with its payer's one window."""
++    r = takeback_routes(f, deadline)
++    if not r:
++        return None
++    if r["dispute"] and today <= r["dispute"]:
++        return f": find out why, then dispute it by {day(r['dispute'])}, or send a corrected or new claim by {day(r['claim'])}"
++    if r["dispute_last"] and today <= r["dispute_last"]:
++        return (f": find out why, then dispute it now (its last day is {day(r['dispute_last'])}), or send a corrected or new claim by "
++                f"{day(r['claim'])}")
++    return (f". The window to dispute it closed on {day(r['dispute_last'])}: find out why, then send a corrected or new claim by "
++            f"{day(r['claim'])}")
++
++
+ def row_legal(f: dict) -> str | None:
+     """The payer's own limit for the item's own request, as a row names it beside our target (the Work row's Due cell, the
+     export's File by, Ask's Due words): legal_deadline, or, where that column keeps another request's later limit
+@@ -7667,6 +7696,9 @@ def _decide(fx: dict, today: str) -> dict:
+                     return put("work_now", "fees", lead + why + ": find out why, then dispute or bill the right payer")
+                 if not past_all:
+                     res["appeal_block"] = "fees"
++                    can = _takeback_work(f, today, deadline)
++                    if can:
++                        return put("work_now", "fees", f"{paid}. A Medicaid member is not billed for it{can}, or find the plan that covered the day")
+                     return put("work_now", "fees", paid + ": a Medicaid member is not billed for it; find out why, then dispute the takeback "
+                                "or find the plan that covered the day")
+         if sig == "FEE_SKIM":
+@@ -7677,8 +7709,10 @@ def _decide(fx: dict, today: str) -> dict:
+             return expired()
+         res["appeal_block"] = "fees"
+         if isinstance(tb, dict) and tb.get("date"):
+-            return put("work_now", "fees", f"Paid, then taken back by {grp or 'the payer'} on {day(tb['date'])}: find out why, then dispute "
+-                       "or bill the right payer")
++            lead = f"Paid, then taken back by {grp or 'the payer'} on {day(tb['date'])}"
++            can = _takeback_work(f, today, deadline)
++            return put("work_now", "fees", lead + (f"{can}, or bill the right payer" if can else
++                                                   ": find out why, then dispute or bill the right payer"))
+         return put("work_now", "fees", "A takeback to match to the payer's overpayment letter, and to dispute if it was not owed"
+                    if sig == "TAKEBACK" else "A payment fee the payer's vendor took: ask for standard EFT with no fee")
+     if sig == "REMIT_NOT_POSTED":
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index f947c40a6a7330a8c8f6a5de7b8d833298b5be94..ba7c89dc79a8259078608f8ef3a888170c174bdc 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1532,7 +1532,12 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
+     elif rule in ("owner_decision", "fees") or (f.get("signal") in S.CONTRACT + S.FEES and rule != "person_started"
+                                                  and not (f.get("signal") == "TAKEBACK" and rule == "follow_up_due")):
+         ns = _mark(rows, "raised", "own_remit", limit=2)
+-        sent = f"{st.get('state_basis')}: {f.get('title') or ''} {_refs(ns)}."
++        said = str(st.get("state_basis") or "")
++        if S.takeback_routes(f):        # its title says the same again: the state's words alone, which name what can still go today
++            what = f.get("procedure_code") or "The claim"
++            sent = (f"{what} was p{said[1:]}" if said.startswith("Paid,") else f"{what}: {said}") + f" {_refs(ns)}."
++        else:
++            sent = f"{said}: {f.get('title') or ''} {_refs(ns)}."
+     else:
+         sent, ns, strength, why = _work_now_sentence(conn, fx, story, st, t)
+     dup = _duplicates(conn, f)
+@@ -3202,6 +3207,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+         action = ("Ask the payer or its payment vendor for standard EFT with no fee, and for the fees withheld back." if sig == "FEE_SKIM" else
+                   "Match the takeback to the payer's overpayment letter; if it was not owed, dispute it; either way post it in EMA as a "
+                   "takeback on the claim its reference names, so EMA's balance is right.")
++        two = S.takeback_routes(f, st.get("deadline"))
++        if two:
++            action, more = _takeback_routes_step(f, two, t)
++            steps += more
++            if two.get("dispute_last") and t > two["dispute_last"]:
++                deadline, basis = two["claim"], two["basis"]        # the one request left, dated by its own limit
+         who = "Billing lead"
+         buttons += ["build_packet", "copy_instructions", "mark_sent"] if sig == "FEE_SKIM" else ["copy_instructions", "mark_posted", "mark_sent"]
+     elif route == "call":
+@@ -4430,6 +4441,27 @@ def _reversed_share_step(f: dict, st: dict, tot: dict, rs: dict):
+     return action, steps, "Patient accounts", owed, extra
+ 
+ 
++def _takeback_routes_step(f: dict, two: dict, today: str) -> tuple[str, list[str]]:
++    """The next step of a takeback whose payer still takes a corrected or new claim past its window to dispute it (Kentucky
++    Medicaid: states.takeback_routes; the owner's decision of 22 Dec 2026, question 1): (the action, its steps). While the
++    dispute is open both are named, each by its day; past it only the claim, never the dispute."""
++    grp = f.get("payer_group") or "the payer"
++    member = " Do not bill the patient: a Medicaid member is not billed for it." if S._ev(f).get("second_payer") else ""
++    claim = f"send a corrected or new claim by {day(two['claim'])}"
++    last = two.get("dispute_last")
++    why = (f"Read why {grp} took it back: its overpayment letter, its portal, or a call that gives the claim number and the remittance of "
++           f"{day(f.get('payment_date'))}.")
++    if last and today <= last:
++        by = f"by {day(two['dispute'])}" if two.get("dispute") and today <= two["dispute"] else f"now (its last day is {day(last)})"
++        action = f"Find out why {grp} took this payment back. If it was not owed, dispute it {by}; if the claim was wrong, {claim}.{member}"
++    else:
++        action = (f"Find out why {grp} took this payment back, fix what it names, and {claim}.{member} Do not dispute the takeback: "
++                  f"{_poss(grp)} window for that closed on {day(last)}.")
++    return action, [why, f"The limit for the claim: {_short(two.get('basis') or '', 200)}.",
++                    "If another payer covered the day, bill that payer instead, inside its own filing limit.",
++                    "Either way post the takeback in EMA on the claim its reference names, so EMA's balance is right."]
++
++
+ def _second_share_taken_back_step(f: dict, st: dict, tb: dict):
+     """A second payer's share taken back in full (F1's money-2, routed to F5; states._decide gives it the rule bill_patient,
+     never for a Medicaid plan, whose share is not its member's): the coinsurance it had paid is the patient's again unless
+diff --git a/tests/test_kentucky_medicaid_takebacks.py b/tests/test_kentucky_medicaid_takebacks.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..52dd5e9b831909ac1422255704a0210903aecc19
+--- /dev/null
++++ b/tests/test_kentucky_medicaid_takebacks.py
+@@ -0,0 +1,149 @@
++"""
++Kentucky Medicaid takebacks stay on the list for the 12 months a corrected or new claim can go in (the owner's decision of
++22 Dec 2026, question 1: TB11 of plans/progress/money-gaps.md).
++
++Kentucky Medicaid (fee-for-service) gives 30 days to dispute an overpayment it takes back (907 KAR 1:671), and takes a
++corrected or new claim within 12 months of the date of service (907 KAR 1:673). The dispute was the only window RemitWatch
++gave a takeback, so its item was closed as lost 35 days after the money left, while the self-audit still counted the money
++as recoverable. Both now keep it until the last day of the later of the two, and the words say which request can still go.
++
++Invented data only (tests/test_takebacks_and_recoveries.World's remittance files: a made-up claim id, member and amounts).
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import insights, selfcheck as sc, story  # noqa: E402
++from remitwatch.detect import Detector  # noqa: E402
++from tests.review3.r3helpers import sv  # noqa: E402
++from tests.test_audit_money_rules import audit, gaps  # noqa: E402
++from tests.test_audit_more_takebacks import _answer_as  # noqa: E402
++from tests.test_features import clean_visits  # noqa: E402
++from tests.test_takebacks_and_recoveries import World  # noqa: E402
++
++BILL, PCN = "CB0000300", "CB0000300C024"
++KY = dict(payer="KENTUCKY MEDICAID", payer_id="KYMCD")
++ANTHEM_KY = dict(payer="ANTHEM KENTUCKY MEDICAID TEST", payer_id="AKMTS")
++# the visit is of Apr 1, 2026: a corrected or new claim goes in until Apr 1, 2027
++CLOSES = "2027-04-01"
++
++
++@pytest.fixture(params=["file", "compact"])
++def world(tmp_path, request):
++    w = World(tmp_path, request.param)
++    yield w
++    w.store.close()
++
++
++def taken_back(w: World, who: dict = KY, *, paid_on: str = "20260520", taken_on: str = "20260610", status: str = "1") -> None:
++    """C024's 99214 (Apr 1) paid $117.60 on `paid_on` and taken back whole on `taken_on`, never answered again."""
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **who)
++    paid = sv("99214", "223.65", "117.60", 1, "CAS*CO*45*106.05~", allowed="117.60")
++    w.remit([_answer_as(PCN, status, "223.65", "117.60", paid, "MC", ctl="PC300B")], paid_on, **who)
++    taken = sv("99214", "-223.65", "-117.60", -1, "CAS*CO*45*-106.05~")
++    w.remit([_answer_as(PCN, "22", "-223.65", "-117.60", taken, "MC", ctl="PC300B")], taken_on, **who)
++
++
++def item_on(w: World, today: str) -> dict:
++    """The TAKEBACK of the bill as an analysis on `today` leaves it."""
++    Detector(w.store, run_id=f"r{today}", today=today).run()
++    rows = [r for r in w.rows("signal = 'TAKEBACK' AND COALESCE(stale, 0) = 0") if r["patient_control_number"] == PCN]
++    assert len(rows) == 1
++    return rows[0]
++
++
++def audit_line(w: World, today: str) -> list[tuple]:
++    """The audit's lines of the bill on `today`: (list, cents, deadline, payer group)."""
++    audit(w.store.conn, today)
++    return [(lst, g["cents"], g.get("deadline"), g.get("payer_group")) for lst in sc.AUDIT_LISTS
++            for g in gaps(w.store.conn, "takebacks", lst) if g["key"].startswith(BILL)]
++
++
++def step(w: World, r: dict, today: str) -> dict:
++    """The item's next step in its drawer."""
++    return story.explain(w.store.conn, r["finding_id"], ledger=None, today=today)["next_step"]
++
++
++def words(w: World, r: dict, today: str) -> str:
++    """Everything the item's drawer tells a biller: the verdict, the next step and its steps."""
++    x = story.explain(w.store.conn, r["finding_id"], ledger=None, today=today)
++    return " ".join([str(x["verdict"]["sentence"]), str(x["next_step"]["action"])] + [str(s) for s in x["next_step"].get("steps") or []])
++
++
++def test_inside_the_30_days_the_dispute_is_named_with_the_later_claim(world):
++    """On Jun 20 the 30 days to dispute are open (to Jul 10): the item is due by them, and its words name the corrected or
++    new claim that can go until Apr 1, 2027 too."""
++    taken_back(world)
++    r = item_on(world, "2026-06-20")
++    assert (r["work_state"], r["appeal_deadline"], r["closes_on"]) == ("work_now", "2026-07-10", CLOSES)
++    said = words(world, r, "2026-06-20")
++    assert "dispute" in said and "Jul 10, 2026" in said
++    assert "corrected or new claim" in said and "Apr 1, 2027" in said
++
++
++def test_past_the_30_days_it_stays_on_the_list_for_a_corrected_or_new_claim(world):
++    """On Sep 20 the dispute is over (its last day was Jul 15) and a corrected or new claim can still go. The item closed as
++    lost to its deadline on Jul 16, and the self-audit counted its $117.60 as missed."""
++    taken_back(world)
++    r = item_on(world, "2026-09-20")
++    assert (r["work_state"], r["closes_on"], r["late_until"], r["late_kind"]) == ("work_now", CLOSES, CLOSES, "corrected"), r["state_basis"]
++    assert audit_line(world, "2026-09-20") == [("listed", 11760, CLOSES, "Medicaid KY")]
++    said = words(world, r, "2026-09-20")
++    assert "corrected or new claim" in said and "Apr 1, 2027" in said and "Jul 15, 2026" in said
++    # nothing tells the biller to dispute it now: that window is over, and the step is dated by the claim's own limit
++    assert "if it was not owed, dispute it" not in said.lower() and "then dispute" not in said
++    assert "Do not dispute the takeback" in said
++    assert step(world, r, "2026-09-20")["deadline"] == CLOSES
++
++
++@pytest.mark.parametrize("today, state, lst", [("2027-04-01", "work_now", "listed"), ("2027-04-02", "expired", None)])
++def test_it_leaves_the_list_the_day_after_the_12_months(world, today, state, lst):
++    """Its last day is Apr 1, 2027, on the list and in the audit alike; the next day it is over for both."""
++    taken_back(world)
++    r = item_on(world, today)
++    assert r["work_state"] == state, r["state_basis"]
++    assert [x[0] for x in audit_line(world, today) if x[0] in ("gap", "listed", "held")] == ([lst] if lst else [])
++
++
++@pytest.mark.parametrize("today, state, lst", [("2027-04-20", "work_now", "listed"), ("2027-05-05", "expired", None)])
++def test_a_takeback_near_the_year_end_keeps_its_own_30_days(world, today, state, lst):
++    """Taken back on Mar 25, 2027, a week before the 12 months end: the dispute (30 days, with 5 more for the mail) closes
++    after the claim's limit, on Apr 29, and is the last window, on both sides. The audit had dated it by the claim's
++    limit alone."""
++    taken_back(world, taken_on="20270325")
++    r = item_on(world, today)
++    assert (r["work_state"], r["closes_on"]) == (state, "2027-04-29"), r["state_basis"]
++    got = [x for x in audit_line(world, today) if x[0] in ("gap", "listed", "held")]
++    assert got == ([(lst, 11760, "2027-04-29", "Medicaid KY")] if lst else [])
++
++
++def test_another_payers_takeback_keeps_its_own_window(world):
++    """A Kentucky Medicaid managed care plan hears a dispute of a takeback in its own days and nothing here changes it: no
++    corrected claim is named."""
++    taken_back(world, ANTHEM_KY)
++    r = item_on(world, "2026-07-01")
++    assert r["work_state"] == "work_now" and r["late_until"] is None
++    assert "corrected or new claim" not in words(world, r, "2026-07-01")
++
++
++def test_a_second_payers_share_stays_too_and_the_member_is_not_billed(world):
++    """Kentucky Medicaid's share as second payer, taken back: the same 12 months, and the member is still never billed."""
++    taken_back(world, status="2")
++    r = item_on(world, "2026-09-20")
++    assert (r["work_state"], r["closes_on"]) == ("work_now", CLOSES), r["state_basis"]
++    said = words(world, r, "2026-09-20")
++    assert "corrected or new claim" in said and "Bill the patient" not in said
++
++
++def test_the_rows_step_names_the_claim_once_the_dispute_is_over(world):
++    """The Work row and the export read the same: past the 30 days, the step is the corrected or new claim, never the
++    dispute."""
++    taken_back(world)
++    r = item_on(world, "2026-09-20")
++    due = insights.due_now(r["signal"], r["actionable"], r["carc"], r["state_rule"], r["state_basis"], r["work_state"], r, "2026-09-20")
++    assert due and "send a corrected or new claim by Apr 1, 2027" in due and "then dispute" not in due
+-- 
+2.43.0
+
