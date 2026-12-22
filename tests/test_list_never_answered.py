@@ -663,8 +663,8 @@ def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate
 @pytest.mark.parametrize("kind", KINDS)
 def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
-    page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count
-    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure. The panel names no claim, and
+    page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the items on Work
+    now (the release review's patient-2; the dashboard's copy holds them too), and Ask reads the same figure. The panel names no claim, and
     the biller's guide says so instead of promising names it does not give (the second review of 11 Dec 2026, R2-3).
     Release 1 (the lead's decision of 14 Dec 2026): the rule takes no claim off the list, so the count stays a count, now
     of the claims kept on the list for a person to check the plan's answer, and the panel, Ask and the guide say so."""

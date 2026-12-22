@@ -211,6 +211,36 @@ def test_a_bonus_and_a_claims_money_on_one_claim_leave_the_rest_to_post(kind):
     assert (moved.get("moved_n"), moved.get("moved_cents")) == (1, 1000), moved
 
 
+def test_a_bonus_on_a_large_check_is_weighed_beyond_1_dollar_never_within_half_a_percent(kind):
+    """The check above, made large (release 2's merge of NP12, tests/test_audit_unposted_more.py: a check is posted in full
+    only within $1): it also pays bill 963's 99215 $9,860, which EMA posted in full. With the bonus in its sum the check
+    is $20 short of EMA's $10,025: inside C4's 0.5% share of $10,045 ($50.22), beyond $1. The bonus is weighed as on the
+    small check, and bill 962's $20 is money to post, the $10 on bill 961 a posting to move. Within the share, the bonus
+    was never weighed: the check read over-posted, and bill 962's $20 was hidden among the postings to move."""
+    c = kind.conn
+    span(c)
+    tk = check(c, "2026-09-01", [("ZZ00T0961", SVC2, "99213", 85), ("ZZ00T0962", SVC2, "99212", 55),
+                                 ("ZZ00T0963", SVC2, "99215", 9860)])
+    bonus_claim(c, tk, "QUALITYBONUS", 45)
+    ema_check(c, "CHK-961", "2026-09-05", "2026-09-05", trace_key=tk, cents=1002500)
+    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", charges=20000, ins_charges=20000, ins_paid=14000, balance=6000,
+             status_class="paid")
+    ema_line(c, 962, svc=SVC2, cpt="99212", bill="ZZ00T0962", ins_paid=2500, balance=12500, status_class="pending")
+    ema_line(c, 963, svc=SVC2, cpt="99215", bill="ZZ00T0963", charges=986000, ins_charges=986000, ins_paid=986000, balance=0,
+             status_class="paid")
+    _claims_with_links(c, tk, "CHK-961", {(961, "ZZ00T0961", "99213"): 140, (962, "ZZ00T0962", "99212"): 25,
+                                          (963, "ZZ00T0963", "99215"): 9860})
+    kind.reopen()
+    of, checks = sc._whole_checks(kind.conn, [tk])
+    got = checks[of[tk]]
+    assert (got["paid"], got["posted"], got["short"], got["full"]) == (1004500, 1002500, 2000, False), got
+    a = audit(kind.conn, AFTER)
+    got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert got == [("ZZ00T0962|2026-08-20|99212", "posted_short", 2000)], got
+    moved = a["rows"].get("posted_elsewhere") or {}
+    assert (moved.get("moved_n"), moved.get("moved_cents")) == (1, 1000), moved
+
+
 @pytest.mark.parametrize("zero_line", [False, True], ids=["claim_lists_its_own_line", "claim_lists_a_line_at_0"])
 def test_a_line_the_check_paid_nothing_never_holds_its_bonus(kind, zero_line):
     """The audit's whole-check reading on detection's own-line rule (ema_checks.bonus_on_claims): a check pays bill 991's

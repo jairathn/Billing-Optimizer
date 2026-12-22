@@ -164,6 +164,11 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
     "CREDIT_BALANCE": ("Insurance paid more than was owed", "Decide with the owner: refund the payer, or let it recoup. Medicare credits are due back within 60 days."),
 }
 STATUS_LABELS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
+# A claim the never-answered check lists on evidence that says otherwise (ema_checks.unanswered_claims): the payer answered
+# its other lines, or EMA last called it Rejected or not sent, so it may never have reached the payer. "Sent, and the payer
+# never answered" is untrue of both (what_happened)
+ANSWERED_IN_PART_LABEL = "The payer answered part of the claim and never the rest"
+NEVER_REACHED_LABEL = "Rejected or not sent when EMA last showed it, and never answered"
 # The same findings in six words or fewer, for list rows and the recurring causes; the full label above is the tooltip and
 # the item's title.
 SHORT_LABELS: dict[str, str] = {
@@ -239,18 +244,105 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     return own
 
 
-def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None) -> str | None:
+# The words of the work a later window takes, in a decision's sentence (decided_no_appeal_step), by the window's kind
+# (states.windows' process, findings.late_kind)
+LATE_REQUEST = {"corrected": "send a corrected claim", "appeal": "dispute the payer's answer",
+                "reopening": "ask Medicare for a reopening (a clerical error only)"}
+
+
+def _own_request(item: dict) -> tuple[str, str, str]:
+    """An item's own request in the words that end "if not, ...": (what to do, its kind among states.windows' processes,
+    what its own last day closed). An appeal, or what takes its place: a corrected claim where one fixes the denial, a
+    corrected or new claim to a payer that takes no appeal (Kentucky Medicaid), the reopening or the new claim a Medicare
+    Part B denial is dated by (it takes no corrected claims), and the claim itself, or the bill, where no answer was given."""
+    from .appeals import _medicare_route
+    from .states import CLAIM_SIGNALS, no_appeal
+    sig = item.get("signal")
+    if SIGNAL_WORK.get(sig or "") == "chase":
+        return "ask the payer where it stands", "first_filing", "the limit to file the claim passed"
+    if sig in CLAIM_SIGNALS:
+        return "send the claim", "first_filing", "the limit to file the claim passed"
+    if SIGNAL_WORK.get(sig or "") == "bill":
+        return "bill the second payer", "first_filing", "the limit to file the claim passed"
+    if no_appeal(item):
+        return "send a corrected or new claim", "corrected", "the limit for a corrected or new claim passed"
+    if item.get("actionable") == "correct_and_resubmit":
+        route = _medicare_route(item) if item.get("payer_kind") == "medicare" else None
+        if route == "reopening":
+            return "ask Medicare for a reopening", "reopening", "the year to ask for a reopening ended"
+        if route == "new_claim":
+            return "send a new claim", "corrected", "the limit to send a new claim passed"
+        if route is None:
+            return "send the corrected claim", "corrected", "the limit for a corrected claim passed"
+    return "appeal", "appeal", "the window to appeal closed"
+
+
+def decided_no_appeal_step(item: dict, today: str) -> str:
+    """What to do on a decision not to appeal that EMA's billing note records beside other work, in Work now (states'
+    decided_no_appeal): confirm the decision and Let go, or do the work that can still go, by its own day. One sentence,
+    worked out from the item's own windows, for the drawer (story's decide step), the export, Ask and the item's What to do
+    box (the release review's story_export-3): the item's own request (_own_request) by our target while it is open, then by
+    its own last day (states.row_legal), and past that the later window still open, with the one that closed. It said to
+    appeal by whatever day the row was dated by: Kentucky's Anthem Medicaid takes a corrected claim for months after its
+    window to appeal closed, so a biller read "appeal by Apr 1, 2027" where the appeal closed on Sep 12 and only a corrected
+    claim could still go (the gate review, r1left-3). A row older than the day its own limit passed names no later window
+    yet: its last day, and what closed."""
+    from .appeals import UNCONFIRMED_LIMIT_NEXT, limit_unconfirmed
+    from .states import day, row_legal
+    target, legal, closes, until = (str(x)[:10] if x else None for x in (item.get("appeal_deadline"), row_legal(item),
+                                                                        item.get("closes_on"), item.get("late_until")))
+    lead = f"{str(item.get('state_basis') or '').strip().rstrip('.')}. If that decision stands, Let go with that reason; if not, "
+    act, process, shut = _own_request(item)
+    if not target:
+        return lead + ("appeal it." if act == "appeal" else f"{act}.")
+    own = next((d for d in (target, legal) if d and d >= today), None)
+    if own:
+        return f"{lead}{act} by {day(own)}."
+    passed = max(d for d in (target, legal) if d)
+    late = item.get("late_kind") if until and until >= today else None
+    by = until if late else closes if closes and closes >= today else None
+    if not by:
+        return f"{lead}nothing can be sent any more: its last window closed on {day(max(d for d in (passed, closes) if d))}."
+    if late == process:
+        return f"{lead}{act} by {day(by)}."
+    # (a corrected-claim limit RemitWatch only estimates is said so, as every other place says it: appeals.limit_unconfirmed)
+    check = f" {UNCONFIRMED_LIMIT_NEXT}" if late == "appeal" and process == "corrected" and limit_unconfirmed(item) else ""
+    return f"{lead}{LATE_REQUEST.get(late or '', 'act')} by {day(by)}: {shut} on {day(passed)}.{check}"
+
+
+def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None,
+            state: str | None = None, item: dict | None = None, today: str | None = None) -> str | None:
     """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
     for it): its state's own words, which say what happened and what is due now (its row shows them on hover, and its
     panel's next step starts from them), else that kind's short words. None for any other item: its signal's step says
     what to do (SIGNAL_LABELS), and a claim no payer ever answered keeps "Chase the payer" and its step. The Worklist's
     export, Ask's item and the item's What to do box say these words, never the first step of the item's first problem
-    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer")."""
-    from .states import WORK_AGAIN
+    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer").
+    A decision not to appeal in Work now (`state`) says to confirm it, or what can still go and by when, read from its row
+    (`item`) on the practice's day (`today`; decided_no_appeal_step): its signal's step was the appeal alone, so a biller
+    working from the export or Ask appealed a claim a person had decided not to appeal (the release review's
+    story_export-3)."""
+    from .states import WORK_AGAIN, _today
+    if rule == "decided_no_appeal" and state == "work_now":
+        return decided_no_appeal_step(dict(item or {}, state_basis=basis), _today(today))
     kind = WORK_AGAIN.get(rule or "")
     if not kind or work_type(signal, actionable, carc, rule) != kind:
         return None
     return str(basis or "").strip() or next(t["short"] for t in WORK_TYPES if t["key"] == kind)
+
+
+def what_happened(f: dict) -> str | None:
+    """What happened to an item in plain words, for the Worklist export and Ask: its signal's label, except a never-answered
+    item whose evidence (parsed, or as the store keeps it) says the payer answered part of the claim, or that EMA last called
+    it Rejected or not sent. None for a signal with no label."""
+    from .states import _ev
+    if f.get("signal") == "NO_ANSWER":
+        ev = _ev(f)
+        if ev.get("never_reached"):
+            return NEVER_REACHED_LABEL
+        if ev.get("answered_in_part"):
+            return ANSWERED_IN_PART_LABEL
+    return (SIGNAL_LABELS.get(f.get("signal") or "") or (None,))[0]
 
 
 def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
@@ -858,7 +950,9 @@ def unanswered_weeks(conn: sqlite3.Connection) -> dict:
     send (the item's evidence 'sent_837'), against the claims the 837s show sent that week (detect.WAITING_837_META's
     sent_by_week): {"weeks": [{"week", "unanswered", "cents", "sent", "share", "payers": [[group, n]]}], "usual_share",
     "stand_out": [the weeks that stand out]}. Both sides count the same claims, the 837s' sends: a claim no 837 carried
-    (EMA's exports alone date it) is in neither, so a week never shows more claims unanswered than sent (fx-837-r2-7).
+    (EMA's exports alone date it) is in neither, so a week never shows more claims unanswered than sent (fx-837-r2-7). A
+    claim its payer answered in part, listed for the lines it left open (evidence 'answered_in_part': NA9, NA1), reached
+    the payer: it is no sign of a lost batch and is not counted as unanswered here.
     Reads only the findings and the meta, so the dashboard's copy shows it too."""
     from .detect import WAITING_837_META, week_of
     from . import runlog
@@ -874,9 +968,12 @@ def unanswered_weeks(conn: sqlite3.Connection) -> dict:
         rows = []
     for ev, cents, grp in rows:
         try:
-            s837 = (json.loads(ev or "{}") or {}).get("sent_837")
+            ev = json.loads(ev or "{}") or {}
+            if ev.get("answered_in_part"):
+                continue
+            s837 = ev.get("sent_837")
             day = s837.get("day") if isinstance(s837, dict) else None
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, AttributeError) as exc:
             runlog.caught(exc, "insights.unanswered_weeks")
             day = None
         wk = week_of(day)
@@ -921,7 +1018,8 @@ def _waiting_837(conn: sqlite3.Connection) -> list[dict]:
             "here, not named.") if un.get("n") else ""
     reps = w.get("ema_reports") if isinstance(w.get("ema_reports"), dict) else {}
     said = {"rejected": "EMA's reports call rejected", "no_answer": "Production shows no answer to yet",
-            "not_sent": "EMA's reports call never sent", "print_batch": "never left EMA's print batch and are not late yet"}
+            "not_sent": "EMA's reports call never sent", "print_batch": "never left EMA's print batch and are not late yet",
+            "left_out": "were answered by a remittance that left some of their lines out"}
     rep = "; ".join(f"{int(v.get('n') or 0):,} (${int(v.get('billed_cents') or 0) / 100:,.2f}) {said.get(k, k)}"
                     for k, v in sorted(reps.items()) if isinstance(v, dict) and v.get("n"))
     return [{"key": "waiting_837", "ok": True, "n": n, "cents": cents, "first_due": w.get("first_due"), "last_due": w.get("last_due"),
@@ -959,6 +1057,9 @@ def _unanswered_weeks_item(conn: sqlite3.Connection) -> list[dict]:
 UNSEEN_WORDS = {
     "no_ema_reports": "no EMA report is in the store yet, so nothing can show the payer's answer",
     "payer_remittances_stop": "the payer's remittances stop before the claim was due, so no 835 can show its answer",
+    "production_stale": "EMA's newest Production report is more than 14 days old, so it cannot show whether the payer answered",
+    "payer_quiet": ("the payer has posted nothing in EMA in the 30 days before the newest Production report, so EMA cannot show "
+                    "whether it answered"),
     "ambiguous": "EMA holds several claims with the same date, code and charge, and nothing says which is this one",
     "before_ema_reports": "the service is older than every EMA report in the store",
     "second_payer_not_matched": "the claim went to the visit's second payer, and EMA files the visit under its first payer",

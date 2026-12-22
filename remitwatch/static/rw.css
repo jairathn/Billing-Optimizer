@@ -1758,6 +1758,7 @@ a.rs-fig:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; 
   border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
 .rs-week.is-none { color: var(--text-3); border-style: dashed; }
 .rs-week.is-safe { border-color: var(--warning); }
+.rs-week.is-rules { border-left: 3px solid var(--text-2); }   /* the first week counted by other rules than the weeks before it */
 .rs-wk-v { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); }
 .rs-wk-s { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
 .rs-sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-10); margin-top: var(--sp-5); }

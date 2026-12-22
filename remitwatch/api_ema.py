@@ -645,7 +645,8 @@ def data(user: str = Depends(_user)):
             tab = policy_table(c)
             tot = tab["totals"]
             out["policy"] = {"patterns": len(tab["patterns"]), "cents": tot["cents"], "appealable_cents": tot["appealable_cents"],
-                             "legal_only_cents": tot["legal_only_cents"], "accepted": tot["accepted"], "decide": tot["decide"],
+                             "legal_only_cents": tot["legal_only_cents"], "later_only": tot.get("later_only") or 0,
+                             "later_only_cents": tot.get("later_only_cents") or 0, "accepted": tot["accepted"], "decide": tot["decide"],
                              "contractual": tot["contractual"], "at": tab["run_at"]}
         except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
             out["policy"] = {"error": _fault(exc)}
@@ -1007,30 +1008,38 @@ def _why_of(key: str, ev: dict | None) -> dict:
 
 def decide_totals(c: sqlite3.Connection) -> dict:
     """The codes a payer almost never pays that wait for the owner's decision (no person decided them): their count, the
-    denials the run set aside and those denials' dollars. What the policy page's totals.decide says, from meta alone (so
-    Today does not count the whole table)."""
+    denials the run set aside and those denials' dollars, with the lines a remittance left out (NA1: 'left_out_n' of them,
+    on no list until the owner decides). What the policy page's totals.decide says, from meta alone (so Today does not
+    count the whole table)."""
     stored = _meta(c, "ema:policy_summary", {}) or {}
     decided = _meta(c, "ema:writeoff_policy", {}) or {}
     decided = decided if isinstance(decided, dict) else {}
     waiting = [p for k, p in _payer_policies(c, stored if isinstance(stored, dict) else {}).items()
                if not (isinstance(decided.get(k), dict) and decided[k].get("decision"))]
-    return {"patterns": len(waiting), "items": sum(int(p.get("n") or 0) for p in waiting), "cents": sum(int(p.get("cents") or 0) for p in waiting)}
+    left = sum(int(p.get("left_out_n") or 0) for p in waiting)
+    return {"patterns": len(waiting), "items": sum(int(p.get("n") or 0) for p in waiting) + left,
+            "cents": sum(int(p.get("cents") or 0) + int(p.get("left_out_cents") or 0) for p in waiting), **({"left_out_n": left} if left else {})}
 
 
 def _blank(key: str) -> dict:
     return {"pattern": key, "items": 0, "cents": 0, "appealable": 0, "appealable_cents": 0, "legal_only": 0, "legal_only_cents": 0,
-            "auto": 0, "at_posting": 0, "rule_proven": 0, "by_policy": 0, "open": 0, "upper_n": 0, "upper_cents": 0}
+            "later_only": 0, "later_only_cents": 0, "auto": 0, "at_posting": 0, "rule_proven": 0, "by_policy": 0, "open": 0, "upper_n": 0, "upper_cents": 0}
 
 
 def policy_table(c: sqlite3.Connection) -> dict:
     """The owner's write-off policy table (O11), one row per key the owner decides:
       - write-off patterns (kind write_off): every live item EMA wrote off, by the pattern the run recorded on it, counted
         now (so a count equals the list it opens), with what is still appealable: open items inside the safe date or the
-        payer's own limit (orchestrator decision 2: past the safe date, one at a time; `legal_only` is that part);
-        undecided means pursue (the items stay in Work now);
+        payer's own limit for the item's own request (orchestrator decision 2: past the safe date, one at a time;
+        `legal_only` is that part), as the list dates them; what only a later window still holds (`later_only`: a corrected
+        claim after the window to appeal, a dispute, a reopening) is counted apart, since it can still be recovered when the
+        owner decides; undecided means pursue (the items stay in Work now);
       - the codes a payer almost never pays (kind payer_policy), as the run folded them (meta ema:payer_policy): their
         denials stay in Work now, pursued in a batch per payer, until the owner accepts the pattern (PLAN decision 14:
-        never accepted by default; the owner's decision 16: pursue at any win rate), so an undecided one is 'pursue';
+        never accepted by default; the owner's decision 16: pursue at any win rate), so an undecided one is 'pursue'. The
+        lines a remittance of the payer left out (NA1) have no denial to appeal: 'left_out_n' and 'left_out_cents' count
+        them, on no list until the owner chooses Pursue, and such a row waits for the decision (totals.decide, first in
+        the table);
       - the reasons EMA posts as contractual (kind contractual, PLAN decision 3: 'group|||reason'), from the live
         EMA_DENIAL_AS_CONTRACTUAL items, their written-off dollars said apart (outside every money total).
     The archive's later-paid share comes from what the run stored (meta ema:policy_summary); the decision from meta
@@ -1046,17 +1055,24 @@ def policy_table(c: sqlite3.Connection) -> dict:
     pats: dict[str, dict] = {}
     if {"ema_outcome", "evidence"} <= fcols:
         w, params = _pattern_where(c)
-        # still appealable: the safe date, or the payer's own limit where it is later (legal_deadline)
-        last = "MAX(appeal_deadline, COALESCE(legal_deadline, appeal_deadline))" if "legal_deadline" in fcols else "appeal_deadline"
+        # still appealable: the safe date, or the payer's own limit where it is later, as the list below dates the row
+        # (states.row_legal_sql). The column may keep another request's later limit: the page counted an appeal that closed on
+        # Sep 12 as "only by the payer's own limit" until the corrected-claim limit of the next Apr 1 (the release review of
+        # 22 Dec 2026). What such a window alone still holds is `later`, by the last day the run kept (closes_on)
+        from .states import row_legal_sql
+        own = (row_legal_sql() if "actionable" in fcols else "legal_deadline") if "legal_deadline" in fcols else "NULL"
+        last = f"MAX(appeal_deadline, COALESCE({own}, appeal_deadline))"
         today = _today()            # the practice's day, never SQL's date('now') (UTC)
-        legal = f"(appeal_deadline < '{today}' AND legal_deadline >= '{today}')" if "legal_deadline" in fcols else "0"
+        legal = f"(appeal_deadline < '{today}' AND {last} >= '{today}')"
+        later = f"({last} < '{today}' AND closes_on >= '{today}')" if "closes_on" in fcols else "0"
         todo = "status IN ('open','in_progress')"
-        for (key, n, cents, appealable, appealable_cents, legal_n, legal_cents, auto, at_posting, proven, by_policy, open_n, upper_n,
-             upper) in c.execute(
+        for (key, n, cents, appealable, appealable_cents, legal_n, legal_cents, later_n, later_cents, auto, at_posting, proven,
+             by_policy, open_n, upper_n, upper) in c.execute(
                 f"""SELECT json_extract(evidence, '$.writeoff_pattern') k, COUNT(*), COALESCE(SUM(shortfall_cents),0),
                            SUM({todo} AND {last} >= '{today}'),
                            COALESCE(SUM(CASE WHEN {todo} AND {last} >= '{today}' THEN shortfall_cents END),0),
                            SUM({todo} AND {legal}), COALESCE(SUM(CASE WHEN {todo} AND {legal} THEN shortfall_cents END),0),
+                           SUM({todo} AND {later}), COALESCE(SUM(CASE WHEN {todo} AND {later} THEN shortfall_cents END),0),
                            SUM(ema_outcome = 'auto_written_off'), SUM(written_off_when = 'at_posting'),
                            SUM(ema_writeoff_evidence = 'rule_proven'), SUM(ema_outcome = 'written_off_by_policy'),
                            SUM({todo}),
@@ -1065,6 +1081,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
                     FROM findings WHERE {w} GROUP BY k""", params):
             pats[key] = dict(_blank(key), kind="write_off", items=n, cents=cents, appealable=appealable or 0,
                              appealable_cents=appealable_cents or 0, legal_only=legal_n or 0, legal_only_cents=legal_cents or 0,
+                             later_only=later_n or 0, later_only_cents=later_cents or 0,
                              auto=auto or 0, at_posting=at_posting or 0, rule_proven=proven or 0, by_policy=by_policy or 0,
                              open=open_n or 0, upper_n=upper_n or 0, upper_cents=upper or 0)
     # the codes a payer almost never pays, as the run folded them, each with why (the owner's decision 4): the run's own
@@ -1075,8 +1092,11 @@ def policy_table(c: sqlite3.Connection) -> dict:
     for key, pp in folded.items():
         n, cents = int(pp.get("n") or 0), int(pp.get("cents") or 0)
         pats[key] = dict(_blank(key), kind="payer_policy", items=n, cents=cents, appealable=None, appealable_cents=None,
-                         legal_only=None, legal_only_cents=None, auto=None, at_posting=None, rule_proven=None, by_policy=None,
+                         legal_only=None, legal_only_cents=None, later_only=None, later_only_cents=None, auto=None,
+                         at_posting=None, rule_proven=None, by_policy=None,
                          open=None, paid=pp.get("paid"), answered=pp.get("answered"))
+        if pp.get("left_out_n"):
+            pats[key].update(left_out_n=int(pp["left_out_n"]), left_out_cents=int(pp.get("left_out_cents") or 0))
         pats[key].update(_why_of(key, why_pairs.get(key)))
     # the reasons EMA posts as contractual: one key per payer group and reason (the items are one per posted year)
     if "evidence" in fcols:
@@ -1090,7 +1110,8 @@ def policy_table(c: sqlite3.Connection) -> dict:
             key = _c7_key(group, ev.get("reason"), carc)
             # a claim-level write-off pattern has the same shape ('group|||reason'): the item joins that row, said apart
             p = pats.setdefault(key, dict(_blank(key), kind="contractual", cents=0, appealable=None, appealable_cents=None,
-                                          legal_only=None, legal_only_cents=None, auto=None, at_posting=None, rule_proven=None,
+                                          legal_only=None, legal_only_cents=None, later_only=None, later_only_cents=None,
+                                          auto=None, at_posting=None, rule_proven=None,
                                           by_policy=None))
             p["items"] += 1
             p["contractual_items"] = (p.get("contractual_items") or 0) + 1
@@ -1138,15 +1159,21 @@ def policy_table(c: sqlite3.Connection) -> dict:
             p["pending"] = not run_at or _after(d.get("at"), run_at)
         p["basis"] = BASIS["policy" if kind == "write_off" else kind]
         out.append(p)
-    first = {"decide": 0}
+
+    def left_out_waits(p: dict) -> bool:
+        """A code whose left-out lines wait for the owner: nobody has decided it (its denials are pursued meanwhile)."""
+        return bool(p.get("left_out_n")) and not p.get("decided_by") and not p.get("decided_at")
 
     def order(p: dict) -> tuple:
-        return (first.get(p["decision"], 1), -(p.get("appealable_cents") or 0), -(p.get("cents") or 0), -(p.get("written_off_cents") or 0),
-                p["pattern"])
+        return (0 if p["decision"] == "decide" or left_out_waits(p) else 1, -(p.get("appealable_cents") or 0), -(p.get("cents") or 0),
+                -(p.get("written_off_cents") or 0), p["pattern"])
     out.sort(key=order)
     wo = [p for p in out if p["kind"] == "write_off"]
     undecided = [p for p in out if p["kind"] == "payer_policy" and p["decision"] == "decide"]
+    left = [p for p in out if left_out_waits(p)]
+    left_n = sum(p["left_out_n"] for p in left)
     c7 = [p for p in out if p.get("contractual_items")]
+    later_n = sum(p["later_only"] for p in wo)
     from . import settled
     return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c), "switches": settled.switch_view(c, run_at),
             "floor": _floor_view(c, run_at),
@@ -1154,9 +1181,12 @@ def policy_table(c: sqlite3.Connection) -> dict:
             "totals": {"items": sum(p["items"] for p in wo), "cents": sum(p["cents"] for p in wo),
                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
                        "legal_only": sum(p["legal_only"] for p in wo), "legal_only_cents": sum(p["legal_only_cents"] for p in wo),
+                       **({"later_only": later_n, "later_only_cents": sum(p["later_only_cents"] for p in wo)} if later_n else {}),
                        "accepted": sum(1 for p in out if p["decision"] == "accept"),
-                       "decide": {"patterns": len(undecided), "items": sum(p["items"] for p in undecided),
-                                  "cents": sum(p["cents"] for p in undecided)},
+                       "decide": {"patterns": len({p["pattern"] for p in undecided + left}),
+                                  "items": sum(p["items"] for p in undecided) + left_n,
+                                  "cents": sum(p["cents"] for p in undecided) + sum(p["left_out_cents"] for p in left),
+                                  **({"left_out_n": left_n} if left_n else {})},
                        "contractual": {"patterns": len(c7), "items": sum(p["contractual_items"] for p in c7),
                                        "written_off_cents": sum(p.get("written_off_cents") or 0 for p in c7)}}}
 
@@ -1198,6 +1228,7 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
     """One page of a key's items: what its count counts, the items EMA posted as contractual for the reason first, then
     the written-off items, most dollars first. No patient names. A code a payer almost never pays lists nothing here: the
     run sets its denials aside and lists them in the Worklist once the owner chooses Pursue."""
+    from .states import row_legal_sql
     kind = kind_of(pattern)
     empty = {"pattern": pattern, "kind": kind, "count": 0, "cents": 0, "written_off_cents": 0, "rows": [], "page": page, "size": PAGE}
     if kind == "payer_policy":
@@ -1217,11 +1248,14 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
         rows = c7[start:start + PAGE]
         if n and len(rows) < PAGE:
             cols = [x for x in ("finding_id", "signal", "service_date", "procedure_code", "payer_group", "shortfall_cents",
-                                "appeal_deadline", "legal_deadline", "status", "work_state", "ema_outcome", "written_off_cents",
-                                "written_off_on", "carc", "patient_control_number") if x in fcols]
+                                "appeal_deadline", "legal_deadline", "closes_on", "late_until", "late_kind", "status", "work_state",
+                                "ema_outcome", "written_off_cents", "written_off_on", "carc", "patient_control_number") if x in fcols]
+            # the payer's own limit as the Work row names it: the last day of the item's own request, never another request's
+            # later limit (states.row_legal: a corrected claim after the window to appeal), which closes_on keeps
+            pick = [f"{row_legal_sql()} AS legal_deadline" if x == "legal_deadline" and "actionable" in fcols else x for x in cols]
             # an item no rate prices has no shortfall; what EMA wrote off on it (charge less paid) is shown as an upper bound
             got = [dict(zip(cols + ["written_off_basis"], r)) for r in c.execute(
-                f"""SELECT {', '.join(cols)}, json_extract(evidence, '$.written_off_basis') FROM findings WHERE {w}
+                f"""SELECT {', '.join(pick)}, json_extract(evidence, '$.written_off_basis') FROM findings WHERE {w}
                     ORDER BY shortfall_cents DESC, appeal_deadline, finding_id LIMIT ? OFFSET ?""",
                 params + [PAGE - len(rows), max(0, start - len(c7))])]
             for r in got:

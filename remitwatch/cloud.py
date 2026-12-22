@@ -1699,6 +1699,10 @@ SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
     # own lines (detect._save_taken): the drawer's proof on the copy counts what a takeback left of a payment, as the
     # server's does (fx-ledger-r2-4). s is the copy build_serving attaches; lines is copied before this table.
     ("ledger_taken", None, "line_key IN (SELECT line_key FROM s.lines)"),
+    # and what the payers' reversals took from them (detect._save_taken's ledger_reversed): the drawer's state on the copy
+    # reads a payment the ledger cancelled as the server's does (settled._paid_standing). No build bump: the store holds
+    # it only once a detection run of this build has made it, and that run makes the copy again
+    ("ledger_reversed", None, "line_key IN (SELECT line_key FROM s.lines)"),
     ("ema_rows", None, "claim_id IN (SELECT patient_control_number FROM main.findings WHERE patient_control_number IS NOT NULL)"),
     # the 837 sends of the items' bills (F3a): the story's sends and the resends that make an item's state
     ("claims_837", CLAIMS_837_COLUMNS, BILLS_837), ("lines_837", LINES_837_COLUMNS, BILLS_837),
@@ -1779,8 +1783,9 @@ def serving_tables(conn: sqlite3.Connection) -> list[tuple[str, str | None, str 
 
 
 # Tables the detection run makes for itself, with no schema function the empty copy could call (detect._save_taken's
-# ledger_taken). The copy makes each as the store holds it, so a column added to one later reaches the copy too.
-RUN_MADE = ("ledger_taken",)
+# ledger_taken and ledger_reversed). The copy makes each as the store holds it, so a column added to one later reaches the
+# copy too.
+RUN_MADE = ("ledger_taken", "ledger_reversed")
 
 
 def build_serving(conn: sqlite3.Connection, path: str) -> int:

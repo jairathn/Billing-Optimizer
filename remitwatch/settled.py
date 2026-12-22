@@ -311,7 +311,9 @@ def applied_to_share(fx: dict, put) -> dict | None:
     """K11 and D1: the payer itself (a copy's denial: OA-18, CO-151, CO-16) or the payer that covered the day (a wrong
     payer's coverage denial) processed the service and put all of it on the patient's share: settled, done. D2: another
     payer's denial of a service the first payer put on the patient: done when EMA shows the patient paid that share, else
-    the patient's side in rule 8's words (never for a Medicaid plan's denial, whose member owes nothing)."""
+    the patient's side in rule 8's words (never for a Medicaid plan's denial, whose member owes nothing). A second payer's
+    denial of the share the first payer left (detect DN7, claim status 2 or 3) is neither: the share is that payer's to
+    answer first, worked with it at what is left of it, as where the first payer paid part of the service."""
     f = fx["item"]
     if f.get("category") not in ("denial", "bundling") or f.get("signal") in S.OWN_RULES:
         return None
@@ -324,6 +326,8 @@ def applied_to_share(fx: dict, put) -> dict | None:
     mine = f.get("payer_group")
     carc = str(f.get("carc") or "")
     same = all(same_company(S.row_group(x)[0], mine) for x in hits)
+    if not same and isinstance(S._ev(f).get("second_share"), dict):
+        return None
     share = sum(a for x in hits for g, c, a in x["adj"] if g == "PR" and c in COST_SHARE)
     if same or carc in OTHER_PAYER_WORDS or carc in S.OTHER_PAYER_CARCS:
         who = "The payer" if same else grp
@@ -359,9 +363,185 @@ def applied_to_share(fx: dict, put) -> dict | None:
 # ---------------------------------------------------------------------------------- a charge EMA reversed to $0 (H)
 MOVED_CARCS = frozenset(S.OTHER_PAYER_CARCS | {"24", "B15", "26", "27", "31", "200"})
 
+
+def _reversed_since(x: dict, rows: list) -> bool:
+    """A reversal (claim status 22) of this 835 line's claim id, code and date by its payer (its id, else its name), dated
+    after it: run_claim_rules' reversed_at, which keys a reversal by payer id, never by group. The states' own pairing
+    (reversed_by) reads the payer group; a reversal filed under another payer id of the group leaves the line denied for
+    detection, which folds the resend's denial into this line's item, so the item must carry it."""
+    who = lambda r: r.get("payer_id") or r.get("payer")      # noqa: E731
+    d = str(x.get("date") or "")
+    return any(r.get("status") == "22" and r.get("pcn") == x.get("pcn") and r.get("code") == x.get("code")
+               and r.get("svc") == x.get("svc") and who(r) == who(x) and str(r.get("date") or "") > d for r in rows)
+
+
+def _denied_as_line(x: dict, rows: list) -> bool:
+    """The payer denied this 835 line outright as primary and stands by it: claim status 1 or 19, nothing paid or allowed,
+    nothing on the patient's share, not reversed since (_reversed_since). Detection reads a later whole-claim denial of its
+    service, whoever sent it, as this line denied again (run_claim_rules' settled() names no payer) and lists it on the
+    line's item."""
+    return x.get("status") in ("1", "19") and not _reversed_since(x, rows) and not (x.get("paid") or 0) \
+        and not (x.get("allowed") or 0) > 0 and not any(g == "PR" for g, _c, _a in x.get("adj") or [])
+
+
+def _dup_of_processed(me: dict, x: dict, fx: dict) -> bool:
+    """Detection's settled(), 'processed to the patient' with a duplicate's denial: the payer that allowed this line or put
+    it on the patient's share and paid nothing for it, as primary and not reversed since (_reversed_since), denied the
+    claim sent again (x, a whole-claim denial of the line's service) under the same payer id, else name, and that claim's
+    top reason (its own and every one of its lines', of any date, the reasons detection ignores left out) is a
+    duplicate's (CO-18, B13). Detection reads that denial as settled by this line and makes it no item of its own, so
+    this line's item carries it."""
+    from collections import Counter
+    from .detect import IGNORE_CARCS, top_of
+    who = lambda r: r.get("payer_id") or r.get("payer")      # noqa: E731
+    r835 = fx.get("r835") or {}
+    if me.get("status") not in ("1", "19") or _reversed_since(me, r835.get("rows") or []) or (me.get("paid") or 0) \
+            or who(me) != who(x):
+        return False
+    # every line of that claim, of every date, as detection counts its top reason (states._r835's 'bill_rows'): read on the
+    # item's own dates only, a duplicate's reason on the visit outnumbered by another on the claim's lines of another date
+    # was carried here beside that claim's own item, and one removal was on the owner's report twice (gate review 2, LDUP)
+    lines = [r for r in (r835.get("bill_rows") or (r835.get("rows") or []) + (r835.get("day_rows") or []))
+             if r.get("line_key") and r.get("claim_key") == x.get("claim_key")]
+    carcs = Counter(rc for _g, rc, _a in list(x.get("cadj") or []) + [a for r in lines for a in r.get("adj") or []]
+                    if rc not in IGNORE_CARCS)
+    return bool(carcs) and top_of(carcs)[0] in S.DUP_CARCS
+
+
+def _paid_standing(x: dict, rows: list) -> bool:
+    """The payer paid this 835 line as primary (claim status 1 or 19) and the payment still stands, as detection's ledger
+    reads it: something is left once its reversals ('rev_taken', ledger_reversed) and recoupments ('taken', ledger_taken)
+    are taken off. Detection's paid_cover counts such a payment for the service, so a later whole-claim denial of it, by
+    any payer, is settled there for the units this line paid (run_claim_rules lists no item of them). The ledger pairs a
+    reversal by the payer's ids and names seen together on the claim, of the reversal's own amount: a payer that reversed
+    under another of its payer ids, by the same name, cancelled the payment (gate review GD1-N1: read by payer id only,
+    the item carried the resend's denial beside that denial's own item, and one removal was on the owner's report twice);
+    one of another amount cancels nothing (T-I5). Where no detection run of this build made the ledger's table, the states'
+    own pairing (reversed_by) and detection's reversed_at (_reversed_since) read it."""
+    return x.get("status") in ("1", "19") and _stands(x, rows)
+
+
+def _stands(x: dict, rows: list) -> bool:
+    """Detection's ledger (self.standing) still holds money of this 835 payment line: paid as a processed claim (claim
+    status 1, 19, 2 or 3, the only payments its ledger keeps), and something left once its reversals and recoupments are
+    taken off (_paid_standing's reading)."""
+    paid = x.get("paid") or 0
+    if paid <= 0 or not x.get("line_key") or x.get("status") not in ("1", "19", "2", "3"):
+        return False
+    if x.get("rev_taken") is None:
+        return paid > (x.get("taken") or 0) and not x.get("reversed_by") and not _reversed_since(x, rows)
+    return paid > (x.get("taken") or 0) + x["rev_taken"]
+
+
+def _bare_settled(fx: dict, day: str) -> str:
+    """The day of the newest whole-claim denial sent with no service lines (claim status 4, no line of its own) of the
+    item's bill, dated after `day`, whose claim id's own claim file (837) carried the item's service, that detection
+    settles with no item of its own (run_claim_rules, a claim with no service lines): another payer's payment still
+    standing on that claim id, a primary payment of the bill still standing dated after it, or its top reason a
+    duplicate's (CO-18, B13) while a primary payment of the bill stands. '' when none. The item carries it, a line's or
+    a whole claim's, whoever gave it: nothing else follows the resend that answer denied (gate review GD1-N3: the
+    resend's claim file read as a new bill, the item was done as charge_moved and a charge a person took off was on no
+    report; gate review 2, W: the same for a whole claim's item and another payer's answer). Read, as detection reads it, from every
+    answer of the bill (states._r835's 'bill_rows'): a primary payment of another date of the bill settles a duplicate's
+    denial there too (with only the item's own dates read, a biopsy paid a week after the visit left the visit's removal
+    on no report); from the item's own answers and the bill's lines of its dates where the bill's are not given."""
+    from collections import Counter
+    from .detect import IGNORE_CARCS, top_of
+    f = fx["item"]
+    keys = _keys(f)
+    r835 = fx.get("r835") or {}
+    every = r835.get("bill_rows") or (r835.get("rows") or []) + (r835.get("day_rows") or [])
+    who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
+    primary = [str(x.get("date") or "")[:10] for x in every if x.get("status") in ("1", "19") and _stands(x, every)]
+    # a payment sent without service lines, as primary, that its payer did not reverse since (detection's bill_primary:
+    # a reversal of the claim id by that payer, with service lines or without)
+    primary += [str(x.get("date") or "")[:10] for x in every if not x.get("line_key") and x.get("status") in ("1", "19")
+                and (x.get("claim_paid") or 0) > 0
+                and not any(r.get("status") == "22" and r.get("pcn") == x.get("pcn")
+                            and who(r) == who(x) and str(r.get("date") or "") > str(x.get("date") or "") for r in every)]
+    out = ""
+    for x in every:
+        d = str(x.get("date") or "")[:10]
+        if x.get("status") != "4" or x.get("line_key") or d <= max(day, out):
+            continue
+        if not keys or not any(keys & {(str(a)[:10], b) for a, b in s.get("services") or ()}
+                               for s in fx.get("s837") or [] if s.get("claim_id") == x.get("pcn")):
+            continue
+        crossed = any(y.get("pcn") == x.get("pcn") and who(y) != who(x) and _stands(y, every) for y in every)
+        carcs = Counter(rc for _g, rc, _a in x.get("cadj") or [] if rc not in IGNORE_CARCS)
+        dup = bool(carcs) and top_of(carcs)[0] in S.DUP_CARCS and bool(primary)
+        if crossed or dup or any(p > d for p in primary):
+            out = d
+    return out
+
+
+def _carried_answer(fx: dict) -> str:
+    """The day of the newest answer of the item's services that the item carries (DN9): its own answer, or a later denial
+    of the whole claim sent again (claim status 4) that detection lists on this item instead of an item of its own
+    (run_claim_rules). A line's item whose own line the payer denied outright as primary (_denied_as_line) carries a
+    whole-claim denial of its service by any payer: the visit billed to the right payer after a coordination denial
+    (CO-22, CO-27) and denied there as a whole claim is that line denied again. A line the payer allowed or put on the
+    patient and paid nothing for, as primary and not reversed since, carries only the same payer's (its id, else its
+    name) later whole-claim denial whose top reason is a duplicate's (CO-18, B13): detection reads that one as the
+    service processed to the patient on this line and lists it nowhere else (_dup_of_processed). A line the payer paid as
+    primary, its payment standing (_paid_standing), carries a later whole-claim denial of its service by any payer:
+    detection's paid_cover settles that denial for the units the line paid (more units denied are an item of their own,
+    worth those units only). So does any line's item whose service a standing primary payment on another line pays (a
+    payment reversed and made again the same day, the item left on the reversed line: gate review L2). A line answered as secondary, or paid and reversed or taken back in full since, carries none,
+    nor does an allowed line carry any other later denial: detection never reads it as that line denied again, and lists
+    it apart. Any item, a line's or a whole claim's, also carries a later whole-claim denial sent with no service lines
+    that detection settles with no item of its own, by any payer (_bare_settled: a duplicate's while a primary payment of
+    the bill stands, or one a payment since settles), where the claim file of that claim id carried the item's service. A whole claim's item carries the same payer's repeated denials as detection groups a bill's whole-claim
+    denials: by the remittance's payer id, else its name, as its own claim's answers give them (one payer id's answer as
+    another of its products too, never another payer id of its group). Where none of the item's own answers is on file,
+    it carries its payer group's. A reversal and a claim processed since carry nothing (a line the payer denied there is an item of its own), nor does a denial
+    dated after a person's last change of the status of a whole claim's item they worked (a note or an appeal date on
+    it): detection lists that one on an item of its own too. states.answered_again reads the payer's own answers only:
+    another payer's never opens the payer's window. A person's own status (Started, Sent, Lost, Let go, Paid) decides
+    the item's state before guard A reads it."""
+    f = fx["item"]
+    day = str(f.get("payment_date") or "")[:10]
+    line = bool(f.get("line_key"))
+    rows = (fx.get("r835") or {}).get("rows") or []
+    who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
+    me = next((x for x in rows if line and x.get("line_key") == f["line_key"]), None)
+    # any item, a line's or a whole claim's, also carries a whole-claim denial sent with no service lines that detection
+    # settles with no item of its own (_bare_settled), whoever gave it: nothing else follows the resend it denied (gate
+    # review 2, W: a whole claim's item read only its own payer's, so another payer's left the resend's claim file read as
+    # a new bill, the item done as charge_moved and a charge a person took off on no report)
+    bare = _bare_settled(fx, day)
+    keys = _keys(f)
+    if me is not None and (_paid_standing(me, rows) or bool(keys) and any(_of_service(x, keys) and _paid_standing(x, rows) for x in rows)):
+        # a line paid and still paid (or its service paid on another line, a payment reversed and made again): detection's
+        # paid_cover settles the claim sent again and denied as a whole, whoever denied it, so that answer has no item of its
+        # own and this line's item carries it (a short payment's item)
+        return max(bare, max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
+                              and str(x.get("date") or "")[:10] > day), default=day))
+    if me is not None and not _denied_as_line(me, rows):
+        # a line the payer allowed or put on the patient's share and paid nothing for carries only that payer's later denial
+        # of the claim sent again as a duplicate (detection's settled(): 'processed to the patient')
+        return max(bare, max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
+                              and str(x.get("date") or "")[:10] > day and _dup_of_processed(me, x, fx)), default=day))
+    own = {who(x) for x in rows if not line and f.get("claim_key") and x.get("claim_key") == f["claim_key"] and who(x)}
+    apart = ""
+    if not line and (f.get("notes") or f.get("appealed_at")):
+        # a person worked this whole claim's item: a denial after their newest change of its status is listed apart
+        apart = max((S._pday(e.get("at")) for e in (fx.get("rw") or {}).get("events") or [] if e.get("kind") == "manual"),
+                    default="")
+    for x in rows:
+        d = str(x.get("date") or "")[:10]
+        if x.get("status") == "4" and d > day and (x.get("line_key") or not line) and not (apart and d > apart) \
+                and (me is not None or (who(x) in own if own else S._same_payer(S.row_group(x)[0], f.get("payer_group")))):
+            day = d
+    return max(day, bare)
+
+
 def _rebill(fx: dict, conn: sqlite3.Connection | None, lines: list[dict]) -> dict | None:
     """A new bill of a service EMA took off this claim: the same patient's line of the same day and code on another EMA
-    claim, or an 837 of the bill under another claim id carrying it."""
+    claim, or an 837 of the bill under another claim id carrying it, sent on or after the newest answer the item carries
+    (_carried_answer: its own, or a later whole-claim denial of the claim sent again that detection folds into it, the
+    same payer's or, for a line denied outright or paid, any payer's). One sent before that answer is an earlier
+    submission of the claim, the resend that answer denied among them: never a new bill."""
     f = fx["item"]
     if conn is not None and S._table(conn, "ema_lines"):
         for ln in lines:
@@ -383,8 +563,16 @@ def _rebill(fx: dict, conn: sqlite3.Connection | None, lines: list[dict]) -> dic
                                 f"{_usd(o[4])} open)"}
     pcn = f.get("patient_control_number")
     keys = _keys(f)
+    # EMA gives each submission of a bill its own claim id (C001, C002...): an 837 sent before the payer's answer is an
+    # earlier submission of the claim (its first one, before a resend the payer denied again), never the service billed
+    # again after the answer. Read as a move, a charge a person removed would leave the owner's report of staff write-offs.
+    # The answer is the newest one the item carries: the first submission's item carries the payer's denial of the claim
+    # sent again (DN3), so that resend's claim file is no new bill. A denial with an item of its own is not carried: the
+    # first item's money is followed on that item, which puts the person's write-off on the report once
+    after = _carried_answer(fx)
     for s in sorted(fx.get("s837") or [], key=lambda s: s["date"], reverse=True):
-        if s["claim_id"] != pcn and s.get("freq") != "8" and (not keys or keys & {(str(a)[:10], b) for a, b in s["services"]}):
+        if s["claim_id"] != pcn and s.get("freq") != "8" and s["date"] >= after \
+                and (not keys or keys & {(str(a)[:10], b) for a, b in s["services"]}):
             return {"source": "837", "kind": "rebill", "date": s["date"],
                     "text": f"Billed again on {_day(s['date'])} under another claim id (837 claim file to {s.get('payer') or 'a payer'})"}
     return None
@@ -394,9 +582,19 @@ def charge_reversed(fx: dict, put) -> dict | None:
     """H: EMA reversed the item's charge to $0 (no units left, no money posted): the practice moved or removed the charge,
     a person's decision. Done, with the reversal as proof and the new bill linked when one is on file (charge_moved); a
     charge removed with no new bill found is done too and is listed on the owner's report of staff write-offs
-    (charge_removed)."""
-    lines = fx["ema"]["lines"]
+    (charge_removed). A whole claim the payer denied with no service lines (a claim the practice sent again, denied with a
+    claim-level reason only) is read by EMA's lines of its own claim id (states._ema's 'bare_lines'): it names no service
+    to match them by, so without them the charge a person took off was never read, the item stayed in Work now and the
+    write-off was on no report. Of those, only the lines of the services the claim id's own claim files (837) sent are
+    read, every line where none of its files is on file: a resend keeps EMA's claim and its link, which holds every
+    service of the bill, so a biopsy paid on the first submission beside the visit sent again alone kept the item in Work
+    now after the visit's charge was taken off (gate review GD1-N2)."""
     f = fx["item"]
+    lines = fx["ema"]["lines"]
+    if not lines and fx["ema"].get("bare_lines"):
+        sent = {(str(a)[:10], b) for s in fx.get("s837") or [] if s.get("claim_id") == f.get("patient_control_number")
+                for a, b in s.get("services") or ()}
+        lines = [ln for ln in fx["ema"]["bare_lines"] if not sent or (str(ln.get("svc") or "")[:10], ln.get("cpt")) in sent]
     if not lines or (f.get("charge_cents") or 0) <= 0:
         return None
     # a line that never carried the charge on this claim (only the payer's $0 posting is on it) shows a move only when the

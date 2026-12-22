@@ -28,7 +28,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from remitwatch import codes, ema_checks as ec, ema_ledger as el, ema_reports as er, selfcheck  # noqa: E402
+from remitwatch import codes, ema_checks as ec, ema_ledger as el, ema_reports as er, selfcheck, stakes  # noqa: E402
 from remitwatch.detect import Detector  # noqa: E402
 from remitwatch.store import Store  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
@@ -292,7 +292,9 @@ def test_the_self_audit_dates_a_kentucky_medicaid_denial_by_its_corrected_claim_
 def test_the_self_audit_reads_a_second_payer_by_its_own_group_and_clock(tmp_path, kind):
     """A second payer never billed (answer key R5): its window is the second payer's own first-filing rule as it counts a
     claim it gets second (codes.second_claim_window, the product's), from the payer group its name gives. Before: the name
-    was taken for the group and 'supplement' for the kind, so the window was a year's default the product never uses."""
+    was taken for the group and 'supplement' for the kind, so the window was a year's default the product never uses.
+    Counted as detection counts it: from the first payer's 835, and from the date of service for a payer whose rule does
+    not say how it counts a claim it gets second (C22: stakes.second_limit)."""
     s, lg = _world(tmp_path, kind)
     SECOND = "AETNA"            # Aetna's own limit counts 90 days from the service: never a 'supplement' default of a year
     remit(s, trace="777000333", paid_on="2026-04-01",
@@ -310,8 +312,9 @@ def test_the_self_audit_reads_a_second_payer_by_its_own_group_and_clock(tmp_path
     assert len(gaps) == 1, gaps
     sgrp, skind = er.payer_group_of(s.conn, SECOND)
     rule = codes.filing_rule(sgrp, skind, payer_name=SECOND)
-    safe, last, _how = codes.second_claim_window(rule, S, "2026-04-03", first_payer="Anthem / BCBS")
-    assert gaps[0]["deadline"] == (last or safe), (gaps, safe, last, sgrp, skind)
+    safe, last, how = codes.second_claim_window(rule, S, "2026-04-01", first_payer="Anthem / BCBS")
+    safe, last, _how = stakes.second_limit(rule, safe, last, how)
+    assert gaps[0]["deadline"] == (last or safe) == "2026-05-31", (gaps, safe, last, sgrp, skind)
 
 
 # ============================================ 5. inside-the-window counts: the plan facts, and the item's own last day

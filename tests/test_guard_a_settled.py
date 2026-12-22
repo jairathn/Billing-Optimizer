@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
+
 from remitwatch import actions, codes, settled, states
 from tests import ema_fixtures as F
 from tests.test_guard_a import send_837
@@ -100,6 +102,33 @@ def test_h_a_charge_ema_took_off_the_claim_is_a_persons_decision(store, ledger, 
     x = st(store, "2026-06-01")
     assert (x["work_state"], x["rule"]) == ("done", "charge_removed"), x["state_basis"]
     assert x["evidence"][0]["kind"] == "reversal" and "owner's report" in x["state_basis"]
+
+
+@pytest.mark.parametrize("sub, day, rule", [
+    (1, "2026-03-05", "charge_removed"),         # C001: the claim's first submission, sent before the answer
+    (3, "2026-03-27", "charge_removed"),         # another claim id, sent the day before the answer
+    (3, "2026-03-28", "charge_moved"),           # the day of the answer: the service billed again
+    (3, "2026-04-05", "charge_moved"),           # or later
+])
+def test_h_an_837_sent_before_the_payers_answer_is_no_new_bill_of_the_charge_taken_off(store, ledger, tmp_path, sub, day, rule):
+    """DN9: EMA gives each submission of a bill its own claim id (C001, C002...). The item's answer (Mar 28) is the payer's
+    denial of the claim sent again as C002, and a person then took the charge off in EMA (Apr 10). An 837 of the bill under
+    another claim id sent before that answer is an earlier submission of the claim, never a new bill: the charge was
+    removed (charge_removed, on the owner's report of staff write-offs). One sent the day of the answer or later is the
+    service billed again (charge_moved, naming that 837)."""
+    pcn = F.claim_id(1, sub=2)
+    tk = denied(store, reason=("CO", "16"), pcn=pcn)
+    item(store, signal="DENIED_MISSING_INFO", category="denial", carc="16", patient_control_number=pcn, line_key=line_key(store, tk),
+         claim_key=f"{tk}-0", transaction_key=tk, evidence={"ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150, posted=D(2026, 3, 4)),
+                                   charge(F.link_no(1), amount=-150, units=-1.0, posted=D(2026, 4, 10)), later()])
+    send_837(store, day=day, payer="BLUE CROSS TEST", payer_id="BCBS1", sub=sub)
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", rule), x["state_basis"]
+    if rule == "charge_moved":
+        assert [r["kind"] for r in x["evidence"]] == ["reversal", "rebill"] and x["evidence"][1]["date"] == day
+    else:
+        assert [r["kind"] for r in x["evidence"]] == ["reversal"] and "owner's report" in x["state_basis"], x["state_basis"]
 
 
 def test_h_a_line_that_never_carried_the_charge_proves_nothing_unless_the_payer_named_another(store, ledger, tmp_path):

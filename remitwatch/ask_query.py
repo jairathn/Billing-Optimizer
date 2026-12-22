@@ -46,8 +46,10 @@ TABLES = {
     "findings": "One row per worklist item: finding_id, signal (the finding type), category, payer_group, "
                 "procedure_code, shortfall_cents (dollars at stake), expected_value_cents (likely money back), work_state "
                 "(work_now, waiting, done, accepted, expired, cant_check), status, state_rule, appeal_deadline (act by), "
-                "legal_deadline (the payer's last day), service_date, payment_date, service_family, stale (1: no longer "
-                "listed). The owner's line is the signals in detect.OWNER_WORK_SIGNALS.",
+                "legal_deadline (the payer's last day; on some items another request's: a corrected claim's limit, later than "
+                "the window to appeal), closes_on (the last day of any window), late_kind and late_until (past the item's own "
+                "last day: what can still go, corrected, appeal or reopening, and until when), service_date, payment_date, "
+                "service_family, stale (1: no longer listed). The owner's line is the signals in detect.OWNER_WORK_SIGNALS.",
     "finding_events": "Each item's history: finding_id, at, kind, from_status, to_status, actor (the staff member), note.",
     "finding_heirs": "Item ids carried to new ids by a later analysis (old_id, new_id).",
     "item_decisions": "Every automatic change to an item: rule, rule version, before and after.",
@@ -82,7 +84,7 @@ TABLES = {
     "results_items": "The Results tab's per-item figures (money back, how, when).",
     "results_money": "The Results tab's money records.",
     "results_snapshots": "The Results tab's figures as of each run.",
-    "selfcheck_audits": "Each weekly self-audit's summary.",
+    "selfcheck_audits": "Each weekly self-audit's summary (two with another audit_version are not counted by the same rules).",
     "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
     "selfcheck_money": "The money checks' results.",
     "selfcheck_track": "The track record of the self-checks.",
@@ -91,6 +93,7 @@ TABLES = {
     "line_handling": "How each 835 line was handled by the rules.",
     "line_links": "835 lines linked to each other (reversals, corrected claims).",
     "ledger_taken": "Takebacks the ledger matched.",
+    "ledger_reversed": "Reversals the ledger matched to the payments they took back (cents and day, by 835 line).",
     "swing_moves": "Items moved by a release's re-check (the big-change banner).",
     "payer_fax": "Payers' confirmed fax numbers and who confirmed them.",
     "note_lessons": "What visit-note reviews found missing, by code.",

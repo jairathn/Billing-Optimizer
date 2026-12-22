@@ -7,6 +7,7 @@ identifier. Invented data only."""
 import base64
 import io
 import json
+import re
 import sqlite3
 import types
 import zipfile
@@ -21,6 +22,15 @@ TAX_ID = "998877665"
 PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "RFQX6623", "AUQX5531", "GRPQX44",
            "QXACCT7731", "QXACCT7742", "QXRCV5521", "QXRCVR77", "r001.RMT", "AR 2026", "Production(Sheet1)", TAX_ID]
 # the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
+
+
+def _held(text: str) -> list[str]:
+    """The planted values the text holds. The birth year counts as a number of its own, or in the birth date written in
+    digits, year first (with a time after it or not) or month first: the ledger's person and name keys are keyed hashes
+    of up to 19 digits, new in every store, and the year's four digits turn up inside one by chance about once in six
+    hundred keys."""
+    born = re.search(r"(?<!\d)(?:(?:0229)?1960(?!\d)|19600229)", text)
+    return [w for w in PLANTED if (born if w == "1960" else w in text)]
 
 
 def _world(tmp_path, monkeypatch) -> str:
@@ -143,7 +153,7 @@ def test_no_planted_identifier_reaches_the_model_with_names_off(site):
     for name, args in _calls(site):
         out, err = site.chat.run_tool(name, args, {"files": []})
         seen.append((name, args, json.dumps(out, default=str)))
-    hits = [(n, a, w) for n, a, s in seen for w in PLANTED if w in s]
+    hits = [(n, a, w) for n, a, s in seen for w in _held(s)]
     assert len(seen) > 100 and not hits, hits[:20]
 
 
@@ -175,4 +185,11 @@ def test_a_documents_files_hold_no_name_with_names_off(site):
         else:
             blob += data
     text_ = blob.decode("utf-8", "ignore")
-    assert not [w for w in PLANTED if w in text_]
+    assert not _held(text_)
+
+
+@pytest.mark.parametrize("text,held", [
+    ("born 1960", True), ('"02/29/1960"', True), ("1960-02-29", True), ("DMG*D8*19600229*F", True), ("a1960b", True),
+    ("person 7331960418842017763", False), ("-1960418842017763733", False), ("19601131", False)])
+def test_the_birth_year_is_read_as_a_number_of_its_own_never_inside_a_keys_digits(text, held):
+    assert ("1960" in _held(text)) is held

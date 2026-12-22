@@ -263,9 +263,9 @@ function dtUnpostedHtml(e){
   const c4 = (e.reconcile || {}).c4 || {}, it = (e.items || {}).post || {}, bs = e.basis || {};
   // the run's list also holds payments a remittance reported whose money never arrived (ask the payer for them): every row
   // of the file it links is counted here
-  if(!(c4.n || c4.short_n || c4.unfunded_n || it.n)) return '';
+  if(!(c4.n || c4.short_n || c4.unfunded_n || c4.short_small_n || it.n)) return '';
   return `<div class="panel" id="dtUnposted"><div class="panel-head"><h2>Payments the payer sent that EMA never posted</h2><span class="small muted">The payer paid and sent the remittance, and EMA has no posting for it: the money is not on the patient's account.</span></div>
-    ${c4.n || c4.short_n || c4.unfunded_n ? `<div class="small" title="${esc(bs.c4 || '')}"><b>${esc(pl(c4.n, 'payment'))}</b> not posted, ${money(c4.cents)}${c4.short_n ? ` · <b>${esc(pl(c4.short_n, 'payment'))}</b> posted short, ${money(c4.short_cents)}` : ''}${c4.unfunded_n ? ` · <b>${esc(pl(c4.unfunded_n, 'payment'))}</b> the payer reported but never sent, ${money(c4.unfunded_cents)} (ask the payer for ${c4.unfunded_n === 1 ? 'it' : 'them'})` : ''}${c4.as_of ? ` · Production through ${dtDay(c4.as_of)}` : ''}. <a href="/api/ema/unposted.csv" download>Download the list (CSV)</a></div>` : ''}
+    ${c4.n || c4.short_n || c4.unfunded_n || c4.short_small_n ? `<div class="small" title="${esc(bs.c4 || '')}"><b>${esc(pl(c4.n, 'payment'))}</b> not posted, ${money(c4.cents)}${c4.short_n ? ` · <b>${esc(pl(c4.short_n, 'payment'))}</b> posted short, ${money(c4.short_cents)}` : ''}${c4.short_small_n ? ` · <b>${esc(pl(c4.short_small_n, 'payment'))}</b> posted short by less than $25, ${money2(c4.short_small_cents)}, not listed` : ''}${c4.unfunded_n ? ` · <b>${esc(pl(c4.unfunded_n, 'payment'))}</b> the payer reported but never sent, ${money(c4.unfunded_cents)} (ask the payer for ${c4.unfunded_n === 1 ? 'it' : 'them'})` : ''}${c4.as_of ? ` · Production through ${dtDay(c4.as_of)}` : ''}. <a href="/api/ema/unposted.csv" download>Download the list (CSV)</a></div>` : ''}
     ${dtItemsHtml('post', it)}</div>`;
 }
 
@@ -343,8 +343,8 @@ function dtPolicyHtml(e){
   if(!p.patterns && !ub.n) return '';
   return `<div class="panel" id="dtPolicy"><div class="panel-head"><h2>Denials written off in EMA</h2></div>
     ${p.patterns ? `<div class="small">The write-off policy page lists <b>${esc(pl(p.patterns, 'pattern'))}</b> (payer, code, reason) for the owner to decide.
-      ${p.cents || p.appealable_cents ? `Denials written off in EMA, by its posting rules or later by a person: <span title="${esc(bs.policy || '')}">${money(p.cents)} in all, ${money(p.appealable_cents)} still appealable (estimates)</span>${p.legal_only_cents ? `, of it ${money(p.legal_only_cents)} only inside the payer's own limit (one at a time)` : ''}.` : ''}
-      ${dc.patterns ? `<b>${esc(pl(dc.patterns, 'code'))} a payer almost never pays</b> (${esc(pl(dc.items, 'denial'))}, <span title="${esc(bs.payer_policy || '')}">${money(dc.cents)} est.</span>) ${dc.patterns===1?'waits':'wait'} for the owner's decision: out of Work now until then.` : ''}
+      ${p.cents || p.appealable_cents ? `Denials written off in EMA, by its posting rules or later by a person: <span title="${esc(bs.policy || '')}">${money(p.cents)} in all, ${money(p.appealable_cents)} still appealable (estimates)</span>${p.legal_only_cents ? `, of it ${money(p.legal_only_cents)} only inside the payer's own limit (one at a time)` : ''}.${p.later_only ? ` ${esc(polLater(p))}.` : ''}` : ''}
+      ${dc.patterns ? `<b>${esc(pl(dc.patterns, 'code'))} a payer almost never pays</b> (${esc(policyWaits(dc))}, <span title="${esc(bs.payer_policy || '')}">${money(dc.cents)} est.</span>) ${dc.patterns===1?'waits':'wait'} for the owner's decision: out of Work now until then.` : ''}
       ${c7.patterns ? `EMA posts ${esc(pl(c7.patterns, 'payer denial reason'))} as contractual: <span title="${esc(bs.contractual || '')}">${money(c7.written_off_cents)}</span> written off that way, in no total.` : ''}
       ${p.accepted ? esc(pl(p.accepted, 'pattern')) + ' accepted so far. ' : ''}<a href="#policy" class="dtGo" data-tab="policy">Decide them on the write-off policy page</a>.</div>` : ''}
     ${ub.n ? `<div class="small muted mt-1">${esc(pl(ub.n, 'open item'))} ${ub.n===1?'has':'have'} no price, because no rate covers the line. EMA wrote off up to ${money(ub.cents)} on them (the charge less what was paid): an upper bound, left out of every total.</div>` : ''}</div>`;

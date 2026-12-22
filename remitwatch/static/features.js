@@ -614,10 +614,12 @@ function xpBoxHtml(f, x, r){
   const follow = ws === 'waiting' && (vd.follow_up_on || st.follow_up_on || f.follow_up_on);
   const rowsCited = (vd.rows || []).filter(n => n != null);
   const strength = vd.strength ? `<span${vd.strength === 'inferred' && vd.rule ? ` title="${esc('Rule: ' + vd.rule)}"` : ''}>${esc(XP_STRENGTH[vd.strength] || vd.strength)}</span>` : '';
+  // the payer's limit is named beside the day to act by only where it is later: past the item's own last day the step is dated
+  // by the later window still open, and the limit that passed beside it read as the last day of that window
   const legal = st.legal_deadline || f.legal_deadline;
   const fu = follow ? panelDue(f, x) : null;
   const due = fu ? `Follow up <b>${esc(longDate(follow))}</b> <span class="${fu.now ? 'due-now' : ''}">(${esc(fu.words)})</span>`
-    : nx.deadline ? `By <b${nx.basis ? ` title="${esc(nx.basis)}"` : ''}>${esc(longDate(nx.deadline))}</b> <span class="${closesText(nx.deadline).cls}">(${esc(closesText(nx.deadline).text)})</span>${legal && legal !== nx.deadline ? ` · Payer's limit: <b>${esc(longDate(legal))}</b>` : ''}` : '';
+    : nx.deadline ? `By <b${nx.basis ? ` title="${esc(nx.basis)}"` : ''}>${esc(longDate(nx.deadline))}</b> <span class="${closesText(nx.deadline).cls}">(${esc(closesText(nx.deadline).text)})</span>${legal && legal > nx.deadline ? ` · Payer's limit: <b>${esc(longDate(legal))}</b>` : ''}` : '';
   const rec = nx.recovery || {};
   const worth = nx.expected_cents ? `At stake <b>${money2(nx.expected_cents)}</b>${nx.ranked_cents != null ? ` · ranked by about <b>${money2(nx.ranked_cents)}</b> expected back` : ''}` : '';
   const hasPacket = (r.packets || []).length > 0;

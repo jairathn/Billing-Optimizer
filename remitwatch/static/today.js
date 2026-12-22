@@ -104,6 +104,9 @@ function ownKindFor(b, r){
   return lb.work || ({correct_and_resubmit:'fix', appeal:'rule'}[r.actionable] || 'check');
 }
 const pl = (n, one, many) => `${Number(n||0).toLocaleString()} ${Number(n) === 1 ? one : (many || one + 's')}`;
+// what waits under the codes a payer almost never pays: denials, and the lines a remittance left out (on no list until decided)
+const policyWaits = dc => { const lo = Number(dc.left_out_n || 0), n = Number(dc.items || 0) - lo;
+  return [n || !lo ? pl(n, 'denial') : '', lo ? pl(lo, 'line') + ' a remittance left out' : ''].filter(Boolean).join(' and '); };
 function kindBadge(b, k){ return `<span class="kind ${KIND_STYLE[k]||''}">${esc(kindOf(b,k).label)}</span>`; }
 
 // ---------------------------------------------------------------- the first-visit guide
@@ -728,7 +731,10 @@ function whatToDoHtml(f, letter){
   const lastOf = (due, own) => due && due < today && own && own > due ? own : due;
   const wins = (ev.deadlines||[]).filter(x=>Array.isArray(x) && x[0]).map(x=>[lastOf(x[0], x[3]), x[1], x[2]]).filter(x=>x[0] >= today);
   const open = [...new Set(wins.map(x=>x[0]))].sort();      // two rows can close on one day (one due date, two last days)
-  const due = open[0] || lastOf(f.appeal_deadline, f.legal_deadline), c = closesText(due);
+  // past the item's own last day, the last day a later window stays open (closes_on: a corrected claim after the window to
+  // appeal closed, a Medicare reopening), as its row is dated (desk.js rowDay): never "closed" over a claim that can still go
+  const own = lastOf(f.appeal_deadline, f.legal_deadline), late = !open.length && own && own < today && f.closes_on > own;
+  const due = open[0] || (late ? f.closes_on : own), c = closesText(due);
   const next = f.next_step || ((f.signal === 'CLAIM_DENIED_UNPAID' && kk !== 'check') ? k.how : lb.next);
   const openCents = wins.reduce((s,x)=>s+(x[2]||0), 0);
   const stake = (ev.deadlines||[]).length ? `${money2(openCents)} at stake on the claims still inside their windows (of ${money2(f.shortfall_cents)} in all).`
@@ -741,7 +747,7 @@ function whatToDoHtml(f, letter){
   const shut = !waiting && !!due && due < today;        // a closed window: nothing to send, so no send button and no letter
   // an item already sent, paid or let go: its filing date is history, not an alarm
   const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
-    : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}` : 'No filing date'}</span>`;
+    : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
   return `<div class="todo-box"><div class="todo-top">${kindBadge(b, kk)}${head}
       ${i>=0 ? `<span class="muted small">Item ${i+1} of ${Number(Math.max(state.wlTotal||0, ids.length)).toLocaleString()}</span>` : ''}</div>
     <div class="todo-what">${stake}</div>

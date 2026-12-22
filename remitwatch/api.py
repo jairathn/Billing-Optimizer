@@ -836,6 +836,12 @@ def _finding_cols() -> str:
     if "service_family" in have:
         # the family the filters count it under (_family_expr): a stored value that is no family is none, as NULL is
         cols[cols.index("service_family")] = f"NULLIF({_family_expr(have)}, 'unlabeled') AS service_family"
+    if {"legal_deadline", "evidence", "actionable"} <= have:
+        # the payer's own limit for the item's own request, never another request's later limit the column keeps (an
+        # appeal's corrected-claim limit): the row's Due cell, the export's File by and Ask name it (states.row_legal). The
+        # lists still sort and filter by the stored column (an ORDER BY or WHERE expression reads the table's column first)
+        from .states import row_legal_sql
+        cols[cols.index("legal_deadline")] = f"{row_legal_sql()} AS legal_deadline"
     return ", ".join(cols)
 
 
@@ -2126,16 +2132,17 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
     that date in its Due column; its File by stays the day to file by (the merge review of 14 Dec 2026, C). An item past
     its own date and the payer's own limit, open only under a later window (states' open_late), by
     that window's last day; let go by the owner's skin substitute policy, the last day still open; else our target while it
-    is open, then the payer's own limit while it is open (the last chance), then a later window the run named (closes_on)
+    is open, then the payer's own limit for the item's own request while it is open (the last chance: states.row_legal, on
+    a row read whole too, whose column may keep another request's limit), then a later window the run named (closes_on)
     while it is open, whatever rule keeps the item in Work now (a person's Started, a follow-up with nothing sent:
     states.LATE_KIND_RULES); once every window has closed, the last of them. The export dated a row by its later window
     under open_late alone, so after a person's Started its File by fell back to the target that had passed while the row,
     Ask and Today's counts said the later window's last day (the review of the merge, 14 Dec 2026, N1)."""
     def day(x: Any) -> str | None:
         return str(x)[:10] if x else None
-    own_day, legal, closes, late = day(own) or day(r.get("appeal_deadline")), day(r.get("legal_deadline")), \
-        day(r.get("closes_on")), day(r.get("late_until"))
-    from .states import SKIN_RULE
+    from .states import SKIN_RULE, row_legal
+    own_day, legal, closes, late = day(own) or day(r.get("appeal_deadline")), day(row_legal(r)), day(r.get("closes_on")), \
+        day(r.get("late_until"))
     if r.get("state_rule") == "open_late" and (late or closes):
         return closes or late
     if r.get("state_rule") == SKIN_RULE:
@@ -2155,15 +2162,17 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
 def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) -> StreamingResponse:
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
-    from .appeals import STEP_EVIDENCE_SIGNALS, next_step
-    from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, due_now, work_type
+    from .appeals import next_step, step_reads_evidence
+    from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, due_now, what_happened, work_type
+    from .states import _ev
     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
         _with_patient(data)
     # the list's rows carry no evidence: what to do for the items whose step rests on it (a payer's record of paying the
-    # denial as billed, the 79 a paid twin line carries) is read from it, as the drawer reads it (review of 11 Dec 2026)
-    need = [r["finding_id"] for r in data if r.get("signal") in STEP_EVIDENCE_SIGNALS]
+    # denial as billed, the 79 a paid twin line carries, what a payer answered of a claim: appeals.step_reads_evidence) is
+    # read from it, as the drawer reads it, 500 items a query (review of 11 Dec 2026)
+    need = [r["finding_id"] for r in data if step_reads_evidence(r)]
     evidence: dict[str, Any] = {}
     for i in range(0, len(need), 500):
         part = need[i:i + 500]
@@ -2187,15 +2196,17 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
         out = csv.writer(buf)
         out.writerow(cols)
         for i, r in enumerate(data):
-            label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
+            told = dict(r, evidence=_ev({"evidence": evidence[r["finding_id"]]})) if r["finding_id"] in evidence else r   # (parsed once)
+            nxt = SIGNAL_LABELS.get(r.get("signal") or "", ("", ""))[1]
             cents, _due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
             # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step; else the
             # step its evidence decides (a step that rests on it reads it, as the drawer does)
-            again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"))
-            row = [file_by(r) or "", kind, label,
-                   again or next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+            again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"),
+                            state=r.get("work_state"), item=r, today=today)
+            row = [file_by(r) or "", kind, what_happened(told) or r.get("title") or "",
+                   again or next_step(told) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
@@ -2391,9 +2402,12 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
         now = _report_state(rep, f)
         f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
     # the What to do box, drawn when the next step cannot be worked out (today.js whatToDoHtml), says next_step before its
-    # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now)
+    # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now);
+    # else its evidence's step, on the state the lists show (a person's Started since the run puts it in Work now)
+    from .appeals import next_step
     from .insights import due_now
-    f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis")) or f.get("next_step")
+    f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"),
+                             state=f.get("work_state"), item=f, today=_day(0)) or next_step(f)
     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
@@ -2404,6 +2418,13 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     _with_similar_reports([f])
     if story:
         out.update(_explained(out["finding"]))
+    # the panel names the payer's own limit beside the day to act by (features.js xpBoxHtml, today.js whatToDoHtml): the last
+    # day of the item's own request, as its Work row does (states.row_legal), never another request's later limit, which the
+    # column keeps for the state (an appeal's corrected-claim limit; closes_on still says the money's last day). Set last:
+    # the state's own reading above, and the letter and fax routes (finding_detail), read the column as the run stored it
+    if "legal_deadline" in f:
+        from .states import row_legal
+        f["legal_deadline"] = row_legal(f)
     return out
 
 
@@ -6648,7 +6669,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
     # the safe date (appeal_deadline) is what a bulk send keeps to (BULK_RULE); one item a person sends goes until the last
     # window closes: the payer's own limit (legal_deadline) when it is later (orchestrator decision 2)
     today = _day(0)                 # open until midnight where the practice is
-    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], "" if body.get("bulk") else (f.get("legal_deadline") or "")[:10]) if d), default="")
+    from .states import legal_route
+    own_limit, later = (f.get("legal_deadline") or "")[:10], legal_route(f)
+    if later and later.get("process") == "corrected":
+        # an appeal whose payer's corrected-claim limit is the day kept: the appeal goes until its own last day only, never
+        # up to the corrected claim's (the release review, story_export-1); past it only a corrected claim can go. A corrected
+        # claim's item keeping its payer's dispute window keeps it: what is faxed past its limit is that dispute
+        own_limit = str(later.get("own_limit") or "")[:10]
+    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], "" if body.get("bulk") else own_limit) if d), default="")
     if last and last < today:
         which = "the payer's own limit" if last != (f.get("appeal_deadline") or "")[:10] else "its filing window"
         return held("expired", f"Not sent: {which} closed on {last}.")

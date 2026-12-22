@@ -14,7 +14,8 @@ const OP_STATUS = {ok: ['Passed', 'ok'], fail: ['Failing', 'sev-high'], error: [
 // the self-audit's categories in plain words (selfcheck.CATEGORY_WORDS says the same; selfcheck.CATEGORY_ROWS names the
 // kinds of money they count in)
 const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', auto_written_off_appealable: 'written off by EMA, still appealable',
-  denial_in_window: 'a denial inside its window', short_vs_payer_rate: 'paid below the payer\'s own rate',
+  denial_in_window: 'a denial inside its window', second_payer_denied: 'a second payer\'s denial inside its window',
+  short_vs_payer_rate: 'paid below the payer\'s own rate',
   secondary_not_billed: 'a second payer never billed', open_balance_in_window: 'an open balance nobody answered',
   unanswered_in_filing_limit: 'never answered, still inside the filing limit', taken_back_in_window: 'a payment taken back, never paid again',
   credit_owed_back: 'a credit to refund or fix', fee_withheld: 'payment fees withheld'};
@@ -22,7 +23,8 @@ const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', 
 const OP_REASON = {check_not_posted: 'a check EMA never posted', posted_short: 'EMA posted less than the check paid',
   below_own_rate: 'paid below the payer\'s own rate', taken_back: 'taken back', credit_balance: 'a credit on the claim',
   fee: 'fees kept from the payments', '209_to_second_payer': 'the payer says the patient cannot be billed: bill the second payer',
-  second_payer: 'the second payer was never billed', crossover_no_answer: 'crossed over, no answer', posting_rule: 'EMA\'s posting rule'};
+  second_payer: 'the second payer was never billed', crossover_no_answer: 'crossed over, no answer', posting_rule: 'EMA\'s posting rule',
+  share_written_off: 'EMA wrote off the share the next payer owes'};
 // a line's reason in words: a payer's reason codes as codes; a timely-filing denial with its proof as words (the day the
 // 837 went out stays in the store: exact dates of one claim show nowhere on this tab)
 function opReasonWords(r){

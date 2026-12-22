@@ -334,8 +334,11 @@ def _touches(fx: dict) -> list[dict]:
 def _answers_posted(fx: dict) -> dict[str, dict[tuple, int]]:
     """What EMA's posting of each payer's answer on file brings with it, by the day EMA posted it (the item's own answer's
     posting day too): {day: {(group, reason): cents}}, the adjustments of every 835 line of the item's services on the
-    check EMA posted that day (its trace, or its own record of the 835: trace_key). EMA posts a remittance's payment with
-    that remittance's own pricing (CO-45, CO-253) the same day."""
+    check EMA posted that day (its trace, or its own record of the 835: trace_key, or the 835 the check match paired the
+    check with: trace_835, the pairing states._payer_answers_after reads as that answer posted late). EMA posts a
+    remittance's payment with that remittance's own pricing (CO-45, CO-253) the same day. So a paper check EMA posted under
+    another number, the check match's pair of the item's own 835, brings that 835's pricing, never work on the item (release
+    2's merge: a crossover's line found by the patient, date and code, OB6, had its CO-45 held as work for 30 days)."""
     from . import states as S
     rows = [x for x in fx["r835"]["rows"] if x.get("trace") or x.get("tk")]
     out: dict[str, dict[tuple, int]] = {}
@@ -344,6 +347,7 @@ def _answers_posted(fx: dict) -> dict[str, dict[tuple, int]]:
         if not d:
             continue
         mine = [x for x in rows if (p.get("trace_key") and p.get("trace_key") == x.get("tk"))
+                or (p.get("trace_835") and p.get("trace_835") == x.get("tk"))
                 or (x.get("trace") and S._same_check(p.get("check"), x["trace"]))]
         for x in {id(x): x for x in mine}.values():
             if x.get("status") == "22" or str(x.get("date") or "")[:10] > d:
@@ -448,7 +452,11 @@ def summary(fx: dict) -> dict:
             parts.append(f"{label}: {_n(len(xs))}, the newest on {day(top['date'])}" + (f", kind {', '.join(kinds)}" if kinds else ""))
         else:
             parts.append(f"{label}: {_n(len(xs))}, the newest {describe(top)}")
-    lead = (f"The trace found nothing since {anchor_words(fx)}" if not ts else f"The trace since {anchor_words(fx)}")
+    from . import states as S
+    ev = S._ev(fx["item"])
+    # (a claim answered in part, NA1 and NA9: its payer did answer its other lines, so the trace says which it looked for)
+    of = f" for {', '.join(ev['codes'])}" if ev.get("answered_in_part") and ev.get("codes") else ""
+    lead = (f"The trace found nothing{of} since {anchor_words(fx)}" if not ts else f"The trace{of} since {anchor_words(fx)}")
     found = {key: len(by.get(key) or []) for key, _l, _k in SOURCES}
     kinds: dict[str, str] = {}
     for t in ts:

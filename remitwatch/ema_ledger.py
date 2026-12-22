@@ -1288,8 +1288,10 @@ def sync_catalog(store: Any, ledger: Ledger, file_ids: Iterable[str] | None = No
 # 37 MB (a serverless image of 894 MB instead of 779 MB, about 0.85 KB a line with the checks and the map).
 # meta ema:keep_rule: a store summarized by another rule is summarized again, once. "3": the lines also carry the charge
 # EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once. "4":
-# the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026)
-KEEP_RULE = "4"
+# the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026).
+# "5": the patient's payment is tied to the one claim line of the day and code that stands, never held back by a line EMA
+# took the charge of
+KEEP_RULE = "5"
 KEEP_RULES = ("nonroutine", "no835", "unmapped", "on_ar", "open_status", "second_payer")
 
 
@@ -1459,11 +1461,16 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
               SUM(COALESCE(p.charges, 0)) AS charges
           FROM {L}.postings p WHERE p.link IS NULL AND (p.flags & 16) <> 0 AND p.person IS NOT NULL
           GROUP BY p.person, p.svc, {cpt}""")
+    # n: the claim lines that could take it. A line whose charge EMA took back (its claim voided, or the code taken off it:
+    # net charges at or below $0 after a charge posting) takes none while another stands: a claim voided and entered again is
+    # one visit, and counted beside the new claim it left the patient's payment on neither, so the second payer was asked for
+    # a share the patient had paid (G2 of the review of the second payer audit). Where none stands, every line, as before
+    lines = f"FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt"
+    stands = "NOT (l.charges < 0 OR (l.charges = 0 AND l.first_charge_posted IS NOT NULL))"
     x(f"""CREATE TABLE {W}.pa_pj AS SELECT g.person AS person, g.svc AS svc, g.cpt AS cpt, g.pat_paid AS pat_paid,
               g.pat_adj AS pat_adj, g.rows AS rows, g.charges AS charges,
-              CAST((SELECT COUNT(*) FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt) AS INTEGER) AS n,
-              CAST((SELECT MIN(l.link) FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt) AS INTEGER)
-                  AS link
+              CAST(COALESCE(NULLIF((SELECT COUNT(*) {lines} AND {stands}), 0), (SELECT COUNT(*) {lines})) AS INTEGER) AS n,
+              CAST(COALESCE((SELECT MIN(l.link) {lines} AND {stands}), (SELECT MIN(l.link) {lines})) AS INTEGER) AS link
           FROM {W}.pa_pat g""")
     x(f"CREATE UNIQUE INDEX {W}.ix_pa_pj ON pa_pj(person, svc, cpt)")
     # the same money where no single claim line takes it (er.ema_patient_side): no claim line of the patient's day and code,
@@ -1523,7 +1530,7 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
             LEFT JOIN {L}.names npp ON npp.id = py.primary_payer
             LEFT JOIN {L}.names nsp ON nsp.id = py.secondary_payer
             LEFT JOIN {L}.names npl ON npl.id = py.plan
-            LEFT JOIN {W}.pa_pj j ON j.person = a.person AND j.svc = a.svc AND j.cpt = a.cpt
+            LEFT JOIN {W}.pa_pj j ON j.person = a.person AND j.svc = a.svc AND j.cpt = a.cpt AND (j.n > 1 OR j.link = a.link)
             LEFT JOIN {W}.pa_pad d ON d.link = a.link AND d.svc = a.svc AND d.cpt = a.cpt
             LEFT JOIN {W}.pa_alw w ON w.link = a.link AND w.svc = a.svc AND w.cpt = a.cpt""")
     _drop(conn, "pa_agg", "pa_py", "pa_pat", "pa_pj", "pa_pad", "pa_alw")     # their pages are reused from here on

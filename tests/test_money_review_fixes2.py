@@ -46,6 +46,11 @@ from tests.test_audit_money_rules import (AFTER, SVC2, _env, _written_off, audit
 from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
 
 NOTE_CENTS = ("unchecked_cents", "paid_twice_cents", "nolines_cents", "filed_late_cents", "explained_cents", "moved_cents")
+# The last day of Aetna's 90 days for a service on SVC2 (Aug 20). Aetna's rule does not say how it counts a claim it gets
+# second, so its limit runs from the date of service (C22, the owner's default of 2 Dec 2026: stakes.second_limit), as
+# detection dates its item and the self-audit dates its line (SB1). On AFTER, the day after, a second payer's share of a
+# service on SVC2 is past its window: counted there once, never on the table.
+SECOND_LAST = "2026-11-18"
 
 
 # ------------------------------------------------------------------------------------------------------------ the world
@@ -373,7 +378,7 @@ def posted_short_with_the_rest_adjusted_off(c) -> dict:
 def money_for_the_second_payer_on_a_check_never_posted(c) -> dict:
     """The primary paid bill 779's 99213 $90 on Sep 10 and put $30 on OA-209 (the patient cannot be billed; it may go to a
     next payer), on a check EMA never posted. EMA names Aetna as the second payer and holds nothing yet. $90 to post and
-    $30 for the second payer, whose time from the payment is still open."""
+    $30 for the second payer, whose 90 days from the date of service are still open on its last day (SECOND_LAST)."""
     remit(c, "2026-09-10", "ZZ00T0779C001", [("99213", 150, 90, [("CO", "45", 30), ("OA", "209", 30)], SVC2)])
     ema_line(c, 779, svc=SVC2, cpt="99213", bill="ZZ00T0779", secondary_payer="AETNA", ins_paid=0, balance=15000,
              status_class="pending", first_charge_posted="2026-08-21")
@@ -387,11 +392,24 @@ PAYER_SCENARIOS = {f.__name__: f for f in (short_payment_and_money_for_the_secon
                                            money_for_the_second_payer_on_a_check_never_posted)}
 
 
+# the scenarios whose second payer's share is of a service on SVC2: on the table until Aetna's last day (SECOND_LAST)
+ON_SVC2 = {"remainder_placed_on_a_service_whose_balance_is_the_second_payers", "posted_short_with_the_rest_adjusted_off",
+           "money_for_the_second_payer_on_a_check_never_posted"}
+
+
 @pytest.mark.parametrize("name", list(PAYER_SCENARIOS))
 def test_the_first_payers_money_and_the_second_payers_on_one_service_are_both_counted_each_once(kind, name):
-    a, want = run(kind, PAYER_SCENARIOS[name])
+    """Both payers' money on one service, each counted once. A second payer's share of a service on SVC2 is on the table
+    until Aetna's last day (SECOND_LAST); the day after, it is counted once past its window and the first payer's money
+    stays as it was."""
+    a, want = run(kind, PAYER_SCENARIOS[name], today=SECOND_LAST if name in ON_SVC2 else AFTER)
     assert accounted(a) == want, (accounted(a), want, lines_of(kind.conn))
     assert a["totals"]["on_table_cents"] == sum(want.values())
+    if name in ON_SVC2:
+        a = audit(kind.conn, AFTER)
+        first = {k: v for k, v in want.items() if k != "second_payer"}
+        assert accounted(a) == {**first, "past:second_payer": want["second_payer"]}, (accounted(a), lines_of(kind.conn))
+        assert a["totals"]["on_table_cents"] == sum(first.values())
 
 
 # ============================================ 5. a payment EMA never posted, beside a write-off, a denial, a window or a note
@@ -487,9 +505,10 @@ def test_an_unsized_write_off_paid_on_a_check_never_posted_is_no_line_still_need
 
 # =================================================================== 6. the lists and the CSV files behind every figure, and the copy
 def test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_service(kind, tmp_path):
-    """Two kinds of money on one service (to post and to collect), listed by one item, decided by a person, or with no item:
+    """Two kinds of money on one service (to post and to collect), listed by items, decided by a person, or with no item:
     every row's listed, held and no-item figures open lists (and CSV files) of exactly their lines and dollars, on the store
-    and on the dashboard's copy."""
+    and on the dashboard's copy. Audited on Aetna's last day for bills 808 and 816 (SECOND_LAST, a service on SVC2); the day
+    after, their second payer's shares are past their window and every other figure is as it was."""
     from remitwatch import cloud, results
     c = kind.conn
     background(c)
@@ -497,16 +516,22 @@ def test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_serv
     remainder_placed_on_a_service_whose_balance_is_the_second_payers(c)     # bill 808's 99213: to post and a second payer
     short_payment_and_money_for_the_second_payer(c)
     posted_short_with_the_rest_adjusted_off(c)
-    # bill 808's 99213: an item lists both kinds; bill 816's 99213: a person let it go (both kinds decided)
+    # bill 808's 99213: each kind listed by its own item; bill 816's 99213: a person let both go. A first payer's item holds
+    # only the first payer's money: the second payer's share is held by the second payer item (other finding 2 of the
+    # money-gaps catalog: a first payer's item, or a person's decision on it, is no work or decision about the next payer)
     lk = c.execute("SELECT line_key FROM lines WHERE patient_control_number = 'ZZ00T0808C001' AND procedure_code = '99213'").fetchone()[0]
     add_item(c, "F-808", signal="REMIT_NOT_POSTED", category="posting", line_key=lk, patient_control_number="ZZ00T0808C001",
              service_date=SVC2, procedure_code="99213", shortfall_cents=2000)
+    add_item(c, "F-808S", signal="SECONDARY_NOT_BILLED", category="denial", line_key=lk, patient_control_number="ZZ00T0808C001",
+             service_date=SVC2, procedure_code="99213", shortfall_cents=3000)
     lk = c.execute("SELECT line_key FROM lines WHERE patient_control_number = 'ZZ00T0816C001'").fetchone()[0]
     add_item(c, "F-816", line_key=lk, patient_control_number="ZZ00T0816C001", service_date=SVC2, procedure_code="99213",
              status="dismissed", work_state="accepted")
+    add_item(c, "F-816S", signal="SECONDARY_NOT_BILLED", category="denial", line_key=lk, patient_control_number="ZZ00T0816C001",
+             service_date=SVC2, procedure_code="99213", status="dismissed", work_state="accepted", shortfall_cents=3000)
     kind.reopen()
     c = kind.conn
-    a = audit(c, AFTER)
+    a = audit(c, SECOND_LAST)
     on = [r for r in a["rows"].values() if r["kind"] in sc.ON_TABLE_KINDS]
     assert a["totals"]["on_table_cents"] == sum(r["listed_cents"] + r["gap_cents"] for r in on)
     # each kind of money on its own list: the item lists both of bill 808's, a person decided both of bill 816's, and the
@@ -522,13 +547,21 @@ def test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_serv
     try:
         for db in (c, copy):
             for (key, lst), (n, cents) in figures.items():
-                ents = results.list_entries(db, f"audit:{lst}:{key}", AFTER)
+                ents = results.list_entries(db, f"audit:{lst}:{key}", SECOND_LAST)
                 assert (len(ents), sum(e[1] for e in ents)) == (n, cents), (key, lst, ents, n, cents)
-                rows = list(csv.reader(io.StringIO(results.list_csv(db, f"audit:{lst}:{key}", today=AFTER))))[1:]
+                rows = list(csv.reader(io.StringIO(results.list_csv(db, f"audit:{lst}:{key}", today=SECOND_LAST))))[1:]
                 got = sum(int(round(float(x[8]) * 100)) for x in rows if x[8])
                 assert (len(rows), got) == (n, cents), (key, lst, rows)
     finally:
         copy.close()
+    # the day after: bills 808's and 816's second payer's shares are past their window (Aetna's 90 days from the date of
+    # service, C22), counted there once; bill 809's (a service on Sep 15) and every other figure stay as they were
+    a = audit(c, AFTER)
+    figures = {(key, lst): (r[f"{lst}_n"], r[f"{lst}_cents"]) for key, r in a["rows"].items() for lst in ("listed", "held", "gap")
+               if r[f"{lst}_n"]}
+    assert figures == {("not_posted", "listed"): (1, 2000), ("not_posted", "held"): (1, 3000),
+                       ("short_payments", "gap"): (1, 2500), ("second_payer", "gap"): (1, 3000)}, figures
+    assert int((a.get("past_window") or {}).get("second_payer", {}).get("cents") or 0) == 6000, a.get("past_window")
 
 
 # ===================================================== 7. what the verification of the second round found (bills 901 to 992)
@@ -736,7 +769,8 @@ def written_off_in_part_and_a_second_payer_only_ema_names(c) -> dict:
     """Bill 853's 99213 (no remittance on file: the primary answered on paper). The primary paid $30 and denied the rest
     (CO-197) on Sep 5; EMA posted the $30, wrote the denied $60 off by its posting rule that day, and its balance is the
     $20 coinsurance, for Aetna, the second payer on file, never billed. Two payers' money: the primary's $60 (usual $90 less
-    the $30 paid: an appeal) and Aetna's $20 (EMA's balance never held the $60 it wrote off)."""
+    the $30 paid: an appeal) and Aetna's $20 (EMA's balance never held the $60 it wrote off), on the table until Aetna's
+    last day (SECOND_LAST)."""
     ema_line(c, 853, svc=SVC2, cpt="99213", bill="ZZ00T0853", secondary_payer="AETNA", charges=15000, ins_charges=15000,
              ins_paid=3000, contractual=4000, nonroutine=6000, noncontractual=6000, balance=2000,
              denial_first_posted="2026-09-05", last_ins_paid="2026-09-05", first_charge_posted="2026-08-21",
@@ -786,14 +820,23 @@ VERIFIED = {f.__name__: f for f in (primary_paid_just_before_the_span_then_secon
 VERIFIED.update({f"claim_paid_on_a_check_a_recoupment_took_to_zero_{m}": _netted_to_zero(m) for m in ("NON", "ACH")})
 
 
+# the verified scenarios whose second payer's share is of a service on SVC2: on the table until Aetna's last day
+VERIFIED_ON_SVC2 = {"written_off_in_part_and_a_second_payer_only_ema_names"}
+
+
 @pytest.mark.parametrize("name", list(VERIFIED))
 def test_every_dollar_the_verification_named_is_counted_once_on_its_row(kind, name):
-    a, want = run(kind, VERIFIED[name])
+    a, want = run(kind, VERIFIED[name], today=SECOND_LAST if name in VERIFIED_ON_SVC2 else AFTER)
     assert accounted(a) == want, (accounted(a), want, lines_of(kind.conn))
     if name == "posted_short_on_the_service_ema_left_empty":
         assert [x[0] for x in lines_of(kind.conn)] == ["ZZ00T0860|2026-08-20|99212"], lines_of(kind.conn)
     if name == "plb_recoupment_on_a_bill_whose_reversal_was_paid_again":
         assert a["plb"]["recouped_cents"] == 3000, a["plb"]
+    if name in VERIFIED_ON_SVC2:
+        # the day after, the second payer's share is counted once past its window (C22); the primary's money as it was
+        a = audit(kind.conn, AFTER)
+        first = {k: v for k, v in want.items() if k != "second_payer"}
+        assert accounted(a) == {**first, "past:second_payer": want["second_payer"]}, (accounted(a), lines_of(kind.conn))
 
 
 def test_a_recoupment_its_own_adjustment_cancels_is_never_said_taken_back(kind):

@@ -245,6 +245,64 @@ def test_c18_a_part_billed_after_the_global_was_answered_is_not_owed(store):
     assert st["rule"] != "global_answered", st["state_basis"]
 
 
+@pytest.mark.parametrize("taken_allowed", [None, -38.41, -39.19], ids=["no_allowed_amount", "less_the_sequestration", "the_same"])
+@pytest.mark.parametrize("units", [1, 2])
+def test_c18_a_global_the_payer_paid_and_took_back_answers_no_part(store, taken_allowed, units):
+    """A Medicare Advantage plan paid the whole service on one claim ($39.19 allowed, $38.41 paid after the 2 percent
+    sequestration), took that back, and denied the 26 billed again on a new claim (CO-234). Nothing stands of the whole
+    service, so the part is owed and stays listed, whatever the payer wrote as allowed on its reversal: nothing, what it
+    had paid (78 cents less than its answer allowed), or the same amount. Paid again since, the whole service answers the
+    part: done."""
+    share = [("CO", "45", 25.81), ("CO", "253", 0.78)]
+    whole = {"pcn": F.claim_id(2), "patient_id": "M-TEST-1"}
+    paid = [TS.ln("88305", 65, 38.41, share, allowed=39.19, units=units)]
+    TS.remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer="CIGNA", claims=[dict(whole, lines=paid)])
+    TS.remit(store, trace=F.check_no(2), paid_on="2026-04-02", payer="CIGNA", claims=[dict(whole, status="22", lines=[
+        TS.ln("88305", -65, -38.41, [(g, r, -a) for g, r, a in share], allowed=taken_allowed, units=units)])])
+    tk = TS.remit(store, trace=F.check_no(3), paid_on="2026-04-30", payer="CIGNA", claims=[
+        {"pcn": F.claim_id(1), "patient_id": "M-TEST-1", "lines": [TS.ln("88305", 34, 0, [("CO", "234", 34.0)], mods="26", units=units)]}])
+    TS.item(store, signal="PROCEDURE_BUNDLED", category="bundling", carc="234", procedure_code="88305", billed_code="88305",
+            modifiers="26", line_key=TS.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
+            patient_control_number=F.claim_id(1), payment_date="2026-04-30", payer_name="CIGNA", payer_group="Cigna",
+            charge_cents=3400, expected_cents=2000, shortfall_cents=2000)
+    st = TS.state(store, today="2026-06-01")
+    assert st["work_state"] == "work_now" and st["rule"] != "global_answered", (st["rule"], st["state_basis"])
+    TS.remit(store, trace=F.check_no(4), paid_on="2026-05-10", payer="CIGNA", claims=[dict(whole, lines=paid)])
+    st = TS.state(store, today="2026-06-01")
+    assert (st["work_state"], st["rule"]) == ("done", "global_answered"), (st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("taken_allowed", [None, 0, -9604], ids=["no_allowed_amount", "zero", "two_percent_less"])
+def test_c18b_a_reversal_that_does_not_repeat_the_allowed_amount_takes_the_answer_back(store, taken_allowed):
+    """The same reversal on the other side: the whole service's own first answer, taken back by a reversal that names no
+    allowed amount, none of it, or 2 percent less, leaves nothing standing, so the whole service billed again in its two
+    parts is done and both parts stay listed. A part paid and taken back the same way is followed by no answer: with its
+    item gone, the whole service's denial stays listed."""
+    def reversals(allowed, like):
+        store.conn.execute("""UPDATE lines SET allowed_cents = ? WHERE claim_status_code = '22' AND COALESCE(modifiers, '') = ?""",
+                           (allowed, like))
+        store.conn.commit()
+    _parts_world(store, first_paid=True, part_signal="PROCEDURE_BUNDLED")
+    reversals(taken_allowed, "")
+    whole = TS.state(store, today=_on(113))
+    assert (whole["work_state"], whole["rule"]) == ("done", "billed_in_parts"), (whole["rule"], whole["state_basis"])
+    for fid in ("P26I", "PTCI"):
+        st = TS.state(store, fid=fid, today=_on(113))
+        assert st["work_state"] == "work_now", (fid, st["rule"], st["state_basis"])
+    # the TC paid $40 on its own claim and taken back, its item closed: nothing follows the TC
+    pcn = {"pcn": F.claim_id(3), "patient_id": "M-TEST-1"}
+    TS.remit(store, trace=F.check_no(31), paid_on=_on(60), payer="ANTHEM TEST", claims=[
+        dict(pcn, lines=[TS.ln("88305", 80, 40, [("CO", "45", 40.0)], allowed=40.0, mods="TC")])])
+    store.conn.execute("UPDATE findings SET status = 'resolved' WHERE finding_id = 'PTCI'")
+    store.conn.commit()
+    assert TS.state(store, today=_on(113))["rule"] == "billed_in_parts"         # (the TC's payment follows it)
+    TS.remit(store, trace=F.check_no(32), paid_on=_on(70), payer="ANTHEM TEST", claims=[
+        dict(pcn, status="22", lines=[TS.ln("88305", -80, -40, [("CO", "45", -40.0)], allowed=-40.0, mods="TC")])])
+    reversals(taken_allowed and -3920, "TC")
+    st = TS.state(store, today=_on(113))
+    assert st["work_state"] == "work_now" and st["rule"] != "billed_in_parts", (st["rule"], st["state_basis"])
+
+
 # ============================================================================================ K9: post-op visits
 def _postop_world(s, tmp_path, *, resend: bool, same_day_procedure: bool = False, mods: str = ""):
     m = "W6666600"

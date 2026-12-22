@@ -465,6 +465,11 @@ KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the 
                 "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer"}
 STATE_WORDS = {"expired": "expired there", "done": "settled there"}
 CARRIER_DECIDED = tuple(STATE_WORDS)     # the states of a decided carrier a claim nobody answered waits under (C10)
+# a person's decision on a line's denial item (by their own press, or by a rule the owner made): the never-answered item of
+# the same line is no new work (NEW-1, the review of 17 Dec 2026: decided_there)
+PERSON_DECIDED = {"dismissed": "let go there", "lost": "marked lost there", "resolved": "marked paid or done there"}
+PERSON_WORDS = ("Listed under {what} ({keep}), {how}: that decision covers this money, so it is no new work here. It comes back on "
+                "its own if that decision is taken back")
 YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
 SETTLED_CREDIT_RULE = "credit_settled_by_patient"   # a credit the patient's own payment settled (states.credit_off_claim, #677)
 SETTLED_CREDIT_WORDS = ("Listed under the credit balance item ({keep}), settled there: the patient paid for this service after the "
@@ -631,6 +636,44 @@ def _is_denial(f: dict) -> bool:
     return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
 
+is_denial = _is_denial          # (detect.py's never-answered lines ask the same question)
+
+
+def on_ema_lines(f: dict, ev: dict | None = None) -> set[tuple]:
+    """The EMA lines an item is about, as (EMA claim number, date, code): each line its evidence lists for an item about a
+    claim's lines (a denial EMA alone shows, a claim nobody answered), else its own line's code and the code it was billed
+    as. EMA's claim number and its lines are known where the claim id is not (Production names no claim id), so two items
+    from EMA's reports are matched by them. Empty for an item with no EMA claim, and for a whole claim's own item."""
+    lk, d = f.get("ema_link"), str(f.get("service_date") or "")[:10]
+    if lk is None:
+        return set()
+    if f.get("signal") in _LISTS_LINES:
+        got = (ev or {}).get("lines")
+        return {(int(lk), str(x[1] or d)[:10], str(x[0])) for x in (got if isinstance(got, (list, tuple)) else ())
+                if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0]}
+    codes = (f.get("procedure_code"), f.get("original_procedure_code")) if f.get("line_key") and d else ()
+    return {(int(lk), d, str(c)) for c in codes if c}
+
+
+def sent_on(ev: dict) -> str | None:
+    """The newest day a claim nobody answered is known to have gone out, from its item's evidence: its 837's day, else the
+    day its pass counts from, else the day EMA's charge was posted."""
+    s837 = ev.get("sent_837")
+    return str((s837.get("day") if isinstance(s837, dict) else None) or ev.get("sent") or ev.get("charged") or "")[:10] or None
+
+
+def decided_there(f: dict, sent: str | None = None) -> str | None:
+    """How a person decided an item, in words: let go, marked lost, or marked paid or done. None for one nobody decided, for
+    one the run closed by itself (auto_note), and, given the day a claim went out (`sent`), for a decision made before it:
+    the claim was sent again after that decision, so what the payer left open on it since is a new matter."""
+    how = None if f.get("auto_note") else PERSON_DECIDED.get(str(f.get("status") or ""))
+    if how and sent and f.get("status_changed_at"):
+        from .runtime import practice_date
+        if str(sent)[:10] > str(practice_date(str(f["status_changed_at"])))[:10]:
+            return None
+    return how
+
+
 _LINE_REASON = re.compile(r"^[A-Z]{2}-([A-Z0-9]+)$")      # a line of a denial EMA alone shows: 'CO-16' (ema_checks._reason_text)
 
 
@@ -683,6 +726,11 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            (remainder_also_on) and nothing of its own is left. When the items it names were decided by the clock or the
            payer (expired, settled), their verdict is this money's: it waits under the first of them all the same
            (77e83f2c), never listed again for dollars counted there; a person's write-off in EMA (accepted) is no answer;
+      C10  a NO_ANSWER for lines a claim's payer left open when it answered the others (evidence 'answered_in_part', NA9)
+           under the denial item of the same EMA lines (on_ema_lines), when every line has one that is listed or that a
+           person decided (let go, marked lost, or paid: decided_there, NEW-1 of the review of 17 Dec 2026). That
+           decision covers the money, whether or not the denial item is still raised, until it is taken back or the claim
+           goes out again. A denial item the clock expired carries nothing here: the never-answered item has its own date;
       Q    with `conn` (the store: its EMA lines), the items still listed on one EMA line whose money together is more
            than the line can still be owed (_line_caps): the newest answer's item carries the line, the others wait under
            it as far as they go past what is left (two answers to one unit are one item; two units each denied once are
@@ -711,6 +759,7 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         return listed(fid) and f.get("status") == "open" and not st.get("person") and fid not in under
     under: dict[str, str] = {}
     keepers: dict[tuple, list] = defaultdict(list)          # (bill, date, code) -> [(kind, fid)]
+    on_line: dict[tuple, list] = defaultdict(list)          # (EMA claim number, date, code) -> its denial items
     for fid, f in rows.items():
         sig = f.get("signal")
         if sig == "CREDIT_BALANCE":
@@ -719,6 +768,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         elif _is_denial(f):
             for k in _svc_keys(f, None if f.get("line_key") else ev(fid)):
                 keepers[k].append(("denial", fid))
+            for k in on_ema_lines(f, ev(fid) if sig in _LISTS_LINES else None):
+                on_line[k].append(fid)
 
     def wait(fid: str, keep: str, why: str | None = None) -> None:
         k = rows[keep]
@@ -842,8 +893,24 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             money = sum(int(rows[k].get("shortfall_cents") or 0) for k in set(by_key.values()))
             if keys and len(by_key) == len(keys) and money + TOLERANCE_CENTS >= int(f.get("shortfall_cents") or 0):
                 keep = min(set(by_key.values()), key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k))
+        why = None
+        if keep is None and ev(fid).get("answered_in_part"):
+            # NEW-1: a claim its payer answered in part is about EMA's lines, and so is the denial item of a line left unpaid
+            # (its lines, not its first code alone, and with no claim id where EMA's A/R never named one): each line has a
+            # denial item, one listed first, else one a person decided on
+            mine, sent = on_ema_lines(f, ev(fid)), sent_on(ev(fid))
+            by_line = {}
+            for key in mine:
+                c = [k for k in on_line.get(key, ()) if k not in under and (listed(k) or decided_there(rows[k], sent))]
+                if c:
+                    by_line[key] = min(c, key=lambda k: (not listed(k), -int(rows[k].get("shortfall_cents") or 0), k))
+            if mine and len(by_line) == len(mine):
+                keep = min(set(by_line.values()), key=lambda k: (not listed(k), -int(rows[k].get("shortfall_cents") or 0), k))
+                if not listed(keep):
+                    why = PERSON_WORDS.format(what=KEEPER_WORDS.get(rows[keep].get("signal") or "") or KEEPER_WORDS["denial"],
+                                              keep=keep, how=decided_there(rows[keep]))
         if keep:
-            wait(fid, keep)
+            wait(fid, keep, why)
     if conn is not None:
         _one_line_once(rows, got, conn, listed, may_wait, wait, under)
     return len(under)

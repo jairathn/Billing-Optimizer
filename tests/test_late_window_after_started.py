@@ -150,6 +150,8 @@ def test_each_hosts_export_and_fax_keep_the_dispute_a_person_started(host, tmp_p
 # rules of signals that are not denials (a takeback's fees, a fee schedule's repricing, the owner's contract questions, a
 # second payer's bill), whose routes go by those signals first
 NOT_LATE = {"open", "stored", "fees", "repricing", "owner_decision", "second_needs_new_answer"}
+# the rule whose route is a person's decision, and whose other choice is the later window's work: a decision not to appeal
+DECIDED = {"decided_no_appeal"}
 
 
 def _work_now_rules() -> set[str]:
@@ -163,8 +165,9 @@ def _work_now_rules() -> set[str]:
 
 def test_the_rules_that_keep_a_later_windows_work_are_the_ones_route_of_reads_it_under():
     """states.LATE_KIND_RULES is exactly the Work now rules under which route_of works a denial by its later window (a
-    dispute past a corrected claim's limit, a corrected claim past the window to appeal), less NOT_LATE; none of them is a
-    rule of WORK_AGAIN, whose own kind comes first."""
+    dispute past a corrected claim's limit, a corrected claim past the window to appeal), less NOT_LATE, and the one rule
+    whose route is a decision with that work as its other choice (DECIDED: "if not, send a corrected claim by ..."; the gate
+    review, r1left-3); none of them is a rule of WORK_AGAIN, whose own kind comes first."""
     fix = {"signal": "DENIED_MISSING_MODIFIER", "category": "denial", "actionable": "correct_and_resubmit", "carc": "16",
            "payer_group": "Plan A", "payer_kind": "commercial"}
     appeal = {"signal": "EM_BUNDLED_MOD24", "category": "bundling", "actionable": "appeal", "carc": "97", "payer_group": "Plan A",
@@ -178,7 +181,8 @@ def test_the_rules_that_keep_a_later_windows_work_are_the_ones_route_of_reads_it
                for f, p in ((fix, "appeal"), (appeal, "corrected"))]
         if got == ["appeal", "corrected"]:
             late.add(rule)
-    assert late - NOT_LATE == set(states.LATE_KIND_RULES), sorted(late - NOT_LATE)
+    assert late - NOT_LATE == set(states.LATE_KIND_RULES) - DECIDED, sorted(late - NOT_LATE)
+    assert DECIDED == set(states.DECIDE_RULES) & set(states.LATE_KIND_RULES) and not DECIDED & late
     assert not set(states.LATE_KIND_RULES) & set(states.WORK_AGAIN)
 
 

@@ -492,7 +492,9 @@ def due_words(f: dict) -> Optional[str]:
     """The Due cell of an item's row, as the Worklist draws it (static/desk.js dueOf), with days in place of dates: a
     waiting item by its follow-up day; an item past its own date and the payer's limit by the later window it is open
     under, marked late; else the day to act by, the payer's own limit as the last chance, or the window closed."""
-    own, legal, closes = f.get("next_deadline") or f.get("appeal_deadline"), f.get("legal_deadline"), f.get("closes_on")
+    from .states import row_legal
+    # the payer's own limit for the item's own request (states.row_legal), never another request's later limit
+    own, legal, closes = f.get("next_deadline") or f.get("appeal_deadline"), row_legal(f), f.get("closes_on")
     if f.get("work_state") == "waiting" and f.get("follow_up_on"):
         n = _days_left(f["follow_up_on"])
         return None if n is None else ("Follow up: due now" if n <= 0 else f"Follow up {_when_words(n)}")
@@ -520,7 +522,10 @@ def due_words(f: dict) -> Optional[str]:
         return "Act by the payer's own limit: " + ("last day" if m == 0 else f"{m} day{'s' if m != 1 else ''} left") + ", last chance"
     k = _days_left(closes) if closes and str(closes) > str(own) else None
     if k is not None and k >= 0:
-        return "Act by: late, " + ("last day" if k == 0 else _when_words(k))
+        # the later window's own verb where the run stored it for that day (a person's Started keeps it), as under open_late;
+        # "Act by" where it has not named one, or where a person confirms a decision (the row's "Decide by")
+        named = f.get("late_until") == closes and f.get("state_rule") != "decided_no_appeal"
+        return f"{(LATE_VERB.get(f.get('late_kind') or '') if named else None) or 'Act by'}: late, " + ("last day" if k == 0 else _when_words(k))
     shut = max((d for d in (legal, closes) if d and str(d) > str(own)), default=own)
     return f"Window closed {-(_days_left(shut) or 0)} days ago"
 
@@ -528,8 +533,9 @@ def due_words(f: dict) -> Optional[str]:
 def day_fields(f: dict) -> dict:
     """An item's days, as the lists and the item's panel give them (one helper, so the list and the item cannot drift
     apart): days from today to each day the store keeps, and the Due cell in words (due_words)."""
+    from .states import row_legal
     return {"days_left": _days_left(f.get("next_deadline") or f.get("appeal_deadline")),
-            "last_day_days": _days_left(f.get("legal_deadline")), "due_days": _days_left(f.get("closes_on")),
+            "last_day_days": _days_left(row_legal(f)), "due_days": _days_left(f.get("closes_on")),
             "late_window_days": _days_left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
             "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f)}
 
@@ -997,9 +1003,19 @@ def _full_list(flt: Any) -> dict:
 
     def amount(it: dict) -> Any:
         return it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")
+    today = _api()._day(0)
+
+    def days(it: dict) -> list[str]:
+        """[the day to act by, the last day]. The first is the export's File by (api.file_by_day). The last day is the payer's
+        own limit while it is the later of the two, else that same day: our target and the item's own limit were both gone by
+        for an item open only under a later window (a corrected claim after the window to appeal closed), and nothing in the
+        file said what was still open."""
+        own, legal = str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10], str(it.get("legal_deadline") or "")[:10]
+        act = _api().file_by_day(it, today, own=it.get("next_deadline")) or own
+        return [act, legal if act == own or legal >= act else act]
     rows = [[it.get("signal"), it.get("category"), it.get("payer_group"), it.get("procedure_code"), it.get("service_family"),
-             ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), it.get("work_state"), str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10],
-             str(it.get("legal_deadline") or "")[:10], str(it.get("service_date") or "")[:10], it.get("patient_control_number")]
+             ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), it.get("work_state"), *days(it),
+             str(it.get("service_date") or "")[:10], it.get("patient_control_number")]
             for it in items]
     total = int(res.get("total") or 0)
     return {"columns": LIST_COLUMNS, "rows": rows, "items": len(rows), "cents": sum(int(amount(it) or 0) for it in items),

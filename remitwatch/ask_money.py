@@ -666,10 +666,9 @@ def _patterns(args: dict) -> dict:
                       "dollars": _usd(tot.get("cents")), "still_appealable_items": _count(tot.get("appealable")),
                       "still_appealable_dollars": _usd(tot.get("appealable_cents")),
                       "only_inside_the_payers_own_limit_items": _count(tot.get("legal_only")),
-                      "only_inside_the_payers_own_limit_dollars": _usd(tot.get("legal_only_cents")),
+                      "only_inside_the_payers_own_limit_dollars": _usd(tot.get("legal_only_cents")), **_later_window(tot),
                       "patterns_accepted": _count(tot.get("accepted")),
-                      "codes_a_payer_almost_never_pays_waiting_for_your_decision": {
-                          "codes": _count(dc.get("patterns")), "denials": _count(dc.get("items")), "dollars": _usd(dc.get("cents"))},
+                      "codes_a_payer_almost_never_pays_waiting_for_your_decision": _waits(dc),
                       "reasons_ema_posts_as_contractual": {"reasons": _count(c7.get("patterns")), "items": _count(c7.get("items")),
                                                            "written_off_dollars": _usd(c7.get("written_off_cents"))}},
            "rows": [dict({"payer": p.get("payer_group"), "code": p.get("code") or None, "modifier": p.get("modifier") or None,
@@ -677,7 +676,7 @@ def _patterns(args: dict) -> dict:
                           "items": _count(p.get("items")), "dollars": _usd(p.get("cents")),
                           "still_appealable_items": _count(p.get("appealable")), "still_appealable_dollars": _usd(p.get("appealable_cents")),
                           "only_inside_the_payers_own_limit_items": _count(p.get("legal_only")),
-                          "only_inside_the_payers_own_limit_dollars": _usd(p.get("legal_only_cents")),
+                          "only_inside_the_payers_own_limit_dollars": _usd(p.get("legal_only_cents")), **_later_window(p),
                           "by_emas_rule": _count(p.get("auto")), "paid_later_before_share": p.get("later_paid_share"),
                           "not_priced": {"items": _count(p.get("upper_n")), "up_to_dollars": _usd(p.get("upper_cents"))}
                           if p.get("upper_n") else None}, **_decision(p)) for p in shown],
@@ -685,6 +684,21 @@ def _patterns(args: dict) -> dict:
     if any(flt[:3]):
         out["filter_words"] = FILTER_WORDS
     return out
+
+
+def _later_window(p: dict) -> dict:
+    """What only a later window still holds, past the items' own last day (a corrected claim, a dispute, a reopening), where
+    there is any: it can still be recovered, and is not in the part still appealable (policy.js polLater)."""
+    return ({"past_their_own_deadline_with_a_later_window_still_open_items": _count(p["later_only"]),
+             "past_their_own_deadline_with_a_later_window_still_open_dollars": _usd(p.get("later_only_cents"))} if p.get("later_only") else {})
+
+
+def _waits(dc: dict) -> dict:
+    """What the policy page's totals say waits for the owner under the codes a payer almost never pays (totals.decide):
+    denials, and the lines a remittance left out where there are any (policy.js policyWaits)."""
+    left = int(dc.get("left_out_n") or 0)
+    return {"codes": _count(dc.get("patterns")), "denials": _count(int(dc.get("items") or 0) - left),
+            **({"lines_a_remittance_left_out": _count(left)} if left else {}), "dollars": _usd(dc.get("cents"))}
 
 
 def _rarely_paid(args: dict) -> dict:
@@ -701,12 +715,18 @@ def _rarely_paid(args: dict) -> dict:
                      "share_paid": p.get("later_paid_share"), "lines_paid": _count(p.get("paid")),
                      "lines_answered": _count(p.get("answered")), "denials": _count(p.get("items")), "dollars": _usd(p.get("cents")),
                      "research": r.get("verdict_words") or ("Not researched yet" if not r else None),
-                     "decided_for_every_date": True if p.get("decided_on") else None}, **_decision(p))
+                     "decided_for_every_date": True if p.get("decided_on") else None,
+                     # NA1: lines a remittance of the payer left out, apart from its denials (policy.js polLeftOut)
+                     **({"lines_a_remittance_left_out": {"lines": _count(p["left_out_n"]), "dollars": _usd(p.get("left_out_cents")),
+                                                         "on_no_list_until_pursue": not (p.get("decided_by") or p.get("decided_at"))}}
+                        if p.get("left_out_n") else {})}, **_decision(p))
     return {"view": "rarely_paid", "words": POLICY_WORDS, "kind": KIND_WORDS["payer_policy"],
             "how": "Their denials stay in the Worklist, pursued (nothing is accepted by default); Accept takes them off Work "
-                   "now at the next run. share_paid: of the lines this payer answered for the code, the share it paid.",
-            "waiting_for_your_decision": {"codes": _count(dc.get("patterns")), "denials": _count(dc.get("items")),
-                                          "dollars": _usd(dc.get("cents"))},
+                   "now at the next run. share_paid: of the lines this payer answered for the code, the share it paid."
+                   + (" A line a remittance of the payer left out (it answered the claim's other lines and did not name this "
+                      "one) has no denial to appeal: it is on no list until someone presses Pursue for the code."
+                      if any(p.get("left_out_n") for p in rows) else ""),
+            "waiting_for_your_decision": _waits(dc),
             "rows": [row(p) for p in shown], "shown": len(shown), "left_out": left,
             **({"filter_words": FILTER_WORDS} if any(flt[:3]) else {})}
 

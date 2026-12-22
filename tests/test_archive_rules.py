@@ -858,6 +858,26 @@ def test_rule2_a_line_that_billed_fewer_units_gets_its_part_of_the_share(store):
     assert a["shortfall_cents"] == 764
 
 
+@pytest.mark.parametrize("paid, want", [
+    ((0, 0, 0), [1800, 1800, 1800]),            # all three denied: a third of the $54 each
+    ((18, 0, 0), [1800, 1800]),                 # one paid in full: each of the two denied holds half of the $36 left
+    ((18, 18, 0), [1800]),
+    ((10, 0, 0), [1800, 1800]),                 # $10 on one line: the $8 it left is that line's, never the other two's
+], ids=["none_paid", "one_paid", "two_paid", "one_paid_in_part"])
+def test_rule2_each_line_the_second_payer_denied_holds_its_own_share(store, paid, want):
+    """Medicare paid three lines of 88305 and left $18.00 on each. The second payer paid some of them and denied the rest (CO-16,
+    information missing). With one paid, the two items listed $12.00 each of the $36.00 owed: the paid line's money came off, and
+    what was left was still divided by all three units (the review of the detection merge, 21 Dec 2026)."""
+    remit(store, "2026-04-01", [cl("CB0002511C017", [ln("88305", 150.00, 72.00, 90.00, [("PR", "2", 18.00), ("CO", "45", 60.00)], lcn=str(i))
+                                                     for i in (1, 2, 3)], status="19", cfi="MB")], payer="STATE MEDICARE", payer_id="MCR01")
+    lks = remit(store, "2026-04-20", [cl("CB0002511C017", [
+        ln("88305", 150.00, p, None, [("OA", "23", 150.00 - p)] if p else [("CO", "16", 18.00), ("OA", "23", 132.00)], units=1, lcn=str(i + 1))
+        for i, p in enumerate(paid)], status="2", cfi="15")], payer="TEST MEDIGAP CO", payer_id="GAP01")
+    denied = [lk for lk, p in zip(lks, paid) if not p]
+    got = [only(ar.other_payer_paid_first(store.conn, [item(store, lk, "DENIED_MISSING_INFO", expected=1800)])) for lk in denied]
+    assert [(a["state_hint"], a["patient_share_left_cents"]) for a in got] == [("work_now", x) for x in want], got
+
+
 def test_rule2_a_denied_line_with_no_units_takes_the_units_of_the_primary_line_it_matches(store):
     """The primary paid two lines of 97110: two units (line 1, $40.00 coinsurance) and one unit (line 2, $20.00). The
     secondary denies line 1 and reports no units on it: the line billed the two units of the primary line it matches, so
@@ -1404,7 +1424,7 @@ def test_rule2_a_secondary_that_paid_part_of_the_share_at_the_claim_level_declin
 def test_rule2_a_secondary_that_paid_part_of_the_share_and_asks_for_records_for_the_rest_is_work(store):
     """Medicare paid two units and left $56.11 of coinsurance. The secondary paid $37.41 of it on one line; its later answer
     of the other line asks for the medical record (CO-226): it has not declined that unit's share, which stays to work at
-    its part of what is left."""
+    all that is left: the $18.70 Medicare left on that very line, never half of it (the other half was the paid line's)."""
     remit(store, "2026-03-02", [cl("CB0002506C017", [ln("17273", 187.03, 149.58, 187.03, [("PR", "2", 37.41)], lcn="1"),
                                                      ln("17273", 187.03, 74.79, 93.52, [("CO", "59", 93.51), ("PR", "2", 18.70)], mods=("51",),
                                                         lcn="2")], status="19", cfi="MB")], payer="STATE MEDICARE", payer_id="MCR01")
@@ -1413,7 +1433,7 @@ def test_rule2_a_secondary_that_paid_part_of_the_share_and_asks_for_records_for_
     lk = remit(store, "2026-04-20", [cl("CB0002506C017", [ln("17273", 187.03, 0, None, [("CO", "226", 187.03)], rem=("M127",), lcn="2")],
                                         cfi="12")], payer="TEST SECONDARY CO", payer_id="SEC01")[0]
     a = only(ar.other_payer_paid_first(store.conn, [item(store, lk, "DENIED_MISSING_INFO", expected=18703)]))
-    assert (a["state_hint"], a["shortfall_cents"], a["patient_share_left_cents"]) == ("work_now", 935, 935)
+    assert (a["state_hint"], a["shortfall_cents"], a["patient_share_left_cents"]) == ("work_now", 1870, 1870)
     assert "declined the rest" not in a["hint"] and "Fix what it asks" in a["hint"]
 
 

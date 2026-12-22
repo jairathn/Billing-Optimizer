@@ -725,11 +725,12 @@ function rsTableHtml(t){
     const un = x.unsized_n || 0, allNone = un && !((x.on_table_n || 0) > un);
     const said = x.on_table_cents == null ? 'no figure by kind (an audit from before it)'
       : (un ? rsExact(x.on_table_cents, x.on_table_n, un, x.unsized_charge_cents).replace(/^Exactly/, 'exactly') : 'exactly ' + rsM(x.on_table_cents)) + ' on the table';
-    const hover = `${when}: ${said}${x.pct == null ? '' : ', ' + x.pct + '% of ' + (un ? 'its dollars' : 'it') + ' on the lists'}${x.safe_mode ? '; safe mode was on' : ''}`;
-    return `<div class="rs-week${x.safe_mode ? ' is-safe' : ''}" title="${esc(hover)}"><span class="rs-wk-v">${x.pct == null ? '–' : x.pct + '%'}</span><span class="rs-wk-s">${x.on_table_cents == null ? esc(rsShort(day)) : allNone ? esc(rsPl(un, 'line')) : money(x.on_table_cents)}</span></div>`;
+    const hover = `${when}: ${said}${x.pct == null ? '' : ', ' + x.pct + '% of ' + (un ? 'its dollars' : 'it') + ' on the lists'}${x.safe_mode ? '; safe mode was on' : ''}${x.rules_changed ? '; counted by other rules than the weeks before it' : ''}`;
+    return `<div class="rs-week${x.safe_mode ? ' is-safe' : ''}${x.rules_changed ? ' is-rules' : ''}" title="${esc(hover)}"><span class="rs-wk-v">${x.pct == null ? '–' : x.pct + '%'}</span><span class="rs-wk-s">${x.on_table_cents == null ? esc(rsShort(day)) : allNone ? esc(rsPl(un, 'line')) : money(x.on_table_cents)}</span></div>`;
   }).join('');
   return `<div class="panel" id="rs-table">${title}${lead}${table}
-    <div class="rs-strip mt-2" aria-label="The share of the dollars on the lists, week by week">${weeks}</div>
+    <div class="rs-strip mt-2" aria-label="The share of the dollars on the lists, week by week">${weeks}</div>${w.weeks ? `
+    <div class="small mt-1">${esc(w.weeks)}</div>` : ''}
     <div class="note">Each box is one week, oldest first: the share of the money on the table that the lists hold, and the money on the table. A dash is a week the self-audit did not measure. On this site's own schedule it runs once a week; a run by hand that week replaces that week's figure. Each figure in the table opens its lines; a line with no item opens the item RemitWatch set aside, when there is one. Denials here include what EMA wrote off by itself that can still be appealed, by the self-audit's own rule; the scoreboard's Given up without a decision counts every write-off nobody decided, inside a window or not: two different figures.</div></div>`;
 }
 function rsDueHtml(d){

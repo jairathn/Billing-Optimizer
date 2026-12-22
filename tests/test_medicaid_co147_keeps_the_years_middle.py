@@ -33,17 +33,19 @@ THREE = ["61.40", "58.10", "60.00"]         # the year's own lines of the code: 
 OTHER = ["90.00", "90.00"]                  # the year before's, agreeing
 
 
-def _store(tmp_path, compact: bool, year: list[str], old: list[str], whole: bool = False) -> tuple:
+def _store(tmp_path, compact: bool, year: list[str], old: list[str], whole: bool = False, older: list[str] = ()) -> tuple:
     """The plan (filed MC, BIGCO HEALTH): 25 clean visits of another code, its new-patient visits of the year allowed at
     `year` and of the year before at `old`, and three answers of the code in the same store: a line paid 40.00 on its
     $210.00 charge with CO-147 for the rest (priced without the clinician's contract), and a missing referral (PR-288) and
     a service the plan does not cover (PR-204), each with the $210.00 charge put on the member; with `whole`, a line it
-    denied in full CO-147 too, nothing paid or priced. (store, {signal: the item})."""
+    denied in full CO-147 too, nothing paid or priced. `older`: its lines of the year before that. (store, {signal: the item})."""
     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
     paid = [claim(100 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
             for i, a in enumerate(year)]
     paid += [claim(200 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=OLD), cfi="MC", plan="", dos=OLD)
              for i, a in enumerate(old)]
+    paid += [claim(250 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos="20240304"), cfi="MC", plan="", dos="20240304")
+             for i, a in enumerate(older)]
     answers = [claim(300, svc("99203", "210.00", "40.00", "40.00", "CAS*CO*147*170.00~", dos=DOS), cfi="MC", plan="", dos=DOS),
                claim(301, svc("99203", "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi="MC", plan="", dos=DOS),
                claim(302, svc("99203", "210.00", "0.00", None, "CAS*PR*204*210.00~", dos=DOS), cfi="MC", plan="", dos=DOS)]
@@ -74,6 +76,26 @@ def test_a_medicaid_plans_co147_line_keeps_the_years_middle_first(tmp_path, comp
         assert (f["expected_cents"], f["shortfall_cents"]) == (None, None), (f["expected_cents"], f["shortfall_cents"], _basis(f))
         assert "own 2026 median" in _basis(f) and "no rate of" in _basis(f), _basis(f)
         assert "own 2025 amount" not in _basis(f), _basis(f)
+        assert not story.next_step(store.conn, f["finding_id"], today=TODAY).get("expected_cents")
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_five_of_the_years_lines_size_what_the_plan_put_on_the_member_and_never_the_co147_line(tmp_path, compact):
+    """Five of the year's lines at five amounts (the gate review of the branch, r1left-1): their middle, $60.00, is the
+    missing referral's worth and the plan's rate beside the service not covered. The CO-147 line, paid 40.00, still has no
+    size: the plan's amounts that do not agree call no paid line short (L1), however many there are."""
+    from remitwatch import story
+    store, got = _store(tmp_path, compact, THREE + ["62.00", "57.50"], [])
+    try:
+        ref, exc, f = got["DENIED_REFERRAL"], got["DENIED_PLAN_EXCLUSION"], got["DENIED_CONTRACT_RATE"]
+        for x in (ref, exc):
+            assert json.loads(x["evidence"]).get("payer_rate_cents") == 6000, (x["signal"], _basis(x))
+        assert (ref["expected_cents"], ref["shortfall_cents"]) == (6000, 6000), (ref["expected_cents"], ref["shortfall_cents"])
+        assert (exc["expected_cents"], exc["shortfall_cents"]) == (21000, 21000), (exc["expected_cents"], exc["shortfall_cents"])
+        assert (f["expected_cents"], f["shortfall_cents"]) == (None, None), (f["expected_cents"], f["shortfall_cents"], _basis(f))
+        assert "own 2026 median" in _basis(f) and "no rate of" in _basis(f), _basis(f)
         assert not story.next_step(store.conn, f["finding_id"], today=TODAY).get("expected_cents")
     finally:
         store.close()
@@ -129,6 +151,25 @@ def test_a_co147_line_with_one_or_two_lines_of_the_year_keeps_the_older_path(tmp
         else:
             assert (f["expected_cents"], f["shortfall_cents"]) == (None, None), (f["expected_cents"], f["shortfall_cents"], _basis(f))
             assert not nx.get("expected_cents")
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("year", [[], ["61.40", "58.10"]], ids=["none", "two"])
+@pytest.mark.parametrize("older", [False, True], ids=["no_older_year", "an_older_year_agrees"])
+def test_the_middle_of_the_year_beside_it_sizes_a_co147_line_whose_year_has_none(tmp_path, compact, year, older):
+    """The year before holds five of the plan's lines that agree on no amount, and the service's own year too few for a middle:
+    their middle, $60.00, is the plan's own money and the next figure for the CO-147 line, as for the plan's other denials. The gate
+    refused it, so the line paid 40.00 had no size, in a store where two agreeing lines of an older year had sized it before."""
+    from remitwatch import story
+    store, got = _store(tmp_path, compact, year, THREE + ["62.00", "57.50"], older=["59.00", "59.00"] if older else [])
+    try:
+        f, ref = got["DENIED_CONTRACT_RATE"], got["DENIED_REFERRAL"]
+        assert (f["expected_cents"], f["shortfall_cents"]) == (6000, 2000), (f["expected_cents"], f["shortfall_cents"], _basis(f))
+        assert "own 2025 median" in _basis(f) and "no rate of" not in _basis(f), _basis(f)
+        assert ref["shortfall_cents"] == 6000, (ref["shortfall_cents"], _basis(ref))
+        assert story.next_step(store.conn, f["finding_id"], today=TODAY)["expected_cents"] == 2000
     finally:
         store.close()
 

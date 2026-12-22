@@ -68,6 +68,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from functools import lru_cache
 from statistics import median
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -174,10 +175,11 @@ class Ans:
     """One 835 service line on one of the items' bills: one payer's answer to one line of one submission. `kind` is the
     payer's kind as the claim filing indicator refines it (medicare, medicare_advantage, medicaid, commercial, ...);
     `restated` marks a paid line whose claim pays less than its lines say (_restated_claims): its money is its share of
-    what the claim paid, not the amount the line lists."""
+    what the claim paid, not the amount the line lists. `beside`: the keys of the lines that answer another lesion than the
+    one an item's line is about (_line_items), which answers_of leaves out."""
     __slots__ = ("line_key", "claim_key", "txn", "pcn", "bill", "code", "orig", "mods", "charge", "paid", "allowed", "units",
                  "orig_units", "dos", "status", "payer", "payer_name", "group", "kind", "paid_on", "trace", "lcn", "adj", "rem",
-                 "standing", "claim", "restated")
+                 "standing", "claim", "restated", "beside")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -311,10 +313,12 @@ class Archive:
         payer answered both under one code (77600 recoded to 77436 beside a billed 77436). A line billed for one part of
         the service (the reading, 26, or the technical part, TC) is answered only by answers of that part or of the whole
         service, and the whole service only by answers of the whole: a TC payment pays nothing of the reading (T-C1,
-        review money-7; the detector counts two parts paid as the whole service, the rules here leave that to it)."""
+        review money-7; the detector counts two parts paid as the whole service, the rules here leave that to it). Never an
+        answer to another lesion of the same code and day, where detection told them apart (`beside`)."""
         code = a.billed_code
         want = component_of(a.mods)
-        out = {x.line_key: x for x in self.service(a.bill, code, a.dos) if x.billed_code == code and _answers_part(component_of(x.mods), want)}
+        out = {x.line_key: x for x in self.service(a.bill, code, a.dos) if x.billed_code == code and _answers_part(component_of(x.mods), want)
+               and x.line_key not in (a.beside or ())}
         out[a.line_key] = a
         return sorted(out.values(), key=lambda x: (x.paid_on or "", x.trace or "", x.line_key))
 
@@ -983,7 +987,9 @@ def _reclass(rule: str, f: Mapping, reclass: str, label: str, hint: str, shortfa
 
 def _line_items(items: Iterable[Mapping], arch: Archive, *, zero_paid: bool | None = None,
                 categories: Iterable[str] = ("denial", "bundling", "downcoding", "underpayment")) -> list[tuple[Mapping, Ans]]:
-    """Open line items with their own 835 answer: zero-paid ones (True), paid ones (False) or both (None)."""
+    """Open line items with their own 835 answer: zero-paid ones (True), paid ones (False) or both (None). A second payer's
+    denial of the share the first payer left (DN7) names the lines that answer the lesion beside it, which detection told
+    apart (detect._share_by_line): no rule reads them as answers to this one."""
     cats = set(categories)
     out = []
     for f in items:
@@ -995,6 +1001,9 @@ def _line_items(items: Iterable[Mapping], arch: Archive, *, zero_paid: bool | No
         paid = (f.get("paid_cents") or 0) > 0
         if zero_paid is True and paid or zero_paid is False and not paid:
             continue
+        ev = f.get("evidence")              # (read only where it can hold a share: every rule passes every item)
+        share = _ev(f).get("second_share") if ev and (isinstance(ev, dict) or '"second_share"' in ev) else None
+        a.beside = frozenset(share.get("other_lines") or ()) if isinstance(share, dict) else None
         out.append((f, a))
     return out
 
@@ -1281,7 +1290,9 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
     the patient since (a secondary's payment or cost share; the denying payer's own payment on another line of the same
     service counts too), for the item's units of what the primary paid. Nothing left: 'done'. Something left: that is all
     the denial is about (a Medicaid crossover denied for enrollment, a Medigap's denial), and the item stays to work at
-    that size. Where the denying payer says the claim is not its to pay as primary (CO-22, coordination of benefits),
+    that size, or at the size detection gave a second payer's denial of the share where that is less (its evidence's
+    second_share, DN7: read with EMA's line of the service and with second payers' payments this archive's ledger never
+    holds). Where the denying payer says the claim is not its to pay as primary (CO-22, coordination of benefits),
     it is sent again as a secondary claim with the primary's payment. Where it says the patient or the claim is not its
     at all (B11, 109, 27, N418, ...) and no other plan answered the service, no payer owes the share: the patient's
     share is billed as usual ('done', the share kept as information); another plan that answered gets it as secondary.
@@ -1296,6 +1307,21 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
     items = list(items)
     arch = archive or load_archive(conn, items, standing=standing)
     out = []
+    gone = arch.cancelled()             # (an answer its payer took back since settles nothing, its patient's share included)
+    for f, a in _line_items(items, arch):
+        # the rest of a share its second payer paid part of and denied again (detect._emit_rests), put on the patient since, or one
+        # lesion's share beside another's where EMA alone knows the first payer's payment (detect._share_by_line)
+        since = _ev(f).get("second_share")
+        since = since.get("rest_on_patient") if isinstance(since, dict) else None
+        if isinstance(since, dict) and since.get("date"):
+            who = a.payer_name or "the payer"
+            hint = (f"{who} answered {'the rest' if _ev(f).get('rest_denied') else 'this line again'} on {since['date']} and put "
+                    f"{_usd(int(since.get('cents') or 0))} of it on the patient "
+                    "(deductible, coinsurance or copay): it is the patient's, billed as usual. Nothing is left to collect from a payer.")
+            out.append(_reclass(R_OTHER_PAYER, f, "other_payer_paid", "Paid by another payer first", hint, 0, "done",
+                                [_proof(a, _kind(a), False)] + [_proof(x, _kind(x), True) for x in arch.answers_of(a)
+                                                                if x.paid_on == since["date"] and _same_payer(x, a)], "proven",
+                                paid_by=_ev(f)["second_share"].get("first_payer"), patient_share_left_cents=0))
     for f, a in _line_items(items, arch, zero_paid=True):
         ans = arch.answers_of(a)
         prim = [x for x in ans if x.line_key != a.line_key and x.standing > 0 and not _same_payer_loose(x, a) and x.status in PRIMARY_STATUSES
@@ -1319,7 +1345,13 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
             continue
         share = sum(x.pr_cents(COST_SHARE_CARCS) for x in prim)
         taken = {x.line_key for x in prim}
-        later = [x for x in ans if x.line_key != a.line_key and x.line_key not in taken and x.status != REVERSAL_STATUS
+        # detection read the share line by line where the answer speaks for several lines of the service (two lesions, DN7): this
+        # line's share is its own, never split over the units again
+        by_line = _ev(f).get("second_share") if isinstance(_ev(f).get("second_share"), dict) else {}
+        by_line = by_line if by_line.get("by_line") else None
+        if by_line:
+            share = int(by_line.get("share_cents") or 0)
+        later = [x for x in ans if x.line_key != a.line_key and x.line_key not in taken and x.status != REVERSAL_STATUS and x.line_key not in gone
                  and not any(_same_payer(x, q) for q in prim)
                  and (x.standing > 0 or (x.status in SECONDARY_STATUSES and x.pr_cents(COST_SHARE_CARCS)))]
         settled = sum(x.standing for x in later) + sum(x.pr_cents(COST_SHARE_CARCS) for x in later if x.status in SECONDARY_STATUSES)
@@ -1333,8 +1365,12 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
         units = _units_paid(prim)
         left = max(0, share - settled)
         mine = _denied_units(a, prim)
-        if units > mine and (a.charge or 0) < sum(x.charge or 0 for x in prim) - 100:
-            left = int(round(left * mine / units))          # the item's line billed fewer units than the primary paid
+        if not by_line and units > mine and (a.charge or 0) < sum(x.charge or 0 for x in prim) - 100:
+            # the item's line billed fewer units than the primary paid: its part of what is left, over the units the denying payer
+            # has not paid itself on its other lines (three lines, one paid: each of the two it denied holds half of what is left,
+            # never a third), and never more than its part of the share
+            rest = max(mine, units - _units_paid([x for x in later if x.standing > 0 and _same_payer(x, a)]))
+            left = min(int(round(left * mine / rest)), int(round(share * mine / units)))
         proof += [_proof(x, _kind(x), False) for x in later] + [_proof(a, _kind(a), False)]
         paid_later = [x for x in later if x.standing > 0]
         hint = (f"Paid by {p.payer_name} as primary on {p.paid_on} ({_usd(sum(x.standing for x in prim))}"
@@ -1373,6 +1409,14 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
                      "Fix what it asks and send it as a secondary claim, or bill the patient where the plan allows it (never a Medicaid member).")
         else:
             hint += f": this denial by {who} is another payer's answer, not a denial to appeal. Nothing is left to collect from a payer."
+        if size and isinstance(_ev(f).get("second_share"), dict) and 0 < int(f.get("shortfall_cents") or 0) < size:
+            # a second payer's denial of the share, sized by detection (DN7) with what this rule does not read: EMA's line of
+            # the service (what the patient paid, its balance) and second payers' payments the archive's ledger never holds
+            # (claim status 20 and 21). Never raised here
+            size = int(f["shortfall_cents"])
+            hint += f" Of it, {_usd(size)} is left to collect."
+        if size and isinstance(_ev(f).get("second_share"), dict) and _ev(f)["second_share"].get("since"):
+            hint += " " + _ev(f)["second_share"]["since"]       # the first payer answered again, or paid more, after this denial
         out.append(_reclass(R_OTHER_PAYER, f, "other_payer_paid", "Paid by another payer first", hint, size, state, proof, "proven",
                             paid_by=p.payer_name, patient_share_left_cents=left))
     return out + _claim_after_primary(items, arch)
@@ -1488,7 +1532,8 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
     The payer's payments of the service (any claim, any date, the code the practice billed) are tied to the submission's
     billed lines (_attribute: line control number, the code billed once, the unit-making modifiers):
     - zero-paid, and the item's own line was paid on or after its remittance (another line of the claim was the one
-      denied): closed with that payment as proof;
+      denied): closed with that payment as proof, unless detection found that the payer, in the same role, paid under half
+      of what the service brings (evidence 'paid_short', DN2): the denial stays listed at the rest;
     - zero-paid, and the payer paid other lines of the submission but not this one: the item is the unit (or units)
       denied, sized at the payer's own rate per unit, never above its own expected amount;
     - zero-paid, payments that cannot be tied to a line: by units, every unit paid with a paid line on the same claim
@@ -1563,6 +1608,11 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
             # answer came). The owner's decision 3 (2026-11-26): what arrived after the denial is the recovery, and what
             # the payer still owes for the service in that role stays listed, with its proof
             switched = (p.status in PRIMARY_STATUSES) != (a.status in PRIMARY_STATUSES)
+            if not switched and _ev(f).get("paid_short"):
+                # detection measured the payer's later payments of this line against what the service brings and found them
+                # short (under half, or under 80% with what they put on the patient: detect._paid_short, the self-audit's
+                # test): a token on the item's own line settles nothing, the denial stays listed at the rest (DN2, AW7b)
+                continue
             arrived_later = (p.paid_on or "") > (a.paid_on or "")
             others_unpaid = len(groups) > 1 and not any(tag[x.line_key] == "other" and x.standing > 0 for x in same)
             role = "as secondary" if switched and p.status in SECONDARY_STATUSES else "as primary" if switched else ""
@@ -2247,13 +2297,17 @@ def second_payer_share(conn: sqlite3.Connection, items: Iterable[Mapping], *, ar
                        standing: Mapping[str, int] | None = None) -> list[dict]:
     """A zero-paid denial by a payer answering as primary, after which another payer paid the line as secondary for less
     than half the expected amount and its remittance reports what a prior payer settled (OA-23), while no primary payment
-    of the service is on file. detect.paid_cover counts a secondary payment only at half the expected amount, so the item
-    stays a full denial; but a secondary that says a prior payer settled an amount has seen a primary payment this
-    archive lacks. Never when a payer took back a payment of the service, even one whose original answer is not on file
-    or came from another Medicare contractor (Medicare reversed its payment and denied: the secondary paid on the answer
-    that was taken back, and the denial is real), never when a primary payment is on file before the secondary's, and
-    never when the item's payer answered the line again since (its newest answer counts). The item keeps its size, with
-    the secondary's word as a hint to look up the primary's payment before appealing: always 'likely'."""
+    of the service is on file. As secondary: with claim status 2, 3, 20 or 21, or with claim status 1 or 19 and CARC 22
+    or 23 on its line or its claim (processed after another payer's answer: a supplement paying its share, fx-ledger-r1-3,
+    _after_other_payer), which is no primary payment on file either; so a share sent with claim status 1 reads as the
+    same share sent with claim status 2 (DN2 third review). detect.paid_cover counts a secondary payment only at half the
+    expected amount (detect.later_payment the status 1 share alike), so the item stays a full denial; but a secondary that
+    says a prior payer settled an amount has seen a primary payment this archive lacks. Never when a payer took back a
+    payment of the service, even one whose original answer is not on file or came from another Medicare contractor
+    (Medicare reversed its payment and denied: the secondary paid on the answer that was taken back, and the denial is
+    real), never when a primary payment is on file before the secondary's, and never when the item's payer answered the
+    line again since (its newest answer counts). The item keeps its size, with the secondary's word as a hint to look up
+    the primary's payment before appealing: always 'likely'."""
     items = list(items)
     arch = archive or load_archive(conn, items, standing=standing)
     out = []
@@ -2268,15 +2322,19 @@ def second_payer_share(conn: sqlite3.Connection, items: Iterable[Mapping], *, ar
         if any(_same_payer(x, a) and x.line_key != a.line_key and x.status != REVERSAL_STATUS and _after(x, a)
                and _attribute(a, x, gm) != "other" for x in ans):
             continue                    # the payer answered again since: its newest answer counts
-        sec = [x for x in ans if not _same_payer(x, a) and x.status in SECONDARY_STATUSES and x.standing > 0 and _after(x, a)
-               and _attribute(a, x, gm) != "other"]
+        # another payer's answer as secondary: by its claim status, or a status 1 or 19 answer processed after another
+        # payer's (a supplement's share, fx-ledger-r1-3), as the same share sent with claim status 2 (DN2 third review)
+        sec = [x for x in ans if not _same_payer(x, a) and (x.status in SECONDARY_STATUSES
+                                                            or (x.status in PRIMARY_STATUSES and _after_other_payer(x)))
+               and x.standing > 0 and _after(x, a) and _attribute(a, x, gm) != "other"]
         if not sec:
             continue
         first_sec = min((x.paid_on or "") for x in sec)
-        if any(x.line_key != a.line_key and (x.paid or 0) > 0 and x.status in PRIMARY_STATUSES and (x.paid_on or "") <= first_sec
-               for x in ans):
+        if any(x.line_key != a.line_key and (x.paid or 0) > 0 and x.status in PRIMARY_STATUSES and not _after_other_payer(x)
+               and (x.paid_on or "") <= first_sec for x in ans):
             continue                    # a primary payment is on file (standing: rules 1 to 3; taken back: the secondary
-            #                             paid on the answer that was taken back)
+            #                             paid on the answer that was taken back); a share sent with claim status 1 after
+            #                             another payer's answer is none
         exp = f.get("expected_cents") or 0
         paid = sum(x.standing for x in sec)
         if exp and paid >= 0.5 * exp:
@@ -3280,21 +3338,26 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
     unit, with Detector.billed_units. A Medicaid plan is sized only from its own rates (usual_rate's record, or its own
     agreeing amounts too few for one: Detector.own_amounts), never from Medicare's fee schedule or the cross-payer typical
     amount: then (None, why, units). A denial the plan put on the patient (own_only, the default: rule 8's patient-group
-    reasons, a missing referral among them) is read as a copy marked `own_only`, the one line on which the plan's own
-    agreeing amounts of another year come before the middle of the year's own (Detector._medicaid_other_year_first). A
+    reasons, a missing referral among them) is read as a copy marked `own_only`, the one line which the middle of five or
+    more of the plan's own lines of the year sizes too, and on which the plan's own agreeing amounts of another year come
+    before the middle of the year's own three or four (Detector._medicaid_other_year_first). A
     CO-147 line (own_only=False) keeps detection's order, the year's middle first, so with three or more of the year's
     lines that agree on no amount the gate refuses that middle and its size is not known: it is often a line the plan paid,
     priced without the contract, and another year's amounts would call it short where the year's own lines show the plan
-    pays less (the merge review of 14 Dec 2026, L1). With one or two of the year's lines (no middle) own_amounts still
-    takes the nearest other year's agreeing amounts for it, an older path left as it is. A lookup that fails says so in
+    pays less (the merge review of 14 Dec 2026, L1). With two or fewer of the year's lines (no middle) own_amounts still
+    takes the nearest other year's agreeing amounts for it, an older path left as it is, or the middle of the plan's five or
+    more lines of the year beside it. A lookup that fails says so in
     the basis, is logged with its stack in the run's error log and is counted in rate.errors by its kind only (the hook's
-    summary shows them)."""
+    summary shows them). Both read the Detector's rates as it sizes a denial (Detector.denial_sizing: a rate record of lines
+    that agree on no amount is no usual rate there)."""
     errors: list[str] = []
+    sizing = getattr(det, "denial_sizing", None) or nullcontext
 
     def rate(group: str, code: str, year: str) -> tuple[int, str] | None:
         try:
-            cents, basis, _r = det.usual_rate({"payer_group": group, "year": year or "", "provider_tier": "unknown",
-                                               "pos_class": "office"}, code)
+            with sizing():
+                cents, basis, _r = det.usual_rate({"payer_group": group, "year": year or "", "provider_tier": "unknown",
+                                                   "pos_class": "office"}, code)
         except Exception as e:                  # counted and shown, never silent
             # in the run's error log with its stack; the summary names its kind only, never its message (which can hold a
             # value read from a file: the release review's amounts-7)
@@ -3308,25 +3371,27 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
         if line is None:
             return None
         if own_only and line.get("payer_kind") == "medicaid":
-            # the gated denial, marked on a copy: the plan's amounts that do not agree size nothing here, so its own agreeing
-            # amounts of another year come before the year's middle (Detector._medicaid_other_year_first); every other
-            # denial of the plan, which no gate reads, keeps the year's middle first (the merge review of 14 Dec 2026, B),
-            # and so does a CO-147 line (own_only=False): often a paid line, which another year's amounts would call short
-            # where the year's own lines show the plan pays less (L1)
+            # the gated denial, marked on a copy: a few of the plan's amounts that do not agree size nothing here (five or more
+            # do, by their middle: Detector.own_amounts), so its own agreeing amounts of another year come before the middle of
+            # the year's own three or four (Detector._medicaid_other_year_first); every other denial of the plan, which no gate
+            # reads, keeps the year's middle first (the merge review of 14 Dec 2026, B), and so does a CO-147 line
+            # (own_only=False): often a paid line, which another year's amounts would call short where the year's own lines
+            # show the plan pays less (L1)
             line = dict(line, own_only=True)
         try:
-            units = det.billed_units(line)
-            cents, basis, own = det.usual_rate(line, code)
-            if not cents:
-                return None, basis, units
-            # the plan's own agreeing amounts, too few for a rate record, are its own money (the judge's reads of 11 Dec 2026:
-            # a Medicaid plan's few new-patient visits, all allowed alike, left its missing-referral denial at the charge)
-            mine = getattr(det, "own_amounts", None)
-            if own is None and line.get("payer_kind") == "medicaid" and not (mine and mine(line, code)):
-                return None, (f"no rate of {line.get('payer_group')}'s own for {code} (a Medicaid plan is not sized from "
-                              f"another payer's rates; {basis} would be)"), units
-            exp, basis = det.expected_allowed(line, code)
-            return exp, basis, units
+            with sizing():
+                units = det.billed_units(line)
+                cents, basis, own = det.usual_rate(line, code)
+                if not cents:
+                    return None, basis, units
+                # the plan's own agreeing amounts, too few for a rate record, are its own money (the judge's reads of 11 Dec
+                # 2026: a Medicaid plan's few new-patient visits, all allowed alike, left its missing-referral denial at the charge)
+                mine = getattr(det, "own_amounts", None)
+                if own is None and line.get("payer_kind") == "medicaid" and not (mine and mine(line, code)):
+                    return None, (f"no rate of {line.get('payer_group')}'s own for {code} (a Medicaid plan is not sized from "
+                                  f"another payer's rates; {basis} would be)"), units
+                exp, basis = det.expected_allowed(line, code)
+                return exp, basis, units
         except Exception as e:                  # counted and shown, never silent
             runlog.caught(e, "archive_rules.det_rate")
             errors.append(f"expected_allowed {type(e).__name__}")
@@ -3477,8 +3542,20 @@ def apply_actions(det, actions: Iterable[Mapping]) -> dict:
             if info.get("same_claim_number") and first and first < (into.get("appeal_deadline") or "~"):
                 # the payer only reprocessed the same claim number: its dispute window runs from the first decision (C26)
                 legal = info.get("legal_deadline")
-                into["appeal_deadline"] = first
-                into["legal_deadline"] = legal if legal and legal > first else None
+                # an appeal's item that keeps its payer's corrected-claim limit (states.legal_route) hands on its own
+                # request's last day, never that limit: the carrier's appeal would read it as its own
+                from .states import legal_route
+                later, own = legal_route(f), legal_route(into)
+                if later and later.get("process") == "corrected" and into.get("actionable") != "correct_and_resubmit":
+                    legal = later.get("own_limit")
+                legal = legal if legal and legal > first else None
+                into["appeal_deadline"], into["legal_deadline"] = first, legal
+                if own and own.get("process") == "corrected" and str(own["date"]) > (legal or first):
+                    # the carrier's own corrected-claim limit counts from the date of service: an answer given again moves only
+                    # the appeal's days, so that limit stays its last day, beside the appeal's own, the first answer's. Without
+                    # it a claim that could still be corrected for months was closed as expired
+                    ev["legal_route"] = dict(own, own_limit=legal)
+                    into["legal_deadline"] = own["date"]
                 into["deadline_basis"] = ((into.get("deadline_basis") or "").rstrip(". ") + ". " if into.get("deadline_basis") else "") + (
                     f"Counted from the payer's first decision of {info.get('payment_date')}: it reprocessed the same claim number later, "
                     "which does not start the window again")

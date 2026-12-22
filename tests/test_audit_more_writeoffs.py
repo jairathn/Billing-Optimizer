@@ -32,7 +32,8 @@ from remitwatch import ema_reports as er  # noqa: E402
 from remitwatch import rarely_paid as rp  # noqa: E402
 from remitwatch import selfcheck as sc  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
-from tests.test_audit_money_rules import audit, denial, gaps, kind, usual  # noqa: E402,F401  (kind: a fixture)
+from tests.test_audit_money_rules import audit, denial, gaps, kind, named, usual  # noqa: E402,F401  (kind: a fixture)
+from tests.test_audit_more_denials import send as send_837  # noqa: E402
 from tests.test_ema_wiring import adj, charge, items, ledger, load, pay, run  # noqa: E402,F401  (ledger: a fixture)
 from tests.test_ema_wiring import remit as remit_835  # noqa: E402
 from tests.test_selfcheck import add_item, ema_line, remit, set_item  # noqa: E402
@@ -120,8 +121,9 @@ def evidence(c, pairs: dict[str, tuple]) -> None:
     c.commit()
 
 
-def lines_of(kind, today: str = TODAY, categories=(CAT, "denial_in_window")) -> dict[str, list[tuple]]:
-    """The audit's lines of these kinds on each list: (key, category, cents)."""
+def lines_of(kind, today: str = TODAY, categories=(CAT, "denial_in_window", "second_payer_denied")) -> dict[str, list[tuple]]:
+    """The audit's lines of these kinds on each list: (key, category, cents). A second payer's denial is a category of its
+    own (second_payer_denied: the next payer's money)."""
     kind.reopen()
     audit(kind.conn, today)
     return {lst: sorted((x["key"], x["category"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] in categories)
@@ -184,11 +186,11 @@ def test_a_second_payers_denial_under_its_accepted_payer_policy_is_held(kind):
     usual(c, code="77600", paid=150, charge=400, **BC)
     remit(c, "2026-03-20", "ZZ00T0614C001", [("77600", 400, 100, [("CO", "45", 150), ("PR", "1", 150)], "2026-03-02")])
     remit(c, POSTED, "ZZ00T0614C001", [("77600", 400, 0, [("CO", "96", 150)], "2026-03-02")], status="2", **BC)
-    want = [("ZZ00T0614|2026-03-02|77600", "denial_in_window", 15000)]
-    assert lines_of(kind, categories=("denial_in_window",))["gap"] == want
+    want = [("ZZ00T0614|2026-03-02|77600", "second_payer_denied", 15000)]
+    assert lines_of(kind, categories=("second_payer_denied",))["gap"] == want
     decide(kind.conn, PERIOD)
     evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
-    after = lines_of(kind, categories=("denial_in_window",))
+    after = lines_of(kind, categories=("second_payer_denied",))
     assert after["held"] == want and not after["gap"]
 
 
@@ -232,13 +234,14 @@ def test_a_remittance_denial_is_held_only_when_the_evidence_named_every_reason_o
         c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
                      VALUES (?, ?, NULL, 'claim', 'CO', ?, ?)""", (tk, ck, carc, dollars * 100))
     c.commit()
-    want = [(f"ZZ00T{n:04d}|2026-03-02|77600", "denial_in_window", 15000) for n in (615, 616, 617)]
+    want = [(f"ZZ00T{n:04d}|2026-03-02|77600", "second_payer_denied" if n == 616 else "denial_in_window", 15000)
+            for n in (615, 616, 617)]
     decide(kind.conn, PERIOD)
     evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
-    got = lines_of(kind, categories=("denial_in_window",))
+    got = lines_of(kind, categories=("denial_in_window", "second_payer_denied"))
     assert got["gap"] == want and not got["held"]
     evidence(kind.conn, {PERIOD: ((("CO-96", 6), ("CO-16", 2)), ())})
-    got = lines_of(kind, categories=("denial_in_window",))
+    got = lines_of(kind, categories=("denial_in_window", "second_payer_denied"))
     assert got["held"] == want and not got["gap"]
 
 
@@ -500,7 +503,8 @@ def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
         written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
                     secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
-    assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213", 3000, "Medicaid KY")]
+    # (where Blue Cross paid some, the line is kept as the next payer's money, beside Blue Cross's own on the service)
+    assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213|denials|next", 3000, "Medicaid KY")]
     d = audit(kind.conn, TODAY)["rows"]["denials"]
     assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 9000)
 
@@ -565,10 +569,180 @@ def test_a_medicaid_second_payer_owes_its_rate_less_the_first_payers_money_whate
         written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
                     secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
-    assert got == [("ZZ00T0684|2026-03-02|99213", 2500, "Medicaid KY"), ("ZZ00T0685|2026-03-02|99213", 2000, "Medicaid KY"),
-                   ("ZZ00T0686|2026-03-02|99213", 500, "Medicaid KY")]
+    # (each kept as the next payer's money, beside the first payer's own on the service)
+    assert got == [(f"ZZ00T0{n}|2026-03-02|99213|denials|next", cents, "Medicaid KY") for n, cents in ((684, 2500), (685, 2000), (686, 500))]
     d = audit(kind.conn, TODAY)["rows"]["denials"]
     assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (2, 13000)
+
+
+OP = dict(payer="OTHERPLAN HEALTH", payer_id="OP001")
+SECOND_WRITTEN_OFF = {
+    # who denied, as the second payer, the $20 the first payer left: its 835's names, the payer EMA's reason names, what it
+    # usually pays, and what its denial is worth
+    "medicaid": (KYM, "Kentucky Medicaid", 35, 500),            # its $35 less the $30 the first payer paid
+    "another_plan": (OP, "OTHERPLAN HEALTH", 90, 2000),
+    "no_payer_named": (OP, None, 90, 2000),
+}
+
+
+def _second_denied_and_written_off(c, who: str, first_rate: float, svc: str = "2026-03-02",
+                                   days: tuple = ("2026-03-25", "2026-03-27", POSTED), reason: tuple = ("16", "info"),
+                                   beside: str | None = None, rated: bool = True, ins_paid: int = 3000, says: str = "denied",
+                                   code: str = "99213") -> None:
+    """Bill 690's 99213 (or another `code`, $150): Blue Cross (usually `first_rate` for it, 24 lines) allowed $50, paid $30
+    and left $20 coinsurance; the second payer denied that $20 on its own 835 (CO-16, information missing, or another
+    `reason` with EMA's class of it; `beside`: half of it under this reason too). EMA posted both answers on one day, and its
+    posting rule wrote the $20 off. `rated`: the second payer's usual payment is on file; `ins_paid`: the insurance money EMA
+    holds; `says`: EMA's status of the claim."""
+    payer, by, rate, _cents = SECOND_WRITTEN_OFF[who]
+    usual(c, code=code, paid=first_rate, n=24, start=700, **BC)
+    if rated:
+        usual(c, code=code, paid=rate, start=740, **payer)
+    why = [("CO", reason[0], 10), ("CO", beside, 10)] if beside else [("CO", reason[0], 20)]
+    remit(c, days[0], "ZZ00T0690C001", [(code, 150, 30, [("CO", "45", 100), ("PR", "2", 20)], svc, {"allowed": 50})], **BC)
+    remit(c, days[1], "ZZ00T0690C001", [(code, 150, 0, [("OA", "23", 130), *why], svc)], status="2", **payer)
+    written_off(c, 690, svc=svc, code=code, payer=BC_EMA, charges=15000, written=2000, ins_paid=ins_paid, allowed=5000,
+                contractual=10000, posted=days[2], secondary_payer=payer["payer"].title(), status_class=says,
+                reasons=(("CO", *reason, by, 2000, days[2]),))
+    c.execute("""INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, role, ins_paid, rows, in_835)
+                 VALUES (690, ?, ?, '880000690', ?, ?, 'primary', 3000, 1, 1)""", (svc, code, days[2], BC_EMA))
+    c.commit()
+
+
+@pytest.mark.parametrize("first_rate", [50, 90], ids=["first_payer_paid_its_rate", "first_payer_paid_short"])
+@pytest.mark.parametrize("who", sorted(SECOND_WRITTEN_OFF))
+def test_a_second_payers_denial_ema_wrote_off_too_is_one_line_beside_the_first_payers_own_money(kind, who, first_rate):
+    """A second payer's denial is its own money, beside the first payer's on the service (critic-4), and a denial EMA's
+    posting rule wrote off is one line with the 835's own (the answer key's R20). When the practice posts both payers'
+    answers on one day, the write-off rule reads the second payer's denial too: filed as the first payer's money it made
+    the $20 denial $40, and hid the $40 the first payer paid short. It is one line in the second payer's own turn, worth
+    what the write-off rule says (Medicaid owes its own rate less what came in: R3), and the first payer's short payment
+    is a line beside it. The next week's audit knows both lines again: neither is new."""
+    c = kind.conn
+    _second_denied_and_written_off(c, who, first_rate)
+    kind.reopen()
+    a = audit(kind.conn, TODAY)
+    cents = SECOND_WRITTEN_OFF[who][3]
+    key = "ZZ00T0690|2026-03-02|99213"
+    if who == "no_payer_named" and first_rate == 50:
+        # read as the first payer's own (EMA names no other), it is settled by what that payer paid: the 835's line alone
+        want = [(key, "second_payer_denied", cents)]
+    else:
+        want = [(key + "|denials|next", CAT, cents)]
+    if first_rate == 90:
+        want.append((key + "|short_payments", "short_vs_payer_rate", 4000))      # the second line stored on the service
+    got = sorted((x["key"], x["category"], x["cents"]) for x in gaps(kind.conn))
+    assert got == sorted(want), got
+    assert a["totals"]["on_table_cents"] == sum(x[2] for x in want)
+    assert (a["rows"]["denials"]["gap_n"], a["rows"]["denials"]["gap_cents"]) == (1, cents)
+    kind.reopen()
+    audit(kind.conn, "2026-05-10")
+    again = kind.conn.execute("""SELECT key, new FROM selfcheck_audit_items WHERE list = 'gap'
+                                 AND audit_id = (SELECT audit_id FROM selfcheck_audits ORDER BY today DESC LIMIT 1)""").fetchall()
+    assert sorted(tuple(x) for x in again) == sorted((x[0], 0) for x in want), again
+
+
+def test_a_second_payers_denial_ema_wrote_off_too_is_counted_once_past_its_window(kind):
+    """The same denial of a March 2025 service: Medicaid's window closed on March 3, 2026. Past its window it is one line,
+    at what Medicaid's rate leaves, never the 835's and the write-off's beside it."""
+    c = kind.conn
+    _second_denied_and_written_off(c, "medicaid", 50, svc="2025-03-03", days=("2025-03-17", "2025-03-19", "2025-03-20"))
+    kind.reopen()
+    a = audit(kind.conn, TODAY)
+    assert not gaps(kind.conn)
+    p = a["past_window"]["denials"]
+    assert (p["n"], p["cents"]) == (1, 500), p
+    assert [(x["key"], x["category"], x["cents"]) for x in gaps(kind.conn, lst="past_window")] == [
+        ("ZZ00T0690|2025-03-03|99213", CAT, 500)]
+
+
+def test_a_share_two_next_payers_denied_is_one_line_with_emas_write_off_of_either_denial(kind):
+    """Two next payers denied the $20 the first payer left: Otherplan on March 27, whose denial EMA wrote off as it posted it,
+    and a third payer (Cigna) on April 1. The line is the newest denial's (Cigna's), and EMA's write-off of Otherplan's is
+    the same $20: one line of the next payer's money. Read beside Cigna's name alone, the write-off passed for the first
+    payer's own money, a second $20."""
+    c = kind.conn
+    _second_denied_and_written_off(c, "another_plan", 50)
+    remit(c, "2026-04-01", "ZZ00T0690C001", [("99213", 150, 0, [("OA", "23", 130), ("CO", "16", 20)], "2026-03-02")], status="3",
+          payer="CIGNA TEST", payer_id="CG001")
+    kind.reopen()
+    a = audit(kind.conn, TODAY)
+    got = [(x["key"], x["category"], x["cents"]) for x in gaps(kind.conn)]
+    assert got == [("ZZ00T0690|2026-03-02|99213|denials|next", CAT, 2000)], got
+    assert a["totals"]["on_table_cents"] == 2000 and a["rows"]["denials"]["gap_n"] == 1, a["totals"]
+
+
+WRITTEN, DENIED = ("gap", CAT, 2000), ("gap", "second_payer_denied", 2000)
+NOT_COVERED, TIMELY = ("27", "other"), ("29", "timely")
+
+
+@pytest.mark.parametrize("who,how,want", [
+    # not its member that day: EMA's write-off of it is the line, whatever EMA calls the claim
+    ("another_plan", dict(reason=NOT_COVERED), {"denied": [WRITTEN], "paid": [WRITTEN]}),
+    # no usual payment on file: the write-off rule reads the first payer's $30 as settling it, the denials row does not
+    ("another_plan", dict(reason=NOT_COVERED, rated=False), {"denied": [("denials", "to_patient", 1, 2000)], "paid": []}),
+    # Medicaid with no rate on file: one denial, its charge once
+    ("medicaid", dict(rated=False), {"denied": [("denials", "medicaid_second", 1, 15000)],
+                                     "paid": [("denials", "medicaid_second", 1, 2000)]}),
+    # the same, and EMA never posted the first payer's $30: part paid, with no usual payment to judge it
+    ("medicaid", dict(rated=False, ins_paid=0), {"denied": [("denials", "medicaid_second", 1, 15000)],
+                                                 "paid": [("denials", "part_paid", 1, 2000)]}),
+    # filed late, and no proof on file that it was not: counted apart, whichever rule reads it
+    ("another_plan", dict(reason=TIMELY), {"denied": [("denials", "filed_late", 1, 2000)],
+                                           "paid": [("denials", "filed_late", 1, 2000)]}),
+    # the same, and its 835 says too that the patient was not its member: the patient's share, and no proof makes it a line
+    ("another_plan", dict(reason=TIMELY, beside="27"), {"denied": [("denials", "to_patient", 1, 2000)],
+                                                        "paid": [("denials", "filed_late", 1, 2000)]}),
+    # EMA calls the claim voided, and the charge is still on it
+    ("another_plan", {}, {"denied": [WRITTEN], "paid": [WRITTEN], "void": [DENIED]}),
+    # a G2211 whose share it denied: on an open claim the denial's own line, else its payer's G2211 policy
+    ("another_plan", dict(code="G2211"), {"denied": [DENIED], "paid": [("denials", "g2211_policy", 1, 2000)]}),
+], ids=["not_covered", "not_covered_no_rate", "medicaid_no_rate", "medicaid_no_rate_unposted", "timely", "timely_not_covered",
+        "missing_information", "g2211"])
+def test_a_next_payers_denial_ema_wrote_off_is_named_in_one_place(kind, who, how, want):
+    """A next payer denied the $20 the first payer left, and EMA's posting rule wrote it off. Two rules read that one denial:
+    the denials rule its 835 (on a claim EMA does not call paid), the write-off rule EMA's posting of it. The $20 is named
+    once, by a line or by one figure counted apart (before: a gap the write-off rule counted was also a share 'no payer
+    owes', and a denial Medicaid's missing rate leaves unsized counted twice in one figure, '2 lines, $170 charged')."""
+    c = kind.conn
+    _second_denied_and_written_off(c, who, 50, **how)
+    kind.reopen()
+    for says, places in want.items():
+        kind.conn.execute("UPDATE ema_lines SET status_class = ? WHERE link = 690", (says,))
+        kind.conn.commit()
+        got = named(kind.conn, audit(kind.conn, TODAY))
+        assert got == places, (says, got)
+
+
+def test_a_next_payers_denial_as_filed_late_with_a_timely_send_on_file_is_named_in_one_place(kind):
+    """The next payer denied the $20 share as filed late, and as not its member's; EMA posted the late filing alone and wrote it
+    off. The claim file shows the claim sent to that payer in time, so EMA's write-off of it is the line, and the one place
+    the $20 is named (never also the share 'no payer owes')."""
+    c = kind.conn
+    _second_denied_and_written_off(c, "another_plan", 50, reason=TIMELY, beside="27")
+    send_837(c, "K600", "ZZ00T0600C001", "2026-02-03", payer=OP["payer"], svc="2026-02-02")      # the file reaches back to the visit
+    send_837(c, "K690", "ZZ00T0690C001", "2026-03-26", payer=OP["payer"], svc="2026-03-02")
+    kind.reopen()
+    got = named(kind.conn, audit(kind.conn, TODAY))
+    assert got == [WRITTEN], got
+
+
+@pytest.mark.parametrize("group,held", [("Otherplan Health", True), ("Anthem / BCBS", False)])
+def test_a_next_payers_denial_of_the_whole_claim_works_emas_write_off_of_the_share(kind, group, held):
+    """Otherplan denied the whole claim of a bill whose 99213 Blue Cross paid, and EMA wrote the $20 share off. Detection's
+    item for the claim lists the 11102 nobody paid, names the 99213 as paid and is worth its share: it works the $20, though
+    EMA wrote it off, as it works the 835's own line. Blue Cross's own item of the bill works none of it."""
+    c = kind.conn
+    _second_denied_and_written_off(c, "another_plan", 50)
+    add_item(c, "f" * 24, signal="CLAIM_DENIED_UNPAID", payer_group=group, payer_name=group.upper(), procedure_code=None,
+             patient_control_number="ZZ00T0690C001", service_date="2026-03-02", payment_date="2026-03-27",
+             evidence=json.dumps({"codes": ["11102"], "unpaid": [["11102", "2026-03-02"]], "codes_paid_on_the_bill": ["99213"]}))
+    kind.reopen()
+    a = audit(kind.conn, TODAY)
+    got = {lst: [(x["key"], x["cents"], x["finding_id"]) for x in gaps(kind.conn, lst=lst)] for lst in ("gap", "listed")}
+    line = ("ZZ00T0690|2026-03-02|99213|denials|next", 2000, "f" * 24 if held else None)
+    assert got == {"gap": [] if held else [line], "listed": [line] if held else []}, got
+    assert a["totals"]["on_table_cents"] == 2000, a["totals"]
 
 
 # ============================================================================== AW9a: the bill of the 835 EMA posted on the line

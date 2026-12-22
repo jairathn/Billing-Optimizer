@@ -136,32 +136,77 @@ EMA's checks of the item's 835 trace hold its paid amount within $1 or 0.5%); it
 sent again, under a later submission number or under the same claim id (`sent_again`: an 837 of it, or EMA's submission
 date, after the send the item is about, whenever that 837 was read; for an item that names no send, on or after the
 practice's day it was first seen); the owner's accepted pattern; new facts on its own claim (an item about a payment,
-such as REMIT_NOT_POSTED or TAKEBACK, also counts EMA's postings of that payment); a copy of an answer the payer
+such as REMIT_NOT_POSTED or TAKEBACK, also counts EMA's postings of that payment, and one that names no single bill, a
+payment of several claims, counts the 835 answers on the bills of the payment's own claims, never the remittance feed as
+a whole: since Dec 17, 2026 an 835 about another claim is no new facts on it); a copy of an answer the payer
 delivered twice; or a rule that stops raising it on purpose and counts its dollars elsewhere (`retired:<counter>`:
 `snb_past_limit`, a second payer's share a month past its last day, named with its dollars on the Data tab's "Running on
-its own" panel every run; `unseen`, a claim no source can show the answer to, when EMA's claim for it was not found
-while it waits or its payer sends no ERA and the store has no EMA report; `unseen_second_send_nothing_left`;
+its own" panel every run; `snb_ema_voided`, a second payer's share on a claim EMA voided with no other entered for it;
+`snb_second_answered_835`, a share the second payer's remittance answered, on the claim EMA entered in the void one's
+place or beside a first payment only EMA shows; `second_share_paid_in_ema`, a share a second payer denied and another
+plan paid half or more of by a check only EMA shows; `second_share_rest_denied_again`, a second denial of the rest of
+such a share, which the first item of that rest carries; `unseen`, a claim no source can show the answer to, when EMA's
+claim for it was not found while it waits or its payer sends no ERA and the store has no EMA report;
+`unseen_second_send_nothing_left`;
 `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
 left for it, or a share the patient paid; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
 `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
-another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
+another bill (a bill made again); `payer_policy_open_lines`, a claim whose only open lines are codes the owner accepted as
+the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
+`left_out_in_837_item`, `left_out_in_exports`, `left_out_answered_elsewhere`, `837_left_out_answered_elsewhere` and
+`837_left_out_under_newer_bill`, a claim whose lines a remittance left out, and the other `left_out_` counts, one whose
+lines the files can no longer tell about (below); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
 `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
 paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
-`unposted_explained`, a payment to post whose own claims now explain what EMA lacks, and `unposted_bonus`, a payer's bonus
+`unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
+`unposted_not_listed`, one with money still missing that the check does not list (less than the $25 floor for a check
+posted short, or set against another check of the payer) or that it can no longer check (an 835 with no trace number none
+of whose claims has an EMA claim on file any more), `unposted_copy`, a payment that is a copy or an earlier version of
+another 835 of the payer, with no trace number or under the same one (that 835's item carries its money, and takes the
+person's Started and their note), and `unposted_bonus`, a payer's bonus
 check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
-out, never money to post, both counted in meta ema:unposted; the unseen claims are
+out, never money to post, all counted in meta ema:unposted; the unseen claims are
 counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
 remittances stop before its due day is counted unseen too,
 but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
 payer's remittances never empties the list in silence. Detection hands the check the ids it retired, and the decision
 log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
 `detect:no_longer_raised`). The retired route is only for an item nobody worked: one a person worked stays on the list.
+New facts alone never let go a payment to post (REMIT_NOT_POSTED) that a person is working (in progress or appealed):
+only EMA posting it (a payer's bonus beside its claims left out), its remittance superseded, a person's decision, or the
+check retiring it as `unposted_explained` (route `unposted_explained`: nothing left to post on its own claims, since
+EMA's checks of the 835's own trace never show a payment on a shared number, an 835 with no trace or a payment judged on
+part of its claims posted) or `unposted_copy` (route
+`unposted_copy`: a copy of another 835, which carries its money) does, the two retired counters that let a worked
+item go, so it is kept on the list until then. One retired as `unposted_not_listed` stays.
 The fingerprints the facts route compares are made one way per release (meta selfcheck:facts_version, 3; the part only
-an item about a payment has, EMA's checks of it, has its own version in meta selfcheck:facts_payment_version, 1 since
-2026-11-28): the first run after a release that changes a part compares none of the fingerprints that part is in, so
+an item about a payment has, EMA's checks of it and the bills of its own claims, has its own version in meta
+selfcheck:facts_payment_version: 1 since 2026-11-28, 2 since 2026-12-17): the first run after a release that changes a
+part compares none of the fingerprints that part is in, so
 such an item that leaves in that run on new facts alone is kept once and waits for a person on the Data tab. Every other
 item's fingerprint is compared as usual. To do: the bundle's examples for the check; an item with no route is a rule
 change or a bug.
+
+**A line a remittance left out is on no list** (docs/OPERATIONS.md, "A line the payer's remittance leaves out"). Meta
+ema:wiring counts what the analysis did with such lines. Listed: `837_left_out`, the claims listed from their claim files
+(837), and among `NO_ANSWER` the ones EMA's Production report shows; `left_out_takes_over`, the items that replaced a "Fix
+and resubmit" item. Waiting for the 60 days: `unanswered_claims_in_part_waits`, and `left_out` in the waiting claims' own
+record (meta feed:waiting_837). Off the list because the line is worked or answered on another bill:
+`837_left_out_answered_elsewhere` and, for a claim only Production shows, `left_out_answered_elsewhere` (a remittance
+answers the same service of the patient there, or EMA shows it paid there), and `837_left_out_under_newer_bill` (the
+practice billed the visit again, and the newer claim is the one to work). Off the list because EMA's weekly exports show the
+line paid, left to the patient, or its charge voided: `left_out_in_exports`, with the dollars billed beside it (`_cents`).
+A line they show denied stays listed: that denial's remittance is not on file, so no other item has it. Counted and
+never listed, each with the dollars billed beside it (`_cents`): `left_out_undated` (the remittance names the code over
+several days and gives no day),
+`left_out_other_payer` (only another payer answered the claim as its first payer, or none did), `left_out_other_lines`
+(the payer's answer names nothing the practice billed), `left_out_before_files` (the claim was answered before its first
+send on file), `left_out_g2211_unsure` (nothing on file shows the visit beside the G2211) and `left_out_g2211_policy` (a
+payer that paid half or fewer of its G2211 that year). These are counted before EMA's postings are read, so EMA may show
+some of them settled; the weekly self-audit names the ones EMA leaves open as money no item holds. A code the payer
+never pays is on the Write-off policy page, and in meta ema:payer_policy as `left_out_n` and `left_out_cents`. An item
+from Production's check that leaves as `left_out_in_837_item` has its lines on the item from the claim's own 837. To do:
+when one count is large, read ten of its claims by hand.
 
 **An item to work was already paid** (the self-check `precision_guard`, critical: it holds the run past 5 new items). It
 looks for money paid on the item's bill, date and code after the item's own answer, from the 835s (net of reversals) and
@@ -351,8 +396,18 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
 Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
 as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
 on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
-later procedure held to the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
-gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+later procedure held to the payer's own share of its rate (version 4); takebacks judged by what came back for them
+(under another code, on another bill or outside the 835s, never another payer's share); a takeback its payer answered
+again with a denial counted as that denial; a second payer's denial counted as a line of its own beside the first
+payer's money or the patient's deductible; a second payer's share settling a denial or a takeback only where it
+reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial read on the payer's
+newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
+waits; a claim EMA calls resolved with no answer and a balance open; a claim never answered that EMA entered again
+after voiding the first; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a share
+left by a first payer that had first answered as the second; a check of money to post judged as one payer's and posted
+in full only within $1; an item holding only the money it is about (never another payer's on the service, nor money a
+credit gives back: a line an item about other money held is a gap now); and a line with no date of its own read on its
+claim's day (version 5). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
 this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 

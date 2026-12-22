@@ -799,3 +799,15 @@ def test_the_audit_gaps_entry_names_every_rule_the_current_audits_alert_names():
     entry = text.split("**A large AUDIT_GAPS alert after a release.**", 1)[1].split("**", 1)[0]
     missing = [c for c in _clauses(selfcheck.NEW_RULES_WORDS[selfcheck.AUDIT_VERSION]) if c not in entry]
     assert not missing, missing
+
+
+def test_architecture_names_every_audit_version():
+    """critic-5 of 11 Dec: ARCHITECTURE.md documents meta selfcheck:audit's `audit_version`, and listed versions 2 and 3
+    only while the audit ran version 4: a person looking up what version 4 counts found nothing. Every version the
+    audit's alert can name (selfcheck.NEW_RULES_WORDS, the current AUDIT_VERSION among them) is in that sentence."""
+    from remitwatch import selfcheck
+    text = flat("ARCHITECTURE.md")
+    sentence = text.split("`audit_version`,", 1)[1].split(";", 1)[0]
+    assert selfcheck.AUDIT_VERSION in selfcheck.NEW_RULES_WORDS
+    missing = [v for v in sorted(selfcheck.NEW_RULES_WORDS) if f"{v} since " not in sentence]
+    assert not missing, (missing, sentence)

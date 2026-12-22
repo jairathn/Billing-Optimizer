@@ -367,6 +367,8 @@ def _owner_lines(b: dict, td: dict) -> dict:
     dc = td.get("decide") or {}
     out["write_off_patterns_waiting_for_the_owner"] = {"patterns": int(dc.get("patterns") or 0), "items": int(dc.get("items") or 0),
                                                        "dollars": _dollars(dc.get("cents")),
+                                                       **({"of_them_lines_a_remittance_left_out": int(dc["left_out_n"])}
+                                                          if dc.get("left_out_n") else {}),
                                                        "basis": (td.get("basis") or {}).get("payer_policy")}
     return out
 
@@ -604,11 +606,19 @@ def _audit(panel: dict, brief: bool = False) -> dict:
     out["work_now_items_that_look_settled"]["by_type"] = _by(la.get("wasted_by_signal"), "signal", "type", "items")
     out["new_since_the_audit_before"] = {"lines": _num(la.get("new_gaps_n")), "dollars": _dollars(la.get("new_gaps_cents")),
                                          "items_that_look_settled": _num(la.get("new_wasted_n"))}
-    weeks = [w for w in au.get("weeks") or [] if isinstance(w, dict)][::-1]      # stored oldest first: given newest first
+    from . import selfcheck
+    weeks = [w for w in au.get("weeks") or [] if isinstance(w, dict)]            # stored oldest first: given newest first
+    shown = weeks[-AUDIT_WEEKS:]
+    changed = selfcheck.rules_changed(shown)
     out["weeks_newest_first"] = [{"days_ago": _ago(w.get("today")), "lines_with_no_item": _num(w.get("gaps_n")),
                                   "dollars": _dollars(w.get("gaps_cents")), "look_settled": _num(w.get("wasted_n")),
-                                  "look_settled_dollars": _dollars(w.get("wasted_cents"))} for w in weeks[:AUDIT_WEEKS]]
-    out["weeks_left_out"] = max(0, len(weeks) - AUDIT_WEEKS)
+                                  "look_settled_dollars": _dollars(w.get("wasted_cents")),
+                                  "counted_by_rules": selfcheck._version_num(w.get("audit_version")) or None,
+                                  **({"rules_changed": True} if other else {})} for w, other in zip(shown[::-1], changed[::-1])]
+    out["weeks_left_out"] = len(weeks) - len(shown)
+    if any(changed):        # as Results' strip says it: a step where the audit's own rules changed is not the money's
+        out["weeks_words"] = ("The self-audit's rules changed in each week marked rules_changed. The weeks before it and from it "
+                              "on are not counted the same way: a step there can come from the rules, not from the money.")
     return out
 
 

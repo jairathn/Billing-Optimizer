@@ -4,7 +4,8 @@
 //    written off by the policy; they stay findable, and Pursue brings them back);
 //  - codes a payer almost never pays, or that its published rule does not pay: their denials stay in the Worklist, pursued
 //    (nothing is accepted by default, the owner's decision 4); each row says why the payer does not pay the code (the run's
-//    evidence, the researched rule and its source); Accept takes them off Work now at the next run;
+//    evidence, the researched rule and its source); Accept takes them off Work now at the next run. The lines a remittance of
+//    the payer left out have no denial to appeal: they are counted beside them, on no list until someone presses Pursue;
 //  - denial reasons EMA posts as contractual (the payer's reason on every code): Accept as policy, or Pursue (have EMA
 //    post the reason as non-contractual so its lines reach the denial queue).
 // Any signed-in person may decide, as with the hide rules; the name given and the date are kept. A decision changes its
@@ -28,7 +29,15 @@ function polShare(p){
   const pc = Math.round(100 * x);
   return `<span title="Of this pattern's earlier unpaid denials, the share the payer paid later">${pc}%</span>${pc === 0 ? '<div class="small muted">never paid later</div>' : (pc >= 20 ? '<div class="small ok">often paid later</div>' : '')}`;
 }
+// a code nobody has decided whose payer's remittances left lines out: those lines wait for the decision, though its denials
+// are pursued meanwhile
+function polLeftOpen(p){ return p.kind === 'payer_policy' && Number(p.left_out_n) > 0 && !p.decided_by && !p.decided_at; }
+function polLeftOut(p){
+  if(!(Number(p.left_out_n) > 0)) return '';
+  return `${esc(pl(p.left_out_n, 'line'))} a remittance left out, ${money(p.left_out_cents)} est.: ${polLeftOpen(p) ? 'on no list until you press Pursue' : p.decision === 'accept' ? 'set aside with them at the next run' : 'listed at the next run'}`;
+}
 function polWhen(p){
+  if(polLeftOpen(p) && p.decision !== 'decide') return `<div class="small sev-medium">Waits for your decision${p.items ? '. Its denials stay in the Worklist meanwhile' : ''}</div>`;
   if(p.decision === 'decide') return `<div class="small sev-medium">Waits for your decision${p.kind === 'payer_policy' ? ': out of Work now until then' : ''}</div>`;
   if(!p.decided_by) return '';
   return `<div class="small muted">${esc(p.decision === 'accept' ? 'Accepted' : 'Set to pursue')} by ${esc(p.decided_by)} on ${esc(longDate(practiceDate(p.decided_at)))}${p.decided_on ? ` for ${esc(p.code || 'this code')} at every date` : ''}${p.pending ? '; the next run applies it' : ''}</div>`;
@@ -36,10 +45,16 @@ function polWhen(p){
 function polCode(p){ return p.kind === 'payer_policy' ? (p.code || '') + (p.modifier ? ` (services ${p.modifier})` : '') : (p.code ? p.code + (p.modifier ? '-' + p.modifier : '') : ''); }
 function polWho(p){ return `${p.payer_group}, ${p.code ? polCode(p) : 'every code'}${p.reason ? ', ' + p.reason : ''}`; }
 
+// what only a later window still holds (a corrected claim, a dispute or a reopening, past the item's own last day): never
+// "still appealable", and said beside it wherever the owner reads what a pattern can still bring, the Accept question too
+function polLater(p){
+  return p.later_only ? `${pl(p.later_only, 'item')} (${money(p.later_only_cents)}) past ${p.later_only === 1 ? 'its' : 'their'} own deadline, with a later window still open` : '';
+}
+
 function polTotalsHtml(t, pats){
   const tot = t.totals || {}, dc = tot.decide || {}, c7 = tot.contractual || {};
-  return `<b>${esc(pl(pats.length, 'pattern'))}</b> · <span title="Estimate: the shortfall against the payer's usual rate">${money(tot.cents)} written off in all (est.)</span> · <b>${money(tot.appealable_cents)}</b> still appealable (${esc(pl(tot.appealable, 'item'))})${tot.legal_only_cents ? `, of it ${money(tot.legal_only_cents)} only inside the payer's own limit` : ''} · ${esc(pl(tot.accepted||0, 'pattern'))} accepted`
-    + (dc.patterns ? ` · <b class="sev-medium">${esc(pl(dc.patterns, 'code'))} a payer almost never pays ${dc.patterns === 1 ? 'waits' : 'wait'} for your decision</b> (${esc(pl(dc.items, 'denial'))}, ${money(dc.cents)} est.)` : '')
+  return `<b>${esc(pl(pats.length, 'pattern'))}</b> · <span title="Estimate: the shortfall against the payer's usual rate">${money(tot.cents)} written off in all (est.)</span> · <b>${money(tot.appealable_cents)}</b> still appealable (${esc(pl(tot.appealable, 'item'))})${tot.legal_only_cents ? `, of it ${money(tot.legal_only_cents)} only inside the payer's own limit` : ''}${tot.later_only ? ` · ${esc(polLater(tot))}` : ''} · ${esc(pl(tot.accepted||0, 'pattern'))} accepted`
+    + (dc.patterns ? ` · <b class="sev-medium">${esc(pl(dc.patterns, 'code'))} a payer almost never pays ${dc.patterns === 1 ? 'waits' : 'wait'} for your decision</b> (${esc(policyWaits(dc))}, ${money(dc.cents)} est.)` : '')
     + (c7.patterns ? ` · ${esc(pl(c7.patterns, 'reason'))} EMA posts as contractual, ${money(c7.written_off_cents)} written off that way (in no total)` : '');
 }
 
@@ -299,11 +314,12 @@ function polMoney(p){
 function polAppealable(p){
   if(p.kind === 'contractual') return p.inside_cents ? `<b title="What EMA wrote off as contractual on lines still inside the payer's window">${money(p.inside_cents)}</b><div class="small muted">inside a window</div>` : '<span class="muted">none</span>';
   if(p.appealable == null) return '<span class="muted" title="Worked out line by line once you choose Pursue">–</span>';
-  if(!p.appealable) return '<span class="muted">none</span>';
-  return `<b title="${esc(p.basis || '')}">${money(p.appealable_cents)}</b><div class="small muted">${esc(pl(p.appealable, 'item'))}${p.legal_only ? `; ${esc(pl(p.legal_only, 'item'))} only by the payer's own limit, one at a time` : ''}</div>`;
+  const later = p.later_only ? `<div class="small muted">${esc(polLater(p))}</div>` : '';
+  if(!p.appealable) return `<span class="muted">none</span>${later}`;
+  return `<b title="${esc(p.basis || '')}">${money(p.appealable_cents)}</b><div class="small muted">${esc(pl(p.appealable, 'item'))}${p.legal_only ? `; ${esc(pl(p.legal_only, 'item'))} only by the payer's own limit, one at a time` : ''}</div>${later}`;
 }
 function polItemsCell(p, i){
-  if(p.kind === 'payer_policy') return `<span title="${p.decision === 'accept' ? 'Denials the run took off Work now as the accepted policy' : 'Denials in the Worklist while this is pursued (the default); Accept takes them off Work now at the next run'}">${Number(p.items||0).toLocaleString()}</span>`;
+  if(p.kind === 'payer_policy') return `<span title="${p.decision === 'accept' ? 'Denials the run took off Work now as the accepted policy' : 'Denials in the Worklist while this is pursued (the default); Accept takes them off Work now at the next run'}">${Number(p.items||0).toLocaleString()}</span>${p.left_out_n ? `<div class="small muted" title="The payer answered the claim on its other lines and did not name these. There is no denial to appeal, only a call about a code it almost never pays">+ ${polLeftOut(p)}</div>` : ''}`;
   return p.items ? `<a href="#" class="polItems" data-i="${i}" title="List these items">${Number(p.items).toLocaleString()}</a>` : '0';
 }
 function polRow(p, i){
@@ -329,26 +345,32 @@ function polAmt(x){
     return `<span title="No rate prices this line: EMA wrote off this much, the charge less what was paid">up to ${money2(x.written_off_cents)}</span>`;
   return `<span title="Estimate: the shortfall against the payer's usual rate">${money2(x.shortfall_cents)}</span>`;
 }
-// an item's window: the safe date, or, once that passed, the payer's own limit (it is still appealed, one at a time)
+// an item's window, by the days its Work row reads (desk.js dueOf): the safe date; once that passed, the payer's own limit for
+// the item's own request (it is still appealed, one at a time); past both, a later window another request still has, by its
+// own verb and marked late (a corrected claim after the window to appeal closed), never "passed" over it
 function polWindow(x){
   if(x.kind === 'contractual') return x.inside_cents ? `${money(x.inside_cents)} inside a window` : '<span class="muted">none inside a window</span>';
   if(!x.appeal_deadline) return '<span class="muted">no date</span>';
-  const c = closesText(x.appeal_deadline);
-  if(c.cls === 'muted' && x.legal_deadline && x.legal_deadline >= siteDay()) return `<span class="due-soon" title="The safe date passed; the payer's own limit is later: send it now, one at a time">payer's limit ${esc(longDate(x.legal_deadline))}</span>`;
+  const c = closesText(x.appeal_deadline), open = d => !!d && d >= siteDay();
+  if(c.cls === 'muted' && open(x.legal_deadline)) return `<span class="due-soon" title="The safe date passed; the payer's own limit is later: send it now, one at a time">payer's limit ${esc(longDate(x.legal_deadline))}</span>`;
+  if(c.cls === 'muted' && open(x.closes_on)){
+    const near = open(x.late_until) ? x.late_until : null;
+    return `<span class="due-soon" title="Past its own deadline; a later window is open until ${esc(longDate(x.closes_on))}. Open the item for what can still go">${esc((near && LATE_VERB[x.late_kind]) || 'Act by')} ${esc(longDate(near || x.closes_on))}, late</span>`;
+  }
   return `<span class="${c.cls}">${esc(c.text)}</span>`;
 }
 
 function polSegs(p, i){
-  const acc = p.decision === 'accept', pur = p.decision === 'pursue';
-  const tip = p.kind === 'payer_policy' ? ['Pursue (the default): every one of these denials stays in the Worklist', 'Accept: the next run takes them off Work now; they stay counted here']
+  const acc = p.decision === 'accept', pur = p.decision === 'pursue' && !polLeftOpen(p);
+  const tip = p.kind === 'payer_policy' ? [polLeftOpen(p) ? 'Pursue: its denials stay in the Worklist, and the next run lists the lines a remittance left out too' : 'Pursue (the default): every one of these denials stays in the Worklist', 'Accept: the next run takes them off Work now; they stay counted here']
     : p.kind === 'contractual' ? ['Pursue: have EMA post this reason as non-contractual, so its lines reach the denial queue', 'Accept: EMA is right to post it as contractual']
     : ['Pursue: the items stay in the work queue', 'Accept: the next run takes the items off the work queue; they stay findable'];
   return `<div class="segs" role="group" aria-label="Decision"><button class="seg ${pur?'on':''}" data-dec="pursue" data-i="${i}" aria-pressed="${pur}" title="${esc(tip[0])}">Pursue</button><button class="seg ${acc?'on':''}" data-dec="accept" data-i="${i}" aria-pressed="${acc}" title="${esc(tip[1])}">Accept</button></div>${polWhen(p)}`;
 }
 function polCard(p, i){
   const what = p.kind === 'contractual' ? `${money(p.written_off_cents)} written off as contractual (in no total)${p.inside_cents ? ` · <b>${money(p.inside_cents)}</b> inside a window` : ''}`
-    : p.kind === 'payer_policy' ? `${esc(pl(p.items, 'denial'))} ${p.decision === 'accept' ? 'set aside' : 'in the Worklist'}, ${money(p.cents)} est.${p.answered ? ` · the payer paid ${Number(p.paid||0).toLocaleString()} of ${Number(p.answered).toLocaleString()} lines` : ''}`
-    : `${esc(pl(p.items, 'item'))}, ${money(p.cents)} est.${p.upper_n ? ` (+ up to ${money(p.upper_cents)} not priced)` : ''}${p.appealable ? ` · <b>${money(p.appealable_cents)}</b> still appealable${p.legal_only ? ` (${esc(pl(p.legal_only, 'item'))} only by the payer's own limit)` : ''}` : ' · none still appealable'} · ${Number(p.auto||0).toLocaleString()} by EMA's rule${p.later_paid_share != null ? ` · ${Math.round(100*p.later_paid_share)}% paid later before` : ''}`;
+    : p.kind === 'payer_policy' ? `${esc(pl(p.items, 'denial'))} ${p.decision === 'accept' ? 'set aside' : 'in the Worklist'}, ${money(p.cents)} est.${p.left_out_n ? ` · ${polLeftOut(p)}` : ''}${p.answered ? ` · the payer paid ${Number(p.paid||0).toLocaleString()} of ${Number(p.answered).toLocaleString()} lines` : ''}`
+    : `${esc(pl(p.items, 'item'))}, ${money(p.cents)} est.${p.upper_n ? ` (+ up to ${money(p.upper_cents)} not priced)` : ''}${p.appealable ? ` · <b>${money(p.appealable_cents)}</b> still appealable${p.legal_only ? ` (${esc(pl(p.legal_only, 'item'))} only by the payer's own limit)` : ''}` : ' · none still appealable'}${p.later_only ? ` · ${esc(polLater(p))}` : ''} · ${Number(p.auto||0).toLocaleString()} by EMA's rule${p.later_paid_share != null ? ` · ${Math.round(100*p.later_paid_share)}% paid later before` : ''}`;
   return `<div class="lab-card" data-i="${i}"${i >= POL_SHOW ? ' hidden' : ''} data-find="${esc(polFindText(p))}">
     <div><b>${esc(p.payer_group || '–')}</b> · ${p.code ? esc(polCode(p)) : 'every code'}${p.reason ? ' · ' + esc(p.reason) : ''}</div>
     ${p.reason_text ? `<div class="small muted">${esc(p.reason_text)}</div>` : ''}${polWhy(p)}
@@ -379,7 +401,7 @@ function polBind(v, pats, t){
 function polBindSegs(v, el, pats, t){
   el.querySelectorAll('[data-dec]').forEach(b=>b.onclick=async()=>{
     const i = Number(b.dataset.i), p = pats[i], dec = b.dataset.dec, err = v.querySelector('#polErr');
-    if(!p || p.decision === dec) return;
+    if(!p || (p.decision === dec && !polLeftOpen(p))) return;
     if(dec === 'accept' && !(await RWShell.ask(b, polAcceptWords(p), {yes: 'Yes, accept'}))) return;
     const nameBox = v.querySelector('#polName'), name = (nameBox ? nameBox.value : polName()).trim().slice(0, 40);
     polRemember(name);
@@ -387,11 +409,13 @@ function polBindSegs(v, el, pats, t){
     if(cell) cell.querySelectorAll('[data-dec]').forEach(x=>x.disabled = true);
     try {
       const r = await api('/api/ema/policy', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pattern: p.pattern, decision: dec, name})});
-      const was = p.decision;
+      const was = p.decision, leftOpen = polLeftOpen(p);
       Object.assign(p, {decision: r.decision || dec, decided_by: r.by || name, decided_at: r.at || new Date().toISOString(), pending: true});
       const tot = t.totals || (t.totals = {});
       tot.accepted = (tot.accepted || 0) + (p.decision === 'accept' ? 1 : 0) - (was === 'accept' ? 1 : 0);
-      if(was === 'decide' && p.kind === 'payer_policy' && tot.decide){ tot.decide = {patterns: tot.decide.patterns - 1, items: tot.decide.items - (p.items||0), cents: tot.decide.cents - (p.cents||0)}; }
+      if((was === 'decide' || leftOpen) && p.kind === 'payer_policy' && tot.decide){ const lo = leftOpen ? p.left_out_n : 0, all = was === 'decide';
+        tot.decide = {patterns: tot.decide.patterns - 1, items: tot.decide.items - (all ? p.items||0 : 0) - lo, left_out_n: (tot.decide.left_out_n||0) - lo,
+          cents: tot.decide.cents - (all ? p.cents||0 : 0) - (lo ? p.left_out_cents||0 : 0)}; }
       const c2 = v.querySelector(`.polDec[data-i="${i}"]`); if(c2){ c2.innerHTML = polSegs(p, i); polBindSegs(v, c2, pats, t); }
       const tl = v.querySelector('#polTotals'); if(tl) tl.innerHTML = polTotalsHtml(t, pats);
       if(err) err.textContent = '';
@@ -401,9 +425,9 @@ function polBindSegs(v, el, pats, t){
 }
 function polAcceptWords(p){
   const who = polWho(p);
-  if(p.kind === 'payer_policy') return `Accept this payer's policy (${who})?${p.research && p.research.verdict !== 'never_payable' ? `\n\nThe research says this is ${String(p.research.verdict_words || '').toLowerCase()}: some of these may still be paid.` : ''}\n\n${pl(p.items, 'denial')} worth ${money(p.cents)} (est.) leave Work now at the next run and stay counted here. Pursue brings them back.`;
+  if(p.kind === 'payer_policy') return `Accept this payer's policy (${who})?${p.research && p.research.verdict !== 'never_payable' ? `\n\nThe research says this is ${String(p.research.verdict_words || '').toLowerCase()}: some of these may still be paid.` : ''}\n\n${pl(p.items, 'denial')} worth ${money(p.cents)} (est.) leave Work now at the next run and stay counted here.${p.left_out_n ? ` The ${pl(p.left_out_n, 'line')} a remittance left out (${money(p.left_out_cents)}, est.) ${p.left_out_n === 1 ? 'is' : 'are'} counted with them.` : ''} Pursue brings them back.`;
   if(p.kind === 'contractual') return `Accept that EMA posts ${p.reason || 'this reason'} as contractual for ${p.payer_group}?\n\n${money(p.written_off_cents)} was written off that way. The item about it is closed at the next run as the policy. Pursue brings it back.`;
-  return `Accept this pattern (${who})?\n\n${pl(p.items, 'item')} worth ${money(p.cents)} (est.)${p.appealable ? `, ${money(p.appealable_cents)} of it still appealable,` : ''} leave the work queue at the next run, as written off by the policy. They stay findable, and Pursue brings them back.`;
+  return `Accept this pattern (${who})?\n\n${pl(p.items, 'item')} worth ${money(p.cents)} (est.)${p.appealable ? `, ${money(p.appealable_cents)} of it still appealable,` : ''} leave the work queue at the next run, as written off by the policy.${p.later_only ? ` ${polLater(p)}, can still be recovered.` : ''} They stay findable, and Pursue brings them back.`;
 }
 
 // one page of a pattern's items. Opening one sets the list the item's Next and "Mark sent and open the next" walk

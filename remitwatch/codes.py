@@ -531,6 +531,13 @@ def names_medicaid_plan(name: str | None) -> bool:
     return bool(MEDICAID_BRANDS.search(u)) and not _NOT_A_MEDICAID_BRAND.search(u)
 
 
+# A payer's name that names the patient (self pay, cash, no insurance): no payer to bill. One pattern for detection's rules
+# (detect.SELF_PAY: the second payer on file, the payer behind an open claim) and the self-audit's second-payer rule
+# (selfcheck._cov_secondary), so the two sides can never read the same name two ways. Read on the name with its spaces made
+# single (PRIVATE PAY)
+SELF_PAY = re.compile(r"SELF|PATIENT|CASH|PRIVATE PAY|NO INSURANCE|UNINSURED", re.I)
+
+
 def payer_kind_from_cfi(cfi: str | None, default: str) -> str:
     """Refine kind with the claim filing indicator (CLP06)."""
     if cfi == "16":

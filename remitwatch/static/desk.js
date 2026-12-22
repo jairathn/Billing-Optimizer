@@ -590,12 +590,13 @@ function dueOf(b, r){
     return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
   // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
   // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
-  if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)){
+  const late = title => {
     // one last day for the row and every count above it (states.last_day: closes_on); a nearer window still ahead beside it
     const last = r.closes_on || r.late_until, near = r.late_until && r.late_until < last && daysUntil(r.late_until) >= 0 ? r.late_until : null;
-    const m = daysUntil(last), verb = r.late_until === last ? (LATE_VERB[r.late_kind] || 'Act by') : 'Act by';
+    const m = daysUntil(last), verb = decide ? 'Decide by' : r.late_until === last ? (LATE_VERB[r.late_kind] || 'Act by') : 'Act by';
     return {l1: `${verb} ${shortDay(last)}`, l2: 'late, ' + (m < 0 ? 'closed' : m === 0 ? 'last day' : left(m)) + (near ? `; ${(LATE_VERB[r.late_kind] || 'Act by').toLowerCase()} ${shortDay(near)} first` : ''),
-            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title: r.state_basis || `Past its own deadline; open until ${shortDay(last)}`}; }
+            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title}; };
+  if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)) return late(r.state_basis || `Past its own deadline; open until ${shortDay(r.closes_on || r.late_until)}`);
   if(!own) return {l1: 'No filing date', l2: '', cls: 'muted', title: 'No filing date: a person says what the item is'};
   const n = daysUntil(own), limit = legal && legal > own ? `; the payer's own limit is ${shortDay(legal)}` : '';
   if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: left(n), cls: n < 7 ? 'due-now' : '',
@@ -603,11 +604,11 @@ function dueOf(b, r){
   if(legal && daysUntil(legal) >= 0){ const m = daysUntil(legal);
     return {l1: `${verb} ${shortDay(legal)}`, l2: (m === 0 ? 'last day' : `${m} day${m === 1 ? '' : 's'} left`) + ', last chance', cls: m < 7 ? 'due-now' : 'due-soon', last: true,
             title: `Last chance: our target ${shortDay(own)} passed; the payer's own limit is ${shortDay(legal)}${est}`}; }
-  // past its own date and the payer's own limit, open under a later window the run has not named yet (closes_on: the one
-  // last day every count above the row uses, states.last_day): never "Window closed" over it, never left out of a batch
-  if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0){ const m = daysUntil(r.closes_on);
-    return {l1: `Act by ${shortDay(r.closes_on)}`, l2: 'late, ' + (m === 0 ? 'last day' : left(m)), cls: m < 7 ? 'due-now' : 'due-soon', last: true,
-            title: `Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`}; }
+  // past its own date and the payer's own limit, open under a later window by any other rule (a person's Started, a decision
+  // to confirm), or by one the run has not named yet, which says "Act by" (closes_on: the one last day every count above the
+  // row uses, states.last_day): never "Window closed" over it, never left out of a batch. The same words as before the Started
+  if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0)
+    return late(`Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`);
   const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own;
   return {l1: `Window closed ${shortDay(shut)}`, l2: '', cls: 'muted', closed: true, title: `The last window closed on ${shortDay(shut)}${est}`};
 }

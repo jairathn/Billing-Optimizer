@@ -244,9 +244,18 @@ GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative
 
 
 # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
-# line carries, the earlier surgery a bundled procedure or a post-op visit falls after): a caller holding rows without the
-# evidence column (the Worklist export) reads it for these
-STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "EM_BUNDLED_NO_MODIFIER")
+# line carries, the earlier surgery a bundled procedure or a post-op visit falls after; and story.SHORT_STEP_SIGNALS: what a
+# payer answered of a claim, a first payer known to EMA alone, an 835 with no trace number): a caller holding rows without the
+# evidence column (the Worklist export) reads it for the items step_reads_evidence names
+STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "EM_BUNDLED_NO_MODIFIER",
+                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED")
+
+
+def step_reads_evidence(r: dict) -> bool:
+    """Whether next_step reads the evidence of this item: by its signal, or a payment found that may be its own or part of it
+    (its hint, states.CHECK_HINTS: how much was paid, and what is left)."""
+    from .states import CHECK_HINTS
+    return r.get("signal") in STEP_EVIDENCE_SIGNALS or str(r.get("hint") or "").startswith(CHECK_HINTS)
 
 
 def global_period_remarks(f: dict) -> list[str]:
@@ -287,10 +296,16 @@ def as_billed(f: dict) -> dict | None:
 
 
 def next_step(f: dict) -> str | None:
-    """What to do, where the payer's own route differs from the plain label: a Medicare Part B fix goes by its route, a
-    corrected claim's denial past the payer's corrected-claim limit is disputed (late_dispute), and an appeal's denial past
-    its window to appeal is corrected (late_fix). A claim no payer answered, or one rejected before reaching the payer, has
-    no remittance to reopen or redetermine: its label says what to do (detect.run_ema_open_claims)."""
+    """What to do, where the item's evidence or the payer's own route differs from the plain label: the drawer's own sentence
+    where the evidence says more than the signal (story.short_step: a claim answered in part, a denial paid in part since, a
+    first payer known to EMA alone, a payment with no trace number), a Medicare Part B fix goes by its route, a corrected
+    claim's denial past the payer's corrected-claim limit is disputed (late_dispute), and an appeal's denial past its window
+    to appeal is corrected (late_fix). A claim no payer answered, or one rejected before reaching the payer, has no
+    remittance to reopen or redetermine: its label says what to do (detect.run_ema_open_claims)."""
+    from .story import short_step
+    said = short_step(f)
+    if said:
+        return said
     if f.get("signal") in ("NO_ANSWER", "REJECTED_PRE_PAYER"):
         return None
     if late_fix(f):

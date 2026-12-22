@@ -1045,6 +1045,33 @@ def claim_lines(f: dict) -> list[tuple]:
     return out
 
 
+def _standing(rows: list[dict]) -> list[dict]:
+    """The answers to one service on one bill that still stand: each reversal (claim status 22, or a negative charge or
+    payment) takes back the answer it repeats below zero, the one of its charge, of the same payment first, the newest
+    before it (one of its own day where none is older). Read by the pairs, never by what the amounts leave: many reversals
+    name no allowed amount, or name what the payer had paid (a Medicare Advantage plan's is 2 percent under its answer's
+    own, the sequestration), and 78 cents left of an answer taken back whole read as the service allowed. A reversal with
+    no answer of its charge on file takes nothing back. Rows: {charge, paid, allowed, date, status, ...}."""
+    left, back = [], []
+    for x in rows:
+        gone = str(x.get("status") or "") == "22" or (x.get("charge") or 0) < 0 or (x.get("paid") or 0) < 0
+        (back if gone else left).append(x)
+    for r in sorted(back, key=lambda x: str(x.get("date") or "")):
+        day = str(r.get("date") or "")
+        same = [x for x in left if abs(x.get("charge") or 0) == abs(r.get("charge") or 0) and str(x.get("date") or "") <= day]
+        if same:
+            gone = max(same, key=lambda x: ((x.get("paid") or 0) == -(r.get("paid") or 0), str(x.get("date") or "") < day,
+                                            str(x.get("date") or "")))
+            left = [x for x in left if x is not gone]
+    return left
+
+
+def _held(rows: list[dict]) -> tuple[int, int]:
+    """(paid, allowed) of the answers that still stand (_standing): both 0 where the service holds no money on that bill."""
+    left = _standing(rows)
+    return sum(max(0, x.get("paid") or 0) for x in left), sum(max(0, x.get("allowed") or 0) for x in left)
+
+
 def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """C18, K7: for a part (-26 or -TC) of a code billed in parts, the same patient's same code and date adjudicated as the
     whole service (no 26 or TC) on another claim, for at least as many units: paid, or allowed and put on the patient. An
@@ -1055,7 +1082,7 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
     stays listed for them, at that amount). A line billed at nothing is owed nothing either way. A bill's answers are
     summed whole, under any member id: a payer can send its reversal of an answer under another id than the answer, and
     the reversal cancels it. A claim id of another bill that only begins with this one's (another patient's) is never
-    read as this bill's."""
+    read as this bill's. An answer the payer took back is none (_standing)."""
     cand = [f for f in items if f.get("signal") in GLOBAL_SIGNALS and f.get("procedure_code") and f.get("service_date")]
     if not cand or not _table(conn, "lines") or not _table(conn, "claims"):
         return
@@ -1109,7 +1136,7 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
     rows = conn.execute("""SELECT TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from), l.modifiers,
                                   l.paid_cents, l.allowed_cents,
                                   COALESCE(l.paid_units, l.original_units, 1), t.payment_date, t.payer_name, l.claim_key,
-                                  l.patient_control_number, l.line_key
+                                  l.patient_control_number, l.line_key, l.charge_cents, c.claim_status_code
                            FROM claims c JOIN temp.jl_gp p ON p.pid = TRIM(c.patient_id)
                            JOIN lines l ON l.claim_key = c.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
                            WHERE COALESCE(t.superseded, 0) = 0""").fetchall()
@@ -1121,19 +1148,20 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
         rows += [r for r in conn.execute(
             """SELECT TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from), l.modifiers,
                       l.paid_cents, l.allowed_cents, COALESCE(l.paid_units, l.original_units, 1), t.payment_date, t.payer_name,
-                      l.claim_key, l.patient_control_number, l.line_key
+                      l.claim_key, l.patient_control_number, l.line_key, l.charge_cents, c.claim_status_code
                FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
                WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0""",
             (b, b + "~")) if r[11] not in seen and _bill(r[10]) == b]
     by: dict[tuple, list] = defaultdict(list)        # (bill, code, date): the whole service's answers on the bill
     mine: dict[tuple, set] = defaultdict(set)        # (member id, code, date): the bills that member id's answers are on
-    for pid, code, dos, mods, paid, allowed, units, paid_on, payer, ck, pcn, lk in rows:
+    for pid, code, dos, mods, paid, allowed, units, paid_on, payer, ck, pcn, lk, charge, status in rows:
         if {"26", "TC"} & _mods(mods):
             continue
         k = (_bill(pcn) or ck, code, str(dos or "")[:10])
         by[k].append({"paid": paid or 0, "allowed": allowed or 0, "units": float(units or 1), "date": paid_on, "payer": payer,
-                      "claim": ck, "bill": _bill(pcn), "line": lk})
+                      "claim": ck, "bill": _bill(pcn), "line": lk, "charge": charge or 0, "status": status})
         mine[(pid, k[1], k[2])].add(k[0])
+    by = {k: _standing(v) for k, v in by.items()}
     from .detect import _no_charge
     for f in cand:
         w = want.get(f["finding_id"])
@@ -1343,31 +1371,30 @@ def _member_ids(conn: sqlite3.Connection, bills: list, subs: set) -> set[str]:
 
 def _whole_unpaid(conn: sqlite3.Connection, code: str, dos: str, pids: set) -> bool:
     """True when no answer of the whole service (the code and date with neither 26 nor TC) holds money on any bill an
-    answer under these member ids is on: each such bill's answers (a claim's, with no bill), under any member id, net to
-    nothing paid and nothing allowed, a reversal cancelling what it reverses. Read as C18 reads them (_global_facts: a
-    part is answered when the answers on another such bill hold money), so the two can never both close one service: any
-    set C18 sums is a union of these bills."""
-    net: dict[str, list] = defaultdict(lambda: [0, 0])
+    answer under these member ids is on: of each such bill's answers (a claim's, with no bill), under any member id, none
+    that stands paid or allowed anything, a reversal cancelling the answer it takes back (_standing). Read as C18 reads
+    them (_global_facts: a part is answered when the answers on another such bill hold money), so the two can never both
+    close one service: any set C18 sums is a union of these bills."""
+    on: dict[str, list] = defaultdict(list)
     mine: set[str] = set()
-    for pid, pcn, ck, mods, paid, allowed, d in conn.execute(
+    for pid, pcn, ck, mods, paid, allowed, d, charge, status, day in conn.execute(
             """SELECT TRIM(c.patient_id), l.patient_control_number, l.claim_key, l.modifiers, l.paid_cents, l.allowed_cents,
-                      COALESCE(l.service_date, c.statement_from)
+                      COALESCE(l.service_date, c.statement_from), l.charge_cents, c.claim_status_code, t.payment_date
                FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
                WHERE l.procedure_code IN (?, ?) AND COALESCE(t.superseded, 0) = 0""", (code, code.lower())):
         if str(d or "")[:10] != dos or set(PARTS) & _mods(mods):
             continue
         k = _bill(pcn) or ck
-        net[k][0] += paid or 0
-        net[k][1] += allowed or 0
+        on[k].append({"charge": charge, "paid": paid, "allowed": allowed, "date": day, "status": status})
         if pid in pids:
             mine.add(k)
-    return all(net[k][0] <= 0 and net[k][1] <= 0 for k in mine)
+    return not any(any(_held(on[k])) for k in mine)
 
 
 def _part_followed(conn: sqlite3.Connection, code: str, dos: str, part: str, bills: list) -> dict | None:
     """How a part billed again (code, date and 26 or TC) is followed on its own claims (these bills): the answers to them
-    hold money for it (its lines of the code and date with its modifier, net of their reversals: paid, or allowed and put
-    on the patient), else an item of one of them is still open for it (status open, in progress or appealed, still found:
+    hold money for it (its lines of the code and date with its modifier that no reversal took back, _standing: paid, or
+    allowed and put on the patient), else an item of one of them is still open for it (status open, in progress or appealed, still found:
     an item of the code that is not the other part's, or a whole claim's item listing the code on the date, or listing no
     code at all). None when neither: a part no answer and no open item follows (no answer on file, a payment taken back,
     a denial whose item was closed, dismissed or is no longer found, an item of another code). A claim id of another bill
@@ -1375,18 +1402,19 @@ def _part_followed(conn: sqlite3.Connection, code: str, dos: str, part: str, bil
     paid = allowed = 0
     last = None
     for b in bills:
-        for pcn, mods, pd, al, d, on in conn.execute(
+        rows = []
+        for pcn, mods, pd, al, d, on, ch, st in conn.execute(
                 """SELECT l.patient_control_number, l.modifiers, l.paid_cents, l.allowed_cents,
-                          COALESCE(l.service_date, c.statement_from), t.payment_date
+                          COALESCE(l.service_date, c.statement_from), t.payment_date, l.charge_cents, c.claim_status_code
                    FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
                    WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND l.procedure_code IN (?, ?)
                      AND COALESCE(t.superseded, 0) = 0""", (b, b + "~", code, code.lower())):
-            if _bill(pcn) != b or str(d or "")[:10] != dos or _mods(mods) & set(PARTS) != {part}:
-                continue
-            paid += pd or 0
-            allowed += al or 0
-            if (pd or 0) > 0 or (al or 0) > 0:
-                last = max(last or "", str(on or "")[:10]) or None
+            if _bill(pcn) == b and str(d or "")[:10] == dos and _mods(mods) & set(PARTS) == {part}:
+                rows.append({"charge": ch, "paid": pd, "allowed": al, "date": on, "status": st})
+        for x in _standing(rows):
+            if (x["paid"] or 0) > 0 or (x["allowed"] or 0) > 0:
+                paid, allowed = paid + max(0, x["paid"] or 0), allowed + max(0, x["allowed"] or 0)
+                last = max(last or "", str(x["date"] or "")[:10]) or None
     if paid > 0 or allowed > 0:
         return {"how": "answer", "paid_cents": int(paid), "allowed_cents": int(allowed), "date": last}
     other = set(PARTS) - {part}
@@ -2248,6 +2276,10 @@ def _ready_for_posting(fx, j, today, put, res, past_all):
     closed on the status: the posting or the 835 closes it."""
     f = fx["item"]
     if f.get("signal") != "NO_ANSWER":
+        return None
+    if (_ev(f).get("answered_in_part") or {}).get("source") == "835":
+        # NA1: an answer of the payer is on file and leaves these lines out; the remittance EMA holds may be that very one.
+        # The item stays to work, and says to open the one in EMA first (ema_checks.left_out_check_first)
         return None
     sent = str(_ev(f).get("sent") or "")[:10]
     lines = (fx.get("ema") or {}).get("lines") or []

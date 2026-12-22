@@ -268,6 +268,35 @@ def test_the_facility_twin_is_shown_apart_and_never_counted_on_the_line(store, l
     assert out["verdict"]["state"] == "work_now"
 
 
+@pytest.mark.parametrize("own", ["entered_again", "voided"])
+def test_the_claim_ema_voided_and_the_one_it_entered_again_are_named_as_they_are(store, ledger, tmp_path, own):
+    """EMA voided claim 1 (its charge and unit taken back, the $90 it had posted still on it) and entered the service again on
+    claim 2. The drawer of an item on either claim shows the other apart, never counted, as what it is. Before, it called
+    both 'the surgery center's facility claim'."""
+    n = 2 if own == "entered_again" else 1
+    tk = denied(store, trace=F.check_no(n), pcn=F.claim_id(n))
+    item(store, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, patient_control_number=F.claim_id(n))
+    rows = [charge(F.link_no(1)), charge(F.link_no(1), amount=-150, units=-1.0, posted=D(2026, 4, 10)), charge(F.link_no(2)),
+            pay(F.link_no(n), F.check_no(n), 0)]
+    rows.append(pay(F.link_no(3 - n), "PAPER7", 90, posted=D(2026, 4, 2)))
+    load(store, ledger, tmp_path, rows + [later()])
+    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    tw = out["story"]["twin"]
+    row, = [r for r in out["story"]["rows"] if "twin" in r["tags"]]
+    assert (tw["insurer_paid_cents"], row["amount_cents"], row["counted"]) == (9000, 9000, False) and tw["note"] in out["story"]["notes"]
+    if own == "entered_again":
+        assert row["text"].startswith("The claim EMA voided for the same patient, date and code"), row["text"]
+        assert tw["note"].startswith("EMA voided another claim for the same patient, date and code; insurance paid it $90.00."), tw["note"]
+        assert "The payment on this day belongs to the claim EMA voided ($90.00), not this line" in out["verdict"]["sentence"]
+    else:
+        assert row["text"].startswith("EMA's other claim for the same patient, date and code"), row["text"]
+        assert tw["note"].startswith("EMA took this line's charge off its claim and shows the service on another claim; "
+                                     "insurance paid it $90.00."), tw["note"]
+        assert out["verdict"]["state"] == "done" and out["verdict"]["code"] == "charge_moved"
+    assert not [t for t in texts(out) if "surgery center" in t]
+    plain(out)
+
+
 def test_a_whole_claim_story_by_claim_key(store, ledger, tmp_path):
     auto_writeoff_world(store, ledger, tmp_path)
     out = story.item_story(store.conn, claim_key=F.claim_id(1), ledger=ledger, today=TODAY)
@@ -436,12 +465,21 @@ def test_paid_later_on_a_check_with_no_835_names_the_row_and_asks_for_the_era(st
 
 
 def test_listed_twice_names_the_other_item(store, ledger, tmp_path):
+    """By its problem and the day of the answer it stands on, which a biller can find on the claim: it named the item's id, 24
+    letters and digits no page shows and no search finds (the release review of 22 Dec 2026)."""
     auto_writeoff_world(store, ledger, tmp_path)
     item(store, finding_id="F2", signal="DENIED_OTHER", payment_date="2026-04-02")
     v = story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)
-    assert v["sentence"].endswith(" Listed twice: the same service as item F2.")
-    item(store, finding_id="F3", signal="DENIED_OTHER", payment_date="2026-04-03")
-    assert " Listed 3 times: the same service as items F2, F3." in story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)["sentence"]
+    assert v["sentence"].endswith(' Listed twice: the same service is also listed as "Paid $0 for another reason" (the answer of Apr 2, 2026).')
+    item(store, finding_id="F3", signal="NO_ANSWER", payment_date=None)
+    said = story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)["sentence"]
+    assert said.endswith(' Listed 3 times: the same service is also listed as "Sent, and the payer never answered" and "Paid $0 for another '
+                         'reason" (the answer of Apr 2, 2026).')
+    assert "F2" not in said and "F3" not in said
+    for n in range(4, 9):           # a service listed eight times names six of the others
+        item(store, finding_id=f"F{n}", signal="DENIED_OTHER", payment_date=f"2026-04-0{n}")
+    said = story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)["sentence"]
+    assert " Listed 8 times: " in said and said.count("(the answer of") == 5 and said.endswith(" (the answer of Apr 7, 2026) and 1 more."), said
 
 
 def test_an_unanswered_claim_says_how_long_and_the_payers_usual_time(store):

@@ -1326,6 +1326,24 @@ def payer_group_of(conn: sqlite3.Connection, ema_payer: str | None) -> tuple[str
     return _grouper(conn)(ema_payer)
 
 
+# the words the self-audit has always read as a Medicaid plan in a second payer's name, wherever they stand: Passport under
+# any name it carries (the brand list names it only as Passport Health Plan) and Healthy Horizons
+_MEDICAID_WORDS = re.compile(r"MEDICAID|PASSPORT|HEALTHY HORIZONS")
+
+
+def medicaid_payer(conn: sqlite3.Connection, ema_payer: str | None) -> bool:
+    """Whether a payer's name (EMA's second payer on file, or the carrier a remittance crossed a claim over to) is a
+    Medicaid plan: the one test detection's second-payer rule (detect.Detector.run_secondary_not_billed) and the
+    self-audit's (selfcheck._cov_secondary) both call, so the two sides never read one name two ways. Its group by
+    payer_group_of (the owner's aliases, the learned ones, then the payer name rules) is Medicaid; or the name names a
+    Medicaid plan by itself (codes.names_medicaid_plan: the word Medicaid in any spelling the rules know, or a Medicaid
+    brand); or it carries the words the audit has always read so (_MEDICAID_WORDS). Medicaid pays a second payer's share
+    only up to its own rate, and its member cannot be billed: no second payer's money to chase."""
+    name = str(ema_payer or "")
+    return (payer_group_of(conn, name)[1] == "medicaid" or codes.names_medicaid_plan(name)
+            or bool(_MEDICAID_WORDS.search(name.upper())))
+
+
 def learn_payer_aliases(conn: sqlite3.Connection) -> dict:
     """Map an EMA payer name to VA Community Care when at least 20 of its weekly-export rows carry a payer id and at least
     90% of those are VA network ids (VA_PAYER_IDS). The map is kept in meta ema:payer_aliases_learned, so it survives the

@@ -1601,6 +1601,33 @@ def test_still_appealable_on_the_policy_page_counts_the_payers_own_limit(server)
     assert c.get("/api/ema/today").json()["auto_written_off"]["n"] == 0
 
 
+def test_what_only_a_later_window_holds_is_counted_apart_from_still_appealable(server):
+    """The release review of 22 Dec 2026: an item past its safe date and the payer's own limit, with a corrected claim or a
+    reopening still open (closes_on), can still be recovered. The policy page, the Data tab's line and Ask count it apart,
+    never as still appealable; with no such item none of them says a word about it (Ask's test holds its exact answer)."""
+    from remitwatch import api_chat
+    c, db = server.c, server.db
+    before = c.get("/api/ema/policy").json()
+    assert "later_only" not in before["totals"] and c.get("/api/ema/data").json()["policy"]["later_only"] == 0
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=?, closes_on=? WHERE ema_outcome='auto_written_off'",
+                 (iso(40), iso(5), (T + dt.timedelta(days=120)).isoformat()))
+    conn.commit()
+    conn.close()
+    t = c.get("/api/ema/policy").json()
+    p = next(x for x in t["patterns"] if x["pattern"] == P_AUTH)
+    assert (p["appealable"], p["legal_only"], p["later_only"], p["later_only_cents"]) == (0, 0, 1, 9000)
+    assert (t["totals"]["appealable_cents"], t["totals"]["later_only"], t["totals"]["later_only_cents"]) == (12000, 1, 9000)
+    d = c.get("/api/ema/data").json()["policy"]
+    assert (d["appealable_cents"], d["later_only"], d["later_only_cents"]) == (12000, 1, 9000)
+    got, err = api_chat.run_tool("policy", {"view": "patterns"}, {"files": []})
+    assert not err, got
+    key = "past_their_own_deadline_with_a_later_window_still_open"
+    asked = [got["totals"]] + [r for r in got["rows"] if r["reason"] == "CO-197"]
+    assert [(x[f"{key}_items"], x[f"{key}_dollars"]) for x in asked] == [(1, 90)] * 2, asked
+    assert not any(f"{key}_items" in r for r in got["rows"] if r["reason"] != "CO-197")
+
+
 def test_the_payments_to_post_and_the_credits_to_refund_open_lists_that_hold_them(server):
     """Both reviews: Today's "N payments to post in EMA" and "N credits to refund" opened pages that list neither. The
     Data tab now carries the same two counts, each with the filter of the list it opens; that list is exactly the items
@@ -1961,6 +1988,17 @@ def test_the_unposted_line_counts_every_row_of_its_file(page_run):
     out, _ = page_run({"/api/ema/data": data})
     text = re.sub(r"<[^>]+>", "", out["data_html"])
     assert "1 payment the payer reported but never sent, $524 (ask the payer for it)" in text
+
+
+def test_the_unposted_line_names_what_the_25_dollar_floor_leaves_off_the_list(page_run):
+    """The money-gaps work, NP4 (a): a check EMA posted short by less than $25 (ema_checks.SHORT_MIN, the owner's to set)
+    is not listed. The Data tab's line names those payments and their dollars, so the floor is never silent."""
+    out, ans = page_run()
+    data = json.loads(json.dumps(ans["/api/ema/data"]))
+    data["reconcile"]["c4"].update(short_small_n=2, short_small_cents=2730)
+    out, _ = page_run({"/api/ema/data": data})
+    text = re.sub(r"<[^>]+>", "", out["data_html"])
+    assert "2 payments posted short by less than $25, $27.30, not listed" in text, text[:2000]
 
 
 def test_today_and_the_pattern_counts_take_the_practices_day_not_utcs(server, monkeypatch):

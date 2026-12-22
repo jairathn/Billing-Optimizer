@@ -25,6 +25,7 @@ from remitwatch import selfcheck as sc  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests.test_audit_money_rules import _paid_then_taken, _written_off, audit, gaps, usual  # noqa: E402
 from tests.test_selfcheck import CAN_SERIALIZE, Kind, add_item, ema_line, remit  # noqa: E402
+from remitwatch.detect import Detector  # noqa: E402
 
 SVC = "2026-09-20"
 BILL = "ZZ00T0501"
@@ -138,7 +139,8 @@ def test_a_whole_claim_item_of_another_bill_holds_nothing(kind):
 def test_a_takeback_the_payer_answered_with_a_whole_claim_denial_is_held_by_that_item(kind):
     """$90 paid on Mar 10 and taken back on May 1 (claim status 22); on May 20 the payer answered the claim again, denying it
     as a whole (status 4). Detection lists the payer's new answer, the denial, as the work (detect._taken_back_items: a
-    service answered again since the payment), with its whole-claim item: that item holds the takeback's money."""
+    service answered again since the payment), with its whole-claim item: that item holds the money, which is the
+    denial's line, never a takeback beside it (TB10: the payer answered it again with a denial)."""
     c = kind.conn
     usual(c)
     _paid_then_taken(c, n=601)
@@ -146,8 +148,9 @@ def test_a_takeback_the_payer_answered_with_a_whole_claim_denial_is_held_by_that
     _whole_item(c, fid="F-cdu-601", bill="ZZ00T0601", svc="2026-03-02")
     kind.reopen()
     a = audit(kind.conn, "2026-06-01")
-    t = a["rows"]["takebacks"]
-    assert (t["listed_n"], t["listed_cents"], t["gap_n"]) == (1, 9000, 0), _lines(kind.conn)
+    t, d = a["rows"]["takebacks"], a["rows"]["denials"]
+    assert (t["listed_n"], t["gap_n"], d["listed_n"], d["listed_cents"], d["gap_n"]) == (0, 0, 1, 9000, 0), _lines(kind.conn)
+    assert _lines(kind.conn)["listed"] == [("ZZ00T0601|2026-03-02|99213", "denial_in_window", 9000, "F-cdu-601")]
     assert not _listed_holders_of_gaps(kind.conn)
 
 
@@ -419,12 +422,13 @@ G2211_KEY = f"{BILL}|{SVC}|G2211"
 
 
 def _g2211_denied(c, payer: str = "TESTCARE HEALTH", payer_id: str = "TC001", visit_mods: str | None = None,
-                  visit_payer: dict | None = None) -> None:
-    """Bill 501's visit (99213, paid) and its G2211 (usual $16), the G2211 denied CO-16 (information missing) on Oct 1.
+                  visit_payer: dict | None = None, carc: str = "16", paid_answers: int = 12) -> None:
+    """Bill 501's visit (99213, paid) and its G2211 (usual $16), the G2211 denied CO-16 (information missing) on Oct 1, at a
+    payer that paid G2211 on 12 other answers that year: a claim to correct, as detection reads it (_g2211_correctable).
     The visit is on the same answer, or on another payer's answer that day (visit_payer)."""
-    usual(c, code="G2211", paid=16, charge=30, start=720, payer=payer, payer_id=payer_id)
+    usual(c, code="G2211", paid=16, charge=30, start=720, payer=payer, payer_id=payer_id, n=paid_answers)
     visit = ("99213", 150, 90, [("CO", "45", 60)], SVC) + (({"mods": visit_mods},) if visit_mods else ())
-    g2211 = ("G2211", 30, 0, [("CO", "16", 30)], SVC)
+    g2211 = ("G2211", 30, 0, [("CO", carc, 30)], SVC)
     if visit_payer:
         remit(c, "2026-10-01", BILL + "C001", [visit], **visit_payer)
         remit(c, "2026-10-01", BILL + "C001", [g2211], payer=payer, payer_id=payer_id)
@@ -440,18 +444,21 @@ def _g2211_question(c, fid: str = "F-g2211", payer_group: str = "Testcare Health
              payment_date=None, shortfall_cents=None, expected_cents=None, carc="16", **kw)
 
 
-@pytest.mark.parametrize("mods,visit_payer,line", [('["25"]', None, False), ('["59"]', None, True), (None, None, True),
-                                                   ('["25"]', {"payer": "OTHERPLAN HEALTH", "payer_id": "OP001"}, True)])
+@pytest.mark.parametrize("mods,visit_payer,line", [('["25"]', None, "none"), ('["59"]', None, "gap"), (None, None, "gap"),
+                                                   ('["25"]', {"payer": "OTHERPLAN HEALTH", "payer_id": "OP001"}, "apart")])
 def test_a_g2211_denied_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, visit_payer, line):
     """G2211 is never paid beside a visit billed with modifier 25 (MLN Matters MM13473; plans that follow Medicare do the
-    same): detection lists nothing for it (g2211_visit_25), and the audit counts nothing. Another modifier, none, or a
-    visit with 25 another payer answered leaves the G2211 a denial like any other."""
+    same): detection lists nothing for it (g2211_visit_25), and the audit counts nothing. Another modifier, or none, leaves
+    the G2211 a denial like any other. A visit only another payer answered that day is no visit of the G2211's payer:
+    detection lists nothing to correct (g2211_no_visit), so the audit counts it apart as the payer's G2211 policy."""
     c = kind.conn
     _g2211_denied(c, visit_mods=mods, visit_payer=visit_payer)
     kind.reopen()
-    audit(kind.conn, "2026-11-24")
+    a = audit(kind.conn, "2026-11-24")
     got = [x for x in _lines(kind.conn)["gap"] if x[0] == G2211_KEY]
-    assert got == ([(G2211_KEY, "denial_in_window", 1600, None)] if line else [])
+    assert got == ([(G2211_KEY, "denial_in_window", 1600, None)] if line == "gap" else [])
+    d = a["rows"]["denials"]
+    assert (d.get("g2211_policy_n") or 0, d.get("g2211_policy_cents") or 0) == ((1, 1600) if line == "apart" else (0, 0)), d
 
 
 @pytest.mark.parametrize("question,held", [("open", "listed"), ("decided", "held"), ("another_year", "gap"),
@@ -493,6 +500,120 @@ def test_in_a_group_of_many_payers_the_g2211_question_of_the_payer_itself_holds_
     assert got == ({"listed": ["F-g2211"], "gap": []} if held else {"listed": [], "gap": [None]})
 
 
+def _g2211_items(c) -> list[tuple]:
+    return c.execute("""SELECT signal, work_state, shortfall_cents FROM findings WHERE procedure_code = 'G2211'
+                        AND COALESCE(stale, 0) = 0 ORDER BY signal""").fetchall()
+
+
+@pytest.mark.parametrize("case", ["bundled_at_a_payer_that_pays_it", "other_reason_at_a_payer_that_pays_it",
+                                  "information_at_a_payer_with_few_answers", "information_with_no_visit_that_day",
+                                  "information_beside_a_visit_with_25_on_the_patients_other_claim"])
+def test_a_g2211_denial_detection_never_lists_is_the_payers_policy_counted_apart_never_a_gap(kind, case):
+    """Detection lists a G2211 denial only as a claim to correct: denied for missing or invalid information, at a payer that
+    paid G2211 on more than half of at least 10 answers that year, beside an office visit the payer answered that day with
+    no modifier 25 on any of the patient's claims (detect._g2211_correctable). Any other G2211 denial is the payer's G2211
+    policy, the owner's question once the payer denies most of 25 or more, and never a line (critic-1 of 11 Dec: a CO-97
+    at a payer that pays G2211 12 times in 13 was a $16 gap the lists could never hold). The real Detector lists nothing,
+    and the audit counts the $16 apart in the denials row, with its words: never a gap, never dropped."""
+    c = kind.conn
+    kw = {"bundled_at_a_payer_that_pays_it": dict(carc="97"), "other_reason_at_a_payer_that_pays_it": dict(carc="234"),
+          "information_at_a_payer_with_few_answers": dict(paid_answers=4)}.get(case, {})
+    if case == "information_with_no_visit_that_day":
+        usual(c, code="G2211", paid=16, charge=30, start=720, n=12)
+        remit(c, "2026-10-01", BILL + "C001", [("G2211", 30, 0, [("CO", "16", 30)], SVC)])
+    elif case == "information_beside_a_visit_with_25_on_the_patients_other_claim":
+        _g2211_denied(c)
+        remit(c, "2026-10-01", "ZZ00T0777C001", [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": '["25"]'})])
+        c.execute("UPDATE claims SET patient_id = 'ZZM0001', patient_first = 'INVENTA' WHERE patient_control_number IN (?, ?)",
+                  (BILL + "C001", "ZZ00T0777C001"))
+        c.commit()
+    else:
+        _g2211_denied(c, **kw)
+    kind.reopen()
+    Detector(kind.store, "d1", today="2026-11-24").run()
+    kind.reopen()
+    assert not [x for x in _g2211_items(kind.conn) if x[0] != "G2211_DENIED"], _g2211_items(kind.conn)
+    a = audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    assert not [x for lst in lines for x in lines[lst] if x[0] == G2211_KEY], lines
+    d = a["rows"]["denials"]
+    assert (d["gap_n"], d.get("g2211_policy_n"), d.get("g2211_policy_cents")) == (0, 1, 1600), d
+    words = " ".join(next(x for x in sc.money_table(kind.conn, "2026-11-24")["latest"]["rows"] if x["key"] == "denials")["notes"])
+    assert "1 line of G2211 denied under the payer's G2211 policy (about $16 at the usual payment)" in words, words
+
+
+@pytest.mark.parametrize("detect", [True, False])
+def test_a_g2211_denial_detection_lists_to_correct_is_held_by_its_item_and_a_gap_without_it(kind, detect):
+    """The control: CO-16 at a payer that paid G2211 on 12 of 13 answers, beside the visit it paid that day, is a claim to
+    correct. Detection lists it (Work now), and its item holds the line; with no item it is a gap, never counted apart."""
+    c = kind.conn
+    _g2211_denied(c)
+    kind.reopen()
+    if detect:
+        Detector(kind.store, "d1", today="2026-11-24").run()
+        kind.reopen()
+        assert [(x[1], x[2]) for x in _g2211_items(kind.conn)] == [("work_now", 1600)], _g2211_items(kind.conn)
+    a = audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    got = {lst: [x[:3] for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
+    want = [(G2211_KEY, "denial_in_window", 1600)]
+    assert got == ({"listed": want, "gap": []} if detect else {"listed": [], "gap": want}), got
+    assert not a["rows"]["denials"].get("g2211_policy_n")
+
+
+WHOLE_G2211 = {
+    # case: (where the denial reason is written: on each line or only at the claim's level, the reason, what the audit
+    # makes of the G2211 with no item: "gap" or "apart")
+    "information_on_the_claim": ("claim", "16", "gap"),
+    "information_on_each_line": ("line", "16", "gap"),
+    "bundled_on_the_claim": ("claim", "97", "apart"),
+    "bundled_on_each_line": ("line", "97", "apart"),
+}
+
+
+@pytest.mark.parametrize("detect", [True, False])
+@pytest.mark.parametrize("case", sorted(WHOLE_G2211))
+def test_a_g2211_on_a_claim_denied_as_a_whole_is_read_as_detections_claim_rule_reads_it(kind, case, detect):
+    """The payer denied bill 501's claim as a whole (claim status 4): the visit and its G2211, at a payer that paid G2211
+    on 12 answers that year. Detection's item for the claim (CLAIM_DENIED_UNPAID) lists both, and pursues the G2211 on
+    its own when the reason is a claim to correct (detect._not_pursued_alone: the line's own reason, else the claim's).
+    The audit read only status 1 answers and only the line's own reason, so with no item the G2211 of a claim denied for
+    missing information was counted apart as the payer's G2211 policy instead of a $16 gap. A bundling reason (CO-97) is
+    the payer's policy, never pursued on its own: counted apart without the item. Held by the claim's item when listed."""
+    where, carc, without = WHOLE_G2211[case]
+    c = kind.conn
+    usual(c)
+    usual(c, code="G2211", paid=16, charge=30, start=720, n=12)
+    reasons = (lambda dollars: [("CO", carc, dollars)]) if where == "line" else (lambda dollars: [])
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, reasons(150), SVC), ("G2211", 30, 0, reasons(30), SVC)],
+          status="4")
+    if where == "claim":
+        ck, tk = c.execute("SELECT claim_key, transaction_key FROM claims WHERE patient_control_number = ?",
+                           (BILL + "C001",)).fetchone()
+        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
+                     VALUES (?, ?, NULL, 'claim', 'CO', ?, 18000)""", (tk, ck, carc))
+        c.commit()
+    kind.reopen()
+    if detect:
+        Detector(kind.store, "d1", today="2026-11-24").run()
+        kind.reopen()
+        items = kind.conn.execute("""SELECT signal, work_state, shortfall_cents FROM findings
+                                     WHERE COALESCE(stale, 0) = 0""").fetchall()
+        assert [tuple(x) for x in items] == [("CLAIM_DENIED_UNPAID", "work_now", 10600)], items
+    a = audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    got = {lst: [x[:3] for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
+    want = [(G2211_KEY, "denial_in_window", 1600)]
+    d = a["rows"]["denials"]
+    if detect:
+        assert got == {"listed": want, "gap": []} and not d.get("g2211_policy_n"), (got, d)
+    elif without == "gap":
+        assert got == {"listed": [], "gap": want} and not d.get("g2211_policy_n"), (got, d)
+    else:
+        assert got == {"listed": [], "gap": []}, got
+        assert (d.get("g2211_policy_n"), d.get("g2211_policy_cents")) == (1, 1600), d
+
+
 def test_a_post_op_visit_denied_is_no_money(kind):
     """A post-op visit (99024) has no fee: nothing to pursue, as detection reads it, so never a line."""
     c = kind.conn
@@ -503,9 +624,9 @@ def test_a_post_op_visit_denied_is_no_money(kind):
     assert not [x for lst in lines for x in lines[lst] if x[0].endswith("|99024")]
 
 
-def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare Health") -> None:
+def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare Health", paid_answers: int = 4) -> None:
     """EMA's posting rule wrote off bill 501's G2211 ($30, CO-16) on the payer's first answer, Oct 2 (G2211's usual $16)."""
-    usual(c, code="G2211", paid=16, charge=30, start=720)
+    usual(c, code="G2211", paid=16, charge=30, start=720, n=paid_answers)
     ema_line(c, 501, svc=SVC, cpt="G2211", bill=BILL, payer_group=group, payer_kind="commercial", charges=3000, ins_charges=3000,
              nonroutine=3000, noncontractual=3000, balance=0, denial_first_posted="2026-10-02", first_charge_posted=SVC,
              status_class="paid", primary_payer=payer)
@@ -515,17 +636,86 @@ def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare
     c.commit()
 
 
-@pytest.mark.parametrize("mods,line", [('["25"]', False), ('["59"]', True)])
-def test_a_g2211_ema_wrote_off_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, line):
+@pytest.mark.parametrize("mods,answer,line", [('["25"]', True, "none"), ('["59"]', True, "gap"), ('["59"]', False, "apart"),
+                                              (None, False, "apart")])
+def test_a_g2211_ema_wrote_off_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, answer, line):
     """EMA's automatic write-off of a G2211 is read as the denial rule reads it: beside a visit the payer answered billed
-    with modifier 25 that day it was never payable, so it is no money; beside any other visit it is a line."""
+    with modifier 25 that day it was never payable, so it is no money; beside any other visit, where the payer's 835 answer
+    denied it as a claim to correct (CO-16 at a payer that paid G2211 on 12 answers that year), it is a line. With no 835
+    answer of the G2211 on file detection never lists it (ema_checks.POLICY_CODES): the payer's G2211 policy, counted apart
+    in the denials row, never a gap (critic-1 of 11 Dec)."""
     c = kind.conn
-    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": mods})])
-    _g2211_written_off(c)
+    lines = [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": mods})]
+    if answer:
+        lines.append(("G2211", 30, 0, [("CO", "16", 30)], SVC))
+    remit(c, "2026-10-01", BILL + "C001", lines)
+    _g2211_written_off(c, paid_answers=12)
     kind.reopen()
-    audit(kind.conn, "2026-11-24")
+    a = audit(kind.conn, "2026-11-24")
     got = [x for x in _lines(kind.conn)["gap"] if x[0] == G2211_KEY]
-    assert got == ([(G2211_KEY, "auto_written_off_appealable", 1600, None)] if line else [])
+    assert got == ([(G2211_KEY, "auto_written_off_appealable", 1600, None)] if line == "gap" else []), got
+    d = a["rows"]["denials"]
+    assert (d.get("g2211_policy_n") or 0, d.get("g2211_policy_cents") or 0) == ((1, 1600) if line == "apart" else (0, 0)), d
+
+
+def test_a_g2211_an_835_denied_and_ema_wrote_off_is_the_payers_policy_once(kind):
+    """The payer's 835 denied bill 501's G2211 (CO-16, at a payer with too few G2211 answers to be a claim to correct) and
+    EMA's posting rule wrote the denial off. The denial rule and the write-off rule both read it as the payer's G2211
+    policy: one $16 counted apart, never $32."""
+    c = kind.conn
+    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC), ("G2211", 30, 0, [("CO", "16", 30)], SVC)])
+    _g2211_written_off(c)
+    c.execute("UPDATE ema_lines SET status_class = 'denied'")        # EMA's status of the claim: never paid (both rules read it)
+    c.commit()
+    kind.reopen()
+    a = audit(kind.conn, "2026-11-24")
+    lines = _lines(kind.conn)
+    assert not [x for lst in lines for x in lines[lst] if x[0] == G2211_KEY], lines
+    d = a["rows"]["denials"]
+    assert (d.get("g2211_policy_n"), d.get("g2211_policy_cents")) == (1, 1600), d
+
+
+def _by_period(c, day: str, *line_keys: str) -> None:
+    """The payer dated these lines by a one-day service period, with no date of service of their own."""
+    c.executemany("UPDATE lines SET service_date = NULL, service_period_start = ?, service_period_end = ? WHERE line_key = ?",
+                  [(day, day, lk) for lk in line_keys])
+    c.commit()
+
+
+@pytest.mark.parametrize("detect", [True, False])
+@pytest.mark.parametrize("visit_25", [False, True], ids=["to_correct", "visit_with_25_on_the_patients_other_claim"])
+def test_a_g2211_dated_by_its_service_period_is_read_on_that_day_as_detection_reads_it(kind, visit_25, detect):
+    """The payer dated bill 501's visit and G2211 of Dec 15 by their one-day service period and answered on Jan 6 (CO-16).
+    Detection counts the payer's G2211 answers in the year of that day (13 in 2026, 12 of them paid), so the denial is a
+    claim to correct; counted in January's year the payer had one answer, and the audit called it the payer's policy. The
+    patient's other claim that day (a stay billed over three days) has a visit billed with modifier 25, dated by its own
+    service period: G2211 is not paid beside it, detection lists nothing, and the audit counts it apart."""
+    c, day = kind.conn, "2026-12-15"
+    usual(c, code="G2211", paid=16, charge=30, start=720, n=12)
+    _by_period(c, day, *remit(c, "2027-01-06", BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], day),
+                                                              ("G2211", 30, 0, [("CO", "16", 30)], day)]))
+    if visit_25:
+        _by_period(c, day, *remit(c, "2027-01-06", "ZZ00T0777C001", [("99213", 150, 90, [("CO", "45", 60)], day, {"mods": '["25"]'})]))
+        c.execute("UPDATE claims SET patient_id = 'ZZM0001', patient_first = 'INVENTA' WHERE patient_control_number IN (?, ?)",
+                  (BILL + "C001", "ZZ00T0777C001"))
+        c.execute("""UPDATE claims SET statement_from = '2026-12-13', statement_to = '2026-12-15'
+                     WHERE patient_control_number = 'ZZ00T0777C001'""")
+        c.commit()
+    kind.reopen()
+    if detect:
+        Detector(kind.store, "d1", today="2027-02-10").run()
+        kind.reopen()
+        assert [x[1] for x in _g2211_items(kind.conn)] == ([] if visit_25 else ["work_now"]), _g2211_items(kind.conn)
+    a = audit(kind.conn, "2027-02-10")
+    key = f"{BILL}|{day}|G2211"
+    lines = _lines(kind.conn)
+    got = {lst: [x[:3] for x in lines[lst] if x[0] == key] for lst in ("listed", "gap")}
+    line = [(key, "denial_in_window", 1600)]
+    apart = a["rows"]["denials"].get("g2211_policy_n") or 0
+    if visit_25:
+        assert (got, apart) == ({"listed": [], "gap": []}, 1), (got, apart)
+    else:
+        assert (got, apart) == ({"listed": line if detect else [], "gap": [] if detect else line}, 0), (got, apart)
 
 
 def test_a_g2211_ema_wrote_off_is_held_by_the_owners_g2211_question(kind):

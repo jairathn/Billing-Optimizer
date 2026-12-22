@@ -363,7 +363,8 @@ def _work_kind(f: dict) -> dict:
 def _base(f: dict, secrets: tuple) -> dict:
     """The fields every answer about an item carries."""
     from .api import SERVICE_ROW_WORDS
-    from .insights import SIGNAL_LABELS, STATUS_LABELS, due_now
+    from .insights import SIGNAL_LABELS, STATUS_LABELS, due_now, what_happened
+    from .runtime import practice_today
     from .states import LABELS
     sig = f.get("signal")
     said = SIGNAL_LABELS.get(sig or "")
@@ -373,10 +374,11 @@ def _base(f: dict, secrets: tuple) -> dict:
     # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
     # corrected claim past the window to appeal, a Medicare route; the review of 14 Dec 2026, L2), else its signal's step
     from .appeals import next_step
-    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"))
+    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"), state=ws, item=f,
+                    today=practice_today())
     step = None if again else next_step(f)
     return {
-        "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None,
+        "id": f.get("finding_id"), "type": sig, "what_happened": what_happened(f),
         "what_to_do": _said(again or step, secrets) if (again or step) else (said[1] if said else None),
         "kind_of_work": _work_kind(f), "category": f.get("category"), "payer": f.get("payer_group"), "payer_kind": f.get("payer_kind"),
         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),

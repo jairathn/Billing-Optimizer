@@ -421,6 +421,54 @@ def test_summaries_add_up_to_hand_totals(store, ledger, tmp_path):
     assert line["status_class"] == "paid" and line["checks"] == 3
 
 
+def test_the_patients_payment_is_tied_to_the_one_claim_line_that_stands(store, ledger, tmp_path):
+    """A patient's payment carries no claim number: it is tied to a claim line only when one line of the patient, day and
+    code can take it. A line whose charge EMA took back (its claim voided, or the code taken off it) takes none while
+    another stands: before, it counted, and after a claim was voided and entered again the payment was tied to neither. Two
+    lines that stand still tie to neither, and where no other line stands nothing changes."""
+    def paid(cpt, cents, **kw):
+        return F.production_row(payer="Patient", link=None, svc=SVC, posted=kw.pop("posted", D(2026, 4, 25)), cpt=cpt, pat_paid=cents / 100, **kw)
+
+    def on(link, cpt):
+        return charge(link, cpt=cpt, amount=100)
+
+    def void(link, cpt, amount=100, units=-1.0):
+        return charge(link, cpt=cpt, amount=-amount, units=units, posted=D(2026, 4, 20))
+    A, B, C = F.link_no(1), F.link_no(2), F.link_no(3)
+    rows_ = [
+        # voided and entered again, the unit taken back or left; the patient's adjustment, a charge posted off the claim and
+        # what was paid after the payer's denial go with the payment
+        on(A, "11102"), void(A, "11102"), on(B, "11102"), paid("11102", 1000), paid("11102", 0, pat_adj=2, reason="Adjustment"),
+        paid("11102", 0, charges=3), on(A, "11103"), void(A, "11103", units=1.0), on(B, "11103"), paid("11103", 1000),
+        F.production_row(link=B, cpt="11103", svc=SVC, posted=D(2026, 4, 22), noncontractual=50, reason="CO-197"),
+        # the charge posted before the report begins, then taken back: below $0
+        void(A, "17000"), on(B, "17000"), paid("17000", 1000),
+        # voided and entered again beside another claim of the day and code (a reading and its technical part): two stand
+        on(A, "88305"), void(A, "88305"), on(B, "88305"), on(C, "88305"), paid("88305", 1000),
+        # part of the charge taken back: the line stands
+        on(A, "17003"), void(A, "17003", amount=40, units=0.0), on(B, "17003"), paid("17003", 1000),
+        # a line that never carried a charge here (only the payer's $0 answer is on it) was not taken back
+        payment(A, F.check_no(1), 0, cpt="17110"), on(B, "17110"), paid("17110", 1000),
+        # no line stands: one voided claim keeps the payment (a credit to give back), two take none
+        on(A, "17111"), void(A, "17111"), paid("17111", 1000),
+        on(A, "17004"), void(A, "17004"), on(B, "17004"), void(B, "17004"), paid("17004", 1000)]
+    apply(store, ledger, prod_file(tmp_path, rows_))
+    el.refresh(store, ledger, parts="A", log=Log())
+    got: dict = {}
+    for cpt, lk, join, cents, adj_, bal in rows(store.conn, "SELECT cpt, link, pat_join, pat_paid_joined, pat_adj_joined, balance FROM ema_lines"):
+        got.setdefault(cpt, {})["ABC"[lk - A]] = (join, cents, adj_, bal)
+    neither = ("several", 0, 0)
+    assert got == {
+        "11102": {"A": (None, 0, 0, 0), "B": ("one", 1000, 200, 8800)}, "11103": {"A": (None, 0, 0, 0), "B": ("one", 1000, 0, 4000)},
+        "17000": {"A": (None, 0, 0, -10000), "B": ("one", 1000, 0, 9000)},
+        "88305": {"A": (*neither, 0), "B": (*neither, 10000), "C": (*neither, 10000)},
+        "17003": {"A": (*neither, 6000), "B": (*neither, 10000)}, "17110": {"A": (*neither, 0), "B": (*neither, 10000)},
+        "17111": {"A": ("one", 1000, 0, -1000)}, "17004": {"A": (*neither, 0), "B": (*neither, 0)}}, got
+    more = {(c, "ABC"[lk - A]): (off, after) for c, lk, off, after in rows(store.conn, """SELECT cpt, link, pat_charge_joined, pat_after_denial
+                                                                                      FROM ema_lines WHERE cpt IN ('11102', '11103')""")}
+    assert more == {("11102", "A"): (None, 0), ("11102", "B"): (300, 0), ("11103", "A"): (None, 0), ("11103", "B"): (0, 1000)}, more
+
+
 def test_months_measures(store, ledger, tmp_path):
     rows_ = summary_rows() + [
         F.production_row(link=F.link_no(4), svc=SVC, posted=D(2026, 5, 3), noncontractual=60, reason="CO-197"),

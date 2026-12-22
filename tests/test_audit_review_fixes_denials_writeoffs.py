@@ -425,8 +425,8 @@ def test_a_second_payers_co42_on_the_share_the_first_payer_left_stays_its_cut(ki
           payer="TESTCARE HEALTH", payer_id="TC001", status="2")
     kind.reopen()
     audit(kind.conn, TODAY_IN_WINDOW)
-    got = _cat_lines(kind.conn, "denial_in_window")
-    assert got == ({"gap": [(WHOLE_KEY, "denial_in_window", cents, None)], "listed": []} if cents else {"gap": [], "listed": []}), got
+    got = _cat_lines(kind.conn, "second_payer_denied")
+    assert got == ({"gap": [(WHOLE_KEY, "second_payer_denied", cents, None)], "listed": []} if cents else {"gap": [], "listed": []}), got
 
 
 # ================================== denials_writeoffs-3: the G2211 question of a many-payer group, by the 835's own name
@@ -455,8 +455,9 @@ def test_a_g2211_ema_wrote_off_in_a_group_of_many_payers_is_held_by_the_question
     its 835s name it (detection counts a G2211 under its 835's name: stakes.g2211_who). EMA's payer list can spell the same
     administrator another way: when the 835 that answered the G2211 is on file, the question of the payer it names holds
     EMA's write-off of it, whatever EMA calls that payer, on the owner's line. With no 835 of the service on file, EMA's
-    name is all there is: a name no question carries leaves the line a gap, named on the audit's page, never held by a
-    guess; the same name is held."""
+    name is all there is: a name no question carries is never held by a guess; the same name is held. Detection never
+    lists a G2211 only EMA shows (ema_checks.POLICY_CODES), so the line nothing holds is the payer's G2211 policy, counted
+    apart in the denials row with its words, never a gap the lists could never hold (critic-1 of 11 Dec)."""
     c = kind.conn
     _zorble_g2211_written_off(c, on_835, ema_name)
     kind.reopen()
@@ -464,8 +465,10 @@ def test_a_g2211_ema_wrote_off_in_a_group_of_many_payers_is_held_by_the_question
     lines = _g2211_lines(kind.conn)
     got = {lst: [(x[1], x[2], x[3]) for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
     held = on_835 or ema_name == ZORBLE
-    assert got == ({"listed": [(CAT, 1600, "F-g2211")], "gap": []} if held else {"listed": [], "gap": [(CAT, 1600, None)]}), got
-    assert a["rows"]["denials"]["listed_owner_n"] == (1 if held else 0)
+    assert got == ({"listed": [(CAT, 1600, "F-g2211")], "gap": []} if held else {"listed": [], "gap": []}), got
+    d = a["rows"]["denials"]
+    assert d["listed_owner_n"] == (1 if held else 0)
+    assert (d.get("g2211_policy_n") or 0, d.get("g2211_policy_cents") or 0) == ((0, 0) if held else (1, 1600)), d
 
 
 @pytest.mark.parametrize("ema_name", [ZORBLE_EMA, ZORBLE], ids=["ema_spells_it_otherwise", "same_name"])
