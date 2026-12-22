@@ -1,0 +1,693 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 3bc4cd2ed746c45123f6a981dc09c32fcdf27756..8dcd412da69161fec2c3779d75e56da0a9c3a7e1 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4525,8 +4525,10 @@
+     def _pt_share(self, l: dict) -> dict | None:
+         """The cost share of a line on the patient (_on_patient), never of an answer processed after another payer's (CARC 22
+         or 23 by the payer, _after_other_payer): a second payer that put what the first payer left on its own deductible
+-        allowed no service below its rate (the check of 5 Dec, problem 2)."""
+-        share = self._on_patient(self.adj.get(l["line_key"], []), l.get("paid_cents") or 0, l.get("allowed_cents") or 0)
++        allowed no service below its rate (the check of 5 Dec, problem 2). A part cut as bundled (part_cut) leaves the rest
++        all on the patient just the same."""
++        adj = [x for x in self.adj.get(l["line_key"], []) if x[0] == "PR" or x[1] not in part_cut.CARCS]
++        share = self._on_patient(adj, l.get("paid_cents") or 0, l.get("allowed_cents") or 0)
+         return share if share and not self._after_other_payer(l) else None
+ 
+     @staticmethod
+@@ -8746,7 +8748,7 @@
+                 for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "DOWNCODE_RATE"):
+                     self._retire(_fid(sig, l["line_key"]), "on_patient_carried_by_worked")
+                 continue
+-            if primary and part_cut.read(self, l, code, adj, paid, allowed, orig, rarc, copies):
++            if primary and part_cut.read(self, l, code, adj, paid, allowed, orig, rarc, copies, to_pt):
+                 continue        # cut in part as bundled (the owner's decision of 22 Dec 2026): listed with the service that explains it
+             if (paid > 0 or to_pt) and allowed > 0 and l.get("paid_units") in (None, 1, 1.0) and not orig and not l["pricing_mod"]:
+                 if l["line_key"] in copies:
+diff --git a/remitwatch/part_cut.py b/remitwatch/part_cut.py
+index c38b9b5b8c547820670c60c2f9e8987b697311a7..55808a400ab2f27e4cbb2aa5cce46cd3bd3b7c4d 100644
+--- a/remitwatch/part_cut.py
++++ b/remitwatch/part_cut.py
+@@ -169,21 +169,18 @@
+     return (usual, f"{basis}{why}") if usual < price else (price, own)
+ 
+ 
+-def read(det: Any, l: dict, code: str, adj: list, paid: int, allowed: int, orig: Any, rarc: str | None, copies: set) -> bool:
++def read(det: Any, l: dict, code: str, adj: list, paid: int, allowed: int, orig: Any, rarc: str | None, copies: set,
++         to_pt: dict | None) -> bool:
+     """detect's line rules hand each line the payer answered as primary: True where it was cut in part as bundled, its item made
+     where the cut left it short (the owner's 3 percent and $1, detect.short_enough), so no other rule for short payments reads
+-    it. A line the payer put wholly on the patient (paid $0) is read as a paid one: the difference is then the patient's or
+-    the payer's to pay. Never a copy of an answer, a second payer's share, or a line at its own plan's amount."""
++    it. A line the payer put wholly on the patient (paid $0; `to_pt`, as the line rules read it: detect._rate_on_patient) is
++    read as a paid one: the difference is then the patient's or the payer's to pay. Never a copy of an answer, a second
++    payer's share, or a line at its own plan's amount."""
+     from .detect import _on_pt_words, short_enough
+     cut = amount(adj)
+-    if not cut or allowed <= 0 or orig:
++    if not cut or allowed <= 0 or orig or not (paid or to_pt):
+         return False
+-    to_pt = None
+-    if not paid:
+-        to_pt = det._on_patient([x for x in adj if x[1] not in CARCS], paid, allowed)
+-        if not to_pt or det._after_other_payer(l):
+-            return False
+-    if l["line_key"] in copies or (to_pt and det._on_patient_superseded(l, to_pt)):
++    if l["line_key"] in copies:
+         return True
+     if det._second_payers_answer(l):
+         det.ema_counts["after_other_payer_not_rated"] += 1
+@@ -229,8 +226,9 @@
+ 
+ def _mode(f: Mapping, late: str | None) -> str:
+     """The request that gets the money back: a missing modifier goes as Medicare's reopening or a corrected claim, a pair billed
+-    right as a dispute (Medicare: a redetermination), and past the item's own window what the later one takes (`late`:
+-    states.windows' process)."""
++    right as a dispute (Medicare: a redetermination; a payer that hears no dispute of an ordinary claim, Kentucky Medicaid: the
++    claim again with the note), and past the item's own window what the later one takes (`late`: states.windows' process)."""
++    from .states import no_appeal           # (states reads this module too)
+     fix, medicare = bool(of(f).get("fix")), f.get("payer_kind") == "medicare"
+     if late == "reopening" and not fix:
+         return "modifier only: reopening"
+@@ -238,7 +236,7 @@
+         return "modifier only: corrected claim"
+     if fix:
+         return "reopening" if medicare else "dispute" if late == "appeal" else "corrected claim"
+-    return "redetermination" if medicare else "dispute"
++    return "redetermination" if medicare else "claim again" if no_appeal(f) else "dispute"
+ 
+ 
+ def _tag(code: Any, mods: Any) -> str:
+@@ -306,6 +304,7 @@
+         "corrected claim": f"{add}, send that as a corrected claim (frequency 7), and ask {grp} to {pay}",
+         "redetermination": f"file a redetermination with the note, and ask Medicare to {pay}",
+         "dispute": f"dispute the cut with the note, and ask {grp} to " + (f"read the {fix['to']} with modifier {fix['add']} and {pay}" if fix else pay),
++        "claim again": f"send a corrected or new claim with the note, and ask {grp} to {pay}",
+         "modifier only: reopening": f"ask Medicare for a reopening on {portal} or by phone to add the modifier that was missing, and {pay}",
+         "modifier only: corrected claim": f"send a corrected claim that adds the modifier that was missing, and ask {grp} to {pay}",
+     }[mode]
+@@ -316,8 +315,9 @@
+         if w.get("bill") and not w.get("same_bill"):
+             steps.append(f"The {w['code']} is on claim {w['bill']}.")
+         if not fix:
+-            steps.append(f"The claims say it already ({_tag(code, f.get('modifiers'))} beside {_tag(w['code'], w.get('modifiers'))}), so a "
+-                         "corrected claim changes nothing: the note has to show the two were separate.")
++            steps.append(f"The claims say it already ({_tag(code, f.get('modifiers'))} beside {_tag(w['code'], w.get('modifiers'))})"
++                         + (": " if mode == "claim again" else ", so a corrected claim changes nothing: ")
++                         + "the note has to show the two were separate.")
+     else:
+         action = (f"Find what the {code} was bundled with: look in the patient's other claims of {on} for a service {grp} allowed at "
+                   f"{usd(c.get('cents'))}, or ask {grp}. If the note shows the {code} was a separate service, {ask}. If it was a part of the "
+@@ -337,7 +337,7 @@
+                      + (f" The year runs from each claim's own remittance, and the {w['code']}'s came first, on {day(w['paid_on'])}."
+                         if w.get("paid_on") else ""))
+         steps.append("Write the reopening's reference number in Mark sent.")
+-    buttons = ([] if mode in ("reopening", "corrected claim") or mode.startswith("modifier only") else ["build_packet"]) + [
++    buttons = ([] if mode in ("reopening", "corrected claim", "claim again") or mode.startswith("modifier only") else ["build_packet"]) + [
+         "copy_instructions", "mark_sent", "log_outcome", "let_go"]
+     return action, steps, "Coder, then the biller", buttons
+ 
+@@ -348,6 +348,7 @@
+     how = {"reopening": f"{fix_words(f, claim=False)} by a Medicare reopening.",
+            "corrected claim": f"{fix_words(f, claim=False)} on a corrected claim, and ask the payer to pay {code} in full.",
+            "redetermination": "File a redetermination with the note.", "dispute": "Dispute the cut with the note.",
++           "claim again": "Send a corrected or new claim with the note.",
+            "modifier only: reopening": "Ask Medicare for a reopening to add the modifier that was missing.",
+            "modifier only: corrected claim": "Send a corrected claim that adds the modifier that was missing."}[_mode(f, late)]
+     return (f"Read the note: if {code} and {w or 'the service it was bundled with'} were separate services, the cut is owed. {how} "
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index c558372de43cda43b3cf3b5dd2003178e6407a8d..843437e23f36598b4e5f6d6c3367b7472358896f 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -9538,7 +9538,7 @@
+              "paid_after_other": "another payer paid part of it since",
+              "paid_before": "EMA shows the line paid before this denial: check whether the denial still matters",
+              "open": "EMA shows it open", "action": "EMA shows a claim action on it"}
+-    second = _ev(f).get("second_payer") or "the second payer"
++    second = second_payer_named(fx)[0]      # (one insurer to call, never a group of many: "ask Medicare Supplement carriers")
+     from . import settled as G
+     # #706 (a): a new claim to the payer the denial points to that EMA's A/R shows is a day of work, though no rule holds
+     # the item: its words name the claim, its payer and its status, never 'nobody has worked it' (the review of 7 Dec 2026,
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 16291fe0bc5744de8ccb372514aa28d824406da0..df7bbe0ca3c7d65d0a35922f74cacdc2ffe2cd13 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -5215,7 +5215,6 @@
+     ("unrelated problem, appeal with modifier 24", "unrelated problem, a corrected claim with modifier 24"),
+     ("or appeal with the coverage rule", "or a corrected or new claim with what the coverage rule asks for"),
+     ("dispute with the note", "send a corrected claim with the note"),
+-    ("dispute the cut with the note", "send a corrected or new claim with the note"),
+     ("if the code billed was right, appeal;", "if the code billed was right, send a corrected or new claim with it;"),
+     ("File a reconsideration (or call) quoting", "Call, or send a corrected claim, quoting"),
+ )
+diff --git a/tests/test_archive.py b/tests/test_archive.py
+index 471d2a0d47077caaaec34be7385cadf1ca4ccabb..dd204014756e35dffac8d492a8637cba9db1fded 100644
+--- a/tests/test_archive.py
++++ b/tests/test_archive.py
+@@ -451,6 +451,33 @@
+     store.close()
+ 
+ 
++@pytest.mark.parametrize("signal", ["UNDERPAID_VS_OWN_RATE", "BUNDLED_IN_PART"])
++def test_a_short_line_of_a_locked_year_is_never_listed_beside_the_pattern_that_holds_it(tmp_path, signal):
++    """A routine-rate finding kept from before the archive took the year's bills lists the line L-1; the analysis of what is left
++    lists L-1 again on its own, as a short payment or as one cut in part as "bundled": left out, the kept finding speaks for it.
++    L-2, which a pattern measured on what is left had taken, has its own item already: nothing is listed for it again."""
++    store = crafted("compact", tmp_path)
++    store.conn.execute("""INSERT INTO findings (finding_id, signal, category, year, status, work_state, shortfall_cents, evidence)
++                          VALUES ('kept', 'SECOND_RATE', 'underpayment', '2023', 'in_progress', 'work_now', 5000, ?)""",
++                       (json.dumps({"line_keys": ["L-1"]}),))
++    store.conn.commit()
++    archive._meta_put(store.conn, archive.META_LOCKED, ["2023"])
++    line = lambda fid, lk: {"finding_id": fid, "signal": signal, "year": "2023", "line_key": lk, "claim_key": "C-" + lk,  # noqa: E731
++                            "patient_control_number": "KA01AAAAAC017", "shortfall_cents": 5000}
++
++    class Det:
++        conn = store.conn
++        lines: list = []
++        findings = {"one-1": line("one-1", "L-1"), "one-2": line("one-2", "L-2"),
++                    "new-pattern": {"finding_id": "new-pattern", "signal": "SECOND_RATE", "year": "2023",
++                                    "evidence": json.dumps({"line_keys": ["L-2"]})}}
++    det = Det()
++    out = archive.carry_locked_aggregates(det)
++    assert sorted(det.findings) == ["kept", "one-2"], sorted(det.findings)
++    assert (out["kept"], out["dropped"], out["folded"], out["late_lines"], out["uncovered"]) == (1, 1, 1, 0, 0), out
++    store.close()
++
++
+ def test_the_baseline_hook_at_the_end_of_build_baselines_rewrites_the_locked_years_rows(tmp_path):
+     store = Store(":memory:", compact=True)
+     ingest(store, tmp_path, [(visits(1, 12, OLD), "20220415")])
+diff --git a/tests/test_archive_rules.py b/tests/test_archive_rules.py
+index 6014446e64344e7664b9b77e5269789e1e77f8df..97de4c3a9160a0b47a3e965b300f0a8c33a3460e 100644
+--- a/tests/test_archive_rules.py
++++ b/tests/test_archive_rules.py
+@@ -283,6 +283,33 @@
+     assert (a["action"], a["counts_as_recovery"], a["paid_cents"]) == ("close_with_proof", False, 0)
+ 
+ 
++@pytest.mark.parametrize("second,want", [
++    (200.00, ("close_with_proof", None)),       # $350.00 of $350.00
++    (190.00, ("close_with_proof", None)),       # $10.00 short: 2.9 percent, no short payment
++    (189.00, ("reclassify", 1100)),             # $11.00 short: 3.1 percent, listed at that
++    (100.00, ("reclassify", 10000)),
++])
++def test_rule5_the_halves_of_a_split_line_pay_it_within_the_same_three_percent(store, second, want):
++    """The two halves together are held to what makes a short payment (3 percent and $1): closed under it, else the rest is asked for,
++    once. (95 percent closed it before: $17.00 of $350.00 read as paid.)"""
++    lks = remit(store, "2026-03-20", [cl("CB0000513C017", [ln("77600", 819.53, 150.00, 150.00, [("CO", "45", 669.53)], lcn="1")], rem=["MA15"]),
++                                      cl("CB0000513C017", [ln("77600", 819.53, second, second, [("CO", "45", 819.53 - second)], lcn="1")],
++                                         rem=["MA15"])], trace="TRCSPLIT2")
++    a = only(ar.same_day_answers(store.conn, [item(store, lks[0], "UNDERPAID_VS_OWN_RATE", "underpayment", expected=35000, shortfall=20000)]))
++    assert (a["action"], a.get("shortfall_cents") or None) == want, a
++
++
++@pytest.mark.parametrize("missing,size", [(100, 100), (99, None)])
++def test_rule5_a_dollar_still_missing_on_a_split_line_is_asked_for(store, missing, size):
++    """A small line in two halves: $1 still missing is asked for, 99 cents is rounding (the owner's decision of 22 Dec 2026)."""
++    second = 20.00 - missing / 100
++    lks = remit(store, "2026-03-20", [cl("CB0000523C017", [ln("77401", 36.50, 5.00, 5.00, [("CO", "45", 31.50)], lcn="1")], rem=["MA15"]),
++                                      cl("CB0000523C017", [ln("77401", 36.50, second, second, [("CO", "45", 36.50 - second)], lcn="1")],
++                                         rem=["MA15"])], trace="TRCSPLIT3")
++    a = only(ar.same_day_answers(store.conn, [item(store, lks[0], "UNDERPAID_VS_OWN_RATE", "underpayment", expected=2500, shortfall=2000)]))
++    assert (a["action"], a.get("shortfall_cents") or None) == (("reclassify", size) if size else ("close_with_proof", None)), a
++
++
+ def test_rule5_a_line_dropped_on_the_practices_corrected_claim_is_done(store):
+     lks = remit(store, "2026-03-20", [cl("CB0000504C017", [ln("77401", 36.50, 0, None, [("CO", "151", 36.50)], lcn="1"),
+                                                            ln("77401", 36.50, 0, None, [("CO", "151", 36.50)], mods=("59",), lcn="2")])])
+diff --git a/tests/test_bundled_in_part.py b/tests/test_bundled_in_part.py
+index f23dd13d9a65cee02c316b747b37e539b0bc8aff..cf835e1038c38225b24979f96cadb42a073f4adc 100644
+--- a/tests/test_bundled_in_part.py
++++ b/tests/test_bundled_in_part.py
+@@ -32,6 +32,7 @@
+ DOS, TODAY = "20260401", "2026-05-20"
+ KY = dict(payer="KY MEDICARE", payer_id="15102")
+ ANTHEM_MA = dict(payer="ANTHEM MEDICARE ADVANTAGE", payer_id="ANTHMA")
++KY_MEDICAID = dict(payer="KENTUCKY MEDICAID", payer_id="KYMCD")
+ 
+ 
+ def cut_line(code, charge, allowed, cut, *, carc="236", units="1", mods="", dos=DOS, others="", paid=None, later="0"):
+@@ -310,6 +311,28 @@
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("worked", [False, True])
++def test_a_cut_left_to_the_deductible_and_answered_the_same_again_is_one_item(tmp_path, kind, monkeypatch, worked):  # noqa: F811
++    """The rule for the patient's share switched on: the payer answers the claim again the same way. One item: on the newer answer,
++    or the one a person started, which carries every later answer (their work is never doubled nor dropped)."""
++    from remitwatch import actions
++    monkeypatch.setattr(detect, "ON_PATIENT_RATE", True)
++    w = World(tmp_path, kind)
++    w.remit(clean(100, 30, "77280", "300.00", "240.00", cfi="MB"), "20260301", **KY)
++    cut = [bill(902, 1, cut_line("77280", "300.00", "150.00", "90.00", others="CAS*PR*1*150.00~", paid="0.00"), "300.00", "0.00", pr="150.00")]
++    w.remit(cut, "20260415", **KY)
++    w.run(TODAY)
++    first = w.one(f"signal = '{SIG}'")
++    if worked:
++        assert actions.apply_status(w.store.conn, first["finding_id"], "in_progress", actor="Biller One", at="2026-05-21T10:00:00")
++        w.store.conn.commit()
++    w.remit(cut, "20260601", **KY)
++    w.run("2026-06-10")
++    f = w.one(f"signal = '{SIG}'")
++    assert (f["finding_id"] == first["finding_id"], f["status"], f["shortfall_cents"]) == (worked, "in_progress" if worked else "open", 9000)
++    w.store.close()
++
++
+ # =============================================================================================== answered again, paid since
+ def test_the_same_cut_answered_again_is_one_item(tmp_path, kind):  # noqa: F811
+     """The payer took its answer back and gave it again with the same cut: one item, on the answer that stands."""
+@@ -453,6 +476,98 @@
+     w.store.close()
+ 
+ 
++CASES = {
++    # case: (payer, claim filing code, the visit's modifiers, the row's request, the step's own words in the letter's side papers)
++    "medicare_no_25": (KY, "MB", "", "Add modifier 25 to 99213 by a Medicare reopening."),
++    "medicare_has_25": (KY, "MB", "25", "File a redetermination with the note."),
++    "advantage_no_25": (ANTHEM_MA, "16", "", "Add modifier 25 to 99213 on a corrected claim, and ask the payer to pay 77280 in full."),
++    "advantage_has_25": (ANTHEM_MA, "16", "25", "Dispute the cut with the note."),
++    "commercial_no_25": (dict(payer="ANTHEM", payer_id="ANTHM"), "12", "",
++                         "Add modifier 25 to 99213 on a corrected claim, and ask the payer to pay 77280 in full."),
++    "kentucky_medicaid_no_25": (KY_MEDICAID, "MC", "", "Add modifier 25 to 99213 on a corrected claim, and ask the payer to pay 77280 in full."),
++    "kentucky_medicaid_has_25": (KY_MEDICAID, "MC", "25", "Send a corrected or new claim with the note."),
++}
++
++
++def _case(w, case):
++    """The treatment cut by the visit of the day, at the payer and with the modifiers of the case: its item after the run."""
++    payer, cfi, mods, _said = CASES[case]
++    w.remit(clean(100, 30, "77280", "300.00", "240.00", cfi=cfi), "20260301", **payer)
++    w.remit([bill(901, 1, full_line("99213", "150.00", "90.00", mods=mods), "150.00", "90.00", cfi=cfi)], "20260415", **payer)
++    w.remit([bill(902, 1, cut_line("77280", "300.00", "150.00", "90.00", carc="97"), "300.00", "150.00", cfi=cfi)], "20260415", **payer)
++    w.run(TODAY)
++    return w.one(f"signal = '{SIG}'")
++
++
++@pytest.mark.parametrize("case", sorted(CASES))
++def test_the_row_and_the_export_say_the_note_first_then_the_one_request(tmp_path, kind, monkeypatch, case):  # noqa: F811
++    """The export's "What to do" is the row's: read the note, then the request this payer takes for what the pair lacked. The export
++    reads the list without the evidence, so it has to know that this item's step rests on it."""
++    import csv
++    import io
++    from tests.test_dispute_after_corrected_limit import _send_site
++    w = World(tmp_path, kind)
++    _case(w, case)
++    c = _send_site(w, "server" if kind == "file" else "serverless", tmp_path, monkeypatch, TODAY)
++    got = [r["What to do"] for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == "CB0000902C017"]
++    assert got == [f"Read the note: if 77280 and 99213 were separate services, the cut is owed. {CASES[case][3]} If one was part of the "
++                   "other, let it go."], got
++
++
++@pytest.mark.parametrize("case", sorted(CASES))
++def test_the_packet_goes_by_the_payer_and_by_what_the_pair_lacked(tmp_path, kind, case):  # noqa: F811
++    """The papers beside the step: a corrected claim's words where the payer takes one, Medicare's reopening where it does not, none
++    where the pair was billed right; Kentucky's law on errors in payment for a commercial plan only; and the note's review asked the
++    same question the step asks (was the visit apart from the treatment), never the generic one."""
++    from remitwatch import appeals, codes, notes
++    w = World(tmp_path, kind)
++    f = _case(w, case)
++    d = {"finding": dict(f, evidence=f["ev"]), "remit": {}, "claim": {}, "lines": []}
++    pack = appeals.build_packet(d)
++    fix = pack["corrected_claim_instructions"] or ""
++    if case.endswith("has_25"):
++        assert not fix, fix
++    elif case.startswith("medicare"):
++        assert "Add modifier 25 to 99213 (claim CB0000901C017), so that 77280 is paid without the reduction." in fix and "reopening" in fix, fix
++    else:
++        assert fix.startswith("Add modifier 25 to 99213 (claim CB0000901C017) and submit a corrected claim (frequency code 7"), fix
++        assert "ask the payer to pay 77280 without the reduction" in fix, fix
++    assert (codes.LEGAL["KRS_708"] in pack["letter"]) == case.startswith("commercial"), pack["letter"]
++    assert codes.LEGAL["KRS_714"] not in pack["letter"], pack["letter"]
++    ctx = notes.dispute_context(d)
++    assert "took a part off 77280 as bundled with 99213" in ctx["issue"] and "separate services" in ctx["issue"], ctx["issue"]
++    assert ctx["mode"] == "modifier_25", ctx
++    w.store.close()
++
++
++@pytest.mark.parametrize("code,beside,said", [("17313", "88305", "88305"), ("11102", "17000", "17000"),
++                                              ("11102", None, "another service of that day the remittance does not name")])
++def test_the_notes_review_reads_a_procedure_where_no_visit_is_in_the_pair(code, beside, said):
++    """A pathology reading, another procedure, or nothing the remittance names: the review is of the procedures, not of a visit."""
++    from remitwatch import notes
++    cut = {"cents": 6500, "carc": "97", **({"with": {"code": beside, "modifiers": ""}} if beside else {})}
++    ctx = notes.dispute_context({"finding": {"signal": SIG, "procedure_code": code, "evidence": {"part_cut": cut}}, "lines": []})
++    assert ctx["mode"] == "procedure" and f"took a part off {code} as bundled with {said}." in ctx["issue"], ctx
++
++
++@pytest.mark.parametrize("case,asked", [("kentucky_medicaid_has_25", "send a corrected or new claim with the note, and ask Medicaid KY to pay"),
++                                        ("advantage_has_25", "dispute the cut with the note, and ask Anthem Medicare Advantage to pay")])
++def test_a_pair_billed_right_is_asked_for_as_its_payer_hears_it(tmp_path, kind, case, asked):  # noqa: F811
++    """Kentucky Medicaid hears no dispute of an ordinary claim: the claim goes again with the note, and nothing beside it says a
++    corrected claim changes nothing (it said both). A plan that hears disputes gets one, and there a corrected claim changes nothing."""
++    w = World(tmp_path, kind)
++    _case(w, case)
++    f, _out, step = _drawer(w)
++    said = " ".join([step["action"], *step["steps"]])
++    assert asked in step["action"], step["action"]
++    again = case.startswith("kentucky")
++    assert ("a corrected claim changes nothing" in said) != again and ("ispute" in said) != again, said
++    assert "the note has to show the two were separate" in said, said
++    assert ("build_packet" in str(step["buttons"])) != again, step["buttons"]
++    assert f["work_state"] == "work_now" and f["shortfall_cents"] == 9000
++    w.store.close()
++
++
+ def test_the_row_and_the_bulk_appeal_treat_it_as_a_decision(tmp_path, kind):  # noqa: F811
+     """Its row says what happened in its own words, its kind of work is a check of the note, and no bulk appeal takes it: a person
+     reads the note first."""
+diff --git a/tests/test_code_policy.py b/tests/test_code_policy.py
+index 90d70009da0225df3ab0fd42cad6d8e4136dee03..cd548bbfef89bc823c54ced40a195b21a14ab933 100644
+--- a/tests/test_code_policy.py
++++ b/tests/test_code_policy.py
+@@ -649,6 +649,14 @@
+     assert got["evidence"]["not_pursued"] == {"codes": [CODE], "cents": 15000, "lines": [[CODE, "2026-09-14", 15000]]}
+     assert got["claim"]["charge_cents"] == 90000 and got["claim"]["procedure_code"] == "17311"
+     assert got["title"].endswith("no remittance on file: 17311 on 2026-09-14"), got["title"]
++    # a denial that took a part of each line: the 17311 keeps what it asks for ($386) and what it should bring in all ($650), and
++    # the 77600 leaves with both of its own
++    part = dict(denied, expected_cents=80000, shortfall_cents=53600,
++                evidence=dict(denied["evidence"], line_expected=[15000, 38600], line_worth=[15000, 65000]))
++    got = det._owner_split_proto(part)
++    assert (got["expected_cents"], got["shortfall_cents"]) == (65000, 38600), got
++    assert (got["evidence"]["line_expected"], got["evidence"]["line_worth"]) == ([38600], [65000]), got["evidence"]
++    assert got["evidence"]["not_pursued"]["cents"] == 15000
+     unsent = {"signal": "NOT_SENT", "title": "Never left EMA: Batched for Printing since 2026-09-15: 17311, 77600", "claim": dict(claim),
+               "expected_cents": None, "shortfall_cents": None,
+               "evidence": {"codes": ["17311", CODE], "lines": [["17311", "2026-09-14", 90000], [CODE, "2026-09-14", 40000]],
+diff --git a/tests/test_day_ranking.py b/tests/test_day_ranking.py
+index 7f1f93245b3a97bca3a52296e6daa8ce9b3c86d8..92f733393043b3b15559eab8fcfd3330136aa3b6 100644
+--- a/tests/test_day_ranking.py
++++ b/tests/test_day_ranking.py
+@@ -232,13 +232,13 @@
+     w.store.close()
+ 
+ 
+-def _group_day(w: World, site_claim: str) -> None:
++def _group_day(w: World, site_claim: str, mohs: str = "292.56") -> None:
+     """Humana Medicare Advantage 2026: 17311 $585.12 at the office, 14060 $516.92 at the surgery center. The day: the office
+-    Mohs paid $292.56 (half) and the surgery center's 14060 paid $516.92 in full."""
++    Mohs paid $292.56 (half), or `mohs`, and the surgery center's 14060 paid $516.92 in full."""
+     types(w, (DOC, "127.80", DR, 1))
+     w.remit(many(100, 25, "17311", "900.00", "585.12", cfi="16") + many(240, 6, "14060", "900.00", "516.92", cfi="16", pos="24"),
+             "20260301", **HUM)
+-    w.remit([visit(800, "17311", "900.00", "292.56", cfi="16", pat=800, dos="20260302"), site_claim], "20260410", **HUM)
++    w.remit([visit(800, "17311", "900.00", mohs, cfi="16", pat=800, dos="20260302"), site_claim], "20260410", **HUM)
+ 
+ 
+ def test_a_repair_on_a_claim_that_names_no_clinician_ranks_the_groups_day(tmp_path, kind):
+@@ -253,6 +253,17 @@
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("mohs, short", [("300.00", 2666), ("309.10", 1756), ("309.11", None)])
++def test_a_day_is_short_from_the_same_three_percent_as_a_single_line(tmp_path, kind, mohs, short):
++    """The same day with the Mohs paid a little more: what the day still owes on it is listed from 3 percent of its $585.12
++    ($17.56), as any short payment is (the owner's decision of 22 Dec 2026; from 5 percent before)."""
++    w = World(tmp_path, kind)
++    _group_day(w, visit(801, "14060", "900.00", "516.92", cfi="16", pat=800, dos="20260302", pos="24"), mohs)
++    w.run(today="2026-06-15")
++    assert short_items(w) == ([("UNDERPAID_VS_OWN_RATE", pcn(800), "17311", 58512, short)] if short else [])
++    w.store.close()
++
++
+ def test_another_clinicians_repair_is_not_the_mohs_surgeons_day(tmp_path, kind):
+     """A guard: the 14060 was another clinician's (named on its claim): the Mohs surgeon's day holds the Mohs alone."""
+     w = World(tmp_path, kind)
+diff --git a/tests/test_deductible_with_a_second_insurer.py b/tests/test_deductible_with_a_second_insurer.py
+index 1238f77b904dc62c9c3026a0a63d3c02497b2b28..efcfb1710c086dd9a464929d6e53b63d11a46fd6 100644
+--- a/tests/test_deductible_with_a_second_insurer.py
++++ b/tests/test_deductible_with_a_second_insurer.py
+@@ -105,16 +105,20 @@
+         assert not any(x in text for x in NEVER_SAYS), text
+     assert "never billed" in title and "deductible" in title and "$120.00" in title, title
+     assert "deductible" in verdict and "Cigna" in verdict and "$120.00" in verdict, verdict
+-    assert "Bill Cigna" in step, step
++    assert ("Bill Cigna for $120.00 (deductible): Blue Cross put the whole allowed amount on the patient on Apr 1, 2026, and Cigna is on "
++            "file and was never billed.") in step.replace("Anthem / BCBS", "Blue Cross"), step
++    assert "If it leaves the deductible to the patient too, move it to the patient in EMA and send one statement." in step, step
++    assert "Nothing from Cigna on file: bill it for the share the first payer left (the whole allowed amount)" in why, why
+     lists, notes = checked(w)
+     assert lists["listed"] == [("secondary_not_billed", 12000)] and lists["gap"] == [], lists
+     assert "$120 of this row is 1 service the first payer paid nothing on" in notes and "No list" not in notes, notes
+ 
+ 
+-def test_a_bill_wholly_on_the_deductible_the_payer_sent_on_is_listed_to_be_chased(w):
++@pytest.mark.parametrize("status", ["19", "1"])
++def test_a_bill_wholly_on_the_deductible_the_payer_sent_on_is_listed_to_be_chased(w, status):
+     """Medicare allowed $90, put all of it on the Part B deductible and sent the claim on to the supplement itself (claim
+-    status 19, the carrier named). The answer is what is missing: ask for it, never "never billed"."""
+-    on_patient(w, cents=90, payer=MED835, status="19", crossover=SUP)
++    status 19, or the ordinary status with the carrier named). The answer is what is missing: ask for it, never "never billed"."""
++    on_patient(w, cents=90, payer=MED835, status=status, crossover=SUP)
+     w.load(ema_claim(8, second=SUP, paid=0, co45=60, primary=P["medicare"], payer=P["medicare"]) + [late(D(2026, 5, 18))])
+     w.run(TODAY)
+     assert state(w) == ("work_now", "open", 9000), w.snb()
+@@ -124,6 +128,11 @@
+     assert "deductible" in title and "$90.00" in title, title
+     assert "sent" in verdict and "TEST MEDIGAP LIFE" in verdict, verdict
+     assert "portal" in step and "TEST MEDIGAP LIFE" in step, step
++    assert "for its answer: Medicare (other) put the whole allowed amount on the patient on Apr 1, 2026: $90.00 (deductible), and forwarded " \
++        "the claim, and nothing from TEST MEDIGAP LIFE" in step and "for its payment" not in step, step
++    assert "Nothing from TEST MEDIGAP LIFE on file: the first payer sent it the claim, so ask TEST MEDIGAP LIFE for its answer on the share " \
++        "(the whole allowed amount)" in why, why
++    assert "for its answer: the first payer forwarded the claim" in item(w)["hint"], item(w)["hint"]
+     lists, _notes = checked(w)
+     assert lists["listed"] == [("open_balance_in_window", 9000)] and lists["gap"] == [], lists
+ 
+@@ -139,14 +148,48 @@
+     assert lists["listed"] == [] and lists["gap"] == [], lists
+ 
+ 
+-def test_a_bill_nobody_sent_yet_waits_as_any_second_bill_does(w):
+-    """Eleven days after the answer the practice may still be sending the second bill: waiting, with words of its own."""
++@pytest.mark.parametrize("posted", [True, False])
++def test_a_bill_nobody_sent_yet_waits_as_any_second_bill_does(w, posted):
++    """Eleven days after the answer the practice may still be sending the second bill: waiting, with words of its own. They say
++    whether EMA has read the remittance yet (no payment shows it: the write-down posted with the $0 does)."""
+     on_patient(w)
+-    w.load(ema_on_patient() + [late(D(2026, 4, 10))])
++    w.load((ema_on_patient() if posted else ema_claim(8, paid=None, co45=None)) + [late(D(2026, 4, 10))],
++           [ar(8, current=120 if posted else 150, as_of=D(2026, 4, 10))])
+     w.run("2026-04-12")
+     f = item(w)
+     assert (f["work_state"], f["state_rule"]) == ("waiting", "second_bill_wait"), w.snb()
+-    assert not any(x in f["state_basis"] for x in NEVER_SAYS) and "deductible" in f["state_basis"], f["state_basis"]
++    said = f["state_basis"]
++    assert not any(x in said for x in NEVER_SAYS) and "deductible" in said, said
++    assert "(deductible), for Cigna; EMA has " + ("posted it" if posted else "not posted it yet") in said, said
++    assert "within 30 days of that answer: check on May 1, 2026 that Cigna was billed" in said, said
++
++
++def test_a_bill_the_payer_sent_on_and_answered_again_without_saying_so_is_still_chased(w):
++    """Medicare put $90 on the deductible and sent the claim on to the supplement (Apr 1), then answered a resend the same way on Apr
++    20 and named no one. The supplement had the claim since Apr 1: ask it, never bill it as if it had not."""
++    on_patient(w, cents=90, payer=MED835, status="19", crossover=SUP)
++    on_patient(w, cents=90, payer=MED835, paid_on="2026-04-20", trace=F.check_no(300))
++    w.load(ema_claim(8, second=SUP, paid=0, co45=60, primary=P["medicare"], payer=P["medicare"]) + [late(D(2026, 6, 18))])
++    w.run("2026-06-20")
++    assert state(w) == ("work_now", "open", 9000), w.snb()
++    assert json.loads(item(w)["evidence"])["crossover"], item(w)["evidence"]
++    assert "never billed" not in " ".join(said(w, "2026-06-20"))
++    lists, _notes = checked(w, "2026-06-20")
++    assert lists["listed"] == [("open_balance_in_window", 9000)] and lists["gap"] == [], lists
++
++
++def test_the_first_payers_own_word_that_it_pays_second_is_no_answer_of_the_second_insurer(w):
++    """Blue Cross first answered as the second payer ($0, another plan pays first: Mar 20), then as the first, all of it on the
++    deductible (Apr 1). Cigna was never asked: listed, and the weekly check counts the $120 once, as listed."""
++    remit(w.s, trace=F.check_no(301), paid_on="2026-03-20", payer="BLUE CROSS TEST", status="2",
++          claims=[{"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA", "lines": [(S, "99213", 150, 0, [("CO", "22", 150)])]}])
++    on_patient(w)
++    w.load(ema_on_patient() + [late(D(2026, 5, 18))])
++    w.run(TODAY)
++    assert state(w) == ("work_now", "open", 12000), w.snb()
++    sc.self_audit(w.conn, today=TODAY, force=True)
++    got = {lst: [(x["key"], x["cents"]) for x in sc.audit_lists(w.conn, lst, limit=100)] for lst in ("gap", "listed", "held", "past_window")}
++    assert got == {"gap": [], "listed": [(f"ZZ00T0008|{KEY}", 12000)], "held": [], "past_window": []}, got
+ 
+ 
+ @pytest.mark.parametrize("reason,word", [("2", "coinsurance"), ("3", "copay")])
+@@ -352,6 +395,23 @@
+     w.run("2026-06-12")
+     f = item(w)
+     assert (f["finding_id"], f["status"], f["work_state"], f["state_rule"]) == (fid, "appealed", "work_now", "work_answered"), f
++    assert "put the whole allowed amount on the patient ($120.00, deductible); billed to Cigna, which answered without paying: $120.00 left" \
++        in f["title"], f["title"]
++
++
++def test_a_person_who_billed_it_sees_it_paid(w):
++    """The same, and the second insurer pays the $120: done, with the money, and never "the first payer paid"."""
++    on_patient(w)
++    w.load(ema_on_patient() + [late(D(2026, 5, 18))])
++    w.run(TODAY)
++    fid = item(w)["finding_id"]
++    assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One", at="2026-05-20T15:00:00+00:00")
++    w.conn.commit()
++    second_answers(w, paid=120, on="2026-06-10")
++    w.run("2026-06-12")
++    (f,) = w.items("finding_id = ?", fid)
++    assert f["work_state"] == "done" and "put the whole allowed amount on the patient ($120.00, deductible); billed to Cigna, which paid $120.00" \
++        in f["title"], f
+ 
+ 
+ # ============================================================================== ranked by the second insurer's own record
+diff --git a/tests/test_every_dollar_listed.py b/tests/test_every_dollar_listed.py
+index b37af4560640b8da2e9e2dc53f17282a4f36abff..197820ad4d73d0dfc3e552a5eabdd3046a6eb6b6 100644
+--- a/tests/test_every_dollar_listed.py
++++ b/tests/test_every_dollar_listed.py
+@@ -105,6 +105,71 @@
+     assert [(i["expected_cents"], i["shortfall_cents"]) for i in got] == ([want] if want else []), [i["evidence"] for i in got]
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("refused,worth,ask,sev", [(2.40, 15_000, 240, "medium"), (99.00, 15_000, 9_900, "medium"),
++                                                   (100.00, 15_000, 10_000, "high"), (150.00, None, 15_000, "high")])
++def test_a_small_denial_near_its_deadline_is_ranked_by_what_it_asks_for(tmp_path, kind, ema_env, refused, worth, ask, sev):
++    """A $150 visit, part of it refused, ten days before the window closes: 'high' from $100 asked for, never by what the whole
++    visit is worth. The item keeps the visit's worth beside the ask only where the two differ."""
++    kw = dict(patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending")
++    extra = [TW.adj(LINK, "CO-45", 150 - refused, cpt="99213", posted=SVC + dt.timedelta(days=30), contractual=True,
++                    payer=P["commercial"], **kw)] if refused < 150 else []
++    s, lg = _ema_world(tmp_path, kind)
++    try:
++        _load(s, lg, tmp_path, SVC, _rows(amount=refused, charge=150, cpt="99213", extra=extra))
++        run = lambda day: [i for i in ec.ema_denials(s.conn, today=day, rate=lambda g, c, y: 70_000) if i["key_parts"][0] == LINK]  # noqa: E731
++        closes = dt.date.fromisoformat(run("2026-04-20")[0]["appeal_deadline"])
++        (got,) = run((closes - dt.timedelta(days=10)).isoformat())
++        assert (got["shortfall_cents"], got["severity"], got["evidence"].get("line_worth")) == (ask, sev, [worth] if worth else None), got
++        (early,) = run("2026-04-20")
++        assert early["severity"] == "medium"
++    finally:
++        lg.close()
++        s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("again,want", [(0, [2_000]), (4, [2_000]), (15, [])])
++def test_a_small_part_refused_is_settled_by_its_own_size_on_another_claim(tmp_path, kind, ema_env, again, want):
++    """Aetna allowed a $150 visit $120: $100 of it the patient's deductible and $20 refused (CO-16). The refused part was sent on a
++    claim of its own and paid $15 there. That is most of the $20: nothing is left to work, though it is little beside the
++    visit's $120. $4 of it, or nothing, leaves the denial listed."""
++    on, other = SVC + dt.timedelta(days=30), F.link_no(4)
++    kw = dict(cpt="99213", patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending", payer=P["commercial"], allowed=120)
++    rows = [TW.charge(LINK, amount=150, **kw), TW.pay(LINK, "PAPER-1", 0, posted=on, **kw),
++            TW.adj(LINK, "CO-45", 30, posted=on, contractual=True, **kw), TW.adj(LINK, "CO-16", 20, posted=on, **kw)]
++    if again:
++        rows += [TW.charge(other, amount=20, **kw), TW.pay(other, "PAPER-2", again, posted=SVC + dt.timedelta(days=60), **kw)]
++    got = _world(tmp_path, kind, rows, rate=lambda g, c, y: 12_000)
++    assert [i["shortfall_cents"] for i in got] == want, [(i["shortfall_cents"], i["evidence"]) for i in got]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("decision,listed", [(None, 1), ("accept", 0)])
++def test_the_owners_table_counts_a_small_denial_at_what_it_asks_for(tmp_path, kind, ema_env, decision, listed):
++    """A code its payer paid on 1 of 40 answered lines: the owner's table counts the line's $2.40 refused, never the visit's $70, and
++    so do the lines left out where the owner accepted the pattern."""
++    kw = dict(patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending")
++    extra = [TW.adj(LINK, "CO-45", 147.60, cpt="99213", posted=SVC + dt.timedelta(days=30), contractual=True, payer=P["commercial"], **kw)]
++    s, lg = _ema_world(tmp_path, kind)
++    try:
++        _load(s, lg, tmp_path, SVC, _rows(amount=2.40, charge=150, cpt="99213", extra=extra))
++        run = lambda: [i for i in ec.ema_denials(s.conn, today="2026-06-10", rate=lambda g, c, y: 7_000,  # noqa: E731
++                                                 paid_share=lambda g, c: (1, 40)) if i["key_parts"][0] == LINK]
++        run()
++        key = next(iter(ec._meta(s.conn, ec.C5_LEFT_OUT_KEY, {})["payer_policy"]["patterns"]))
++        if decision:
++            ec._set_meta(s.conn, ec.POLICY_KEY, {key: {"decision": decision, "by": "Owner", "at": "2026-06-01T09:00:00+00:00"}})
++            s.conn.commit()
++        assert len(run()) == listed
++        left = ec._meta(s.conn, ec.C5_LEFT_OUT_KEY, {})["payer_policy"]
++        assert left["patterns"][key]["cents"] == 240 and left["patterns"][key]["n"] == 1, left
++        assert (left["n"], left["cents"]) == ((0, 0) if listed else (1, 240)), left
++    finally:
++        lg.close()
++        s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ @pytest.mark.parametrize("paid,refused,want", [
+     (48.00, 1.20, []),                       # 2.5 percent of the payment: the fee some payments come short by
+diff --git a/tests/test_kentucky_medicaid_takebacks.py b/tests/test_kentucky_medicaid_takebacks.py
+index 52dd5e9b831909ac1422255704a0210903aecc19..728acc7235930493db464b95fe318438f4e2961d 100644
+--- a/tests/test_kentucky_medicaid_takebacks.py
++++ b/tests/test_kentucky_medicaid_takebacks.py
+@@ -140,6 +140,28 @@
+     assert "corrected or new claim" in said and "Bill the patient" not in said
+ 
+ 
++@pytest.mark.parametrize("today", ["2026-06-20", "2026-09-20"])
++@pytest.mark.parametrize("status,lead", [("1", "99214 paid, then taken back by Medicaid KY on 2026-06-10: find out why; "),
++                                         ("2", "99214: Medicaid KY paid its share as second payer, then took it back on 2026-06-10: a Medicaid "
++                                               "member is not billed for it; find out why; ")])
++def test_the_title_and_the_verdict_name_what_can_still_be_paid_once(world, status, lead, today):
++    """The title (the row, the export) names the corrected or new claim, in the rule's own words, whether Kentucky Medicaid paid
++    first or second; the verdict tells the story once, with the days, never the title again after it."""
++    taken_back(world, status=status)
++    r = item_on(world, today)
++    assert r["title"] == lead + "a corrected or new claim can be paid within 12 months of the date of service (907 KAR 1:673)"
++    said = story.explain(world.store.conn, r["finding_id"], ledger=None, today=today)["verdict"]["sentence"]
++    assert said.startswith("99214") and said.count("Jun 10, 2026") == 1 and "2026-06-10" not in said, said
++    assert "send a corrected or new claim by Apr 1, 2027" in said and ("dispute it by Jul 10, 2026" in said) == (today < "2026-07-10"), said
++
++
++@pytest.mark.parametrize("status,tail", [("1", ": find out why, then dispute or bill the right payer"),
++                                         ("2", ": a Medicaid member is not billed for it; find out why, then dispute the takeback")])
++def test_another_payers_title_names_no_claim(world, status, tail):
++    taken_back(world, ANTHEM_KY, status=status)
++    assert item_on(world, "2026-07-01")["title"].endswith(tail)
++
++
+ def test_the_rows_step_names_the_claim_once_the_dispute_is_over(world):
+     """The Work row and the export read the same: past the 30 days, the step is the corrected or new claim, never the
+     dispute."""
+diff --git a/tests/test_short_payments_from_three_percent.py b/tests/test_short_payments_from_three_percent.py
+index e59317496ae39c9f983c24f8ff9b82ff41922a10..30e658728e41923df6aa10372d5bcbb040c92ee0 100644
+--- a/tests/test_short_payments_from_three_percent.py
++++ b/tests/test_short_payments_from_three_percent.py
+@@ -82,6 +82,33 @@
+     assert got == [("CB0000001C017", 370, 9050)], got
+ 
+ 
++@pytest.mark.parametrize("store_kind", ["file", "compact"])
++def test_a_plans_own_price_a_dollar_or_two_lower_is_never_a_short_payment(tmp_path, store_kind):
++    """The same on two small codes: the employer plan allows $23.50 and $28.50 where its payer's other plans allow $25.00 and $30.00.
++    $1.50 is over the $1 a short payment starts at, so the plan has to be told apart from $1 too (from $2, all its visits were
++    $1.50 short). One of its visits allowed $22.30 is $1.20 short of the plan's own $23.50."""
++    w = World(tmp_path, store_kind)
++    own = dict(group="TESTGRP77")
++    w.remit(many(100, 40, "99211", "60.00", "25.00") + many(200, 40, "17003", "75.00", "30.00")
++            + many(300, 25, "99211", "60.00", "23.50", **own) + many(400, 12, "17003", "75.00", "28.50", **own)
++            + [visit(1, "99211", "60.00", "22.30", **own)], "20260415")
++    w.run(TODAY)
++    got = [(r["patient_control_number"], r["shortfall_cents"], r["expected_cents"]) for r in w.rows(SHORT)]
++    assert got == [("CB0000001C017", 120, 2350)], got
++
++
++@pytest.mark.parametrize("under,votes", [(150, (0, 2)), (100, (0, 2)), (99, (0, 0)), (10, (2, 0))])
++def test_a_schedule_of_its_own_differs_by_what_a_short_payment_is(under, votes):
++    """Two codes at $25.00 and $30.00 on the payer's other lines: a price $1 lower on each is another price (3 percent of it too),
++    99 cents says nothing either way, 10 cents is the same price."""
++    from collections import Counter
++    from remitwatch import detect
++    other = {("2026", "99211", "office"): Counter({2500: 20}), ("2026", "36415", "office"): Counter({3000: 20})}
++    mine = {("2026", "99211", "office"): (2500 - under, 12), ("2026", "36415", "office"): (3000 - under, 12)}
++    assert detect._rate_votes(mine, other) == votes
++    assert detect._rates_differ(mine, other) == (votes == (0, 2))
++
++
+ # ==================================================================================== the lists: paid elsewhere, or not
+ def _rate(w, code="99213", amount=150, allowed=94.0, n=30, start=400) -> None:
+     """Blue Cross's usual amount for a code: n visits of other patients allowed it."""
+@@ -161,8 +188,10 @@
+     assert [(x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in got] == [ELSEWHERE[case] + (400,)], (case, [
+         (x["signal"], x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in got])
+     if case == "a_second_insurer_paid_the_rest":
+-        said = story.explain(w.conn, got[0]["finding_id"], today=TODAY)["verdict"]["sentence"]
++        verdict = story.explain(w.conn, got[0]["finding_id"], today=TODAY)["verdict"]
++        said = verdict["sentence"]
+         assert "Paid in full" in said and "$72.00" in said and "$22.00" in said and "together" in said, said
++        assert "(rows " in said, said           # both insurers' payments, to check it by hand
+ 
+ 
+ @pytest.mark.parametrize("other,left", [(98, 400), (102, None)], ids=["the_other_line_in_full", "the_other_line_made_it_up"])
