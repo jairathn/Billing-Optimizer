@@ -1,3 +1,13 @@
+a386f473d5de79b23ca85c09570fd98eead195e4 98fe6cece41696525f6d05411560d924f7f7810d
+The Vercel guide gives the new time of a pressed analysis, and what the Pro plan needs set
+
+Measured on 22 Dec 2026, side by side on a copy of that host's image: 368 seconds before the lookups
+of this branch, 202 after, both at 2.17 GB. In November that site ran about 1.75 times slower than
+the test machine, so a press likely still needs more than the 300 seconds a run has there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 98fe6cece41696525f6d05411560d924f7f7810d 8a65acbc8faa47fe81b42a5f07096e3826eb9695
 The claim files' lines and a bill's own lines are found by their claims, never by reading every line on file
 
