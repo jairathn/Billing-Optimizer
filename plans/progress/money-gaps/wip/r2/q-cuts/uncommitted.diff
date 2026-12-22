@@ -1,0 +1,159 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index aee76f0cf8c407b3160b47fba1cc1c3c228f502d..07f84722736c3d30cf2adcd5b3385d66ab7d142c 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -9960,7 +9960,7 @@
+             mine = (bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date"))
+             others, own_later = [], []
+             for x in same_day.get(l.get("service_date"), []) if l.get("service_date") else ():
+-                if x["line_key"] == l["line_key"] or x["claim_key"] == l["claim_key"] \
++                if x["line_key"] == l["line_key"] or (x["claim_key"] == l["claim_key"] and not part_cut.came_first(self, x, l)) \
+                         or (self._family_lob(x) or x.get("payer_group")) != (self._family_lob(l) or l.get("payer_group")) \
+                         or not one_clinician(l, x) or not one_person(l, x):
+                     continue
+@@ -10298,7 +10298,7 @@
+             if x.get("procedure_code") in ADD_ON_CODES:
+                 continue
+             w, known = worth[x["line_key"]][:2]
+-            got, u = x.get("allowed_cents"), units[x["line_key"]]
++            got, u = None if x.get("allowed_cents") is None else part_cut.priced(self, x), units[x["line_key"]]
+             if got is None or not known or got / u > w * pct2 + 100:
+                 return None
+             if top is None:
+@@ -10311,7 +10311,7 @@
+         if any(x["line_key"] in cand_keys and x is not top and order(x) < me for x in day):
+             return ("covered",)     # a higher-valued candidate of the day carries its one missing half
+         top_w, _known, strong = worth[top["line_key"]]
+-        top_got = int(round((top.get("allowed_cents") or 0) / units[top["line_key"]]))
++        top_got = int(round(part_cut.priced(self, top) / units[top["line_key"]]))
+         code, tcode = l["procedure_code"], top.get("procedure_code")
+         grp = grp or "The payer"
+         own_y = str(top.get("year") or "")
+@@ -10381,6 +10381,9 @@
+         here = _fid(sig, l["line_key"])
+         if kind == "every_cut_top":
+             top, top_rate = v[4], v[5]
++            if top["line_key"] in (self.__dict__.get("_part_cuts") or {}):      # (its one item is its cut's: the half joins it)
++                part_cut.join({part_cut.AT_PRICE: self._part_cuts[top["line_key"]]}, "underpayment", amount, ev)
++                return _fid(sig, top["line_key"])
+             worked, cut = self.worked_underpaid, part_cut.AT_PRICE in l         # (a cut's line keeps its own item: part_cut)
+             if cut or top["line_key"] in worked or l["line_key"] not in worked:
+                 _adj, tcarc, _pr, _carcs = self._line_carcs(top)
+diff --git a/remitwatch/part_cut.py b/remitwatch/part_cut.py
+index dd2487f9f6bcfa22b0c3b284dd3a6f101eb5b14d..4d741cd8d40df465309a92c59a0e661fa0740edb 100644
+--- a/remitwatch/part_cut.py
++++ b/remitwatch/part_cut.py
+@@ -247,7 +247,8 @@
+ 
+ def _place(det: Any, c: Mapping, units: float) -> tuple[int, str, int]:
+     """(place, words, back) of a reducible procedure among the patient's procedures of that day at this payer, the highest-valued
+-    first, in detect's order (Detector._rank_day: what each is worth, then what it was allowed, then the line). The day is its own
++    first, in detect's order (Detector._rank_day: what each is worth, then what the payer priced it at before any cut, then the line;
++    of two at one price, the one with more of it left: a payer calls a later procedure's half bundled too). The day is its own
+     claim's procedures and the clinician's other bills (Detector._day_procedures: denied ones too), with those detect adds for a
+     day of split claims: a bill that names no clinician, by its payee, and one seen only on the practice's claim file
+     (Detector._settle_mppr_candidates left them in `day`). `back`: what the payer paid the others above their own places, which a
+@@ -271,9 +272,10 @@
+     n_of = {x["line_key"]: det._day_units(x) for x in rows}
+ 
+     def order(x: Mapping) -> tuple:
+-        return -worth[x["line_key"]], -int(round((x.get("allowed_cents") or 0) / n_of[x["line_key"]])), x["line_key"]
++        n = n_of[x["line_key"]]
++        return -worth[x["line_key"]], -int(round(priced(det, x) / n)), -int(round((x.get("allowed_cents") or 0) / n)), x["line_key"]
+     n_me = int(units) if units == int(units) else 1
+-    me = (-det._procedure_worth(l, c["fac"])[0], -int(round((l.get("allowed_cents") or 0) / n_me)), l["line_key"])
++    me = (-det._procedure_worth(l, c["fac"])[0], -int(round(c["price"] / n_me)), -int(round(c["allowed"] / n_me)), l["line_key"])
+     above = sorted((x for x in rows if order(x) < me), key=order)
+     n, why = sum(n_of[x["line_key"]] for x in above), ""
+     if n:
+@@ -358,12 +360,18 @@
+ 
+ def priced(det: Any, x: Mapping) -> int:
+     """What the payer priced a line at, the part it then called bundled with it (read), else what it allowed. The day's order of
+-    procedures goes by it from every line of the day (detect._rank_day): of two procedures of equal worth one is the first, never
+-    each in its own reading, which asked for the day's missing half twice."""
++    procedures goes by it from every line of the day (detect._rank_day, _place): of two procedures of equal worth one is the first,
++    never each in its own reading, which asked for the day's missing half twice."""
+     c = (det.__dict__.get("_part_cuts") or {}).get(x["line_key"])
+     return c["price"] if c else x.get("allowed_cents") or 0
+ 
+ 
++def came_first(det: Any, x: Mapping, l: Mapping) -> bool:
++    """Whether the payer had priced `x` above `l`, on the same claim, until it cut part of `x` as bundled. The claim's own order goes
++    by what was allowed (surg_rank), so `l`, rightly at its half, then reads as the claim's first: the day has to hold `x` too."""
++    return x["line_key"] in (det.__dict__.get("_part_cuts") or {}) and priced(det, x) > (l.get("allowed_cents") or 0)
++
++
+ def price_in_use(det: Any, l: Mapping, allowed: int, r: Mapping) -> bool:
+     """Whether the price before the cut (`l` as read() handed it on) is one the payer uses: its last year's schedule, a level of the
+     clinician's own, a lower amount it allows routinely (the lists detect._emit_underpaid keeps). Those are asked for once for a
+@@ -422,7 +430,7 @@
+         fid = _fid("UNDERPAID_VS_OWN_RATE", c["line"]["line_key"])
+         if fid not in det.findings:
+             det._retire(fid, counter)
+-    for lk, c in (det.__dict__.pop("_part_cuts", None) or {}).items():
++    for lk, c in (det.__dict__.get("_part_cuts") or {}).items():
+         if c.get("held") and lk in asked:
+             continue                                    # the owner's one question about the payer's halved visits has it
+         l, code, allowed, price, cents, to_pt = (c[k] for k in ("line", "code", "allowed", "price", "cents", "to_pt"))
+@@ -462,6 +470,7 @@
+         det._emit(SIGNAL, "underpayment", "medium", "correct_and_resubmit" if ev.get("fix") else "appeal", title, l, expected, short,
+                   c["reason"], c["rarc"], {"basis": basis, "part_cut": ev, **({"to_patient": to_pt} if to_pt else {})},
+                   id_signal="UNDERPAID_VS_OWN_RATE")
++    det.__dict__.pop("_part_cuts", None)
+ 
+ 
+ # ------------------------------------------------------------------------------------------------------------ the words
+diff --git a/tests/test_bundled_in_part.py b/tests/test_bundled_in_part.py
+index 51c6c21ab8e527e43a87417c3dc6f7f056d193e2..aa06d44a9d1a3acde43917a9ffff0a9a4a9661d6 100644
+--- a/tests/test_bundled_in_part.py
++++ b/tests/test_bundled_in_part.py
+@@ -393,6 +393,48 @@
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("bills", [1, 2])
++@pytest.mark.parametrize("price,cut,short,under", [
++    ("700.00", "500.00", 50000, None),      # the flap was paid as the day's first, the Mohs at its half: the cut alone is owed
++    ("350.00", "200.00", 55000, 35000),     # both halved: the flap is owed its other half as well
++], ids=["paid_as_the_first", "both_halved"])
++def test_a_large_cut_never_makes_the_lesser_procedure_the_days_first(tmp_path, kind, price, cut, short, under, bills):  # noqa: F811
++    """A flap ($700.00) cut below the Mohs beside it, which was rightly allowed its half ($310.00). On one claim the order goes by
++    what was allowed, so the Mohs read as the claim's first procedure and was asked for in full: $310.00 nobody owes."""
++    w = World(tmp_path, kind)
++    w.remit(clean(100, 30, "17311", "900.00", "620.00") + clean(200, 30, "14041", "1500.00", "700.00"), "20260301")
++    left = f"{float(price) - float(cut):.2f}"
++    mohs, flap = full_line("17311", "900.00", "310.00"), cut_line("14041", "1500.00", left, cut, carc="97")
++    if bills == 1:
++        w.remit([bill(901, 1, mohs + flap, "2400.00", f"{310 + float(left):.2f}", cfi="12")], "20260415")
++    else:
++        w.remit([bill(901, 1, mohs, "900.00", "310.00", cfi="12"), bill(902, 1, flap, "1500.00", left, cfi="12")], "20260415")
++    w.run(TODAY)
++    assert [(f["signal"], f["procedure_code"], f["shortfall_cents"], f["ev"].get("part_cut", {}).get("under_usual")) for f in items(w, "status = 'open'")] == \
++        [(SIG, "14041", short, under)], [(f["title"], f["shortfall_cents"]) for f in items(w)]
++    w.store.close()
++
++
++@pytest.mark.parametrize("bills", [1, 2])
++@pytest.mark.parametrize("cut,short", [("500.00", 50000), ("310.00", 31000), ("310.00 beside one in full", None)])
++def test_the_first_of_two_lesions_is_the_one_priced_in_full(tmp_path, kind, cut, short, bills):  # noqa: F811
++    """Two lesions under one code: the first priced in full ($620.00) and then cut to what the second got, or under it. It is still
++    the day's first and owed in full. Beside one the payer did pay in full, the same line is the second, at its usual half: nothing
++    is owed, whatever the payer calls the rest."""
++    w = World(tmp_path, kind)
++    w.remit(clean(100, 40, "17311", "900.00", "620.00"), "20260301")
++    cents, other = float(cut.split()[0]), 620.0 if short is None else 310.0
++    first, second = cut_line("17311", "900.00", f"{620 - cents:.2f}", f"{cents:.2f}", carc="97"), full_line("17311", "900.00", f"{other:.2f}", mods="59")
++    if bills == 1:
++        w.remit([bill(901, 1, first + second, "1800.00", f"{620 - cents + other:.2f}", cfi="12")], "20260415")
++    else:
++        w.remit([bill(901, 1, first, "900.00", f"{620 - cents:.2f}", cfi="12"), bill(902, 1, second, "900.00", f"{other:.2f}", cfi="12")], "20260415")
++    w.run(TODAY)
++    assert [(f["signal"], f["shortfall_cents"]) for f in items(w, "status = 'open'")] == ([(SIG, short)] if short else []), \
++        [(f["title"], f["ev"]["basis"]) for f in items(w)]
++    w.store.close()
++
++
+ @pytest.mark.parametrize("cut_first", [False, True])
+ def test_the_first_lesion_paid_in_full_is_not_the_rest_of_the_seconds_half(tmp_path, kind, cut_first):  # noqa: F811
+     """Two lesions under one code on one claim: $620.00 for the first, and $270.00 for the second, $40.00 of its $310.00 half taken

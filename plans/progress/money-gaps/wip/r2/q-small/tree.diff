@@ -1,0 +1,45 @@
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 001da95677c41782b34523b0a2a5a13cf2b60faa..938cd66e1204327566484438cbb1d624d9b7c4cd 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -7457,10 +7457,12 @@
+         if covered and not _first_payers_own_denial(conn, ln, dgrp, later_only[key]):
+             continue                # the 835 on file is the denying payer's own, or the denial is not the first payer's (E1)
+         # 3. not paid since; and what the line is expected to bring
+-        # paid_after: posted with the refusal or after it; since: after it; after_last: after the last day the payer posted a
+-        # reason that still stands
++        # paid_after: posted with the refusal or after it; since: after it; after_last: after the last day this payer posted a
++        # reason that still stands (never another payer's refusal of the share it was asked for)
+         paid_after, since, after_last, paid_before = 0, 0, 0, []
+-        last_word = max([first_denial or "", *(r[7] or r[6] or "" for r in rs if by_reason[(r[0], r[1], r[2], r[3])] > 0)])
++        last_word = max([first_denial or "", *(
++            r[7] or r[6] or "" for r in rs if by_reason[(r[0], r[1], r[2], r[3])] > 0
++            and (r[3] == top[3] or _same_payer_named(er.payer_group_of(conn, r[3])[0] if r[3] else None, r[3], dgrp)))])
+         for p in pays.get(key, []):
+             if not p[4] or not first_denial:
+                 continue
+diff --git a/tests/test_every_dollar_listed.py b/tests/test_every_dollar_listed.py
+index 7dcf8c723cb0b2f5f92ab3306bd05e8588433d64..79c0ba9f8746c451214de8ade83e24a38c79c6cd 100644
+--- a/tests/test_every_dollar_listed.py
++++ b/tests/test_every_dollar_listed.py
+@@ -658,6 +658,20 @@
+             assert not sent or "$70.00" not in str(got[0]["state_basis"]), got
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("more,listed", [([], False), ([("CO-151", 10, 70, "bcbs")], False), ([("CO-151", 10, 70)], True)],
++                         ids=["nothing_more", "the_second_payer_refused", "the_same_payer_refused"])
++def test_a_second_payers_refusal_is_never_the_first_payers_word(tmp_path, kind, ema_env, monkeypatch, more, listed):
++    """$500.00 billed, worth $200.00: Medicare paid $30.00 on day 30 and refused $40.00, then paid $60.00 on day 50, and nobody took
++    the refusal back in EMA. On day 70 the second payer refused $10.00 of its share. That is no word of Medicare's on the money it
++    had paid by then: no item asks for the $40.00 again. Where Medicare itself refuses more after its payment, the item stays."""
++    rows = _line("99214", 500, ("paid", 30, 30), ("CO-45", 330, 30), ("CO-16", 40, 30), ("paid", 60, 50), *more, primary="medicare",
++                 secondary="bcbs", status="Resolved/Paid")
++    with _run(tmp_path, kind, monkeypatch, (rows, 95), rates={"99214": 20_000}) as (s, _det, _today):
++        got = _denied(s)
++        assert bool(got) == listed, [(i["title"], i["shortfall_cents"], i["payment_date"]) for i in got]
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ @pytest.mark.parametrize("posted,rule", [
+     ([("paid", 90, 30), ("CO-45", 90, 30), ("CO-16", 40, 30)], "open"),                                 # all in one answer

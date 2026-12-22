@@ -1,0 +1,768 @@
+7dcfb4575a21495974fdf0ead43f3c399f1f1286 610820b5f3cb77b0e1b7af61e7bba0e32e30ff53 9fccdee26c08865041abfd5708d080878d2f0d3e
+Merge q-second: a payment of the whole claim is no answer with $0 [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+610820b5f3cb77b0e1b7af61e7bba0e32e30ff53 8b3ddaceda930863c7e1d80af74b1d82baa59432 deee6dc03f90ff2610a0886cb7a963dcefecbf78
+Merge q-cuts: a first procedure with a large cut stays the day's first [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8b3ddaceda930863c7e1d80af74b1d82baa59432 38f81708a5191e36cb7c88dde1437372562b7998 0813a10c023a0657f88f1a45359c66182446e455
+Merge q-small: a decision on the claim that went out covers the second payer's bill [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9fccdee26c08865041abfd5708d080878d2f0d3e 59783469a2f08d9bd97f3cc534ea7b1579174db4
+Second insurer bills: a payment of the whole claim is no longer called an answer with $0 [skip ci]
+
+On a bill a biller sent to the second insurer that it paid without naming the services, the item said "answered with $0.00" and told
+the biller to ask why. It now says what the insurer paid for the whole claim and to post it in EMA; the item closes once EMA shows
+the payment on the service (finding D8: the words agree with the money).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+deee6dc03f90ff2610a0886cb7a963dcefecbf78 89d17140f4903612204224bf6ca8c60ab2135d56
+A first procedure with a large cut stays the day's first: no false item for the one beside it, and all of its own money (B5) [skip ci]
+
+What a biller sees now, where a payer took so much off the day's first procedure as bundled that less was left on it than on the
+later one (a flap priced at $700.00, $500.00 cut, beside a Mohs rightly allowed its $310.00 half):
+- The Mohs is no item. On one claim it read as the first procedure and was asked for in full: $310.00 nobody owes.
+- The flap asks for the $500.00. Where the two were one code, or the first was another line cut as well, it was sized as a later
+  procedure and asked for less than was taken.
+- Where the payer had halved the flap as well, its other half is asked for on the same item.
+Random days of up to four services on one to three bills now ask for exactly what the day owes (invented prices, about 1,000 days).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0813a10c023a0657f88f1a45359c66182446e455 90018773d234e9804cd8d3aaa9db12001a303035
+A bill to the second payer is no new work once somebody decided on the claim that went out [skip ci]
+
+When a biller let the never-answered claim go, or marked it paid, the bill for the same $60.00 came into Work now on the
+next run as if it were new. The decision covers the share: the bill waits under it and says so, and both come back as
+before when the decision is taken back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+38f81708a5191e36cb7c88dde1437372562b7998 4b8c7839808115f71278d6ba3b541331b8321bb4 90018773d234e9804cd8d3aaa9db12001a303035
+Merge q-small: a second payer's later refusal is not the first payer's last word [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+90018773d234e9804cd8d3aaa9db12001a303035 22594903fa71a40ff06f763b56d9de0ba204cfb0
+A second payer's later refusal never asks the first payer again for what it paid [skip ci]
+
+Medicare refused $40.00 of a visit and paid $60.00 on it three weeks later; the second payer refused $10.00 of its own
+share after that. The second payer's refusal was read as Medicare's newest word, so Medicare's payment looked as if it had
+come before it, and the item asked for the money again. What counts as the payer's last word on a refused part is now its
+own refusals only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4b8c7839808115f71278d6ba3b541331b8321bb4 ea175b694b7e5e8b96279131051967329f0ebc0c
+Tests: invented clinicians are called One and Two [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ea175b694b7e5e8b96279131051967329f0ebc0c a8a71d8e525142d44b94261e4ad1804d8773f39a 59783469a2f08d9bd97f3cc534ea7b1579174db4
+Merge q-second: an answer to the whole claim never drops the bill a person sent [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+59783469a2f08d9bd97f3cc534ea7b1579174db4 d47ebe13ae71d5283449f1b351bb4b577f793b38
+Second insurer bills: an answer to the whole claim never drops the bill a person sent [skip ci]
+
+On a bill a biller already sent to the second insurer, two of its answers to the whole claim (no service lines) were read wrongly
+since 2458c559 (findings D3 and D2). When it paid, the biller's item left every list until EMA posted the payment: it now stays on
+Work now until then, and closes as Paid with what arrived. When it put the claim on the patient, the item said to work the answer:
+it now says to bill the patient, as it already did for an answer with service lines.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a8a71d8e525142d44b94261e4ad1804d8773f39a 8e43835f28381fb345ed4d64d9060fa2e9530d5a
+A visit that makes no item of its own never stops the reading of a review [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8e43835f28381fb345ed4d64d9060fa2e9530d5a bf5c2eea5bad7d192b255cea615a1c1cd98df8b1 9ca355c1c08ac48477b6adfb81d2d3bdd8e043ae
+Merge the review's fixes so far from q-short: a review of many visits asks only for the visits nobody has paid up [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bf5c2eea5bad7d192b255cea615a1c1cd98df8b1 6edea2272a77ecf52e4d4f0372e8bf95f9561607 d47ebe13ae71d5283449f1b351bb4b577f793b38
+Merge the review's fixes so far from q-second: the words agree while a bill waits, Medicaid's bills counted apart [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6edea2272a77ecf52e4d4f0372e8bf95f9561607 001bf537429d97fc51d18aa5bf4bd6d7dc35bdd2 22594903fa71a40ff06f763b56d9de0ba204cfb0
+Merge the review's fixes so far from q-small: a small cut no longer pulls down a payer's recovery rate [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+001bf537429d97fc51d18aa5bf4bd6d7dc35bdd2 2ef238d81e2047b529948a43379b73e2e1ce984b 89d17140f4903612204224bf6ca8c60ab2135d56
+Merge the review's fixes so far from q-cuts: a cut off the second of two lesions stays listed [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+89d17140f4903612204224bf6ca8c60ab2135d56 a0e2310dd3c814140b10be8a435c97a9c4b06855
+A cut off the second of two lesions stays listed, and a day's missing half is asked for once (B3, B5) [skip ci]
+
+What a biller sees now, found by comparing what the lists ask for with what each arrangement of a two-procedure day owes:
+- Two lesions under one code on one claim, the first paid in full and $40.00 taken off the second one's half as bundled: the $40.00
+  is listed. It was made an item and closed in the same run as "Not short", by the first lesion's own payment. A service the payer
+  spread over two lines still reads as paid.
+- Two procedures the payer allows the same amount, on two bills, both halved, one of them with a cut: the day's missing half is asked
+  for once. Each of the two was the first in its own reading, so it was asked for twice ($310.00 too much in the example).
+A test now also holds that a half the payer made good since is never asked for with the cut.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+22594903fa71a40ff06f763b56d9de0ba204cfb0 8f84fea3503c227589c74f6932dbc75f1d07b8f9
+A small cut no longer pulls down a payer's recovery rate [skip ci]
+
+Denials are read from $1.00 now, and a $1.50 cut beside a deductible was weighed in the payer's recovery rate as a whole
+denied visit. Ten such cuts beside ten real denials took the rate from 60% to 33%, so the payer's real denials stood lower
+in Work now. A refusal of part of a line weighs the part refused.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d47ebe13ae71d5283449f1b351bb4b577f793b38 2458c559396e79390281bb6c2c4584f8726162a1
+Second insurer bills: the words agree while a bill waits, and Medicaid's bills are counted apart [skip ci]
+
+While a bill put wholly on the patient waits its 30 days, the item could say that EMA has posted the first insurer's answer and, in
+the next step, that EMA has not, and that the first insurer "paid". The reason and the step now ask the same question of EMA. They say
+that the insurer put the amount on the patient, and "answer" where there was no payment. A share given only under the patient's
+spending account (PR-187) has a name: the title no longer ends in an empty bracket, and no step says "the the" (finding D8).
+
+Bills only Medicaid could be asked for still make no item. Those the first insurer paid nothing on are now counted apart, with their
+dollars (snb_medicaid_second_whole), so that the owner has a figure to decide on (finding D7, part d). The docs name what is still
+left out of these bills.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2ef238d81e2047b529948a43379b73e2e1ce984b 0dd9c4ef86917630dd3a87b680c4bee1d0a42924 8f84fea3503c227589c74f6932dbc75f1d07b8f9
+Merge the review's fixes so far from q-small: one share owed by the second payer is one item [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9ca355c1c08ac48477b6adfb81d2d3bdd8e043ae d8816390830c751d10ebeebf8f70d67430739143 0dd9c4ef86917630dd3a87b680c4bee1d0a42924
+Merge q-owner into q-short, as the coordinator asked after the P4 commit [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d8816390830c751d10ebeebf8f70d67430739143 2675f1d0623acccdd901e6a8bbd79163c23bb11c
+A review of many visits asks only for the visits nobody has paid up, and stays one question when some are in doubt [skip ci]
+
+A payer's routine lower amount on five visits or more is one review. A biller now sees:
+
+- Eight visits $10.00 short, and a second insurer (or the patient) paid the rest on three of them: the review asks for $50.00, not
+  $80.00, and its note says how many left. The three are closed on that payment as items of their own. With fewer than five left,
+  each is an item of its own; with none left the review leaves the lists by name (review_paid_up). A clinician's rate review and a
+  repricing request nobody started do the same.
+- A line that only adds to the payer's earlier payment of a visit is no price of its own. Eight visits paid $74.00 and then $10.00
+  more made a review of eight $10.00 "prices" asking for $672.00. They are eight items of the $10.00 still missing.
+- A review a person started keeps its place, asks for what is left, and says so when there is nothing more to ask.
+- Six visits at one lower amount, two of them held back because their price is in doubt: the other four are one question to the
+  payer again, not four appeals (the doubtful ones count toward the five).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8f84fea3503c227589c74f6932dbc75f1d07b8f9 1f6f106cbbdbce9fbb06d8a5dd4fa145590fe8d5
+One share owed by the second payer is one item, not two [skip ci]
+
+Where the first payer's payment is in EMA alone and the claim files show the claim sent on to the second payer, which
+never answered, the same $60.00 was in Work now twice: as the claim nobody answered, and as a bill still to send (which
+said to bill the second payer, though it was billed, when the A/R does not name the claim). The claim that was sent is the
+item to work now, and the bill waits under it at $0. A bill somebody already works is never put away: the claim waits
+under that one instead. The live site has listed both since release 2.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0dd9c4ef86917630dd3a87b680c4bee1d0a42924 baf3384b409db37ed355f6fdf514a48a857027b5
+Name the types of the new second insurer steps properly [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+baf3384b409db37ed355f6fdf514a48a857027b5 2f7e912283b7993f1530ce87f823f5fcf599a77e 2458c559396e79390281bb6c2c4584f8726162a1
+Merge the review's fixes so far from q-second: a second insurer's refusal of the whole claim is one item, at the share it was billed for [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2458c559396e79390281bb6c2c4584f8726162a1 d7dc993d848bf491fbb8c5c1bc77bd75d3af1549
+Second insurer bills: a refusal of the whole claim is the one item, at the share it was billed for [skip ci]
+
+Some insurers answer a claim as a whole and send no service lines: the member is not found, the coverage ended, or they ask for the
+first insurer's remittance. The bill was then listed twice: "never billed" beside a $0.00 item of that refusal.
+
+A biller now sees one item, "Claim denied by Cigna (CO-16), no service lines", worth what is left of the shares the first insurer
+left on every service of the bill, with the days to act on that refusal. On a bill a person had already sent, that person's own item
+says to work the answer. An answer that paid, or that left the bill to the patient too, ends the bill and is counted. A refusal from
+before the first insurer answered, one taken back, or one from a plan that is not the second insurer on file leaves the bill to send
+as the one item (finding D3). The weekly check reads these answers by a rule of its own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2f7e912283b7993f1530ce87f823f5fcf599a77e 3250c8a1af5d9afa20e7ff1f179f6833d2c28102 1f6f106cbbdbce9fbb06d8a5dd4fa145590fe8d5
+Merge the review's fixes so far from q-small: a part the payer's newest answer still refuses stays listed [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1f6f106cbbdbce9fbb06d8a5dd4fa145590fe8d5 a3d87f3f189e78eaf3b59677650ca5ed248f6574
+A bill to the second payer is never put away under the first payer's denial [skip ci]
+
+The rest of finding S4: where the first payer refused more than the share it left ($64.00 refused, $60.00 left), the claim
+the second payer never answered went to Waiting, listed under the first payer's denial as the same money. They are two
+sums from two payers. The claim now waits only under its own payer's denial, or where the denial really carries its money.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3250c8a1af5d9afa20e7ff1f179f6833d2c28102 91b6d79741a0d7ce52c78dfcbfdfb04aac30c73d 2675f1d0623acccdd901e6a8bbd79163c23bb11c
+Merge the review's fixes so far from q-short: a visit paid right at the price of its day is no short payment [skip ci]
+
+Where a payment cut as bundled was also a few percent low before the cut, the weekly check asks for that part only where the price
+of the line's own day is certain, as the lists do (test: the plan's own price, and a visit before a raise).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a3d87f3f189e78eaf3b59677650ca5ed248f6574 71d12d1adf4a6d94bdb0cc3f7b1c4bc4dced4ca2
+A part the payer's newest answer still refuses stays listed until later money pays it [skip ci]
+
+$500.00 refused whole on April 1; on April 21 the payer took that back, paid $70.00, wrote $390.00 down and still refused
+$40.00. The $70.00 read as money that came in since April 1, so the $40.00 was on no list. For a line refused only in part,
+a payment is money since only when it is posted after the last day the payer posted the refusal that still stands. The item
+keeps its day and its deadline (April 1, the earlier day) and what was paid up to that last day (line_paid_with,
+line_last_refused), so what closes an item, and what a sent appeal is told came in, read it the same way. It leaves when a
+later payment brings the $40.00, and asks for less when one brings a part.
+
+The next step of such an item is to work the denial. It said to find which payer paid and close the item as Paid if that
+settles it, though the item itself knows who paid with the refusal.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+91b6d79741a0d7ce52c78dfcbfdfb04aac30c73d ab79bb826c19baa39d264f6b699f2a72ca26d9c2 a0e2310dd3c814140b10be8a435c97a9c4b06855
+Merge the review's fixes so far from q-cuts [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ab79bb826c19baa39d264f6b699f2a72ca26d9c2 6d2fea7825e53a20ea826ffafcc117ec55c50d7f 71d12d1adf4a6d94bdb0cc3f7b1c4bc4dced4ca2
+Merge the review's fixes so far from q-small [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a0e2310dd3c814140b10be8a435c97a9c4b06855 f65d5c255dc52edef1557230e236b28ea2a83d0e
+A bundled cut quotes the payer's own reason, looks for each amount, and advises no corrected claim past its limit (B8) [skip ci]
+
+What a biller sees now:
+- The verdict and the letter quote the reason as the remittance has it: PI-97 or OA-97 where the payer sent it so, never CO-97.
+- Where the payer took several amounts off one line (a visit's $90.00 and a pathology reading's $65.00 off one Mohs line), the item
+  names the service each amount is the price of. Where they are not on file, the step gives the amounts to look for. Until now it
+  sent the biller to look for one service allowed at the sum, which nobody would find.
+- Once the payer's limit for a corrected claim has passed, the step says so with its date, and a missing modifier goes into the
+  dispute instead. A limit that only stands in for the participation agreement's own is said to be that.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f65d5c255dc52edef1557230e236b28ea2a83d0e 40ace87aeab82a4d68ee9ec25c7f0b809d925161
+A visit billed with 57 asks whether the surgery was decided there, not whether the two were separate (rest of B7) [skip ci]
+
+What a biller sees now: where the price of a visit billed with modifier 57 was taken off a surgery with a 90-day global period, the
+verdict, the step, the row, the letter and the note review ask whether the note shows the surgery was decided at that visit. If it
+was, the cut is owed; if the surgery was already planned, let it go. Until now the step asked for a separate problem or lesion, and
+the answer to that question lets go of money that is owed. A visit with 25, or with 57 beside a smaller procedure, keeps its words.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+40ace87aeab82a4d68ee9ec25c7f0b809d925161 eaa1cfd70011f61423bd619770b642aee267255a
+The weekly check's second payer rule runs again: my new function had taken its name (answers 21b381f1) [skip ci]
+
+21b381f1 named a function _own_answers in selfcheck.py, where the second payer rule already had one of that name. Python keeps the
+last, so that rule failed with a TypeError wherever a second payer's share was judged (6 tests of
+test_deductible_with_a_second_insurer.py on this branch, 60 on the merged tree). It is _answers_of_cuts now, the name q-owner gives
+it, and no other module defines a name twice.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6d2fea7825e53a20ea826ffafcc117ec55c50d7f d75fe215d48a83279b87f369619c4fddc224e81a eaa1cfd70011f61423bd619770b642aee267255a
+Merge the review's fixes so far from q-cuts: a bundled cut keeps its time when the visit was corrected or taken back since [skip ci]
+
+Two fixes for the same case met: a new bundled cut past the payer's first window is work while a later window is open
+(part_cut.still_open), read by one rule for the save and for the services answered again (Detector.too_late).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+71d12d1adf4a6d94bdb0cc3f7b1c4bc4dced4ca2 9d3f42afe47d3f5bc5dacf861504d7f69e86ca19 d75fe215d48a83279b87f369619c4fddc224e81a
+Merge the release's newest state from q-owner [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9d3f42afe47d3f5bc5dacf861504d7f69e86ca19 1f642c63795dc528abfe32bad9721ad76c818a88
+The share a second payer owes stays whole beside a small refusal of the first payer [skip ci]
+
+Finding S4 of the review: with a second payer on file the first payer's denial asks for the refused part alone, and the
+bill to the second payer keeps the open share ($10.00 and $60.00, where the denial asked for $70.00 or the bill was put
+away under an appeal for all of it).
+
+The same where the claim went to the second payer and was never answered: the denial's dollars were always taken off that
+claim, so a $2.00 cut left it at $58.00 of its $60.00, and a denial of another service of the visit took its dollars off
+too. The denial's evidence now says what the first payer left beside the part it refused (line_beside), and only what the
+claim asks for beyond that is counted on the denial. A remainder that is itself the refused part is still counted once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d75fe215d48a83279b87f369619c4fddc224e81a 9f9f5dcf1a8102c557472137ebb5772fa87079fa
+One name, one function: a clash between two fixes in the weekly check, and a test that finds the next one [skip ci]
+
+Two fixes made side by side both named a function _own_answers in selfcheck.py. Python kept the last one, so the weekly check's
+second payer rule would have failed on every run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2675f1d0623acccdd901e6a8bbd79163c23bb11c e066ebcf0370368401c2d067596ada39de05aa7d
+Visits paid right at the price of their day are no longer listed as a few percent short, January's Medicare visits above all [skip ci]
+
+When a fee moves by 3 to 5 percent, the visits on the other side of the change looked short. A biller now sees:
+
+- A payment 3 to 5 percent (or $1 to $2) under the usual amount only where the payer paid that amount for visits on both sides
+  of the visit's day, or on it, in the same year. Before a raise, after a cut, or against last year's price it is counted with
+  its dollars (small_short_other_day) and judged again on each run, so a visit that is short is listed once later payments
+  show it.
+- No wave of wrong items in January. Medicare and the plans that follow its fee schedule are paid right at the published fee of
+  the visit's own year and state, at any size of difference: 99213 at $85.54 in 2027 is no short payment of 2026's $89.52, and
+  a Kentucky visit at Kentucky's fee is none of Indiana's. The 85 percent of a PA or NP, a second procedure's share and a
+  facility's fee are read the same way. They are counted (paid_medicare_fee).
+- A visit far below its price stays listed, and an item a person works stays.
+
+The weekly check reads both by rules of its own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+eaa1cfd70011f61423bd619770b642aee267255a 21b381f135a2bb63fcd601576489ae67b03ef26c
+A bundled cut keeps its time when the visit was corrected or taken back since, and says what is left to do (B2, half of B7) [skip ci]
+
+What a biller sees now:
+- B2: the pair is read as the payer had it when it made the cut. Where the visit was answered again since with modifier 25, as the
+  step asks, the cut stays on the list for Medicare's year from its own remittance (another payer: its corrected-claim limit) and the
+  step asks for the cut line's own claim to be reopened or sent again. Until now it read as billed right all along: 120 days, then
+  lost to the deadline. A visit corrected before the cut was made is still a dispute.
+- B7, second half: where the payer has taken back what it paid for the visit since, denied or not, it pays nothing for the visit and
+  still keeps its price out of the other service. The item says so, asks for the cut with no note to read, and never says let it go.
+- A cut first found after the payer's 120 days is listed while Medicare still reopens the claim (it names no service, or the visit
+  was taken back). The weekly check counted those as money no item holds.
+
+The weekly check reads each bill as the payer had it at the cut too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9f9f5dcf1a8102c557472137ebb5772fa87079fa 0c9b76ff09b17b7bb8bd9a4429024f16a76703d2 d7dc993d848bf491fbb8c5c1bc77bd75d3af1549
+Merge the review's fixes so far from q-second [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0c9b76ff09b17b7bb8bd9a4429024f16a76703d2 ce1177c6fde8d92556d312fb5e6858e863217204 e066ebcf0370368401c2d067596ada39de05aa7d
+Merge the review's fixes so far from q-short: a plan that pays a few percent less is never called short at its own price [skip ci]
+
+A payment cut as bundled whose price before the cut is a few percent low asks for that part too only where the price is certain:
+the small ones are settled before the cuts (one new test for where the two meet).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ce1177c6fde8d92556d312fb5e6858e863217204 635b12ae225f1d54ce43d644ebc3c27bf5dc3e2a 1f642c63795dc528abfe32bad9721ad76c818a88
+Merge the review's fixes so far from q-small [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1f642c63795dc528abfe32bad9721ad76c818a88 d3fd677d9a35d20ea7f7d4e718152c5744a79a3e
+A small refusal asks for what was refused, not for the patient's share, and stays listed beside it [skip ci]
+
+Three mistakes in how a denial only EMA shows was sized (findings S3, S7 and S5 of the review):
+
+- A $2.00 cut beside an open $90.00 deductible told the biller to appeal $92.00. What EMA leaves open is the payer's only
+  while EMA waits for it with nothing paid (Payment Pending or Denied); once the payer answered it is the patient's share.
+- A $38.00 level cut was asked for twice, $76.00, where the payer's allowed amount was what it paid and the patient's part.
+- $50.00 refused beside $100.00 paid and a $500.00 deductible was on no list, and an item listed before was closed: the
+  payment in the same answer read as money that came in since. Only money posted after the refusal is money since now. The
+  item keeps what the payer paid with the refusal and the patient's part of each line (line_paid_with, line_patient_part),
+  so what closes an item reads it the same way, and the patient's payment of its own share settles no refusal.
+
+A whole refusal keeps its size, its day and its payer. A line paid half the usual rate or more in the answer that refused
+the rest is still left out, as before this release. A cut under 3 percent of the payment is still counted as a fee.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d7dc993d848bf491fbb8c5c1bc77bd75d3af1549 a103df843daa10c381c9fff5e12c927f4b6ecc21
+Second insurer bills: every line's share is asked for, and the second insurer's answer is read as its own [skip ci]
+
+A bill with two lines of one code (two shave removals, two specimens) now asks the second insurer for what the first one left
+on every line, not on one of them, and the weekly check counts the same dollars. A line is "paid since" only by a later answer
+to that line, never by its neighbour's payment on the same remittance (finding D4).
+
+The same answer given again changes nothing: the wait and the filing limit count from the first one, an item a person let go
+stays let go, and what the second insurer answered in EMA since the first one is its answer (part of finding D3).
+
+Once the second insurer answered a bill a person sent it, the first insurer's $0 is a known payment of $0: the second one owes
+its own allowed amount less the share it sets for the patient, and the item is done as Paid when it paid that. When it paid
+nothing and left the bill to the patient, the item says to move the amount to the patient in EMA and send one statement. It no
+longer says the second insurer "owes" what it left to the patient or denied, or to ask it why (finding D2).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e066ebcf0370368401c2d067596ada39de05aa7d 3cc218ffbbdd59d95f1eef86aeca4450093e905a
+A plan that pays a few percent less is never called short at its own price, and its really short payments stay listed [skip ci]
+
+Some employer plans pay every visit 3 to 5 percent less than their insurer's other plans. A biller now sees:
+
+- None of that plan's visits at its own price on a list. What is left out is counted with its dollars in the run's counts
+  (small_short_plan_price).
+- The plan's really short payments still listed. They had left the lists without a word: the plan was read as having a price
+  list of its own for a difference of 3 percent, and that list held no price for most codes. A price list of a plan's own now
+  starts at 5 percent and $2 again.
+- Where a plan has a price list of its own and shows no price for a code, what falls short of the insurer's other plans is
+  counted with its dollars (plan_price_unknown), not listed.
+- An item that leaves for one of these reasons, a second procedure's or a review of several visits too, leaves by name. The
+  self-check raises no alarm on the first run after the update, and an item a person works stays.
+
+The weekly check reads the same doubt by its own rule and names what it leaves out in its note.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+635b12ae225f1d54ce43d644ebc3c27bf5dc3e2a f7270e18009a6184c8d0859c5f0c7ae30ecaa418 21b381f135a2bb63fcd601576489ae67b03ef26c
+Merge the review's fixes so far from q-cuts: a bundled cut is one item, sized by its own payer [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+21b381f135a2bb63fcd601576489ae67b03ef26c df94b74ab6dfeac35c236732b57b9c4820c8b4f8
+A payment cut as "bundled" asks for all that is missing on the line, sized by its own payer (B1, B3, B4, B5, B6) [skip ci]
+
+What a biller sees now:
+- B1: one item for one line. Where the payer's price before the cut was itself short of its usual amount, by enough to be listed on
+  its own, the item asks for both parts and says which one depends on the note. A cut too small to ask for no longer keeps the line
+  from the rule for short payments. A price the payer really uses (last year's schedule, a plan's own, a second routine price) is
+  not asked for.
+- B3: a second procedure is compared with the payer's share of its usual amount, and that share is taken once: a cut off a price
+  already at the half is owed.
+- B4: the payer's own answers for the code are read first, the cut ones counted. Where most of them agree, that is its price and
+  nothing is short. A cut is never sized by what another insurer pays: with nothing of the payer's own to go by, it is counted.
+- B5: the day's procedures are ranked as the rule for short payments ranks them: by the payee where a claim names no clinician, and
+  with the bills seen only on the practice's claim file.
+- B6: a visit with modifier 25 cut to half beside a minor procedure goes to the owner's one question about that payer's halved
+  visits, whichever reason the half is under.
+
+The weekly check reads the same lines by its own rule, and says how many cuts it cannot judge because the payer's own payments show
+no price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f7270e18009a6184c8d0859c5f0c7ae30ecaa418 5e8ab1c30aaeeb3b2c15c4d40b4d64a4a0b9b48d 3cc218ffbbdd59d95f1eef86aeca4450093e905a
+Merge the review's fixes so far from q-short: a visit answered twice is one item [skip ci]
+
+Two fixes for the same mistake met here (a part of the rest that an item's size already counts was read as new money): the one
+that reads the payer's exact answers stays. What the save does not make because its day has passed is one rule now
+(Detector.too_late), read by the save and by the rule that closes an earlier answer's item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5e8ab1c30aaeeb3b2c15c4d40b4d64a4a0b9b48d 861218c42d1db99db0a02d78272c42edc7e90418 a103df843daa10c381c9fff5e12c927f4b6ecc21
+Merge the review's fixes so far from q-second [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+861218c42d1db99db0a02d78272c42edc7e90418 f3caaee4c27b3d9b07e6b230e8059614b81ec397 d3fd677d9a35d20ea7f7d4e718152c5744a79a3e
+Merge the review's fixes so far from q-small [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f3caaee4c27b3d9b07e6b230e8059614b81ec397 df94b74ab6dfeac35c236732b57b9c4820c8b4f8
+Takebacks and self-checks: what the review of release 3 found, each with a test that failed first [skip ci]
+
+Takebacks
+- One item a service: a short payment taken back later, or a service paid and taken back twice, is the newest takeback's item, with
+  the earlier payment named on it. A payment the payer replaced keeps its own item and its recovery.
+- Work done since counts: a claim sent again or a dispute after the takeback puts the item in Waiting, with its follow-up day.
+- A payment the payer has taken back proves nothing paid, and is no price.
+- A lump recoupment that names no claim gets no claim limit, and a balance carried forward and taken later is one takeback.
+- The Fees & takebacks page opens on what is to check, with the day and color the Worklist gives.
+- The words name the request that is still open: dispute, corrected claim or new claim.
+
+Self-checks and alerts
+- The check that holds a run no longer reads money an item's size already counts: a payer's extra payment, or a part paid since a
+  denial only EMA shows.
+- A first run lists a bundled cut the payer still corrects, past the day to appeal it.
+- The weekly check never calls an item "paid before" for a payment the payer reversed with its new answer.
+- The payer alerts, the record of closures and the alert on money given up tell a change of the rules from a change at the payer.
+- A check EMA posted a few dollars short stays on the list when the Production report turns old.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3cc218ffbbdd59d95f1eef86aeca4450093e905a df94b74ab6dfeac35c236732b57b9c4820c8b4f8
+A visit its payer answered twice and still short is one item, on the newest answer [skip ci]
+
+When a payer allowed $74.00 of its usual $94.00 and later answered the same visit again, $84.00 in all, with nothing taken
+back, the list held two items for the same $10.00. A biller now sees one:
+
+- It is on the newest answer, whose time to dispute is the open one, for the usual amount less everything the payer's answers
+  allowed together. The first answer's item closes and names the newer answer as its proof.
+- An item a person started, sent, noted or decided since the newer answer stays; the newer one waits under it.
+- Where the newer line names no price of its own (a supplement line), the first item stays for the rest, and its time to
+  dispute runs from that newer payment. The money no longer expires with the first answer's window.
+- The weekly check judges such a service once too, by all the answers together, so a line that only paid the $4.00 missing
+  is no longer counted as a visit paid $90.00 short. The run is no longer held because the $10.00 that had already brought an
+  item down was read as the payment of what it left.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d3fd677d9a35d20ea7f7d4e718152c5744a79a3e 0c15e22d654c387554df6c1a1c51ac0839037268
+Two payers that refused lines of one claim have an item each [skip ci]
+
+A denial only EMA shows is one item per claim and kind of reason, and it took its payer from the first line read. Where a
+second plan refused $2.00 of a share and Medicare refused the claim's $650.00 surgery, the item named the second plan: its
+portal, its corrected claim and a deadline 20 months later than Medicare's.
+
+- An item names one payer now. The payer that is asked for the most keeps the claim's item and its id, so an appeal sent or
+  a note recorded on it stays with it; the other payer's lines are an item of their own with their own amount and window.
+- One payer that EMA posted under two of its names is still one item.
+- A second payer's own item that turns out to be a rounding of the price, or paid as allowed, leaves by the named route the
+  self-check knows (payer_keys in meta ema:c5_left_out).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0c15e22d654c387554df6c1a1c51ac0839037268 df94b74ab6dfeac35c236732b57b9c4820c8b4f8
+A denial only EMA shows is dated by its largest refusal, not by the first small cut [skip ci]
+
+A claim's denied lines with one kind of reason make one item, and it was dated by the first of them. A $2.40 cut posted in
+March put a $650.00 surgery refused in May past its deadline: the item left the list as expired, or showed a last day five
+weeks too early, and the drawer said $2.40 where the list said $652.40.
+
+- The item's day is the day of the refusal that asks for the most, the earlier one on a tie (ema_checks.denial_day), and its
+  last day to appeal is counted from it. A smaller refusal posted before that day is named beside the date with the end of
+  its own window (denial_window).
+- A line refused in part on two days is dated by the day that took the most of it (_refused_on).
+- The drawer counts every line the item asks for, whatever day it was refused, so the list and the drawer say one amount.
+- Money and write-offs posted on a line are read from that line's own refusal, so money that came in after it is "partly
+  paid since", and a write-off EMA posted with the answer is no person's.
+- Where the owner's rule for a code takes a line out, the item has the day and the window of the lines that stay.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a103df843daa10c381c9fff5e12c927f4b6ecc21 eb942bc7ddf00d304c6f6a532dd51be5162bdd49
+Weekly check: a payment an 835 carries is never read as paid since, and two tests follow the new rule [skip ci]
+
+The check now asks EMA's own mark of a posting (carried by an 835 or not), as its other readings do. Two older tests
+listed a line the first insurer had paid twice as "EMA wrote the share off": it paid the patient's $30 itself, so no
+second insurer owes it while that payment stands, and the $30 is counted as answered since.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+eb942bc7ddf00d304c6f6a532dd51be5162bdd49 df94b74ab6dfeac35c236732b57b9c4820c8b4f8
+Second insurer bills: what the first insurer has paid itself since comes off the bill [skip ci]
+
+A bill the first insurer put on the deductible and then paid itself (a paper check only EMA shows, or the visit billed
+again under another claim number) was listed as "never billed", with a step to reverse a write-off nobody made. Now that
+payment comes off: with $1 or less left there is no item and the share is counted as answered since; else the item is
+worth what is left, names the payment and says to send the second insurer both EOBs. "EMA wrote the share off" is said
+only when an adjustment closed the line. The same holds for a share left beside a payment.
+
+An item a biller already sent to the second insurer is done when the first insurer pays the share itself, and says who
+paid; it is never dropped, and nothing counts as recovered on it. The first insurer's later payment is no longer read as
+the second insurer's answer.
+
+The weekly check reads the same payments its own way, on the line and on the patient's other EMA claims.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+df94b74ab6dfeac35c236732b57b9c4820c8b4f8 bc4fd7c1c88a792f67af565c5f877d4d414d0cd1
+Tests for the parts of the owner's answers no test noticed, and three small mends they turned up [skip ci]
+
+Each part of the eight answers was undone in turn to see whether a test notices. Where none did and the part matters, a
+test now holds it: the bundled cut's letter, export and note review, the second payer's step and Why line, the ranking and
+the owner's table of small denials, the locked year's pattern, the split line and the day's short payment from 3 percent.
+
+Mended on the way:
+- a share the payer left to the patient is read without the bundling reasons, so a cut is never taken for the patient's part
+  (the rule that would use it stays switched off)
+- where a payer takes no appeal (Kentucky Medicaid), a bundled pair already billed right is sent again with the note; the
+  step no longer says at once that a corrected claim changes nothing
+- the Why line of a second payer's item names the insurer itself, never "ask Medicare Supplement carriers"
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bc4fd7c1c88a792f67af565c5f877d4d414d0cd1 cae0c0ee6ed2d3338829c491436695166dc6f55c
+Runbook: turning the Vercel site off [skip ci]
+
+The owner's decision of 22 Dec 2026 (question 8): the Vercel site is being retired, since the server does all it did. The
+runbook says which addresses to check first, what stops, that its keys are the server's too and are not to be revoked, and
+to keep its folder in Dropbox for a month. Until it is off, main still deploys it, so its code and its tests stay.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cae0c0ee6ed2d3338829c491436695166dc6f55c 86832a2937564dab1c5452c663bc9c854f661058
+List a bill the first payer put wholly on the patient when a second payer on file never answered [skip ci]
+
+The owner's decision of 22 Dec 2026 (question 7): a deductible, or a copay or coinsurance as large as the price, is a
+share a second payer may cover. The second payer rule read only first payers that had paid something, so these bills were
+on no list.
+
+- detect: run_secondary_not_billed takes the services a first payer allowed, paid nothing on and put wholly on the
+  patient (_snb_whole). Left out, each counted with its share: paid, denied or taken back since, denied in part beside
+  the share, or answered after another payer. A later $0 notice that denies nothing leaves the share as it was.
+- The item says the first payer put the whole allowed amount on the patient, whether that payer sent the claim on (then
+  the step is to ask for the answer, never "not billed"), and what to do with each answer. It is ranked by what the
+  second payer did with this patient's last such bill, else by its own record, else by every second payer's (_snb_odds).
+- selfcheck: the weekly check counts the same bills by rules of its own (rules version 6), where it only noted them
+  before. Two mistakes of its own are fixed: an answer that put the service on the patient left its share standing after
+  the same payer paid the service since, and a payer first asked as the second that then answered as the first had no line.
+- Documents and tests; the weekly alert's words name the new rule.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+86832a2937564dab1c5452c663bc9c854f661058 79537a6538fbb4d08a089db2f3428ac4c054a9ad
+A payment cut in part as "bundled" is an item of its own, counted every week and explained (the owner's decision of 22 Dec 2026)
+
+- A line the payer allowed and then cut under CO-97, B10, 234 or 236 is listed as a short payment of its own kind. The cut
+  is what the payer itself allowed before it, never more than its usual amount for the units, nor than the later
+  procedure's share of the day.
+- The item names the service of that day the payer allowed at exactly the cut, and the modifier the two went out without
+  (25 on the visit, 59 or XS on a pathology reading or another procedure).
+- A missing modifier is a clerical error Medicare reopens for a year; a pair billed right is a dispute.
+- The verdict, the step, the row and the letter say what was cut, why it looks like a normal write-down, when it is
+  right, and what to do. No bulk appeal takes it: a person reads the note first.
+- The weekly check counts every such payment with what was cut in all, and how many came out below the usual amount.
+- Detection's rules are 2.14.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+79537a6538fbb4d08a089db2f3428ac4c054a9ad 15fbf4886c3169803f2245d163a0863c9ef366fc
+Question 6: a refusal as a duplicate (reason 18) opens no new window, held by tests in the list, the item and the weekly check [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+15fbf4886c3169803f2245d163a0863c9ef366fc cedbf235965aa695a05bc3e39a579e3ff755c021
+GitHub's test run starts only when a person starts it, with a time limit
+
+A push of a day's work started a run of one to two and a half hours each time. A release is checked in the four
+environments before it is pushed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cedbf235965aa695a05bc3e39a579e3ff755c021 dac94bca9605b5dcd8f01639deb1afda4f5f3e0b
+No small amount is left out: denials and short postings are listed from $1 (the owner's decision of 22 Dec 2026)
+
+- A denial only EMA shows is listed from $1 (it was $5), and a check EMA posted short from $1.01 (it was $25).
+- Such a denial asks for what it took in EMA, its reasons and what is still open, never for the whole service where the
+  payer paid a part of it. What it should bring in all stays its worth, so a part paid never closes it as paid.
+- EMA repeats its allowed amount on every row of a line. The amount is read once now: a flap paid $780.00 of the $800.00
+  allowed was listed as a denial of its whole $2,000.00 charge.
+- A check posted short by what a claim with no EMA claim to read holds is not money to post.
+- A cut under 3 percent beside the payment is a fee or a price, never a denial. It is counted with its dollars.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dac94bca9605b5dcd8f01639deb1afda4f5f3e0b acc86e7d4adc5fa587c274f02535ac666b4cf204
+List short payments from 3 percent and $1, only where nothing else paid the rest
+
+The owner's decision of 22 Dec 2026: list payments 3 to 5 percent short, "but make sure 100% they haven't been paid
+elsewhere like patient portion secondary insurance etc".
+
+- A payment is short from $1 and 3 percent of the payer's usual amount (it was $2 and 5 percent). A plan's own price list is
+  read apart from 3 percent too, so its price is never called short.
+- A short payment closes when every insurer's 835s and the patient's share together reach the expected amount
+  (paid_in_full_835s), and stays when they do not: a second insurer's share with the rest written off no longer closes it, a
+  line paid in full no longer hides a short one of the same code, and a top-up already in an item's size is counted once.
+- Payments that come to no more than the expected amount are one payment made in parts, whatever charge their lines repeat:
+  a payer's $4 top-up is no longer a possible overpayment to give back, and the rest is listed once.
+- The weekly check counts the same short payments as the lists: from $1 and 3 percent, a plan's own price list and a second
+  price of an employer or a contract class held apart, and never one that other payers' money made good.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+acc86e7d4adc5fa587c274f02535ac666b4cf204 b2e52bf9769e94fc29bf721c06b6d211a4ddd1c1
+A Medicaid plan's few payments size its missing-referral denial by their middle, never the full charge
+
+The owner left question 4 of 22 Dec 2026 to Claude. Where a Medicaid plan's one to four payments of the code agree on
+no amount, and no other year's agree, the item was listed at the full charge, above anything the plan ever paid. It is
+now worth the middle of those payments (of the service's year, else of the nearest other year), and its basis says how
+many payments and which year. Another year's agreeing amounts still come first, a CO-147 line is still not called short,
+and with no payment of the plan's own the charge stays and says so.
+
+Also in the operations guide and the research summary: the two last days of a Kentucky Medicaid takeback (question 1).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b2e52bf9769e94fc29bf721c06b6d211a4ddd1c1 6bc83a2b61f1426158f8c30de34516bfe70d7dbd
+Kentucky Medicaid takebacks stay on the list for the 12 months a new claim can go in
+
+The owner's decision of 22 Dec 2026 (question 1). Kentucky Medicaid gives 30 days to dispute a payment it takes
+back, and takes a corrected or new claim within 12 months of the date of service. The item was closed as lost 35
+days after the takeback while the self-audit still counted its money as recoverable. Both now keep it until the
+later of the two last days, and the words name what can still go: the dispute by its day while it is open, and
+past it only the corrected or new claim, by its own day.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

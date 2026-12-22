@@ -1,0 +1,11 @@
+90018773d234e9804cd8d3aaa9db12001a303035 22594903fa71a40ff06f763b56d9de0ba204cfb0
+A second payer's later refusal never asks the first payer again for what it paid [skip ci]
+
+Medicare refused $40.00 of a visit and paid $60.00 on it three weeks later; the second payer refused $10.00 of its own
+share after that. The second payer's refusal was read as Medicare's newest word, so Medicare's payment looked as if it had
+come before it, and the item asked for the money again. What counts as the payer's last word on a refused part is now its
+own refusals only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

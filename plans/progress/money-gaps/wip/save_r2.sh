@@ -40,29 +40,33 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second; do
   w="$WT/$name"; d="$HERE/$name"
   case "$name" in r3-*) BASE=$BASE_R3 ;; q-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
-  n=$(git -C "$w" rev-list --count "$BASE"..HEAD)
+  # q-owner's builders (22 Dec): q-owner takes their commits in as they come, so each is saved as what q-owner lacks
+  not=(); from=$BASE
+  case "$name" in q-owner) ;; q-*) not=(^q-owner); from=$(git -C "$w" merge-base q-owner HEAD) ;; esac
+  n=$(git -C "$w" rev-list --count "$BASE"..HEAD "${not[@]}")
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
-  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ]; then
+  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ] || [[ "$name" = q-* ]]; then
     # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then
-      git -C "$w" bundle create -q "$tmp/$name.bundle" "$BASE".."$(git -C "$w" symbolic-ref --short HEAD)"
+      git -C "$w" bundle create -q "$tmp/$name.bundle" "$BASE".."$(git -C "$w" symbolic-ref --short HEAD)" "${not[@]}"
       # git packs the same commits a little differently each time: a branch that has not moved keeps the bundle it had, so
       # that a save with nothing new changes no file (a bundle's first lines name its base and its tip)
       if [ -f "$d/$name.bundle" ] && cmp -s <(sed '/^$/q' "$d/$name.bundle") <(sed '/^$/q' "$tmp/$name.bundle"); then
         cp -p "$d/$name.bundle" "$tmp/$name.bundle"
       fi
-      git -C "$w" diff --full-index "$BASE" HEAD > "$tmp/tree.diff"
-      git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD | cut -c1-400 > "$tmp/log.txt"
+      git -C "$w" diff --full-index "$from" HEAD > "$tmp/tree.diff"
+      git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD "${not[@]}" | cut -c1-400 > "$tmp/log.txt"
     fi
   elif [ "$n" != 0 ]; then git -C "$w" format-patch -q --zero-commit --full-index "$BASE"..HEAD -o "$tmp"; fi
   # git repeats the enclosing function's line after a change's "@@ ... @@": main's own words at a new path, which held the
   # saves up on 22 Dec. The line is only for reading, so it is left out
   sed -i -E 's/^(@@ -[0-9,]+ \+[0-9,]+ @@).*/\1/' "$tmp"/*.patch 2> /dev/null || true
+  if [ -f "$tmp/tree.diff" ]; then sed -i -E 's/^(@@ -[0-9,]+ \+[0-9,]+ @@).*/\1/' "$tmp/tree.diff"; fi
   {
     git -C "$w" diff --binary --full-index --no-renames HEAD -- . "${SCRATCH[@]}"
     git -C "$w" diff --binary --full-index --no-renames --diff-filter=a HEAD -- 'tests/test_scratch_*' '*.keep'
