@@ -1,0 +1,26 @@
+Release 2: the money no list named (takebacks, payments EMA never posted, the second payer, denials and claims never answered)
+
+The lists now hold most of the money that can still be recovered and that no item named, each with its amount and its next step:
+- Takebacks: what a payer took back and never paid again, read by who took it, by units, on the same day and in EMA's own postings.
+- Payments EMA never posted: read check by check and claim by claim, with a check split over several 835s, copies and
+  versions of an 835 with no trace number, and what another check's posting explains.
+- The second payer: a share it was never asked for, denied, answered with $0 or took back. A share only the patient owes
+  is counted apart and says so.
+- Denials and claims never answered: a second lesion refused on a claim of its own, a claim voided and entered again, the
+  weekly exports as evidence of what was sent, a claim EMA calls paid while a line of it is still open.
+- What release 1's review left: the export, Ask and the What to do box say the step and the date the drawer says.
+- The weekly self-audit reads all of this by rules of its own (audit rules version 5).
+
+Measured on the practice's data (main, then this release): lines with money still recoverable that have an item or a
+person's decision 64.7%, then @@COVL@@ (by dollars, where a line has a size, 61.4%, then @@COVD@@); Work now with no sign of
+being settled 97.7%, then @@PRECS@@; Work now 2,489 items, then @@WNS@@. Of the 162 items the judge read on 11 Dec, every
+one read as right is still listed.
+
+Checked: the whole suite in the four environments (Python 3.13 with SQLite 3.53, the pinned libraries, Python 3.12
+with SQLite 3.45, Python 3.11 with SQLite 3.40, where only the tests that serialize a store image fail, as Vercel's
+own build has it), the two page checks, the private-word and id scans. What is left, and the owner's questions:
+plans/HANDOFF.md, the Now block of 22 Dec. As with release 1, an analysis pressed on the Vercel site may need more time
+than a run has there (docs/VERCEL_SETUP.md); the server has no such limit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

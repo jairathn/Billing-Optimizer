@@ -4,6 +4,7 @@ set -u; export RW_PRIV=/root/rw-priv RW_MAIN=/root/rw-main
 SP=/tmp/claude-0/s/878973820359/scratchpad; R=/home/user/Billing-Optimizer; P=/root/rw-priv; M=/root/rw-main; H=$R/plans/tools/privwords
 T=$1; L=$2; D=$SP/rt_$L; [ -e "$D" ] && { echo "$D exists"; exit 1; }
 mkdir -p "$D"; git -C $R archive $T | tar -x -C "$D"
+(cd "$D" && git init -q . && git add -A)        # words_scan.py lists the files with git
 cd $R
 UNSET=$(env | cut -d= -f1 | grep -E '^(ANTHROPIC_BASE_URL|SRFAX_|DROPBOX_|TRIZETTO_|SMTP_|MODMED_|REMITWATCH_)' | sed 's/^/-u /' | tr '\n' ' ')
 added() { git diff origin/main $T | grep '^+'; }

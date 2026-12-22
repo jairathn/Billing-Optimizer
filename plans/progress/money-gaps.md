@@ -64,19 +64,26 @@ notes-only commits. None of it is on main. The session works in a second checkou
 reviewed, and the answers to the whole release's review of 21 Dec (`wip/results/release_review_answers_a.json` and `_b.json`,
 `r3_r1left_review.json`). It is not `merge/r2`, which stopped at an earlier merge.
 
-**Where it stands, 22 Dec, 07:35 UTC:** every fix is in and committed; sim-r2's head is 13b3ec4e. Both builders' runs and every
-fresh reader ended; what they found and what was left is in `wip/results/` (sk_audit, sk_pages, sk_unposted, sk_second, last_readers,
-r3_fix_a, r3_fix_b) and, in short, in `wip/scratch/release/handoff_draft2.md`. Never release b4d11366 or 8eee24ec: they hold a crash (a
-first payer's one line of two units, the second payer's two), fixed in 86a59d2a. Nothing new is started after 13b3ec4e: a fault found
-from here on goes in only when it is worse than release 1 and its fix is a few lines with a test.
-- Measured now: 86a59d2a without its four never-posted fixes, fresh, into `m_rel2` of the private folder (steps in 1 below).
+**Where it stands, 22 Dec, 08:15 UTC:** sim-r2's head is c0f14713 and is what is released. 9906b729 (the last reader's one fault worth a
+fix: the rest of one lesion's share closed by the other lesion's smaller answer) passed the whole suite in the three environments
+on GitHub (run 51004313508); c0f14713 changes docs/VERCEL_SETUP.md only. Both last readers ended (`wip/results/last_readers.json`).
+Never release b4d11366 or 8eee24ec: they hold a crash. Nothing new goes into release 2.
+- Running on the machine: the newest Python's suite (`/tmp/rw-runs/o5_full`), and one more measure of the final code over m_rel2's
+  copy into `m_fin` of the private folder (nothing may leave the lists wrongly).
 - The upgrade from release 1's own copy (c71c4fb4) is measured: safe mode stays off, all 13 self-checks pass on both runs, 24 items
   reopen, 2 close, 642 are raised (76 of them on Work now), 251 amounts change.
+- **The Vercel site** has not analysed since 24 Nov (nobody pressed), and a press may not finish: detection on its image takes 422
+  seconds and 2,086 MB with release 1, 467 and 2,174 MB with release 2 (300 seconds and 2,278 MB there). Not a stop for the release;
+  the owner is told. A third of the time was two lookups with no index: the branch `r2-fast` (8a65acbc, saved as a bundle) reads
+  them once, with tests, and is not in this release. Left there: a run on the real image that shows the same items to the row
+  (`tools/p2_lines.py` of the private folder prints a digest), the four environments, then its own release.
 
 **Then, in this order:**
 1. The measure of the final head: fresh (plans/tools/world3/measure.sh against main's copy) and from main's own measured copy, which
-   is what the live server's first run after the update sees. The self-audit alone on the third measure's store read 94.50% of
-   the lines on 22 Dec (release 1: 64.67%), precision 97.6% (release 1: 97.66%).
+   is what the live server's first run after the update sees. Done 22 Dec, 07:37 UTC: 93.0% of the lines with money still
+   recoverable are on the lists (2,322 of 2,497; release 1: 64.7%, 1,913 of 2,958), precision 97.6% (release 1: 97.7%), Work now
+   2,570 items (2,489), nothing left the list. (An earlier note here said 94.50%: that counted the 673 held lines as covered,
+   which release 1's 64.7% does not. Compare the audit's own `coverage.share`, never audit_now.py's three counts.)
 2. The checks: `wip/scratch/release/ci_run.sh <sha>` runs the suite in the three pinned environments on GitHub (never across 05:00
    UTC, midnight at the practice); the newest Python here with plans/tools/shard.sh; the two node checks; the privacy scans
    (plans/tools/privwords) on `git diff origin/main <release tree>`.
@@ -84,7 +91,8 @@ from here on goes in only when it is worse than release 1 and its fix is a few l
    sim-r2 merged on release 1's code (5a4e0ae9), main's own plans/, no work-branch workflow. On 22 Dec it merged with no
    conflict: 97 files, none deleted, every test of main still there. Then `git commit-tree -S <tree> -p origin/main`, a
    fast-forward of main, and plans/tools/poll_health.py for both sites.
-4. HANDOFF's new block from `wip/scratch/release/handoff_draft.md`, the owner's questions from `owner_questions.md` beside it.
+4. HANDOFF's new block from `wip/scratch/release/handoff_draft3.md` (its @@ markers filled, then make_handoff.py), the owner's
+   questions from `owner_questions.md` beside it, the commit's message from `release_msg_draft.txt`.
 
 **To remember:** the private copy's results stay on the machine; a new container needs the owner's private download again and about
 two hours to rebuild it. Without it the release can still go after steps 2 and 3: the last measure is written above.
