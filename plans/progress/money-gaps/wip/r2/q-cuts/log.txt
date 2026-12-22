@@ -1,0 +1,9 @@
+1f6cf39ae9d6a260442d0d6ed7b191cfa2ae8e5d 79876ab9759adecabeaa74d054128c30de3264fb
+A cut under two reasons is matched reason by reason before their sum [skip ci]
+
+Where a payer took two services out of one line under two reasons, each reason's own amount names its service. The item looked for a
+service with the price of the two together first, and could name a third service of the day by chance.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
