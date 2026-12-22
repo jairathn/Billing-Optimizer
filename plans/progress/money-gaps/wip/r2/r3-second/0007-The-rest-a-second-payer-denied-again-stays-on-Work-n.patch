@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 05:41:13 +0000
-Subject: [PATCH 7/8] The rest a second payer denied again stays on Work now
+Subject: [PATCH 07/11] The rest a second payer denied again stays on Work now
  (finding F)
 
 Cigna denied the $30.00 Blue Cross left, then paid $10.00 of it and denied $20.00 again. The biller saw the item close as Paid

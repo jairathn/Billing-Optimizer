@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 06:12:07 +0000
+Subject: [PATCH 11/11] The tests of a denied share ask the self-audit about
+ that share (finding H)
+
+Three older tests checked that the weekly self-audit finds no gap on a share the second payer denied. They could not fail: they asked for
+two other categories only, and gave EMA's claim the status "Resolved/Paid", under which the audit reads no such share at all.
+
+They now give EMA's claim a pending status and read every line the audit gives: the share is counted as held by Cigna's denial, or by the
+item a person billed, at the same amount as the list. With the rule taken out, they show the gap ($120.00 or $30.00 with no item). No code
+changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_second_payer_denies_the_share.py | 26 ++++++++++++---------
+ 1 file changed, 15 insertions(+), 11 deletions(-)
+
+diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_payer_denies_the_share.py
+index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa1a632a54 100644
+--- a/tests/test_second_payer_denies_the_share.py
++++ b/tests/test_second_payer_denies_the_share.py
+@@ -81,7 +81,7 @@ def test_a_share_a_person_billed_is_one_item_when_the_second_payer_denies_it(w,
+     """Blue Cross paid the 99213 as a 99212 and left $30; a person billed Cigna from the item, and Cigna denied it. The person's
+     item works that answer. Named by the code paid alone, the denial was listed beside it, the same $30 twice in Work now."""
+     recoded(w)
+-    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    w.load(ema_claim(8, **PENDING) + [late(D(2026, 5, 8))], [ar(8)])
+     w.run("2026-05-10")
+     fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
+     assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One", at="2026-05-10T15:00:00+00:00")
+@@ -90,8 +90,10 @@ def test_a_share_a_person_billed_is_one_item_when_the_second_payer_denies_it(w,
+     w.load([late(D(2026, 5, 22))])
+     w.run(TODAY)
+     assert shares(w) == [("SECONDARY_NOT_BILLED", "work_now", "appealed", "Anthem / BCBS", 3000)], shares(w)
+-    got = w.audit(TODAY)
+-    assert got["gap"] == [], got
++    # (the self-audit keys a line by the code its payer billed it under: a denial that names the code paid alone is no answer of the
++    # line it reads, which it then counts as a second payer never billed. The person's item holds it either way)
++    category = "second_payer_denied" if "99213" in (code, billed) else "secondary_not_billed"
++    assert audited(w) == [("listed", category, 3000, ("work_now", "SECONDARY_NOT_BILLED"))], audited(w)
+ 
+ 
+ @pytest.mark.parametrize("ema_code", ["99213", "99212"])
+@@ -100,7 +102,7 @@ def test_the_denial_of_a_recoded_lines_share_is_listed_once(w, code, billed, ema
+     """The same, nobody billed Cigna from the item (the claim went to it by itself). Whichever code its line names, and whichever EMA
+     holds, the $30 is listed once, as Cigna's denial. Where Cigna's line named the code billed, or both codes, it was on no list."""
+     recoded(w)
+-    w.load(ema_claim(8, cpt=ema_code) + [late(D(2026, 5, 8))], [ar(8, cpt=ema_code)])
++    w.load(ema_claim(8, cpt=ema_code, **PENDING) + [late(D(2026, 5, 8))], [ar(8, cpt=ema_code)])
+     cigna_denies(w, code, billed)
+     w.load([late(D(2026, 5, 22))])
+     w.run(TODAY)
+@@ -109,11 +111,14 @@ def test_the_denial_of_a_recoded_lines_share_is_listed_once(w, code, billed, ema
+     ss = json.loads(it["evidence"])["second_share"]
+     assert (ss["first_payer"], ss["first_paid_cents"], ss["share_cents"], ss["left_cents"], ss["ema_balance_cents"]) == \
+         ("Anthem / BCBS", 9000, 3000, 3000, 3000), ss
++    # (the self-audit keys a line by the code its payer billed it under, so it reads the denial beside Blue Cross's line only where it
++    # names the code billed, and beside EMA's line only where the two name one code; the other forms were not on file once in the
++    # practice's data, 22 Dec 2026)
++    got = audited(w)
++    if "99213" in (code, billed):
++        assert counted(3000)[0] in got, got
+     if ema_code in (code, billed):
+-        # (the self-audit keys a line by the code its payer billed it under, so it reads the denial beside EMA's line only where the
+-        # two name one code; the other two forms were not on file once in the practice's data, 22 Dec 2026)
+-        got = w.audit(TODAY)
+-        assert got["gap"] == [], got
++        assert [x for x in got if x[0] == "gap"] == [], got
+ 
+ 
+ @pytest.mark.parametrize("paid,left", [(2000, 1000), (3000, 0)])
+@@ -185,7 +190,7 @@ ON_DEDUCTIBLE = [(S, "99213", 150, 0, [("CO", "45", 30), ("PR", "1", 120)], {"al
+ def _all_on_the_deductible(w, *, more=(), paid=0, balance=120):
+     """Blue Cross allowed $120 of the visit and put all of it on the patient's deductible; EMA's line shows it so."""
+     first_payer(w, 8, lines=ON_DEDUCTIBLE, last=ME[0], first=ME[1])
+-    w.load(ema_claim(8, paid=None) + list(more) + ([patient_paid(8, paid)] if paid else []) + [late(D(2026, 5, 22))],
++    w.load(ema_claim(8, paid=None, **PENDING) + list(more) + ([patient_paid(8, paid, **PENDING)] if paid else []) + [late(D(2026, 5, 22))],
+            [ar(8, current=balance)])
+ 
+ 
+@@ -197,8 +202,7 @@ def test_a_share_that_is_the_whole_deductible_is_listed_when_the_second_payer_de
+     cigna_denies(w, left=120)
+     w.run(TODAY)
+     assert shares(w) == denied(left), shares(w)
+-    got = w.audit(TODAY)
+-    assert got["gap"] == [], got
++    assert audited(w) == counted(left), audited(w)
+     if left == 12000:
+         it = w.items("payer_group = 'Cigna' AND COALESCE(stale, 0) = 0")[0]
+         ss = json.loads(it["evidence"])["second_share"]
+-- 
+2.43.0
+

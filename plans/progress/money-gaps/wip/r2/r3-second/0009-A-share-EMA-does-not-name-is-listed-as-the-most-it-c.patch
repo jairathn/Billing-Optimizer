@@ -1,3 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:59:05 +0000
+Subject: [PATCH 09/11] A share EMA does not name is listed as the most it can
+ be (finding G)
+
+EMA showed a $1,000.00 charge with $240.00 paid by Blue Cross on a paper check, and neither an allowed amount nor a write-down. The
+item for Cigna said that Blue Cross "paid and left $760.00" and asked to bill Cigna for it. That $760.00 is all Blue Cross did not pay,
+not the share it left: part of it is a write-down that only its EOB shows.
+
+The item stays listed at EMA's balance. Its title, the drawer, the step and the hint now say that the amount is the most it can be, and
+to check Blue Cross's EOB first. Where EMA holds an allowed amount or a write-down, nothing changes.
+
+The follow-up step of such an item said "when it will pay the the patient's share"; it says "the patient's share" once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                            |  4 ++-
+ remitwatch/detect.py                          | 19 +++++++----
+ remitwatch/story.py                           | 11 ++++---
+ tests/test_second_payer_known_to_ema_alone.py | 32 +++++++++++++++++++
+ 4 files changed, 55 insertions(+), 11 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 18029c791154577e9830f8f7982fedec689298da..fbdeee9d1e1fe8516103c6e8cd5fccae10283c84 100644
 --- a/docs/OPERATIONS.md
@@ -134,3 +158,6 @@ index 3ac338cb605411275f80153a49148742a5c421e7..97fd6a98f8b00a0e5195963b03254c74
  def test_a_service_a_remittance_answered_is_the_other_rules(w):
      """The same claim with the first payer's 835 on file: one item, from the remittance, never a second one from EMA's line."""
      first_payer(w, 8)
+-- 
+2.43.0
+

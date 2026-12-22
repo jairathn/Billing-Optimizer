@@ -1,68 +1,79 @@
-diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 2fff744c2287e0060ce1a53675d09fa3b314b803..da2e993780906a4f24a7cfc3369a3a76a99075f6 100644
---- a/remitwatch/detect.py
-+++ b/remitwatch/detect.py
-@@ -3094,24 +3094,28 @@ class Detector:
-         """The payer's own amount for a code in a setting where it has no rate record of its own as the reader reads one
-         (_record: too few clean lines, or, where a denial is sized, no clear majority of them) but they agree: (amount, lines
-         at it, lines), at least two at one amount and more than half of them, after the multiple-procedure halves (an amount
--        about half of another it paid) are left out. Its plan's lines first, else the payer group's. None otherwise."""
-+        about half of another it paid) are left out. Its plan's lines first, else the payer group's. None otherwise.
-+        For a clinician's own service the PA/NP lines are read apart, as _own_median leaves them out (`theirs`: those lines
-+        alone, for a PA's or NP's denial). Lines of both that agree on one amount are read together where either alone is too
-+        few: a payer that pays its PAs and NPs in full."""
-         for g in ((rg, grp) if rg != grp else (rg,)):
--            cnt = self.yard_obs.get((g, year, code, pos, comp))
--            if not cnt or self._record((g, year, code, pos, comp)) or self._split_record((g, year, code, pos, comp)):
--                continue
--            # the PA/NP lines apart, as _own_median leaves them out (`theirs`: those lines alone, for a PA's or NP's denial)
--            np_cnt = (self.__dict__.get("yard_np_few") or {}).get((g, year, code, pos, comp)) if professional_service(code) else None
--            if theirs:
--                cnt = np_cnt or Counter()
--            elif np_cnt:
--                cnt = cnt - np_cnt
--            full = self._halves_dropped(cnt, code)
--            if not full:
--                continue
--            top, n = max(full.items(), key=lambda kv: (kv[1], kv[0]))
--            total = sum(full.values())
--            if n >= 2 and n * 2 > total:
--                return top, n, total
-+            key = (g, year, code, pos, comp)
-+            every = self.yard_obs.get(key)
-+            if not every or self._record(key) or self._split_record(key):
-+                continue
-+            by_np = ((self.__dict__.get("yard_np_few") or {}).get(key) if professional_service(code) else None) or Counter()
-+            mine, others = (by_np, every - by_np) if theirs else (every - by_np, by_np)
-+            # a half is read beside what it paid the others too, at their own tier: $50.00 is no physician's full amount beside
-+            # a PA's $85.00
-+            tier = NP_TIER if theirs else 1 / NP_TIER
-+            for cnt in (mine, every) if mine and others else (mine,):
-+                full = self._halves_dropped(cnt, code, [b * k for b in others for k in (1, tier)])
-+                if not full:
-+                    continue
-+                top, n = max(full.items(), key=lambda kv: (kv[1], kv[0]))
-+                total = sum(full.values())
-+                if n >= 2 and n * 2 > total and (cnt is mine or (top in mine and top in others)):
-+                    return top, n, total
-         return None
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index bcda095a36a31cc5cdc40a6ee04adcab252b8391..7c33d6f5c9e9fcc175027281842eefdec27daff2 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -2295,6 +2295,44 @@ def test_a_claim_one_check_paid_took_back_and_paid_again_is_paid_twice_over(worl
+     assert listed_ == want, [said(store, tk) for tk in tks]
  
-     def _own_median(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int] | None:
-@@ -3159,12 +3163,14 @@ class Detector:
-         return None
  
-     @staticmethod
--    def _halves_dropped(cnt: Counter, code: str) -> Counter:
-+    def _halves_dropped(cnt: Counter, code: str, beside: Iterable[float] = ()) -> Counter:
-         """A payer's amounts for a code with the multiple-procedure halves left out (an amount about half of another amount it
--        paid, for a code the rule reduces), however few the full amounts are (full_rate keeps a half that most lines hold)."""
-+        paid, for a code the rule reduces), however few the full amounts are (full_rate keeps a half that most lines hold).
-+        `beside`: amounts of lines left out of `cnt` that a half may be the half of (_few_own)."""
-         if not is_surgical(code):
-             return Counter(cnt)
--        return Counter({a: k for a, k in cnt.items() if not any(b > a and in_band(a / b, HALF_BAND) for b in cnt)})
-+        whole = [*cnt, *beside]
-+        return Counter({a: k for a, k in cnt.items() if not any(b > a and in_band(a / b, HALF_BAND) for b in whole)})
++@pytest.mark.parametrize("first,again,posted,want", [
++    (45, 80, [], 8000), (100, 100, [], 10000), (100, 100, [(1, 100), (1, -100)], 10000), (45, 80, [(1, 45)], 3500)],
++    ids=["nothing_posted", "equal_amounts", "both_posted", "only_the_first_posted"])
++def test_a_takeback_that_nets_its_own_check_is_never_set_off_against_a_later_check(world, tmp_path, first, again, posted, want):
++    """The last review of release 2 (22 Dec 2026). One check pays claim 1 on one 835 and takes it back on another; a later
++    check pays the claim again, and EMA never posted that one. With neither of the first two posted, EMA is square on the
++    first check, but the takeback was offered to the later one as money EMA posted too much: the payment lost that much of its
++    amount, all of it where the two were equal. Only a takeback whose payment EMA did post is still set off against it."""
++    store, lg = world
++    a, b = (remit(store, trace=SPLIT, paid_on="2026-03-17", claims=[_cl(1, d, "22" if d < 0 else "1")]) for d in (first, -first))
++    late = remit(store, trace=NEXT, paid_on="2026-03-24", claims=[_cl(1, again)])
++    rows, ar = _ema(1)
++    load(store, lg, tmp_path, rows + _posts(*posted), ar)
++    run(store)
++    assert got(store, late) == [("post_payment", want)], said(store, late)
++    assert listed(store, a) == listed(store, b) == [], (said(store, a), said(store, b))
++
++
++@pytest.mark.parametrize("one_check", [True, False], ids=["on_two_835s_of_one_check", "on_two_checks"])
++@pytest.mark.parametrize("again,posted,want", [(100, [-100], 10000), (130, [-100], 13000), (100, [-100, 100], None), (100, [], None),
++                                               (130, [], 3000)],
++                         ids=["only_the_takeback", "only_the_takeback_corrected", "both", "neither", "neither_corrected"])
++def test_a_claim_taken_back_and_paid_again_on_one_remittance_lacks_the_payment_ema_left_out(world, tmp_path, one_check, again, posted, want):
++    """The same review. A remittance takes claim 1's $100 back and pays it again. EMA posted the older payment and the takeback,
++    never the new payment, so it holds $0 of the claim while the payer paid it. The two came to $0 on that remittance, so what
++    it left on the claim read as nothing to post: the $100 was on no list (a corrected $130 was). With neither posted, EMA
++    still holds the older $100, and only what the new payment adds is to post."""
++    store, lg = world
++    under = SPLIT if one_check else OLDER
++    older = remit(store, trace=under, paid_on="2026-03-16" if one_check else "2026-03-05", claims=[_cl(1, 100)])
++    tk = remit(store, trace=SPLIT, paid_on="2026-03-17", claims=[_cl(1, -100, "22"), _cl(1, again)])
++    rows, ar = _ema(1)
++    load(store, lg, tmp_path, rows + _posts((1, 100), check=under) + [pay(F.link_no(1), SPLIT, d, posted=D(2026, 4, 21 + i))
++                                                                     for i, d in enumerate(posted)], ar)
++    run(store)
++    assert got(store, tk) == ([("post_payment", want)] if want else []) and listed(store, older) == [], (said(store, older), said(store, tk))
++
++
+ # ------------------------------------------------ G3 (the release review of 22 Dec 2026): two versions of one remittance
+ def _versions(store, *claims, on=("2026-03-20", "2026-03-21")) -> list[str]:
+     """A payer's remittance sent more than once under one number (SPLIT), each version with `claims` of its own. The store
+@@ -2404,6 +2442,29 @@ def test_a_claim_one_check_paid_twice_is_no_version_of_one_remittance(world, tmp
+     assert summary(store)["trace_copy_n"] == 0, summary(store)
  
-     def _own_product_share(self, l, code: str, allowed: int, policy: float, rate: int) -> tuple[int, int] | None:
-         """A later procedure allowed the payer's policy share of its plan product's own full rate (sweep fix 3, P4): the
+ 
++@pytest.mark.parametrize("second", ["2026-03-20", "2026-03-21"], ids=["the_same_day", "a_day_later"])
++@pytest.mark.parametrize("case,posted,want", [
++    ("paid_and_taken_back", [], (8000, 6000)), ("paid_and_taken_back", [(1, 60), (1, -60), (3, 80)], (None, 6000)),
++    ("paid_twice_and_taken_back_once", [], (14000, None)), ("an_older_payment_taken_back", [], (8000, None)),
++    ("the_whole_claim_sent_again", [], (8000, None))],
++    ids=["nothing_posted", "the_first_posted", "one_still_stands", "the_takeback_is_of_an_older_one", "sent_again_whole"])
++def test_a_payment_a_remittance_took_back_itself_is_no_version_of_a_later_one(world, tmp_path, second, case, posted, want):
++    """The last review of release 2 (22 Dec 2026), G3's guard. One 835 of a check pays claim 1 $60 and takes it back itself (and
++    pays claim 3 $80); another 835 of the check pays claim 1 $60. That is the payment made again, not a version of one the
++    payer undid: read as a copy, the $60 was on no list. It is still one payment on two remittances where the first 835 holds
++    another $60 that stands, where its takeback is of an older payment, or where the second carries the takeback too."""
++    store, lg = world
++    if case == "an_older_payment_taken_back":
++        remit(store, trace=OLDER, paid_on="2026-03-05", claims=[_cl(1, 60)])
++    first = [_cl(1, 60), _cl(1, -60, "22"), _cl(3, 80)] + ([_cl(1, 60)] if case == "paid_twice_and_taken_back_once" else [])
++    v1, v2 = _versions(store, first, first[:2] if case == "the_whole_claim_sent_again" else [_cl(1, 60)], on=("2026-03-20", second))
++    rows, ar = _ema(1, 3)
++    load(store, lg, tmp_path, rows + (_posts((1, 60), check=OLDER) if case == "an_older_payment_taken_back" else []) + _posts(*posted), ar)
++    run(store)
++    listed_ = tuple(sum(c for _r, c in got(store, tk)) or None for tk in (v1, v2))
++    assert listed_ == want, (said(store, v1), said(store, v2))
++
++
+ def test_two_versions_that_share_a_takeback_count_it_once(world, tmp_path):
+     """G3. Both versions take $100 of claim 1 back; one also pays claim 2 $50, the other claim 3 $80. EMA posted the
+     takeback once, and claim 3. The $50 is listed in full, and its step says which takeback not to post again."""

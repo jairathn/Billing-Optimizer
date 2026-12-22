@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 05:26:32 +0000
-Subject: [PATCH 6/8] A lesion the second payer denied beside one it paid is
+Subject: [PATCH 06/11] A lesion the second payer denied beside one it paid is
  listed at its own share (finding C)
 
 Two lesions of one code on one day: Blue Cross left $30.00 on each, and Cigna paid one and denied the other. The biller saw

@@ -1,3 +1,82 @@
+b874601272f161e8bfbf20e7536575c1f6de653e 60072d6ca7c000a43b544f5fe0869a4e0910502b f837cc7f130def750baa7c677b487b20449729f2
+Merge r3-second (to f837cc7f): a second payer's denial beside a paper payment, a share EMA does not name, a small paper check
+
+One conflict, in story.py: the drawer's step and the list's short step for a second payer whose first payer's payment is in EMA
+alone are one sentence (_first_eob_says), which now says the amount is the most it can be where EMA does not name the share.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+60072d6ca7c000a43b544f5fe0869a4e0910502b 4bcbee6df26039e3bf5c531442692cc133aef795
+A payer's few lines of a code are read beside each other, a plan's own first, and size a contract-rate line too
+
+What the fresh read of release 2 proved about reading a payer's few PA/NP lines apart from its physicians' (e2596df2):
+
+- A payer that pays its PAs and NPs in full, with one physician's line and one PA's at the same amount, had no amount of its own
+  any more, and the denial was sized by another payer's typical fee. Lines of both that hold one amount are read together again
+  where either is too few alone.
+- An amount that is half of what the others were paid is a second procedure's: it is no longer read as the full rate only
+  because the full one was paid to the other kind of clinician.
+- A PA's or NP's own agreeing lines of a year as near come before the physicians' of an older year cut to 85 percent, and
+  one second procedure's half is no PA/NP amount of the code.
+- An employer plan's own lines come first, whoever performed them: a PA's denial there was sized at what another plan of the payer
+  paid a PA, more than this plan pays a physician.
+- A Medicaid plan's line answered CO-147 (contracted rate not on file) had no size where the year before's five lines were
+  apart: the middle of those lines sizes it, as it sizes the plan's other denials.
+
+The words say whose lines an amount rests on ("2 of its 2 PA/NP lines"). Each part was switched off in a copy and its tests failed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4bcbee6df26039e3bf5c531442692cc133aef795 b3e5dc707d74362379cb1565b720c5525419799f
+Audit: a part refused apart is worth no more than it billed, and a price put on the patient with no usual payment is counted apart
+
+Two false gaps the fresh read of release 2 proved in this week's own fixes:
+
+- The lab's part of a slide paid, the doctor's part refused on a claim of its own and then paid: the payer's usual payment for
+  the code is the whole slide's, so the $35.00 paid of the $50.00 billed was held to half of $90.00 and settled nothing. The worth
+  of the denied units is now capped at what they billed before anything is taken off it.
+- With no usual payment on file, a price the payer put on the patient on the denied line itself was held to half of the
+  charge, which no payer pays, and the line was a gap no list holds. It is counted apart as part paid again, as
+  docs/OPERATIONS.md says.
+
+Both tests fail without the fix, on the three kinds of store.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f837cc7f130def750baa7c677b487b20449729f2 14de62314c48aa8dba06c71d9fcaf80fc3c70074
+A small paper check comes off a denied share and never closes the rest
+
+Cigna denied the $30.00 Blue Cross left, then $10.00 of it came by a check only EMA shows. An earlier commit here (the second payer's own
+later payment closes its denial) kept the item at $30.00 while the self-audit said $20.00, and kept a share on the lists that another
+plan had paid half of by such a check: tests/test_detect_more_money_gaps.py holds both, and they failed. Before that commit, the $10.00
+came off the item and then closed the $20.00 left as Paid.
+
+Now a check only EMA shows that pays under half of the share comes off it: the item asks for $20.00, stays on Work now with the hint
+"Partly paid per EMA", and that check never closes it. The second payer's own check of half or more closes an item already listed as Paid,
+with that check as its proof, as before. Another plan's leaves nothing to ask for: the item leaves under a reason of its own
+(second_share_paid_in_ema). What the patient paid is off the share once: beside a $4.00 check it was counted again, and closed the item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+14de62314c48aa8dba06c71d9fcaf80fc3c70074 358ecc714696e60c3be325a9fea63edd68add19a
+A share EMA does not name is listed as the most it can be (finding G)
+
+EMA showed a $1,000.00 charge with $240.00 paid by Blue Cross on a paper check, and neither an allowed amount nor a write-down. The
+item for Cigna said that Blue Cross "paid and left $760.00" and asked to bill Cigna for it. That $760.00 is all Blue Cross did not pay,
+not the share it left: part of it is a write-down that only its EOB shows.
+
+The item stays listed at EMA's balance. Its title, the drawer, the step and the hint now say that the amount is the most it can be, and
+to check Blue Cross's EOB first. Where EMA holds an allowed amount or a write-down, nothing changes.
+
+The follow-up step of such an item said "when it will pay the the patient's share"; it says "the patient's share" once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b3e5dc707d74362379cb1565b720c5525419799f e184739b9235271f68653d3a45b94a2f38dcaab5 b728217b2b60c1aad141a3c00c287baf27a2274f
 Merge r3-second (to b728217b): two lesions a second payer denied are each worth their own share, and a rest denied again stays listed
 
@@ -23,6 +102,25 @@ The practice's exports write the money of an answer as what the payer allowed (w
 patient), so the item now says "allowed" where that is what the figure is.
 
 Tests: five kinds of denial, on every file that can list the line and on both stores.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+358ecc714696e60c3be325a9fea63edd68add19a b728217b2b60c1aad141a3c00c287baf27a2274f
+A second payer's denial is listed when the first payer paid by a check only EMA shows (finding E)
+
+Blue Cross paid $90.00 by a paper check that no 835 carries, and left $30.00. The biller had an item for Cigna, "second payer never
+billed". When Cigna denied the $30.00 (CO-16) on its remittance, that item left the lists without a word, and the $30.00 was on no
+list.
+
+Now the denial takes the item's place: $30.00, dated by Cigna's own window, with a hint to get Blue Cross's EOB first, since its
+remittance is not on file. The share is EMA's balance after Blue Cross's payment, at most what its allowed amount leaves and at most
+what Cigna denied. Where EMA holds no allowed amount and no write-down, and Cigna's answer names no smaller amount, the item says that
+its amount is the most it can be and to check first. The older item leaves under a reason with its dollars
+(snb_second_answered_835), whatever Cigna answered. An item a person billed stays and works the answer, as before.
+
+Nothing is listed when Cigna paid the share, put it on the patient or owes nothing past Blue Cross's payment, when the patient paid it,
+for a Medicaid plan, or when Blue Cross's check is on a remittance on file that does not hold the visit.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

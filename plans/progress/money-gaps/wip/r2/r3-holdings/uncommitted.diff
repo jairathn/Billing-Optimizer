@@ -1,0 +1,156 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 06b863fbef0e2a6829385c23d2be0073aa450857..8b8dd511d4ff0631a0f0766f58a0a94361e3fd77 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1301,11 +1301,12 @@ dropped.
+   twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
+   never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
+   decided or a gap by the items on its own service that are about its own money. A next payer's line (a second payer never
+-  billed, or its denial of the share, whether or not EMA wrote that denial off) is held only by an item that works that
+-  payer. The first payer's item on the service asks nobody for that share, so neither the item nor a person's decision on
+-  it holds the line. The other way round, an item that bills the second payer for its share, or a credit to give back,
+-  never holds what the first payer still owes on the service. A short payment is not held by another company's item
+-  either, such as the second payer's own denial: only the payer that paid short can pay the rest.
++  billed, or its denial of the share, whether or not EMA wrote that denial off, and whether its remittance is on file or
++  EMA alone shows it) is held only by an item that works that payer. The first payer's item on the service asks nobody for
++  that share, so neither the item nor a person's decision on it holds the line. The other way round, an item that bills the
++  second payer for its share, or a credit to give back, never holds what the first payer still owes on the service. A short
++  payment is not held by another company's item either, such as the second payer's own denial: only the payer that paid
++  short can pay the rest.
+ - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index cc7e776bf1457d43a48e7d5b39b7122a4bac57a3..7eafe3d83f509905c7f93dcb0fb7205e54f7fb88 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6009,7 +6009,7 @@ def _turn_of(category: Any) -> str:
+ 
+ def _line_turn(ln: dict) -> str:
+     """Whose turn a line's money is: its category's (_turn_of), unless its rule says so ('turn': EMA's write-off of a denial
+-    an 835 shows a second payer gave, which is that payer's money: _cov_auto_writeoffs)."""
++    a second payer gave, by its 835 or by EMA's postings alone, which is that payer's money: _cov_auto_writeoffs)."""
+     return ln.get("turn") or _turn_of(ln.get("category"))
+ 
+ 
+@@ -8771,13 +8771,14 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
+         by = facts.denier(key, e["den_first"])
+         dgrp, dkind = facts.group_of(by)
+-        second_medicaid = False
++        second_medicaid = second_on_file = False
+         # the claim's payer as EMA names it, and whether another company than its own denied the line. EMA often posts a
+         # company's plan's denial under the company's general name: one payer, whose plan the claim names
+         on_claim = (grp, kind, {"plan": plan, "payer_name": payer})
+         next_payer = bool(dgrp) and not _same_payer(dgrp, grp) and payer_company(dgrp) != payer_company(grp)
+         if dgrp and not _same_payer(dgrp, grp):
+             sgrp, skind = facts.group_of(e.get("second"))
++            second_on_file = next_payer and bool(sgrp) and _same_payer(dgrp, sgrp)
+             # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
+             # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
+             second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
+@@ -8846,6 +8847,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # counts it again. It is one share, so an item for any next payer that denied it is its work ('second_group')
+         nexts = sorted({g for k in keys for g in facts.second_denied.get(k, ()) if g})
+         of_next = any(not dgrp or _same_payer(g, dgrp) for g in nexts)
++        if not of_next and second_on_file and int(e["ins_paid"] or 0) > 0:
++            # no remittance of that denial is on file, and EMA's postings alone show it: its second payer denied what a
++            # payment left, as detection reads one (ema_checks' other_first). That payer's money all the same
++            of_next, nexts = True, sorted({*nexts, grp})
+         counted = of_next and facts.share_counted(keys)
+         if any(facts.denial_closed(k, lambda who: who[3] == "gone" and _same_payer(who[2], grp)) for k in keys) or (
+                 not dgrp and any(facts.next_closed(k) for k in keys)):
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index cbb2f1d877bbbf43edb44deb0ff9959face18fe7..7bf683e753e23e14c00f6a61b10501e98ab8a39a 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -503,7 +503,8 @@ def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
+         written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
+                     secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
+     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
+-    assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213", 3000, "Medicaid KY")]
++    # (where Blue Cross paid some, the line is kept as the next payer's money, beside Blue Cross's own on the service)
++    assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213|denials|next", 3000, "Medicaid KY")]
+     d = audit(kind.conn, TODAY)["rows"]["denials"]
+     assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 9000)
+ 
+@@ -568,8 +569,8 @@ def test_a_medicaid_second_payer_owes_its_rate_less_the_first_payers_money_whate
+         written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
+                     secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
+     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
+-    assert got == [("ZZ00T0684|2026-03-02|99213", 2500, "Medicaid KY"), ("ZZ00T0685|2026-03-02|99213", 2000, "Medicaid KY"),
+-                   ("ZZ00T0686|2026-03-02|99213", 500, "Medicaid KY")]
++    # (each kept as the next payer's money, beside the first payer's own on the service)
++    assert got == [(f"ZZ00T0{n}|2026-03-02|99213|denials|next", cents, "Medicaid KY") for n, cents in ((684, 2500), (685, 2000), (686, 500))]
+     d = audit(kind.conn, TODAY)["rows"]["denials"]
+     assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (2, 13000)
+ 
+diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
+index 519eb7a313be93571ad3c32b3b09f174aafe68f9..ffb9d20803ec0773a4a591005336685bb6afec7d 100644
+--- a/tests/test_audit_other_money.py
++++ b/tests/test_audit_other_money.py
+@@ -18,12 +18,14 @@ from __future__ import annotations
+ import json
+ import os
+ import sys
++from unittest import mock
+ 
+ import pytest
+ 
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import selfcheck as sc  # noqa: E402
++from tests import test_audit_more_writeoffs as more_writeoffs  # noqa: E402
+ from tests import test_detect_line_left_out as left_out  # noqa: E402
+ from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
+ from tests.test_audit_money_rules import _env, _paid_then_taken, audit, gaps, kind, plus, usual  # noqa: E402,F401  (kind, _env: fixtures)
+@@ -51,15 +53,25 @@ NEXT_PAYERS = dict(FIRST_PAYERS, signal="DENIED_MISSING_INFO", category="denial"
+                    payer_name="OTHERPLAN HEALTH", payment_date="2026-03-27", shortfall_cents=2000)
+ 
+ 
++def _share_denied(c, who: str) -> None:
++    """Bill 690's 99213 (_second_denied_and_written_off), or the same with no remittance of Otherplan's on file ('ema_alone'):
++    EMA's postings alone say that Otherplan, its second payer, denied the $20 Blue Cross left."""
++    if who != "ema_alone":
++        return _second_denied_and_written_off(c, who, 90)
++    real = more_writeoffs.remit
++    with mock.patch.object(more_writeoffs, "remit", lambda *a, **k: None if k.get("status") == "2" else real(*a, **k)):
++        _second_denied_and_written_off(c, "another_plan", 90)
++
++
+ @pytest.mark.parametrize("decided", [False, True], ids=["in_work_now", "let_go"])
+-@pytest.mark.parametrize("who", ["another_plan", "no_payer_named"])
++@pytest.mark.parametrize("who", ["another_plan", "no_payer_named", "ema_alone"])
+ def test_the_first_payers_item_never_holds_a_next_payers_denial_ema_wrote_off(kind, who, decided):
+     """Bill 690's 99213: Blue Cross allowed $50 where it usually pays $90 ($40 short) and left $20, Otherplan denied that $20,
+     and EMA's posting rule wrote it off. The one item on the service asks Blue Cross for its $40 (in Work now, or let go by a
+     person): it holds the $40 alone. Nobody asks Otherplan for the $20, so it is a gap with no item, whether or not EMA names
+-    who denied it."""
++    who denied it, and whether or not Otherplan's own remittance is on file (without it the $20 took the $40's place)."""
+     c = kind.conn
+-    _second_denied_and_written_off(c, who, 90)
++    _share_denied(c, who)
+     add_item(c, "F-first-690", **{**FIRST_PAYERS, **(DECIDED if decided else {})})
+     kind.reopen()
+     a = audit(kind.conn, "2026-05-03")
+@@ -70,17 +82,17 @@ def test_the_first_payers_item_never_holds_a_next_payers_denial_ema_wrote_off(ki
+ 
+ 
+ @pytest.mark.parametrize("item,lst", [({}, "listed"), (DECIDED, "held")], ids=["in_work_now", "let_go"])
+-@pytest.mark.parametrize("who", ["another_plan", "no_payer_named"])
++@pytest.mark.parametrize("who", ["another_plan", "no_payer_named", "ema_alone"])
+ def test_the_next_payers_own_item_holds_its_denial_ema_wrote_off(kind, who, item, lst):
+     """The same $20 with Otherplan's own denial on the lists, or let go by a person: that item holds it, whether or not EMA
+     names who denied it, and never Blue Cross's $40."""
+     c = kind.conn
+-    _second_denied_and_written_off(c, who, 90)
++    _share_denied(c, who)
+     add_item(c, "F-next-690", **{**NEXT_PAYERS, **item})
+     kind.reopen()
+     audit(kind.conn, "2026-05-03")
+     assert (SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, "F-next-690") in lines(kind.conn, lst)
+-    assert not [x for x in lines(kind.conn, "gap") if x[1] == WRITTEN_OFF]
++    assert lines(kind.conn, "gap") == [(SHARE_KEY + "|short_payments", SHORT, 4000, None)]
+ 
+ 
+ def test_a_next_payers_denial_ema_wrote_off_past_its_window_never_names_the_first_payers_item(kind):
