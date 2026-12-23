@@ -1,3 +1,86 @@
+3056277f9dfff6cec325deae6b5fe9902693fc97 1dcd2ddb16cee62c492f55ad91cd3e77a9642a66
+An invented member number no scan can take for a real one
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1dcd2ddb16cee62c492f55ad91cd3e77a9642a66 c821bbcaa43e8a15c4b7633b6745731b0956f7d8
+A takeback item whose money is on no payment on file leaves by name
+
+An earlier release put a recoupment on the claim's largest payment even where it came before
+every payment on file. It is counted on the Data tab as a takeback of a payment not on file.
+Its old item, done or past every date, now leaves with that as its reason. One still to work
+stays for a person.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c821bbcaa43e8a15c4b7633b6745731b0956f7d8 b0fb5200290cb032274bb01c69cdd066bf455de2 66ef72448e5eb702cce905186656825bfda305c1
+Merge a test that the takeback list is the same whatever order the remittances are read in
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b0fb5200290cb032274bb01c69cdd066bf455de2 e490424725a2f3bbf4a78bf09d366f62b80f7a9d
+An expired item names no day to act by
+
+A claim that reached the payer too late is Expired while the days to send an appeal still
+run. Its row counted them down ("20 days left, last chance") and its panel said the window
+closed on a day still to come. The row, the panel, Ask, its lists and the export say why it
+closed, and no day.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+66ef72448e5eb702cce905186656825bfda305c1 f7aba2f4ed7530e7c18021a575928b38363fd375
+A test that the takeback list is the same whatever order the remittances are read in
+
+Ten claims with takebacks, give-backs and double payments, read as dated, with the later
+checks newest first, mixed, and all in one run, on both kinds of store.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e490424725a2f3bbf4a78bf09d366f62b80f7a9d a7470ae232f2c24f37896a3ab11f23d989466b0b f7aba2f4ed7530e7c18021a575928b38363fd375
+Merge the takebacks the payer no longer holds, whatever order its remittances came in
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f7aba2f4ed7530e7c18021a575928b38363fd375 0bf1133e2b55648c0cc3c0d8f7788f92d1e786da
+A takeback the payer no longer holds leaves the list whatever order its remittances came in
+
+Two items stayed on the list for money that is back already, and nothing would ever close
+them. An earlier release could keep two items for one takeback, and the money given back
+closes only one of them: the other now leaves as counted on another payment. And where an
+older remittance, read late, shows the payer had given the money back before it took it,
+the item now leaves as given back, with no recovery recorded, as the money was never short.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a7470ae232f2c24f37896a3ab11f23d989466b0b 28f1491cff37b045f5cee61ae19bb88346fcee5f
+A duplicate refusal leaves once the payment it repeats stands again
+
+A payer paid a service, took the payment back and refused the claim sent again as a
+duplicate: an item. When the payer gave the money back, the refusal repeats a payment that
+stands and nothing is owed on it, yet the self-check put the item back on the list as one
+that disappeared for no reason. It leaves by its name now. One a person works stays theirs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+28f1491cff37b045f5cee61ae19bb88346fcee5f 2884035bccae85eb335a16c66ca3fc56ef70ab89
+Progress's cards open the lists of their own numbers
+
+"Window open" and "Window closed" count what can still be asked for and what expired; their
+lists still held the items done or accepted. Each card opens exactly what it counts now, and
+the Worklist's state box says so in words. Two tests of the netting of takebacks say how the
+same money is carried since each recoupment is put on the payments that add up to it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 2884035bccae85eb335a16c66ca3fc56ef70ab89 bfe2ac799f3cad74c78b7ae6f8ead0a2736b331d 0bf1133e2b55648c0cc3c0d8f7788f92d1e786da
 Merge branch 'b-second' into rel-b
 

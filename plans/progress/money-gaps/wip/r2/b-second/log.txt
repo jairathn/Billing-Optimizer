@@ -1,3 +1,24 @@
+66ef72448e5eb702cce905186656825bfda305c1 f7aba2f4ed7530e7c18021a575928b38363fd375
+A test that the takeback list is the same whatever order the remittances are read in
+
+Ten claims with takebacks, give-backs and double payments, read as dated, with the later
+checks newest first, mixed, and all in one run, on both kinds of store.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f7aba2f4ed7530e7c18021a575928b38363fd375 0bf1133e2b55648c0cc3c0d8f7788f92d1e786da
+A takeback the payer no longer holds leaves the list whatever order its remittances came in
+
+Two items stayed on the list for money that is back already, and nothing would ever close
+them. An earlier release could keep two items for one takeback, and the money given back
+closes only one of them: the other now leaves as counted on another payment. And where an
+older remittance, read late, shows the payer had given the money back before it took it,
+the item now leaves as given back, with no recovery recorded, as the money was never short.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 0bf1133e2b55648c0cc3c0d8f7788f92d1e786da bacd369807454b73982610686dc42bb11d7523ea
 A claim paid twice gives up its first answer before its second
 
