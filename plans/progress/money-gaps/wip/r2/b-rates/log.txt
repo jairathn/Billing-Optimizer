@@ -1,3 +1,18 @@
+765351d4e05d99a5a194d9f63caa3d1e726dd001 2cabb186546a6e91c3c2a239e3a1f66825e5b26f
+Only the payer's own payment in full brings back the item of a payment it took back
+
+The mend before this one read any later payment as the payer paying again. It put
+wrong items on the list: ten units asked for more after a corrected claim of ten,
+after the units came on two lines, after an insurer that comes second paid its
+share, and beside an amount a unit that is only counted. Now one thing counts: the
+same payer allowed the service in full since, on one line. That item closes as paid
+with the money that came, for several units and for a physician's visit paid at the
+PA and NP price, which left the lists in silence too. It is no line of its own in
+any count.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 2cabb186546a6e91c3c2a239e3a1f66825e5b26f 7b758ebd27414fb90e372e106945a4ce1a5989bd
 An item for several units closes as paid when the payer takes its answer back and pays in full
 

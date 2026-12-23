@@ -1,3 +1,79 @@
+61f9cdaeafb0456cc859db5d3b2d028405fb8930 77405e3008d1d5d2b40a32a77aa4ef792ab55b23
+The runbook: Medicaid's refusal of a bill left on the deductible is listed at its own price
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+77405e3008d1d5d2b40a32a77aa4ef792ab55b23 485b51c6f0d2917bc64c96a22a91fc75b6cf0b51
+The weekly check and the item's words are held to Medicaid's refusal of a deductible bill
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+485b51c6f0d2917bc64c96a22a91fc75b6cf0b51 45e08c2052aab0f512edce3353fb443a7d2cbb95 765351d4e05d99a5a194d9f63caa3d1e726dd001
+b-rates' second mend joined: only the payer's own payment in full brings back the item of a payment it took back whole
+
+One taken back in part is still read for what it had left missing.
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+45e08c2052aab0f512edce3353fb443a7d2cbb95 c4d33d35bb44ee55f19e367aed7a0f0344a93052
+A test that units only counted stay counted when part of their payment is taken back
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+765351d4e05d99a5a194d9f63caa3d1e726dd001 2cabb186546a6e91c3c2a239e3a1f66825e5b26f
+Only the payer's own payment in full brings back the item of a payment it took back
+
+The mend before this one read any later payment as the payer paying again. It put
+wrong items on the list: ten units asked for more after a corrected claim of ten,
+after the units came on two lines, after an insurer that comes second paid its
+share, and beside an amount a unit that is only counted. Now one thing counts: the
+same payer allowed the service in full since, on one line. That item closes as paid
+with the money that came, for several units and for a physician's visit paid at the
+PA and NP price, which left the lists in silence too. It is no line of its own in
+any count.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c4d33d35bb44ee55f19e367aed7a0f0344a93052 2b05eb5a4fedb50d8d0a3c1a4cd4582bc15d79e8
+The invented store of the pages' test imports only what it uses
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2b05eb5a4fedb50d8d0a3c1a4cd4582bc15d79e8 d69296334ba1f2cf473b2d458e58ed8dad8402c6
+What the readers found where the second release's rules meet: fifteen faults answered, each with its test
+
+Alerts: the first run of the new rules raised "has been climbing" for payments of several units it had only begun to read.
+The pages: a second insurer's CO-22 after the first one paid says to send the claim as second, not to look for the plan that
+pays first; an expired item no longer says to appeal; a letter under Aetna's two years for a fully insured plan leaves out the
+paragraph for self-funded ones; a first line is never cut inside a bracket; a takeback has no longer window, and the runbook
+says why.
+Counting once: after a payment was taken back in part, the units it was short of and the physician's difference stay asked for,
+the payment that puts the money back is not called paid twice, and money given back in several payments is all counted as
+recovered; a payment given back whole is counted beside a refusal of the share; a refused share leaves by name while the first
+insurer has its whole answer back.
+Medicaid's refusal of a bill left wholly to the deductible is listed whatever claim status it carries.
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 d69296334ba1f2cf473b2d458e58ed8dad8402c6 2104425f2a6478261ac8a8ff7b0fd62ff30cb456 3a5a0975ead2edeea5a407d2185d8bbef671c1fb
 Merge branch 'nx-locks' into rel-b
 
