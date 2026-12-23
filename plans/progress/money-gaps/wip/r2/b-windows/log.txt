@@ -1,3 +1,28 @@
+053266acc09e811e672a7b9a66d2e5e637255454 cf32b8ec1ddd828e0c56791cab1de72e66f73c24
+A fax goes until the day its item's row shows, and the longer window's tests hold each of its rules
+
+- the send reads an appeal's later window from the item itself (late_until), whatever rule put the item where it is: an appeal
+  sent again after its fax failed was refused as closed while its row showed a later window open
+- pieces that changed nothing are gone: the variant of a rule before its date (it names the same longer window), the state beside
+  the rule that filed the item, Medicare's crossovers (none of these payers is Medicare), the bulk test before the bulk rule
+- tests for what no test held: a Started from before the closing, a decision in EMA's note on a contract question, a note of the
+  send the payer already answered, an authorization the claim carried, a claim answered again (as the same claim, as a new one, by
+  another of the payer's products), a limit from the service that ended first, a window the table does not name, the same words in
+  every list of filing dates
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cf32b8ec1ddd828e0c56791cab1de72e66f73c24 a5f060e66de5a619a105700944c210de8439bbf7
+The pages, the export and Ask show the expired items a longer window may still cover, and the archive keeps them
+
+The Worklist's row says what to check and until when, the line of the expired items counts them with their dollars, and a filing
+date choice lists them. Ask counts and names them from the same reading, in days. A bill stays out of the archive while such a
+window is open.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a5f060e66de5a619a105700944c210de8439bbf7 9776a8c4f140d7e8f272941a0cd4f05f81d2b4e0
 The drawer of an expired item says what to check when a longer window may still cover it
 

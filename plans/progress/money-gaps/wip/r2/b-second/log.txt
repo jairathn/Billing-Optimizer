@@ -1,3 +1,32 @@
+374091b82deb4fd50b226ecdd32176770f911609 76fa02ffa94493303ab885ad0db4d3cf07415e2c
+List a payment taken back in part that leaves the service short
+
+A recoupment on a later check that takes only a part of a payment was only
+counted. Where what is left is under the payer's usual amount for the
+service, it is a takeback item of the paying line now, dated and worked
+like a whole one, at the usual amount less what is left and never more
+than was taken. What was missing before the takeback stays the short
+payment's own item.
+
+The payer's other payments of the service count first, on another bill of
+the patient too, and so does what another service of the claim was paid
+above its usual amount. Every other dollar taken in part is counted with
+its reason: still paid, no price on file, a second payer's share, voided,
+on a denial's item, not pursued.
+
+The item closes when the payer pays the difference, corrects the claim or
+gives the money back on a later check. A payment taken back whole closes
+the last way too: that money was never seen as recovered before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+76fa02ffa94493303ab885ad0db4d3cf07415e2c 2a395ff23e03b347c5e80b921ebd397e76ab7086
+The runbook says the weekly check counts Medicaid as the second payer too
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 2a395ff23e03b347c5e80b921ebd397e76ab7086 c05dc8ff5ecf958c6a1b4be0b91c6d0206e384ec
 List the bills left wholly on the patient that only Medicaid could still pay
 

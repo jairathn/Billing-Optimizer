@@ -1,251 +1,395 @@
-diff --git a/plans/tools/ui/checks.js b/plans/tools/ui/checks.js
-index 2eaa86b33ba831cb8ba86884bbb443fc137b3c55..3c1728f5cd35237fbc4ff030e13261787be51159 100644
---- a/plans/tools/ui/checks.js
-+++ b/plans/tools/ui/checks.js
-@@ -36,7 +36,7 @@
-   if (v === undefined || v.startsWith('--')) args[k] = true; else { args[k] = v; i++; }
- }
- const base = (args.base || 'http://127.0.0.1:8771').replace(/\/$/, '');
--const PAGES = (args.pages || 'today,worklist,denials,bundling,downcoding,contracts,fees,faxes,wins,results,progress,data,more,overview,alerts,explorer,payers,policy,providers,calculator,/upload,/setup').split(',');
-+const PAGES = (args.pages || 'today,worklist,denials,bundling,downcoding,contracts,fees,faxes,wins,results,progress,data,more,overview,alerts,explorer,payers,policy,providers,calculator,insurers,/upload,/setup').split(',');
- const SIZES = (args.sizes || '1366x650,1536x730,1400x900,390x844').split(',').map(s => s.split('x').map(Number));
- const THEMES = (args.themes || 'light,dark').split(',');
- const WORK = new Set(['worklist', 'denials', 'bundling', 'downcoding', 'contracts']);
-@@ -169,7 +169,7 @@
-       errors = []; dialogs = 0;
-       const url = name.startsWith('/') ? base + name : base + '/?t=' + Date.now() + '#' + name;
-       try {
--        if (!name.startsWith('/') && (name === 'providers' || name === 'calculator') && args.owner && !unlocked) {
-+        if (['providers', 'calculator', 'insurers'].includes(name) && args.owner && !unlocked) {
-           // the owner's pages open with the owner's password, typed in the Providers page (a reload forgets it)
-           await page.goto(base + '/#providers'); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-           const box = await page.$('#view input[type=password]');
-diff --git a/remitwatch/static/insurers.js b/remitwatch/static/insurers.js
-index a0617ded4f68ff133165476e78f487d239a61afd..017269332b18d54f613dbc975b6c1b61572fdcb2 100644
---- a/remitwatch/static/insurers.js
-+++ b/remitwatch/static/insurers.js
-@@ -74,8 +74,14 @@
- const imFold = (now, key, title, body) => `<details class="dfold" data-fold="${key}"${(now.folds || {})[key] ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
- const imHelp = now => imFold(now, 'how', 'How these figures are worked out', `<p class="im-text">${esc(IM_HOW)}</p>`)
-   + imFold(now, 'cannot', 'What the remittances cannot tell', `<p class="im-text">${esc(IM_CANNOT)}</p>`);
--// a small table that does not sort: its headings (a number's begin with '#') and its rows, already drawn
--const imTable = (heads, rows, cls) => `<div class="scroll"><table class="${cls || 'pvt'}"><thead><tr>${heads.map(h => `<th scope="col"${h[0] === '#' ? ' class="num"' : ''}>${h.replace(/^#/, '')}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
-+// a small table that does not sort: its headings (a number's begin with '#') and its rows, already drawn. On a phone each row
-+// is a card named by its first cell (rw.css, table.im-s), where the headings are out of sight: so each other cell carries its
-+// own, but for one that only a screen reader hears
-+const imTable = (heads, rows, cls) => {
-+  const said = heads.map((h, i) => i && !h.includes('sr-only') ? h.replace(/^#|<[^>]*>/g, '').replace(/"/g, '&quot;') : '');
-+  const labelled = row => { let i = 0; return row.replace(/<td(?=[ >])/g, td => { const h = said[i++]; return h ? `${td} data-label="${h}"` : td; }); };
-+  return `<div class="scroll"><table class="im-s ${cls || 'pvt'}"><thead><tr>${heads.map(h => `<th scope="col"${h[0] === '#' ? ' class="num"' : ''}>${h.replace(/^#/, '')}</th>`).join('')}</tr></thead><tbody>${rows.map(labelled).join('')}</tbody></table></div>`;
-+};
- const imNum = html => `<td class="num">${html}</td>`;
- 
- /* ------------------------------------------------------------------ tables that sort */
-diff --git a/remitwatch/static/providers.js b/remitwatch/static/providers.js
-index abf20244287a08736f00b9f28cf027d4965cb2b7..b9e03ce84243e36b1ed542348931828b538b7524 100644
---- a/remitwatch/static/providers.js
-+++ b/remitwatch/static/providers.js
-@@ -89,6 +89,14 @@
-   clearTimeout(state.pv.idle);
-   if(state.ownerKey) state.pv.idle = setTimeout(() => { pvForget(); render(); }, PV_IDLE_MS);
- }
-+// Once the password is accepted its box is gone, and whoever typed it stood on nothing: the focus goes to the title of the page
-+// that opened, for a keyboard and a screen reader. A reader who has gone on to something else by then keeps their place
-+function pvLand(){
-+  const v = document.getElementById('view'), title = v && v.querySelector('h1, h2'), on = document.activeElement;
-+  if(!title || (on && on !== document.body)) return;
-+  title.tabIndex = -1;
-+  title.focus({preventScroll: true});
-+}
- function pvUnlockForm(v, message){
-   v.classList.remove('busy');
-   const [title, why] = PV_PAGES[state.tab] || PV_PAGES.providers;
-@@ -104,7 +112,8 @@
-     state.ownerKey = key;
-     v.classList.add('busy');
-     state.pv = state.pv || {};
--    api('/api/activity/unlock').then(() => { pvKeyUi(); pvArmIdle(); if(OWNER_TABS.includes(state.tab)) render(); },         // tried with one call, so a wrong try counts once
-+    api('/api/activity/unlock').then(async () => { pvKeyUi(); pvArmIdle();         // tried with one call, so a wrong try counts once
-+      if(OWNER_TABS.includes(state.tab)){ const drawn = render(); pvLand(); await drawn; pvLand(); } },       // (Insurers has its title at once, the others with their figures)
-       err => { pvForget(); if(OWNER_TABS.includes(state.tab) && v.isConnected) pvUnlockForm(v, err.message); });
-   };
-   v.querySelector('#pvKey').focus();
-diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
-index 66b4cf8c5d92098a103739d388d6b1edc617a164..d40321d81858aedc96f1c2cc4d4799e7ac13dd5b 100644
---- a/remitwatch/static/rw.css
-+++ b/remitwatch/static/rw.css
-@@ -2144,7 +2144,7 @@
- .pv-unlock { max-width: 560px; }
- .pv-unlock input { min-width: 240px; }
- 
--.im-page .page-title:focus { outline: none; }              /* a view just opened: its title has the focus, for a screen reader */
-+.im-page .page-title:focus, #view h2[tabindex="-1"]:focus { outline: none; }      /* a view just opened: its title has the focus, for a screen reader */
- .im-back { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
- .im-text { margin: var(--sp-2) 0; max-width: 84ch; font-size: var(--fs-sm); line-height: 20px; color: var(--text-2); }
- .im-line { margin: var(--sp-3) 0; max-width: 84ch; }
-@@ -2257,6 +2257,19 @@
-   .im-page table.im-t tr.im-all > td { border-top: 0; }
-   .im-figs { grid-template-columns: 1fr 1fr; }
- }
-+/* a row of a small table is a card too, as the Calculator's are: its first cell names it, and each other cell has its column's
-+   heading over it, so nothing has to be pushed sideways to be read. On paper a table stays a table */
-+@media screen and (max-width: 640px) {
-+  .im-page .scroll, .im-own .im-every .scroll { width: auto; margin: 0; }
-+  .im-page table.im-s, .im-page table.im-s tbody { display: block; }
-+  .im-page table.im-s thead { display: none; }
-+  .im-page table.im-s tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border); }
-+  .im-page table.im-s td, .im-page table.im-s td:first-child, .im-page table.im-s td:last-child { display: block; min-width: 0; max-width: none; padding: 0; border: 0; background: none;
-+    text-align: left; white-space: normal; overflow-wrap: anywhere; }
-+  .im-page table.im-s td:first-child { grid-column: 1 / -1; }
-+  .im-page table.im-s td:empty { display: none; }
-+  .im-page table.im-s td[data-label]::before { content: attr(data-label); display: block; color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-regular); }
-+}
- @media print {
-   @page meeting { size: landscape; margin: 12mm; }         /* eleven columns: this sheet alone lies on its side */
-   main#view:has(.im-sheet) { max-width: none; padding: 0; }
-diff --git a/tests/insurers_view_check.js b/tests/insurers_view_check.js
-index 1207684ef399aab5c07fe50a96fec73e2697ec85..25ca6cfc314bf3c7e17046da8b43273cc0dd709e 100644
---- a/tests/insurers_view_check.js
-+++ b/tests/insurers_view_check.js
-@@ -2,8 +2,10 @@
- // of tests/imap_world.py: every view, every case with something missing, the sheet's half for the insurer and its file, and
- // the lock. Run by tests/test_desk.py: node insurers_view_check.js <static dir>. Prints {checks: {name: [ok, detail]}, words}.
- // With the word "layout" after the folder it draws the same views in Chromium, as wide as a laptop and a phone show them, and
--// checks that nothing sticks out of the page and that no code is broken in two. Exit 1 when one check is wrong. Everything
--// here is invented.
-+// checks that nothing sticks out of the page and that no code is broken in two; that on a phone no table has to be pushed
-+// sideways and each figure stands under its column's own heading; and where the focus goes once the password is accepted.
-+// A folder named after "layout" gets a picture of each view, for a person's own look. Exit 1 when one check is wrong.
-+// Everything here is invented.
- const fs = require('fs'), vm = require('vm'), path = require('path');
- const dir = process.argv[2], read = f => fs.readFileSync(path.join(dir, f), 'utf8');
- const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'imap_answers.json'), 'utf8'));
-@@ -72,27 +74,54 @@
-     Object.assign(b.rows[1], {price_from: 'few', price_cents: 3000, price_lines: 8, price_share: 0.5});
-     Object.assign(b.rows[2], {price_from: 'differ', price_cents: null, amounts: {n: 5, middle_from_cents: 7000, middle_to_cents: 7500,
-       rows: [[7000, 11], [7500, 5], [7600, 3]].map(([per_cents, lines]) => ({per_cents, lines}))}}); })));
-+  let tables = 0;
-   const draw = async name => {
-     for(const [screen, wide, tall, room] of [['laptop', 1280, 900, '984px'], ['phone', 390, 844, 'auto']]){
-       const p = await browser.newPage({viewport: {width: wide, height: tall}});
-       await p.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><main id="view" style="margin:0;max-width:none"><div style="width:${room}">${s.html}</div></main></body></html>`);
--      const seen = await p.evaluate(() => {
-+      const seen = await p.evaluate(phone => {
-+        document.querySelectorAll('#view details').forEach(d => { d.open = true; });       // what a fold holds has to fit as well
-         const page = document.querySelector('#view > div').getBoundingClientRect(), scrolls = e => { for(; e.id !== 'view'; e = e.parentElement) if(/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
-         const lines = e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
-         const drawn = [...document.querySelectorAll('#view > div *')].filter(e => e.getClientRects().length && !e.closest('.sr-only'));
-         return {out: drawn.filter(e => e.getBoundingClientRect().right > page.right + 1 && !scrolls(e)).map(e => e.tagName + '.' + e.className + ': ' + e.textContent.slice(0, 80)).slice(0, 5),
--          codes: drawn.filter(e => e.matches('.im-code')).length, broken: drawn.filter(e => e.matches('.im-code') && lines(e) > 1).map(e => e.textContent)};
--      });
--      ok(`${name}_on_a_${screen}`, !seen.out.length && !seen.broken.length, JSON.stringify(seen));
-+          codes: drawn.filter(e => e.matches('.im-code')).length, broken: drawn.filter(e => e.matches('.im-code') && lines(e) > 1).map(e => e.textContent),
-+          // a phone: what has to be pushed sideways to be read, and the cells of the small tables that do not say what they are
-+          pushed: phone ? [document.documentElement, ...document.querySelectorAll('#view *')].filter(e => e.scrollWidth > e.clientWidth + 1 && (e.matches('html') || /auto|scroll/.test(getComputedStyle(e).overflowX)))
-+            .map(e => `${e.tagName}.${e.className}: ${e.scrollWidth} in ${e.clientWidth}: ${e.textContent.slice(0, 60)}`) : [],
-+          tables: document.querySelectorAll('#view .scroll table').length,
-+          unsaid: phone ? [...document.querySelectorAll('#view .scroll table')].flatMap(t => { const heads = [...t.tHead.rows[0].cells];
-+            return [...t.tBodies[0].rows].flatMap(r => [...r.cells].slice(1).filter((c, i) => { const over = getComputedStyle(c, '::before');
-+              if(!c.textContent) return c.getClientRects().length;                          // a heading over nothing: a cell with nothing in it is not drawn
-+              if(heads[i + 1].querySelector('.sr-only')) return over.content !== 'none';     // a heading that only a screen reader hears
-+              return over.content !== JSON.stringify(heads[i + 1].textContent) || over.display !== 'block' || lines(c) > 6; }))
-+              .map(c => c.dataset.label + ': ' + c.textContent.slice(0, 60)); }).slice(0, 5) : [],
-+          cards: [...document.querySelectorAll('#view .scroll table')].filter(t => (getComputedStyle(t).display === 'block') !== phone || (t.tHead.getClientRects().length > 0) === phone).length,
-+          // a card is named by its first cell: all across it, and the only one that stands out
-+          unnamed: phone ? [...document.querySelectorAll('#view .scroll tbody tr:not(.im-all)')].filter(r => { const [a, b] = r.cells, w = e => Number(getComputedStyle(e).fontWeight);
-+            return a.getBoundingClientRect().width < r.getBoundingClientRect().width - 1 || w(a) <= w(b); }).map(r => r.textContent.slice(0, 60)).slice(0, 5) : []};
-+      }, screen === 'phone');
-+      await p.emulateMedia({media: 'print'});        // paper is wide enough for a table, whatever it is printed from
-+      seen.paper = await p.evaluate(() => [...document.querySelectorAll('#view .scroll table')].filter(t => getComputedStyle(t).display !== 'table').length);
-+      await p.emulateMedia({media: null});
-+      if(process.argv[4]) await p.screenshot({path: path.join(process.argv[4], `${name}-${screen}.png`), fullPage: true});
-+      // a card holds whatever a practice writes in it: a long name of an office, a word without an end
-+      if(screen === 'phone') seen.burst = await p.evaluate(() => { const cells = [...document.querySelectorAll('#view .scroll tbody td')].filter(c => c.textContent && !c.querySelector('button'));
-+        cells.forEach(c => { c.textContent = 'Invented Skin and Surgery Center of the Northern Counties ' + 'x'.repeat(70); });
-+        return cells.filter(c => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right + 1).map(c => `${c.closest('table').className}, cell ${c.cellIndex}`).slice(0, 5); });
-+      ok(`${name}_on_a_${screen}`, !seen.out.length && !seen.broken.length && !seen.pushed.length && !seen.unsaid.length && !seen.cards && !seen.paper && !seen.unnamed.length && !(seen.burst || []).length, JSON.stringify(seen));
-+      tables += seen.tables;
-       if(name === 'plan') ok(`its_codes_are_seen_on_a_${screen}`, seen.codes > 8, seen.codes);
-       await p.close();
-     }
-   };
-   await s.open(); await draw('list');
-   await s.press('data-im="plan"', MAPLE); await s.press('data-im="all"'); await draw('plan');
--  await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
--  await s.press('data-im="code"'); await draw('code');
-+  await s.press('data-im="items"'); await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
-+  await s.press('data-im="lines"', 'data-who="1000000011"', 'data-office="Office B"'); await draw('lines');
-+  await s.press('data-im="back"'); await s.press('data-im="code"'); await draw('code');
-   const m = s; await m.ctx.imGo({view: 'sheet', plan: MAPLE}); await draw('sheet');
-+  ok('the_small_tables_are_drawn', tables > 20, tables);
-   // the Ask box over the page: each first question is whole inside its button
-   for(const [screen, wide, tall] of [['laptop', 1280, 900], ['phone', 390, 844]]) for(const tab of ['insurers', 'today']){
-     const p = await browser.newPage({viewport: {width: wide, height: tall}});
-@@ -106,9 +135,42 @@
-     ok(`first_questions_of_${tab}_on_a_${screen}`, seen.n === 4 && !seen.out.length, JSON.stringify(seen));
-     await p.close();
-   }
-+  await lands(browser);
-   await browser.close();
- }
- 
-+// The whole site, with the owner's pages locked. A right password takes its box away, and the focus was left on nothing: it goes
-+// to the title of the page it opened, but not away from a reader who has gone on to something else by then
-+async function lands(browser){
-+  for(const [name, tab, title] of [['insurers', 'insurers', 'Insurers'], ['providers', 'providers', 'Providers'], ['calculator', 'calculator', 'Collections calculator'], ['gone_on', 'insurers', '']]){
-+    const p = await browser.newPage(), thrown = [], held = [];
-+    p.on('pageerror', e => thrown.push(e.message));
-+    await p.route('**/*', async r => {
-+      const u = new URL(r.request().url()), at = u.pathname, json = (body, status) => r.fulfill({status: status || 200, json: body});
-+      if(u.hostname !== 'site.invalid') return r.abort();       // (the chart library: nothing here draws a chart)
-+      if(at === '/' || at.startsWith('/static/')){ const f = at === '/' ? 'index.html' : at.slice(8);
-+        return r.fulfill({contentType: {js: 'text/javascript', css: 'text/css', html: 'text/html'}[f.split('.').pop()] || 'application/octet-stream', body: fs.readFileSync(path.join(dir, f))}); }
-+      if(at === '/api/meta') return json({providers: {locked: true}});
-+      if(at === '/api/activity/unlock') return Object.values(r.request().headers()).includes('invented owner words') ? json({ok: true}) : json({detail: "That is not the owner's password."}, 403);
-+      if(at.startsWith('/api/activity/')) return json({ready: false, message: 'No figures in this test.'});
-+      const a = (Object.entries(all).find(([k]) => norm(k) === norm(at + u.search)) || [])[1];
-+      if(a && name === 'gone_on') await new Promise(go => held.push(go));
-+      return a ? json(a.body, a.status) : json({detail: 'not in the test'}, 404);
-+    });
-+    await p.goto('http://site.invalid/#' + tab); await p.waitForSelector('#pvKey');
-+    const on = () => p.evaluate(() => { const e = document.activeElement; return e.id || (!e.closest('#view') ? e.tagName : e.textContent + (getComputedStyle(e).outlineStyle === 'none' ? '' : ', in a ring')); });
-+    await p.fill('#pvKey', 'something else'); await p.press('#pvKey', 'Enter'); await p.waitForSelector('.pv-unlock .sev-medium');
-+    const again = await on();
-+    await p.fill('#pvKey', 'invented owner words'); await p.press('#pvKey', 'Enter'); await p.waitForSelector('#pvKey', {state: 'detached'});
-+    let early = name;
-+    if(name === 'gone_on'){ await p.waitForSelector('.loading-line'); early = await on(); await p.focus('#claimFind'); while(!held.length) await p.waitForTimeout(20); held.forEach(go => go()); await p.waitForSelector('.im-t'); }
-+    await p.waitForTimeout(400);
-+    const now = await on();
-+    ok(`the_focus_after_the_password_${name}`, again === 'pvKey' && now === (title || 'claimFind') && (name !== 'gone_on' || early === 'Insurers') && !thrown.length, JSON.stringify({again, early, now, thrown}));
-+    await p.close();
-+  }
-+}
+diff --git a/README.md b/README.md
+index de1f037bd2cf0f0e354cfd11c0b337774d50451e..ae3006ac0a83b0ecc16feeea67c620ac18644afa 100644
+--- a/README.md
++++ b/README.md
+@@ -21,7 +21,7 @@
+ | Rates | What each insurer allows per unit of each code and what the practice actually collects, by payer and plan type (PPO, HMO, Medicare Advantage, Medicaid and the rest), searchable by code, insurer and plan. Collected is the insurer's payment plus the patient's share; when it falls short of the allowed amount the tab gives the reason the remittance names (Medicare's sequestration and quality adjustments, other named reductions) and counts in red what came up short with no reason given. Each row shows this year's median allowed and that as a share of what Medicare Part B allowed for the code. Every remittance line is counted once, in the table or in the reason it was left out, and the counts add up to the store's lines and paid dollars to the cent (rebuilt with the provider tables) |
+ | Insurers (owner only) | What each insurer and each of its plans pays for every code, read from its own payments at full price, with physicians apart from PAs and NPs and the office apart from a facility, beside Medicare's published fee and the middle of the practice's other insurers. Each plan shows its percent of Medicare's fee, what the last 12 months' services would allow at Medicare's fee (or at any percent of it, at the middle of your other insurers, or at one plan's prices), the codes that make most of the money, the prices that moved since last year and its short payments still open. A plan opens down to one clinician at one office and to the payments behind a price. A meeting sheet prints in two halves: one to hand to the insurer, which never names another insurer or a clinician, and one for you only. A plan with fewer than 11 patients is added up with others and never named. Opens with the owner's password |
+ | Providers | What each clinician is doing, read from the same remittances: clinic days, patients seen per clinic day and per week (by office state where the practice works in more than one), new patients, the size of each panel and how many of last year's patients came back (established patients apart from first-time ones), visit levels on visits with no procedure, biopsy rates within Medicare and within everyone else, how often a first biopsy led to a skin cancer treated here, what a visit is allowed, and how many patients treated for a skin cancer have not been seen for a year. A second panel covers recent weeks from the EMA charge exports and will not count a day until that clinician's bills for it can exist. Weeks in which a payer's remittances went missing are flagged. The tab can be kept for the owner behind a second password typed into it (`REMITWATCH_OWNER_PASSWORD`) |
+-| Who and what | Any finding family broken down by provider, payer, plan, billed code, billed-to-paid pair, modifier, place of service, location, diagnosis, month and more, one or two at a time, with the number of lines billed beside each count so a rate is always shown |
++| Who and what | Any finding family broken down by provider, payer, plan, billed code, billed-to-paid pair, modifier, place of service, location, diagnosis, month and more, one or two at a time, with the number of lines billed beside each count so a rate is always shown. Open is what can still be asked for, and Expired beside it is past every date to ask for it; a click on a figure lists its items |
+ | Alerts | Ramp, slow climb, restart after a quiet period, new behavior, one provider singled out, rate cuts, new reason codes, deadlines, stopped feed, and a big change in one run (on top of every page until acknowledged). By email and optional webhook, with no patient data |
+ | Progress | Statuses (open, in progress, appealed, paid, lost), dollars paid back by month on listed items (worked or not; Results counts what RemitWatch recovered), share paid back by payer, downcoded visits per 100 by payer over time |
+ | Results: the scoreboard since Jan 1, 2026 | Every week from the week holding Jan 1, 2026 (the week of Monday Dec 29, 2025, counted from Jan 1 on) to this week, newest first, and on into every later year with no reset and no week dropped: items worked, money back (with the part that came after RemitWatch flagged the item), lost to deadlines, at risk in the next 14 days, and given up without a decision. A "Since Jan 1, 2026" line gives each column's total. Every figure opens the items behind it and says on hover what it counts and where it comes from (docs/OPERATIONS.md, "The Results scoreboard"). A week freezes two weeks after it ends and keeps its figures, with today's reading beside them where something moved since; a week that ended before RemitWatch's first run is worked out from the files each time and says so. The weekly email and report give each total in one line. Items worked is the least that was done, never more: EMA's A/R keeps only the newest note of a line, so work between two pulls can be missed. The owner's decision of Nov 29, 2026. The owner's work is in none of these figures: one line under them gives the owner's open questions and what their windows took since Jan 1, 2026 |
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index ce1bbf48711e2f507cc37bb0c5fdd48a1f420604..c9dcb7278445a609c737156484288d8001344c69 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -695,9 +695,13 @@
+     out["by_year"] = rows(f"SELECT year, category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY year, category ORDER BY year", tuple(params))
+     out["by_month"] = rows(f"SELECT substr(COALESCE(service_date, payment_date),1,7) month, category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND COALESCE(service_date, payment_date) >= '2023-01' GROUP BY 1,2 ORDER BY 1", tuple(params))
+     out["by_provider"] = rows(f"SELECT rendering_provider_npi npi, MAX(rendering_provider_name) name, MAX(provider_tier) tier, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND rendering_provider_npi IS NOT NULL GROUP BY rendering_provider_npi ORDER BY shortfall_cents DESC LIMIT 20", tuple(params))
+-    # what a biller can appeal or correct: the owner's work is out (a repricing request's 'appeal' is the owner's question)
+-    out["by_actionable"] = rows(f"SELECT actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND NOT {owner_work_sql()} "
++    # what a biller can appeal or correct: the owner's work is out (a repricing request's 'appeal' is the owner's question),
++    # and what of it is past every date to ask for it is said apart, as it is of every dollar here (`expired`)
++    gone = f"({_still_open('who')} AND {_gone()})"
++    out["by_actionable"] = rows(f"SELECT actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents, COALESCE(SUM({gone}),0) expired_n, "
++                                f"COALESCE(SUM(CASE WHEN {gone} THEN shortfall_cents END),0) expired_cents FROM findings WHERE {w} AND NOT {owner_work_sql()} "
+                                 "GROUP BY actionable ORDER BY shortfall_cents DESC", tuple(params))
++    out["expired"] = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE {w} AND {gone}", tuple(params))
+     out["by_handling"] = rows(f"SELECT COALESCE(ema_handling,'unknown') ema_handling, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY 1 ORDER BY shortfall_cents DESC", tuple(params))
+     out["resolved_by_later_remit"] = one("SELECT COUNT(*) n, SUM(recovered_cents) shortfall_cents FROM findings WHERE status='resolved' AND auto_note IS NOT NULL")
+     # an item the rules no longer find (stale: kept only for its notes and history) is in no total, so not in these either
+diff --git a/remitwatch/ask_rates.py b/remitwatch/ask_rates.py
+index 5368d364ce0597da737da7015831f90f22ee8bab..c8cfb5c2af22bb1c6b3d6eeee08c75d5851d463b 100644
+--- a/remitwatch/ask_rates.py
++++ b/remitwatch/ask_rates.py
+@@ -634,14 +634,19 @@
+     def sig(names: tuple) -> int:
+         return sum(r["shortfall_cents"] or 0 for r in s.get("by_signal") or [] if r["signal"] in names)
+     act = {r["actionable"]: r for r in s.get("by_actionable") or []}
 +
- (async () => {
-   if(process.argv[3] === 'layout'){ await layout(); return finish(); }
-   // Paper takes the meeting sheet alone: any other view can point at a clinician or at a few patients, and says one sentence
-diff --git a/tests/test_desk.py b/tests/test_desk.py
-index 1aa4ed05f128b7171cc7f4195b87b1fe38f582f6..148a077fe22a952827fb00038a41c8643be439a4 100644
---- a/tests/test_desk.py
-+++ b/tests/test_desk.py
-@@ -1122,7 +1122,10 @@
++    def left(what: str, count: str) -> dict:        # the page's: without what is past every date to ask for it, which it names beside
++        r = act.get(what) or {}
++        return {"dollars": _dollars((r.get("shortfall_cents") or 0) - (r.get("expired_cents") or 0)),
++                count: (r.get("n") or 0) - (r.get("expired_n") or 0), "expired_dollars": _dollars(r.get("expired_cents"))}
+     dl = {r["bucket"]: r for r in s.get("deadlines") or []}
+-    app, fix, d30, exp = act.get("appeal") or {}, act.get("correct_and_resubmit") or {}, dl.get("due_30d") or {}, dl.get("expired") or {}
++    d30, exp = dl.get("due_30d") or {}, dl.get("expired") or {}
+     owner = s.get("owner_work") or {}
+     later = s.get("resolved_by_later_remit") or {}
+     tiles = [{"tile": TILES[0], "dollars": _dollars(sum(r["shortfall_cents"] or 0 for r in s.get("by_category") or [])),
+-              "words": "all categories"},
+-             {"tile": TILES[1], "dollars": _dollars(app.get("shortfall_cents")), "findings": app.get("n") or 0},
+-             {"tile": TILES[2], "dollars": _dollars(fix.get("shortfall_cents")), "lines_to_resubmit": fix.get("n") or 0},
++              "words": "all categories", "of_it_expired_dollars": _dollars((s.get("expired") or {}).get("cents"))},
++             {"tile": TILES[1], **left("appeal", "findings")},
++             {"tile": TILES[2], **left("correct_and_resubmit", "lines_to_resubmit")},
+              {"tile": TILES[3], "dollars": _dollars((cat.get("contract") or 0) - sig(("CHARGE_BELOW_RATE",))), "words": "commercial and MA rates"},
+              {"tile": TILES[4], "dollars": _dollars(cat.get("bundling")), "words": "E/M, add-ons, Mohs stages"},
+              {"tile": TILES[5], "dollars": _dollars((cat.get("denial") or 0) - sig(("NO_ANSWER", "REJECTED_PRE_PAYER"))),
+@@ -649,7 +654,7 @@
+              {"tile": TILES[6], "dollars": _dollars(cat.get("downcoding")), "words": "code or level reduced"},
+              {"tile": TILES[7], "dollars": _dollars(cat.get("fees")), "words": "PLB withholds"},
+              {"tile": TILES[8], "dollars": _dollars(d30.get("shortfall_cents")), "appeals": d30.get("n") or 0,
+-              "expired_dollars": _dollars(exp.get("shortfall_cents"))}]
++              "date_passed_dollars": _dollars(exp.get("shortfall_cents"))}]
+     if owner.get("n"):
+         tiles.append({"tile": TILES[9], "dollars": _dollars(owner.get("cents")), "items": owner["n"],
+                       "words": "open, settled once with the payer or the vendor; in none of the figures beside it"})
+@@ -672,7 +677,7 @@
+                         for r in s.get("by_payer") or []],
+            "by_month_of_service": [{"month": m, "by_category": months[m]} for m in newest[:MAX_MONTHS]],
+            "deadlines": {"words": "the billers' appeals and corrections still open, by when their windows close; the owner's work is out",
+-                         **{b: {"findings": (dl.get(b) or {}).get("n") or 0, "dollars": _dollars((dl.get(b) or {}).get("shortfall_cents"))}
++                         **{"date_passed" if b == "expired" else b: {"findings": (dl.get(b) or {}).get("n") or 0, "dollars": _dollars((dl.get(b) or {}).get("shortfall_cents"))}
+                             for b in ("expired", "due_30d", "due_90d", "later")}},
+            "owner_line": {"words": OWNER_WORK_WORDS, "items": owner.get("n") or 0, "dollars": _dollars(owner.get("cents"))},
+            "context": [{"signal": r["signal"], "words": _words(r["signal"]), "year": r["year"], "dollars": _dollars(r["shortfall_cents"])}
+diff --git a/remitwatch/report.py b/remitwatch/report.py
+index b1d46a4e3955bcc2fbf4657077412ccaaa5de081..64eed88a0c4d857d4260948ae533e3800e38bc9e 100644
+--- a/remitwatch/report.py
++++ b/remitwatch/report.py
+@@ -52,8 +52,8 @@
  
- def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen():
-     """Every view of the page drawn in Chromium at 1280 and at 390 px (the same file with the word "layout"): nothing ends
--    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps."""
-+    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps. On the
-+    phone nothing at all scrolls sideways, not even a table in a box of its own: each row of a small table is a card, and each
-+    cell but the first has its column's heading over it. After the owner's password the focus is on the title of the page it
-+    opened (Insurers, Providers, Calculator), not on a box that is gone."""
-     import shutil
-     import subprocess
-     node = shutil.which("node")
-@@ -1133,7 +1136,7 @@
-                        capture_output=True, text=True, timeout=180)
-     assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
-     out = json.loads(r.stdout)
--    assert out["checks"] == 16 and out["wrong"] == {}
-+    assert out["checks"] == 23 and out["wrong"] == {}
+ # The words of the weekly summary (DESIGN 2.2 and P14, unit ui-words): a status as the pages say it, what an item is in
+ # words (never its rule's code name), counts with their noun, and one date format. Every figure is the one it was.
+-STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go",
+-                "reported": "Listed by mistake"}
++STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "expired": "Expired (past every date to ask for it)",
++                "resolved": "Paid", "lost": "Lost", "dismissed": "Let go", "reported": "Listed by mistake"}
  
  
- def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
+ def say_what(signal: str | None) -> str:
+@@ -106,7 +106,12 @@
+     own = owner_work_sql()
+     # a person's report that an item was listed by mistake is a row of its own, never Paid or Sent (remitwatch.mistakes)
+     reported = mistakes_sql(store)
+-    prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
++    # what is past every date to ask for it is a row of its own too, never money still to do, started or sent; an item a
++    # person took up since the run is theirs again (todo_sql)
++    from .states import todo_sql
++    states = "work_state" in {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
++    gone = f"(status IN ('open','in_progress','appealed') AND work_state='expired' AND NOT {todo_sql(store.conn, today)})" if states else "0"
++    prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' WHEN {gone} THEN 'expired' ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
+                         SUM(recovered_cents) rec FROM findings
+                  WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0
+                    AND NOT (status IN ('open','in_progress','appealed') AND {own}) GROUP BY 1""")
+@@ -114,7 +119,7 @@
+     lines.append("## Items by status")
+     lines.append("| status | items | dollars |")
+     lines.append("|---|---:|---:|")
+-    for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed", "reported"):
++    for st in STATUS_WORDS:
+         if st in by:
+             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
+     lines.append("")
+diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
+index 88da48ffc1f71c081e42babf7049def6ff40721e..39e410a5f6c3d70b13209729ecb03d6be725a297 100644
+--- a/remitwatch/static/index.html
++++ b/remitwatch/static/index.html
+@@ -296,19 +296,21 @@
+ async function overview(v){
+   const s = state.summary, cat = sumBy(s.by_category,'category');
+   const appealable = s.by_actionable.find(r=>r.actionable==='appeal')||{}, fix = s.by_actionable.find(r=>r.actionable==='correct_and_resubmit')||{};
++  // what can be appealed or corrected is said without what is past every date to ask for it, which stands beside it
++  const left = r => ({n:(r.n||0) - (r.expired_n||0), cents:(r.shortfall_cents||0) - (r.expired_cents||0)}), gone = r => r.expired_n ? ' · expired '+money(r.expired_cents) : '';
+   const dl = Object.fromEntries(s.deadlines.map(d=>[d.bucket,d]));
+   const hot = (state.alertsNew||[]).filter(a=>a.severity!=='info').slice(0,4);
+   v.innerHTML = `${hot.length?`<div class="panel" style="margin-top:0"><h2>New alerts</h2>${hot.map(a=>`<div class="small"><span class="sev-${a.severity}">●</span> ${esc(a.title)}</div>`).join('')}<div class="small"><a id="goAlerts" href="#alerts">Open alerts</a></div></div>`:''}
+   <div class="grid kpis">
+-    ${kpi('Identified leakage', money(total(s.by_category)), 'all categories, '+(state.status==='all'?'all':'open')+' findings', 'overview')}
+-    ${kpi('Appealable', money(appealable.shortfall_cents), (appealable.n||0).toLocaleString()+' findings', 'appeals')}
+-    ${kpi('Correctable billing errors', money(fix.shortfall_cents), (fix.n||0).toLocaleString()+' lines to resubmit', 'appeals')}
++    ${kpi('Identified leakage', money(total(s.by_category)), 'all categories, '+(state.status==='all'?'all':'open')+' findings'+((s.expired||{}).n?' · of it expired '+money(s.expired.cents):''), 'overview')}
++    ${kpi('Appealable', money(left(appealable).cents), left(appealable).n.toLocaleString()+' findings'+gone(appealable), 'appeals')}
++    ${kpi('Correctable billing errors', money(left(fix).cents), left(fix).n.toLocaleString()+' lines to resubmit'+gone(fix), 'appeals')}
+     ${kpi('Contract gap vs Medicare', money((cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))), 'every year on file; one year is on Insurers', 'contracts')}
+     ${kpi('Bundled away', money(cat.bundling), 'E/M, add-ons, Mohs stages', 'bundling')}
+     ${kpi('Denied, never paid', money((cat.denial||0) - total(sigRows(['NO_ANSWER','REJECTED_PRE_PAYER']))), 'lines and whole claims; not claims unanswered or rejected before the payer', 'denials')}
+     ${kpi('Downcoded', money(cat.downcoding), 'code or level reduced', 'downcoding')}
+     ${kpi('Fees and takebacks', money(cat.fees), 'PLB withholds', 'fees')}
+-    ${kpi('Due in 30 days', money((dl.due_30d||{}).shortfall_cents), ((dl.due_30d||{}).n||0)+' appeals · expired '+money((dl.expired||{}).shortfall_cents), 'appeals')}
++    ${kpi('Due in 30 days', money((dl.due_30d||{}).shortfall_cents), ((dl.due_30d||{}).n||0)+' appeals · date passed '+money((dl.expired||{}).shortfall_cents), 'appeals')}
+     ${(s.owner_work||{}).n ? kpi('Contract questions for the owner', money(s.owner_work.cents), s.owner_work.n.toLocaleString()+' open, settled once with the payer or the vendor; in none of the figures beside it', 'contracts') : ''}
+     ${kpi('Paid on a later remittance', money((s.resolved_by_later_remit||{}).shortfall_cents), ((s.resolved_by_later_remit||{}).n||0)+' lines paid on a later remittance, worked or not, closed by the rules (Results counts as recovered only money paid after work in RemitWatch)', 'denials')}
+   </div>
+diff --git a/tests/open_expired_browser.js b/tests/open_expired_browser.js
+index d980dce32779a277cedd7a84412be2e324da3a36..42a88a6dde08f1c754feff7357ed18d2d05d4c1b 100644
+--- a/tests/open_expired_browser.js
++++ b/tests/open_expired_browser.js
+@@ -12,6 +12,8 @@
+ //   who_export     the export of a figure's list holds as many findings as the list
+ //   pay_figures    Payers & rates, both tables: every figure of every row, the owner's work too
+ //   pay_worklist   a payer's name opens its Worklist
++//   overview       the tiles Appealable and Correctable billing errors leave out what expired and name it; so does the total
++//   other_tables   Progress by payer and the three tables of Downcoding draw the same two columns, split the same way
+ //   focus          a press moves the focus to the heading of the list it opened, which names the figure
+ //   sideways       neither page scrolls sideways, at a desk or on a phone
+ const { chromium } = require('playwright');
+@@ -144,6 +146,29 @@
+     const name = await page.locator('#byPayer [data-p]').first().textContent();
+     await page.locator('#byPayer [data-p]').first().click(); await page.waitForFunction(() => location.hash === '#worklist');
+     say('pay_worklist', (await page.evaluate(() => state.filt.worklist.payer)) === name, name);
++    // -------------------------------------------------------------------------------------------------- the Overview
++    await go(page, 'overview'); await choose(page, '#statusSel', 'open');
++    const seen = await page.$$eval('.kpi', ks => Object.fromEntries(ks.map(k => [k.querySelector('.l').textContent, [k.querySelector('.v').textContent, k.querySelector('.s').textContent]])));
++    const sum = await page.evaluate(() => ({ act: Object.fromEntries(state.summary.by_actionable.map(r => [r.actionable, r])), all: state.summary.expired, dollars: [...state.summary.by_category].reduce((a, r) => a + r.shortfall_cents, 0) }));
++    const usd = c => '$' + Math.round(c / 100).toLocaleString('en-US');
++    for (const [tile, what, word] of [['Appealable', 'appeal', 'findings'], ['Correctable billing errors', 'correct_and_resubmit', 'lines to resubmit']]) {
++      const r = sum.act[what], [v, s] = seen[tile];
++      say('overview', r.expired_n > 0 && v === usd(r.shortfall_cents - r.expired_cents) && s === `${r.n - r.expired_n} ${word} · expired ${usd(r.expired_cents)}`, `${tile}: ${v}, ${s}, of ${JSON.stringify(r)}`);
++    }
++    say('overview', seen['Identified leakage'][0] === usd(sum.dollars) && seen['Identified leakage'][1] === `all categories, open findings · of it expired ${usd(sum.all.cents)}`, JSON.stringify(seen['Identified leakage']));
++    await shot(page, 'overview');
++    // ------------------------------------------------------------- Progress by payer, and the three tables of Downcoding
++    await go(page, 'progress');
++    const drawn = await page.evaluate(async () => {
++      const cols = t => { const h = [...t.querySelectorAll('thead th')].map(x => x.textContent); return [...t.querySelectorAll('tbody tr')].map(r => [r.cells[h.indexOf('Open')].textContent, r.cells[h.indexOf('Expired')].textContent]); };
++      const want = rs => rs.map(r => [money(r.open_cents - r.expired_cents), money(r.expired_cents)]), out = {};
++      const mine = [...document.querySelectorAll('#view .panel')].find(p => (p.querySelector('h2') || {}).textContent === 'By payer');
++      out.progress = [cols(mine.querySelector('table')), want((await api('/api/progress')).by_payer)];
++      const el = document.createElement('div'); document.querySelector('#view').append(el); await downcodeWho(el, { year: '', status: 'open' });
++      for (const [i, dim] of ['provider', 'plan', 'code_pair'].entries())
++        out['downcoding by ' + dim] = [cols(el.querySelectorAll('.grid.two table')[i]), want((await api('/api/breakdown?' + qs({ dim, family: 'downcoding', status: 'open' }))).rows.slice(0, 8))];
++      return out; });
++    for (const [name, [got, want]] of Object.entries(drawn)) say('other_tables', want.some(x => num(x[1]) > 0) && JSON.stringify(got) === JSON.stringify(want), `${name}: ${JSON.stringify(got)}, the server says ${JSON.stringify(want)}`);
+     // ----------------------------------------------------------------------------------------------------- a phone
+     const phone = await open(390, 844);
+     for (const tab of ['explorer', 'payers']) {
+diff --git a/tests/test_ask_rates.py b/tests/test_ask_rates.py
+index 844251122bd27d881f26045627a6bf395ab3f717..771757d747cb0f433ea319017bfc6eef5e734415 100644
+--- a/tests/test_ask_rates.py
++++ b/tests/test_ask_rates.py
+@@ -274,11 +274,14 @@
+     assert _js_object(today, "OWNER_OF") == AR.WHO_FIXES and "OWNER_OF[x.work]||'Billing'" in today
+     assert f"x.cents90 > x.cents_prev * {AR.RISING}" in today and f"x.cents90 < x.cents_prev * {AR.FALLING}" in today
+     assert set(re.findall(r"kpi\('([^']+)'", index)) == set(AR.TILES)
+-    for formula in ("total(s.by_category)", "s.by_actionable.find(r=>r.actionable==='appeal')",
++    # what expired is out of the two tiles that say what can be done (AR._overview copies the arithmetic)
++    assert "left = r => ({n:(r.n||0) - (r.expired_n||0), cents:(r.shortfall_cents||0) - (r.expired_cents||0)})" in index
++    for formula in ("total(s.by_category)", "money(s.expired.cents)", "money(left(appealable).cents)", "money(left(fix).cents)",
++                    "s.by_actionable.find(r=>r.actionable==='appeal')",
+                     "s.by_actionable.find(r=>r.actionable==='correct_and_resubmit')",
+                     "(cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))", "money(cat.bundling)",
+                     "(cat.denial||0) - total(sigRows(['NO_ANSWER','REJECTED_PRE_PAYER']))", "money(cat.downcoding)", "money(cat.fees)",
+-                    "(dl.due_30d||{}).shortfall_cents", "(dl.expired||{}).shortfall_cents", "s.owner_work.cents",
++                    "(dl.due_30d||{}).shortfall_cents", "' appeals · date passed '+money((dl.expired||{}).shortfall_cents)", "s.owner_work.cents",
+                     "(s.resolved_by_later_remit||{}).shortfall_cents", "s.by_signal.filter(r=>r.category!=='info')"):
+         assert formula in index, formula
+     for code in ("Math.round(100 * y / m)", "String(r[C('code')]).toUpperCase().startsWith(rb.code.toUpperCase())",
+@@ -506,6 +509,15 @@
+     assert (mine["expired_dollars"], mine["open_dollars"]) == (40.0, row["open"]["dollars"]) and payers["expired_words"] == got["expired_words"]
+     assert all(r["expired_dollars"] == 0 for r in payers["by_payer"] if r is not mine)
+     assert sum(r["expired_dollars"] for r in payers["by_rendering_provider"]) == 40 and "past every date to ask for it" in payers["basis"]
++    # the Overview's tiles that say what can be done leave it out as the page does, and name it beside
++    tile = {t["tile"]: t for t in ok(site, "breakdown", {"view": "overview"})["tiles"]}
++    whole = get(site, "/api/summary", status="open")
++    assert [r["expired_cents"] for r in whole["by_actionable"] if r["expired_n"]] == [4000] and whole["expired"] == {"n": 1, "cents": 4000}
++    assert tile["Appealable"]["expired_dollars"] + tile["Correctable billing errors"]["expired_dollars"] == tile["Identified leakage"]["of_it_expired_dollars"] == 40
++    assert {k: tile[k]["dollars"] for k in tile} == page_tiles(whole)
++    n = {r["actionable"]: r["n"] - r["expired_n"] for r in whole["by_actionable"]}
++    assert (tile["Appealable"]["findings"], tile["Correctable billing errors"]["lines_to_resubmit"]) == \
++        (n["appeal"], n.get("correct_and_resubmit", 0))
+     # nothing expired: the figure is 0, as on the page, and nothing more is said of it
+     none = ok(site, "breakdown", {"by": "payer", "family": "denial", "payer": "medicare"})
+     assert none["rows"] and "expired_words" not in none and none["total"]["expired"] == nothing
+@@ -593,10 +605,10 @@
+         cat[r["category"]] = cat.get(r["category"], 0) + (r["shortfall_cents"] or 0)
+     sig = lambda names: sum(r["shortfall_cents"] or 0 for r in s["by_signal"] if r["signal"] in names)     # noqa: E731
+     act = {r["actionable"]: r for r in s["by_actionable"]}
++    left = lambda r: (r.get("shortfall_cents") or 0) - (r.get("expired_cents") or 0)      # noqa: E731
+     dl = {r["bucket"]: r for r in s["deadlines"]}
+     out = {"Identified leakage": sum(r["shortfall_cents"] or 0 for r in s["by_category"]),
+-           "Appealable": (act.get("appeal") or {}).get("shortfall_cents"),
+-           "Correctable billing errors": (act.get("correct_and_resubmit") or {}).get("shortfall_cents"),
++           "Appealable": left(act.get("appeal") or {}), "Correctable billing errors": left(act.get("correct_and_resubmit") or {}),
+            "Contract gap vs Medicare": (cat.get("contract") or 0) - sig(("CHARGE_BELOW_RATE",)), "Bundled away": cat.get("bundling"),
+            "Denied, never paid": (cat.get("denial") or 0) - sig(("NO_ANSWER", "REJECTED_PRE_PAYER")), "Downcoded": cat.get("downcoding"),
+            "Fees and takebacks": cat.get("fees"), "Due in 30 days": (dl.get("due_30d") or {}).get("shortfall_cents"),
+@@ -623,9 +635,16 @@
+         months = [m["month"] for m in got["by_month_of_service"]]
+         assert months == sorted(months, reverse=True)
+         dl = {r["bucket"]: r for r in s["deadlines"]}
+-        buckets = ("expired", "due_30d", "due_90d", "later")
++        buckets = {"date_passed": "expired", "due_30d": "due_30d", "due_90d": "due_90d", "later": "later"}
+         assert {b: got["deadlines"][b] for b in buckets} == \
+-            {b: {"findings": (dl.get(b) or {}).get("n") or 0, "dollars": d((dl.get(b) or {}).get("shortfall_cents"))} for b in buckets}
++            {b: {"findings": (dl.get(x) or {}).get("n") or 0, "dollars": d((dl.get(x) or {}).get("shortfall_cents"))} for b, x in buckets.items()}
++        # beside each tile what the page says beside it: what expired is out of the two that say what can be done, and named
++        tile, act = {t["tile"]: t for t in got["tiles"]}, {r["actionable"]: r for r in s["by_actionable"]}
++        for name, what, count in (("Appealable", "appeal", "findings"), ("Correctable billing errors", "correct_and_resubmit", "lines_to_resubmit")):
++            r = act.get(what) or {}
++            assert (tile[name][count], tile[name]["expired_dollars"]) == ((r.get("n") or 0) - (r.get("expired_n") or 0), d(r.get("expired_cents"))), (status, name)
++        assert tile["Identified leakage"]["of_it_expired_dollars"] == d(s["expired"]["cents"])
++        assert tile["Due in 30 days"]["date_passed_dollars"] == d((dl.get("expired") or {}).get("shortfall_cents"))
+         assert got["owner_line"]["items"] == s["owner_work"]["n"] and got["owner_line"]["dollars"] == d(s["owner_work"]["cents"])
+         assert got["context"] == [{"signal": r["signal"], "words": SHORT_LABELS.get(r["signal"]), "year": r["year"],
+                                    "dollars": d(r["shortfall_cents"])} for r in sorted(s["info"], key=lambda r: r["year"], reverse=True)]
+diff --git a/tests/test_open_and_expired.py b/tests/test_open_and_expired.py
+index c424adf8850af309a4a88ccb31eacbc2eba651fd..5fd944cb009df68b2d7ed740c0270eb3481b7255 100644
+--- a/tests/test_open_and_expired.py
++++ b/tests/test_open_and_expired.py
+@@ -1,5 +1,5 @@
+-"""Open and Expired on Who & what and Payers & rates (GET /api/breakdown, /api/payers, /api/providers), and on Progress by
+-payer: what can still be asked for, and beside it what is past every date to ask for it. "Open" on these pages held both,
++"""Open and Expired on Who & what and Payers & rates (GET /api/breakdown, /api/payers, /api/providers), on Progress by payer,
++on the Overview's tiles and in the weekly summary: what can still be asked for, and beside it what is past every date to ask for it. "Open" on these pages held both,
+ so money that nobody can get back read as money to chase. What each test holds, on the server's store and on the
+ serverless host's copy:
+ - Open less Expired and Expired add up to every open dollar, on each row and in the totals, and nothing is in both;
+@@ -27,7 +27,9 @@
+ 
+ import pytest
+ 
++from remitwatch import report
+ from tests.test_ask_rates import _host, built, get     # noqa: F401  (built: a store the analysis has run on)
++from tests.test_runlog import make_store
+ 
+ HERE = os.path.dirname(os.path.abspath(__file__))
+ NPI_A, NPI_B = "1777777772", "1999999999"
+@@ -45,8 +47,9 @@
+ 
+ def rows_of() -> list[dict]:
+     """180 findings: every kind at every status, a third of what nobody closed expired, over three payers, two clinicians and
+-    none, two years paid, a plan on some, every mix the same on each run; then one the rules no longer find and one with no
+-    payment date, which no figure on Who & what counts."""
++    none, two years paid, a plan on some, every mix the same on each run. One of each closed status still holds the state
++    the run gave it while it was open: a closed item is never money that expired. Then one the rules no longer find and one
++    with no payment date, which no figure on Who & what counts."""
+     out = []
+     for i in range(180):
+         def pick(what: str, of: tuple):
+@@ -55,7 +58,8 @@
+         status, payer, month = pick("status", STATUSES), pick("payer", (ACORN, BIRCH, CEDAR)), pick("month", ("2025-11", "2026-02", "2026-03"))
+         state = {"resolved": "done", "lost": "accepted", "dismissed": "accepted"}.get(status) or \
+             pick("state", ("expired", "waiting" if status == "appealed" else "work_now", "cant_check"))
+-        out.append({"finding_id": f"{0xE0000 + i:024x}", "signal": signal, "category": category, "severity": "medium", "actionable": "appeal",
++        out.append({"finding_id": f"{0xE0000 + i:024x}", "signal": signal, "category": category, "severity": "medium",
++                    "actionable": "correct_and_resubmit" if signal in ("BUNDLED_EM", "CODE_CHANGED") else "appeal",
+                     "title": f"Invented {signal.lower()}", "payer_group": payer, "payer_kind": KIND[payer], "status": status, "work_state": state,
+                     "rendering_provider_npi": None if category in ("contract", "fees") else pick("who", (NPI_A, NPI_B, None)),
+                     "rendering_provider_name": None, "provider_tier": "physician", "procedure_code": code, "billed_code": code,
+@@ -66,18 +70,25 @@
+                     "modifier_class": pick("modifier", ("25", None)), "pos_class": "office", "code_category": "visit" if code and code[0] == "9" else None,
+                     "carc": pick("carc", ("50", "97", None)), "level_drop": 1 if signal == "DOWNCODE_SVC06" and code == "99214" else None,
+                     "code_pair": "99214>99213" if signal == "DOWNCODE_SVC06" and code == "99214" else None, "location": None, "diagnosis": None})
++    for status in ("resolved", "lost", "dismissed"):
++        for act in ("appeal", "correct_and_resubmit"):
++            next(r for r in out if (r["status"], r["actionable"]) == (status, act) and r["category"] in CLAIMS and not owners(r))["work_state"] = "expired"
+     out.append(dict(out[0], finding_id=f"{0xF0001:024x}", stale=1, status="open", work_state="expired", shortfall_cents=50000))
+     out.append(dict(out[0], finding_id=f"{0xF0002:024x}", month=None, status="open", work_state="expired", shortfall_cents=60000))
+     return out
+ 
+ 
++def put(conn, items: list[dict]) -> None:
++    cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
++    conn.execute("DELETE FROM findings")
++    for r in items:
++        r = {k: v for k, v in r.items() if k in cols}
++        conn.execute(f"INSERT INTO findings ({','.join(r)}) VALUES ({','.join('?' * len(r))})", tuple(r.values()))
++
++
+ def fill(db: str, items: list[dict]) -> None:
+     with sqlite3.connect(db) as conn:
+-        cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+-        conn.execute("DELETE FROM findings")
+-        for r in items:
+-            r = {k: v for k, v in r.items() if k in cols}
+-            conn.execute(f"INSERT INTO findings ({','.join(r)}) VALUES ({','.join('?' * len(r))})", tuple(r.values()))
++        put(conn, items)
+     conn.close()
+ 
+ 
+@@ -302,6 +313,54 @@
+         assert gone and (r["open_cents"], r["expired_cents"]) == (add(mine)[1], add(gone)[1])
+ 
+ 
++# ------------------------------------------------------------------------------------------------------- the Overview
++def test_what_the_overview_calls_appealable_can_still_be_appealed(site):
++    """The tiles Appealable and Correctable billing errors held what is past every date to ask for it. The answer gives that
++    part of each, and of every dollar on the page, so the two tiles leave it out and name it beside what is left."""
++    for status in ("open", "all", "resolved"):
++        s = get(site, "/api/summary", status=status)
++        base = [r for r in site.items if not r["stale"] and status in ("all", r["status"])]
++        assert {r["actionable"] for r in s["by_actionable"]} == {"appeal", "correct_and_resubmit"}
++        for r in s["by_actionable"]:
++            mine = [x for x in base if x["actionable"] == r["actionable"] and not owners(x)]
++            gone = [x for x in mine if x["status"] in STILL and x["work_state"] == "expired"]
++            assert (r["n"], r["shortfall_cents"], r["expired_n"], r["expired_cents"]) == (*add(mine), *add(gone)), (status, r)
++            assert bool(gone) == (status != "resolved") and len(gone) < len(mine)
++        assert (s["expired"]["n"], s["expired"]["cents"]) == add(x for x in base if x["status"] in STILL and x["work_state"] == "expired")
++
++
++# -------------------------------------------------------------------------------------------------- the weekly summary
++@pytest.mark.parametrize("kind", ["file", "compact"])
++def test_the_weekly_summary_gives_what_expired_a_row_of_its_own(kind, tmp_path):
++    """Items by status, in the owner's email: To do, Started and Sent held what is past every date to ask for it. That is a
++    row of its own now, after them, and the rows still add up to every item. An item a person took up since the run is
++    theirs again, whatever the run said of it."""
++    items = rows_of()
++    mine = next(r for r in items if r["status"] == "in_progress" and r["work_state"] == "expired" and r["category"] in CLAIMS and not owners(r))
++    mine["status_changed_at"] = "2026-04-01T09:00:00+00:00"
++    store = make_store(kind, tmp_path)
++    try:
++        store.conn.execute("INSERT INTO detection_runs (run_id, started_at) VALUES ('r1', '2026-04-01T06:00:00+00:00')")
++        put(store.conn, items)
++        text = report.build_report(store, today="2026-04-02")
++    finally:
++        store.close()
++    got = [tuple(x.strip() for x in line.strip("|").split("|")) for line in
++           text.split("## Items by status", 1)[1].split("\n\n", 1)[0].strip().splitlines()[2:]]
++    base = [r for r in items if r["category"] in CLAIMS and not r["stale"] and not (r["status"] in STILL and owners(r))]
++    gone = [r for r in base if r["status"] in STILL and r["work_state"] == "expired" and r is not mine]
++    assert {r["status"] for r in gone} == set(STILL)
++
++    def row(word: str, of, cents: str = "shortfall_cents") -> tuple:
++        of = list(of)
++        return word, str(len(of)), f"${sum(r[cents] for r in of) / 100:,.0f}"
++    rest = [r for r in base if r not in gone]
++    assert mine in rest
++    assert got == [row(word, (r for r in rest if r["status"] == status)) for word, status in (("To do", "open"), ("Started", "in_progress"), ("Sent", "appealed"))] + [
++        row("Expired (past every date to ask for it)", gone), row("Paid", (r for r in rest if r["status"] == "resolved"), "recovered_cents"),
++        row("Lost", (r for r in rest if r["status"] == "lost")), row("Let go", (r for r in rest if r["status"] == "dismissed"))]
++
++
+ # ---------------------------------------------------------------------------------------------------- in a browser
+ @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+ def test_in_a_browser_every_figure_opens_the_list_of_its_own_items(built, tmp_path):     # noqa: F811
+@@ -339,4 +398,4 @@
+         srv.wait(timeout=10)
+     assert run.returncode == 0 and out.get("fails") == [], (out, run.stderr[-2000:])
+     assert set(out["checks"]) == {"who_open", "who_all", "who_adds_up", "who_row", "who_cells", "who_clear", "who_export", "pay_figures",
+-                                  "pay_worklist", "focus", "sideways"}, out["checks"]
++                                  "pay_worklist", "overview", "other_tables", "focus", "sideways"}, out["checks"]

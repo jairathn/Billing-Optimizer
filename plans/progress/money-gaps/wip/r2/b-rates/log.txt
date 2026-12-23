@@ -1,3 +1,35 @@
+517d979be38b40dfea6870536f8294b6d068b33b 8c3d1912b971ddd25417b71984bca7a1c227d195
+The insurer map's paragraph says which lines detection prices
+
+One test of the charge as a cap instead of two: the one kept checks the
+title too, which is what a price above the charge would have got wrong.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8c3d1912b971ddd25417b71984bca7a1c227d195 64296d3aa33da5aec4265e31e4dab6b6154b22cc
+Tests for what a biller is told after a dispute with no answer
+
+For units left out and for a physician's price, the follow-up call and the
+check of a day that may explain the amount ask for the same thing the item
+does. The payer's form reads the item's evidence as the other words do.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+64296d3aa33da5aec4265e31e4dab6b6154b22cc b0686e31594a086a518d4841fd9bbca9ed2161a7
+The docs name the new readings, and a started item keeps its words
+
+A physician's line whose item another rule made this run is left alone, also
+once a person started it: the next run wrote the physician's words over it.
+README, ARCHITECTURE and OPERATIONS say what is read, listed and counted for
+several units, a second insurer's answer and a physician at the PAs' price.
+More tests: the charge as a cap, a payment taken back, the claim's lower
+schedule, a small line of several units, a line on the patient.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b0686e31594a086a518d4841fd9bbca9ed2161a7 48d49a39ae2628aa918d638a435b125606457807
 A physician's line at the PAs' price is read by whose line it is
 

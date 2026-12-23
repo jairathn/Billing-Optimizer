@@ -1,3 +1,15 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..ef36c5dd568db1998bb2e20892fa6b6954323006 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -2368,6 +2368,7 @@
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    A payment after a denial closes it only when it settles it: what the payer that denied the service paid on its later answers has to reach half of what the service brings, or 80 percent of it with what those answers put on the patient's share. (The weekly self-audit asks for the same half, of the payer's usual payment. Where the payer priced the line on its denial below its usual payment, the item closes at half of that price, and the audit still counts what is left up to the usual one.) Short of that (a token $3.50 of a usual $90, or $40 of it), the denial stays in Work now for the rest, with the payment as its evidence and a hint that starts "Partly paid": check that answer first. No batch takes such an item. Where the paying line's own short payment is listed (an underpayment or a downcoding measured on it), or the paying line goes to a review of many claims (the payer's routine lower amount, one plan's, a clinician's own level, the payer's previous year's schedule), that item carries the rest and the denial closes on the payment, so the money is on one item. A review a person worked carries it the same way: the denial never comes back beside it, and money a person gave up (Lost, Let go) is never listed again. Another payer's payment as the payer that pays first (another payer group, the company's Medicaid or Medicare Advantage plan among them, or another name in a group of many payers) is that payer's answer at its own rate and closes the denial at any amount. Another payer's share as second payer (claim status 2, 3, 20 or 21, or reason 22 or 23 on its answer) never counts toward settling the denial while it is under half of the amount. With no usual rate for the code, any later payment closes the denial. The per-run check that no item to work was already paid after its denial and the weekly list precision count only money beyond the payment the item is already sized net of, and so do the item states for a visit's level denial.
+    A second or third payer (claim status 2, 3, 20 or 21) that paid nothing, put nothing on the patient's share and gave a reason of its own (CO-16 on the coinsurance, for one) has denied the share: the item is listed at the patient's share the first payer's newest standing answer leaves, less what second payers paid of it by then, never at the payer's rate for the service, nor above the price the second payer put on its own line, and it is dated by the second payer's own window from its answer. Where the first payer put the whole service on the patient's deductible, that is the share. Where the second payer denied several lines of one code on one day (two lesions), each item is worth its own line's share, and together they are the service's: two lesions on the deductible, $120.00 each, are two items of $120.00. Where it paid one of the lines (or put it on the patient, or owed nothing on it) and denied the other, the denied one is listed at its own share: what came in on the line beside it is that line's. A later payment, or a later answer that puts a share on the patient, settles the one line whose share it is closest to, or both when it is closest to the two together. The other item stays. A first payer that takes its answer back after the denial and answers again leaves the denial standing: the item stays, at the share the new answer leaves, and says to send the newest EOB. When the first payer only paid something more and named no share there, the item stays at the older share and says to check first what is left of it. The service is read as a second payer never billed is: under the code billed, the code the first payer paid, or both, so one share is one item. With EMA's line of the service on file (the line EMA posted the first payer's payment on, where the claim map holds a conflict), what the patient paid and what another payer posted there come off, and EMA's balance caps it. Only money of the payers asked for the share closes it, once it reaches half of the share: the second payer's own payment, or another payer's after it. When the second payer pays part of the share and denies the rest again, the item closes for the part that came, however small, and the rest is an item of its own on that answer (paid $10.00 of $30.00 and denied $20.00 again: $20.00 on Work now). If it denies that rest once more, it is still one item. A part payment that denies nothing again (the rest is the payer's own price, or the patient's) is its whole answer, and closes the item. EMA's figures are read as they stood at the denial, so a payment EMA posted after it from a remittance closes the item as Paid, with that payment as its proof. So does the second payer's own check that only EMA shows, once it pays half of the share. Under half, such a check comes off the item ($10.00 of $30.00 leaves $20.00 on Work now, with the hint "Partly paid per EMA"). Another plan's check that only EMA shows comes off the same way, and from half of the share on, the item leaves the lists under that reason (second_share_paid_in_ema). When EMA posts the denial and takes the denied amount off its balance, the second payer still owes the share: the item stays and says "EMA wrote it off the day it posted", as a first payer's denial does. When a person takes it off later under the second payer's name, the item says so, and it is that person's decision (taken off as contractual, it waits for a look first). What the first payer pays (its answer sent again, more money, a payment under another bill of the patient, a check only EMA shows, its part of the insurance money in EMA's weekly charge export) is its own part of the service and never closes the item. Nothing is listed for a Medicaid second payer (it pays the share only up to its own rate, and its member is never billed), an answer that only applies the first payer's adjudication (OA-23), puts the share on the patient or pays it, a first payer that left $1 or less or denied the service (its denial is the service's item), a share second payers paid half of or more, a share the patient paid, one EMA closed under another payer's name or none, or a service whose second payer a person billed from its "second payer never billed" item (that item works the answer). Where no remittance on file answered the service as first payer and EMA alone shows the first payer's payment (a paper check), the share is EMA's balance after that payment, at most what the first payer's allowed amount leaves and at most what this answer denied, and the item says to get the first payer's EOB first. Where EMA holds no allowed amount and no write-down from the first payer, and this answer names no smaller amount, the item says that its amount is the most it can be and to check first.
++   A next payer's refusal is read the same way when its claim status does not say that it answered second (since 23 Dec 2026). Three kinds were on no list before: a whole claim it refused (claim status 4), though another payer had paid every service on it or had put it on the patient while it paid the rest; a service it refused as a duplicate (CO-18, or CO-151 with M86) on an answer given as if it came first, though it was another payer that had paid; and a refused G2211, whatever the claim status. Each service is an item of its own, worth its share, and the claim gets no second item for the same money. A service that the first payer refused too stays that payer's item. A payer that had paid the service itself refused only a copy of its own answer: no item. An item of the whole claim that a person already works stays as it is. Medicaid's refusals are left out, as above.
+    A line the payer answered under another code than the one billed and paid nothing on, with no restatement (B13) of its own, is its own denial when another line of its claim carries a B13: a B13 on another service restates that service, never this one. With a charge of $20 or more and nothing on the patient's share, it is listed at the payer's rate for the code it answered, with the billed code kept on the item (CO-16 on a visit beside a restated biopsy is a denial for missing information). A visit the payer paid on an earlier answer of the bill closes as paid before, that payment its proof. These stay with the payer's restatement, which is not appealable piece by piece: the B13 line itself, a piece under $20, a line paid something or put on the patient's share, a duplicate's reason (B13 or 18) on the line or its claim, and a piece of the visit's own restatement (a B13 on another line of the same date under its billed or its answered code).
+    A payment the payer took back answers nothing. A whole-charge CO-45 after a payment the payer took back in full is listed as the payer's denial, with the takeback named on it, and worked inside the takeback's window; a CO-45 dated before the takeback is a piece of the payer's restatement of the payment and is answered elsewhere, as before. A $0 answer after the takeback that says only that another payer adjudicated the service (OA-23, on the line or its claim), with no other payer's answer on file, nothing on the patient's share and no item of its own, is not the payer answering again: the takeback stays listed, the reversal its proof. A standing payment, the patient's share, a second payer's payment or another payer's answer on file is an answer, as before, and so is a payment the ledger never held (claim status 20).
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
 diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
 index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..5c5aaab75af48708e7f8c14d8125556b52aa511d 100644
 --- a/remitwatch/api_chat.py
@@ -47,7 +59,7 @@ index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..5c5aaab75af48708e7f8c14d8125556b
      rest = ordered[top:]
      if rest:
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95ab27f3b9 100644
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..f34f43f49d162602e80741a0e875f0b6f659e451 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -8737,11 +8737,11 @@
@@ -117,7 +129,30 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
                  or l.get("payer_kind") == "medicaid" or not l.get("service_date") or not l.get("procedure_code"):
              return None
          facts = self._second_share_facts()
-@@ -9870,6 +9873,96 @@
+@@ -9589,8 +9592,11 @@
+             # (later_payment, C6), and is no part of what was left of the share (EMA posting Cigna's own later payment made
+             # the item leave the run without a word, nothing recorded as recovered). A payment an 835 shows made by then is
+             # by then, however late EMA posted it
+-            posted_since = [c for p, _g, c, how in e.get("answers") or () if how in ("payment", "same_check") and c and p > on]
+-            by_then = int(e.get("other_paid") or 0) - sum(c for c in posted_since if c > 0)
++            posted = [(p > on, g == l.get("payer_group"), c) for p, g, c, how in e.get("answers") or () if how in ("payment", "same_check") and c]
++            posted_since = [c for since, _me, c in posted if since]
++            # (net of what was taken back: a payment EMA posted after the denial and took off again pays nothing)
++            by_then = max(0, int(e.get("other_paid") or 0) + sum(c for _since, _me, c in posted if c < 0)
++                          - sum(max(0, sum(c for since, me_, c in posted if since and me_ == mine)) for mine in (True, False)))
+             # So is what EMA took off under this payer's name, on the day it posted the denial as a rule: the share is as unpaid
+             # as a first payer's denial EMA wrote off (the item left the lists the day EMA posted the denial it asks to work)
+             balance = int(e.get("balance") or 0) + max(0, sum(posted_since) - max(0, back - by_then)) + self._denial_taken_off(l, e)
+@@ -9680,7 +9686,7 @@
+         mine = lambda g: g == l.get("payer_group")       # noqa: E731
+         since, then = {True: 0, False: 0}, {True: 0, False: 0}
+         for p, g, c, how in e.get("answers") or ():
+-            if how in ("payment", "same_check") and c > 0:
++            if how in ("payment", "same_check") and c:          # a payment, or one taken back
+                 (since if p > on else then)[mine(g)] += c
+         for d, c, lk in pays:
+             if lk != l["line_key"]:
+@@ -9870,6 +9876,98 @@
                      and not any(claim_versions(number[x["claim_key"]], n) for n in seen)]
          return out
  
@@ -128,9 +163,10 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
 +          it, put it on the patient while it paid the rest of the claim, or refused it, an item of its own (a post-op visit, a G2211 and a
 +          charge of $1 or less aside: nothing to ask for on their own). The rule for whole refused claims lets such a claim go, as every
 +          service of it is paid or listed elsewhere; what the first payer left of those it paid is what this payer was asked for;
-+        - a service refused as a duplicate (DUP_CARCS), or a G2211 refused, on a claim answered as if by the first payer: the rules for a
-+          first payer's own refusals read neither (the first payer's payment is no earlier answer of this payer's, and what it left of a
-+          G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so answered are those rules' items already.
++        - a service refused as a duplicate (DUP_CARCS, or CO-151 with M86, payment already made), or a G2211 refused, on a claim answered as
++          if by the first payer: the rules for a first payer's own refusals read neither (the first payer's payment is no earlier answer of
++          this payer's, and what it left of a G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so
++          answered are those rules' items already.
 +        A payer that itself answered the service as first payer refused a copy of its own answer, never a share; Medicaid's refusals are
 +        read apart (_second_share_denied); and a claim the practice voided asks for nothing. The claim rule leaves a service whose lines
 +        are items of their own (run_claim_rules), so one refusal is never two: a claim whose services the first payer put wholly on the
@@ -150,7 +186,8 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
 +                continue
 +            if st == "4":
 +                claims.setdefault(x["claim_key"], []).append(x)
-+            elif x.get("service_date") and (top := self._line_carcs(x)[1]) and (top in DUP_CARCS or x["procedure_code"] == "G2211"):
++            elif x.get("service_date") and (top := self._line_carcs(x)[1]) and (top in DUP_CARCS or x["procedure_code"] == "G2211" or (
++                    top == "151" and "M86" in {*self.rem.get(x["line_key"], ()), *self.claim_rem.get(x["claim_key"], ())})):
 +                copies.append(x)
 +        bills = {bill_of(x["patient_control_number"]) for x in copies} | {bill_of(xs[0]["patient_control_number"]) for xs in claims.values()}
 +        firsts: dict[tuple, list] = defaultdict(list)       # (bill, code paid or billed, date) -> the lines on which a payer answered it as first payer
@@ -214,7 +251,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
      def _second_share_facts(self) -> dict:
          """What _second_share_denied reads, built once a run for the visits (bill and date) a second payer answered. A service
          is keyed as the second payer rule keys it (run_secondary_not_billed): the bill, the date and the code billed (SVC06
-@@ -9881,8 +9974,8 @@
+@@ -9881,8 +9979,8 @@
          service -> the lines on which a payer answered it as primary, its payment or the share it put on the patient still
          standing: never a supplement's answer after another payer's, _after_other_payer); 'first_ever' (those lines and the ones
          whose payment or share was taken back since); 'pays' (second payers' payments as
@@ -225,7 +262,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
          'billed' (the services of the SECONDARY_NOT_BILLED items a person billed); 'alone' (a service no
          remittance on file answered as primary -> the first payer's payment EMA alone shows: _ema_first_paid, its line in 'ema');
          and, with EMA's reports on file, 'ema': EMA's line of the services a second payer answered paying nothing, by the code billed or paid
-@@ -9896,21 +9989,26 @@
+@@ -9896,21 +9994,26 @@
          service = lambda x: (bill_of_claim(x.get("patient_control_number")), x["service_date"],         # noqa: E731
                               x.get("original_procedure_code") or x["procedure_code"])
          share = lambda x: sum(a for g, rc, a in self.adj.get(x["line_key"], ()) if g == "PR" and rc in COST_SHARE)      # noqa: E731
@@ -254,7 +291,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
              if st not in ("1", "19") or self._after_other_payer(x):
                  continue
              unpaid = not (x.get("paid_cents") or 0) and x.get("payer_kind") != "supplement" and share(x) > 100
-@@ -9943,6 +10041,8 @@
+@@ -9943,6 +10046,8 @@
                  pays[key].append((when(x), cents, x["line_key"]))
              elif not (x.get("paid_cents") or 0):
                  zero.add(key)
@@ -263,7 +300,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
          # a second payer's answers a reversal took back since (claim status 22 restates the answer with every amount negated): they
          # settle nothing, what they put on the patient included (the last review of release 2: it came off the shares denied after)
          taken_back: set[str] = set()
-@@ -11347,7 +11447,8 @@
+@@ -11347,7 +11452,8 @@
                          got = min(units, self.units_paid(evs))
                      pays += [e for e in evs if e[0] > when]
                      wants.append(((bill, code, dos), units, self.with_second_shares(bill, code, dos, [e for e in evs if e[0] > when])))
@@ -273,7 +310,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
                          # the payer that denied the claim answered the code and date again since: processed it as secondary
                          # after saying another payer covers the claim first (T-C3, T-N3), or put it on the patient's share
                          # (T-N6). Settled, with that answer as the proof, whether or not someone is working the denial
-@@ -20529,8 +20630,9 @@
+@@ -20529,8 +20635,9 @@
                      if was is None or (l.get("payment_date") or "") > (was[0].get("payment_date") or ""):
                          never_mine[key] = (l, share_of(l))
                  continue
@@ -285,6 +322,21 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a33a0daa83d59713baadda95c0446f95
                  second_835[key].append((l.get("payment_date") or l.get("txn_payment_date") or "", l.get("payer_id") or l.get("payer_name"),
                                          st != "22" and ((self.standing.get(l["line_key"]) or 0) > 0 or share_of(l) > 100)))
                  continue
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index ed619af10f756a70becee8ee1c432e4d2a8d8d33..161d944274ff1f6bfdd81d8eb5ddd52ba5120015 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -8300,6 +8300,10 @@
+                                          deadline=deadline)
+         if got:
+             return got
++    if work_ev and hint and hint["state_hint"] == "done" and hint.get("strength") == "proven" and not credit and not f.get("shortfall_cents"):
++        # the archive proves the payer's later answer settled the line, and nothing of it is owed (the item is worth $0.00): the claim
++        # somebody sent again got that answer, so no work is left on it (it stood on Work now with "work its answer", at nothing)
++        return _archive_done(res, hint, put)
+     if work_ev and (cat in MONEY or sig in EMA_ONLY):
+         # sweep fix 3 (D): the only work is Medicare's own crossover, after Medicare's own newest answer paid nothing and
+         # denied the service: the other payer's answers to that crossover are no work, and the item is decided on Medicare's
 diff --git a/tests/test_chat.py b/tests/test_chat.py
 index a38c6777af7c8bb62f6966f7ec2ca858850faaa9..4174f775d713253b176a6c02871cef87f315348e 100644
 --- a/tests/test_chat.py
@@ -326,10 +378,10 @@ index a38c6777af7c8bb62f6966f7ec2ca858850faaa9..4174f775d713253b176a6c02871cef87
  
 diff --git a/tests/test_next_payer_refuses_the_share.py b/tests/test_next_payer_refuses_the_share.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6bd37aee9bc752c84c6db61b0591eb3a194c3bf
+index 0000000000000000000000000000000000000000..b70593c2b706a325417160e790801fc257cdd906
 --- /dev/null
 +++ b/tests/test_next_payer_refuses_the_share.py
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,318 @@
 +"""
 +A next payer that refused the share the first payer left, on an answer whose claim status does not say it answered as second payer
 +(detect._refused_after_first, 23 Dec 2026). Nobody worked that money: it was on no list, and the weekly self-check counted it as missed.
@@ -371,8 +423,8 @@ index 0000000000000000000000000000000000000000..e6bd37aee9bc752c84c6db61b0591eb3
 +
 +
 +def answers(w, lines, *, on="2026-05-20", status="4", payer=CIGNA, n=8, check=208):
-+    remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, status=status,
-+          claims=[{"pcn": F.claim_id(n), "last": ME[0], "first": ME[1], "lines": lines}])
++    return remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, status=status,
++                 claims=[{"pcn": F.claim_id(n), "last": ME[0], "first": ME[1], "lines": lines}])
 +
 +
 +def ema(w, *more):
@@ -393,6 +445,7 @@ index 0000000000000000000000000000000000000000..e6bd37aee9bc752c84c6db61b0591eb3
 +
 +SHARE = [("DENIED_MISSING_INFO", "99213", "Cigna", "work_now", 3000)]
 +COPY = [("DENIED_DUPLICATE_UNPAID", "99213", "Cigna", "work_now", 3000)]
++NEVER_BILLED = ("SECONDARY_NOT_BILLED", "99213", "Anthem / BCBS", "work_now", 3000)
 +
 +
 +@pytest.mark.parametrize("with_ema", [True, False], ids=["ema", "no_ema"])
@@ -443,6 +496,37 @@ index 0000000000000000000000000000000000000000..e6bd37aee9bc752c84c6db61b0591eb3
 +    ema(w)
 +    w.run(TODAY)
 +    assert live(w) == SHARE and missed(w) == [], (live(w), missed(w))
++
++
++@pytest.mark.parametrize("status", ["4", "2", "1"])
++def test_a_payment_already_made_is_no_payment_of_the_share(w, status):
++    """Cigna refused the visit saying payment was already made for it (CO-151 with remark M86). Blue Cross's $90 is the payment on the
++    bill, and none of Cigna's: the $30 is still Cigna's to pay."""
++    first_payer(w, 8)
++    tk = answers(w, [refused(reason="151")], status=status)
++    w.conn.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, code) SELECT transaction_key, claim_key, line_key, 'line', 'M86' "
++                   "FROM lines WHERE transaction_key = ?", (tk,))
++    w.conn.commit()
++    w.run(TODAY)
++    assert live(w) == [("DENIED_FREQUENCY", "99213", "Cigna", "work_now", 3000)], live(w)
++
++
++def test_a_refused_claim_the_practice_voided_asks_for_nothing(w):
++    first_payer(w, 8)
++    tk = answers(w, [refused()])
++    w.conn.execute("UPDATE claims SET claim_frequency_code = '8' WHERE transaction_key = ?", (tk,))
++    w.conn.commit()
++    assert w.run(TODAY)._refused_after_first() == frozenset()
++    assert live(w) == [], live(w)
++
++
++def test_a_token_line_of_the_refused_claim_holds_nothing_back(w):
++    """The claim to Cigna carries a quality code charged a cent, which Blue Cross's remittance does not name: nobody asks for that cent, and
++    the visit's share is listed."""
++    first_payer(w, 8)
++    answers(w, [refused(), (S, "G8427", 0.01, 0, [("CO", "16", 0.01)], {})])
++    w.run(TODAY)
++    assert live(w) == SHARE, live(w)
 +
 +
 +def _visit_and_g2211(w):
@@ -513,13 +597,13 @@ index 0000000000000000000000000000000000000000..e6bd37aee9bc752c84c6db61b0591eb3
 +
 +@pytest.mark.parametrize("payer,status", [(BLUE, "4"), (BLUE, "1"), ("KENTUCKY MEDICAID", "4"), ("KENTUCKY MEDICAID", "2")])
 +def test_what_is_no_next_payers_refusal(w, payer, status):
-+    """Blue Cross refusing a copy of the claim it paid itself: its share is still a second payer's to be asked for. Medicaid, which pays
-+    after the others only up to its own price: its refusal of a share is read apart."""
++    """Blue Cross refusing a copy of the claim it paid itself: its share is still Cigna's to be asked for. Medicaid, which pays after the
++    others only up to its own price: its refusal of a share is no item, and is read apart."""
 +    first_payer(w, 8)
 +    answers(w, [refused(reason="18")], status=status, payer=payer)
 +    ema(w)
-+    w.run(TODAY)
-+    assert [x for x in live(w) if x[0] != "SECONDARY_NOT_BILLED" and x[3] != "done"] == [], live(w)
++    assert w.run(TODAY)._refused_after_first() == frozenset()
++    assert [x for x in live(w) if x[3] != "done"] == ([NEVER_BILLED] if payer == BLUE else []), live(w)
 +
 +
 +def test_a_payer_that_paid_first_itself_refused_a_copy(w):
@@ -539,8 +623,38 @@ index 0000000000000000000000000000000000000000..e6bd37aee9bc752c84c6db61b0591eb3
 +    first_payer(w, 8)
 +    ema(w)
 +    w.run(TODAY)
-+    assert ("SECONDARY_NOT_BILLED", "99213", "Anthem / BCBS", "work_now", 3000) in live(w), live(w)
++    assert NEVER_BILLED in live(w), live(w)
 +    assert [x for x in live(w) if x[0].startswith("DENIED")] == [], live(w)
++
++
++@pytest.mark.parametrize("status", ["4", "2"])
++def test_a_share_put_on_the_patient_since_asks_for_no_work(w, status):
++    """Cigna refused the $30, received the claim again and put the $30 on the patient: it owes nothing. The item stood on Work now, worth
++    $0.00, with "work its answer" (two such items were found on 23 Dec 2026)."""
++    first_payer(w, 8)
++    answers(w, [refused(reason="29")], on="2026-04-10", status=status)
++    tk = answers(w, [(S, "99213", 150, 0, [("OA", "23", 120), ("PR", "2", 30)])], status="2", check=209)
++    w.conn.execute("UPDATE claims SET received_date = '2026-05-02' WHERE transaction_key = ?", (tk,))
++    w.conn.commit()
++    w.run(TODAY)
++    assert live(w) == [("DENIED_TIMELY_FILING", "99213", "Cigna", "done", 0)], live(w)
++
++
++TAKEN = {"posted_and_taken_back_after": ([(3000, 21), (-3000, 23)], 3000), "a_part_kept": ([(3000, 21), (-2000, 23)], 2000),
++         "posted_before_taken_back_after": ([(3000, 11), (-3000, 23)], 3000), "paid_again": ([(3000, 11), (-3000, 23), (3000, 24)], None)}
++
++
++@pytest.mark.parametrize("posts,left", TAKEN.values(), ids=TAKEN)
++@pytest.mark.parametrize("status", ["4", "2"], ids=["the_whole_claim", "as_second_payer"])
++def test_a_payment_ema_took_off_again_pays_no_share(w, status, posts, left):
++    """Cigna refused the $30 on May 20. EMA posted a payment of Cigna's that no remittance on file carries, and took it off again: the
++    share is as unpaid as before, less what was kept (23 Dec 2026: two shares were on no list, though EMA held them open)."""
++    first_payer(w, 8)
++    answers(w, [refused()], status=status)
++    w.load(ema_claim(8, **PENDING) + [T._on_paper(c, day=d) for c, d in posts] + [late(D(2026, 5, 24))], [ar(8, current=(left or 0) / 100)])
++    w.run(TODAY)
++    assert live(w) == ([(*SHARE[0][:4], left)] if left else []), live(w)
++    assert missed(w) == [], missed(w)
 +
 +
 +@pytest.mark.parametrize("person", [None, "in_progress", "appealed"], ids=["nobody", "started", "sent"])

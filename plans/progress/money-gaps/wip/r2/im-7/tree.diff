@@ -15234,14 +15234,15 @@ index 72c3997aef2ae67e22e0238371fd1d27f0511ddc..8586a67b0482e57942aef38ed9e77da8
      no word of the rest, sent money's lists by payer, type, action and person as the tab's figures though no page draws
 diff --git a/tests/test_check_insurer_map.py b/tests/test_check_insurer_map.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5842c0e32
+index 0000000000000000000000000000000000000000..84a7ceabf5c35c79b9329e2b0794935c76928240
 --- /dev/null
 +++ b/tests/test_check_insurer_map.py
-@@ -0,0 +1,1016 @@
+@@ -0,0 +1,1362 @@
 +"""scripts/check_insurer_map.py, the check that works the insurer map out again from the store: it passes a good map, and it notices
 +each kind of wrong one. The practice is the invented one of tests/imap_world.py: its remittances, read and analysed as the server
 +does, with the map's rows laid on them as a good build would. A second practice (ODD, below) has the odd but honest lines: there
-+every difference has a reason, and the check has to give that reason. A mistake is planted in a copy of either store, one at a time."""
++every difference has a reason, and the check has to give that reason. A mistake is planted in a copy of either store, one at a time. What the
++map has learned since is tested on small practices whose maps are the program's own, one for each rule (LEARNED, below)."""
 +from __future__ import annotations
 +
 +import ast
@@ -15262,10 +15263,10 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +ROOT = Path(__file__).resolve().parent.parent
 +sys.path.insert(0, str(ROOT))
 +
-+from remitwatch import actions, activity, codes, detect, ema_reports, insurer_map as im, runlog, x12_837  # noqa: E402
++from remitwatch import actions, activity, codes, detect, ema_reports, insurer_key, insurer_map as im, insurer_map_read as page, runlog, x12_837  # noqa: E402
 +from remitwatch.mpfs import medicare_amount  # noqa: E402
 +from remitwatch.store import Store  # noqa: E402
-+from tests import imap_world as world  # noqa: E402
++from tests import imap_world as world, test_insurer_map as made  # noqa: E402
 +
 +SCRIPT = ROOT / "scripts" / "check_insurer_map.py"
 +
@@ -15550,12 +15551,12 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +
 +@pytest.fixture
 +def store(stores, tmp_path):
-+    """A copy of one of them, to plant something in: store(sql, ...) runs each statement (a tuple: the statement and its values),
-+    each of which has to change something, and gives the copy's path."""
-+    def plant(*statements, of: str = "good", name: str = "copy.sqlite") -> Path:
++    """A copy of one of them, or of the store at a path, to plant something in: store(sql, ...) runs each statement (a tuple: the
++    statement and its values), each of which has to change something, and gives the copy's path."""
++    def plant(*statements, of: str | Path = "good", name: str = "copy.sqlite") -> Path:
 +        to = tmp_path / name
 +        if not to.exists():
-+            shutil.copy(stores[of], to)
++            shutil.copy(stores.get(of, of), to)
 +        conn = sqlite3.connect(to)
 +        for s in statements:
 +            before = conn.total_changes
@@ -15639,30 +15640,52 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +    assert re.search(r"\$15\.20  that detection adds, where a payer only repeats what it paid \(1 lines\)", out)
 +
 +
-+def test_the_programs_own_build_passes(tmp_path, capsys):
-+    """The map as insurer_map builds it of the first practice. While that file holds only the tables there is none, and the check
-+    says so; a build that stops leaves its record, and that is no pass."""
++def ran_the_step(conn: sqlite3.Connection) -> None:
++    """The manifest of the run that made the map, with the step in it."""
++    runlog.ensure_schema(conn)
++    started, finished = conn.execute("SELECT started_at, finished_at FROM detection_runs ORDER BY started_at DESC").fetchone()
++    runlog.save_run_row(conn, {"run_id": "run-20261122T090000Z", "kind": "cycle", "started_at": started, "finished_at": finished, "outcome": "ok",
++                               "seconds": 4.2, "steps": [{"step": im.STEP, "ok": True, "ms": 1400}], "memory": {}})
++    conn.commit()
++
++
++def as_the_page_says(path: Path, out: str) -> int:
++    """The largest plans and the first box as the check prints them are what the Insurers page shows. How many plans it printed."""
++    st = Store(str(shutil.copy(path, path.parent / "page.sqlite")))
++    a = page.list_answer(st.conn)
++    st.close()
++    plans = {p["plan_id"]: p for insurer in a["insurers"] for p in insurer["plans"]}
++    printed = re.findall(r"plan (\w{12}): (\S+) allowed in the year, (\d+)% of its services compared, (\S+)% of Medicare's fee\. Gain (\S+): (\S+) below, "
++                         r"(\S+) above; the insurer's part (\S+)\.\n", out)
++    near = lambda printed, share, half: abs(float(printed) - 100 * share) < half + 0.006         # (the page keeps four places)   # noqa: E731
++    for plan, allowed, compared, percent, *cents in printed:
++        p = plans[plan]
++        assert near(compared, p["compared_share"], 0.5) and near(percent, p["pct"], 0.05), (p["name"], compared, percent)
++        assert [allowed, *cents] == [check.money(p[f]) for f in ("year_allowed_cents", "gain_cents", "below_cents", "above_cents", "insurer_part_cents")], p["name"]
++    first = re.search(r"The first box should name .*: (\S+)% of Medicare's fee, a gain of (\S+)\.\n", out)
++    lead = a["lead"] if a["lead"] and a["lead"]["gain_cents"] > 0 else None
++    assert bool(first) == bool(lead)
++    if first:
++        assert near(first[1], lead["pct"], 0.05) and first[2] == check.money(lead["gain_cents"])
++    return len(printed)
++
++
++@pytest.mark.parametrize("load, plans", [(world.load, 5), (load_the_odd, 5)], ids=["good", "odd"])
++def test_the_programs_own_build_passes(tmp_path, capsys, load, plans):
++    """The map as insurer_map builds it of either practice, and the figures the page makes of it."""
 +    path = tmp_path / "built.sqlite"
 +    st = Store(str(path))
-+    world.load(st)
++    load(st)
 +    det = detect.Detector(st, world.RUN, today=world.TODAY)
 +    det.keep_rate_lines = True
 +    det.run()
 +    im.refresh(det)
 +    activity.refresh(st, log=lambda *_a: None)
-+    st.conn.commit()
++    ran_the_step(st.conn)
 +    st.close()
-+    conn = sqlite3.connect(path)
-+    built = {key for (key,) in conn.execute("SELECT key FROM meta WHERE key IN ('imap:info', 'imap:error')")}
-+    if built:
-+        runlog.ensure_schema(conn)
-+        started, finished = conn.execute("SELECT started_at, finished_at FROM detection_runs").fetchone()
-+        runlog.save_run_row(conn, {"run_id": "run-20261122T090000Z", "kind": "cycle", "started_at": started, "finished_at": finished, "outcome": "ok",
-+                                   "seconds": 4.2, "steps": [{"step": im.STEP, "ok": True, "ms": 1400}], "memory": {}})
-+    conn.commit()
-+    conn.close()
 +    code, out = run(capsys, path)
-+    assert "imap:error" not in built and (code == 0 if built else "This store has no insurer map" in out), out
++    assert code == 0 and found(out, WRONG) == {}, out
++    assert as_the_page_says(path, out) == plans
 +
 +
 +# ================================================================================================== wrong maps, a mistake at a time
@@ -15802,6 +15825,7 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +    ("a drug among the services", "a code in the wrong group (services, drugs, skin substitutes, radiation)", on_cell(MAPLE, "group_name = 'services'", "J3301", "any")),
 +    ("another number of plans on a list", "a price list that says another number of plans", "UPDATE imap_lists SET plans = 2 WHERE base = 'Aetna'"),
 +    ("a list that is not there", "a plan on a price list that is not there", "DELETE FROM imap_lists WHERE base = 'Humana'"),
++    ("a plan without its price list", "a plan with no price list, though its payer group is one company's", on_plan(MAPLE, "list_id = NULL")),
 +    ("two main lists", "an insurer with more than one main price list", "INSERT INTO imap_lists VALUES ('cccccccccccc', 'Aetna', 'Aetna', 0, 0)"),
 +    ("an office of nobody's", "an office that is no location of EMA's", "UPDATE imap_offices SET name = 'Office C' WHERE office_id = 2"),
 +    ("an office in the other state", "an office in another state than its claims say", "UPDATE imap_offices SET state = 'KY' WHERE office_id = 2"),
@@ -15970,6 +15994,284 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +    assert code == 0 and reason in found(out, REASON) | found(out, OPEN), out
 +
 +
++# ============================================================================ what the map has learned since, each rule on a practice of its own
++# These maps are the program's own. Most of the practices are those of the map's own tests (tests/test_insurer_map.py), each of which runs here once
++# on a store in a file and leaves it. The check has to be silent on the right map, and to name the mistake once a row says, by hand, what the map
++# said before it knew the rule.
++DAY = {"dos": "20260301"}
++
++
++def beside(w, *remittances: tuple) -> None:
++    """Anthem's 12 visits at $72.00, and what it sent on other days: (the day, its claims)."""
++    made.staff(w)
++    w.remit(made.many(100, 12, *made.FULL), made.PAID, *made.ANTHEM)
++    for day, *claims in remittances:
++        w.remit(claims, day, *made.ANTHEM)
++    made.run(w)
++
++
++def a_denial_that_allows_the_whole_charge(w) -> None:
++    """All of it left to the patient in March. In April a denial that calls the whole charge its allowed amount: it answers nothing."""
++    beside(w, (made.MARCH, made.on_patient(200)),
++           (made.APRIL, made.claim(200, made.sv("99213", "160.00", "0.00", "160.00", "1", "CAS*CO*16*160.00~", DAY["dos"]), "160.00", "0.00", **DAY)))
++
++
++def one_of_two_answers_taken_back(w) -> None:
++    """Two visits of one day left to the patient, and an entry that takes one of them back: the other one stands."""
++    beside(w, (made.MARCH, made.on_patient(200), made.on_patient(200)), (made.APRIL, made.taken_off_patient(200)))
++
++
++def one_of_two_payments_taken_off(w) -> None:
++    """A destruction paid in February and a visit of the same day paid in March, $72.00 each. A claim of April lists both again and takes off
++    one $72.00: one of the two payments before it is not counted, and nothing says which."""
++    day, gone = "20260201", ("17110", "180.00", "72.00")
++    both = (made.sv("99213", "160.00", "72.00", "72.00", "1", "CAS*CO*45*88.00~", day) + made.sv("17110", "180.00", "72.00", "72.00", "1", "CAS*CO*45*108.00~", day))
++    beside(w, (made.PAID, *made.many(150, 12, *gone)), ("20260210", made.visit(200, *gone, dos=day)), (made.MARCH, made.visit(200, *made.FULL, dos=day)),
++           (made.APRIL, made.at_claim(made.claim(200, both, "340.00", "144.00", dos=day), "72.00", "CO*B13*72.00")))
++
++
++def a_pas_price_by_the_offices_state(w) -> None:
++    """An insurer that pays an NP in Kentucky its whole price of $110.43 and one in Indiana $93.87, which is 85 percent of it. Medicare's own
++    visits of the same days tell the two states apart. No one price of its list is an NP's."""
++    days = {"KY": [f"202602{d:02d}" for d in range(1, 21)], "IN": [f"202603{d:02d}" for d in range(1, 21)]}
++    np = {"npi": made.NP, "prov": made.NR}
++    of = lambda i, allowed, on, **kw: [made.visit(i + k, "99214", "223.65", allowed, dos=d, **np, **kw) for k, d in enumerate(on)]      # noqa: E731
++    at = {s: f"{(85 * medicare_amount('2026', s, '99214') + 50) // 100 / 100:.2f}" for s in days}
++    w.remit(made.many(1, 25, "99214", "223.65", "127.80", cfi="MB") + of(40, at["KY"], days["KY"], cfi="MB"), made.PAID, "KY MEDICARE", "15102")
++    w.remit(of(70, at["IN"], days["IN"], cfi="MB"), made.PAID, "IN MEDICARE", "08102")
++    w.remit(made.many(100, 20, "99214", "223.65", "110.43") + of(200, "110.43", days["KY"][:12]) + of(300, "93.87", days["IN"][:16]), made.PAID, *made.UNITED)
++    made.run(w)
++
++
++def an_np_paid_in_full_for_all_but_a_biopsy(w) -> None:
++    """An insurer that pays an NP its whole price for a visit, and has paid none of them for a biopsy yet: by its own rule that is the whole
++    price too."""
++    beside(w, (made.PAID, *made.many(120, 20, *made.FULL), *made.many(150, 24, *made.FULL, npi=made.NP, prov=made.NR), *made.many(180, 24, "11102", "150.00", "90.00")))
++
++
++def a_drug_sent_with_its_modifier(w) -> None:
++    """The insurer sends JZ (no drug was wasted) in the code's own field."""
++    beside(w, (made.PAID, *(made.claim(200 + k, made.sv("J3301 JZ", "10.00", "2.00", "2.00", "1", "CAS*CO*45*8.00~"), "10.00", "2.00") for k in range(12))))
++
++
++def everybody_under_several_names(w) -> None:
++    """Every way a remittance can name somebody (PEOPLE there), each on a plan of its own beside eleven others, under names of its own."""
++    counted = {}
++    for n, (said, people) in enumerate(made.PEOPLE.values()):
++        counted[cls := f"TREE{chr(65 + n)} PPO"] = 11 + people
++        own = [(last and last + chr(65 + n), first, member.replace("M000", f"M{n:03d}")) for last, first, member in said]
++        w.remit(made.many(1000 + 100 * n, 11, *made.FULL, cls=cls) + [made.named(1050 + 100 * n + k, *who).replace("NM1*82*", f"REF*CE*{cls}~NM1*82*", 1)
++                                                                      for k, who in enumerate(own)], made.PAID, *made.ANTHEM)
++    made.run(w)
++    assert {cls: made.plan(w, f"Anthem commercial PPO ({cls})")["patients"] for cls in counted} == counted
++
++
++@pytest.fixture(scope="module")
++def built(tmp_path_factory):
++    """The store of one of these practices, with the map the program makes of it and the manifest of its run: built(practice), made once."""
++    on_file: dict = {}
++
++    def of(practice) -> Path:
++        if practice not in on_file:
++            w = made.World(tmp_path_factory.mktemp("rule"), "file")
++            (practice if callable(practice) else getattr(made, f"test_{practice}"))(w)
++            ran_the_step(w.store.conn)
++            w.store.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
++            w.store.close()
++            on_file[practice] = w.tmp / "s.sqlite"
++        return on_file[practice]
++    return of
++
++
++def case(name: str) -> str:
++    """The plan of one case of money_answered_twice_is_counted_once (ANSWERS there)."""
++    n = list(made.ANSWERS).index(name)
++    return f"Anthem commercial PPO (TREE{chr(65 + n // 26)}{chr(65 + n % 26)} PPO)"
++
++
++def on_list(base: str, change: str, code: str = "99213") -> str:
++    return f"UPDATE imap_list_prices SET {change} WHERE list_id = '{base}' AND code = '{code}' AND year = '2026'"
++
++
++def used(plan: str, was: str, now: str) -> str:
++    """All of a plan's lines of one use, as those of another."""
++    return f"UPDATE imap_uses SET use = '{now}' WHERE plan_id = '{plan}' AND use = '{was}'"
++
++
++def counted_as(plan: str, was: str, now: str, n: int, charge: int = 16000, allowed: int = 7200, paid: int = 0, patient: int = 0) -> list[str]:
++    """n of a plan's lines of one use counted under another: lines of these amounts each, all in the year."""
++    figures = dict(zip(check.FIGURES, (n, n * paid, n, n * charge, n * allowed, n * paid, n * patient)))
++    return [f"UPDATE imap_uses SET {', '.join(f'{f} = {f} - {v}' for f, v in figures.items())} WHERE plan_id = '{plan}' AND use = '{was}'",
++            f"INSERT INTO imap_uses VALUES ('{plan}', '{now}', {', '.join(map(str, figures.values()))}) ON CONFLICT DO UPDATE SET "
++            + ", ".join(f"{f} = {f} + excluded.{f}" for f in figures)]
++
++
++def named_on(claim: int, npi: str | None) -> str:
++    """Another clinician on the map's line of that claim."""
++    return (f"UPDATE imap_lines SET npi = {repr(npi) if npi else 'NULL'} "
++            f"WHERE line_key = (SELECT line_key FROM lines WHERE patient_control_number = '{made.pcn(claim)}')")
++
++
++ANTHEM, UNITED, OAK, MAPLES, ELDER, ALDER = ("Anthem commercial PPO", "UnitedHealth commercial PPO", *(f"Anthem commercial PPO ({n} PPO)" for n in (
++    "OAK", "MAPLE", "ELDER", "ALDER")))
++OAKFIELD, BIRCHWOOD = "Oakfield Benefit Administrators commercial PPO", "Birchwood Benefit Plans commercial PPO"
++BCBS, TPAS = "Anthem / BCBS", "Self-funded plan TPAs"
++A_CUT = "two visits of a day, the later one's claim cut by 2 percent"
++PAID, SECOND = dict(paid=7200), dict(allowed=1790, paid=1790)           # a visit paid in full, and what a second insurer paid of one
++FEW, NOT_FEW = "a row not marked as resting on fewer than 11 patients", "a row marked as resting on few patients, with 11 or more"
++NOT_THE_CLAIMS, OTHER_TYPE = "a line that does not carry the clinician the practice's own claim names", "a line on the row of another type of clinician"
++OLDER, BEYOND = "a row whose money at an earlier year's price is not that of its lines", "the money paid or taken at claims themselves is not the store's"
++LONGER = "a list's price read on another number of lines"
++NO_PRICE = "a payment taken back, listed again later or paid as second insurer is no price on the list"
++REVIEWS = "reviews of several claims: the plan with most of their lines is taken as the map gives it"
++NO_MEDICARE = "no row of Medicare's has a price to set beside its fee: nothing here shows that units, state, place and clinician are read right"
++LEARNED = [     # (the practice, what differs on its right map and why, the mistakes: what a row says by hand, how the check names it, the statements)
++    # an answer left to the patient stands until the insurer pays, or leaves it to the patient again; and a payment listed again counts once
++    ("money_answered_twice_is_counted_once", {
++        "entries that take back an amount of no payment the ledger calls taken back (its payment is not on file, or was another insurer's)",
++        "the list leaves out payments at half or at 85 percent, takes the higher of two amounts as common, and shows none under five lines"}, [
++        ("a denial that takes back an answer left to the patient", A_USE, used(case("on the patient, then denied"), "patient", "replaced")),
++        ("a second insurer's answer that takes it back", A_USE, used(case("on the patient, then a second insurer"), "patient", "replaced")),
++        ("two answers left to the patient, both counted", A_USE, *counted_as(case("on the patient twice"), "replaced", "patient", 1, patient=7200)),
++        ("a payment and its top-up, both counted", A_USE, *counted_as(case("paid $64.80, topped up by $7.20"), "replaced", "full", 1, allowed=6480, paid=6480)),
++        ("another visit, replaced by a claim cut by 2 percent", A_USE, *counted_as(case(A_CUT), "full", "replaced", 1, **PAID))]),
++    (a_denial_that_allows_the_whole_charge, set(), [
++        ("a denial that allows the whole charge, taken for an answer", A_USE, used(ANTHEM, "patient", "replaced"), used(ANTHEM, "nothing", "patient"))]),
++    ("a_year_of_visits_listed_again_is_that_many_visits", set(), [
++        ("a year of visits listed again, counted twice", A_USE, *counted_as(ANTHEM, "replaced", "full", 30, **PAID)),
++        ("the payments before them on the row too", "a line on a row that is neither in the year's money nor behind a price",
++         f"""INSERT INTO imap_lines SELECT {cell(ANTHEM)}, '2026', 7200, line_key, 1, NULL, NULL FROM lines
++             WHERE payer_name = 'ANTHEM' AND paid_cents = 7200 AND line_key NOT IN (SELECT line_key FROM imap_lines)""")]),
++    (one_of_two_answers_taken_back, set(), [
++        ("both answers of a day taken back by one entry", A_USE, *counted_as(ANTHEM, "patient", "replaced", 1, patient=7200)),
++        ("neither of them taken back", A_USE, *counted_as(ANTHEM, "replaced", "patient", 1, patient=7200))]),
++    (one_of_two_payments_taken_off, {"a claim that takes off less than its lines list again: whose payments those are is not said, and the rows tell"}, [
++        ("two payments replaced by a claim that takes off one", A_USE, *counted_as(ANTHEM, "full", "replaced", 1, **PAID)),
++        ("none replaced by it", A_USE, *counted_as(ANTHEM, "replaced", "full", 1, charge=18000, **PAID))]),
++    # a second insurer's payment is no price, nor is one that was taken back
++    ("a_second_insurers_payments_are_no_price_whatever_their_status", {NO_PRICE}, [
++        ("a second insurer's payments counted as a first one's", A_USE, *counted_as(MAPLES, "second", "full", 40, **SECOND)),
++        ("a list's price read on them", LONGER, on_list(BCBS, "price_cents = 1790, lines = 64, share = 0.625, lines_all = 64, middle_cents = 1790")),
++        ("the patient's own reason 23 taken for another insurer's", A_USE, *counted_as(OAK, "full", "second", 5, allowed=16000, paid=1790, patient=14210))]),
++    ("a_payment_taken_back_is_no_price", {NO_PRICE}, [
++        ("a price read on payments taken back", A_PRICE, on_cell(ANTHEM, "price_cents = 6480, price_lines = 90, price_share = 0.6667, list_cents = 6480")),
++        ("a list's price read on payments taken back", LONGER,
++         on_list(BCBS, "price_cents = 6480, lines = 115, share = 0.7391, lines_all = 115, middle_cents = 6480"))]),
++    # a physician's price is not the PA's of visits that name nobody
++    ("visits_that_name_nobody_do_not_outvote_the_physicians", {
++        "the physicians the remittances or the claims name say another price than the visits that name nobody: they say it alone"}, [
++        ("a physician at the PA's price of visits that name nobody", A_PRICE,
++         on_cell(ANTHEM, "price_cents = 6120, price_lines = 90, price_share = 0.6111, list_cents = 6120")),
++        ("a list that says so", A_LIST, on_list(BCBS, "price_cents = 6120, lines = 90, share = 0.6111, middle_cents = 6120")),
++        ("a PA at 85 percent of that", A_LIST, on_list(BCBS, "pa_np_cents = 5202"))]),
++    ("a_list_read_on_pas_alone_is_no_physicians_price", set(), [
++        ("a physician at a price read on PAs alone", A_PRICE,
++         on_cell(ANTHEM, "price_from = 'list', price_cents = 5000, price_year = '2026', price_lines = 24, price_share = 1, list_cents = 5000", "17000")),
++        ("a price read on PAs alone beside the physician's", A_PRICE, on_cell(ANTHEM, "list_cents = 5000", "17000"))]),
++    (a_pas_price_by_the_offices_state, {"the list gives a PA or NP 85 percent of its full price, or that full price, where their own lines are few"}, [
++        ("a PA at 85 percent everywhere, where Kentucky's are paid in full", A_LIST, on_list("UnitedHealthcare", "pa_np_cents = 9387", "99214")),
++        ("a PA in full everywhere, where Indiana's are paid 85 percent", A_LIST, on_list("UnitedHealthcare", "pa_np_cents = 11043", "99214"))]),
++    (an_np_paid_in_full_for_all_but_a_biopsy, set(), [
++        ("an NP at 85 percent, by an insurer that pays them in full", A_LIST, on_list(BCBS, "pa_np_cents = 7650", "11102")),
++        ("no price for an NP, though the insurer's rule gives one", A_LIST, on_list(BCBS, "pa_np_cents = NULL", "11102"))]),
++    # who saw the patient, by the practice's own claims; and a visit that names nobody goes by its price
++    ("whom_the_837s_name_for_a_line", {"the list reads the lines of every clinician not known to be a PA or NP together", REVIEWS}, [
++        ("nobody, where the claim's replacement names an NP", NOT_THE_CLAIMS, named_on(200, None)),
++        ("the clinician of the first claim, not of its replacement", NOT_THE_CLAIMS, named_on(200, made.DOC)),
++        ("the clinician of a void sent later", NOT_THE_CLAIMS, named_on(201, made.DOC)),
++        ("the claim's clinician, not its line's own", NOT_THE_CLAIMS, named_on(202, made.DOC)),
++        ("the claim's clinician, not the one the remittance names", "a line under another clinician, or a number that is nobody's shown as a person's",
++         named_on(205, made.NP))]),
++    ("a_price_list_knows_the_clinicians_the_837s_name", {"prices of a year the archive has taken lines of: detection keeps them as they were"}, [
++        ("a list left as the remittances alone tell it, though its year's bills are all on file", A_LIST, "DELETE FROM meta WHERE key = 'archive:locked_years'")]),
++    ("a_clinician_not_named_joins_a_price_that_few_payments_tell", set(), [
++        ("15 visits that name nobody and agree, on a row of their own", OTHER_TYPE, on_cell("Payer Elder PPO (ELDER PPO)", "clinician = 'unnamed'")),
++        ("nine that do not agree, on the physicians' row", OTHER_TYPE, on_cell("Payer Oak PPO (OAK PPO)", "clinician = 'physician'", "99213", "unnamed"))]),
++    # which year's price, and whose; and a drug is a drug
++    ("a_new_year_shows_the_lists_price_only_to_a_plan_that_was_paid_it", {"lines behind an old price, from before the two years of lines the map keeps", REVIEWS}, [
++        ("the list's new price for a plan that was paid less", A_PRICE,
++         on_cell(ALDER, "price_from = 'list', price_cents = 7560, price_year = '2026', price_lines = 340, last_cents = 7100")),
++        ("the list's price of last year for a plan that was paid less then", A_PRICE, on_cell(OAK, "last_cents = 7100")),
++        ("no price for a plan that was paid what the list paid", A_PRICE,
++         on_cell(MAPLES, "price_from = 'none', price_cents = NULL, price_year = NULL, last_cents = NULL"))]),
++    ("a_few_payments_that_agree_say_more_than_last_years_that_do_not", set(), [
++        ("last year's many that do not agree, before this year's few that do", A_PRICE,
++         on_cell(ANTHEM, "price_from = 'differ', price_cents = NULL, price_year = '2025', price_lines = 24, price_share = NULL")),
++        ("last year's price, where this year's payments do not agree", A_PRICE,
++         on_cell(ANTHEM, "price_from = 'plan', price_cents = 8800, price_year = '2025', price_share = 1", "11102"))]),
++    (a_drug_sent_with_its_modifier, set(), [
++        ("a drug sent with its modifier, among the services", "a code in the wrong group (services, drugs, skin substitutes, radiation)",
++         on_cell(ANTHEM, "group_name = 'services'", "J3301 JZ", "any"))]),
++    # companies that share a payer group share no price
++    ("companies_of_one_payer_group_have_no_price_list_together", {"contract questions of a payer with no price list on the map: they stay on the worklist"}, [
++        ("another company's price", A_PRICE,
++         on_cell(BIRCHWOOD, "price_from = 'list', price_cents = 8100, price_year = '2026', price_lines = 25, price_share = 1, list_cents = 8100")),
++        ("one price list for the companies of a group", "a price list of a payer group that holds many companies",
++         f"INSERT INTO imap_lists VALUES ('cccccccccccc', '{TPAS}', '{TPAS}', 0, 2)",
++         f"UPDATE imap_plans SET list_id = 'cccccccccccc' WHERE plan_id IN ('{OAKFIELD}', '{BIRCHWOOD}')"),
++        ("the group's contract question on one company", "a contract question on a plan, or on no price list: it is its price list's",
++         f"INSERT INTO imap_items (finding_id, plan_id, code, signal) VALUES ('a-question', '{OAKFIELD}', '99213', 'CONTRACT_RATE_GAP')"),
++        ("a question left out, though its price list is on the map", "an open item of the worklist that is on no plan",
++         "UPDATE findings SET payer_group = (SELECT base FROM imap_lists WHERE base LIKE 'Anthem%') WHERE finding_id = 'a-question'")]),
++    # one person is one patient, and a price rests on the people whose payments it was read on
++    (everybody_under_several_names, {NO_MEDICARE}, [
++        ("one person of five claims, counted as five", "a row that says another number of patients", on_plan("Anthem commercial PPO (TREEG PPO)", "patients = 16")),
++        ("a family on one number, counted as one", "a row that says another number of patients", on_plan("Anthem commercial PPO (TREEH PPO)", "patients = 12"))]),
++    ("a_price_read_on_few_peoples_payments_stays_on_the_screen", set(), [
++        ("a price one person's payments made, not marked", FEW, on_cell(ANTHEM, "few_patients = 0")),
++        ("one that ten people's made, not marked", FEW, on_cell(UNITED, "few_patients = 0")),
++        ("one that eleven people's made, marked", NOT_FEW, on_cell("Cigna commercial PPO", "few_patients = 1"))]),
++    ("the_people_behind_a_price_are_those_of_its_clinicians_and_its_year", set(), [
++        ("a list's price of a PA read on ten people of another plan, not marked", FEW, on_cell(MAPLES, "few_patients = 0", "99213", "pa_np")),
++        ("this year's price of one person beside last year's of many, not marked", FEW, on_cell(UNITED, "few_patients = 0")),
++        ("a price that is not the clinician's and rests on everybody, marked", NOT_FEW, on_cell(ELDER, "few_patients = 1", "88305", "any"))]),
++    # money paid or taken at the claim itself, and money allowed at an earlier year's price
++    ("money_paid_or_taken_at_the_claim_itself_is_beside_the_lines", {NO_MEDICARE}, [
++        ("no word of the money at the claims themselves", BEYOND, on_info("claims_beyond_cents", 0), on_info("claims_beyond_n", 0)),
++        ("a claim left out that was read before the store kept that figure", BEYOND,
++         on_info("claims_beyond_cents", 4000 - 3 * 7200), on_info("claims_beyond_n", 4))]),
++    ("the_money_allowed_at_an_earlier_years_price_is_counted_apart", set(), [
++        ("a year's money all at the price of now", OLDER, on_cell(ANTHEM, "year_older_cents = 0")),
++        ("money older than a price that is last year's own", OLDER, on_cell(UNITED, "year_older_cents = 400000")),
++        ("money older than no price", OLDER, on_cell(ANTHEM, "year_older_cents = 4500", "99213", "unnamed"))]),
++    # a fold's prices, and what a unit is
++    ("a_fold_shows_the_prices_of_one_list_that_a_named_plan_uses", {NO_MEDICARE}, [
++        ("the prices of a list that only a few people's plans use", "lines that name no clinician, with a price of their own",
++         on_cell("Small plans of Humana, commercial", "price_from = 'plan', price_cents = 7200, price_year = '2026', price_lines = 20, price_share = 1",
++                 "99213", "unnamed")),
++        ("no price for a fold whose list a named plan uses", A_PRICE,
++         on_cell("Small plans of Cigna, commercial", "price_from = 'none', price_cents = NULL, price_year = NULL, price_share = NULL"))]),
++    ("units_of_a_dose_a_visit_and_a_misread_count", {NO_MEDICARE}, [
++        ("three more lesions counted as one", A_ROW, on_cell(ANTHEM, "year_units = year_lines", "17003")),
++        ("999 units of a visit", A_ROW, on_cell(ANTHEM, "year_units = 999 * year_lines", "99213", "unnamed"))]),
++]
++
++
++def here(path: Path, statement: str) -> str:
++    """A statement of that table for the store at `path`. Every build keys its ids anew, so the table names a plan, or a price list, by its name."""
++    conn = sqlite3.connect(path)
++    for name, key in [*conn.execute("SELECT name, plan_id FROM imap_plans"), *conn.execute("SELECT base, list_id FROM imap_lists WHERE apart = 0")]:
++        statement = statement.replace(f"'{name}'", f"'{key}'")
++    conn.close()
++    return statement
++
++
++@pytest.mark.parametrize("practice, reasons", [
++    pytest.param(practice, reasons, id=getattr(practice, "__name__", practice)) for practice, reasons, _mistakes in LEARNED])
++def test_the_check_knows_what_the_map_has_learned(built, capsys, practice, reasons):
++    code, out = run(capsys, path := built(practice))
++    assert code == 0 and found(out, WRONG) == {} and set(found(out, REASON) | found(out, OPEN)) == reasons, out
++    as_the_page_says(path, out)
++
++
++@pytest.mark.parametrize("practice, fault, statements", [
++    pytest.param(practice, fault, statements, id=name) for practice, _reasons, mistakes in LEARNED for name, fault, *statements in mistakes])
++def test_a_map_that_has_not_learned_it_is_noticed(built, store, capsys, practice, fault, statements):
++    path = built(practice)
++    code, out = run(capsys, store(*(here(path, s) for s in statements), of=path))
++    assert code == 1 and fault in found(out, WRONG), found(out, WRONG)
++
++
 +# ============================================================================================================= the rules, one by one
 +VISITS_OF = ("99213", "", "office")
 +
@@ -15982,6 +16284,49 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +    c.medicare()
 +    c.the_gain()
 +    return c
++
++
++# Four rules this check follows by their words, where the map did not when these were written (23 Dec 2026). They are read off the check itself, or
++# hold it to a row written by hand, so they stay as they are once the map follows the words too.
++@pytest.mark.parametrize("answers, uses", [
++    # what a second insurer pays is no answer of the first one, whatever claim status it was sent with
++    ([(made.MARCH, made.on_patient), (made.APRIL, made.after_another)], {"patient": 1, "second": 1}),
++    # an entry that takes a payment back takes back that payment, and not the later answer that left the visit to the patient...
++    ([("20260305", lambda i: made.visit(i, "99213", "160.00", "57.60", **DAY)), (made.MARCH, made.on_patient),
++      (made.APRIL, lambda i: made.reversal(i, "99213", "160.00", "57.60", **DAY))], {"replaced": 1, "reversal": 1, "patient": 1}),
++    # ...and one that takes such an answer back does
++    ([("20260305", lambda i: made.visit(i, "99213", "160.00", "57.60", **DAY)), (made.APRIL, lambda i: made.reversal(i, "99213", "160.00", "57.60", **DAY)),
++      (made.APRIL, made.on_patient), (made.LATE, made.taken_off_patient)], {"replaced": 2, "reversal": 2})], ids=["second insurer", "payment", "answer"])
++def test_an_answer_left_to_the_patient_stands_until_the_insurer_itself_takes_it_back(built, answers, uses):
++    def practice(w) -> None:
++        beside(w, *((day, said(200)) for day, said in answers))
++    c = read_by_the_check(path := built(practice))
++    of = {key for (key,) in sqlite3.connect(path).execute("SELECT line_key FROM lines WHERE patient_control_number = ?", (made.pcn(200),))}
++    assert Counter(l.use for l in c.lines if l.key in of) == uses
++
++
++@pytest.mark.parametrize("code, said, units", [
++    ("J3301", 40, 40), ("J3301 JZ", 40, 40), ("Q4186 JC", 16, 16), ("17003", 3, 3), ("99213", 999, 1), ("99213 25", 999, 1), ("11102", 2.5, 1)])
++def test_a_drugs_units_are_doses_with_its_modifier_in_the_same_field_too(code, said, units):
++    l = check.Line()
++    l.code, l.units = code, said
++    assert check.Check.units_of(l) == units
++
++
++def one_persons_payments_made_a_lists_price(w) -> None:
++    """20 visits of one person to a known physician at $72.00; 20 of others that name nobody, all paid something else; and a second plan on
++    that list whose 12 patients owed all of theirs. Together the 40 agree on nothing, so the list's $72.00 is the physician's 20 alone."""
++    made.staff(w)
++    w.remit(made.often(100, 20) + [made.nobody(200 + k, f"{40 + k}.00") for k in range(20)] + [made.on_patient(300 + k, cls="MAPLE PPO") for k in range(12)],
++            made.PAID, *made.ANTHEM)
++    made.run(w)
++
++
++def test_a_lists_price_that_one_person_made_is_marked_wherever_it_shows(built, store, capsys):
++    path = built(one_persons_payments_made_a_lists_price)
++    for few, named in ((1, 0), (0, 1)):
++        _code, out = run(capsys, store(here(path, on_cell(MAPLES, f"few_patients = {few}")), of=path))
++        assert found(out, WRONG).get(FEW, 0) == named, out
 +
 +
 +def test_a_line_that_names_nobody_takes_the_clinician_of_the_practices_claim(stores):
@@ -16163,7 +16508,8 @@ index 0000000000000000000000000000000000000000..5d171070dab0e714e5b43c381de8efb5
 +                         ({c for c in every if check._DOSE.fullmatch(c)}, {c for c in every if codes.DRUG_RE.match(c) or codes.SKIN_SUBSTITUTE_RE.match(c)}),
 +                         ({c for c in every if check.group_of(c) == "radiation"}, {c for c in every if codes.is_radiation_code(c)}),
 +                         ({c for c in every if check.group_of(c) == "skin"}, {c for c in every if codes.skin_substitute_kind(c)}),
-+                         (check.RATE_ITEMS, detect.RATE_SIGNALS), (check.SECOND, detect.SECOND_ROLE),
++                         (check.RATE_ITEMS, detect.RATE_SIGNALS), (check.SECOND, detect.SECOND_ROLE), (check.MANY_COMPANIES, insurer_key.MANY_PAYER_GROUPS),
++                         ((check.PA_RULE_LINES, check.PA_RULE_SHARE, check.MOST_UNITS), (detect.TIER_MIN_LINES, detect.TIER_MIN_SHARE, detect.MAX_UNITS)),
 +                         ((check.PRICE_SHARE, check.HALF_OF, check.PA_OF, check.OWN_PRICES_MIN), (detect.FULL_SHARE, detect.HALF_BAND, detect.NP_BAND, detect.PLAN_UNIT_MIN))):
 +        assert mine == theirs
 +    for claim in ("FCB0000713C017", "CB0000713C017", "FAB12ABCDE1C01", "FAB12ABCDE1", "AB12ABCDEC", "x", ""):

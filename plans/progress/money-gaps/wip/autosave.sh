@@ -44,7 +44,10 @@ open(sys.argv[2], "w", encoding="utf-8").write(t)' "$JOURNALS/$r/journal.jsonl" 
   python3 -I -B $PW/words_scan.py . --vocab "$RW_MAIN" --json "$RW_PRIV/branch.json" > /dev/null || bad="$bad scan-branch"
   python3 -I -B $PW/words_compare.py "$RW_PRIV/main.json" "$RW_PRIV/branch.json" | grep -i 'new hits' | grep -q -v 'new hits: 0' && bad="$bad new-hits"
   add=$(git diff --cached | grep '^+' | grep -v '^+++')
-  [ "$(printf '%s\n' "$add" | grep -i -w -c -F -f "$RW_PRIV/words/core_scan.txt")" = 0 ] || bad="$bad core-words"
+  # (a line main holds word for word is public already: the saved diffs carry such lines around a change)
+  new=$(printf '%s\n' "$add" | grep -i -w -F -f "$RW_PRIV/words/core_scan.txt" | while IFS= read -r l; do
+    git -C "$RW_MAIN" grep -q -F -e "$(printf '%s' "$l" | sed 's/^+[-+ ]*//')" || echo new; done | wc -l)
+  [ "$new" = 0 ] || bad="$bad core-words"
   [ "$(printf '%s\n' "$add" | grep -i -c -F -f "$RW_PRIV/words/core_extra.txt")" = 0 ] || bad="$bad server-host"
   [ ! -f "$RW_PRIV/words/payer_aliases.txt" ] || [ "$(printf '%s\n' "$add" | grep -i -c -F -f "$RW_PRIV/words/payer_aliases.txt")" = 0 ] || bad="$bad payer-names"
   [ "$(printf '%s\n' "$add" | grep -c "$(printf '\xe2\x80\x94')")" = 0 ] || bad="$bad em-dashes"

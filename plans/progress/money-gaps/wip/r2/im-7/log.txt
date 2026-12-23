@@ -1,3 +1,18 @@
+68ac16a7c606120fc1810276e0ab600bbe9ca184 1f6e5e6b7213eec86eea43af8e2f5d7acb30e8c2
+The insurer map's check: a case for each rule the map has learned since [skip ci]
+
+- 25 small practices of invented data, most of them the map's own tests', whose maps the program builds. On each the check is silent, gives
+  no other reason than the one written down, and prints the page's own percent, gain and first box.
+- 61 mistakes by hand: what a row said before the map knew the rule. The check names each one.
+- Four rules the check follows by their words where the map does not yet: a second insurer's payment, a payment taken back after a later
+  answer, a drug's doses, and a list's price one person made.
+- The program's own build of the second practice, the rules written twice held to the program's, and a plan without its price list.
+
+Every new rule of the check was broken once on purpose, and a test failed each time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 1f6e5e6b7213eec86eea43af8e2f5d7acb30e8c2 a59ccd982ac9c253a410b73f64c89f6ef934b5fa
 The insurer map's check: what it cannot see is said so, and is no reason [skip ci]
 

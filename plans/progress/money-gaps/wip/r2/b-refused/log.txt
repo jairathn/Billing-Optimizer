@@ -1,3 +1,30 @@
+1d535554d89710a8d3cddb7d1cf598ec59e7839d 6d8a4bda35552473866ea1c06fa7f8cd75f149ad
+A payment EMA took off again pays no refused share [skip ci]
+
+EMA had posted a second payer's payment that no remittance on file carries, and took it off again: the share it had paid is owed again.
+The rule read what was posted and not what was taken off, so two such shares were on no list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6d8a4bda35552473866ea1c06fa7f8cd75f149ad 8bb0b43c0fe3b37d7a07bd3f9b9d578fd4e24e5e
+The operations guide says how a next payer's refusal is read when its status does not say so [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8bb0b43c0fe3b37d7a07bd3f9b9d578fd4e24e5e c19067e0fbed473381812a5a89e09bac945dd7cf
+An item worth nothing that the remittances prove settled asks for no work [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c19067e0fbed473381812a5a89e09bac945dd7cf 75cfa77997851736597bfa9e08740c6b7c6e5a66
+A payment said to be already made is read as a duplicate of the share too, with tests [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 75cfa77997851736597bfa9e08740c6b7c6e5a66 a3750f4c3b6eaaee2f1d1d78125816d52314a219
 List the share a next payer refused when its claim status does not say it answered second [skip ci]
 

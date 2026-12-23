@@ -1,8 +1,47 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..bb89890fb1d50cc40dae1d6fa9443d282b4c3fc4 100644
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..001656ed84b510862c538317c3075ca39f542f5d 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1618,6 +1618,8 @@
+@@ -1064,6 +1064,28 @@
+ recovered. The Data tab and Ask say it too. Before, an appeal whose window had closed was counted as still appealable until
+ the corrected-claim limit, and a Medicare reopening still open was in no count.
+ 
++**Expired items a longer window may still cover.** Some payers have two windows, and the remittance does not say which one
++applies. The rules go by the shorter one, so an item past it is filed as Expired. Where the payer's own rule names a longer
++window that is still open, the item stays in Expired and says so, with the day: "Past the 180 days Aetna gives most plans.
++If this plan is fully insured, Aetna gives 2 years: until Mar 3, 2027. Check the plan first." These are the rules:
++
++- Aetna, commercial plans: 2 years from the remittance where the plan is fully insured (Kentucky's participating providers,
++  and Indiana). The back of the member's card tells: a self-funded plan says it is administered by Aetna.
++- Humana Medicaid: 24 months for a dispute about the contracted rate, in the Kentucky plan. Not for a denial. The patient's
++  address in EMA tells the plan, or the member's card.
++- WellCare of Kentucky, Medicaid: 24 months for some reasons (late filing, bundling, an unlisted or a non-covered code),
++  where RemitWatch has no reason for the denial. The portal tells, or a call.
++- Anthem Medicaid, where the remittance names no state: the Kentucky plan's window, longer than Indiana's, to appeal and to
++  send a claim the first time. The patient's address tells here too.
++- Indiana Medicaid: 180 days from the service for a corrected claim, where the payer paid nothing on the claim.
++
++To find them, open a list's "Expired": the line under the list says how many of the expired items these are and their
++dollars, and a click there lists them. The filing date choice "Expired, a longer window may be open" lists the same items.
++The exports have a column for it, "Longer window", and Ask counts and names them from the same reading. Check one item at
++a time. If the longer window covers it, press Started: the item goes back to Work now, dated by that window. Or fax it: the
++page asks once, and the letter says which window it goes under. If it does not cover the item, let it go. A batch of faxes
++never takes these items. An item somebody already worked, let go or closed is not marked, nor is one with no remittance date.
++
+ ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
+ 
+ A biller with ten minutes a day should spend them on the work most likely to be paid, and never open an item that will not
+@@ -1236,7 +1258,8 @@
+ as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
+ months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
+ every page's banner says it. Asked how much is left to work, Ask says beside it what has expired under the same filters:
+-nobody closed those items, and nothing of them can be recovered.
++nobody closed those items, and nothing of them can be recovered, except where a longer window of the payer's may still
++cover one. Ask says how many those are and their dollars, as the Worklist does.
+ 
+ A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
+ payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
+@@ -1618,6 +1641,8 @@
      remark N770) is no answer of its own while another answer of that payer stands: that answer is read instead.
    - Billed at a dollar or less. A denied or written off line whose charge is a token is nothing to recover, and a denied
      one is no unit of a real service of its code that day. A claim never answered owes nothing on a line under a dollar.
@@ -11,7 +50,7 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..bb89890fb1d50cc40dae1d6fa9443d28
    - Withdrawn by the practice. The practice voided the claim (a claim file with frequency 8, and nothing sent since), or
      EMA voided the charge or moved it to another claim: there is nothing to recover on it. It is counted apart in its row
      while its window is open, with its usual payment (its charge when none sizes it), never a gap. A charge a person
-@@ -2398,6 +2400,8 @@
+@@ -2398,6 +2423,8 @@
  
  A short payment asks only for what nobody has paid. RemitWatch adds up everybody's money on the service: what this payer paid, what the next insurers paid, the copay the last of them left to the patient, and in EMA what insurance and the patient paid once the line is closed. A second plan with the same payer, as a couple can have, counts as a next insurer. When all of it comes to the usual amount, or within 3 percent or $1 of it, the finding closes and says who paid. When a part is still missing, the finding asks for that part and its words say who paid the rest. Two lines of one code on a claim (two specimens, say) are counted together, because no remittance says which of the two another insurer's payment is for: together they are held to twice the usual amount, and what is missing is asked for once. A procedure the payer cuts when it is one of several that day has a price of its own on each line, so there only the other insurers' and the patient's money is counted together.
  
@@ -35,7 +74,7 @@ index 5095a0b500703fca67ca6a9af132a5a87dcc7136..6ace81cda6f22df93d1ba820acf14d60
  paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
  `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
 diff --git a/remitwatch/api.py b/remitwatch/api.py
-index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..3404ec62329f8dff9dfd2845f36bc4a9c6d237b9 100644
+index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..97ac7ea7852376f0fe0b0a9bc5e50dc7b9e221de 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
 @@ -726,6 +726,8 @@
@@ -218,7 +257,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..3404ec62329f8dff9dfd2845f36bc4a9
      if runtime.serverless() or not has_table("uploaded_notes") or meta.get("mode") == "letter":
          return None         # notes are uploaded on a server only; a letter on the payer's own rate rests on no note
      built, sha = meta.get("created_at") or "", meta.get("note_sha256")
-@@ -6611,14 +6660,24 @@
+@@ -6611,14 +6660,23 @@
      item marked Sent. What cannot go comes back held, with why and what to do. A packet built earlier is reused (one
      built without the review is built again when the review can now run, and so is one whose note was taken back since);
      rebuild: build it again anyway. stale_ok: a person checked in EMA that it is still unpaid although the remittances are
@@ -234,18 +273,17 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..3404ec62329f8dff9dfd2845f36bc4a9
          raise HTTPException(400, "finding_id is required")
      detail = finding_detail(fid, "ok")
 +    # past every window its remittance proves, a longer one of the payer's may still cover it: one item a person sends goes under
-+    # that window once they say they checked the plan (plan_checked, or their Started once the others had closed), never in bulk
-+    beyond = None
-+    if not body.get("bulk"):
-+        from .states import longer_open, longer_taken, under_longer
-+        read = under_longer(detail["finding"], _day(0))
-+        if read is not detail["finding"]:
-+            beyond = None if longer_taken(detail["finding"]) else longer_open(read, _day(0))
-+            detail["finding"] = read
++    # that window once they say they checked the plan (plan_checked, or their Started once the others had closed). Never in bulk:
++    # BULK_RULE takes no item past its own day
++    from .states import legal_route, longer_open, longer_taken, under_longer
++    read, beyond = under_longer(detail["finding"], _day(0)), None
++    if read is not detail["finding"]:
++        beyond = None if longer_taken(detail["finding"]) else longer_open(read, _day(0))
++        detail["finding"] = read
      f = detail["finding"]
      kind = _letter_kind(f)
      out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
-@@ -6671,11 +6730,28 @@
+@@ -6671,11 +6729,26 @@
                      .get(kind, "This one is not an appeal."))
      if f.get("status") not in ("open", "in_progress") and not again:
          return dict(out, status="skipped", reason=f"It is {STATUS_WORDS.get(f.get('status'), f.get('status'))}.")
@@ -253,16 +291,14 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..3404ec62329f8dff9dfd2845f36bc4a9
 +    # window closes: the payer's own limit (legal_deadline) when it is later (orchestrator decision 2), or a later window that
 +    # takes this letter, which its row and its panel are dated by (late_until; the longer window a person checked is one)
 +    today = _day(0)                 # open until midnight where the practice is
-+    from .states import LATE_KIND_RULES, legal_route, longer_worked
 +    own_limit, later = (f.get("legal_deadline") or "")[:10], legal_route(f)
 +    if later and later.get("process") == "corrected":
 +        # an appeal whose payer's corrected-claim limit is the day kept: the appeal goes until its own last day only, never
 +        # up to the corrected claim's (the release review, story_export-1); past it only a corrected claim can go. A corrected
 +        # claim's item keeping its payer's dispute window keeps it: what is faxed past its limit is that dispute
 +        own_limit = str(later.get("own_limit") or "")[:10]
-+    late = f.get("late_kind") == "appeal" and (f.get("state_rule") in LATE_KIND_RULES or longer_worked(f))
-+    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], *(() if body.get("bulk") else
-+                                                                     (own_limit, str(f.get("late_until") or "")[:10] if late else ""))) if d), default="")
++    late = str(f.get("late_until") or "")[:10] if f.get("late_kind") == "appeal" else ""
++    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], *(() if body.get("bulk") else (own_limit, late))) if d), default="")
      # a payer that files no faxed request at the first level (CGS): a person files it on the payer's portal or by mail. An
      # item whose window has closed is told that instead, below
      route = fax.no_fax(f.get("payer_group"), 1, f.get("payer_name"))
@@ -275,7 +311,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..3404ec62329f8dff9dfd2845f36bc4a9
      # remittances that stopped coming: anything could have been paid since, and a paid claim must not be appealed. Only a
      # person's "still unpaid in EMA" passes this: it says nothing about which code went out (the check below). In bulk that
      # answer covers many items at once, so EMA's own sign of a payment after the denial, or of no balance left, still holds
-@@ -6707,17 +6783,6 @@
+@@ -6707,17 +6780,6 @@
          billed = ev.get("billed_code") or ev.get("charge_implies") or "the higher level"
          return held("check_code", f"The remittance does not say the payer changed the code. Check in EMA that {billed} went out on the claim, "
                                    "then press \"It went out as billed: fax it\" in the item.")
@@ -293,6 +329,174 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..3404ec62329f8dff9dfd2845f36bc4a9
      if last and last < today:
          which = "the payer's own limit" if last != (f.get("appeal_deadline") or "")[:10] else "its filing window"
          return held("expired", f"Not sent: {which} closed on {last}.")
+diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
+index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..bc7f2526627720fca8c4c1b6e14226aba7b04d1c 100644
+--- a/remitwatch/api_chat.py
++++ b/remitwatch/api_chat.py
+@@ -134,7 +134,8 @@
+ DEADLINE_WORDS = {"any": "Any date (the default)", "valid": "Window still open", "week": "Closes within 7 days",
+                   "month": "Closes within 30 days", "decide": "To decide (no filing date, paid in the last 120 days)",
+                   "older": "No filing date, paid before that", "followup": "Sent over 30 days ago, not paid",
+-                  "missed": "Window closed in the last 30 days", "none": "No filing date", "expired": "Window closed"}
++                  "missed": "Window closed in the last 30 days", "none": "No filing date", "expired": "Window closed",
++                  "longer": "Expired, a longer window may be open"}
+ DEADLINES = {k: ("" if k == "any" else k) for k in DEADLINE_WORDS}
+ # what EMA shows (desk.js WL_EMA), in its words
+ EMA_WORDS = {"auto_written_off": "EMA wrote it off when the denial posted", "written_off": "Written off in EMA",
+@@ -385,10 +386,18 @@
+     return sig
+ 
+ 
++def _list_of(args: dict) -> Any:
++    """The list a tool call names, else Work now; with the filter 'longer', which is about expired items, the list Expired."""
++    return args.get("list") or ("expired" if args.get("deadline") == "longer" else "work_now")
++
++
+ def _go(args: dict) -> dict:
+     """The Worklist filter (api_ema._where's `go`) a tool call asks for."""
+     a, ema = _api(), _ema()
+-    lst = _word(args.get("list") or "work_now", LIST_WORDS, "Unknown list: use " + ", ".join(LIST_WORDS) + ".")
++    lst = _word(_list_of(args), LIST_WORDS, "Unknown list: use " + ", ".join(LIST_WORDS) + ".")
++    if args.get("deadline") == "longer" and lst != "expired":
++        # any other list holds none of them, and its 0 would read as "no expired item has a longer window"
++        raise ToolError("The filing-date filter longer is about expired items: use it with the list expired.")
+     go = {"work_now": lambda: dict(ema.TODO_GO), "owner_line": lambda: dict(a.OWNER_GO),
+           "waiting": lambda: {"state": "waiting", "status": "all", "deadline": ""},
+           "follow_ups_due": lambda: {"state": "followup_due", "status": "all", "deadline": ""},
+@@ -422,17 +431,25 @@
+     return round((cents or 0) / 100, 2)
+ 
+ 
+-EXPIRED_WORDS = ("Under the same filters, what is in the list Expired: its last day has passed and nothing can be recovered. Where you say how "
+-                 "much is left to chase or that little is, say this beside it.")
++EXPIRED_WORDS = ("Under the same filters, what is in the list Expired: its last day has passed and nothing can be recovered, except what "
++                 "longer_window counts, where it is given. Where you say how much is left to chase or that little is, say this beside it.")
++LONGER_WORDS = ("Of what expired, the items a longer window of the payer's may still cover: the remittance does not say, so a person checks "
++                "each one first. List them with the list expired and the deadline longer.")
+ 
+ 
+ def _expired_beside(args: dict) -> dict:
+     """What expired beside what is left to work: asked what matters about a payer, Ask said how little was left to chase and not that the
+-    rest of it had expired unworked. Nothing under a filing-date filter, which asks for days, and nothing where nothing expired."""
+-    if (args.get("list") or "work_now") not in ("work_now", "all_listed") or args.get("deadline"):
++    rest of it had expired unworked. Nothing under a filing-date filter, which asks for days, and nothing where nothing expired. With
++    either, the part a longer window may still cover, as the Work page says it beside its count of expired items."""
++    lst = _list_of(args)
++    if lst not in ("work_now", "all_listed", "expired") or args.get("deadline"):
+         return {}
++    may = _ema().count(_go(dict(args, list="expired", deadline="longer")))
++    longer = {"longer_window": {"items": may["n"], "dollars": _dollars(may["cents"]), "words": LONGER_WORDS}} if may.get("n") else {}
++    if lst == "expired":
++        return longer
+     gone = _ema().count(_go(dict(args, list="expired")))
+-    return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS}} if gone.get("n") else {}
++    return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS, **longer}} if gone.get("n") else {}
+ 
+ 
+ def _basis() -> str:
+@@ -447,7 +464,7 @@
+     go = _go(args)
+     whole = ema.count(dict(go))
+     parts = ema.split(dict(go)) if whole.get("n") else []
+-    out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
++    out = {"list": LIST_WORDS[_list_of(args)], "items": whole["n"], "dollars": _dollars(whole["cents"]),
+            "dollars_basis": _basis(),
+            "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
+     if whole.get("n") and not go.get("flag"):
+@@ -457,7 +474,7 @@
+         out["flagged"] = {"items": part["n"], "dollars": _dollars(part["cents"]),
+                           "by_flag": [{"flag": f["label"], "items": k["n"], "dollars": _dollars(k["cents"])}
+                                       for f in flags.FLAGS for k in [ema.count(dict(go, flag=f["key"]))] if k["n"]]}
+-    if (args.get("list") or "work_now") == "work_now" and not args.get("deadline"):
++    if _list_of(args) == "work_now" and not args.get("deadline"):
+         # Today's "closes in 7 days": To do and Started only (api_ema.today's due7), the figure Today and the red count show
+         soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
+         out["closing_within_7_days"] = {"items": soon["n"], "dollars": _dollars(soon["cents"]),
+@@ -530,7 +547,9 @@
+               "in range); last_day_days: to the payer's own last day, which can still be ahead when the safe date has "
+               "passed; due_days: the last day any of its windows stays open, the day the lists count it by; "
+               "late_window_days: a later window an item past its own last day is still open under (late_window_kind "
+-              "names it); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it")
++              "names it); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it; "
++              "longer_window: an expired item a longer window of its payer's may still cover, with what to check first, how a "
++              "biller can tell, and days_left to that window's last day")
+ 
+ 
+ def _when_words(n: Optional[int]) -> str:
+@@ -576,7 +595,20 @@
+         named = f.get("late_until") == closes and f.get("state_rule") != "decided_no_appeal"
+         return f"{(LATE_VERB.get(f.get('late_kind') or '') if named else None) or 'Act by'}: late, " + ("last day" if k == 0 else _when_words(k))
+     shut = max((d for d in (legal, closes) if d and str(d) > str(own)), default=own)
+-    return f"Window closed {-(_days_left(shut) or 0)} days ago"
++    said, may = f"Window closed {-(_days_left(shut) or 0)} days ago", longer_window(f).get("longer_window")
++    if not may:
++        return said
++    return f"{said}; a longer one may be open, " + ("last day" if may["days_left"] == 0 else f"{may['days_left']} day{'s' if may['days_left'] != 1 else ''} left")
++
++
++def longer_window(f: dict) -> dict:
++    """{'longer_window': the longer window of its payer's that may still cover an expired item}, from the mark its row and its panel
++    show (api._with_longer: states.longer_mark), in days; {} for any other item."""
++    mark = f.get("longer")
++    if not mark:
++        return {}
++    from .ask_items import _dated
++    return {"longer_window": {"words": _dated(mark["words"]), "how_to_tell": mark["how"], "days_left": _days_left(mark["until"])}}
+ 
+ 
+ def day_fields(f: dict) -> dict:
+@@ -586,7 +618,7 @@
+     return {"days_left": _days_left(f.get("next_deadline") or f.get("appeal_deadline")),
+             "last_day_days": _days_left(row_legal(f)), "due_days": _days_left(f.get("closes_on")),
+             "late_window_days": _days_left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
+-            "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f)}
++            "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f), **longer_window(f)}
+ 
+ 
+ def _row(it: dict) -> dict:
+@@ -633,7 +665,7 @@
+     items = res.get("items") or []
+     out = [_row(it) for it in items[:limit]]
+     total = int(res.get("total") or 0)
+-    return {"list": LIST_WORDS[args.get("list") or "work_now"], "dollars_basis": _basis(), "items": out, "shown": len(out),
++    return {"list": LIST_WORDS[_list_of(args)], "dollars_basis": _basis(), "items": out, "shown": len(out),
+             # the Worklist's count line above its rows: the list's own count and dollars, whatever rows are shown
+             "in_list": {"items": total, "dollars": _dollars(res.get("shortfall_cents")),
+                         "words": (f"The list holds {total:,} items; these are its first {len(out)} by "
+@@ -1180,8 +1212,9 @@
+           "service": _api().SERVICE_ROW_WORDS.get(flt.get("service")), "ema": EMA_WORDS.get(flt.get("ema")),
+           "deadline": DEADLINE_WORDS.get(flt.get("deadline")) if flt.get("deadline") != "any" else None,
+           "flag": flags.FILTER_WORDS.get(flt.get("flag"))}
+-    narrowed = ", ".join(str(words) for k, words in of.items() if flt.get(k) and words)
+-    return LIST_TITLES[flt.get("list") or "work_now"] + (f": {narrowed}" if narrowed else "")
++    longer = flt.get("deadline") == "longer"         # its name says Expired already, as the Work page's title does
++    narrowed = ", ".join(str(words) for k, words in of.items() if flt.get(k) and words and not (longer and k == "deadline"))
++    return (DEADLINE_WORDS["longer"] if longer else LIST_TITLES[flt.get("list") or "work_now"]) + (f": {narrowed}" if narrowed else "")
+ 
+ 
+ def _full_list(flt: Any) -> dict:
+@@ -1224,8 +1257,11 @@
+              ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), state(it), *days(it),
+              str(it.get("service_date") or "")[:10], it.get("patient_control_number")]
+             for it in items]
++    columns, may = LIST_COLUMNS, [(it.get("longer") or {}).get("words") or "" for it in items]
++    if any(may):                                     # a column of its own, as in the Worklist's export, where an item has one
++        columns, rows = [*LIST_COLUMNS, _api().LONGER_CSV_COLUMN], [[*r, words] for r, words in zip(rows, may)]
+     total = int(res.get("total") or 0)
+-    return {"title": _list_title(flt, go), "columns": LIST_COLUMNS, "rows": rows, "items": len(rows),
++    return {"title": _list_title(flt, go), "columns": columns, "rows": rows, "items": len(rows),
+             "cents": sum(int(amount(it) or 0) for it in items), "total": total, "cut": total > len(rows)}
+ 
+ 
+@@ -1513,7 +1549,7 @@
+             "Say the same things of every item, code or insurer you name, or look them up first: what is said of one alone reads as "
+             "if it were not so of the others. Before you write lowest, worst, most, all or every, check it against each row the tool gave. "
+             "Where you name only the largest, say so and give what the rest come to. Of an expired item, say plainly that nothing can be "
+-            "recovered, unless its deadline_basis names a longer window for some plans: then say to check the patient's plan first; and "
++            "recovered, unless it carries longer_window: then say what to check first and how many days are left if it holds; and "
+             "where you say how much is left to chase, say beside it what expired. Where you say that something can no longer be asked for, "
+             "say beside it what still can.\n"
+             "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
 diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
 index a196f9838f705c0464ee51db9916e8f227862d56..0a0ef01a28571d761bc3002a238dd903b66105f7 100644
 --- a/remitwatch/appeals.py
@@ -335,6 +539,68 @@ index a196f9838f705c0464ee51db9916e8f227862d56..0a0ef01a28571d761bc3002a238dd903
 +        "deadline": longer.get("until") or f.get("appeal_deadline"),
          "payer_contact": {"phone": (d.get("remit") or {}).get("payer_contact_phone"), "url": (d.get("remit") or {}).get("payer_contact_url")},
      }
+diff --git a/remitwatch/archive.py b/remitwatch/archive.py
+index 733d6974d2af84884268ada4f2d55a70bce55944..fc2f815f1cdd46d2589dfbcc6f49bd17e67db0b0 100644
+--- a/remitwatch/archive.py
++++ b/remitwatch/archive.py
+@@ -832,20 +832,20 @@
+ 
+ 
+ def _held_bills(conn: sqlite3.Connection, today: str) -> dict[str, str]:
+-    """Bills that stay hot whatever their age, with the reason: an open item, a worked or open pattern listing one of
+-    their lines, a never-answered claim counted unseen, a recent reopening, a reopening asked for, EMA's reports still
+-    listing the bill."""
++    """Bills that stay hot whatever their age, with the reason: an open item (an expired one too while a longer window of its
++    payer's may still cover it: states.longer_mark), a worked or open pattern listing one of their lines, a never-answered claim
++    counted unseen, a recent reopening, a reopening asked for, EMA's reports still listing the bill."""
+     held: dict[str, str] = {}
+     if _have(conn, "findings"):
+         fcols = set(_cols(conn, "findings"))
+         sel = ", ".join(c if c in fcols else f"NULL AS {c}" for c in
+                         ("finding_id", "patient_control_number", "claim_key", "status", "work_state", "stale", "notes",
+-                         "appealed_at", "evidence", "line_key", "transaction_key"))
++                         "appealed_at", "evidence", "line_key", "transaction_key", "longer_until"))
+         need_claims: list[str] = []
+         pattern_lines: list[str] = []
+         remits: list[str] = []
+-        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn in conn.execute(f"SELECT {sel} FROM findings"):
+-            is_open = _is_open(status, ws, stale)
++        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn, longer in conn.execute(f"SELECT {sel} FROM findings"):
++            is_open = _is_open(status, ws, stale) or (ws == "expired" and not stale and str(longer or "") >= today)
+             if is_open and txn and not ck and not lk:
+                 remits.append(txn)          # a remittance-level item (a payment EMA never posted): its remittance stays whole
+             if ev and '"line_keys"' in ev and not pcn and not ck:
+diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
+index 95b30315854d84556dd8c8c0f00dc6ab4f823a02..6e771ebc3e7f2d54a036dab4eb919eaa68c9600f 100644
+--- a/remitwatch/ask_query.py
++++ b/remitwatch/ask_query.py
+@@ -57,7 +57,9 @@
+                 "(work_now, waiting, done, accepted, expired, cant_check), status, state_rule, appeal_deadline (act by), "
+                 "legal_deadline (the payer's last day; on some items another request's: a corrected claim's limit, later than "
+                 "the window to appeal), closes_on (the last day of any window), late_kind and late_until (past the item's own "
+-                "last day: what can still go, corrected, appeal or reopening, and until when), service_date, payment_date, "
++                "last day: what can still go, corrected, appeal or reopening, and until when), longer_kind and longer_until (with "
++                "work_state expired: a longer window of the payer's that may still cover it once a person checks, and until when; an "
++                "item is one of these only while that day is not past), service_date, payment_date, "
+                 "service_family, stale (1: no longer listed). The owner's line is the signals in detect.OWNER_WORK_SIGNALS.",
+     "finding_events": "Each item's history: finding_id, at, kind, from_status, to_status, actor (the staff member), note.",
+     "finding_heirs": "Item ids carried to new ids by a later analysis (old_id, new_id).",
+diff --git a/remitwatch/ask_rates.py b/remitwatch/ask_rates.py
+index bd6af888b70f94eb5efb49724db008d1f5b48eb8..f1c06810600044ecb9c9699a1c24b95b1f2c96ac 100644
+--- a/remitwatch/ask_rates.py
++++ b/remitwatch/ask_rates.py
+@@ -91,8 +91,9 @@
+                    "short: what the insurer usually allows for the service less what it allowed, the patient's part in both, never "
+                    "the charge.")
+ EXPIRED_OF_THEM = ("What is open here holds what expired, since nobody closed it: expired_of_them is that part of the figure beside it, and "
+-                   "nothing of it can be recovered. Take it off before you call a figure money to chase. The Worklist (count, group) "
+-                   "holds what can be worked.")
++                   "nothing of it can be recovered, except where a longer window of the payer's may still cover it (count, the list expired "
++                   "with the deadline longer). Take it off before you call a figure money to chase. The Worklist (count, group) holds what "
++                   "can be worked.")
+ LOCKED_WORDS = ("Lines billed and rates are left out wherever they would show how busy one clinician is. They are kept for the "
+                 "owner and show here once the Providers tab has been opened with the owner's password.")
+ TABLE_LOCKED = ("A payer's line counts are left out where they are one clinician's volume. They show with the owner's "
 diff --git a/remitwatch/cloud.py b/remitwatch/cloud.py
 index 2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79..69e4b2ab7d9577c1e47d2ad12b9f702fc741edbf 100644
 --- a/remitwatch/cloud.py
@@ -359,7 +625,7 @@ index 2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79..69e4b2ab7d9577c1e47d2ad12b9f702f
  PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                      # fingerprint), so a second press before the run has taken its lock starts nothing
 diff --git a/remitwatch/codes.py b/remitwatch/codes.py
-index fcfa0f388ec1510c6424eafa714f95d163b02179..f4a629650023b90df0061a89e47dc5e789af1e6b 100644
+index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb89d89ece3 100644
 --- a/remitwatch/codes.py
 +++ b/remitwatch/codes.py
 @@ -707,19 +707,82 @@
@@ -467,17 +733,15 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..f4a629650023b90df0061a89e47dc5e7
      {"match": r"^Humana", "kinds": {"medicare_advantage"}, "days": 540, "months": 18, "verified": True, "legal": {"months": 18},
       "label": "Humana: claim dispute within 18 months of receiving the original claim determination (counted here from the remittance date). "
                + NONCONTRACTED_MA,
-@@ -990,7 +1055,9 @@
+@@ -990,6 +1055,7 @@
                "the shorter window is used",
       "source": "WellCare of Kentucky 2026 Medicaid Quick Reference Guide, Clinical Appeals; 2025-2026 Kentucky Medicaid Provider Manual, "
                 "Provider Appeals Process; " + KRS_SOURCE,
 +     "longer": ("wellcare_ky_payment",),
       "before": {"days": 60, "verified": True, "source": "WellCare of Kentucky 2025-2026 Kentucky Medicaid Provider Manual, Provider Appeals Process",
-+                "longer": ("wellcare_ky_payment",),
                  "label": "WellCare of Kentucky Medicaid: an appeal within 60 calendar days of the denial (a denial before April 14, 2026, "
                           "when KRS 205.534's 120 days began)"}},
-     {"match": r"^(?!Medicaid KY$)", "kinds": {"medicaid"}, "state": "KY", "days": 120, "verified": True, "since": KRS_205_534_SINCE,
-@@ -1020,7 +1087,8 @@
+@@ -1020,7 +1086,8 @@
                "reconsideration decision. For a fully insured plan Aetna allows 2 years in Kentucky (participating providers) and Indiana; "
                "the remittance does not say whether the plan is fully insured, so the shorter window is used",
       "source": "Aetna, Health care professionals: Disputes and appeals overview; Dispute & appeal process: state exceptions to filing "
@@ -487,7 +751,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..f4a629650023b90df0061a89e47dc5e7
      {"match": r"^Aetna", "kinds": {"medicaid"}, "days": 90, "verified": False, "legal": {"days": 180},
       "label": "Aetna Medicaid (Aetna Better Health): the remittance does not say the plan's state and the plan's own window is not checked; "
                "90 days, the Medicaid default, is the safe date, and Aetna's 180 days for its other plans the last day used",
-@@ -1170,7 +1238,8 @@
+@@ -1170,7 +1237,8 @@
                "the claim's disposition' (the date on the RA); a denied claim corrected is a new claim within 180 days of the service. The "
                "remittance does not say which this line is, so the earlier of the two dates is used",
       "source": "IHCP Provider Reference Module, Claim Administrative Review and Appeals (March 24, 2026), Steps Taken Prior to the "
@@ -497,7 +761,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..f4a629650023b90df0061a89e47dc5e7
      {"match": r"^Tricare", "kinds": {"tricare"}, "days": 365, "months": 12, "clock": "dos", "verified": True,
       "label": "TRICARE: a claim returned for more information goes back 'no later than the later of' one year after the service or 90 days "
                "from the date it was returned (32 CFR 199.7(d)(1))",
-@@ -1438,7 +1507,8 @@
+@@ -1438,7 +1506,8 @@
       "label": "Anthem Medicaid: the remittance does not say whether this is Anthem's Kentucky or its Indiana Medicaid plan, so the shorter "
                "limit is used: Indiana's 90 calendar days from the date of service (Kentucky's: 365 days); as the second payer, both count "
                "from the other payer's answer",
@@ -507,23 +771,21 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..f4a629650023b90df0061a89e47dc5e7
      # the second payer's alternative is the later of the two dates (second_claim_window's 'later'; fx-windows)
      {"match": r"^WellCare", "kinds": {"medicaid"}, "state": "KY", "days": 365, "months": 12, "verified": True, "cob": {"later": {"months": 6}},
       "label": "WellCare of Kentucky Medicaid: 'Providers must submit claims (initialed, corrected and voided) within 12 months (or six months "
-@@ -1624,6 +1694,39 @@
+@@ -1624,6 +1693,37 @@
      return safe, (last if last and safe and last > safe else None), how
  
  
 +def longer_window(rule: dict | None, start: str | None, payer_group: str | None, payer_kind: str | None, *, signal: str | None = None,
 +                  category: str | None = None, service_date: str | None = None, **facts) -> dict | None:
 +    """The longer window (LONGER_WINDOWS) the rule that dates an item names beside its own, where it can cover this item: {'key',
-+    'date': its last day, 'process'}, the latest where more than one can. `start` is the day the rule's own window opened. None
-+    without that day, for another kind of plan, for a plan of a state it is not for, and for an item it is not about. It never says
-+    that window applies: the remittance does not tell, and a person checks."""
-+    day = _day(start)
-+    if not rule or day is None:
++    'date': its last day, 'process'}. `start` is the day the rule's own window opened. None without that day, for another kind of
++    plan, for a plan of a state it is not for, and for an item it is not about. It never says that window applies: the remittance does
++    not tell, and a person checks."""
++    if not rule or _day(start) is None:
 +        return None
-+    f, kind, best = _facts(dict(facts)), payer_kind or "other", None
++    f, kind = _facts(dict(facts)), payer_kind or "other"
 +    reasons = set(f.get("carcs") or ()) | {_carc_of(f.get("carc"))}
-+    m = _variant(day.isoformat(), rule)
-+    for key in m.get("longer") or ():
++    for key in rule.get("longer") or ():
 +        w = LONGER_WINDOWS[key]
 +        if kind not in w["kinds"] or f.get("state") not in w["states"]:
 +            continue
@@ -534,14 +796,14 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..f4a629650023b90df0061a89e47dc5e7
 +            continue
 +        at, own = start, w["window"]
 +        if isinstance(own, str):
-+            at, own = service_date, m.get(own)          # the rule's other window runs from the date of service
++            at, own = service_date, rule.get(own)       # the rule's other window runs from the date of service
 +        elif own.get("like"):
 +            look = filing_rule if w["process"] == "first_filing" else appeal_rule
 +            own = look(payer_group, payer_kind, **dict(facts, state=own["like"]))
 +        end = max((d for d in (window_end(at, own), legal_deadline(at, own)) if d), default=None)
-+        if end and (best is None or end > best["date"]):
-+            best = {"key": key, "date": end, "process": w["process"]}
-+    return best
++        if end:
++            return {"key": key, "date": end, "process": w["process"]}
++    return None
 +
 +
  # --------------------------------------------------------------------------- statutes cited in letters
@@ -783,7 +1045,7 @@ index 070fca05a53c591d5ace4c84e6d0dbbbcbd4933d..3077a2d143478b82dfafcf1351740248
                   "item. Set a floor below to accept small token charges as well.")
      else:
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index ed619af10f756a70becee8ee1c432e4d2a8d8d33..4a0db1e7a847a3a6482b706ebdfc70ffc8c0def3 100644
+index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be21410deb 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -3317,6 +3317,83 @@
@@ -889,7 +1151,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..4a0db1e7a847a3a6482b706ebdfc70ff
 +    def named(rule: dict, start: Any) -> dict:
 +        got = codes.longer_window(rule, start, grp, kind, signal=sig, category=cat, service_date=f.get("service_date"), **facts)
 +        return {"longer": got} if got else {}
-+    if pay and deadline and sig in WINDOWED_CONTRACT and not money:
++    if deadline and sig in WINDOWED_CONTRACT:
 +        out[0].update(named(codes.appeal_rule(grp, kind, **facts), pay))        # a contract question has no dispute window of its own here
      if pay and money and sig not in CLAIM_SIGNALS and sig not in OWN_RULES and not forwarded:
          r = codes.appeal_rule(grp, kind, **facts)
@@ -968,11 +1230,11 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..4a0db1e7a847a3a6482b706ebdfc70ff
 +        return True             # its letter names the window it goes under (longer_worked)
 +    if res.get("person"):
 +        return res.get("rule") == "person_started"
-+    if res.get("work_state") != "expired" or res.get("rule") not in LONGER_RULES or res.get("settled") or res.get("appeal_block") == "cob":
++    if res.get("rule") not in LONGER_RULES or res.get("settled") or res.get("appeal_block") == "cob":
 +        return False            # (cob: the claim was another payer's to pay, and that payer's own limit closed)
 +    ev = [e for e in _work_rows(fx) if not note_of_answered_send(fx, e)]
 +    work, decided = _work_seen(fx["item"], ev, [e for e in fx["rw"]["events"] if e["kind"] == "manual"])
-+    return not decided and all(e.get("crossover") for e in work)
++    return not work and not decided
 +
 +
 +# the rules that file an item as expired because its windows closed, never for work that came to nothing
@@ -1008,8 +1270,233 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..4a0db1e7a847a3a6482b706ebdfc70ff
      res["last_window"] = lastw_
      legal = str(f.get("legal_deadline") or "")[:10]
      later_route = legal_route(f)
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index 5a201e7194fed27fd864d021397f3d3c5cc8ded4..98bfc1217b68ac5f3d0731a3acd017a51d32981b 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -71,6 +71,11 @@
+ const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
+   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
+ const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
++// expired items a longer filing window of the payer's may still cover (states.longer_mark; a row's own words are r.longer): counted
++// beside Expired with their dollars, a click from a list of their own (the Filing date choice 'longer'). They are workable once a
++// person has checked which window applies, one at a time: never a bulk fax, never "nothing to send" over them
++const LONGER_TIP = 'Past the window the payer gives most claims, and inside a longer one it gives some. The remittance does not say which applies: each item says what to check and until when.';
++const LONGER_DO = 'Check first whether the longer window covers it: each item says how to tell. If it does, press Started and work it before that window closes.';
+ // the owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside the counts, never in them; a
+ // click opens their list (remitwatch.states SKIN_RULE, the API's state skin_policy)
+ const SKIN_STATE = 'skin_policy', SKIN_RULE = 'skin_substitute_policy';
+@@ -120,6 +125,7 @@
+ function tileOf(f){ return DESK_TILES.find(([k, l, s]) => s.deadline === (f.deadline||'') && s.status === f.status && s.state === (f.state||'')); }
+ function viewName(f){
+   if(f.owner === 'only') return 'For the owner';
++  if(f.deadline === 'longer') return WL_DEADLINES.find(x=>x[0]==='longer')[1];      // its own words name the state too
+   const d = (WL_DEADLINES.find(x=>x[0]===(f.deadline||''))||['',''])[1], s = (WL_STATUSES.find(x=>x[0]===f.status)||['',f.status])[1];
+   const st = f.state ? (WL_STATES.find(x=>x[0]===f.state)||['',f.state])[1] : '';
+   return [st, d, ['open,in_progress','all'].includes(f.status) ? '' : s].filter(Boolean).join(' · ');
+@@ -207,7 +213,8 @@
+   const T = dk.tiles, z = {n:0, cents:0}, t = k => T[k] || z;
+   const tile = tileOf(f), onTile = k => tile && tile[0] === k && !f.paid;
+   const ownOn = f.owner === 'only';
+-  const closed = ['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state);
++  const longerOn = f.deadline === 'longer';
++  const closed = !longerOn && (['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state));
+   const waiting = f.status === 'appealed' || f.state === 'waiting';
+   // the segments: the page's one header row with the view's name (DESIGN P2; CRITIQUE_premium change 3). Each is a count
+   // that opens its own list (/api/desk counts through the list's own filter); red only on "Closes in 7 days", only when it
+@@ -216,7 +223,9 @@
+     const x = t(k), on = onTile(k), red = k === 'todo_week' && x.n;
+     return `<button class="seg ${on?'on':''} ${red?'is-red':''}" data-tile="${k}" aria-pressed="${on}" title="${esc(TILE_TIPS[k]||'')}">${esc(label)} <b>${k==='todo_week'&&!x.n ? 'None' : num(x.n)}</b>${x.n ? `<span class="wk-c">${short$(x.cents)}</span>` : ''}</button>`; }).join('');
+   // the items that need no work, by state: findable under the list, never gone ("Not on the list", DESIGN P2)
+-  const quiet = DESK_QUIET.filter(([k]) => t(k).n || f.state === QUIET_STATE[k]).map(([k, label, hint]) => `<a href="#" class="see-state ${f.state===QUIET_STATE[k]?'on':''}" data-state="${QUIET_STATE[k]}" title="${esc(hint)}">${esc(label)} ${num(t(k).n)}</a>`);
++  const lo = t('longer');
++  const longerLink = lo.n || longerOn ? ` (<a href="#" class="see-state see-longer ${longerOn?'on':''}" data-state="expired" data-deadline="longer" title="${esc(LONGER_TIP)}">${num(lo.n)} of them${lo.n ? `, ${short$(lo.cents)},` : ''} may still be inside a longer window</a>)` : '';
++  const quiet = DESK_QUIET.filter(([k]) => t(k).n || f.state === QUIET_STATE[k]).map(([k, label, hint]) => `<a href="#" class="see-state ${f.state===QUIET_STATE[k] && !longerOn?'on':''}" data-state="${QUIET_STATE[k]}" title="${esc(hint)}">${esc(label)} ${num(t(k).n)}</a>${k === 'st_expired' ? longerLink : ''}`);
+   // the owner's skin substitute policy: a group of its own beside the counts (its items are in none of them), opening its list
+   const sk = t(SKIN_STATE), skOn = f.state === SKIN_STATE;
+   const skinSeg = sk.n || skOn ? `<div class="segs wk-segs wk-aside" role="group" aria-label="Set aside by the owner's policy"><button class="seg ${skOn?'on':''}" data-skin="1" aria-pressed="${skOn}" title="${esc(SKIN_TIP)}">Skin substitutes, not pursued <b>${num(sk.n)}</b>${sk.n ? `<span class="wk-c">${short$(sk.cents)}</span>` : ''}</button></div>` : '';
+@@ -231,7 +240,7 @@
+   const showAll = state.allReasons === key + '|' + f.kind;
+   const reasonChips = f.kind && reasons.length > 1 ? `<div class="why-chips">${(showAll ? reasons : reasons.slice(0,5)).map(x=>`<button class="sigchip ${f.signal===x.signal?'on':''}" data-sig="${esc(x.signal)}" title="${esc(labelOf(b, x.signal).label)}">${esc(shortOf(b, x.signal))} <span class="muted">${num(x.n)} · ${money(x.cents)}</span></button>`).join('')}${reasons.length>5 && !showAll ? `<button class="ghost small more-why">+${reasons.length-5} more</button>` : ''}</div>` : '';
+   // the policy's own list: its items are let go by the owner, some still inside a window (never "Window closed" over them)
+-  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : ownOn ? 'For the owner: settled once with the payer or the vendor, never appealed claim by claim.' : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
++  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : ownOn ? 'For the owner: settled once with the payer or the vendor, never appealed claim by claim.' : longerOn ? LONGER_DO : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
+   const pileRows = k => (k.piles||[]).map(p=>`<div class="pile-row" role="button" tabindex="0" data-kind="${k.key}" data-payer="${esc(p.payer)}"><span>${esc(p.payer)}</span><span class="tr-n"><b>${num(p.n)}</b> · ${money(p.cents)}</span><span></span></div>`).join('');
+   const kindRows = kinds.map(k => { const top = (k.piles||[])[0];
+     return `<div class="todo-row ${f.kind===k.key?'on':''}" data-kind="${k.key}" role="button" tabindex="0" aria-pressed="${f.kind===k.key}" aria-label="${esc(kindOf(b,k.key).label)}: ${esc(doText(k.key))} ${num(k.n)} items">${kindBadge(b, k.key)}<span class="tr-do ${closed||waiting?'muted':''}">${esc(doText(k.key))}</span>
+@@ -282,7 +291,7 @@
+   const oneKind = !!f.kind || single;
+   const bulkSet = closed ? ['dismissed','open'] : waiting ? ['open','dismissed'] : ['in_progress','appealed','dismissed','open'];
+   // appeals faxed in bulk only where the site allows it (REMITWATCH_BULK_APPEAL): no button that can only say it is paused
+-  const bulk = typeof bulkOn === 'function' && bulkOn();
++  const bulk = !longerOn && typeof bulkOn === 'function' && bulkOn();
+   // the late payers (misuse check CH-8, the Data tab's "No remittance from ... since"): their rows carry the can't-be-checked
+   // mark (CRITIQUE_biller change 13). Read from the brief's own check, so the page says what the Data tab says
+   const quietPayers = {};
+@@ -305,11 +314,13 @@
+     prevPayer = r.payer_group || '';
+     // a hint under an item like one a person reported as already worked or paid: its own row, the width of the list
+     const hint = r.similar_report ? `<tr class="group-row wk-hint" data-for="${esc(r.finding_id)}"><td colspan="${ncol}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.similar_report.text)}</td></tr>` : '';
+-    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers}) + flagLineHtml(r, ncol) + hint;
++    // an expired item a longer window may still cover: its words under the row, how to tell on hover
++    const longer = r.longer ? `<tr class="group-row wk-hint wk-longer" data-for="${esc(r.finding_id)}"><td colspan="${ncol}" title="${esc(r.longer.how || '')}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.longer.words)}</td></tr>` : '';
++    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers}) + flagLineHtml(r, ncol) + longer + hint;
+   }).join('');
+   const startLbl = closed || !res.items.length ? '' : 'Start';
+   // the visit notes' batch, where the list is the appeals with a visit note: a button in the toolbar, its progress under it
+-  const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed;
++  const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed && !longerOn;
+   // Work now's count line: how many items wait because something happened on their claims since they were listed
+   // (remitwatch.hindsight). Never dropped in secret: each is on the Waiting list with its dollars and the day it comes back
+   const tr = t('traced'), trOn = f.state === 'traced';
+@@ -359,7 +370,7 @@
+   const link = (sel, patch, focus) => v.querySelectorAll(sel).forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set(Object.assign({paid:'', q:'', owner:''}, patch), focus); });
+   link('.see-followup', {state:'followup_due', status:'all', deadline:'', sort:'payer_money'}, '#listHead');
+   link('.see-all', {state:'', deadline:'', status:'open,in_progress', sort:'deadline'}, '#listHead');
+-  v.querySelectorAll('.see-state').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({paid:'', q:'', state:a.dataset.state, status:'all', deadline:'', sort:'shortfall', owner:''}, '#listHead'); });
++  v.querySelectorAll('.see-state').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({paid:'', q:'', state:a.dataset.state, status:'all', deadline:a.dataset.deadline||'', sort:'shortfall', owner:''}, '#listHead'); });
+   v.querySelectorAll('.todo-row').forEach(r=>keyed(r, e=>{ if(e.target.closest && e.target.closest('a.pile')) return;
+     set({kind: f.kind===r.dataset.kind ? '' : r.dataset.kind, signal:''}, `.todo-row[data-kind="${r.dataset.kind}"]`); }));
+   v.querySelectorAll('.todo-chips [data-kind]').forEach(bt=>bt.onclick=()=>set({kind: f.kind===bt.dataset.kind ? '' : bt.dataset.kind, signal:''}, `.todo-chips [data-kind="${bt.dataset.kind}"]`));
+@@ -374,7 +385,11 @@
+       if(el.value === 'followup') patch.status = 'appealed';
+       else if(el.value === 'missed') patch.status = 'open';
+       else if(['followup','missed'].includes(f.deadline)) patch.status = 'open,in_progress';
++      // the expired items a longer window may still cover are a list of their own: its state comes and goes with it
++      if(el.value === 'longer') Object.assign(patch, {state:'expired', status:'all'});
++      else if(longerOn && el.value && el.value !== 'expired') patch.state = 'todo';
+     }
++    if(el.dataset.f === 'state' && longerOn && !['expired',''].includes(el.value)) patch.deadline = '';
+     // 'Oldest sent first' belongs to the sent list: leaving it goes back to soonest first
+     if((patch.sort || f.sort) === 'sent' && (patch.status || f.status) !== 'appealed') patch.sort = 'deadline';
+     // a state chosen with a status or filing date left from an older view: the state decides, any status
+@@ -492,7 +507,8 @@
+     const asked = ids.slice().sort().join(','), still = () => picked().sort().join(',') === asked;
+     const changed = `The ticked items changed while the question was open. Nothing was changed: press ${bt.textContent.trim()} again.`;
+     if(['appealed','in_progress'].includes(bt.dataset.bulk)){
+-      const shut = new Set([...v.querySelectorAll('tr.row[data-closed]')].map(tr=>tr.dataset.id));
++      // (an item a longer window may still cover can be started: a person checked it. The panel says what to check)
++      const shut = new Set([...v.querySelectorAll('tr.row[data-closed]')].filter(tr => !tr.dataset.longer).map(tr=>tr.dataset.id));
+       const keep = ids.filter(id=>!shut.has(id));
+       if(keep.length < ids.length && !(await RWShell.ask(bt, `${pl(ids.length-keep.length, 'item')} ${ids.length-keep.length===1?'has':'have'} a closed filing window and will be left out: nothing to send there.${keep.length?'':' Nothing else is ticked.'}`, {yes: keep.length ? `Go on with ${keep.length}` : 'OK', still, changed}))) return;
+       ids = keep; if(!ids.length) return;
+@@ -609,8 +625,8 @@
+   // row uses, states.last_day): never "Window closed" over it, never left out of a batch. The same words as before the Started
+   if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0)
+     return late(`Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`);
+-  const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own;
+-  return {l1: `Window closed ${shortDay(shut)}`, l2: '', cls: 'muted', closed: true, title: `The last window closed on ${shortDay(shut)}${est}`};
++  const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, lw = r.longer;
++  return {l1: `Window closed ${shortDay(shut)}`, l2: lw ? `maybe until ${shortDay(lw.until)}` : '', cls: 'muted', closed: true, title: lw ? lw.words : `The last window closed on ${shortDay(shut)}${est}`};
+ }
+ // what a row about no one claim is about (rowHtml's who cell), or null for a row about one claim
+ const PAYMENT_ROWS = new Set(['FEE_SKIM', 'REMIT_NOT_POSTED', 'TAKEBACK']);
+@@ -671,7 +687,7 @@
+   const owner = !!r.owner_work;
+   // the flags' red boxes first on the What line (the line under the row says what each means, with its one press)
+   const boxes = (r.flags || []).length ? `<span class="wk-boxes${r.flags.length > 1 ? ' wk-two' : ''}">${flagBoxesHtml(r)}</span>` : '';
+-  return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" data-flags="${esc(flagKeys(r))}" ${due.closed && live ? 'data-closed="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
++  return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" data-flags="${esc(flagKeys(r))}" ${due.closed && live ? 'data-closed="1"' : ''}${r.longer ? ' data-longer="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
+     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
+     <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
+     ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index d9d579e8bd2a0aec833d4b542e887733211b5fdc..eba652faf0403363c9f5b59cc7376b0c23f675d0 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -1161,7 +1161,7 @@
+     // the one answer a person may give where there is one: still unpaid in EMA, the code went out as billed, or it was
+     // checked and is still unpaid (EMA shows it settled, or the archive shows it likely paid)
+     const answer = {stale: ['Still unpaid in EMA: fax it anyway', 'stale_ok'], check_code: ['It went out as billed: fax it', 'confirmed'],
+-      check_first: ['Checked: still unpaid, fax it', 'checked']}[res.code];
++      check_first: ['Checked: still unpaid, fax it', 'checked'], check_plan: ['The longer window covers it: fax it', 'plan_checked']}[res.code];
+     if(answer){
+       const again = document.createElement('button'); again.textContent = answer[0]; again.id = 'xpAgain';
+       again.onclick = () => { said[answer[1]] = true; again.remove(); go(); };
+@@ -1251,7 +1251,10 @@
+   if(['done', 'accepted'].includes(ws)) return {label: 'Due', day: null, words: 'Nothing due', now: false};
+   const day = nx.deadline || f.appeal_deadline;
+   if(!day) return {label: 'Due', day: null, words: 'No date', now: false};
+-  if(ws === 'expired') return {label: 'Window closed', day, words: '', now: false};
++  // a longer window of the payer's may still cover it (f.longer, states.longer_mark): the day its last window closed, as its row
++  // says, and the day the longer one would close beside it
++  if(ws === 'expired'){ const lw = f.longer, shut = lw && typeof rowDay === 'function' ? (rowDay(f) || {}).d : null;
++    return {label: 'Window closed', day: shut || day, words: lw ? `a longer one may be open until ${longDate(lw.until)}` : '', now: false}; }
+   const c = closesText(day);
+   return {label: 'Due', day, words: c.text, now: c.cls === 'due-now'};
+ }
+diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
+index f7e175a0baa0f93c322f3bbdc89ad5ff47df32ac..55562024f2f2bc81a361963eb08ab3ac3dbe0dba 100644
+--- a/remitwatch/static/index.html
++++ b/remitwatch/static/index.html
+@@ -359,7 +359,7 @@
+       <select data-f="payer"><option value="">All payers</option>${payers.map(x=>`<option ${f.payer===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
+       <select data-f="severity"><option value="">Any severity</option>${['high','medium','low'].map(x=>`<option ${f.severity===x?'selected':''}>${x}</option>`).join('')}</select>
+       <select data-f="actionable"><option value="">Any action</option>${['appeal','correct_and_resubmit','review','opt_out','renegotiate','raise_fee'].map(x=>`<option ${f.actionable===x?'selected':''}>${x}</option>`).join('')}</select>
+-      <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Expired</option></select>
++      <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Expired</option><option value="longer" ${f.deadline==='longer'?'selected':''}>Expired, a longer window may be open</option></select>
+       <select data-f="handling"><option value="">Any EMA handling</option>${Object.keys(HANDLING).map(x=>`<option value="${x}" ${f.handling===x?'selected':''}>${HANDLING[x]}</option>`).join('')}</select>
+       <input data-f="q" maxlength="200" placeholder="${showPhi()?'patient name, member ID, claim ID, code…':'claim ID, code, CARC…'}" value="${esc(f.q)}" ${showPhi()?'style="min-width:20rem"':''}>
+       ${f.patient_of?`<span class="chip">Only ${esc(f.patient_label||'this patient')} <button class="small ptClear" title="Show all patients" aria-label="Show all patients" style="padding:0 6px;margin-left:4px">✕</button></span>`:''}
+diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
+index 72ba9b848c694f2c2ed47389d77141ceb53d142f..c87f1ac9670f5f8b90c36aaca98340759d7f1fec 100644
+--- a/remitwatch/static/rw.css
++++ b/remitwatch/static/rw.css
+@@ -1900,6 +1900,8 @@
+   border-top: 0; white-space: normal; }
+ .wk-hint-mark { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: var(--r-full); background: var(--warning);
+   vertical-align: 1px; }
++/* an expired item a longer window may still cover: the same line, in quiet words (every row of its own list carries one) */
++table.wl.wk tr.wk-longer td { color: var(--text-2); font-weight: var(--fw-regular); }
+ /* the choice: one click each, with the note under them */
+ .rep-choices { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0; }
+ .rep-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index d72b23bf056f60280a17ea83107fe6c7315aa6cf..415efa830ddb0601a9036aefe4d32de70413c95c 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -720,7 +720,7 @@
+ 
+ // ---------------------------------------------------------------- Worklist
+ const WL_DEADLINES = [['valid','Window still open'],['week','Closes within 7 days'],['month','Closes within 30 days'],['decide','To decide (no filing date, paid in the last 120 days)'],['older','No filing date, paid before that'],
+-  ['followup','Sent over 30 days ago, not paid'],['missed','Window closed in the last 30 days'],['none','No filing date'],['expired','Window closed'],['','Any date']];
++  ['followup','Sent over 30 days ago, not paid'],['missed','Window closed in the last 30 days'],['none','No filing date'],['expired','Window closed'],['longer','Expired, a longer window may be open'],['','Any date']];
+ // the Worklist's Service select (the service split): any service, the three families, and "Not labeled yet" while chosen
+ function wlServices(cur){
+   const opts = [['', 'Any service']].concat(SERVICE_PICK.map(k => [k, SERVICE_WORDS[k]]));
+@@ -745,7 +745,8 @@
+   // appeal closed, a Medicare reopening), as its row is dated (desk.js rowDay): never "closed" over a claim that can still go
+   const own = lastOf(f.appeal_deadline, f.legal_deadline), late = !open.length && own && own < today && f.closes_on > own;
+   const due = open[0] || (late ? f.closes_on : own), c = closesText(due);
+-  const next = f.next_step || ((f.signal === 'CLAIM_DENIED_UNPAID' && kk !== 'check') ? k.how : lb.next);
++  const asReason = (f.signal === 'CLAIM_DENIED_UNPAID' && kk !== 'check') ? k.how : lb.next;
++  const next = f.longer ? asReason : (f.next_step || asReason);      // (what to check of a longer window is said before it)
+   const openCents = wins.reduce((s,x)=>s+(x[2]||0), 0);
+   const stake = (ev.deadlines||[]).length ? `${money2(openCents)} at stake on the claims still inside their windows (of ${money2(f.shortfall_cents)} in all).`
+     : (f.shortfall_cents ? money2(f.shortfall_cents)+' at stake.' : 'The amount is not known: this payer has no usual rate for the code to compare with.');
+@@ -754,15 +755,17 @@
+   const waiting = {appealed: f.faxed_at ? `Faxed on ${longDate(practiceDate(f.faxed_at))}. It waits on the payer: once the payer's time to answer has passed, the follow-ups are faxed by themselves every week until it is paid or decided (Faxes page).`
+       : `Sent${f.appealed_at?' on '+longDate(practiceDate(f.appealed_at)):''}. It waits on the payer: if it is still unpaid 30 days after sending, follow up by portal or phone.`,
+     resolved:'Paid. Nothing more to do.', lost:'Lost: the payer upheld its decision.', dismissed:'Let go.'}[f.status];
+-  const shut = !waiting && !!due && due < today;        // a closed window: nothing to send, so no send button and no letter
++  // a closed window: nothing to send, so no send button and no letter; unless a longer window of the payer's may still cover
++  // the item (f.longer, states.longer_mark), which a person checks first
++  const lw = waiting ? null : f.longer, shut = !waiting && !lw && !!due && due < today;
+   // an item already sent, paid or let go: its filing date is history, not an alarm
+   const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
+-    : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
++    : lw ? `<span class="muted">Window closed ${longDate(due)}</span>` : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
+   return `<div class="todo-box"><div class="todo-top">${kindBadge(b, kk)}${head}
+       ${i>=0 ? `<span class="muted small">Item ${i+1} of ${Number(Math.max(state.wlTotal||0, ids.length)).toLocaleString()}</span>` : ''}</div>
+     <div class="todo-what">${stake}</div>
+     ${f.carc_text ? `<div class="small muted">Payer's reason: ${esc(f.carc)} ${esc(f.carc_text)}${f.rarc_text?' · '+esc(f.rarc)+' '+esc(f.rarc_text):''}</div>` : ''}
+-    ${shut ? `<div class="todo-next">The filing window closed on ${longDate(due)}. Nothing to send: keep it for the record, or mark it Lost or Let go.</div>` : waiting ? `<div class="todo-next"><b>Status:</b> ${esc(waiting)}</div>` : `<div class="todo-next"><b>What to do:</b> ${esc(next)}</div>
++    ${shut ? `<div class="todo-next">The filing window closed on ${longDate(due)}. Nothing to send: keep it for the record, or mark it Lost or Let go.</div>` : waiting ? `<div class="todo-next"><b>Status:</b> ${esc(waiting)}</div>` : `${lw ? `<div class="todo-next">${esc(lw.words)} ${esc(lw.how)}</div>` : ''}<div class="todo-next"><b>What to do${lw ? ' if it covers this item' : ''}:</b> ${esc(next)}</div>
+     <div class="small muted">You need: ${esc(f.signal === 'REJECTED_PRE_PAYER' ? ((f.evidence||{}).not_sent ? "EMA's print batch (print and mail the claim, or send it electronically)" : "EMA and the rejection's reason (on the clearinghouse's rejection report)") : (k.needs||''))}</div>`}
+     <div class="todo-err sev-high small" id="todoErr" role="alert"></div>
+     <div class="actions todo-actions">${more && !waiting && !shut ? `<button class="primary" id="sentNext" data-to="appealed">Mark sent and open the next</button>` : ''}
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 3dda56311d0cb151ec1d8c70385a98ff222b7180..cbc8d50c9b113213664c2450b7d7075e2fa5c70a 100644
+index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2bbf55593 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
 @@ -1371,6 +1371,10 @@
@@ -1065,7 +1552,16 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..cbc8d50c9b113213664c2450b7d7075e
      elif route == "wait":
          action, steps, who = _wait_step(f, fx, st)
          buttons += ["log_outcome"]
-@@ -3586,6 +3599,17 @@
+@@ -3576,6 +3589,8 @@
+     stored_ev = f.get("expected_value_cents")
+     ranked = (min(int(stored_ev), expected) if stored_ev is not None and expected else
+               (int(expected * rec["rate"]) if rec and rec.get("rate") is not None and expected else None))
++    if mark:            # an expired item is ranked at nothing: beside the dollars at stake that reads as "not worth checking"
++        ranked = None
+     out = {"action": _clean(action), "who": who, "deadline": deadline, "basis": basis, "expected_cents": expected,
+            "expected_basis": expected_basis, "buttons": btn, "instructions": instructions, "route": route,
+            "steps": [_clean(s) for s in steps if s], "needs": needs, "clocks": clocks, "appeal_ok": appeal_ok,
+@@ -3586,6 +3601,17 @@
      return out
  
  
@@ -1083,6 +1579,181 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..cbc8d50c9b113213664c2450b7d7075e
  def _claim_windows_words(f: dict, st: dict, today: str) -> str:
      """Where the claims of a routine-rate review or a clinician's rate gap stand against their filing windows (each claim
      has its own; the item is dated by the last, states.WINDOWED_CONTRACT): how many can still be raised and until when, or
+diff --git a/tests/longer_window_page.js b/tests/longer_window_page.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..89c24db6f5a8a0e70fdcc4d17a4e332a9ab1fc67
+--- /dev/null
++++ b/tests/longer_window_page.js
+@@ -0,0 +1,109 @@
++// The pages' own drawing of an expired item a longer window of its payer's may still cover (tests/test_longer_window_pages.py):
++// the page's scripts run here and ask the site itself, on a port of this machine, so the row, the count beside Expired, the list
++// it opens, the panel and the fax are what a person sees. Prints one JSON line.
++// Usage: node longer_window_page.js <static dir> <port> <finding id of a marked item with its packet built>. Every item is invented.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const [stat, port, fid] = process.argv.slice(2);
++const read = f => fs.readFileSync(path.join(stat, f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /function qs\([^\n]*\n/,
++  /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n');
++// the stand-in page of the owner's work test: a root element that holds its HTML as text and finds its elements in it
++const El = vm.runInNewContext(grab(fs.readFileSync(path.join(__dirname, 'owner_work_page.js'), 'utf8'), /const VOID = [\s\S]*?\n\}\n(?=const calls)/) + '\nEl');
++const base = `http://127.0.0.1:${port}`, XHR = { 'X-Requested-With': 'remitwatch' };
++const got = async (p, o) => { const r = await fetch(base + p, o); if (!r.ok) throw new Error(r.status + ' for ' + p); return r.json(); };
++// the panel's own window (the fax preview): every element by its id
++const els = {};
++const node = id => els[id] || (els[id] = { id, innerHTML: '', className: '', dataset: {}, disabled: false, checked: false, kids: [], said: '',
++  get textContent() { return this.said; }, set textContent(t) { this.said = t; this.innerHTML = ''; this.kids = []; },      // (its text put anew clears it)
++  classList: { add() {}, remove() {}, contains: () => true }, scrollIntoView() {}, querySelector: q => node(q.slice(1)), querySelectorAll: () => [],
++  appendChild(k) { this.kids.push(k); }, insertAdjacentHTML(at, h) { this.innerHTML += h; } });
++const posts = [], asked = [], opened = [];
++let bulk = true;            // a bulk change is only written down here; the fax is really sent (to the test's own fax line)
++const sent = async (p, o) => {
++  if (!o || o.method !== 'POST') return got(p);
++  const body = JSON.parse(o.body);
++  posts.push([p, body]);
++  return bulk ? { ok: true, updated: (body.ids || []).length, changed: [], in_flight: [] } : got(p, Object.assign({}, o, { headers: Object.assign({}, o.headers, XHR) }));
++};
++const ctx = { console, Date, Math, JSON, Promise, Set, Map, URLSearchParams, setTimeout, clearTimeout, Number, String, Object, Array, RegExp, Intl, isNaN,
++  encodeURIComponent, decodeURIComponent, location: { hash: '' }, navigator: {}, alert() {}, confirm: () => false, showPhi: () => false,
++  state: { tab: 'worklist', filt: {}, page: {}, lim: {}, meta: {} }, api: (p, o) => sent(p, o), render: async () => {}, openDetail: id => { opened.push(id); },
++  closeDetail() {}, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, window: {}, $: q => node(q.slice(1)),
++  RWShell: { say() {}, ask: async (el, text) => { asked.push(text); return true; }, askText: async () => null },
++  document: { querySelector: () => null, querySelectorAll: () => [], createTextNode: t => ({ text: t }),
++    createElement: t => ({ tag: t, id: '', textContent: '', remove() {} }) } };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('faxes.js')]) vm.runInContext(src, ctx);
++const ev = { preventDefault() {}, stopPropagation() {} };
++const plain = x => JSON.parse(JSON.stringify(x === undefined ? null : x));
++const until = async f => { for (let i = 0; i < 400 && !f(); i++) await new Promise(ok => setTimeout(ok, 25)); };
++async function list(filt) {
++  if (filt) ctx.state.filt = { worklist: filt };
++  const v = new El('main');
++  await ctx.deskTab(v, 'worklist');
++  const rows = v.querySelectorAll('tr.row').map(tr => { const d = tr.querySelector('td.day');
++    return { id: tr.dataset.id, l1: d.querySelector('.l1').text, l2: d.querySelector('.l2').text, title: d.attrs.title,
++      closed: tr.dataset.closed === '1', longer: tr.dataset.longer === '1' }; });
++  const notes = v.querySelectorAll('tr.wk-longer').map(tr => ({ id: tr.dataset.for, text: tr.text, how: tr.querySelector('td').attrs.title }));
++  const q = v.querySelector('.wk-quiet'), link = v.querySelector('.see-longer'), go = v.querySelector('#startFirst');
++  return { v, rows, notes, quiet: q ? q.text : '', link, start: go ? go.text : null,
++    bulk: v.querySelectorAll('#bulk [data-bulk]').map(b => b.dataset.bulk), bulk_fax: !!v.querySelector('#bulkFax'),
++    everything: !!v.querySelector('#fxEverything'), chips: v.querySelectorAll('.fchip').map(c => c.text),
++    how: v.querySelectorAll('.wk-how').map(c => c.text), kinds: v.querySelectorAll('.todo-row .tr-do').map(c => c.text),
++    on: v.querySelectorAll('.see-state').filter(a => a.cls.includes('on')).map(a => a.text) };
++}
++const said = l => { const { v, link, ...rest } = l; return Object.assign(rest, { link: link ? { text: link.text, title: link.attrs.title } : null }); };
++(async () => {
++  const out = {};
++  ctx.state.brief = await got('/api/brief');
++  ctx.state.meta = Object.assign(await got('/api/meta'), { bulk_appeal: true });
++  // Work now, as the page opens; and the link beside Expired opens the list of just the marked items
++  let l = await list({});
++  out.work = said(l);
++  if (l.link) { l.link.onclick(ev); out.goes = plain(ctx.state.filt.worklist); }
++  l = await list();
++  out.longer = said(l);
++  // its filing date: chosen here, and what another choice, or another state, does to the list
++  const pick = async (f, value) => { const x = await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall' });
++    const s = x.v.querySelector(`select[data-f="${f}"]`); s.value = value; s.onchange(); const n = ctx.state.filt.worklist; return { state: n.state, status: n.status, deadline: n.deadline }; };
++  out.options = l.v.querySelector('select[data-f="deadline"]').querySelectorAll('option').map(o => [o.attrs.value, o.text, 'selected' in o.attrs]);
++  out.to = { week: await pick('deadline', 'week'), any: await pick('deadline', ''), waiting: await pick('state', 'waiting'), expired: await pick('state', 'expired') };
++  const w = await list({}), s = w.v.querySelector('select[data-f="deadline"]');
++  s.value = 'longer'; s.onchange(); const n = ctx.state.filt.worklist; out.to.longer = { state: n.state, status: n.status, deadline: n.deadline };
++  // the chosen kind of work says what to do
++  const kind = l.v.querySelector('.todo-row').dataset.kind;
++  out.kind_line = said(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', kind })).how;
++  // ticked and started in one press: every marked row goes; among all the items the ones whose windows closed for good stay
++  const start = async x => { posts.length = asked.length = 0; await x.v.querySelectorAll('#bulk [data-bulk]').find(b => b.dataset.bulk === 'in_progress').onclick();
++    return { asked: asked.slice(), ids: posts.length ? posts[0][1].ids.slice().sort() : [] }; };
++  out.start_longer = await start(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall' }));
++  const every = await list({ state: '', status: 'all', deadline: '', sort: 'shortfall' });
++  out.every = said(every);
++  out.start_every = await start(every);
++  out.expired = said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall' }));
++  // the panel of one marked item: the due date beside its name, the next step's box, and the box shown when the story cannot be told
++  const r = await got('/api/findings/' + fid), x = await got('/api/findings/' + fid + '/explain'), f = r.finding;
++  out.due = plain(ctx.panelDue(f, x));
++  const box = new El('div'); box.innerHTML = ctx.xpBoxHtml(f, x, r);
++  out.box = { text: box.text, main: (box.querySelector('#xpMain') || { dataset: {} }).dataset.xp || null, buttons: box.querySelectorAll('[data-xp]').map(b => b.dataset.xp) };
++  const plainBox = new El('div'); plainBox.innerHTML = ctx.whatToDoHtml(f, '<button id="btnLetter">Letter</button>');
++  out.plain_box = { text: plainBox.text, letter: !!plainBox.querySelector('#btnLetter') };
++  // the fax: each answer the page asks for is given as a person gives it, until it is sent
++  bulk = false; posts.length = 0; out.fax = { asked: [] };
++  await ctx.xpFaxPreview(f, r.packets, null);
++  const msg = node('xpFaxMsg');
++  await node('xpFaxGo').onclick();
++  for (let i = 0; i < 4 && !opened.length; i++) {
++    const again = msg.kids.find(k => k.tag === 'button'), n = posts.length;
++    out.fax.asked.push([msg.textContent, again ? again.textContent : /xpNoteOk/.test(msg.innerHTML) ? 'the note' : null]);
++    if (again) again.onclick();
++    else if (/xpNoteOk/.test(msg.innerHTML)) { node('xpNoteOk').checked = true; node('xpNoteOk').onchange(); node('xpNoteGo').onclick(); }
++    else break;
++    await until(() => opened.length || (posts.length > n && !node('xpFaxGo').disabled));
++  }
++  out.fax.sent = opened.slice(); out.fax.posts = posts.map(p => p[1]);
++  console.log(JSON.stringify(out));
++  process.exit(0);
++})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+diff --git a/tests/test_archive.py b/tests/test_archive.py
+index dd204014756e35dffac8d492a8637cba9db1fded..e9ac084df8bce1d08c8c342a4f72281832f36381 100644
+--- a/tests/test_archive.py
++++ b/tests/test_archive.py
+@@ -6,6 +6,7 @@
+ """
+ from __future__ import annotations
+ 
++import datetime
+ import gzip
+ import json
+ import os
+@@ -288,6 +289,30 @@
+     store.close()
+ 
+ 
++@pytest.mark.parametrize("kind", ["file", "compact"])
++def test_an_expired_item_a_longer_window_may_still_cover_keeps_its_bill_until_that_window_ends(tmp_path, kind):
++    """At the 24-month floor a bill left while a window of two years from its remittance was open: its mark, and the money, left with it."""
++    store = crafted(kind, tmp_path)
++    bills = {b: put_claim(store, b, "2021-03-01") for b in ("KA01AAAAA", "KB01AAAAA", "KC01AAAAA", "KD01AAAAA", "KE01AAAAA", "KF01AAAAA")}
++    put_item(store, "fa", bill="KA01AAAAA", work_state="expired")
++    put_item(store, "fb", bill="KB01AAAAA", work_state="expired")
++    put_item(store, "fc", bill="KC01AAAAA", work_state="expired")               # no longer window of its payer's
++    put_item(store, "fd", bill="KD01AAAAA", work_state="expired", stale=1)      # no longer listed
++    put_item(store, "fe", bill="KE01AAAAA", work_state="accepted", status="dismissed")
++    put_item(store, "ff", work_state="expired", evidence={"line_keys": bills["KF01AAAAA"]})
++    day_before = (datetime.date.fromisoformat(TODAY) - datetime.timedelta(days=1)).isoformat()
++    for fid, until in (("fa", TODAY), ("fb", day_before), ("fd", TODAY), ("fe", TODAY), ("ff", TODAY)):
++        store.conn.execute("UPDATE findings SET longer_until=?, longer_kind='aetna_insured' WHERE finding_id=?", (until, fid))
++    store.conn.commit()
++    freeze_all(store)
++    p = archive.plan(store.conn, today=TODAY)
++    assert sorted(b for b, *_ in p["bills"]) == ["KB01AAAAA", "KC01AAAAA", "KD01AAAAA", "KE01AAAAA"]
++    assert p["held"] == {"open item": 1, "pattern": 1}
++    assert archive.run(store.conn, sink=sink_of(tmp_path, kind), today=TODAY)["bills"] == 4
++    assert {r[0] for r in store.conn.execute("SELECT finding_id FROM findings")} == {"fa", "ff"}
++    store.close()
++
++
+ def test_an_old_service_paid_inside_the_horizon_stays_and_an_open_remittance_item_keeps_its_remittance_whole(tmp_path):
+     store = crafted("file", tmp_path)
+     put_claim(store, "KA01AAAAA", "2021-03-01", paid_on="2026-06-01")         # paid this year: the payer's recent activity
+diff --git a/tests/test_ask_pages.py b/tests/test_ask_pages.py
+index 89d86db70a275dc9898fd71ec9217bca809b2ae3..efa73b5138437d8f7780ca13ffb45cae7847e154 100644
+--- a/tests/test_ask_pages.py
++++ b/tests/test_ask_pages.py
+@@ -292,8 +292,10 @@
+         listed = ok(site, "list_items", {"list": s})
+         assert listed["shown"] == min(want["n"], site.chat.MAX_LIST), (s, listed)
+     for d in deadlines:
+-        want = api_ema.count(dict(api_ema.TODO_GO, deadline=d))
+-        got = ok(site, "count", {"list": "work_now", "deadline": d})
++        # 'longer' is a choice of the expired items (the page sets that state with it): of Work now it is none, and Ask says so in words
++        go, args = (dict(api_ema.TODO_GO), {"list": "work_now"}) if d != "longer" else ({"state": "expired", "status": "all"}, {})
++        want = api_ema.count(dict(go, deadline=d))
++        got = ok(site, "count", dict(args, deadline=d))
+         assert (got["items"], got["dollars"]) == (want["n"], round(want["cents"] / 100, 2)), d
+     for e in ema:
+         want = api_ema.count(dict(api_ema.TODO_GO, ema=e))
 diff --git a/tests/test_bundled_in_part.py b/tests/test_bundled_in_part.py
 index b102a4764cf0fb743613971815e33c6af59d0e17..9d6ade1fc7fff392d5fdd5f1772be6f8c1c9beb0 100644
 --- a/tests/test_bundled_in_part.py
@@ -1129,12 +1800,27 @@ index b102a4764cf0fb743613971815e33c6af59d0e17..9d6ade1fc7fff392d5fdd5f1772be6f8
  def test_a_unit_refused_as_bundled_is_a_cut(tmp_path, kind):  # noqa: F811
      """Three readings billed, two paid at the usual $65.00 and the third refused as not paid together with another service: that
      $65.00 is asked for. The line was held to two readings, the ones paid, and nothing was short."""
+diff --git a/tests/test_chat.py b/tests/test_chat.py
+index 8586a67b0482e57942aef38ed9e77da82f39d9a4..3ca34ce50eeef0e248cef9df7bcd59995a2ec55e 100644
+--- a/tests/test_chat.py
++++ b/tests/test_chat.py
+@@ -2141,7 +2141,9 @@
+ def test_the_instructions_name_both_parts_of_a_gain_and_what_is_still_open(site):
+     words = site.chat.system_prompt()
+     assert "how much of it the insurer would pay and how much patients would" in words and "use insurers with view prices" in words
+-    assert "unless its deadline_basis names a longer window for some plans" in words and "say beside it what still can" in words
++    # an expired item a longer window may still cover is named by the item's own mark, the one its row and its panel show, no longer by
++    # the words of its deadline's rule: those name the longer window of items it never covers and of items it has closed for too
++    assert "unless it carries longer_window" in words and "say beside it what still can" in words
+     tool = next(t for t in site.chat.TOOLS if t["name"] == "make_document")
+     assert "it writes its own heading and its own notes on how to read it, so put none before it" in tool["description"]
+ 
 diff --git a/tests/test_longer_window.py b/tests/test_longer_window.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6681d7df1796f2563f61e9707bf990c24c229f8f
+index 0000000000000000000000000000000000000000..04524d180db41c9dc3a94ceaf2697875efc5511f
 --- /dev/null
 +++ b/tests/test_longer_window.py
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,451 @@
 +"""An expired item a longer window of its payer's may still cover (codes.LONGER_WINDOWS, states.longer_mark).
 +
 +Some payers have two windows and the remittance does not say which one covers an item: Aetna gives most plans 180 days and a fully
@@ -1157,8 +1843,13 @@ index 0000000000000000000000000000000000000000..6681d7df1796f2563f61e9707bf990c2
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import actions, codes, detect, states  # noqa: E402
++from remitwatch import actions, codes, detect, states, x12_837  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests import test_states as T  # noqa: E402
++from tests.test_scoreboard_year import store  # noqa: E402,F401  (a fixture: the file store and the compact image)
 +from tests.test_sizes_and_rates import World, clean, denied, kind, paid  # noqa: E402,F401  (kind: a fixture)
++from tests.test_states import ledger  # noqa: E402,F401  (a fixture)
++from tests.test_sweep_fix2 import _send837, _tables_837  # noqa: E402
 +
 +AETNA, ANTHEM_MCD, HUMANA_MCD = "Aetna", "Anthem / BCBS Medicaid", "Humana Medicaid"
 +WELLCARE_MCD, INDIANA = "WellCare / Ambetter (Centene) Medicaid", "Medicaid IN"
@@ -1227,9 +1918,8 @@ index 0000000000000000000000000000000000000000..6681d7df1796f2563f61e9707bf990c2
 +def test_each_payers_longer_window_and_what_it_is_for(asked, facts, want):
 +    process, grp, kd, start = asked
 +    assert longer(process, grp, kd, start, **facts) == want
-+    # no day the window opened, or one that does not read: no longer window is made up
-+    if process != "corrected":
-+        assert longer(process, grp, kd, None, **facts) is None and longer(process, grp, kd, "soon", **facts) is None
++    # no day the window opened, or one that does not read: no longer window is made up, not even one that runs from the service
++    assert longer(process, grp, kd, None, **facts) is None and longer(process, grp, kd, "soon", **facts) is None
 +
 +
 +def test_the_days_the_rules_use_are_the_shorter_ones():
@@ -1388,12 +2078,206 @@ index 0000000000000000000000000000000000000000..6681d7df1796f2563f61e9707bf990c2
 +    # let go, lost and resolved keep nothing of it
 +    for i in ids[:3]:
 +        assert got[i]["longer_until"] is None and got[i]["late_until"] is None and got[i]["closes_on"] == "2026-09-06"
++
++
++def test_an_item_started_before_its_window_closed_keeps_the_longer_one_unmarked_and_no_date_of_it(tmp_path, kind):
++    """That Started says nothing about the plan: its days stay the shorter window's. The longer one is kept beside it for its letter alone,
++    which goes once they have checked the plan."""
++    w = World(tmp_path, kind)
++    old_denials(w, "50")
++    w.run("2026-08-03")
++    row = w.rows("signal LIKE 'DENIED%'")[0]
++    assert row["work_state"] == "work_now" and row["longer_until"] is None
++    assert actions.apply(w.store.conn, {"kind": "status", "finding_id": row["finding_id"], "status": "in_progress", "actor": "Biller Test",
++                                        "at": "2026-08-04T15:00:00+00:00"}) is True
++    w.store.conn.commit()
++    w.run(TODAY)
++    got = w.rows("signal LIKE 'DENIED%'")[0]
++    assert (got["work_state"], got["state_rule"]) == ("work_now", "person_started"), got["state_basis"]
++    assert (got["closes_on"], got["late_until"], got["longer_until"]) == ("2026-09-06", None, "2028-03-10")
++    assert states.longer_mark(got, TODAY) is None and states.longer_worked(got) is None and states.longer_open(got, TODAY) is not None
++
++
++# ------------------------------------------------------------------------------- which items take it, one fact at a time
++AETNA_ITEM = {"payer_name": "AETNA", "payer_group": AETNA, "payer_kind": "commercial", "signal": "DENIED_MEDICAL_NECESSITY", "carc": "50",
++              "payment_date": "2026-03-10", "appeal_deadline": "2026-09-06"}
++
++
++def judged(s, today=TODAY, **kw) -> tuple:
++    """(the state, the longer window kept beside it as key and last day) of one item written as the analysis stores it."""
++    T.item(s, **dict(AETNA_ITEM, **kw))
++    got = T.state(s, today=today)
++    lw = got["longer_window"]
++    return got["work_state"], (lw["key"], lw["date"]) if lw else None, got
++
++
++def test_an_item_with_no_remittance_date_is_never_marked(store):
++    """The 2 years run from the remittance: with no day to count from, no day is made up."""
++    assert judged(store)[:2] == ("expired", ("aetna_insured", "2028-03-10"))
++    assert judged(store, payment_date=None)[:2] == ("expired", None)
++
++
++def test_a_denial_only_ema_shows_counts_the_longer_window_from_the_day_its_own_window_counts_from(store):
++    """EMA posts a denial days after the payer's answer, so its item is dated by EMA's posting less the usual delay (here 11 days). The
++    longer window counted from the posting itself would end that many days too late."""
++    ema = {"signal": "EMA_DENIED", "category": "other", "payment_date": "2026-04-10"}
++    assert judged(store, **ema, appeal_deadline="2026-09-26")[:2] == ("expired", ("aetna_insured", "2028-03-30"))
++    assert judged(store, **ema, appeal_deadline="2026-10-07")[:2] == ("expired", ("aetna_insured", "2028-04-10"))      # (no delay taken off)
++    # a day of its own later than that window allows moves nothing past the posting
++    assert judged(store, **ema, appeal_deadline="2026-11-20")[:2] == ("expired", ("aetna_insured", "2028-04-10"))
++
++
++@pytest.mark.parametrize("signal,evidence", [
++    ("REJECTED_PRE_PAYER", {}), ("NO_ANSWER", {"sent": "2026-03-03", "answer_due": "2026-04-02", "lines": [["99213", "2026-03-02"]]})])
++def test_a_claim_not_yet_answered_takes_the_longer_limit_for_a_first_claim(store, signal, evidence):
++    """Anthem Medicaid with no state named: Indiana's 90 days from the service, and Kentucky's year. No remittance is needed."""
++    claim = {"payer_name": "ANTHEM MEDICAID", "payer_group": ANTHEM_MCD, "payer_kind": "medicaid", "signal": signal, "carc": None,
++             "payment_date": None, "service_date": "2026-03-02", "appeal_deadline": "2026-05-31", "evidence": evidence}
++    state, longer_, got = judged(store, **claim)
++    assert (state, longer_, got["longer_window"]["process"]) == ("expired", ("anthem_ky_claim", "2027-03-02"), "first_filing")
++    assert judged(store, today="2027-03-03", **claim)[:2] == ("expired", None)
++    state, longer_, _got = judged(store, **dict(claim, payer_name="ANTHEM MEDICAID OF KENTUCKY"))       # its plan is known: that year is its own
++    assert state != "expired" and longer_ is None
++
++
++def test_a_corrected_claim_to_indiana_where_nothing_says_whether_it_paid(store):
++    claim = {"payer_name": "INDIANA MEDICAID", "payer_group": INDIANA, "payer_kind": "medicaid", "signal": "DENIED_MISSING_INFO", "carc": "16",
++             "payment_date": "2026-06-01", "service_date": "2026-05-30", "appeal_deadline": "2026-07-31", "actionable": "correct_and_resubmit"}
++    state, longer_, got = judged(store, **claim, paid_cents=None)
++    assert (state, longer_, got["longer_window"]["process"]) == ("expired", ("indiana_denied", "2026-11-26"), "corrected")
++    assert judged(store, **claim, paid_cents=100)[:2] == ("expired", None)                  # it paid: only its 60 days
++    assert judged(store, **claim, paid_cents=0)[:2] == ("work_now", None)                   # it paid nothing: its 180 days are the item's own
++    # a late remittance: the 180 days from the service ended before the 60 days from the remittance, so there is nothing longer in them
++    late = dict(claim, service_date="2026-01-05", payment_date="2026-06-20", appeal_deadline="2026-08-19", paid_cents=None)
++    assert judged(store, **late)[:2] == ("expired", None)
++    assert judged(store, **late, status="appealed", appealed_at="2026-09-01T15:00:00+00:00")[1] is None
++
++
++def test_a_contract_question_takes_the_longer_window_from_its_remittance(store):
++    """A payment below the contracted rate at Humana's Kentucky Medicaid plan, 120 days or 24 months: marked, and never a denial."""
++    short = {"payer_name": "HUMANA", "payer_group": HUMANA_MCD, "payer_kind": "medicaid", "signal": "UNDERPAID_VS_OWN_RATE",
++             "category": "underpayment", "carc": "45", "actionable": "appeal", "paid_cents": 4000, "appeal_deadline": "2026-07-08"}
++    assert judged(store, **short)[:2] == ("expired", ("humana_ky_rate", "2028-03-10"))
++    assert judged(store, **dict(short, payment_date=None))[:2] == ("expired", None)
++    # a rate no remittance of its own shows, dated by its payer's window
++    assert "SECOND_RATE" in states.WINDOWED_CONTRACT and "SECOND_RATE" in codes.RATE_DISPUTES
++    assert judged(store, **dict(short, signal="SECOND_RATE", category="contract"))[:2] == ("expired", ("humana_ky_rate", "2028-03-10"))
++
++
++def test_an_item_somebody_worked_or_ema_shows_settled_is_never_marked(store, ledger, tmp_path):
++    """Its windows closed on work that came to nothing, or on a line with no money left to ask for: nobody has to check a plan."""
++    tk = T.denied(store, reason=("CO", "50"), paid_on="2026-03-10", payer="AETNA")
++    own = {"line_key": T.line_key(store, tk), "claim_key": f"{tk}-0", "transaction_key": tk}
++    assert judged(store, **own)[1] == ("aetna_insured", "2028-03-10")
++    # EMA's claim shows a corrected claim nobody answered, and shows it pending no more
++    T.load(store, ledger, tmp_path, [T.charge(F.link_no(1), action="Submitted Corrected Claim Portal", status="Denied"),
++                                     T.pay(F.link_no(1), F.check_no(1), 0, posted=T.D(2026, 3, 12)), T.later()])
++    store.conn.execute("UPDATE ema_lines SET action='Pending Patient'")
++    store.conn.commit()
++    state, longer_, got = judged(store, **own)
++    assert (state, longer_, got["rule"]) == ("expired", None, "expired") and "Submitted Corrected Claim Portal" in got["state_basis"]
++
++
++def test_a_contract_question_a_person_decided_not_to_ask_is_never_marked(store, ledger, tmp_path):
++    """EMA's A/R note says nobody will dispute it. The question's own window closed, and nothing sends a person to check a plan."""
++    short = {"payer_name": "HUMANA", "payer_group": HUMANA_MCD, "payer_kind": "medicaid", "signal": "SECOND_RATE", "category": "contract",
++             "carc": "45", "actionable": "appeal", "paid_cents": 4000, "appeal_deadline": "2026-07-08"}
++    tk = T.remit(store, trace=F.check_no(1), paid_on="2026-03-10", payer="HUMANA", claims=[
++        {"pcn": F.claim_id(1), "cfi": "MC", "received": "2026-03-05", "lines": [T.ln("99213", 150, 40, [("CO", "45", 110)], lcn="1")]}])
++    own = dict(short, line_key=T.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
++    for rows, on, note, want in (([T.charge(F.link_no(1)), T.later()], T.D(2026, 11, 13), "", ("humana_ky_rate", "2028-03-10")),
++                                 ([], T.D(2026, 11, 20), "reviewed, decided not to appeal: correct per contract", None)):
++        ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=T.D(2026, 3, 2), cpt="99213", current=110, status="Denied", note=note, aging=on)]
++        T.load(store, ledger, tmp_path, rows, ar_rows=ar)
++        state, longer_, got = judged(store, **own)
++        assert (state, longer_) == ("expired", want), (note, got["rule"], got["state_basis"])
++
++
++def test_a_denial_for_an_authorization_the_claim_carried_is_marked(store):
++    """A corrected claim has nothing new to add to it, so it is filed as expired under words of its own once its appeal's window closes.
++    The 2 years may still cover that appeal."""
++    _tables_837(store)
++    _send837(store, "A0", F.claim_id(9), "2026-01-05", [("99212", "", 1, "2026-01-02")], sub="OTHER")       # (the 837s reach back)
++    _send837(store, "A1", F.claim_id(1), "2026-03-04", [("99213", "", 1, "2026-03-02")], payer="AETNA", payer_id="60054", sub="M-AUTH-1",
++             prior_auth="A1")
++    tk = T.denied(store, reason=("CO", "197"), paid_on="2026-03-10", payer="AETNA")
++    state, longer_, got = judged(store, line_key=T.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, signal="DENIED_AUTH", carc="197")
++    assert (state, longer_, got["rule"]) == ("expired", ("aetna_insured", "2028-03-10"), "auth_on_claim"), got["state_basis"]
++
++
++def test_a_note_of_the_send_the_payer_already_answered_leaves_the_mark(store, ledger, tmp_path):
++    """The A/R's note of a resubmission carries no date, and the 837s show it is the claim this denial answers: nobody worked the denial. A
++    claim sent after the answer is work."""
++    def sent(key, pcn, on):
++        store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id) "
++                           "VALUES (?,?,?,?,?,?)", (key, pcn, on, "1", "AETNA", "60054"))
++        store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, service_date, "
++                           "units) VALUES (?,?,?,1,'99213','2026-03-02',1)", (f"{key}-0", key, pcn))
++        store.conn.commit()
++    x12_837.ensure_schema(store.conn)
++    sent("K-1", F.claim_id(1), "2026-03-04")
++    sent("K-OTHER", F.claim_id(7), "2026-11-22")
++    tk = T.denied(store, reason=("CO", "50"), paid_on="2026-03-10", payer="AETNA")
++    own = {"line_key": T.line_key(store, tk), "claim_key": f"{tk}-0", "transaction_key": tk}
++    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=T.D(2026, 3, 2), cpt="99213", current=150, denial=150, status="Denied",
++                   note="resubmitted claim", aging=T.D(2026, 11, 20))]
++    T.load(store, ledger, tmp_path, [T.charge(F.link_no(1), status="Denied"), T.later()], ar_rows=ar)
++    state, longer_, got = judged(store, **own)
++    assert (state, longer_) == ("expired", ("aetna_insured", "2028-03-10")) and got["note_answered"], got["state_basis"]
++    sent("K-2", F.claim_id(1, sub=2), "2026-04-01")
++    state, longer_, got = judged(store, **own)
++    assert longer_ is None and "note_answered" not in got, got["state_basis"]
++
++
++def test_a_line_ema_shows_closed_with_another_insurers_money_is_never_marked(store, ledger, tmp_path):
++    tk = T.denied(store, reason=("CO", "50"), paid_on="2026-03-10", payer="AETNA")
++    own = {"line_key": T.line_key(store, tk), "claim_key": f"{tk}-0", "transaction_key": tk}
++    T.load(store, ledger, tmp_path, [T.charge(F.link_no(1)), T.pay(F.link_no(1), F.check_no(1), 60, posted=T.D(2026, 3, 12)),
++                                     T.adj(F.link_no(1), "Contractual", 90, contractual=True, posted=T.D(2026, 3, 12)), T.later()])
++    state, longer_, got = judged(store, **own)
++    assert (state, longer_, bool(got["settled"])) == ("expired", None, True), got["state_basis"]
++
++
++def test_a_claim_that_was_another_payers_to_pay_is_never_marked(store, ledger, tmp_path):
++    """The plan said the patient was not covered, and the last day to send the claim to the plan that did cover has passed: a longer window of
++    the first plan's brings nothing."""
++    tk = T.denied(store, reason=("PR", "27"), paid_on="2026-03-28", payer="AETNA")
++    own = {"line_key": T.line_key(store, tk), "claim_key": f"{tk}-0", "transaction_key": tk, "signal": "DENIED_COVERAGE_DATES", "carc": "27",
++           "payment_date": "2026-03-28", "evidence": {"carc_group": "PR"}}
++    T.load(store, ledger, tmp_path, [T.charge(F.link_no(1)), T.later()])
++    store.conn.execute("UPDATE ema_lines SET payer_group='Medicare KY (CGS J15)' WHERE link=?", (F.link_no(1),))
++    store.conn.commit()
++    state, longer_, got = judged(store, today="2027-06-01", **own)
++    assert (state, longer_, got["appeal_block"]) == ("expired", None, "cob"), got["state_basis"]
++
++
++@pytest.mark.parametrize("first,again,facts,want", [
++    # the window runs from each answer: the longer one from the newest
++    (("WELLCARE OF KENTUCKY", "MC"), ("WELLCARE OF KENTUCKY", "MC", "2026-03-05"),
++     {"payer_group": WELLCARE_MCD, "payer_kind": "medicaid", "signal": "DENIED_OTHER", "carc": "A1", "appeal_deadline": "2026-05-09"},
++     ("wellcare_ky_payment", "2028-05-01")),
++    # from the first answer, as Aetna's own window runs
++    (("AETNA", "12"), ("AETNA", "12", "2026-03-05"), {}, ("aetna_insured", "2028-03-10")),
++    # a new claim it received since is somebody's work, denied again
++    (("AETNA", "12"), ("AETNA", "12", "2026-04-01"), {}, None),
++    # the same payer answered as another of its products: whose rule the item goes by now is that product's, and it has one window
++    (("AETNA", "12"), ("AETNA MEDICARE", "16", "2026-03-05"), {}, None)])
++def test_a_claim_the_payer_answered_again(store, first, again, facts, want):
++    carc = facts.get("carc", "50")
++    tk = T.denied(store, reason=("CO", carc), paid_on="2026-03-10", payer=first[0], cfi=first[1])
++    T.remit(store, trace=F.check_no(2), paid_on="2026-05-01", payer=again[0], claims=[
++        {"pcn": F.claim_id(1), "status": "4", "cfi": again[1], "pccn": "PCN-A", "received": again[2],
++         "lines": [T.ln("99213", 150, 0, [("CO", carc, 150)], lcn="1")]}])
++    store.conn.execute("UPDATE transactions SET payer_id='60054'")
++    store.conn.commit()
++    state, longer_, got = judged(store, **dict(facts, payer_name=first[0], line_key=T.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk))
++    assert (state, longer_) == ("expired", want), (got["rule"], got["state_basis"])
 diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d72313c46
+index 0000000000000000000000000000000000000000..2783f44a51bcbb5795bda9d589e24318ac593e7f
 --- /dev/null
 +++ b/tests/test_longer_window_pages.py
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,579 @@
 +"""An expired item a longer window of its payer's may still cover, on the pages, in the export, in its letter and in Ask.
 +
 +The mark is one reading (states.longer_mark): the item's row, its drawer, the list's filter "Expired, a longer window may be open", the
@@ -1409,7 +2293,12 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +import io
 +import json
 +import os
++import shutil
++import socket
++import subprocess
 +import sys
++import threading
++import time
 +
 +import pytest
 +
@@ -1541,6 +2430,9 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +        claim = "Claim ID" if view else "patient_control_number"
 +        assert {r[claim]: r["Longer window"] for r in rows if r["Longer window"]} == want, view
 +        assert len(rows) > len(want) and "longer_until" not in rows[0] and "longer_kind" not in rows[0]
++        if view:            # the list a biller prints says what to do with each: check first, never "appeal it" straight away
++            does = {r[claim]: r["What to do"] for r in rows}
++            assert all((does[c].startswith(("Check the plan first.", "Check the reason first."))) is (c in want) for c in does), does
 +        # and the filter's own export is those items alone
 +        text = site.c.get("/api/findings.csv", params=dict(params, deadline="longer")).text.lstrip("\ufeff")
 +        assert {r[claim] for r in csv.DictReader(io.StringIO(text))} == set(want), view
@@ -1550,13 +2442,16 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +    if site.mode != "server":
 +        pytest.skip("the dashboard's copy is made again by every build (cloud.SERVING_BUILD)")
 +    import sqlite3
-+    conn = sqlite3.connect(site.db)
-+    for c in ("longer_until", "longer_kind"):
-+        conn.execute(f"ALTER TABLE findings DROP COLUMN {c}")
-+    conn.commit()
-+    conn.close()
-+    assert items(site, deadline="longer") == [] and all(r["longer"] is None for r in items(site))
-+    assert site.c.get("/api/desk", params={"tileset": "state", "category": MONEY_CATS}).json()["tiles"]["longer"] == {"n": 0, "cents": 0}
++    # a window the table does not name (a store another version analysed) is counted no more than it is shown
++    for change in (["UPDATE findings SET longer_kind='not in the table' WHERE longer_kind IS NOT NULL"],
++                   [f"ALTER TABLE findings DROP COLUMN {c}" for c in ("longer_until", "longer_kind")]):
++        conn = sqlite3.connect(site.db)
++        for sql in change:
++            conn.execute(sql)
++        conn.commit()
++        conn.close()
++        assert items(site, deadline="longer") == [] and all(r["longer"] is None for r in items(site)), change
++        assert site.c.get("/api/desk", params={"tileset": "state", "category": MONEY_CATS}).json()["tiles"]["longer"] == {"n": 0, "cents": 0}, change
 +
 +
 +# --------------------------------------------------------------------------------------------------------- the letter and the fax
@@ -1647,11 +2542,15 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +    assert got["status"] == "sent", got
 +
 +
-+def test_an_appeal_whose_fax_never_got_through_goes_again_under_the_longer_window(site):
++@pytest.mark.parametrize("which,then", [
++    ("open", {}), ("before", {}),
++    # and once the next analysis has read the Sent (as it stores one whose longer window a person took up)
++    ("open", {"work_state": "waiting", "state_rule": "work_waiting", "late_until": UNTIL, "late_kind": "appeal", "closes_on": UNTIL})])
++def test_an_appeal_whose_fax_never_got_through_goes_again_under_the_longer_window(site, which, then):
 +    filled(site)
 +    number(site)
 +    site.line.busy = {"8005550142"}
-+    fid = aetna(site)["open"]["finding_id"]
++    fid = aetna(site)[which]["finding_id"]
 +    built = packet(site, fid)
 +    yes = {"note_checked": True, "packet_id": built["packet_id"]}
 +    assert send(site, fid, plan_checked=True, **yes)["status"] == "sent"
@@ -1661,6 +2560,8 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +    assert d["finding"]["status"] == "appealed" and {x["status"] for x in d["faxes"]} == {"failed"}, d["faxes"]
 +    site.line.busy = set()
 +    # the person checked the plan before the first send: it is not asked again
++    if then:
++        dated(site, fid, **then)
 +    got = send(site, fid, **yes)
 +    assert got["status"] == "sent", got
 +
@@ -1680,6 +2581,57 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +    new = packet(site, fid)
 +    assert "fully insured" in new["letter"]
 +    assert send(site, fid, note_checked=True, packet_id=new["packet_id"], plan_checked=True)["status"] == "sent"
++
++
++def dated(site, fid, **over) -> None:
++    """The item as its panel's own reading gives it, with these fields instead (a store this file does not build)."""
++    real = site.api.finding_detail
++
++    def detail(x, *a, **k):
++        out = real(x, *a, **k)
++        if x == fid:
++            out["finding"].update(over)
++        return out
++    site.monkeypatch.setattr(site.api, "finding_detail", detail)
++
++
++def test_an_item_open_only_under_a_later_answers_window_can_be_sent(site):
++    """The claim went again and the payer denied it again: the item is open by that answer's window (its row says so) and its fax was
++    refused as closed, by the first answer's day. A day past that window it is closed, and a batch never takes it."""
++    filled(site)
++    number(site, "Cigna")
++    fid = next(r["finding_id"] for r in items(site, payer="Cigna") if r["carc"] == "50")
++    built = packet(site, fid)
++    yes = {"note_checked": True, "packet_id": built["packet_id"]}
++    later = {"work_state": "work_now", "state_rule": "open_late", "late_kind": "appeal"}
++    dated(site, fid, **later, late_until="2026-11-23", closes_on="2026-11-23")
++    assert send(site, fid, **yes)["code"] == "expired"
++    dated(site, fid, **later, late_until=TODAY, closes_on=TODAY)
++    site.monkeypatch.setenv("REMITWATCH_BULK_APPEAL", "1")
++    assert send(site, fid, bulk=True, **yes)["status"] == "held" and site.line.sent == {}
++    # a later window that takes another request is no window for this letter: a clerical error reopened, a corrected claim
++    dated(site, fid, late_kind="reopening")
++    assert send(site, fid, **yes)["code"] == "expired"
++    dated(site, fid, late_kind="corrected")
++    assert send(site, fid, **yes)["code"] == "not_appealable" and site.line.sent == {}
++    dated(site, fid, late_kind="appeal")
++    got = send(site, fid, **yes)
++    assert got["status"] == "sent" and len(site.line.to(PAYER_FAX)) == 1, (got.get("code"), got.get("reason"))
++
++
++def test_a_payer_that_takes_no_fax_is_told_so_while_any_day_of_the_appeal_is_left(site):
++    """Past our own target and inside the payer's own limit, the words on where the appeal goes were left out and it was faxed to a
++    payer that files no fax."""
++    filled(site)
++    number(site)
++    fid = next(r["finding_id"] for r in items(site, payer="Cigna") if r["carc"] == "50")
++    built = packet(site, fid)
++    yes = {"note_checked": True, "packet_id": built["packet_id"]}
++    cgs = {"payer_group": "Medicare KY (CGS J15)", "work_state": "work_now", "state_rule": "untouched"}
++    for limit, code in ((TODAY, "no_fax_route"), ("2026-11-23", "expired")):
++        dated(site, fid, **cgs, legal_deadline=limit)
++        got = send(site, fid, **yes)
++        assert (got["status"], got["code"]) == ("held", code) and site.line.sent == {}, got
 +
 +
 +# ------------------------------------------------------------------------------------------------------------------ the drawer
@@ -1731,6 +2683,180 @@ index 0000000000000000000000000000000000000000..4f66b3332db5b1c69a6ab2db0f84fc6d
 +                       headers=XHR).status_code == 200
 +    ex = panel(site, other["finding_id"])["explain"]
 +    assert ex["verdict"]["state"] == "expired" and not ex["state"].get("by_person")
++
++
++# ------------------------------------------------------------------------------------------------------------------- the pages
++HERE = os.path.dirname(os.path.abspath(__file__))
++
++
++@pytest.fixture
++def drawn(site):
++    """The pages themselves (tests/longer_window_page.js), asking this site on a port of this machine."""
++    if not shutil.which("node"):
++        pytest.skip("node is not installed")
++    import uvicorn
++    filled(site)
++    number(site)
++    fid = aetna(site)["open"]["finding_id"]
++    packet(site, fid)
++    with socket.socket() as s:
++        s.bind(("127.0.0.1", 0))
++        port = s.getsockname()[1]
++    srv = uvicorn.Server(uvicorn.Config(site.api.app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
++    th = threading.Thread(target=srv.run, daemon=True)
++    th.start()
++    try:
++        for _ in range(200):
++            if srv.started:
++                break
++            time.sleep(0.05)
++        res = subprocess.run(["node", os.path.join(HERE, "longer_window_page.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"),
++                              str(port), fid], capture_output=True, text=True, timeout=120)
++    finally:
++        srv.should_exit = True
++        th.join(timeout=20)
++    assert res.returncode == 0, res.stderr[-3000:]
++    return fid, json.loads(res.stdout.strip().splitlines()[-1])
++
++
++def test_a_person_finds_checks_and_works_a_marked_item_from_the_pages(site, drawn):
++    fid, out = drawn
++    # the fax asks for the check first, and goes on that answer alone (and on the note's own, as every appeal does)
++    asked, posts = out["fax"]["asked"], out["fax"]["posts"]
++    assert AETNA_WORDS in asked[0][0] and [a[1] for a in asked] == ["The longer window covers it: fax it", "the note"], out["fax"]
++    assert out["fax"]["sent"] == [fid] and len(site.line.to(PAYER_FAX)) == 1 and "plan_checked" not in posts[0], out["fax"]
++    assert [p.get("plan_checked") for p in posts[1:]] == [True, True] and posts[-1]["note_checked"] is True, out["fax"]
++    marked = {r["finding_id"]: r for r in items(site) if r["longer"]}
++    assert fid not in marked and len(marked) == 2            # its fax went out at the end of the walk: it is Sent now
++    ids = set(marked) | {fid}
++    # Work now shows none of them; beside Expired, their count with its dollars, and one click opens just them
++    assert not out["work"]["notes"] and not ids & {r["id"] for r in out["work"]["rows"]}
++    assert out["work"]["link"]["text"].startswith("3 of them, $") and out["work"]["link"]["text"].endswith("may still be inside a longer window")
++    assert "Expired" in out["work"]["quiet"] and out["work"]["link"]["text"] in out["work"]["quiet"]
++    assert {k: out["goes"][k] for k in ("state", "deadline", "status")} == {"state": "expired", "deadline": "longer", "status": "all"}
++    got = out["longer"]
++    assert {r["id"] for r in got["rows"]} == ids == {n["id"] for n in got["notes"]}
++    row, note = next(r for r in got["rows"] if r["id"] == fid), next(n for n in got["notes"] if n["id"] == fid)
++    assert (row["l1"], row["l2"]) == ("Window closed Sep 6", "maybe until Mar 10, 2028") and row["title"] == AETNA_WORDS
++    assert note["text"] == AETNA_WORDS and "administered by Aetna" in note["how"]
++    assert got["chips"] == ["Expired, a longer window may be open \u2715"] and got["on"] == [got["link"]["text"]]
++    assert ["longer", "Expired, a longer window may be open", True] in out["options"]
++    # its rows are work: Start, and Started or Sent for the ticked ones, never a fax for all of them at once
++    assert got["start"] == "Start" and got["bulk"] == ["in_progress", "appealed", "dismissed", "open"]
++    assert out["work"]["bulk_fax"] and out["work"]["everything"] and not got["bulk_fax"] and not got["everything"]
++    assert got["kinds"] and all(k.startswith("Check first whether the longer window covers it") for k in got["kinds"])
++    assert out["kind_line"] and out["kind_line"][0].startswith("What to do: Check first whether the longer window covers it")
++    assert out["start_longer"] == {"asked": [], "ids": sorted(ids)}
++    # among every item, the ones whose windows closed for good are left out of the press and the marked ones are not
++    shut = {r["id"] for r in out["every"]["rows"] if r["closed"] and not r["longer"]}
++    assert shut and ids == {r["id"] for r in out["every"]["rows"] if r["longer"]}
++    assert len(out["start_every"]["asked"]) == 1 and out["start_every"]["asked"][0].startswith(f"{len(shut)} items have a closed filing window")
++    assert ids <= set(out["start_every"]["ids"]) and not shut & set(out["start_every"]["ids"])
++    # the whole Expired list is still past working, with the words under the marked ones
++    assert out["expired"]["start"] is None and out["expired"]["bulk"] == ["dismissed", "open"] and out["expired"]["on"] == ["Expired " + str(len(out["expired"]["rows"]))]
++    assert {n["id"] for n in out["expired"]["notes"]} == ids and len(out["expired"]["rows"]) > len(ids)
++    # the choice carries its state with it, and leaving either leaves both
++    assert out["to"] == {"week": {"state": "todo", "status": "all", "deadline": "week"}, "any": {"state": "expired", "status": "all", "deadline": ""},
++                         "waiting": {"state": "waiting", "status": "all", "deadline": ""}, "expired": {"state": "expired", "status": "all", "deadline": "longer"},
++                         "longer": {"state": "expired", "status": "all", "deadline": "longer"}}
++    # the panel: closed on the day the row says, a longer one maybe open; the step is the check, its buttons do the work
++    assert out["due"] == {"label": "Window closed", "day": CLOSED, "words": "a longer one may be open until Mar 10, 2028", "now": False}
++    assert "Check the plan first." in out["box"]["text"] and "Nothing can be recovered" not in out["box"]["text"]
++    assert {"build_packet", "copy_instructions", "mark_sent"} <= set(out["box"]["buttons"])
++    assert "expected back" not in out["box"]["text"] and "At stake $120.00" in out["box"]["text"]
++    own = out["plain_box"]["text"]
++    assert own.count(AETNA_WORDS) == 1 and out["plain_box"]["letter"] and "Nothing to send" not in own
++    assert "What to do if it covers this item: Appeal with the visit note" in own
++
++
++# ----------------------------------------------------------------------------------------------------------------------- Ask
++AETNA_DAYS = ("Past the 180 days Aetna gives most plans. If this plan is fully insured, Aetna gives 2 years: until [in 472 days]. "
++              "Check the plan first.")
++
++
++def asked(site, tool, **args):
++    """What Ask's tool answers on the day the pages are read."""
++    from remitwatch import api_chat, runtime
++    site.monkeypatch.setattr(runtime, "practice_today", lambda *a, **k: TODAY)
++    got, err = api_chat.run_tool(tool, args, {"files": []})
++    return got["error"] if err else got
++
++
++def test_ask_counts_and_lists_the_marked_items_as_the_page_does(site):
++    from remitwatch import api_chat
++    rows = items(site, deadline="longer")
++    n, dollars = len(rows), sum(r["shortfall_cents"] for r in rows) / 100
++    part = {"items": n, "dollars": dollars, "words": api_chat.LONGER_WORDS}
++    # the filter by its own name, with the list Expired named or not: the page's list
++    for args in ({"list": "expired", "deadline": "longer"}, {"deadline": "longer"}):
++        got = asked(site, "count", **args)
++        assert (got["items"], got["dollars"], got["list"]) == (n, dollars, api_chat.LIST_WORDS["expired"]), args
++        listed = asked(site, "list_items", **args)
++        assert {r["id"] for r in listed["items"]} == {r["finding_id"] for r in rows} and listed["in_list"]["items"] == n, args
++        assert sum(g["items"] for g in asked(site, "group", by="payer", **args)["groups"]) == n, args
++    # with another list it would answer 0, and that would be said as "none"
++    for other in ("work_now", "waiting", "all_listed"):
++        assert "with the list expired" in asked(site, "count", list=other, deadline="longer"), other
++    # beside what expired, and beside what is left to work: how much of it a longer window may still cover
++    assert asked(site, "count", list="expired")["longer_window"] == part == asked(site, "group", by="payer", list="expired")["longer_window"]
++    left = asked(site, "count")
++    assert left["expired"]["longer_window"] == part and left["expired"]["items"] == len(items(site, state="expired")) > n
++    assert asked(site, "group", by="service", list="all_listed")["expired"]["longer_window"] == part
++    # and nothing of it where there is none
++    assert "longer_window" not in asked(site, "count", list="expired", payer="Cigna") | asked(site, "count", payer="Cigna")["expired"]
++
++
++def test_ask_says_of_a_marked_item_what_its_row_and_panel_say(site):
++    marked = {r["finding_id"]: r for r in items(site, deadline="longer")}
++    fid = aetna(site)["open"]["finding_id"]
++    rows = {r["id"]: r for r in asked(site, "list_items", list="expired", limit=50)["items"]}
++    assert set(marked) < set(rows) and {k for k, r in rows.items() if "longer_window" in r} == set(marked)
++    window = {"words": AETNA_DAYS, "how_to_tell": codes.LONGER_WINDOWS["aetna_insured"]["how"], "days_left": 472}
++    one = asked(site, "item", id=fid)
++    for got in (rows[fid], one):
++        assert got["longer_window"] == window and got["due"] == "Window closed 79 days ago; a longer one may be open, 472 days left"
++    assert one["what_to_do"] == "Check the plan first. " + AETNA_DAYS.removesuffix(" Check the plan first.")
++    assert one["verdict"]["headline"].startswith("Expired") and AETNA_DAYS in " ".join(str(v) for v in one["verdict"].values())
++    assert one["next_step"]["headline"] == "Check the plan first." and one["next_step"]["days_left"] == 472
++    # a date of one claim never reaches the model, only the days to it
++    assert not any(d in json.dumps([rows, one]) for d in ("2028", "Mar 10", "Sep 6"))
++    # once a person takes it up, it carries the mark no more, and is dated by the longer window
++    assert site.c.post(f"/api/findings/{fid}/status", json={"status": "in_progress", "seen_status": "open"}, headers=XHR).status_code == 200
++    one = asked(site, "item", id=fid)
++    assert "longer_window" not in one and one["due"] == "Dispute by: late, in 472 days" and one["state"] == "work_now"
++
++
++def test_a_file_ask_writes_names_the_longer_window_of_each_item(site):
++    from remitwatch import api_chat, runtime
++    site.monkeypatch.setattr(runtime, "practice_today", lambda *a, **k: TODAY)
++    marked = {r["patient_control_number"]: r["longer"]["words"] for r in items(site, deadline="longer")}
++    got = api_chat._full_list({"deadline": "longer", "payer": "Aetna"})
++    assert got["title"] == "Expired, a longer window may be open: Aetna"
++    at = got["columns"].index("Longer window")
++    assert {r[got["columns"].index("Claim ID")]: r[at] for r in got["rows"]} == {k: v for k, v in marked.items() if "Aetna" in v}
++    assert got["columns"][:at] == api_chat.LIST_COLUMNS
++    every = api_chat._full_list({"list": "expired"})
++    assert sorted(r[at] for r in every["rows"] if r[at]) == sorted(marked.values()) and len(every["rows"]) > len(marked)
++    # a list with none of them keeps its columns
++    assert api_chat._full_list({"list": "expired", "payer": "Cigna"})["columns"] == api_chat.LIST_COLUMNS == api_chat._full_list({})["columns"]
++
++
++def test_ask_is_told_to_read_the_longer_window_and_not_the_label(site):
++    """The label of a rule can name a longer window that ended, or one that never covers the item: only the item's own mark counts."""
++    from remitwatch import api_chat, ask_query, ask_rates
++    said = api_chat.system_prompt()
++    assert "nothing can be recovered, unless it carries longer_window" in said and "deadline_basis names a longer window" not in said
++    assert "except" in api_chat.EXPIRED_WORDS and "longer_window" in api_chat.EXPIRED_WORDS and "longer window" in ask_rates.EXPIRED_OF_THEM
++    assert "longer_until" in ask_query.TABLES["findings"] and "longer_window" in api_chat.DAYS_WORDS
++
++
++def test_every_list_of_filing_dates_offers_it_in_the_same_words():
++    """The Work list's choice, the Explorer's and Ask's title."""
++    from remitwatch import api_chat
++    words = api_chat.DEADLINE_WORDS["longer"]
++    static = os.path.join(os.path.dirname(HERE), "remitwatch", "static")
++    texts = {name: open(os.path.join(static, name), encoding="utf-8").read() for name in ("today.js", "index.html")}
++    assert f"['longer','{words}']" in texts["today.js"] and texts["index.html"].count(f">{words}</option>") == 1
 diff --git a/tests/test_nothing_under_a_dollar.py b/tests/test_nothing_under_a_dollar.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f03387338a31

@@ -1,81 +1,471 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index ef36c5dd568db1998bb2e20892fa6b6954323006..de0aa1a78f514cd9dc768879ed8784d8b87b040d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -2368,7 +2368,7 @@
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    A payment after a denial closes it only when it settles it: what the payer that denied the service paid on its later answers has to reach half of what the service brings, or 80 percent of it with what those answers put on the patient's share. (The weekly self-audit asks for the same half, of the payer's usual payment. Where the payer priced the line on its denial below its usual payment, the item closes at half of that price, and the audit still counts what is left up to the usual one.) Short of that (a token $3.50 of a usual $90, or $40 of it), the denial stays in Work now for the rest, with the payment as its evidence and a hint that starts "Partly paid": check that answer first. No batch takes such an item. Where the paying line's own short payment is listed (an underpayment or a downcoding measured on it), or the paying line goes to a review of many claims (the payer's routine lower amount, one plan's, a clinician's own level, the payer's previous year's schedule), that item carries the rest and the denial closes on the payment, so the money is on one item. A review a person worked carries it the same way: the denial never comes back beside it, and money a person gave up (Lost, Let go) is never listed again. Another payer's payment as the payer that pays first (another payer group, the company's Medicaid or Medicare Advantage plan among them, or another name in a group of many payers) is that payer's answer at its own rate and closes the denial at any amount. Another payer's share as second payer (claim status 2, 3, 20 or 21, or reason 22 or 23 on its answer) never counts toward settling the denial while it is under half of the amount. With no usual rate for the code, any later payment closes the denial. The per-run check that no item to work was already paid after its denial and the weekly list precision count only money beyond the payment the item is already sized net of, and so do the item states for a visit's level denial.
+    A second or third payer (claim status 2, 3, 20 or 21) that paid nothing, put nothing on the patient's share and gave a reason of its own (CO-16 on the coinsurance, for one) has denied the share: the item is listed at the patient's share the first payer's newest standing answer leaves, less what second payers paid of it by then, never at the payer's rate for the service, nor above the price the second payer put on its own line, and it is dated by the second payer's own window from its answer. Where the first payer put the whole service on the patient's deductible, that is the share. Where the second payer denied several lines of one code on one day (two lesions), each item is worth its own line's share, and together they are the service's: two lesions on the deductible, $120.00 each, are two items of $120.00. Where it paid one of the lines (or put it on the patient, or owed nothing on it) and denied the other, the denied one is listed at its own share: what came in on the line beside it is that line's. A later payment, or a later answer that puts a share on the patient, settles the one line whose share it is closest to, or both when it is closest to the two together. The other item stays. A first payer that takes its answer back after the denial and answers again leaves the denial standing: the item stays, at the share the new answer leaves, and says to send the newest EOB. When the first payer only paid something more and named no share there, the item stays at the older share and says to check first what is left of it. The service is read as a second payer never billed is: under the code billed, the code the first payer paid, or both, so one share is one item. With EMA's line of the service on file (the line EMA posted the first payer's payment on, where the claim map holds a conflict), what the patient paid and what another payer posted there come off, and EMA's balance caps it. Only money of the payers asked for the share closes it, once it reaches half of the share: the second payer's own payment, or another payer's after it. When the second payer pays part of the share and denies the rest again, the item closes for the part that came, however small, and the rest is an item of its own on that answer (paid $10.00 of $30.00 and denied $20.00 again: $20.00 on Work now). If it denies that rest once more, it is still one item. A part payment that denies nothing again (the rest is the payer's own price, or the patient's) is its whole answer, and closes the item. EMA's figures are read as they stood at the denial, so a payment EMA posted after it from a remittance closes the item as Paid, with that payment as its proof. So does the second payer's own check that only EMA shows, once it pays half of the share. Under half, such a check comes off the item ($10.00 of $30.00 leaves $20.00 on Work now, with the hint "Partly paid per EMA"). Another plan's check that only EMA shows comes off the same way, and from half of the share on, the item leaves the lists under that reason (second_share_paid_in_ema). When EMA posts the denial and takes the denied amount off its balance, the second payer still owes the share: the item stays and says "EMA wrote it off the day it posted", as a first payer's denial does. When a person takes it off later under the second payer's name, the item says so, and it is that person's decision (taken off as contractual, it waits for a look first). What the first payer pays (its answer sent again, more money, a payment under another bill of the patient, a check only EMA shows, its part of the insurance money in EMA's weekly charge export) is its own part of the service and never closes the item. Nothing is listed for a Medicaid second payer (it pays the share only up to its own rate, and its member is never billed), an answer that only applies the first payer's adjudication (OA-23), puts the share on the patient or pays it, a first payer that left $1 or less or denied the service (its denial is the service's item), a share second payers paid half of or more, a share the patient paid, one EMA closed under another payer's name or none, or a service whose second payer a person billed from its "second payer never billed" item (that item works the answer). Where no remittance on file answered the service as first payer and EMA alone shows the first payer's payment (a paper check), the share is EMA's balance after that payment, at most what the first payer's allowed amount leaves and at most what this answer denied, and the item says to get the first payer's EOB first. Where EMA holds no allowed amount and no write-down from the first payer, and this answer names no smaller amount, the item says that its amount is the most it can be and to check first.
+-   A next payer's refusal is read the same way when its claim status does not say that it answered second (since 23 Dec 2026). Three kinds were on no list before: a whole claim it refused (claim status 4), though another payer had paid every service on it or had put it on the patient while it paid the rest; a service it refused as a duplicate (CO-18, or CO-151 with M86) on an answer given as if it came first, though it was another payer that had paid; and a refused G2211, whatever the claim status. Each service is an item of its own, worth its share, and the claim gets no second item for the same money. A service that the first payer refused too stays that payer's item. A payer that had paid the service itself refused only a copy of its own answer: no item. An item of the whole claim that a person already works stays as it is. Medicaid's refusals are left out, as above.
++   A next payer's refusal is read the same way when its claim status does not say that it answered second (since 23 Dec 2026). Three kinds were on no list before: a whole claim it refused (claim status 4), though another payer had paid every service on it or had put it on the patient while it paid the rest; a service it refused as a duplicate (CO-18, or CO-151 with M86) on an answer given as if it came first, though it was another payer that had paid; and a refused G2211, whatever the claim status. Each service is an item of its own, worth its share, and the claim gets no second item for the same money. A service that the first payer refused too stays that payer's item. A payer that had paid the service itself refused only a copy of its own answer: no item. An item of the whole claim that a person already works stays as it is. A refusal that comes after their work on it is an item of its own, so that it is seen. Medicaid's refusals are left out, as above.
+    A line the payer answered under another code than the one billed and paid nothing on, with no restatement (B13) of its own, is its own denial when another line of its claim carries a B13: a B13 on another service restates that service, never this one. With a charge of $20 or more and nothing on the patient's share, it is listed at the payer's rate for the code it answered, with the billed code kept on the item (CO-16 on a visit beside a restated biopsy is a denial for missing information). A visit the payer paid on an earlier answer of the bill closes as paid before, that payment its proof. These stay with the payer's restatement, which is not appealable piece by piece: the B13 line itself, a piece under $20, a line paid something or put on the patient's share, a duplicate's reason (B13 or 18) on the line or its claim, and a piece of the visit's own restatement (a B13 on another line of the same date under its billed or its answered code).
+    A payment the payer took back answers nothing. A whole-charge CO-45 after a payment the payer took back in full is listed as the payer's denial, with the takeback named on it, and worked inside the takeback's window; a CO-45 dated before the takeback is a piece of the payer's restatement of the payment and is answered elsewhere, as before. A $0 answer after the takeback that says only that another payer adjudicated the service (OA-23, on the line or its claim), with no other payer's answer on file, nothing on the patient's share and no item of its own, is not the payer answering again: the takeback stays listed, the reversal its proof. A standing payment, the patient's share, a second payer's payment or another payer's answer on file is an answer, as before, and so is a payment the ledger never held (claim status 20).
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 5095a0b500703fca67ca6a9af132a5a87dcc7136..a0c1569703e445442e6b1a0e22ea9500b3c21c30 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -146,7 +146,8 @@
+ place, beside a first payment only EMA shows, or for the whole claim with no service lines; `snb_refusal_read`, a refusal of
+ a whole claim listed at $0.00 whose bill has an item of its own; `second_share_paid_in_ema`, a share a second payer denied and another
+ plan paid half or more of by a check only EMA shows; `second_share_rest_denied_again`, a second denial of the rest of
+-such a share, which the first item of that rest carries; `unseen`, a claim no source can show the answer to, when EMA's
++such a share, which the first item of that rest carries; `share_on_the_claims_item`, a refused share that the open item
++of the whole claim already holds, so that it is not listed twice; `unseen`, a claim no source can show the answer to, when EMA's
+ claim for it was not found while it waits or its payer sends no ERA and the store has no EMA report;
+ `unseen_second_send_nothing_left`;
+ `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index a33a0daa83d59713baadda95c0446f95ab27f3b9..21fd3415a333492c58a276529bbe65435c82f9a4 100644
+index f34f43f49d162602e80741a0e875f0b6f659e451..9a9f98e10280b921c5c9c7be95f75c7f01c55cf3 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -9880,9 +9880,10 @@
-           it, put it on the patient while it paid the rest of the claim, or refused it, an item of its own (a post-op visit, a G2211 and a
-           charge of $1 or less aside: nothing to ask for on their own). The rule for whole refused claims lets such a claim go, as every
-           service of it is paid or listed elsewhere; what the first payer left of those it paid is what this payer was asked for;
--        - a service refused as a duplicate (DUP_CARCS), or a G2211 refused, on a claim answered as if by the first payer: the rules for a
--          first payer's own refusals read neither (the first payer's payment is no earlier answer of this payer's, and what it left of a
--          G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so answered are those rules' items already.
-+        - a service refused as a duplicate (DUP_CARCS, or CO-151 with M86, payment already made), or a G2211 refused, on a claim answered as
-+          if by the first payer: the rules for a first payer's own refusals read neither (the first payer's payment is no earlier answer of
-+          this payer's, and what it left of a G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so
-+          answered are those rules' items already.
-         A payer that itself answered the service as first payer refused a copy of its own answer, never a share; Medicaid's refusals are
-         read apart (_second_share_denied); and a claim the practice voided asks for nothing. The claim rule leaves a service whose lines
-         are items of their own (run_claim_rules), so one refusal is never two: a claim whose services the first payer put wholly on the
-@@ -9902,7 +9903,8 @@
-                 continue
-             if st == "4":
-                 claims.setdefault(x["claim_key"], []).append(x)
--            elif x.get("service_date") and (top := self._line_carcs(x)[1]) and (top in DUP_CARCS or x["procedure_code"] == "G2211"):
-+            elif x.get("service_date") and (top := self._line_carcs(x)[1]) and (top in DUP_CARCS or x["procedure_code"] == "G2211" or (
-+                    top == "151" and "M86" in {*self.rem.get(x["line_key"], ()), *self.claim_rem.get(x["claim_key"], ())})):
+@@ -8740,6 +8740,7 @@
+             if not primary or l["line_key"] in self._refused_after_first():
+                 # the answers of a payer as primary are this rule's, and one more: a second payer's $0 answer that denies the
+                 # patient's share the first payer left (DN7), read by the rule for lines paid nothing below, worth that share
++                top = top or self._claims_reason(l)
+                 share2 = self._second_share_denied(l, top, paid, pr)
+                 if share2 is None and not primary:
+                     continue
+@@ -9876,6 +9877,15 @@
+                     and not any(claim_versions(number[x["claim_key"]], n) for n in seen)]
+         return out
+ 
++    def _claims_reason(self, l: dict) -> str | None:
++        """The reason a payer gave for the claim as a whole, for a line it paid nothing of and gave no adjustment of its own; None where the
++        claim's adjustments put money on the patient. (A next payer's refusal so written was on no list, and the weekly self-check counted its
++        share as missed: 23 Dec 2026.)"""
++        rows = [] if self.adj.get(l["line_key"]) else [(g, rc, a) for g, rc, a in self.claim_adj.get(l["claim_key"], ()) if a > 0]
++        if any(g == "PR" for g, _rc, _a in rows):
++            return None
++        return max(((a, rc) for _g, rc, a in rows if rc not in IGNORE_CARCS), default=(0, None))[1]
++
+     def _refused_after_first(self) -> frozenset:
+         """The lines (their keys) on which a payer refused the share another payer had left, though its claim status does not say it
+         answered as second payer (23 Dec 2026: these refusals were on no list, and the weekly self-check counted them as missed):
+@@ -9887,10 +9897,12 @@
+           if by the first payer: the rules for a first payer's own refusals read neither (the first payer's payment is no earlier answer of
+           this payer's, and what it left of a G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so
+           answered are those rules' items already.
+-        A payer that itself answered the service as first payer refused a copy of its own answer, never a share; Medicaid's refusals are
+-        read apart (_second_share_denied); and a claim the practice voided asks for nothing. The claim rule leaves a service whose lines
+-        are items of their own (run_claim_rules), so one refusal is never two: a claim whose services the first payer put wholly on the
+-        patient, paying nothing, stays that rule's, but for a line listed here before."""
++        A payer whose own answer to the service, given as if it paid first, stood that day refused a copy of that answer, never a share (one
++        it took back by then, or gave later, is none); Medicaid's refusals are read apart (_second_share_denied); and a claim the practice
++        voided asks for nothing. One refusal is one item: a claim whose own item a person works or decided keeps it, a claim whose services
++        the first payer put wholly on the patient, paying nothing, stays the claim rule's (but for a line listed here before), that rule
++        leaves a service whose lines are items of their own (run_claim_rules), and where it lists the claim all the same, the claim's item
++        holds the share (_shares_on_the_claims_item)."""
+         got = self.__dict__.get("_refused_after_first_cache")
+         if got is not None:
+             return got
+@@ -9911,7 +9923,8 @@
                  copies.append(x)
          bills = {bill_of(x["patient_control_number"]) for x in copies} | {bill_of(xs[0]["patient_control_number"]) for xs in claims.values()}
          firsts: dict[tuple, list] = defaultdict(list)       # (bill, code paid or billed, date) -> the lines on which a payer answered it as first payer
+-        taken: dict[tuple, tuple] = {}                      # (claim id, code, date, payer) -> the day of its newest reversal
++        back: dict[tuple, str] = {}                         # (claim id, code, date, payer) -> the day of its newest reversal
++        undone = lambda y: (y["patient_control_number"], y.get("procedure_code"), y.get("service_date"), who(y))       # noqa: E731
+         listed = {r[0] for r in self.conn.execute("SELECT line_key FROM findings WHERE line_key IS NOT NULL AND COALESCE(stale, 0) = 0")} \
+             if claims else set()
+         paid_on: set[tuple] = set()                         # (claim id, payer) with a payment still standing
+@@ -9920,8 +9933,7 @@
+             if b not in bills:
+                 continue
+             if x.get("claim_status_code") == "22":
+-                k = (x["patient_control_number"], x.get("procedure_code"), x.get("service_date"), who(x))
+-                taken[k] = max(taken.get(k, ("", "")), (when(x), ""))
++                back[undone(x)] = max(back.get(undone(x), ""), when(x))
+             elif self.standing.get(x["line_key"]):
+                 paid_on.add((x["patient_control_number"], who(x)))
+             if x.get("claim_status_code") in ("1", "19") and not self._after_other_payer(x):
+@@ -9930,19 +9942,20 @@
+ 
+         def after_first(x: dict) -> bool:
+             """Whether a first payer had answered the line's service by this refusal's day, paying it or putting it on the patient (that
+-            answer may be taken back since, and given again: _second_share_denied reads the one that stands), and the refusing payer never
+-            did itself."""
++            answer may be taken back since, and given again: _second_share_denied reads the one that stands), and no such answer of the
++            refusing payer's own stood that day."""
+             b, on = bill_of(x["patient_control_number"]), when(x)
+             said = [y for code in {x.get("procedure_code"), x.get("original_procedure_code")} - {None} for y in firsts.get((b, code, x["service_date"]), ())
+-                    if y["line_key"] != x["line_key"] and ((y.get("paid_cents") or 0) > 0 or self._to_patient(y))]
+-            return any(when(y) <= on for y in said) and not any(y.get("payer_group") == x.get("payer_group") or who(y) == who(x) for y in said)
++                    if when(y) <= on and ((y.get("paid_cents") or 0) > 0 or self._to_patient(y))]
++            own = [y.get("payer_group") == x.get("payer_group") or who(y) == who(x) for y in said]
++            return not all(own) and not any(mine and not when(y) <= back.get(undone(y), "") <= on for y, mine in zip(said, own))
+         out: set[str] = set()
+         for x in copies:
+             if after_first(x):
+                 out.add(x["line_key"])
+         for ck in claims:
+             rows = [x for x in self.lines_by_claim.get(ck, []) if bills_it(x)]
+-            if not rows or not all(x.get("service_date") and x.get("procedure_code") for x in rows):
++            if not rows or not all(x.get("service_date") and x.get("procedure_code") for x in rows) or (self.prev_claims.get(ck) or {}).get("worked"):
+                 continue
+             units, charged = Counter(), Counter()
+             for x in rows:
+@@ -9951,19 +9964,16 @@
+             needed = {k: n for k, n in units.items() if k[0] not in ("99024", "G2211") and charged[k[0]] > 100}
+             bill, pcn, me = bill_of(rows[0]["patient_control_number"]), rows[0]["patient_control_number"], who(rows[0])
+             on_patient: set[tuple] = set()
+-            for code, dos in needed if not (self.prev_claims.get(ck) or {}).get("worked") else ():       # (the claim's item a person works stays)
++            for code, dos in needed:
+                 was = all(x["line_key"] in listed for x in rows if (x["procedure_code"], x["service_date"]) == (code, dos))
+-                if any(self._to_patient(y) and who(y) != me and (was or (pcn, who(y)) in paid_on)
+-                       and (when(y), who(y)) > taken.get((y["patient_control_number"], y.get("procedure_code"), y.get("service_date"), who(y)), ("", ""))
+-                       for y in firsts.get((bill, code, dos), ()) if y.get("procedure_code") == code):
++                if any(self._to_patient(y) and who(y) != me and (was or (pcn, who(y)) in paid_on) for y in firsts.get((bill, code, dos), ())):
+                     on_patient.add((code, dos))
+             asked = {x["line_key"] for x in rows if after_first(x)}
+             shared = {(code, dos) for (code, dos), n in needed.items() if (code, dos) in on_patient
+                       or sum(self.paid_units_of(y) for y in firsts.get((bill, code, dos), ()) if self.standing.get(y["line_key"])) >= n}
+             refused = {(code, dos) for code, dos in needed if (code, dos) not in shared and any(
+                 not (y.get("paid_cents") or 0) and not self._to_patient(y) and who(y) != me for y in firsts.get((bill, code, dos), ()))}
+-            if shared and len(shared) + len(refused) == len(needed) \
+-                    and all(x["line_key"] in asked for x in rows if (x["procedure_code"], x["service_date"]) in shared):
++            if shared and len(shared) + len(refused) == len(needed):
+                 out |= asked
+         got = self.__dict__["_refused_after_first_cache"] = frozenset(out)
+         return got
+@@ -10047,7 +10057,9 @@
+             elif not (x.get("paid_cents") or 0):
+                 zero.add(key)
+         for key, xs in paid_after.items():
+-            pays[paid_as.get(key) or key] += [(when(x), self.standing[x["line_key"]], x["line_key"]) for x in xs]
++            key = paid_as.get(key) or key
++            first = {x.get("payer_group") for x in ever.get(key, ())}       # (its own later payment, quoting its first one, is no second payer's)
++            pays[key] += [(when(x), self.standing[x["line_key"]], x["line_key"]) for x in xs if x.get("payer_group") not in first]
+         # a second payer's answers a reversal took back since (claim status 22 restates the answer with every amount negated): they
+         # settle nothing, what they put on the patient included (the last review of release 2: it came off the shares denied after)
+         taken_back: set[str] = set()
+@@ -11401,6 +11413,7 @@
+                 cl["rp_name"] = cl.get("rendering_provider_name")
+                 lines = self.lines_by_claim.get(cl["claim_key"], [])
+                 adj = self.claim_adj.get(cl["claim_key"], []) + [(g, rc, a) for ln in lines for g, rc, a in self.adj.get(ln["line_key"], [])]
++                lines = [ln for ln in lines if ln.get("procedure_code")]        # (a line with no code names no service: it stopped the run)
+                 carcs = Counter(rc for _g, rc, _a in adj if rc not in IGNORE_CARCS)
+                 top = top_of(carcs)[0] if carcs else None
+                 covering = None         # the payment that covers it, when it is covered
+@@ -21717,6 +21730,45 @@
+         to 8). The folds wait for hook_fold."""
+         from .archive_rules import hook_archive_rules
+         self.archive_summary = hook_archive_rules(self)    # per-rule counts, applied_counts, rate_errors; sets self.archive_folds
++        self._shares_on_the_claims_item()
++
++    def _shares_on_the_claims_item(self) -> None:
++        """One refused share is one item (23 Dec 2026: it could stand on Work now twice). The rule for whole refused claims keeps a claim's
++        item where a service it names is unpaid by everyone, and archive rule 2 has just sized it at the share the first payer left on every
++        service it names. So the item a line has of such a share (_second_share_denied: the claim's own line, or the same payer's other
++        refusal of the service) gives way to it. It stays where a person works it; where the first payer's answer came after the claim was
++        refused (that share is not in the claim's item); where a person decided the claim's item; and where the refusal came after a
++        person's work on that item, as a repeat denial is seen (run_claim_rules)."""
++        from . import runtime
++        from .archive_rules import worked_ids
++        when = lambda x: x.get("payment_date") or x.get("txn_payment_date") or ""       # noqa: E731
++        codes = lambda x: {(c, x["service_date"]) for c in (x.get("procedure_code"), x.get("original_procedure_code")) if c}      # noqa: E731
++        own = {f["line_key"]: fid for fid, f in self.findings.items() if f.get("line_key") in self.second_shares and not f.get("auto_status")}
++        whole = [f for f in self.findings.values() if f.get("signal") == "CLAIM_DENIED_UNPAID" and not f.get("line_key") and not f.get("auto_status")
++                 and (f.get("shortfall_cents") or 0) > 0 and '"other_payer_paid"' in (f.get("evidence") or "")] if own else []
++        of: dict[str, list] = defaultdict(list)
++        for l in self.lines if whole else ():
++            if l["line_key"] in own:
++                of[bill_of(l["patient_control_number"])].append(l)
++        stay = worked_ids(self.conn, own.values()) if of else set()
++        for f in whole:
++            rows = [x for x in self.lines_by_claim.get(f["claim_key"], []) if x.get("service_date")]
++            prev = self.prev_claims.get(f["claim_key"]) or {}
++            done = runtime.practice_date(prev["changed"]) if prev.get("worked") and prev.get("changed") else ""
++            if not rows or prev.get("worked") and prev.get("status") in ("dismissed", "lost", "resolved"):
++                continue
++            payer = (rows[0].get("payer_id") or rows[0].get("payer_name"), rows[0].get("payer_group"), rows[0].get("payer_name"))
++            named = set().union(*map(codes, rows))
++            for l in of.get(bill_of(f["patient_control_number"]), ()):
++                fid = own[l["line_key"]]
++                share = self.second_shares.get(l["line_key"]) or {}
++                if fid not in self.findings or fid in stay or not self._one_payer(l, payer) or not named & codes(l) \
++                        or not (share.get("first_paid_on") or "~") <= when(rows[0]) or done and when(l) > done:
++                    continue
++                del self.findings[fid]
++                self.second_shares.pop(l["line_key"])
++                self.ema_counts["share_on_the_claims_item"] += 1
++                self._retire(fid, "share_on_the_claims_item")
+ 
+     def _voided_denials(self) -> None:
+         """A denial of a claim the practice voided afterwards is done, the void its proof (F1's routed need): the newest 837
 diff --git a/tests/test_next_payer_refuses_the_share.py b/tests/test_next_payer_refuses_the_share.py
-index e6bd37aee9bc752c84c6db61b0591eb3a194c3bf..d850f4400382775c4aabd2665a4ab3d3650884dd 100644
+index b70593c2b706a325417160e790801fc257cdd906..91020d669b10209b3b8524257446e257220c845e 100644
 --- a/tests/test_next_payer_refuses_the_share.py
 +++ b/tests/test_next_payer_refuses_the_share.py
-@@ -39,8 +39,8 @@
+@@ -292,6 +292,260 @@
+     assert len([x for x in live(w) if x[2] == "Cigna" and x[3] == "work_now"]) <= 1, live(w)
  
  
- def answers(w, lines, *, on="2026-05-20", status="4", payer=CIGNA, n=8, check=208):
--    remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, status=status,
--          claims=[{"pcn": F.claim_id(n), "last": ME[0], "first": ME[1], "lines": lines}])
-+    return remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, status=status,
-+                 claims=[{"pcn": F.claim_id(n), "last": ME[0], "first": ME[1], "lines": lines}])
- 
- 
- def ema(w, *more):
-@@ -113,6 +113,37 @@
-     assert live(w) == SHARE and missed(w) == [], (live(w), missed(w))
- 
- 
-+@pytest.mark.parametrize("status", ["4", "2", "1"])
-+def test_a_payment_already_made_is_no_payment_of_the_share(w, status):
-+    """Cigna refused the visit saying payment was already made for it (CO-151 with remark M86). Blue Cross's $90 is the payment on the
-+    bill, and none of Cigna's: the $30 is still Cigna's to pay."""
++# ---- what a second reader proved on 23 Dec 2026: the same share on two items, a worked item that vanished, and shares on none
++VISIT = (S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000})
++BIOPSY = refused("11102", 200, 200)
++
++
++def cigna(w) -> list[tuple]:
++    return [(s, st, c) for s, _c, g, st, c in live(w) if g == "Cigna"]
++
++
++def works(w, status, day):
++    """A person records `status` on the one item of Cigna's, at 11 in the morning of `day`."""
++    (f,) = w.items("payer_group = 'Cigna' AND COALESCE(stale, 0) = 0")
++    assert actions.apply_status(w.conn, f["finding_id"], status, "Called Cigna", None, "Biller One", at=f"{day}T15:00:00+00:00")
++    w.conn.commit()
++
++
++def blue(w, claims, *, on, check, payer=BLUE):
++    who = {"pcn": F.claim_id(8), "last": ME[0], "first": ME[1]}
++    return remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, claims=[{**who, **c} for c in claims])
++
++
++def _contract(w):
++    """Blue Cross took the whole biopsy as its contract's reduction (CO-45 with remark N381): on no list of its own."""
++    first_payer(w, 8, lines=[VISIT, (S, "11102", 200, 0, [("CO", "45", 200)], {})])
++    w.conn.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, code) SELECT transaction_key, claim_key, line_key, 'line', 'N381' "
++                   "FROM lines WHERE procedure_code = '11102'")
++    answers(w, [refused(), BIOPSY])
++
++
++def _undone(w):
++    """Blue Cross refused the biopsy and took that answer back, with no new one."""
++    no = (S, "11102", 200, 0, [("CO", "16", 200)], {})
++    first_payer(w, 8, lines=[VISIT, no])
++    blue(w, [dict(status="22", lines=[(S, "11102", -200, 0, [("CO", "16", -200)], {})])], on="2026-04-20", check=310)
++    answers(w, [refused(), BIOPSY])
++
++
++def _copy(status):
++    """Blue Cross never answered the biopsy. Cigna refused both on May 1, and the visit alone as a duplicate on May 20."""
++    def put(w):
++        first_payer(w, 8)
++        answers(w, [refused(), BIOPSY], on="2026-05-01")
++        answers(w, [refused(reason="18")], status=status, check=209)
++    return put
++
++
++TWICE = {"the_first_payers_contract": _contract, "a_refusal_taken_back": _undone, "a_copy_refused_whole": _copy("4"),
++         "a_copy_refused_as_second": _copy("2"), "a_copy_refused_as_first": _copy("1")}
++
++
++@pytest.mark.parametrize("put", TWICE.values(), ids=TWICE)
++def test_a_share_the_claims_own_item_holds_is_no_second_item(w, put):
++    """The rule for whole refused claims lists the claim (nobody answered the biopsy so that it is settled), at the $30 left of the visit:
++    the visit's line is no item beside it. The $30 stood on Work now twice."""
++    put(w)
++    w.run(TODAY)
++    assert cigna(w) == [("CLAIM_DENIED_UNPAID", "work_now", 3000)], live(w)
++    assert missed(w) == [], missed(w)
++
++
++@pytest.mark.parametrize("person,state", [("in_progress", "work_now"), ("appealed", "waiting"), ("dismissed", "accepted")])
++def test_the_claims_item_a_person_works_keeps_the_share(w, person, state):
++    """Cigna refused the visit and the biopsy; a person works the claim's item. Blue Cross then refuses the biopsy (bundled), so each service
++    of Cigna's claim is paid or refused elsewhere: the $30 stays on the person's item, whatever they decided, and comes back on no other."""
 +    first_payer(w, 8)
-+    tk = answers(w, [refused(reason="151")], status=status)
-+    w.conn.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, code) SELECT transaction_key, claim_key, line_key, 'line', 'M86' "
-+                   "FROM lines WHERE transaction_key = ?", (tk,))
++    answers(w, [refused(), BIOPSY], on="2026-05-01")
++    w.run("2026-05-02")
++    works(w, person, "2026-05-02")
++    blue(w, [dict(lines=[(S, "11102", 200, 0, [("CO", "97", 200)], {})])], on="2026-05-10", check=300)
++    w.run(TODAY)
++    assert [x[:2] for x in cigna(w)] == [("CLAIM_DENIED_UNPAID", state)], live(w)
++
++
++@pytest.mark.parametrize("status", ["4", "2"])
++@pytest.mark.parametrize("person,state,copy_on,apart", [
++    ("appealed", "waiting", "2026-05-12", False), ("appealed", "waiting", "2026-05-20", True), ("dismissed", "accepted", "2026-05-12", True)],
++    ids=["before_the_work", "after_the_work", "let_go"])
++def test_a_copy_refused_after_a_persons_work_is_seen(w, person, state, copy_on, apart, status):
++    """A person works the claim's item on May 15. The visit alone refused again after that is an item of its own, so that the person sees it
++    (as a claim refused again is); one refused before that day, whose remittance came late, is part of what they work. An item a person let
++    go holds nothing: the share stays in sight."""
++    first_payer(w, 8)
++    answers(w, [refused(), BIOPSY], on="2026-05-01")
++    w.run("2026-05-02")
++    works(w, person, "2026-05-15")
++    answers(w, [refused(reason="18")], on=copy_on, status=status, check=209)
++    w.run(TODAY)
++    assert cigna(w) == [("CLAIM_DENIED_UNPAID", state, 3000)] + [("DENIED_DUPLICATE_UNPAID", "work_now", 3000)] * apart, live(w)
++
++
++@pytest.mark.parametrize("person", [None, "in_progress"], ids=["nobody", "started"])
++def test_the_shares_item_a_person_works_is_never_withdrawn(w, person):
++    """The visit's share was refused first and a person works its item; Cigna then refuses the whole claim, the biopsy with it."""
++    first_payer(w, 8)
++    answers(w, [refused(reason="18")], on="2026-05-01", status="2")
++    w.run("2026-05-02")
++    if person:
++        works(w, person, "2026-05-03")
++    answers(w, [refused(), BIOPSY], on="2026-05-12", check=209)
++    w.run(TODAY)
++    assert (("DENIED_DUPLICATE_UNPAID", "work_now", 3000) in cigna(w)) is bool(person), live(w)
++
++
++def test_another_payers_refusal_of_the_share_keeps_its_item(w):
++    """Cigna refused the visit and the biopsy; a third payer refused the visit's $30 as well: an item of its own, whoever else was asked."""
++    first_payer(w, 8)
++    answers(w, [refused(), BIOPSY], on="2026-05-01")
++    answers(w, [refused()], status="3", payer="AETNA TEST", check=209)
++    w.run(TODAY)
++    assert cigna(w) == [("CLAIM_DENIED_UNPAID", "work_now", 3000)]
++    assert [x[0] for x in live(w) if x[2] == "Aetna"] == ["DENIED_MISSING_INFO"], live(w)
++
++
++def test_a_refusal_of_a_service_the_claim_does_not_name_keeps_its_item(w):
++    """Cigna's refused claim names the visit and the biopsy; its other answer refused the share of a third service of that day."""
++    first_payer(w, 8, lines=[VISIT, (S, "17000", 100, 60, [("CO", "45", 20), ("PR", "2", 20)], {"allowed_cents": 8000})])
++    answers(w, [refused(), BIOPSY], on="2026-05-01")
++    answers(w, [refused("17000", 100, 20)], status="2", check=209)
++    w.run(TODAY)
++    assert cigna(w) == [("CLAIM_DENIED_UNPAID", "work_now", 3000), ("DENIED_MISSING_INFO", "work_now", 2000)], live(w)
++
++
++@pytest.mark.parametrize("person", [None, "in_progress", "appealed"], ids=["nobody", "started", "sent"])
++@pytest.mark.parametrize("status", ["4", "2"])
++def test_the_share_paid_later_as_if_first_closes_the_item(w, status, person):
++    """Cigna refused the $30 on May 10 and paid it on May 20, its answer saying it paid first (claim status 1): the item is done, $30 back.
++    With the whole claim refused the item left the lists without a word, a person's work with it."""
++    first_payer(w, 8)
++    answers(w, [refused()], on="2026-05-10", status=status)
++    w.run("2026-05-12")
++    if person:
++        works(w, person, "2026-05-13")
++    answers(w, [(S, "99213", 150, 30, [("CO", "45", 120)], {"allowed_cents": 3000})], on="2026-05-20", status="1", check=209)
++    w.run(TODAY)
++    got = [(f["status"], f["work_state"], int(f["stale"] or 0), f["recovered_cents"]) for f in w.items("payer_group = 'Cigna'")]
++    assert got == [("resolved", "done", 0, 3000)], got
++
++
++@pytest.mark.parametrize("status", ["4", "2"])
++def test_a_first_payer_the_remittance_does_not_name(w, status):
++    """No payer's name or id on the first payer's remittance, which put the visit on the deductible, took that back and gave it again on one
++    day, and paid the biopsy: the run stopped. The two shares are Cigna's to pay."""
++    ded = (S, "99213", 150, 0, [("CO", "45", 30), ("PR", "1", 120)], {"allowed_cents": 12000})
++    first_payer(w, 8, payer=None, lines=[ded, (S, "11102", 200, 100, [("CO", "45", 75), ("PR", "2", 25)], {"allowed_cents": 12500})])
++    blue(w, [dict(status="22", lines=[(S, "99213", -150, 0, [("CO", "45", -30), ("PR", "1", -120)], {"allowed_cents": -12000})]),
++             dict(status="1", lines=[ded])], on="2026-04-20", check=301, payer=None)
++    answers(w, [refused(left=120), refused("11102", 200, 25)], status=status)
++    w.run(TODAY)
++    assert cigna(w) == [("DENIED_MISSING_INFO", "work_now", 2500), ("DENIED_MISSING_INFO", "work_now", 12000)], live(w)
++
++
++@pytest.mark.parametrize("again", [False, True], ids=["answered_once", "the_first_payer_answered_again"])
++@pytest.mark.parametrize("status", ["4", "2"])
++def test_a_reason_given_for_the_whole_claim_is_its_lines(w, status, again):
++    """Cigna gave its reason (CO-16) for the claim, and none on the line."""
++    first_payer(w, 8)
++    tk = answers(w, [refused()], on="2026-04-20", status=status)
++    w.conn.execute("UPDATE adjustments SET line_key = NULL, level = 'claim' WHERE transaction_key = ?", (tk,))
++    if again:
++        blue(w, [dict(status="22", lines=[(S, "99213", -150, -90, [("CO", "45", -30), ("PR", "2", -30)], {"allowed_cents": -12000})]),
++                 dict(status="1", lines=[VISIT])], on="2026-05-10", check=302)
++    ema(w)
++    w.run(TODAY)
++    assert live(w) == SHARE and missed(w) == [], (live(w), missed(w))
++
++
++@pytest.mark.parametrize("status", ["4", "2"])
++def test_a_share_the_claims_own_adjustments_put_on_the_patient_is_no_refusal(w, status):
++    """The same, with $30 of Cigna's claim put on its member (PR-1): it owes nothing."""
++    first_payer(w, 8)
++    tk = answers(w, [(S, "99213", 150, 0, [("CO", "16", 5), ("OA", "23", 115), ("PR", "1", 30)], {})], status=status)
++    w.conn.execute("UPDATE adjustments SET line_key = NULL, level = 'claim' WHERE transaction_key = ?", (tk,))
 +    w.conn.commit()
 +    w.run(TODAY)
-+    assert live(w) == [("DENIED_FREQUENCY", "99213", "Cigna", "work_now", 3000)], live(w)
++    assert [x for x in live(w) if x[2] == "Cigna"] == [], live(w)
 +
 +
-+def test_a_refused_claim_the_practice_voided_asks_for_nothing(w):
++@pytest.mark.parametrize("status", ["4", "2"])
++def test_the_first_payers_own_money_is_no_second_payers(w, status):
++    """Blue Cross paid $20 more, its answer naming its own $90 as what was paid before (OA-23). Cigna refused the $30 on May 20."""
 +    first_payer(w, 8)
-+    tk = answers(w, [refused()])
-+    w.conn.execute("UPDATE claims SET claim_frequency_code = '8' WHERE transaction_key = ?", (tk,))
-+    w.conn.commit()
-+    w.run(TODAY)
-+    assert live(w) == [], live(w)
-+
-+
-+def test_a_token_line_of_the_refused_claim_holds_nothing_back(w):
-+    """The claim to Cigna carries a quality code charged a cent, which Blue Cross's remittance does not name: nobody asks for that cent, and
-+    the visit's share is listed."""
-+    first_payer(w, 8)
-+    answers(w, [refused(), (S, "G8427", 0.01, 0, [("CO", "16", 0.01)], {})])
++    blue(w, [dict(status="1", lines=[(S, "99213", 150, 20, [("OA", "23", 90), ("CO", "45", 40)], {})])], on="2026-04-20", check=303)
++    answers(w, [refused()], status=status)
 +    w.run(TODAY)
 +    assert live(w) == SHARE, live(w)
 +
 +
- def _visit_and_g2211(w):
-     first_payer(w, 8, lines=[(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
-                              (S, "G2211", 20, 12, [("CO", "45", 4), ("PR", "2", 4)], {"allowed_cents": 1600})])
++@pytest.mark.parametrize("back_on,want", [("2026-05-01", SHARE), ("2026-05-23", [])], ids=["before_the_refusal", "after_it"])
++def test_a_payment_taken_back_before_the_refusal_is_no_answer_it_copies(w, back_on, want):
++    """Cigna paid the visit as if it paid first, and took that back once Blue Cross was known to pay first. Its refusal of the claim sent to
++    it as second payer is of the share. A refusal it gave while its own payment stood is of a copy of that answer."""
++    first_payer(w, 8)
++    own = (S, "99213", 150, 80, [("CO", "45", 50), ("PR", "2", 20)], {"allowed_cents": 10000})
++    answers(w, [own], on="2026-04-10", status="1", check=304)
++    answers(w, [(S, "99213", -150, -80, [("CO", "45", -50), ("PR", "2", -20)], {"allowed_cents": -10000})], on=back_on, status="22", check=305)
++    answers(w, [refused()])
++    w.run(TODAY)
++    assert [x for x in live(w) if x[2] == "Cigna" and x[0].startswith("DENIED")] == want, live(w)
++
++
++def test_a_service_the_first_payer_paid_after_the_refusal_hides_no_share(w):
++    """Cigna refused the visit and the biopsy on May 1. Blue Cross had paid the visit, and paid the biopsy on May 10: the visit's $30 is
++    listed (on no list before), and the biopsy's $25 was never asked of Cigna."""
++    first_payer(w, 8)
++    answers(w, [refused(), BIOPSY], on="2026-05-01")
++    blue(w, [dict(status="1", lines=[(S, "11102", 200, 100, [("CO", "45", 75), ("PR", "2", 25)], {"allowed_cents": 12500})])], on="2026-05-10", check=306)
++    w.run(TODAY)
++    assert [x for x in live(w) if x[1] == "99213"] == SHARE and not any(x[0] == "CLAIM_DENIED_UNPAID" for x in live(w)), live(w)
++
++
++def test_one_payer_under_two_names_refused_a_copy_of_its_own_answer(w):
++    """Blue Cross paid the visit. The refusal of a copy comes from the same payer id, under a name of another group."""
++    first_payer(w, 8)
++    answers(w, [refused(reason="18")])
++    for t in ("transactions", "claims", "lines"):
++        w.conn.execute(f"UPDATE {t} SET payer_id = 'SAME1'")
++    w.conn.commit()
++    w.run(TODAY)
++    assert [x for x in live(w) if x[2] == "Cigna"] == [], live(w)
++
++
++@pytest.mark.parametrize("code", ["11102", "%"], ids=["one_line", "every_line"])
++def test_a_refused_line_with_no_code_does_not_stop_the_run(w, code):
++    """Two lines of a refused claim, one of them (or both) with no code on the remittance: the run stopped on the claim (an older fault)."""
++    tk = answers(w, [refused(left=150), BIOPSY])
++    w.conn.execute("UPDATE lines SET procedure_code = NULL WHERE transaction_key = ? AND procedure_code LIKE ?", (tk, code))
++    w.conn.commit()
++    w.run(TODAY)
++    assert [x[0] for x in cigna(w)] == ["CLAIM_DENIED_UNPAID"], live(w)
++
++
++def test_a_share_that_came_after_the_refused_claim_keeps_its_own_item(w):
++    """Cigna refused the visit and the biopsy on March 20, before Blue Cross answered the visit on April 1 (never the biopsy), and the visit
++    alone on May 20. The claim's item is about the biopsy; the $30 is in no item but the visit's own."""
++    answers(w, [refused(left=150), BIOPSY], on="2026-03-20")
++    first_payer(w, 8)
++    answers(w, [refused()], check=209)
++    w.run(TODAY)
++    assert ("DENIED_MISSING_INFO", "work_now", 3000) in cigna(w) and len(cigna(w)) == 2, live(w)
++
++
++def test_a_refusal_with_no_service_lines_and_one_with_them_are_one_item(w):
++    """Cigna sent the claim back with no service lines, and then refused the visit by name: the $30 once."""
++    first_payer(w, 8)
++    tk = answers(w, [refused()], on="2026-05-10")
++    w.conn.execute("UPDATE adjustments SET line_key = NULL, level = 'claim' WHERE transaction_key = ? AND reason_code = '16'", (tk,))
++    w.conn.execute("DELETE FROM adjustments WHERE transaction_key = ? AND line_key IS NOT NULL", (tk,))
++    w.conn.execute("DELETE FROM lines WHERE transaction_key = ?", (tk,))
++    answers(w, [refused()], check=209)
++    ema(w)
++    w.run(TODAY)
++    assert sum(c for _s, st, c in cigna(w) if st == "work_now") == 3000 and missed(w) == [], (live(w), missed(w))
++
++
+ # what a refused share is worth and what closes it, as the same answer with claim status 2 is read: that file's own tests, with the whole claim
+ # refused. (Left out: a first payer known to EMA alone and a service wholly on the deductible, which stay the refused claim's own item)
+ AGAIN = [

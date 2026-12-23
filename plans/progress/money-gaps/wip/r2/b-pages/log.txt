@@ -1,3 +1,17 @@
+f23d077d0c57aef113f6883f734ee970068d0b94 5357fcf6e3c4faea5d93763892c47cbff7940820
+Insurers on a phone: a small table's rows are cards, and the password hands the focus to the page's title
+
+On a phone nothing of the page is pushed sideways any more: each row of a small table is a card named by its first
+cell, and each other cell has its column's heading over it. Paper and a laptop keep the tables.
+
+After the owner's password (Insurers, Providers, Calculator) the focus went to nothing, because its box was gone. It goes
+to the title of the page that opened, unless the reader has gone on to something else.
+
+The page checks (plans/tools/ui/checks.js) open Insurers like the owner's other pages.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 5357fcf6e3c4faea5d93763892c47cbff7940820 66cece4d77f2b1cf87d6e1f2e193f83b6a4f520b
 Ask gives Open and Expired as Who & what and Payers & rates draw them
 
