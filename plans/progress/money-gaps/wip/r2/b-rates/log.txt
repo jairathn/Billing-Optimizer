@@ -1,3 +1,15 @@
+2cabb186546a6e91c3c2a239e3a1f66825e5b26f 7b758ebd27414fb90e372e106945a4ce1a5989bd
+An item for several units closes as paid when the payer takes its answer back and pays in full
+
+Ten of twelve units were paid and listed; then the payer reversed that answer
+and paid all twelve. The item just left the lists, with no reason, and its
+$10.00 was never counted as recovered. A payment taken back and made again since
+is now read, so the archive rules close the item as paid, as they do for one
+unit. An answer taken back is still no line of its own in the counts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 7b758ebd27414fb90e372e106945a4ce1a5989bd ae21fbe4957bd98aa62536c20b5c2e4c07fdf2b8
 A second insurer's answer for one of several units is held out by a test
 

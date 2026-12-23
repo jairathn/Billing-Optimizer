@@ -47,14 +47,14 @@ index de1f037bd2cf0f0e354cfd11c0b337774d50451e..1826df88d020c5a324d54b8ab4440da1
  | underpayment | SECOND_RATE | the payer allowed the same lower amount for a code on five or more lines and the remittances support a reason (PA or NP rate, an office in another state, one plan, multiple-procedure rule, a rate change): one finding per payer, code, year and amount, with its claims, each with its own filing deadline | one question to the payer |
  | underpayment | MPPR_EXCESS | multiple-procedure reduction beyond policy or on an add-on | appeal |
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..7ca72caac5ac80e26a6e814a4f7796d0689534a7 100644
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..2adf27db3b455e5505af520f331ca4f75a7bfaa5 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
 @@ -2402,6 +2402,10 @@
  
  Medicare, its Advantage plans, supplements, TRICARE and the VA's community care pay by Medicare's fee schedule. Its fees change every January, and each office is paid its own state's fee. A line of these payers that was allowed the published Medicare fee of its own year and state is paid right, whatever the payer's other lines were allowed (the app holds the fees of 2025 to 2027 for Kentucky and Indiana). The same goes for the known cuts of that fee: 85 percent for a PA or NP, the payer's share for a second procedure, and Medicare's same-day 80 percent. So the first visits of a new year are not held to last year's fees. The run counts them with what they fall below the payer's usual amount by (`paid_medicare_fee`).
  
-+A line billed for several units (17003 for twelve lesions, say) is held to the payer's usual price for one unit times the units billed, never to more than the charge. When the payer allowed fewer units, the item says how many: "17003: allowed 10 of the 12 units billed at Anthem / BCBS's usual $5.00 a unit". Read the note first. It should show the units billed; if it shows only the ten, let the item go. The item also says the most units of the code the payer has paid on one line on file. When you billed more than that, ask whether the plan has a limit on units a day, and ask for it in writing. Some lines of several units are counted and not listed, because nothing shows they are short: a surgical code, whose second unit is cut by the multiple-procedure rule (`several_units_surgical`); a code the payer has never paid for more than one unit a day (`several_units_never_paid`; when the one unit it did pay is short, that unit is still an item); an amount a unit the payer uses again and again (`several_units_routine`); and the price the payer gives a PA or NP, or the claim's own plan or product (`several_units_np_rate`, `several_units_own_price`). The run's counts give the dollars of each.
++A line billed for several units (17003 for twelve lesions, say) is held to the payer's usual price for one unit times the units billed, never to more than the charge. When the payer allowed fewer units, the item says how many: "17003: allowed 10 of the 12 units billed at Anthem / BCBS's usual $5.00 a unit". Read the note first. It should show the units billed; if it shows only the ten, let the item go. The item also says the most units of the code the payer has paid on one line on file. When you billed more than that, ask whether the plan has a limit on units a day, and ask for it in writing. Some lines of several units are counted and not listed, because nothing shows they are short: a surgical code, whose second unit is cut by the multiple-procedure rule (`several_units_surgical`); a code the payer has never paid for more than one unit a day (`several_units_never_paid`; when the one unit it did pay is short, that unit is still an item); an amount a unit the payer uses again and again (`several_units_routine`); more than 20 units, or more than 13 of 17003, because 15 lesions or more are billed as 17004 (`several_units_past_count`); and the price the payer gives a PA or NP, or the claim's own plan or product (`several_units_np_rate`, `several_units_own_price`). The run's counts give the dollars of each.
 +
 +Some insurers' remittances never name the clinician. A physician's visit paid at their lower price for PAs and NPs then looks like any other of their payments. RemitWatch reads who gave the service from the claim the practice sent. When it names a physician and the payer allowed the lower price, the visit is an item: "99213 allowed $68.00, the lower price for PAs and NPs, vs $80.00 for a physician". Check in EMA that a physician gave the service, then ask the payer to reprocess it: the claim as sent names one. If the payer has that clinician on file as a PA or NP, have that corrected first, or it pays the next claims the same way. When five or more of a code's visits by physicians are paid the lower price, the payer does it as a rule. That is one question about the contract, not a list of appeals, so the run counts them with their dollars (`physician_at_np_price_routine`).
 +
@@ -128,7 +128,7 @@ index a196f9838f705c0464ee51db9916e8f227862d56..6476a6575ec3423280cf55e0b235fe40
          subject = f"Dispute of overpayment recoupment of {money(f.get('shortfall_cents'))} (remittance reference {ev0.get('reference') or '[reference]'})"
          body = "\n".join([
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b499299f2222e 100644
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..86b1fbadf203f59588b9f76d373512adc7b5bc2c 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -47,7 +47,9 @@
@@ -315,7 +315,19 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
      SCHEDULE_SHARE_BAND = 0.02      # a line paid this near the review's share of its own rate is priced on the review's schedule
      # what shows a one-off was priced with its claim on a review's lower schedule (_schedule_mark), in the item's words
      SCHEDULE_MARKS = {"share": "this line is paid the same share of its own rate as the review's code",
-@@ -9004,6 +9059,11 @@
+@@ -7331,6 +7386,11 @@
+         paid = l.get("paid_cents") or 0
+         return paid > 0 and (self.standing.get(l["line_key"]) or 0) < paid
+ 
++    def _paid_again(self, l) -> bool:
++        """Whether the service of a line whose payment was taken back (_gone) was paid again since, by a payment that stands."""
++        return bool(self.paid_cover(bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date"),
++                                    after=l.get("payment_date") or l.get("txn_payment_date") or ""))
++
+     def _note_gone(self, l, r: dict) -> list:
+         """A line a repricing request held, or would hold, that the payer took back (_gone): kept for the request's evidence
+         (repriced: paid again since; else taken back), under the request it was sent in, else its payer and year. Returns
+@@ -9004,6 +9064,11 @@
                  # cut in part as bundled (the owner's decision of 22 Dec 2026): read below as the payer priced it before the cut.
                  # What that price is short of joins the cut's own item (_emit), one item for the line (part_cut.settle)
                  l, allowed = cut, cut["allowed_cents"]
@@ -327,7 +339,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
              if (paid > 0 or to_pt) and allowed > 0 and l.get("paid_units") in (None, 1, 1.0) and not orig and not l["pricing_mod"]:
                  if l["line_key"] in copies:
                      continue        # the same answer delivered again the same day: one underpayment, one item (T-I3)
-@@ -9186,8 +9246,10 @@
+@@ -9186,8 +9251,10 @@
          self._settle_mppr_candidates()
          part_cut.hold(self)             # a visit with 25 halved under a bundling reason waits for the payer's year as well
          stakes.settle_em25(self)        # guard JLM (K14): one owner's question for a payer's routine cut, else one-offs
@@ -338,7 +350,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
          self._settle_co45_candidates()
          self._settle_unpaid_lines()
          self._emit_rests()
-@@ -10154,8 +10216,9 @@
+@@ -10154,8 +10221,9 @@
          carrier's own name carries). It is paid right whatever the payer's other lines were allowed: Medicare's fees move
          every January, by 3 to 5 percent for the common visits in 2027, and until the new year has a rate of its own its
          first visits are held to last year's; and a plan pays each office its own state's fee. A facility line at the
@@ -350,7 +362,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
          year = str(l.get("year") or "")
          if self._rate_kind(l) not in MEDICARE_PRICED or component_of(l.get("modifiers_list")):
              return False
-@@ -10168,11 +10231,297 @@
+@@ -10168,11 +10236,300 @@
              shares.add(self.mppr_pct(l)[0])
          if self._same_day_policy_claim(l):
              shares.add(MEDICARE_SAME_DAY_EM["pct"])
@@ -427,7 +439,8 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
 +        above its charge, with the checks a line of one unit has. One short of it waits for _settle_several_units, which reads what
 +        the payer does with several units of the code. A line wholly on the patient (`to_pt`) is short by the same gap, with no
 +        dollar floor. Not read: a drug or a skin substitute (doses, priced by archive_rules), half a unit, an answer delivered again,
-+        a payment taken back since.
++        a payment taken back since and not made again (the takeback is listed). One paid again since is an item the archive rules
++        settle, as one of one unit is: closed as paid where the new answer pays in full, else the new answer's own.
 +        Counted with what it falls short by, and listed nowhere:
 +        - several_units_surgical: a procedure Medicare cuts for its second unit (is_surgical). What the payer owes for the second
 +          is its multiple-procedure share, which the line does not say;
@@ -438,7 +451,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
 +        key, charge = l["line_key"], l.get("charge_cents") or 0
 +        worked = key in self.worked_underpaid
 +        if key in copies or units < 1 or units != int(units) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code) \
-+                or (self._gone(l) and not worked):
++                or (not worked and self._gone(l) and not self._paid_again(l)):
 +            return
 +        if not worked and self._second_payers_answer(l):
 +            self.ema_counts["after_other_payer_not_rated"] += 1             # (a second payer's share, as for one unit)
@@ -473,7 +486,9 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
 +
 +    def _units_apart(self, l, why: str, gap: int) -> None:
 +        """A line of several units the payer's price proves nothing about: counted with what it falls short by, and an item an earlier
-+        run listed for it leaves by that name (_settle_small_short)."""
++        run listed for it leaves by that name (_settle_small_short). An answer the payer took back is no count: the one that stands is."""
++        if self._gone(l) and l["line_key"] not in self.worked_underpaid:
++            return
 +        self.ema_counts[why] += 1
 +        self.ema_counts[f"{why}_cents"] += gap
 +        self.__dict__.setdefault("_counted_apart", {})[l["line_key"]] = why
@@ -649,7 +664,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..ae0cc8f5e67c13786d395928b63b4992
      def _settle_small_short(self) -> None:
          """The payments 3 to 5 percent (or $1 to $2) under the payer's usual amount (small_short, held back by
          _emit_underpaid): each is an item only where that amount is certain to be its price (_price_in_doubt). The others are
-@@ -10184,6 +10533,9 @@
+@@ -10184,6 +10541,9 @@
          doubt = self._price_in_doubt(cands) if cands else {}
          for l, allowed, r, one_off in cands:
              why = doubt.get(l["line_key"])
@@ -1610,10 +1625,10 @@ index 0000000000000000000000000000000000000000..ac6f598b795367ac14d38a92756ed6da
 +    assert c.execute("SELECT SUM(lines) FROM imap_uses WHERE use = 'second'").fetchone()[0] == 60
 diff --git a/tests/test_short_payments_of_several_units.py b/tests/test_short_payments_of_several_units.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d1d768c483531d41d96faa5b70a0b1e3d670920
+index 0000000000000000000000000000000000000000..11a20f2d5e1cf01de48cb7a98277c2a306e9d267
 --- /dev/null
 +++ b/tests/test_short_payments_of_several_units.py
-@@ -0,0 +1,1014 @@
+@@ -0,0 +1,1027 @@
 +"""A line of several units, paid short of the payer's own price per unit.
 +
 +The rule for short payments read lines of one unit only, so a line of two units or more paid short was on no list: twelve
@@ -1943,6 +1958,16 @@ index 0000000000000000000000000000000000000000..4d1d768c483531d41d96faa5b70a0b1e
 +    det = w.run(today=TODAY)
 +    assert len(w.rows(SHORT)) == 3 and count(det, "several_units_never_paid") == (0, 0)
 +    assert {r["ev"]["most_units_paid"] for r in w.rows(SHORT)} == {2}
++
++
++def test_units_counted_apart_are_counted_once_when_the_payer_takes_its_answer_back_and_repeats_it(w):
++    """Two units paid as one, by a payer that never paid two; then it takes the answer back and gives the same one again. One line stands,
++    and its second unit is counted once."""
++    w.remit(clean(300, 24, "96900", "60.00", "20.00"), "20260420")
++    w.remit([several(900, 2, "20.00", "96900", 60.00)], "20260520")
++    w.remit([reversal(900, "96900", "120.00", "20.00").replace("**-1~", "**-2~"), several(900, 2, "20.00", "96900", 60.00)], "20260601")
++    det = w.run(today=TODAY)
++    assert not w.rows(SHORT) and count(det, "several_units_never_paid") == (1, 2000) and not failed(det), (dict(det.ema_counts), failed(det))
 +
 +
 +def test_the_one_unit_paid_of_two_is_held_to_the_price_of_one_where_the_payer_never_paid_two(w):
@@ -2454,7 +2479,8 @@ index 0000000000000000000000000000000000000000..4d1d768c483531d41d96faa5b70a0b1e
 +@pytest.mark.parametrize("how", ["answered again", "the rest on a line of its own", "topped up"])
 +def test_the_difference_paid_later_closes_the_item(w, how):
 +    """Ten of twelve units paid; later the payer takes its answer back and pays all twelve, or pays the two units on a line of their own,
-+    or sends $10.00 more for the line. Nothing is left to ask for."""
++    or sends $10.00 more for the line. Nothing is left to ask for: the item closes as paid, with the $10.00 that came in, as one for one
++    unit does. It never just leaves the lists."""
 +    w.remit([several(900, 12, "50.00")], "20260520")
 +    w.run(today=TODAY)
 +    fid = w.one(SHORT)["finding_id"]
@@ -2465,6 +2491,8 @@ index 0000000000000000000000000000000000000000..4d1d768c483531d41d96faa5b70a0b1e
 +    det = w.run(today="2026-06-20")
 +    left = [r for r in w.rows(SHORT) if not r["stale"] and r["status"] in ("open", "in_progress") and r["work_state"] == "work_now"]
 +    assert not left, [(r["finding_id"] == fid, r["title"], r["work_state"], r["state_rule"], r["state_basis"]) for r in left]
++    row = w.one(SHORT)
++    assert (row["finding_id"], row["status"], row["work_state"], row["recovered_cents"]) == (fid, "resolved", "done", 1000), row["auto_note"]
 +    assert not failed(det), failed(det)
 +
 +

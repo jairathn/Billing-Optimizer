@@ -1,3 +1,49 @@
+d69296334ba1f2cf473b2d458e58ed8dad8402c6 2104425f2a6478261ac8a8ff7b0fd62ff30cb456 3a5a0975ead2edeea5a407d2185d8bbef671c1fb
+Merge branch 'nx-locks' into rel-b
+
+2104425f2a6478261ac8a8ff7b0fd62ff30cb456 003b9a55013ee5619a67bfde0a6649b090d3bd75 001cd3fcb21927fd4bf603605e853c04788d7a71
+Merge branch 'b-second' into rel-b
+
+003b9a55013ee5619a67bfde0a6649b090d3bd75 d0c93d7fbad25e929e756bdf78a645a2fc4e633c 2cabb186546a6e91c3c2a239e3a1f66825e5b26f
+Merge branch 'b-rates' into rel-b
+
+2cabb186546a6e91c3c2a239e3a1f66825e5b26f 7b758ebd27414fb90e372e106945a4ce1a5989bd
+An item for several units closes as paid when the payer takes its answer back and pays in full
+
+Ten of twelve units were paid and listed; then the payer reversed that answer
+and paid all twelve. The item just left the lists, with no reason, and its
+$10.00 was never counted as recovered. A payment taken back and made again since
+is now read, so the archive rules close the item as paid, as they do for one
+unit. An answer taken back is still no line of its own in the counts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+001cd3fcb21927fd4bf603605e853c04788d7a71 d90c974c776b89840250b1681eea56eff635f6b9
+Four older tests say what a payment taken back in part now does
+
+Each held that a part taken back is on no item. The part that leaves a service short of the
+payer's usual amount has one since the owner's decision of 23 Dec 2026: the amounts are now
+in the tests, with the reason, and the two that check the dashboard's copy keep the case of
+a part no item lists beside the new one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d90c974c776b89840250b1681eea56eff635f6b9 a85555a5a9bd1c917ca84b4557e40b1d1b806e98
+The weekly check reads Medicaid's remittances only for a bill put wholly on the patient
+
+Since the bills left wholly on the patient count with Medicaid second too, the check read
+the remittances of every line with Medicaid second one by one, most of them beside the
+first payer's payment, where Medicaid owes nothing. The services an answer paid nothing on
+and put on the patient are now read once an audit, and only those lines go on.
+
+The test that such a share is no line with Medicaid second now holds that it is one (the
+owner's decision of 23 Dec 2026).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 d0c93d7fbad25e929e756bdf78a645a2fc4e633c 75be55744811b895551c7ab09a19fcde55828075 bf84b8f9d39a95c3f4710426788b64bf42b607bf
 Merge branch 'b-windows' into rel-b
 

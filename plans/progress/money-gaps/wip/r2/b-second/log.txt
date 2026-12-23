@@ -1,3 +1,28 @@
+001cd3fcb21927fd4bf603605e853c04788d7a71 d90c974c776b89840250b1681eea56eff635f6b9
+Four older tests say what a payment taken back in part now does
+
+Each held that a part taken back is on no item. The part that leaves a service short of the
+payer's usual amount has one since the owner's decision of 23 Dec 2026: the amounts are now
+in the tests, with the reason, and the two that check the dashboard's copy keep the case of
+a part no item lists beside the new one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d90c974c776b89840250b1681eea56eff635f6b9 a85555a5a9bd1c917ca84b4557e40b1d1b806e98
+The weekly check reads Medicaid's remittances only for a bill put wholly on the patient
+
+Since the bills left wholly on the patient count with Medicaid second too, the check read
+the remittances of every line with Medicaid second one by one, most of them beside the
+first payer's payment, where Medicaid owes nothing. The services an answer paid nothing on
+and put on the patient are now read once an audit, and only those lines go on.
+
+The test that such a share is no line with Medicaid second now holds that it is one (the
+owner's decision of 23 Dec 2026).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a85555a5a9bd1c917ca84b4557e40b1d1b806e98 620dfa0ce71f1c5c241e5b523ed2443799b6a6a0
 What a payer took back in part is asked for once beside a payment made in parts
 
