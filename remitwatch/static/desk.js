@@ -719,10 +719,10 @@ function fixOnce(key, b){
     change.push(line('Payer change', what, `<a href="#" class="seeA" data-id="${esc(a.alert_id)}">See them</a>`));
   }
   if(key==='contracts'){
-    const c = ((b.contracts||{}).payers||[]).filter(p=>p.gap_cents>0).slice(0,4), cap = ((b.fees||{}).charge_caps||[])[0];
+    const c = ((b.contracts||{}).payers||[]).filter(p=>p.gap_cents>0).slice(0,4), cap = ((b.fees||{}).charge_caps||[])[0], cw = vsMedicareOf(b.contracts||{});
     if(!c.length && !cap) return {line: change.join('')};
-    return {line: change.join(''), side: `<div class="fo-side"><div class="sec"><span class="fo-tag">Fix once</span> Rates below Medicare, ${esc(b.contracts.year||'')}</div>
-      ${c.length ? `<table class="mini"><tbody>${c.map(p=>`<tr><td>${esc(p.payer_group)}</td><td class="num ${p.pct_of_medicare<0.9?'sev-high':'sev-medium'}">${Math.round(p.pct_of_medicare*100)}%</td><td class="num"><b>${money(p.gap_cents)}</b>/yr</td></tr>`).join('')}</tbody></table>` : ''}
+    return {line: change.join(''), side: `<div class="fo-side"><div class="sec"><span class="fo-tag">Fix once</span> Rates below Medicare, ${esc(cw.when)}</div>
+      ${c.length ? `<table class="mini"><tbody>${c.map(p=>`<tr><td>${esc(cw.name(p))}</td><td class="num ${p.pct_of_medicare<0.9?'sev-high':'sev-medium'}">${Math.round(p.pct_of_medicare*100)}%</td><td class="num"><b>${money(p.gap_cents)}</b>${cw.year ? '/yr' : ''}</td></tr>`).join('')}</tbody></table>` : ''}
       ${cap && cap.top_rate_cents ? `<div class="small">Your fee for <b>${esc(cap.code)}</b> is ${money2(cap.charge_cents)}; a payer allows ${money2(cap.top_rate_cents)}. Raise it.</div>` : ''}
       <div class="small muted">Owner: bring the signed fee schedules to the contract talk. <a href="#wins" class="go-wins" data-anchor="wins-rates">Bigger wins</a></div></div>`};
   }
@@ -768,15 +768,15 @@ async function contractsDetails(el, b){
   const year = (b.contracts||{}).year || '';
   const tier = state.filt.tier || 'physician';
   const mx = await api('/api/rates/matrix?'+qs({year, tier}));
-  const ps = (b.contracts||{}).payers||[];
+  const ps = (b.contracts||{}).payers||[], cw = vsMedicareOf(b.contracts||{});
   el.innerHTML = `<div class="panel"><h2>Allowed as a share of Medicare, ${esc(year)} <select id="tierSel" aria-label="Clinician type"><option value="physician" ${tier==='physician'?'selected':''}>physicians</option><option value="nonphysician" ${tier==='nonphysician'?'selected':''}>PAs and NPs</option></select></h2>
       <div class="note">Each payer's usual allowed amount for a code, against what Medicare paid this practice for the same code and clinician type that year. Red is under 80%, amber under 95%.</div>
       <div class="scroll"><table class="heat"><thead><tr><th>Payer</th>${mx.codes.map(c=>`<th class="num">${esc(c)}</th>`).join('')}</tr></thead>
       <tbody>${mx.payers.slice(0,25).map(p=>`<tr><td style="text-align:left">${esc(p.payer_group)}</td>${mx.codes.map(c=>{ const x = p.codes[c]; if(!x) return '<td class="muted">·</td>';
         const col = x.pct==null ? '' : (x.pct<0.8 ? 'var(--bad)' : (x.pct<0.95 ? 'var(--warn)' : 'var(--good)'));
         return `<td class="num" title="${money2(x.cents)}" style="color:${col}">${x.pct==null?money2(x.cents):Math.round(x.pct*100)+'%'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>
-    ${ps.length ? `<div class="panel"><h2>Every payer against Medicare, ${esc(year)}</h2><table><thead><tr><th>Payer</th><th class="num">All office services</th><th class="num">Office visits</th><th class="num">A year below Medicare</th></tr></thead>
-      <tbody>${ps.map(p=>`<tr><td>${esc(p.payer_group)}</td><td class="num">${Math.round(p.pct_of_medicare*100)}%</td><td class="num">${p.visit_pct_of_medicare!=null?Math.round(p.visit_pct_of_medicare*100)+'%':'–'}</td><td class="num">${p.gap_cents>0?money(p.gap_cents):'–'}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+    ${ps.length ? `<div class="panel"><h2>Every ${cw.who.toLowerCase()} against Medicare, ${esc(cw.when)}</h2>${cw.behind}${plansLink(b.contracts)}<table><thead><tr><th>${cw.who}</th><th class="num">${cw.all}</th><th class="num">Office visits</th><th class="num">${cw.below}</th></tr></thead>
+      <tbody>${ps.map(p=>`<tr><td>${esc(p.payer_group)}${p.payer_kind==='medicare_advantage' && cw.who==='Insurer' ? ' <span class="small muted">Medicare Advantage</span>' : ''}</td><td class="num">${Math.round(p.pct_of_medicare*100)}%</td><td class="num">${p.visit_pct_of_medicare!=null?Math.round(p.visit_pct_of_medicare*100)+'%':'–'}</td><td class="num">${p.gap_cents>0?money(p.gap_cents):'–'}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
   el.querySelector('#tierSel').onchange = e => { state.filt.tier = e.target.value; contractsDetails(el, b); };
 }
 

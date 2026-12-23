@@ -1933,33 +1933,48 @@ def _ar_gone(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
     return out
 
 
-def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
+def _rw(conn: sqlite3.Connection, items: list[dict], moved: dict[str, str] | None = None) -> dict[str, dict]:
     """RemitWatch's own records of each item: its history (statuses, events) and its faxes. A status change a person undid
     (actions.UNDONE) and the Undo's own line (actions.UNDO) are left out: the item stands as if the change was never made,
-    so no rule reads either as work, a decision or a step of the item's story (the drawer's history still shows both)."""
+    so no rule reads either as work, a decision or a step of the item's story (the drawer's history still shows both).
+    moved: ids under which a run that is being saved finds them still ({old id: the item's new one}; detect.Detector.save)."""
     from .actions import UNDO, UNDONE
     out: dict[str, dict] = {f["finding_id"]: {"events": [], "faxes": []} for f in items}
     fids = sorted(out)
+    item_of: dict[str, str] = {}
+    olds: dict[str, list[str]] = {}
+    for old in moved or {}:
+        new, seen = moved[old], {old}
+        while new in moved and new not in out and new not in seen:       # an heir that has an heir of its own
+            seen.add(new)
+            new = moved[new]
+        if new in out and old not in out:
+            item_of[old] = new
+            olds.setdefault(new, []).append(old)
+
+    def under(part: list[str]) -> list[tuple]:
+        return [(x,) for fid in part for x in (fid, *olds.get(fid, ()))]
     if _table(conn, "finding_events"):
         for part in _chunks(fids):
-            _temp(conn, "st_fe", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
+            _temp(conn, "st_fe", ["fid TEXT PRIMARY KEY"], under(part))
             for fid, at, kind, fr, to, cents, actor, note in conn.execute(
                     """SELECT e.finding_id, e.at, e.kind, e.from_status, e.to_status, e.amount_cents, e.actor, e.note
                        FROM finding_events e WHERE e.finding_id IN (SELECT fid FROM temp.st_fe) AND COALESCE(e.kind, '') NOT IN (?, ?)
                        ORDER BY e.at, e.id""", (UNDONE, UNDO)):
-                out[fid]["events"].append({"at": at, "kind": kind, "from": fr, "to": to, "cents": cents, "actor": actor or "",
-                                           "note": note})
+                out[item_of.get(fid, fid)]["events"].append({"at": at, "kind": kind, "from": fr, "to": to, "cents": cents,
+                                                             "actor": actor or "", "note": note})
         _drop(conn, "st_fe")
     if _table(conn, "faxes"):
         fcols = _cols(conn, "faxes")
         sel = [c for c in ("finding_id", "direction", "purpose", "level", "status", "created_at", "sent_at", "number", "payer_group")
                if c in fcols]
         for part in _chunks(fids):
-            _temp(conn, "st_fx", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
+            _temp(conn, "st_fx", ["fid TEXT PRIMARY KEY"], under(part))
             for r in conn.execute(f"""SELECT {', '.join('x.' + c for c in sel)} FROM faxes x
                                       WHERE x.finding_id IN (SELECT fid FROM temp.st_fx) ORDER BY x.created_at"""):
                 d = dict(zip(sel, r))
                 d["number_tail"] = tail(d.pop("number", None))
+                d["finding_id"] = item_of.get(d["finding_id"], d["finding_id"])
                 out[d["finding_id"]]["faxes"].append(d)
         _drop(conn, "st_fx")
     if _table(conn, "item_reports"):
@@ -1969,16 +1984,17 @@ def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
         from .mistakes import is_in_force
         item = {f["finding_id"]: f for f in items}
         for part in _chunks(fids):
-            _temp(conn, "st_rp", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
+            _temp(conn, "st_rp", ["fid TEXT PRIMARY KEY"], under(part))
             for fid, rid, at, who, reason, follow in conn.execute(
                     """SELECT r.finding_id, r.report_id, r.reported_at, r.who, r.reason, r.follow_up_on FROM item_reports r
                        WHERE r.ended_at IS NULL AND r.finding_id IN (SELECT fid FROM temp.st_rp) ORDER BY r.reported_at, r.rowid"""):
+                fid = item_of.get(fid, fid)
                 if is_in_force(at, reason, item.get(fid) or {}):
                     out[fid]["report"] = {"report_id": rid, "at": at, "who": who or "", "reason": reason, "follow_up_on": follow}
             _drop(conn, "st_rp")
     for f in items:
         if f.get("status") == "in_progress" and not person_started(out[f["finding_id"]]["events"]):
-            out[f["finding_id"]]["handoff"] = _handoff_of(conn, f, out[f["finding_id"]]["events"])
+            out[f["finding_id"]]["handoff"] = _handoff_of(conn, f, out[f["finding_id"]]["events"], moved)
     return out
 
 
@@ -1996,7 +2012,7 @@ def person_started(events: list[dict]) -> bool:
     return bool(manual) and manual[-1].get("to") == "in_progress"
 
 
-def _handoff_of(conn: sqlite3.Connection, item: dict, events: list[dict]) -> dict:
+def _handoff_of(conn: sqlite3.Connection, item: dict, events: list[dict], moved: dict[str, str] | None = None) -> dict:
     """Where a Started no person set on the item came from: {'handed': the run's hand-off is on record, 'status' (the
     chase's: appealed or in_progress), 'who', 'on'} (who marked the chase, and when, from the chase's own status line). The
     run's hand-off line names the chase's claim and signal; the run that hands it on decides the item's state before it
@@ -2030,7 +2046,7 @@ def _handoff_of(conn: sqlite3.Connection, item: dict, events: list[dict]) -> dic
                WHERE f.patient_control_number LIKE ? AND f.finding_id <> ? AND f.status IN ('appealed', 'in_progress')
                  AND e.kind = 'manual' AND e.to_status IN ('appealed', 'in_progress') ORDER BY e.at DESC, e.id DESC""",
             (str(bill) + "%", item.get("finding_id") or "")):
-        if bill_of(pcn) == bill:
+        if bill_of(pcn) == bill and fid not in (moved or {}):          # (one whose history goes to its heir handed nothing on)
             got.append((notes == item.get("notes") and bool(notes), actor, at, to))
     if got:
         best = next((g for g in got if g[0]), got[0])
@@ -2422,7 +2438,7 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
     arp = _ar_patient(conn, ema)
     side = _patient_side(conn, items, ema)
     gone = _ar_gone(conn, items)
-    rw = _rw(conn, items)
+    rw = _rw(conn, items, ctx.get("moved"))
     ex = _export_rows(conn, items)
     s8 = _s837(conn, items)
     from . import stakes
@@ -9847,12 +9863,14 @@ def _act_by_words(deadline: str | None, act_by: str) -> str:
 
 # --------------------------------------------------------------------------------------------------------- public API
 def states_of(conn: sqlite3.Connection, items: Iterable[dict], *, outcomes: dict | None = None, today: str | None = None,
-              facts: dict | None = None) -> dict[str, dict]:
+              facts: dict | None = None, moved: dict[str, str] | None = None) -> dict[str, dict]:
     """The state of many items at once: {finding id: state_of's answer}. items: finding rows (dicts); outcomes:
-    ema_checks.line_outcomes' answer when the caller has it (the detection run passes its own). Gathered 500 at a time."""
+    ema_checks.line_outcomes' answer when the caller has it (the detection run passes its own); moved: _rw's. Gathered 500 at
+    a time."""
     t = _today(today)
     items = [dict(f) for f in items if f.get("finding_id")]
     ctx = _context(conn, t)
+    ctx["moved"] = moved
     ctx["response"] = response_table(conn)
     out: dict[str, dict] = {}
     kept = len(items) > ONE_PASS and _keep_persons(conn)

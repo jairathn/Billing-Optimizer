@@ -91,7 +91,10 @@ from read-only queries over the store where none does, and makes a document of t
 person asking may see on the pages (patients' names only where REMITWATCH_SHOW_PHI shows them; the clinicians' figures
 for everyone signed in, though the Providers tab keeps the owner's password: "Ask shouldn't be locked to Owners"), under
 SQLite's own authorizer, and decides, changes and logs nothing (Ask, remitwatch/api_chat.py and ask_query.py, the
-owner's decisions of 7 Dec 2026: "any data you have access to, Ask should have access to"));
+owner's decisions of 7 Dec 2026: "any data you have access to, Ask should have access to"; and of 22 Dec 2026: "a chatbot
+with full data access (the same access you have right now) that can quickly generate reports or summaries", any question
+about an insurer, a contract or a payment included: Ask gives everyone signed in every price the Insurers page shows, with
+what the price rests on, and only the sheet made to hand to an insurer leaves out a price on few payments or patients));
 nothing is closed by EMA's claim status alone; a person's decision is never overwritten by an automatic one.
 
 ## Privacy (hard rules)
@@ -132,6 +135,8 @@ Analysis (rules only)
   what the 835 archive alone proves. part_cut.py: a paid line with a part cut as "bundled", its rule and its words.
   ema_checks.py: what EMA's reports add. states.py: the one place an item's state is
   decided (work now, waiting, done, accepted, expired, can't check). story.py: each item's story, verdict and next step.
+  insurer_map.py: what every insurer and plan pays for each code, made from the finished detection run (server only);
+  insurer_map_read.py, api_insurers.py and ask_insurers.py only read it.
   codes.py, fees.py, pfs.py, mpfs.py, ascfs.py, ascrates.py: reference tables. alerts.py, insights.py, report.py: alerts, the
   home screen, the weekly summary. activity.py, calculator.py: the owner's provider and practice figures. results.py:
   the Results and ROI tab.

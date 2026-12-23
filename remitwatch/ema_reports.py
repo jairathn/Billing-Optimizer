@@ -1608,7 +1608,8 @@ def serving_tables(conn: sqlite3.Connection | None = None) -> list[tuple[str, st
     ]
 
 
-SERVING_META_FILTER = "key NOT LIKE 'sync:cursor%' AND key NOT LIKE 'cache:%' AND key NOT LIKE 'ema:key_salt%'"
+# (no 'imap:' row either: that site has no insurer map, so its copy has none of the tables that record is about)
+SERVING_META_FILTER = "key NOT LIKE 'sync:cursor%' AND key NOT LIKE 'cache:%' AND key NOT LIKE 'ema:key_salt%' AND key NOT LIKE 'imap:%'"
 
 
 def file_id_of(src: str | bytes | BinaryIO) -> str:

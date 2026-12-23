@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from datetime import timedelta
 
@@ -983,3 +984,174 @@ def test_a_row_about_no_one_claim_says_what_it_is_about_never_name_not_on_file()
     r = subprocess.run([node, os.path.join(here, "who_cell_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static")],
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_insurers_page_draws_every_answer_and_keeps_what_the_password_opened():
+    """The Insurers page (static/insurers.js) against every answer of the invented practice (tests/imap_answers.json): each
+    view and each case with something missing, the comparison named wherever it counts, the sheet's half for the insurer and
+    its file, which never name another insurer, a clinician or a plan's number, a cell that a spreadsheet could run, every
+    value of the server escaped, and nothing left after the lock (tests/insurers_view_check.js)."""
+    import shutil
+    import subprocess
+
+    from remitwatch import insurer_map
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run([node, os.path.join(here, "insurers_view_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
+    out = json.loads(r.stdout)
+    assert out["checks"] > 120 and out["wrong"] == {}
+    # the page's words are the analysis's own, and so are the 20 payments and 11 patients that its sentences name, and the
+    # share of a few payments that have to agree before the page shows their amount as a price
+    assert (insurer_map.PRICE_LINES, insurer_map.MIN_PATIENTS) == (20, 11)
+    assert out["words"] == {"parts": insurer_map.PARTS, "places": insurer_map.PLACES, "clinicians": insurer_map.CLINICIANS,
+                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE), "agree": insurer_map.PRICE_SHARE}
+
+
+@pytest.fixture
+def slow_brief(tmp_path, monkeypatch):
+    """Today's request held in the hand: (ask(name) starts one and waits until it is in line or at work, let(answer) ends the one
+    at work, how many were worked out, the answers by name). `insights.brief` is stood in for; what is held is who works."""
+    import queue
+    import threading
+
+    import remitwatch.api as api_mod
+    from remitwatch import insights
+    monkeypatch.setattr(api_mod, "DB_PATH", str(tmp_path / "none.sqlite"))
+    at_work, ends, begun, answers = queue.Queue(), queue.Queue(), [], {}
+
+    def held(conn):
+        begun.append(api_mod.DB_PATH)
+        at_work.put(True)
+        got = ends.get(timeout=20)
+        if isinstance(got, Exception):
+            raise got
+        return {"ready": False, "said": got}
+
+    def ask(name, at=None):
+        def run():
+            try:
+                answers[name] = api_mod.brief("x")["said"]
+            except Exception as exc:                                 # noqa: BLE001 - what a person would get, looked at by the test
+                answers[name] = type(exc).__name__
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        threads.append(t)
+        if at == "work":
+            assert at_work.get(timeout=20)
+        else:
+            t.join(0.2)                                             # in line behind the one at work
+    threads: list = []
+    monkeypatch.setattr(insights, "brief", held)
+
+    def done():
+        for t in threads:
+            t.join(20)
+        assert not any(t.is_alive() for t in threads)
+    yield ask, ends, at_work, begun, answers, done
+    for _ in threads:
+        ends.put("the test is over")
+
+
+def test_a_crowd_that_opens_today_costs_two_calculations_not_one_each(slow_brief):
+    """Every request used to work Today out for itself, all at the same time, and Python does one piece of work at a time: four
+    people who opened the site in the same second waited 20 to 40 seconds for what one alone gets in 1.2. Now one is worked out
+    at a time, and everyone who asked before it began takes its answer."""
+    ask, ends, at_work, begun, answers, done = slow_brief
+    ask("first", at="work")
+    for name in ("second", "third", "fourth", "fifth"):
+        ask(name)
+    assert len(begun) == 1                                           # the others wait
+    ends.put("before")
+    assert at_work.get(timeout=20)
+    ends.put("after")
+    done()
+    assert len(begun) == 2 and answers == {"first": "before", "second": "after", "third": "after", "fourth": "after", "fifth": "after"}
+
+
+def test_todays_answer_is_never_older_than_the_question(slow_brief):
+    """A person saves a change and Today is asked again while another request is still working out the figures of before the
+    change: that answer is not theirs. Nor is one that was finished before they asked."""
+    ask, ends, at_work, begun, answers, done = slow_brief
+    ask("before the change", at="work")
+    ask("after the change")
+    ends.put("old")
+    assert at_work.get(timeout=20)
+    ends.put("new")
+    done()
+    assert answers == {"before the change": "old", "after the change": "new"} and len(begun) == 2
+    ask("later", at="work")
+    ends.put("newest")
+    done()
+    assert answers["later"] == "newest" and len(begun) == 3
+
+
+def test_a_failed_calculation_of_today_is_nobody_elses_answer(slow_brief):
+    """Where working Today out fails, the one who asked is told, and the next in line works it out: nobody waits for ever."""
+    ask, ends, at_work, begun, answers, done = slow_brief
+    ask("first", at="work")
+    ask("second")
+    ask("third")
+    ends.put(sqlite3.OperationalError("invented"))
+    assert at_work.get(timeout=20)
+    ends.put(sqlite3.OperationalError("invented"))
+    assert at_work.get(timeout=20)
+    ends.put("fine again")
+    done()
+    assert answers.pop("first") == "OperationalError" and sorted(answers.values()) == ["OperationalError", "fine again"] and len(begun) == 3
+
+
+def test_one_stores_today_is_never_given_for_another_store(slow_brief, monkeypatch):
+    ask, ends, at_work, begun, answers, done = slow_brief
+    import remitwatch.api as api_mod
+    ask("first", at="work")
+    ask("one store")
+    here = api_mod.DB_PATH
+    monkeypatch.setattr(api_mod, "DB_PATH", here + ".other")
+    ask("another store")
+    ends.put("a")
+    for said in ("b", "c"):
+        assert at_work.get(timeout=20)
+        ends.put(said)
+    done()
+    assert len(begun) == 3 and {answers["one store"], answers["another store"]} == {"b", "c"}
+
+
+def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen():
+    """Every view of the page drawn in Chromium at 1280 and at 390 px (the same file with the word "layout"): nothing ends
+    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node or subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode:
+        pytest.skip("needs node and Playwright for node")
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run([node, os.path.join(here, "insurers_view_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static"), "layout"],
+                       capture_output=True, text=True, timeout=180)
+    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
+    out = json.loads(r.stdout)
+    assert out["checks"] == 16 and out["wrong"] == {}
+
+
+def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
+    """The route, the script, the function that draws it, and the Overview's tile: its figure is every year on file, and the
+    Insurers page has one year, so the two never look like two answers to one question (design section 7)."""
+    static = os.path.join(os.path.dirname(insights.__file__), "static")
+    page = open(os.path.join(static, "index.html"), encoding="utf-8").read()
+    assert "['insurers','Insurers']" in page and '<script src="/static/insurers.js"></script>' in page
+    assert page.index("/static/providers.js") < page.index("/static/insurers.js") < page.index("/static/chat.js")
+    assert "insurers: (typeof insurersTab === 'function' ? insurersTab : notHere('Insurers'))" in page
+    assert "'every year on file; one year is on Insurers', 'contracts')" in page
+    # an item worked from the page: its short payments are counted again, as on Today and the lists
+    assert "state.tab==='insurers'" in page.split("function closeDetail(){", 1)[1].split("\n}", 1)[0]
+    # on paper: the half to hand over, unless the other button was pressed; never both; and the mark again on every page
+    paper = open(os.path.join(static, "rw.css"), encoding="utf-8").read().rsplit("@media print {", 1)[1]
+    assert "body:not(.im-print-own) .im-own, body.im-print-own .im-hand { display: none !important; }" in paper
+    assert ".im-every > .im-mark { display: table-header-group;" in paper and ".im-on-paper { display: block;" in paper
+    # the sidebar and Go to open it at its list
+    assert "const goTab = tab => { if(tab === 'insurers' && typeof imHome === 'function') imHome(); state.tab = tab;" in page
+    assert "go: goTab," in page and "goTab(a.dataset.tab);" in page
+    assert "\u2014" not in open(os.path.join(static, "insurers.js"), encoding="utf-8").read()

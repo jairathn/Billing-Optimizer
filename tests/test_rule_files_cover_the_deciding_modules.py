@@ -28,6 +28,7 @@ NOT_RULES = {
     "runlog": "the run's logs and the scrubber",
     "repair": "the self-repair registry",
     "activity": "the provider tables, refreshed after the analysis from what it stored",
+    "insurer_map": "the insurer map, made after the analysis from what the run holds: it decides nothing the analysis stores",
 }
 
 

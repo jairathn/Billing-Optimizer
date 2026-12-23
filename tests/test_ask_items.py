@@ -421,6 +421,10 @@ def test_the_item_gives_nothing_the_query_tool_withholds_with_names_off(site):
             for col in sorted(withheld[table] & have):
                 n = len(planted)
                 word = "Phiplant" + chr(97 + n // 26) + chr(97 + n % 26)       # a plain word: no shape a masker knows
+                if (table, col) == ("findings", "state_basis"):
+                    # the rules' own sentence, which the item gives: what is withheld is the note it quotes (planted above it)
+                    c.execute("UPDATE findings SET state_basis = 'Let go by A person on Mar 3, 2026: ' || notes")
+                    continue
                 # an item's evidence is JSON the pages read: the word goes where a takeback's reference is copied
                 c.execute(f"UPDATE {table} SET {col} = ?", (json.dumps({"reference": word}) if (table, col) == ("findings", "evidence")
                                                             else word,))
@@ -443,6 +447,67 @@ def test_the_item_gives_nothing_the_query_tool_withholds_with_names_off(site):
         assert len(results) == len(ids) and not any(e for e, _ in results), [g for e, g in results if e]
         found = sorted(k for k, w in planted.items() if w.upper() in blob.upper())
         assert not found, (host, found)
+
+
+@pytest.mark.parametrize("names", [False, True])
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_no_sentence_about_an_item_repeats_the_note_a_person_typed(site, host, names):
+    """The check of 23 Dec 2026: the state's sentence of an item let go, lost or done quotes the person's note, and Ask gave it with only
+    the names the store holds masked: a relative's name went to the model. The rest of each sentence stays, the rules' words too."""
+    from remitwatch import actions, states
+    from remitwatch.detect import Detector
+    from remitwatch.store import Store
+    typed = "Spoke with QUILLFEATHER's mother on 3/5/2026:\nshe has the new card"
+    long = typed + " and will send it" * 40                        # the state's sentence keeps 300 characters
+    ids, store = fids(site), Store(site.db)
+    pressed = (("dismissed", typed), ("resolved", f"{states.DONE_NOTE}: {typed}"), ("lost", long), ("in_progress", typed), ("appealed", typed),
+               ("dismissed", "QUILLFEATHER"))
+    for i, (status, note) in enumerate(pressed):
+        assert actions.apply(store.conn, {"kind": "status", "finding_id": ids[i], "status": status, "notes": note, "actor": "Priya",
+                                          "at": f"2026-04-20T15:0{i}:00+00:00", "change": f"c{i}", **({"recovered_cents": 0} if i == 1 else {})})
+    store.conn.commit()
+    Detector(store, run_id="t2").run()
+    quoted = [r[0] for r in store.conn.execute("SELECT finding_id FROM findings WHERE state_basis LIKE '%QUILLFEATHER%'")]
+    assert {ids[0], ids[1], ids[2], ids[5]} <= set(quoted), quoted
+    # a claim sent whose sentence quotes the note, then says in the rules' words what is due
+    store.conn.execute("UPDATE findings SET state_basis = ? WHERE finding_id = ?",
+                       (f"Marked Sent by Priya on Apr 20, 2026: {typed}; no answer from the payer by Jun 4, 2026: follow up", ids[4]))
+    store.conn.commit()
+    store.close()
+    if host == "serverless":
+        served(site)
+    site.mp.setattr(site.api, "SHOW_PHI", names)
+    results, blob = ask(site, [("item", {"id": f}) for f in ids])
+    assert not any(e for e, _ in results), results
+
+    def told(x, at=""):
+        """Where in an answer the note stands."""
+        if isinstance(x, (dict, list)):
+            return [w for k, v in (x.items() if isinstance(x, dict) else enumerate(x)) for w in told(v, f"{at}.{k}")]
+        return [(at, x)] if leaks(str(x), ("QUILLFEATHER", "MOTHER", "NEW CARD")) else []
+    assert not told([g for _, g in results]) and not leaks(blob, ("QUILLFEATHER", "MOTHER", "NEW CARD")), told([g for _, g in results])
+    got = {g["id"]: g for _, g in results}
+    for i, head in ((0, "Let go by Priya"), (1, "Marked done by Priya"), (2, "Marked Lost by Priya"), (5, "Let go by Priya")):
+        assert got[ids[i]]["state_basis"].startswith(head) and got[ids[i]]["state_basis"].endswith("(with a note, kept out here)"), got[ids[i]]
+    sent = got[ids[4]]
+    assert sent["state_basis"].startswith("Marked Sent by Priya") and sent["state_basis"].endswith("follow up") and "kept out" in sent["state_basis"]
+
+
+def test_a_quoted_note_goes_whole_or_cut_and_the_rules_own_words_stay(register):
+    note = tuple(register._Typed(w) for w in ("Spoke with QUILL: the mother", "follow up", "Mrs Quill"))
+    out = " (with a note, kept out here)"
+    for said, want in (
+            ("Let go by P on Mar 3, 2026: Spoke with QUILL: the mother", "Let go by P on Mar 3, 2026" + out),
+            ("Let go by P on Mar 3, 2026: Spoke with QUI", "Let go by P on Mar 3, 2026" + out),                    # cut at its end
+            ("Let go by P on Mar 3, 2026: Spoke with QUI (row 1).", "Let go by P on Mar 3, 2026" + out + "(row 1)."),
+            ("Let go by P on Mar 3, 2026: Mrs Q.", "Let go by P on Mar 3, 2026" + out + "."),
+            ("Marked done by P on Mar 3, 2026: Spoke  with\nQUILL: the mother; then more", "Marked done by P on Mar 3, 2026" + out + "; then more"),
+            ("The payer answered, and marked billed by P on Mar 3: Mrs Quill", "The payer answered, and marked billed by P on Mar 3" + out),
+            ("Marked Sent by P on Mar 3: follow up; no answer by Jun 4: follow up", "Marked Sent by P on Mar 3" + out + "; no answer by Jun 4: follow up"),
+            ("Hidden by the rule for Anthem: Spoke with QUILL: the mother", "Hidden by the rule for Anthem" + out),
+            ("No answer by Jun 4: follow up", "No answer by Jun 4: follow up"), ("", ""), (": ", ":")):
+        assert register._untyped(said, note + ("CB0000301C017",)) == want, said
+    assert register._untyped("Kept  as it: is", ("CB0000301C017",)) == "Kept  as it: is"
 
 
 def test_an_items_decision_log_out_of_reach_is_logged_and_the_rest_still_answers(site, monkeypatch):

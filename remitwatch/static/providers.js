@@ -65,11 +65,12 @@ const pvKeep = (tier, r) => tier === 'all' || r.tier === tier;
 
 /* ------------------------------------------------------------------ the owner's password
    When the site has one, these figures are sent only to a request that carries it. It is typed here, kept in this
-   page's memory (never in the browser's storage), sent on the provider calls alone, and forgotten on Lock, on reload
+   page's memory (never in the browser's storage), sent on the calls that need it alone, and forgotten on Lock, on reload
    and after half an hour without use. */
 const PV_IDLE_MS = 30 * 60 * 1000;
 const pvLocked = () => !!(state.meta && state.meta.providers && state.meta.providers.locked);
-function pvForget(){ state.ownerKey = ''; if(state.pv){ state.pv.data = null; state.pv.detail = null; clearTimeout(state.pv.idle); } pvForgetCalc(); pvKeyUi(); }
+// state.im is all that the Insurers page holds (static/insurers.js)
+function pvForget(){ state.ownerKey = ''; if(state.pv){ state.pv.data = null; state.pv.detail = null; clearTimeout(state.pv.idle); } state.im = null; pvForgetCalc(); pvKeyUi(); }
 // the calculator's figures go too: every clinician's pay plan, costs and scenarios (A), the clinician's schedule,
 // calibration, plan, lab results and typed targets. Only which clinician, which months and which view were open stay.
 function pvForgetCalc(){
@@ -77,7 +78,11 @@ function pvForgetCalc(){
   if(!cs) return;
   for(const k of Object.keys(cs)) if(!['provider', 'months', 'view'].includes(k)) delete cs[k];
 }
-const OWNER_TABS = ['providers', 'calculator'];
+// the pages it opens: each one's title while it is locked, and why it is the owner's
+const PV_PAGES = {providers: ['What each clinician is doing', 'This tab compares named clinicians, so it is kept for the owner.'],
+  calculator: ['Collections calculator', "This tab shows a named clinician's money, so it is kept for the owner."],
+  insurers: ['Insurers', 'This page shows what each insurer pays you and what each clinician is paid, so it is kept for the owner.']};
+const OWNER_TABS = Object.keys(PV_PAGES);
 function pvKeyUi(){ const b = document.getElementById('lockBtn'); if(b) b.style.display = state.ownerKey ? '' : 'none'; }       // a Lock button on every tab while the password is held
 function pvArmIdle(){        // any tab can show what the password opened (lines billed by provider on Who and what), so the timer redraws whatever is showing
   if(!state.pv) return;
@@ -86,9 +91,10 @@ function pvArmIdle(){        // any tab can show what the password opened (lines
 }
 function pvUnlockForm(v, message){
   v.classList.remove('busy');
-  v.innerHTML = `<div class="panel" style="max-width:560px"><h2>${state.tab === 'calculator' ? 'Collections calculator' : 'What each clinician is doing'}</h2>
-    <div class="note">This tab ${state.tab === 'calculator' ? "shows a named clinician's money" : 'compares named clinicians'}, so it is kept for the owner. Type the owner's password to open it. The page keeps it in memory only. Pressing Lock, leaving, reloading or closing the page closes the tab again, and so does half an hour without use. If the browser offers to save the password, say never.</div>
-    <form id="pvUnlock" class="filters"><input id="pvKey" type="password" autocomplete="one-time-code" data-1p-ignore data-lpignore="true" data-form-type="other" aria-label="owner's password" placeholder="owner's password" style="min-width:240px"> <button class="primary">Open</button></form>
+  const [title, why] = PV_PAGES[state.tab] || PV_PAGES.providers;
+  v.innerHTML = `<div class="panel pv-unlock"><h2>${title}</h2>
+    <div class="note">${why} Type the owner's password to open it. The page keeps it in memory only. Pressing Lock, leaving, reloading or closing the page closes it again, and so does half an hour without use. If the browser offers to save the password, say never.</div>
+    <form id="pvUnlock" class="filters"><input id="pvKey" type="password" autocomplete="one-time-code" data-1p-ignore data-lpignore="true" data-form-type="other" aria-label="owner's password" placeholder="owner's password"> <button class="primary">Open</button></form>
     ${message ? `<div class="small sev-medium">${esc(message)}</div>` : ''}</div>`;
   v.querySelector('#pvUnlock').onsubmit = e => {
     e.preventDefault();

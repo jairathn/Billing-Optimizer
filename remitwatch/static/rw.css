@@ -2043,6 +2043,8 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
 .rw-ask-file{display:block;margin-top:6px;font-weight:600}
 .rw-ask-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .rw-ask-hint{color:#555;font-size:.9em}
+.rw-ask-first{display:block;width:100%;height:auto;margin-top:6px;padding:6px 10px;white-space:normal;border:1px solid #c5d4ec;border-radius:8px;background:#f5f8fd;color:#1f4f99;font:inherit;text-align:left;cursor:pointer}
+.rw-ask-first:hover{background:#e8f0fe}
 .rw-ask-q{align-self:flex-end;background:#e8f0fe;padding:6px 10px;border-radius:8px;max-width:85%;white-space:pre-wrap}
 .rw-ask-a{align-self:flex-start;padding:6px 10px;border-radius:8px;max-width:95%;white-space:pre-wrap;border:1px solid #e2e2e2}
 .rw-ask-wait{color:#555;font-style:italic}
@@ -2133,3 +2135,142 @@ table.wl.wk .lk { color: var(--text-2); }
 /* the chance in words under the amount: the cell's own left padding gives way, so the longest words ("Nearly always paid",
    "Chance not known") are whole in its 128 px at a desk's width, beside the docked panel too (a phone's card has its own) */
 @media (min-width: 641px) { table.wl.wk td.num { padding-left: 4px; } }
+
+/* == 25. Insurers (static/insurers.js) ============================================================================= */
+/* what the owner's password opens, while it is locked (providers.js) */
+.pv-unlock { max-width: 560px; }
+.pv-unlock input { min-width: 240px; }
+
+.im-page .page-title:focus { outline: none; }              /* a view just opened: its title has the focus, for a screen reader */
+.im-back { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
+.im-text { margin: var(--sp-2) 0; max-width: 84ch; font-size: var(--fs-sm); line-height: 20px; color: var(--text-2); }
+.im-line { margin: var(--sp-3) 0; max-width: 84ch; }
+.im-nw { white-space: nowrap; }
+.im-on-paper { display: none; }
+.im-page button.link { display: inline; line-height: inherit; text-align: inherit; vertical-align: baseline; white-space: normal; }      /* a word of its line */
+/* these tables lie on the page itself, not on a card: the column that stays put has the page's color */
+.im-page table.pvt td:first-child { background: var(--bg); }
+.im-page .im-who table.pvt td:first-child, .im-page table.pvt tr.im-go:hover td:first-child { background: var(--surface-2); }
+.im-page .im-ph, .im-card { display: none; }               /* a phone's own: the box that sorts, a row's sentences */
+.im-page .page-sub { max-width: none; }
+.im-bad, button.link.im-bad { color: var(--danger); font-weight: var(--fw-semibold); }
+/* the lead: where to start, why, and the one button */
+.im-lead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3) var(--sp-8); }
+.im-lead > div { flex: 1 1 28rem; min-width: 0; }
+.im-lead p { margin: var(--sp-1) 0 0; max-width: 84ch; }
+.im-page .im-lead h2 { margin: 0; }
+.im-lead > button { max-width: 100%; height: auto; min-height: 36px; padding-block: 8px; line-height: 1.3; white-space: normal; }       /* a plan's name can be longer than a phone is wide */
+.im-ctl { gap: var(--sp-2) var(--sp-4); }
+.im-ctl label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.im-page .im-ctl { margin: var(--sp-5) 0 var(--sp-3); }
+.im-page .sec-head .im-ctl { display: inline-flex; align-items: center; margin: 0; }
+.im-ctl input[type="number"] { width: 72px; }
+.im-ctl select { max-width: 22rem; }
+.im-find { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.im-find input { width: 150px; }
+
+/* The tables that sort: a heading is a button and names the comparison chosen, so it wraps. They keep their heads in sight
+   under the top bar; where the page is too narrow for every column the table scrolls in a box of its own instead */
+.im-box { --th-top: var(--topbar-h); }
+table.im-t th { white-space: normal; text-wrap: balance; vertical-align: bottom; }
+.im-list th:first-child { width: 26%; }                    /* the names have room, and the headings of the figures two lines */
+.im-list :is(th, td).num { padding-left: 4px; }
+button.im-h { display: inline; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: inherit; white-space: normal; }
+button.im-h:hover { background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+table.im-t th[aria-sort] { color: var(--text); }
+table.im-t th[aria-sort]::after { content: none; }         /* the arrow stays with the last word of the heading */
+table.im-t th[aria-sort] button.im-h::after { margin-left: 3px; content: "↑"; }
+table.im-t th[aria-sort="descending"] button.im-h::after { content: "↓"; }
+table.im-t td.num .sub { white-space: normal; }
+table.im-t td.num .im-said { display: inline-block; max-width: 22rem; white-space: normal; }      /* the amounts of a plan with no one price: a sentence, not a figure */
+table.im-t td.im-name { min-width: 13rem; overflow-wrap: anywhere; }      /* a name with no space in it breaks, and never widens the list */
+table.im-codes td.im-name { min-width: 0; overflow-wrap: normal; }        /* a code is never broken in two */
+table.im-t td.im-end { padding-top: 4px; padding-bottom: 4px; text-align: right; }
+tr.im-go { cursor: pointer; }
+tr.im-go:hover > td { background: var(--surface-2); }
+tr.im-sum > td { font-weight: var(--fw-medium); }
+tr.im-sum b { font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+tr.im-plan > td.im-name { padding-left: var(--sp-8); }
+tr.im-plan > td.im-wide { color: var(--text-2); }
+.im-page tr.im-all > td { border-top: 1px solid var(--border-strong); font-weight: var(--fw-semibold); }
+tr.im-go.is-open > td { background: var(--surface-3); }
+.im-page tr.im-under > td { padding: 0 var(--sp-4) var(--sp-4); background: var(--surface-2); }
+.im-price { font-weight: var(--fw-medium); }
+.im-plans { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; }
+.im-plans button { font-size: var(--fs-xs); font-weight: var(--fw-regular); }
+.im-sheet .im-names { max-width: none; font-size: var(--fs-xs); line-height: 1.5; color: var(--text-2); }
+@media (max-width: 1240px) { .im-box { overflow-x: auto; --th-top: 0px; } }
+@media (min-width: 1280px) { body:has(#drawer.open) .im-box { overflow-x: auto; --th-top: 0px; } }
+
+/* a plan: its six figures, then sentences, then its codes; who is paid what opens under a code */
+.im-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4) var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.im-fig { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.im-fig-v { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-semibold); letter-spacing: -.012em; }
+.im-shares { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--text-2); }
+.im-shares ul { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); }
+.im-page .sec-head { margin-top: var(--sp-6); }
+.im-under > td > .im-who { width: 0; min-width: 100%; }     /* many offices scroll in their own box and never widen the table around it */
+.im-who .sec-head { margin: 0 0 var(--sp-2); padding-top: var(--sp-4); }
+.im-who h3 { margin: 0; }
+.im-who label { display: inline-flex; align-items: center; gap: 6px; }
+.im-who td .muted { display: inline; font-size: var(--fs-xs); }
+.im-who td:last-child { min-width: 14rem; }
+/* with many offices the verdict stays in sight at the right, as the name does at the left */
+@media (min-width: 900px) { .im-who table.pvt :is(th, td):last-child { position: sticky; right: 0; z-index: 2; background: var(--surface-2); border-left: 1px solid var(--border); } }
+.im-page table.im-lines td, .im-page table.im-lines button { white-space: nowrap; }
+.im-folds { margin-top: var(--sp-6); border-bottom: 1px solid var(--border); }
+
+/* the meeting sheet. On paper: one half at a time, black on white whatever the theme */
+.im-sheet h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
+.im-sheet .sec-head { margin: 0 0 var(--sp-4); }
+.im-sheet .sec-head h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); }
+.im-top { display: flex; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); }
+.im-mark { display: none; font-weight: var(--fw-semibold); }
+.im-own .im-every .scroll { margin: 0 calc(-1 * var(--sp-5)); }
+.im-own th:first-child, .im-own td:first-child { padding-left: var(--sp-5); }
+.im-own th:last-child, .im-own td:last-child { padding-right: var(--sp-5); }
+table.im-paper { margin: var(--sp-2) 0; }
+table.im-paper th { white-space: normal; vertical-align: bottom; }
+
+@media (max-width: 640px) {
+  .im-page .im-ph { display: inline-flex; }
+  .im-page .im-ctl { flex-direction: column; align-items: stretch; gap: var(--sp-2); }
+  .im-page .im-ctl > label, .im-find label { display: grid; grid-template-columns: 6rem minmax(0, 1fr); flex: 1; }
+  .im-ctl select, .im-find input { width: 100%; max-width: none; }
+  .im-page .sec-head .im-ctl { flex-direction: row; justify-content: space-between; width: 100%; }
+  .im-page .sec-head .im-ctl > label { grid-template-columns: auto minmax(0, 1fr); }
+  .im-page .sec-head select { font-size: var(--fs-sm); }
+  /* each row a card: its name, then what the columns say, in sentences */
+  table.im-t, table.im-t tbody, table.im-t tr, table.im-t td { display: block; }
+  table.im-t thead, table.im-t td.im-wide { display: none; }
+  .im-page .im-card { display: block; margin-top: 4px; font-size: var(--fs-sm); line-height: 20px; color: var(--text-2); font-weight: var(--fw-regular); }
+  .im-card b { color: var(--text); }
+  table.im-t tr { position: relative; padding: var(--sp-3) 0; border-bottom: 1px solid var(--border); }
+  table.im-t td, table.im-t tr.im-plan > td.im-name { min-width: 0; padding: 0; border: 0; background: none; }
+  tr.im-plan { padding-left: var(--sp-4) !important; }
+  table.im-t td.im-end { position: absolute; top: var(--sp-2); right: 0; }
+  table.im-t tr:has(> td.im-end button) > td.im-name { padding-right: var(--sp-16); }
+  .im-page table.im-t tr.im-all > td { border-top: 0; }
+  .im-figs { grid-template-columns: 1fr 1fr; }
+}
+@media print {
+  @page meeting { size: landscape; margin: 12mm; }         /* eleven columns: this sheet alone lies on its side */
+  main#view:has(.im-sheet) { max-width: none; padding: 0; }
+  body:not(.im-print-own) .im-own, body.im-print-own .im-hand { display: none !important; }
+  .im-on-paper { display: block; color: #000; }
+  .im-sheet { page: meeting; --text: #000; --text-2: #222; --text-3: #444; --border: #bbb; --surface: #fff; --surface-2: #fff;
+    break-inside: auto; overflow: visible; padding: 0; margin: 0; background: #fff; color: #000; }
+  .im-sheet .scroll, .im-own .im-every .scroll { overflow: visible; width: auto; margin: 0; }
+  .im-sheet :is(h3, p:has(+ .scroll)) { break-after: avoid; }        /* a table's title stays with it */
+  table.im-paper { font-size: var(--fs-xs); }
+  table.im-paper th { position: static; }
+  .im-sheet table.im-paper :is(th, td) { padding: 4px 6px; }
+  .im-sheet table.im-paper :is(th, td):first-child { padding-left: 0; }
+  .im-sheet table.im-paper :is(th, td):last-child { padding-right: 0; }
+  table.im-paper td.num b { font-size: inherit; }
+  table.im-paper tr { break-inside: avoid; }
+  .im-every { display: table; width: 100%; }               /* a table's head is printed again on every page: so is the mark */
+  .im-every > div { display: table-row-group; }
+  .im-every > .im-mark { display: table-header-group; break-inside: avoid; }
+}

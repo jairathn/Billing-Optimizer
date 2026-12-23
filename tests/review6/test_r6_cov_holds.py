@@ -83,13 +83,15 @@ def test_the_cloud_cycle_measures_the_exports_and_the_serverless_site_serves_the
     full.close()
 
 
-def test_the_home_screen_data_is_the_same_on_the_dashboard_copy(tmp_path):
+def test_the_home_screen_data_is_the_same_on_the_dashboard_copy(tmp_path, monkeypatch):
     db = rich_store(tmp_path)
     run_detection(db)
     st = Store(db)
     path = str(tmp_path / "serving.sqlite")
     cloud.build_serving(st.conn, path)
     copy = sqlite3.connect(path)
+    # (as the site that serves the copy answers: it has no insurer map, so neither has the full store there)
+    monkeypatch.setenv("REMITWATCH_MODE", "serverless")
     full_brief, copy_brief = insights.brief(st.conn, today=TODAY), insights.brief(copy, today=TODAY)
     assert full_brief == copy_brief
     sigs = {r[0] for r in st.conn.execute("SELECT DISTINCT signal FROM findings")}

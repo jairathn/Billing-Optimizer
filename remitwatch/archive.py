@@ -2470,7 +2470,7 @@ def claim_db(conn: sqlite3.Connection, claim_or_bill: str, *, sink: Any) -> sqli
                        [tuple(r.get(c) for c in cols) for r in rows])
     try:
         db.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                       [(k, v) for k, v in conn.execute("SELECT key, value FROM meta WHERE key NOT IN ('ema:key_salt') "
+                       [(k, v) for k, v in conn.execute("SELECT key, value FROM meta WHERE key NOT IN ('ema:key_salt', 'imap:key') "
                                                          "AND key NOT LIKE 'sync:cursor%' AND length(value) < 400000")])
     except sqlite3.Error:
         pass

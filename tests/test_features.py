@@ -13,6 +13,8 @@ import sys
 import types
 from collections import Counter
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import notes  # noqa: E402
@@ -976,6 +978,20 @@ def test_a_charge_below_the_payer_rate_is_one_finding_to_raise_the_fee_not_an_ap
     ev = json.loads(ev)
     assert ev["payer_rate_cents"] == 9000 and ev["charge_cents"] == 7500 and ev["lines"] == 8 and ev["uncapped_lines"] == 6
     assert "$90.00" in title and "$75.00" in title and "8 lines" in title
+    store.close()
+
+
+@pytest.mark.parametrize("odd", ["2027-02-29", "2026-99-99", "9999-99-99"])
+def test_a_newest_date_of_service_no_calendar_has_never_stops_the_analysis(tmp_path, odd):
+    """A remittance can carry a date of service no calendar has, later than every other date on file. The practice's fees are read on
+    the newest 90 real days: the finding is the same as without that line."""
+    claims = [claim(i, svc("88305", "150.00", "90.00", "90.00", "CAS*CO*45*60.00~")) for i in range(1, 7)] \
+        + [claim(i, svc("88305", "75.00", "75.00", "75.00")) for i in range(10, 18)]
+    dos = odd.replace("-", "")
+    store = build_store(tmp_path, claims + [claim(200, svc("99213", "120.00", "80.00", "80.00", "CAS*CO*45*40.00~", dos=dos), dos=dos)])
+    assert store.query("SELECT MAX(service_date) FROM lines")[0][0] in (odd, dos)
+    Detector(store, run_id="odd").run()
+    assert [tuple(r) for r in store.query("SELECT procedure_code, shortfall_cents FROM findings WHERE signal='CHARGE_BELOW_RATE'")] == [("88305", 8 * 1500)]
     store.close()
 
 

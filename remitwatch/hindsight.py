@@ -836,6 +836,8 @@ def record(conn: sqlite3.Connection, *, today: str, run_id: str | None = None, n
                         row.get("procedure_code") or "", _reason(row.get("carc")), said, int(row.get("shortfall_cents") or 0),
                         k["kind"] if k else "none_on_file", k["date"] if k else None,
                         json.dumps(sorted({t["kind"] for t in before})), run_id))
+    conn.commit()       # the facts were read through tables of their own, which keep the store as it was then in view: a write from it
+    #                     is refused once anybody has saved something since
     conn.executemany("""INSERT OR IGNORE INTO hindsight_misses (finding_id, how, on_day, listed_on, signal, payer_group, code,
                         reason, said, cents, kind, kind_date, kinds, run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", out)
     conn.execute("DELETE FROM hindsight_listed")

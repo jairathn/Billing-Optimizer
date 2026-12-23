@@ -22,7 +22,7 @@ import sqlite3
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import hashlib
 import hmac
@@ -123,6 +123,9 @@ async def protective_headers(request: Request, call_next):
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
     if request.url.path.startswith("/api/"):
         resp.headers.setdefault("Cache-Control", "no-store")
+    elif request.url.path == "/" or request.url.path.startswith("/static/"):
+        # asked for again at every visit (a 304 where nothing changed): after a release no browser runs old scripts in a new page
+        resp.headers.setdefault("Cache-Control", "no-cache")
     return resp
 
 
@@ -4123,8 +4126,40 @@ def _money_table_line() -> dict | None:
             "gap_cents": tot.get("gap_cents"), "this_week": t["this_week"]}
 
 
+class _Together:
+    """One calculation at a time, and one answer for everyone who asked before it began. Every request used to work Today out
+    for itself, all at the same time, and Python does one piece of work at a time: four people who opened the site in the same
+    second waited 20 to 40 seconds for what one alone gets in 1.2 (a copy of a real store, 23 Dec 2026). A request never takes
+    an answer begun before it came in, so what a person saved is always in what they see next; a crowd costs two calculations
+    at most. A failure is told to the one it happened to, and the next in line works it out. The answer is shared: read it,
+    never change it."""
+
+    def __init__(self) -> None:
+        self._turn = threading.Lock()                       # held by the one who works it out
+        self._begun = 0                                     # how many calculations were begun so far
+        self._last: tuple[int, Any, Any] = (0, None, None)  # the last one that ended: its number, what it was about, its answer
+
+    def __call__(self, about: Any, work: Callable[[], Any]) -> Any:
+        came = self._begun
+        with self._turn:
+            if self._last[0] > came and self._last[1] == about:
+                return self._last[2]
+            self._begun += 1
+            answer = work()
+            self._last = (self._begun, about, answer)
+            return answer
+
+
+_BRIEF = _Together()
+
+
 @app.get("/api/brief")
 def brief(_: str = Depends(require_auth)):
+    """Today and Bigger wins in one call (`_brief`), worked out once for everyone who asks at the same moment."""
+    return _BRIEF((DB_PATH, _ARCHIVED_DB.get()), _brief)
+
+
+def _brief() -> dict:
     """Everything the home screen shows in one call: the open work still inside its filing window by the kind of work it
     takes and what falls due soon, what came back, the bigger levers that are not claim by claim (payer rates against
     Medicare, fees below what payers allow, payment fees, denial causes that keep recurring) and what in the data is
@@ -8162,3 +8197,5 @@ from . import api_ops  # noqa: E402  (the Data tab's operations panels, the diag
 app.include_router(api_ops.router)
 from . import api_chat  # noqa: E402  (Ask: questions about the data, answered from the app's own figures: 7 Dec 2026)
 app.include_router(api_chat.router)
+from . import api_insurers  # noqa: E402  (the Insurers page: what each insurer and plan pays, remitwatch/insurer_map_read.py)
+app.include_router(api_insurers.router)

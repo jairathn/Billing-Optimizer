@@ -341,7 +341,7 @@ def _run_window(conn, month_from: str | None, month_to: str | None, months: int)
         if b:
             a = _month_plus(b, -(max(1, months) - 1))
             if cov.get("first_month") and a < cov["first_month"]:
-                a = cov["first_month"]
+                a = min(b, cov["first_month"])      # (a new practice's one month on file may not be complete yet)
             return cov, a, b
         a, b = "0000-01", "9999-12"
     if a == "0000-01" or b == "9999-12":

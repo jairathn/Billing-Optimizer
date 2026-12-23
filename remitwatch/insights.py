@@ -695,16 +695,23 @@ def recovered(conn: sqlite3.Connection, today: str) -> dict:
 
 
 def contract_levers(conn: sqlite3.Connection, newest: str | None) -> dict:
-    """Each commercial and Medicare Advantage payer's usual office rates against what Medicare pays the practice for the
-    same codes, over the last full year of volume: the payer's mode times each code's lines, against Medicare's. Only
-    codes with at least 20 clean lines carry a rate. A payer below Medicare is a contract question, not an appeal. A code
-    the owner's rules for every payer name (actions.owner_codes: never pursued, from any payer) is left out of the lines and
-    the dollars: no contract talk is about money the practice does not chase."""
+    """Each commercial and Medicare Advantage payer against Medicare, for the pages that name payers and no plans. Where there is
+    an insurer map, its figures (insurer_map_read.levers), with the "months" they are of and "when" to say it, so that no two
+    pages give one insurer two percents. Where there is none (before the first one is made, on the serverless site), as before
+    there was a map: its usual office rates against what Medicare pays the practice for the same codes, over the last full
+    "year" of volume: the payer's mode times each code's lines, against Medicare's. Only codes with at least 20 clean lines
+    carry a rate. A payer below Medicare is a contract question, not an appeal. A code the owner's rules for every payer name
+    (actions.owner_codes: never pursued, from any payer) is left out of the lines and the dollars: no contract talk is about
+    money the practice does not chase."""
     if not newest or not {"payer_rates", "exposure"} <= _tables(conn):
         return {"year": None, "payers": []}
+    from . import insurer_map_read
     from .actions import owner_codes
-    skip = owner_codes(conn)
     year = str(int(newest[:4]) - 1)        # payments for December's visits arrive into the next year: the newest year is never full
+    mapped = insurer_map_read.levers(conn)
+    if mapped:      # (the year stays: Contracts' table by code, beside these figures, is of a calendar year)
+        return {"year": year, **mapped}
+    skip = owner_codes(conn)
     rates = {}
     for r in conn.execute("""SELECT payer_group, code, tier, mode_cents, medicare_cents FROM payer_rates
                              WHERE year=? AND pos_class='office' AND n >= 20 AND medicare_cents > 0 AND mode_cents > 0""", (year,)):

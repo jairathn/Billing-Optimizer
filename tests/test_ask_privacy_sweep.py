@@ -20,7 +20,7 @@ from tests.test_runlog import (FIRST, LAST, MEMBER, MRN, REPORT_NOTE, REPORTER, 
 
 TAX_ID = "998877665"
 PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "RFQX6623", "AUQX5531", "GRPQX44",
-           "QXACCT7731", "QXACCT7742", "QXRCV5521", "QXRCVR77", "r001.RMT", "AR 2026", "Production(Sheet1)", TAX_ID]
+           "QXACCT7731", "QXACCT7742", "QXRCV5521", "QXRCVR77", "r001.RMT", "AR 2026", "Production(Sheet1)", TAX_ID, "ZELQUORIN"]
 # the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
 
 
@@ -45,6 +45,8 @@ def _world(tmp_path, monkeypatch) -> str:
                 .replace("REF*EV*FEP", "REF*EV*QXRCV5521").replace("*ZZ*SITE           *", "*ZZ*QXRCVR77       *")
                 .replace("*SITE*", "*QXRCVR77*").replace("REF*TJ*999999999", f"REF*TJ*{TAX_ID}")
                 .replace("SE*99*", f"PLB*{TAX_ID}*20261231*WO:{MEMBER} {LAST}*25.00~SE*99*"))
+        # twelve patients behind the plain visits, so that the insurer map names their plan and its tables have rows to read
+        body = re.sub(r"\*SAMPLE\*PAT(\*+MI\*M)(\d{8})~", lambda m: f"*ZELQUORIN{'ABCDEFGHIJKL'[int(m[2]) % 12]}*PAT{m[1]}{m[2]}~", body)
         open(p, "wb").write(body.encode())
     _report_files(feed)
     pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=lambda *a, **k: None)
@@ -75,7 +77,11 @@ def _world(tmp_path, monkeypatch) -> str:
 
 @pytest.fixture(params=["server", "serverless"])
 def site(request, tmp_path, monkeypatch):
-    db = _world(tmp_path, monkeypatch)
+    return _serve(_world(tmp_path, monkeypatch), request.param, tmp_path, monkeypatch)
+
+
+def _serve(db: str, kind: str, tmp_path, monkeypatch):
+    """The store, served by a server or, as the dashboard's copy, by a serverless host."""
     import remitwatch.api as api_mod
     from remitwatch import api_chat
     monkeypatch.setattr(api_mod, "DB_PATH", db)
@@ -84,7 +90,7 @@ def site(request, tmp_path, monkeypatch):
     monkeypatch.setattr(api_mod, "SHOW_PHI", False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     monkeypatch.setattr(api_chat, "_MASKER", {})
-    if request.param == "serverless":
+    if kind == "serverless":
         from remitwatch import cloud
         from remitwatch.state import LocalState
         from remitwatch.store import Store
@@ -97,7 +103,7 @@ def site(request, tmp_path, monkeypatch):
         monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
         monkeypatch.setenv("REMITWATCH_ALLOW_OPEN", "1")
         monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
-    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, mp=monkeypatch, db=db, kind=request.param)
+    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, mp=monkeypatch, db=db, kind=kind)
 
 
 def _calls(site) -> list[tuple[str, dict]]:
@@ -109,6 +115,8 @@ def _calls(site) -> list[tuple[str, dict]]:
         codes = sorted({r[0] for r in c.execute("SELECT DISTINCT procedure_code FROM findings WHERE procedure_code IS NOT NULL")})
         who = [r[0] for r in c.execute("SELECT name FROM provider_roster")] if c.execute(
             "SELECT 1 FROM sqlite_master WHERE name='provider_roster'").fetchone() else []
+        plans = [r[0] for r in c.execute("SELECT name FROM imap_plans")] if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='imap_plans'").fetchone() else []
     finally:
         c.close()
     calls: list = []
@@ -138,6 +146,9 @@ def _calls(site) -> list[tuple[str, dict]]:
     calls += [("payments", {"view": "takebacks", "takebacks": "all"})]
     calls += [("policy", {"view": v}) for v in ("given_up", "patterns", "rarely_paid", "contractual", "skin", "codes", "hidden", "staff")]
     calls += [("collections", {"by": "month", "from": "2024-01"}), ("collections", {"by": "payer", "from": "2024-01"})]
+    calls += [("insurers", {"view": "list", "show": "all"}), ("insurers", {"view": "changes"})]
+    calls += [("insurers", {"view": "code", "code": cd}) for cd in codes] + [("insurers", {"view": "plan", "insurer": p}) for p in plans]
+    calls += [("insurers", {"view": v, "insurer": p, "code": cd}) for v in ("who", "payments") for p in plans for cd in codes]
     # the query tool: every readable column of every readable table, as the schema tool lists them
     sch, _err = api_chat.run_tool("schema", {}, {"files": []})
     for t in sch.get("tables", []):
@@ -155,6 +166,47 @@ def test_no_planted_identifier_reaches_the_model_with_names_off(site):
         seen.append((name, args, json.dumps(out, default=str)))
     hits = [(n, a, w) for n, a, s in seen for w in _held(s)]
     assert len(seen) > 100 and not hits, hits[:20]
+    # the insurer map's tables were among them, with rows, on the server that makes them
+    of_map = {a["sql"].rsplit(" ", 1)[1]: s for n, a, s in seen if n == "query" and " FROM imap_" in a["sql"]}
+    assert len(of_map) == (8 if site.kind == "server" else 0) and all('"shown": 0' not in of_map[t] for t in of_map if t in (
+        "imap_plans", "imap_uses", "imap_cells", "imap_lines")), {t: s[-80:] for t, s in of_map.items()}
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_no_note_a_person_typed_reaches_the_model_with_names_off(tmp_path, monkeypatch, kind):
+    """The check of 23 Dec 2026: a biller's note can name somebody no file names (a patient's mother), whom no masker knows. The store says
+    a note again in the state's sentence of an item let go, lost, done or sent, in the decision log, in a spot check and in what an Undo
+    puts back: every tool and every view, over six invented patients' items with such notes, and no answer holds one."""
+    from remitwatch import actions, results, states
+    from remitwatch.detect import Detector
+    from remitwatch.store import Store
+    from tests.test_features import patient_store
+    patient_store(tmp_path)
+    db = str(tmp_path / "s.sqlite")
+    typed = "Spoke with QUILLFEATHER's mother"
+    store = Store(db)
+    c = store.conn
+    ids = [r[0] for r in c.execute("SELECT finding_id FROM findings WHERE status = 'open' ORDER BY finding_id")]
+    for i, (n, status, note) in enumerate(((0, "dismissed", typed), (1, "lost", typed), (2, "resolved", f"{states.DONE_NOTE}: {typed}"),
+                                           (3, "in_progress", typed), (3, "appealed", f"{typed} again"), (4, "in_progress", typed))):
+        assert actions.apply(c, {"kind": "status", "finding_id": ids[n], "status": status, "notes": note, "actor": "Priya",
+                                 "at": f"2026-04-20T10:0{i}:00+00:00", "change": f"typed{i}"})
+    results.ensure_schema(c)
+    c.commit()
+    Detector(store, run_id="t2").run()
+    said = f"Marked Sent by Priya on Apr 20, 2026: {typed}; waiting for the payer's answer"
+    c.execute("UPDATE findings SET state_basis = ? WHERE finding_id = ?", (said, ids[3]))
+    c.execute("INSERT INTO spot_checks (day, finding_id, stratum, picked_at, state, signal, payer_group, cents, basis) VALUES ('2026-04-21', ?, "
+              "'waiting', '2026-04-21T10:00:00+00:00', 'waiting', 'DENIED_MEDICAL_NECESSITY', 'Anthem / BCBS', 12345, ?)", (ids[3], said))
+    c.commit()
+    # it is in the store wherever the test says it is
+    for t, col in (("findings", "state_basis"), ("item_decisions", "evidence"), ("finding_events", "undo"), ("spot_checks", "basis")):
+        assert c.execute(f"SELECT 1 FROM {t} WHERE {col} LIKE '%Quillfeather%'").fetchone(), (t, col)
+    store.close()
+    site = _serve(db, kind, tmp_path, monkeypatch)
+    seen = [(name, args, json.dumps(site.chat.run_tool(name, args, {"files": []})[0], default=str)) for name, args in _calls(site)]
+    hits = [(name, args) for name, args, out in seen if "quillfeather" in out.lower()]
+    assert len(seen) > 100 and not hits, hits[:20]
 
 
 def test_the_instructions_and_the_tool_definitions_hold_no_data(site):
@@ -171,9 +223,11 @@ def test_the_instructions_and_the_tool_definitions_hold_no_data(site):
 def test_a_documents_files_hold_no_name_with_names_off(site):
     from remitwatch import api_chat
     files: list = []
+    # (the insurer map is on the server alone: its block, where the other site has none)
+    prices = [{"insurers": {"view": v, "show": "all"} if v == "list" else {"view": v}} for v in ("list", "changes")] if site.kind == "server" else []
     for fmt in ("docx", "xlsx", "csv"):
         out, err = api_chat.run_tool("make_document", {"format": fmt, "title": "Everything", "blocks": [
-            {"heading": "Items"}, {"list": {"list": "all_listed"}},
+            {"heading": "Items"}, {"list": {"list": "all_listed"}}, *prices,
             {"query": {"sql": "SELECT patient_control_number, service_date, procedure_code FROM findings"}}]}, {"files": files})
         assert not err, out
     blob = b""

@@ -97,6 +97,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 
+from .actions import UNDO_FIELDS, UNDO_STATE
 from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_LEVEL, GLOBAL_DAYS, MEDICARE_SAME_DAY_EM, MPPR_CODES,
                     SKIN_SUBSTITUTE_RE, appeal_rule, carc_text, code_category, corrected_rule, corrected_window, filing_rule, is_unlisted,
                     legal_deadline, normalize_payer, payer_group_kind, pos_class, rarc_text, rule_at, rule_facts, second_claim_window,
@@ -642,6 +643,10 @@ FEED_META = "feed:date"         # the feed date the last analysis used, for a co
 # it, and the dashboard's copy carries it.
 PAYERS_BEHIND_META = "feed:payers_behind"
 EVENTS_SEEN_META = "detect:events_seen"     # the newest finding_events id the last detection run could see (Detector.run)
+# what people write on an item itself, in the parts that go together: a status with its note, or its Undo (remitwatch.actions), and
+# where a report of "Already worked or paid?" puts it (remitwatch.mistakes). The save looks at them twice (_changed_meanwhile)
+PEOPLES_PARTS = (UNDO_FIELDS, UNDO_STATE, ("work_days",))
+PEOPLES = tuple(k for part in PEOPLES_PARTS for k in part)
 # Reversals (claim status 22) of a payment that is not on file: no earlier payment of the reversal's own amount from that
 # payer for the bill, code and date (trace finding T-I5). They cancel nothing. {"claims", "lines", "cents"} for those whose
 # service is dated on or after the payer's first remittance on file (that payment's remittance is missing), and the same
@@ -1098,6 +1103,39 @@ def full_rate(cnt: Counter, np_lines: Counter | None = None, halves: bool = True
     n = sum(kept.values())
     return {"mode": mode, "mid": middle_amount(kept), "n": n, "share": top / n, "n_all": n_all,
             "np": max(tier, key=lambda a: (tier[a], a)) if tier else None, "half": sorted(half)}
+
+
+def read_rate(code: str, cnt: Counter, npc: Counter | None = None, md: Counter | None = None) -> dict | None:
+    """The payer's rate record for a code (full_rate's, with 'n_all', every line, and what its PA/NP lines say) from the
+    amounts it allowed per unit on its clean full-rate lines: all of them (`cnt`), those a PA or NP billed (`npc`) and those a
+    known physician did (`md`). None on fewer than 5 lines. The one reading of a price: detection's (_build_yardsticks) and
+    the insurer map's, on one plan's own lines."""
+    if sum(cnt.values()) < 5:
+        return None
+    # the full rate is read on the lines of the clinicians not known to be PAs or NPs (where PAs and NPs bill most of a
+    # code, visits, their 85 percent would otherwise pass for the payer's rate); where those show no clear majority
+    # (clinicians the files cannot type paid at levels of their own), on the physicians' lines, where there are enough
+    md = md or Counter()
+    others = cnt - (npc or Counter())
+    if not professional_service(code):
+        r = full_rate(cnt, halves=is_surgical(code))        # a drug, a supply or a test: its price is not the clinician's
+        npc = None
+    else:
+        r = full_rate(others, halves=is_surgical(code)) if sum(others.values()) >= 5 else None
+        if (r is None or r["share"] < FULL_SHARE) and sum(md.values()) >= 5:
+            r = full_rate(md, halves=is_surgical(code))
+        if r is None:
+            r = full_rate(cnt, npc, halves=is_surgical(code))
+            if npc:
+                r["pa_read"] = True     # read with the PAs' and NPs' own lines: no PA's share of the rate (_np_levels)
+    r["n_all"] = sum(cnt.values())
+    if npc and r["np"] is None and sum(npc.values()) >= 5:
+        np_mode = max(npc.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        if abs(np_mode / r["mode"] - 1) <= SAME_BAND:
+            r["np_full"] = True                 # this payer pays a PA or NP the full rate for the code
+        elif in_band(np_mode / r["mode"], NP_BAND):
+            r["np"] = np_mode
+    return r
 
 
 def _rate_votes(rates: dict, other: dict) -> tuple[int, int]:
@@ -1750,12 +1788,26 @@ def record_moves(conn: sqlite3.Connection, run_id: str, before: dict[str, tuple[
 SNB_SHARE = ("1", "2", "3", "187")
 
 
+def allowed_with_patient(allowed: int, charge: int | None, adj) -> int:
+    """The amount allowed on a line whose AMT*B6 is what it was paid. Beside a patient's share it only repeats the payment (a payer
+    that reports what it paid as allowed): then the charge less the payer's own adjustments (CO, OA, PI), which is what it
+    allowed for the patient and itself together (the owner's rule on rate evidence, section 3 fix 5)."""
+    if charge and any(g == "PR" and a > 0 for g, _rc, a in adj):
+        return max(allowed, charge - sum(a for g, _rc, a in adj if g in ("CO", "OA", "PI")))
+    return allowed
+
+
 def _share_offset(adj: list) -> bool:
     """Whether a line's 835 put more than $1 of deductible, coinsurance or copay on the patient and set it off again with
     PR-187 (the patient's spending account paid it through the payer), so the share nets to $1 or less."""
     share = sum(a for g, rc, a in adj if g == "PR" and rc in ("1", "2", "3") and a > 0)
     off = -sum(a for g, rc, a in adj if g == "PR" and rc == "187" and a < 0)
     return share > 100 and off > 0 and sum(a for g, rc, a in adj if g == "PR" and rc in SNB_SHARE) <= 100
+
+
+class ChangedMeanwhile(RuntimeError):
+    """A person changed an item this run is about to drop, after it had read it: the run saves nothing, and the next one, which the
+    change asks for, reads it."""
 
 
 class Detector:
@@ -1798,6 +1850,9 @@ class Detector:
         self.np_state: dict[tuple, dict] = {}                         # (rate group, year) -> {state: PA/NP share} where it differs
         self._day_state: tuple | None = None                          # _office_state's (clinician days, EMA locations) by state
         self.yard_obs: dict[tuple, Counter] = {}
+        # the insurer map is made from the finished run (run_detection): which lines gave a price, kept for it when asked
+        self.keep_rate_lines = False
+        self.rate_lines: tuple[array, bytearray] | None = None        # _rate_lines' two arrays
         self.few_sized: set = set()     # the denied lines the middle of a Medicaid plan's few payments sizes (_few_middle)
         # the payer's own rates (_build_yardsticks), empty until build_baselines has run
         self.yard: dict[tuple, dict] = {}
@@ -1986,17 +2041,9 @@ class Detector:
         self.claim_rem = defaultdict(list)
         for r in c.execute("SELECT claim_key, code FROM remarks WHERE level='claim'"):
             self.claim_rem[r["claim_key"]].append(r["code"])
-        # the amount allowed where AMT*B6 only repeats the payment beside a patient share (a payer that reports what it paid
-        # as allowed): the charge less the payer's own adjustments (CO, OA, PI), which is what it allowed for the patient and
-        # itself together (the owner's rule on rate evidence, section 3 fix 5)
         for l in self.lines:
-            alw, pd = l["allowed_cents"], l["paid_cents"] or 0
-            if alw and alw == pd and l["charge_cents"]:
-                adj_l = adj.get(l["line_key"]) or ()
-                if any(g == "PR" and a > 0 for g, _rc, a in adj_l):
-                    priced = l["charge_cents"] - sum(a for g, _rc, a in adj_l if g in ("CO", "OA", "PI"))
-                    if priced > alw:
-                        l["allowed_cents"] = priced
+            if l["allowed_cents"] and l["allowed_cents"] == (l["paid_cents"] or 0):
+                l["allowed_cents"] = allowed_with_patient(l["allowed_cents"], l["charge_cents"], adj.get(l["line_key"]) or ())
         # the units a line billed where its remittance leaves SVC05 empty (or 0) and SVC07 empty: the 837 line, else EMA's
         # charge line, of the claim id, code and date (one with the same charge first). Only counts above one are kept
         # (_units_from_bill reads them only for a line whose adjustments account for its whole charge)
@@ -3455,19 +3502,14 @@ class Detector:
         plan = x.get("plan") or (x.get("contract_class") or "").strip() or None
         return ([("plan", plan) + key] if plan else []) + [("product",) + key]
 
-    def _tier_from_837(self) -> None:
-        """The PA's and NP's lines among those whose remittance names no rendering clinician: the clinician the claim's latest
-        837 names (the line's own NM1*82, else the claim's) is a PA or NP by the remittances that name them ({line key:
-        'nonphysician'} in self._np_by_837, read by _paid_np_rate_by_837). The lines themselves are left as the remittances
-        have them (an unnamed line is weighed as one by the routine-rate review, second_rate_reason)."""
-        self._np_by_837: dict[str, str] = {}
-        todo = [l for l in self.lines if not l.get("rendering_provider_npi") and l.get("provider_tier") in (None, "unknown")
-                and l.get("patient_control_number")]
-        if not todo:
-            return
+    def clinicians_sent(self, lines) -> dict[str, str] | None:
+        """{line key: NPI}: whom the practice's own claim names for each of `lines`, by the claim's latest 837 (a replacement
+        before an original, never a void): the line's own clinician (NM1*82), else the claim's. A line whose claim names nobody
+        is left out; None where no 837 of these claims is on file."""
+        todo = [l for l in lines if l.get("patient_control_number")]
         c = self.conn
-        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lines_837'").fetchone():
-            return
+        if not todo or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lines_837'").fetchone():
+            return None
         want = {l["patient_control_number"] for l in todo}
         latest: dict[str, tuple] = {}           # claim id -> (rank, claim key, claim NPI)
         for pcn, freq, made, key, npi in c.execute(
@@ -3478,23 +3520,35 @@ class Detector:
                 if pcn not in latest or rank > latest[pcn][0]:
                     latest[pcn] = (rank, key, (npi or "").strip() or None)
         if not latest:
-            return
+            return None
         keys = {v[1]: pcn for pcn, v in latest.items()}
         per_line: dict[tuple, str] = {}
         for key, code, dos, npi in c.execute("SELECT claim_837_key, procedure_code, service_date, rendering_npi FROM lines_837 "
                                              "WHERE rendering_npi IS NOT NULL"):
             if key in keys and npi:
                 per_line.setdefault((keys[key], code, dos), npi.strip())
-        n = 0
+        sent: dict[str, str] = {}
         for l in todo:
             got = latest.get(l["patient_control_number"])
             if got is None:
                 continue
             npi = per_line.get((l["patient_control_number"], l.get("procedure_code"), l.get("service_date"))) or got[2]
-            if self.provider_tier.get(npi or "") == "nonphysician":
-                self._np_by_837[l["line_key"]] = "nonphysician"
-                n += 1
-        self.ema_counts["np_lines_by_837"] = n
+            if npi:
+                sent[l["line_key"]] = npi
+        return sent
+
+    def _tier_from_837(self) -> None:
+        """The PA's and NP's lines among those whose remittance names no rendering clinician: the clinician the claim itself
+        names (clinicians_sent) is a PA or NP by the remittances that name them ({line key: 'nonphysician'} in
+        self._np_by_837, read by _paid_np_rate_by_837). The lines themselves are left as the remittances have them (an unnamed
+        line is weighed as one by the routine-rate review, second_rate_reason)."""
+        self._np_by_837: dict[str, str] = {}
+        sent = self.clinicians_sent([l for l in self.lines if not l.get("rendering_provider_npi")
+                                     and l.get("provider_tier") in (None, "unknown")])
+        if sent is None:
+            return
+        self._np_by_837 = {key: "nonphysician" for key, npi in sent.items() if self.provider_tier.get(npi) == "nonphysician"}
+        self.ema_counts["np_lines_by_837"] = len(self._np_by_837)
 
     def _paid_np_rate_by_837(self, l, rate: int, allowed: int, r: dict | None) -> bool:
         """A line whose remittance names no clinician, its 837 a PA or NP (_tier_from_837), allowed what the payer pays a PA
@@ -3695,6 +3749,8 @@ class Detector:
         from .mpfs import medicare_amount
         np_lines: list[tuple] = []
         per_of, comp_of = self._rate_lines()
+        if self.keep_rate_lines:
+            self.rate_lines = per_of, comp_of
         self._plan_schedules(per_of, comp_of)
         for i, l in enumerate(self.lines):
             per = per_of[i]
@@ -3729,34 +3785,10 @@ class Detector:
         self.yard_obs = obs
         self.yard: dict[tuple, dict] = {}
         for key, cnt in obs.items():
-            if sum(cnt.values()) < 5:
-                continue
-            npc = obs_np.get(key)
-            # the full rate is read on the lines of the clinicians not known to be PAs or NPs (where PAs and NPs bill most of a
-            # code, visits, their 85 percent would otherwise pass for the payer's rate); where those show no clear majority
-            # (clinicians the files cannot type paid at levels of their own), on the physicians' lines, where there are enough
-            md = obs_md.get(key) or Counter()
-            others = cnt - (npc or Counter())
-            if not professional_service(key[2]):
-                r = full_rate(cnt, halves=is_surgical(key[2]))      # a drug, a supply or a test: its price is not the clinician's
-                npc = None
-            else:
-                r = full_rate(others, halves=is_surgical(key[2])) if sum(others.values()) >= 5 else None
-                if (r is None or r["share"] < FULL_SHARE) and sum(md.values()) >= 5:
-                    r = full_rate(md, halves=is_surgical(key[2]))
-                if r is None:
-                    r = full_rate(cnt, npc, halves=is_surgical(key[2]))
-                    if npc:
-                        r["pa_read"] = True     # read with the PAs' and NPs' own lines: no PA's share of the rate (_np_levels)
-            r["n_all"] = sum(cnt.values())
-            r["key"] = key
-            if npc and r["np"] is None and sum(npc.values()) >= 5:
-                np_mode = max(npc.items(), key=lambda kv: (kv[1], kv[0]))[0]
-                if abs(np_mode / r["mode"] - 1) <= SAME_BAND:
-                    r["np_full"] = True                 # this payer pays a PA or NP the full rate for the code
-                elif in_band(np_mode / r["mode"], NP_BAND):
-                    r["np"] = np_mode
-            self.yard[key] = r
+            r = read_rate(key[2], cnt, obs_np.get(key), obs_md.get(key))
+            if r is not None:
+                r["key"] = key
+                self.yard[key] = r
         # the PA/NP lines of each key with no usual rate of its own (too few lines, or no clear majority: _usual_record, so it
         # holds what either reader of _own_median reads, _record): left out of the middle of the payer's own lines of a year
         # (_own_median), as the full rate is read without them
@@ -4557,9 +4589,8 @@ class Detector:
         """{'deductible': cents, 'coinsurance': cents, 'copay': cents} of a line the payer allowed and paid $0 on with every
         cent of the allowed amount on the patient's cost share (PR-1, 2 and 3) and no reason beside the payer's pricing, as
         _to_patient reads a line (a capitated visit, CO-24 with the copay as its allowed amount, or a denial beside the cost
-        share, is no rate the payer owes: the check of 5 Dec, problem 4); None for any other line, and for every line while
-        the rule is held (ON_PATIENT_RATE)."""
-        if not ON_PATIENT_RATE or paid != 0 or allowed <= 0:
+        share, is no rate the payer owes: the check of 5 Dec, problem 4); None for any other line."""
+        if paid != 0 or allowed <= 0:
             return None
         share: dict[str, int] = {}
         for g, rc, a in adj or ():
@@ -4573,10 +4604,15 @@ class Detector:
         return share if share and sum(share.values()) == allowed else None
 
     def _pt_share(self, l: dict) -> dict | None:
+        """The cost share of a line on the patient (whole_pt_share) that the rate rules read; None for every line while the
+        rule is held (ON_PATIENT_RATE)."""
+        return self.whole_pt_share(l) if ON_PATIENT_RATE else None
+
+    def whole_pt_share(self, l: dict) -> dict | None:
         """The cost share of a line on the patient (_on_patient), never of an answer processed after another payer's (CARC 22
         or 23 by the payer, _after_other_payer): a second payer that put what the first payer left on its own deductible
         allowed no service below its rate (the check of 5 Dec, problem 2). A part cut as bundled (part_cut) leaves the rest
-        all on the patient just the same."""
+        all on the patient just the same. The insurer map counts such lines whether the rate rules read them or not."""
         adj = [x for x in self.adj.get(l["line_key"], []) if x[0] == "PR" or x[1] not in part_cut.CARCS]
         share = self._on_patient(adj, l.get("paid_cents") or 0, l.get("allowed_cents") or 0)
         return share if share and not self._after_other_payer(l) else None
@@ -21700,10 +21736,11 @@ class Detector:
                               (POLICY_SUMMARY_KEY, json.dumps({"at": self.now, "patterns": pol[:500]}, default=str)))
             self.conn.commit()
 
-    def _set_states(self, rows: list[dict]) -> None:
+    def _set_states(self, rows: list[dict], moved: dict[str, str] | None = None) -> None:
         """Each item's state (remitwatch.states, the one place it is decided: work now, waiting with its follow-up day,
         done, accepted, expired, can't be checked), with the fact that decided it and why a bulk appeal must leave it out.
-        Worked out on the status the save just settled; a store without the states module leaves the columns empty."""
+        Worked out on the status the save just settled; a store without the states module leaves the columns empty.
+        moved: the ids under which the store still holds what was recorded on an item ({old id: the item's new one})."""
         try:
             from . import flags, states
         except ImportError:
@@ -21725,7 +21762,7 @@ class Detector:
                 outcomes[r["finding_id"]] = dict(o, outcome="open", outcome_on=None, person_reopened=True,
                                                  rejected_payment=o.get("first_paid_after"), paid_after_same=0, paid_after_other=0)
                 self.ema_counts["state_person_reopened"] += 1
-        got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today) or {}
+        got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today, moved=moved) or {}
         # each dollar once (remitwatch.once, C10, F and Q): an item beside another listed item carrying the same money on the
         # same service (or on one EMA line past what the line can still be owed) waits under it, named, at $0, until that item
         # leaves the lists
@@ -22544,7 +22581,7 @@ class Detector:
         """The practice's fee now: the commonest one-unit charge on lines with a date of service in the newest 90 days of
         the archive, for each (payer group, code, provider type, place of service) and for each code. Returns the first
         day of those 90 days and the fees."""
-        days = [l["service_date"] for l in self.lines if l.get("service_date")]
+        days = [d for l in self.lines if (d := real_day(l.get("service_date")))]       # (a day no calendar has is no newest day)
         if not days:
             return None, {}
         since = _add_days(max(days), -90)
@@ -22784,10 +22821,43 @@ class Detector:
         return out
 
     # ------------------------------------------------------------------ persistence
+    def _changed_meanwhile(self, rows: list[dict], as_read: dict[str, dict], moved: dict[str, str], faxed: set[str] = frozenset()) -> None:
+        """What people saved on an item after this save read it stands on the row about to be written, or on the one its line's
+        money moved to, as if they had saved it a moment later (one pressed with no note leaves that row's own). The run their
+        change asks for (pipeline.people_changed_since_detection) judges the item on it. faxed: the items a fax was begun for
+        in that time."""
+        have = {r[1] for r in self.conn.execute("PRAGMA table_info(findings)")}
+        by_id: dict[str, dict] = {}
+        for r in self.conn.execute(f"SELECT finding_id, {', '.join(k for k in PEOPLES if k in have)} FROM findings").fetchall():
+            now, was = dict(r), as_read.get(r["finding_id"])
+            if was is not None and all(was[k] == v for k, v in now.items() if k in was):
+                continue
+            by_id = by_id or {x["finding_id"]: x for x in rows}
+            row = by_id.get(moved.get(now["finding_id"], now["finding_id"]))
+            if was is None or row is None:
+                self._dropped_meanwhile()
+            for part in PEOPLES_PARTS:
+                if any(was[k] != now.get(k) for k in part):
+                    own = row.get("notes")
+                    row.update({k: now.get(k) for k in part})
+                    if "notes" in part and now.get("notes") == was["notes"]:
+                        row["notes"] = own
+        kept = {x["finding_id"] for x in rows} if faxed else set()
+        if any(f in as_read and moved.get(f, f) not in kept for f in faxed):
+            self._dropped_meanwhile()
+
+    def _dropped_meanwhile(self) -> None:
+        self.conn.rollback()
+        raise ChangedMeanwhile("a person changed an item this analysis no longer lists while it was being saved: the next one reads it")
+
     def save(self) -> dict:
+        """Writes every item again, each with what people recorded on it. They may do so while this works: what they changed since it
+        read the items is looked for once more as it writes them (_changed_meanwhile)."""
         c = self.conn
         c.row_factory = sqlite3.Row
+        c.commit()                      # a table of the run's own, filled earlier, keeps the store as it was then in view
         existing = {r["finding_id"]: dict(r) for r in c.execute("SELECT * FROM findings")}
+        as_read = {fid: {k: r.get(k) for k in PEOPLES} for fid, r in existing.items()}
         # the open items before this run's save, for swing_moves (record_moves); none on a first analysis, which is a load
         self._open_before = _open_items(existing.values()) if existing else None
         # an item a baseline makes (a short payment, a routine rate, a clinician's discount) that is new to this run while its
@@ -22849,10 +22919,14 @@ class Detector:
         # in meta under api.PREP_KEY), is work on it, though the item stays To do until the line takes the fax: when its money
         # gets a new id meanwhile, the fax follows the heir (carry_to_heirs) and so does the send's Sent (actions.heir_of).
         have_tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        faxed = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM faxes WHERE direction='out' AND finding_id IS NOT NULL")} \
-            if "faxes" in have_tables else set()
-        if "meta" in have_tables:
-            faxed |= {r[0][len("fax:prep:"):] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'fax:prep:%'")}
+
+        def being_faxed() -> set[str]:
+            have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('faxes', 'meta')")}
+            got = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM faxes WHERE direction='out' AND finding_id IS NOT NULL")} \
+                if "faxes" in have else set()
+            return got | ({r[0][len("fax:prep:"):] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'fax:prep:%'")}
+                          if "meta" in have else set())
+        faxed = being_faxed()
 
         def worked(r: dict) -> bool:        # a person recorded something on this finding
             return bool(r.get("notes") or r.get("appealed_at")) or r["status"] in MANUAL_STATUSES or r["status"] == "dismissed" \
@@ -23207,14 +23281,15 @@ class Detector:
         # every item's state, decided in one place (remitwatch.states) on the status just settled; an item a person set
         # back to work after an automatic closure is judged without the payment that closure rested on (they rejected it)
         self._overridden = overridden
-        if moved:
-            # a person's own lines (their Started or Sent, their notes) and the item's faxes go with the line's money to its
-            # new id BEFORE the states are decided, so the heir is judged on them in this very run, as the old id was: never
-            # as To do for one run with a hand-off's words (review r1 of replay-fix-2a). carry_to_heirs moves the rest below
-            for table in ("finding_events", "faxes", "item_reports"):
-                if table in have_tables:
-                    c.executemany(f"UPDATE {table} SET finding_id=? WHERE finding_id=?", [(n, o) for o, n in moved])
-        self._set_states(out_rows)
+        c.commit()                      # (as above)
+        # a person's own lines (their Started or Sent, their notes) and the item's faxes go with the line's money to its new id:
+        # the heir is judged on them in this very run, as the old id was, never as To do for one run with a hand-off's words
+        # (review r1 of replay-fix-2a). The states read them under the old id; carry_to_heirs moves them below, with the save
+        # of the items: a run that ends before it leaves the item it still lists its history, its faxes and what a person decided
+        self._set_states(out_rows, dict(moved))
+        c.commit()
+        c.execute("BEGIN IMMEDIATE")    # from here to the commit nobody else writes: a change made now waits, and lands on the new rows
+        self._changed_meanwhile(out_rows, as_read, dict(moved), being_faxed() - faxed)
         rows = [tuple(r.get(k) for k in cols) for r in out_rows]
         # (the EMA line summary keeps every line, whatever this run lists: no refresh waits on the items saved here)
         c.execute("DELETE FROM findings")
@@ -23368,8 +23443,8 @@ class Detector:
             self.conn.rollback()        # the analysis is saved; the API works the date out from the store, or the newest payment
         try:        # reasons hidden for a payer (actions.apply_hide_rule) hide the new items they cover
             from .actions import apply_hide_rules
-            if apply_hide_rules(self.conn):
-                self._restate_closed()  # their state follows at once (states.py), as the next analysis would set it
+            hidden = apply_hide_rules(self.conn)
+            if self._restate_closed() or hidden:    # their state follows at once (states.py), as the next analysis would set it
                 self.conn.commit()
         except Exception as exc:
             runlog.caught(exc, "hide_rules")
@@ -23420,9 +23495,9 @@ class Detector:
             rl.set("invariants", (self.selfcheck or {}).get("checks"))
 
     def _restate_closed(self) -> int:
-        """Items a step after the save closed (the hide rules move new items to Let go): their state is decided again
-        (states.py: Let go by a rule is accepted), so no item reads Let go and Work now together until the next analysis
-        (the self-check's open_and_closed check would hold the run for it)."""
+        """Items a step after the save closed (the hide rules move new items to Let go), or a person while the save worked:
+        their state is decided again (states.py: Let go by a rule is accepted), so no item reads Let go and Work now together
+        until the next analysis (the self-check's open_and_closed check would hold the run for it)."""
         from . import states
         cur = self.conn.execute("SELECT * FROM findings WHERE COALESCE(stale,0)=0 AND status IN ('resolved','lost','dismissed') "
                                 "AND work_state IN ('work_now','waiting')")
@@ -23432,10 +23507,12 @@ class Detector:
             return 0
         got = self._ema_step("restate", states.states_of, self.conn, rows,
                              outcomes=dict(self.ema_outcomes) if self.ema_on else {}, today=self.today) or {}
+        was = {r["finding_id"]: r["status"] for r in rows}
         upd = [(st.get("work_state"), st.get("follow_up_on"), (st.get("state_basis") or "")[:300] or None, st.get("appeal_block"),
-                st.get("rule"), fid) for fid, st in got.items() if st]
+                st.get("rule"), fid, was[fid]) for fid, st in got.items() if st]
+        self.conn.commit()              # the states were read through tables of the run's own (as in save); one changed again since keeps its own
         self.conn.executemany("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, appeal_block=?, state_rule=? "
-                              "WHERE finding_id=?", upd)
+                              "WHERE finding_id=? AND status=?", upd)
         return len(upd)
 
     def _record_decisions(self) -> None:
@@ -23522,23 +23599,33 @@ def carry_to_heirs(c: sqlite3.Connection, moved: list[tuple[str, str]], at: str,
                 c.execute("UPDATE faxes SET doc=? WHERE fax_key=?", (json.dumps(d, default=str), key))
 
 
-def run_detection(db_path: str, run_id: str | None = None, *, skip_activity: bool = False) -> dict:
-    """One analysis of the store at db_path, then the provider tables, unless the self-regulation left them for a calm
-    cycle (skip_activity: remitwatch.selfcheck's plan sheds them; activity.stale keeps the note that they are behind)."""
+def run_detection(db_path: str, run_id: str | None = None, *, skip_activity: bool = False, saved=None) -> dict:
+    """One analysis of the store at db_path, then the insurer map and the provider tables, unless the self-regulation left
+    them for a calm cycle (skip_activity: remitwatch.selfcheck's plan sheds them; activity.stale keeps the note that the
+    provider tables are behind, and the map names the run it was made by). `saved` is called with the store's connection as soon
+    as the run is saved: a process killed while it makes those tables has analysed what it read all the same."""
     import gc
 
+    from . import insurer_map, runlog
     from .activity import mark_pending, refresh
     store = Store(db_path)
     try:
         det = Detector(store, run_id)
+        det.keep_rate_lines = not skip_activity
         summary = det.run()
+        if saved is not None:
+            saved(store.conn)
+        if not skip_activity:
+            insurer_map.refresh(det)    # from what the run holds; it never raises, and writes only its own tables
         del det                 # the provider tables are built after the detector has given its memory back
         gc.collect()
         if skip_activity:
             mark_pending(store.conn)
             store.conn.commit()
         else:
-            refresh(store, log=lambda *_a: None)
+            rl = runlog.current()       # (a step of its own, so that a run killed here is not told of the map, the step before)
+            with rl.step("activity") if rl is not None else nullcontext():
+                refresh(store, log=lambda *_a: None)
         return summary
     finally:
         store.close()

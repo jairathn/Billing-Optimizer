@@ -10,7 +10,9 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
 import time
 import types
 
@@ -107,7 +109,8 @@ def test_an_answer_takes_its_figures_from_the_dashboards_own_count(site):
 
 PAGE_TOOLS = {"ask_query": ("schema", "query"), "ask_status": ("today", "health", "alerts"),
               "ask_items": ("item", "payer_rules", "providers", "provider"), "ask_rates": ("rates", "breakdown"),
-              "ask_money": ("payments", "policy"), "ask_collections": ("collections",), "ask_pages": ("pages",)}
+              "ask_money": ("payments", "policy"), "ask_collections": ("collections",), "ask_insurers": ("insurers",),
+              "ask_pages": ("pages",)}
 
 
 def test_the_pages_tools_are_registered_once_each_and_offered_to_the_model(site):
@@ -222,6 +225,31 @@ def test_the_worklists_tools_before_the_first_analysis_say_so_in_words(tmp_path,
         assert not any(e for e, _ in got) and got[0][1]["items"] == 0 and got[2][1]["items"] == []
 
 
+@pytest.mark.parametrize("name", ["claude-sonnet-5-6", "claude-opus-5-6"])
+def test_a_newer_model_named_in_the_settings_is_asked_as_the_default_is(site, name):
+    site.monkeypatch.setenv("REMITWATCH_CHAT_MODEL", name)
+    r, fake = ask(site, [([text("Here.")], "end_turn")])
+    assert r.status_code == 200, r.text
+    assert fake.sent[0]["model"] == name and fake.sent[0]["output_config"] == {"effort": "medium"}
+    assert fake.sent[0]["fallbacks"] == "default" and fake.sent[0]["betas"] == ["server-side-fallback-2026-07-01"]
+
+
+def test_every_call_of_one_question_carries_the_same_instructions_and_tools(site):
+    """The instructions name today, and a question asked just before midnight ran its later calls with another day in them, which the newest
+    models refuse. The earlier messages are sent again as they were, too: later calls only add to them."""
+    from remitwatch import runtime
+    days = iter(["2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"])
+    site.monkeypatch.setattr(runtime, "practice_today", lambda: next(days))
+    look = ([tool_use("count", {"list": "work_now"})], "tool_use")
+    r, fake = ask(site, [look, look, ([text("Done.")], "end_turn")])
+    assert r.json()["answer"] == "Done." and len(fake.sent) == 3
+    sent = fake.sent
+    assert "Today is 2026-12-22." in sent[0]["system"]
+    for before, after in zip(sent, sent[1:]):
+        assert (after["system"], after["tools"]) == (before["system"], before["tools"])
+        assert after["messages"][:len(before["messages"])] == before["messages"] and len(after["messages"]) > len(before["messages"])
+
+
 def test_a_model_without_the_fallback_is_asked_without_it(site):
     site.monkeypatch.setenv("REMITWATCH_CHAT_MODEL", "claude-haiku-5-5")
     site.monkeypatch.setenv("REMITWATCH_CHAT_EFFORT", "low")
@@ -300,6 +328,57 @@ def test_this_screen_is_named_on_every_page_the_panel_sits_on(site):
         assert r.status_code == 200, r.text
         first = fake.sent[0]["messages"][-1]["content"]
         assert first.startswith(f"[On screen: the {site.chat.SCREENS[tab]} page]"), (tab, first)
+
+
+# chat.js in node, on a stand-in for the page that keeps what was drawn, asked and stored. Prints what each step showed.
+BOX_JS = r"""
+const on = {}, asked = [];
+class El {
+  constructor(tag){ this.tag = tag; this.kids = []; this.className = ''; this.own = ''; this.on = {}; this.value = '';
+    this.classList = {add: c => { this.className += ' ' + c; }, remove: c => { this.className = this.className.replace(c, ''); }}; }
+  set textContent(t){ this.own = t; this.kids = []; }
+  get textContent(){ return this.own + this.kids.map(k => k.textContent).join(''); }
+  appendChild(k){ this.kids.push(k); return k; }
+  setAttribute(){} focus(){} addEventListener(n, f){ this.on[n] = f; }
+  all(cls){ return this.kids.flatMap(k => [...(k.className.split(' ').includes(cls) ? [k] : []), ...k.all(cls)]); }
+}
+global.document = {body: new El('body'), createElement: t => new El(t)};
+global.window = {addEventListener: (n, f) => { on[n] = f; }};
+global.location = {hash: '#insurers', pathname: '/'};
+global.sessionStorage = {kept: '{}', getItem(){ return this.kept; }, setItem(k, v){ this.kept = v; }};
+global.fetch = async (path, o) => { if(o.body) asked.push(JSON.parse(o.body)); return {ok: true, json: async () => ({on: true, answer: 'Here it is.', files: [{name: 'ten.csv', mime: 'text/csv', b64: 'YQ=='}]})}; };
+(0, eval)(require('fs').readFileSync(process.argv[1], 'utf8'));
+(async () => {
+  await on.load();
+  const body = global.document.body, out = {}, first = () => body.all('rw-ask-first').map(b => b.textContent);
+  const box = body.all('rw-ask-form')[0].kids[0];
+  out.insurers = first();
+  global.location.hash = '#today'; on.hashchange(); out.today = first();
+  box.value = 'half a ques'; await body.all('rw-ask-first')[1].onclick();
+  out.asked = asked.slice(); out.typed = box.value; out.left = first();
+  global.location.hash = '#insurers'; on.hashchange(); out.kept = ['q', 'a'].map(x => body.all('rw-ask-' + x).map(b => b.textContent));
+  box.value = ' What does Testcare pay? '; body.all('rw-ask-form')[0].on.submit({preventDefault(){}});
+  await new Promise(done => setTimeout(done, 20));
+  out.then = asked[1].messages.map(m => m.text); out.empty = box.value;
+  body.all('rw-ask-clear')[0].onclick(); out.again = first();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_box_offers_first_questions_that_a_press_asks():
+    """An empty box shows a few questions to press, on the Insurers page about insurers. A press asks that one and leaves what was
+    being typed; a conversation, with its file, stays when the person opens another screen; New shows the questions of the screen they are on."""
+    page = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch", "static", "chat.js")
+    res = subprocess.run(["node", "-e", BOX_JS, page], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    assert len(out["insurers"]) == len(out["today"]) == 4 and all("nsurer" in q or "clinician" in q for q in out["insurers"])
+    assert out["insurers"] != out["today"] and out["again"] == out["insurers"]
+    assert out["asked"] == [{"messages": [{"role": "user", "text": out["today"][1]}], "screen": {"tab": "today"}}]
+    assert (out["typed"], out["left"], out["kept"]) == ("half a ques", [], [[out["today"][1]], ["Here it is.Download ten.csv"]])
+    assert (out["then"], out["empty"]) == ([out["today"][1], "Here it is.", "What does Testcare pay?"], "")
 
 
 @pytest.mark.parametrize("call", [("item", {"id": "f" * 24}), ("item", {"id": "1; DROP TABLE findings"})])
@@ -1601,6 +1680,26 @@ def test_a_waiting_module_is_plugged_into_the_registry_not_a_tests_copy():
     assert out.stdout.strip() == "['breakdown', 'rates'] ['breakdown', 'rates'] []", out.stdout
 
 
+def test_a_question_that_comes_first_is_offered_a_waiting_modules_tools():
+    """The same where the first thing to run is a question: its tools are worked out once, before the first call to the model."""
+    import os
+    import subprocess
+    import sys
+    script = ("import types\nfrom remitwatch import ask_rates\nfrom remitwatch import api_chat\n"
+              "assert 'ask_rates' in api_chat._PENDING, api_chat._PENDING\n"
+              "sent, said = [], types.SimpleNamespace(type='text', text='Here.')\n"
+              "client = types.SimpleNamespace(create=lambda **kw: sent.append(kw) or types.SimpleNamespace(content=[said], stop_reason='end_turn'))\n"
+              "client.messages = client.beta = client\n"
+              "assert api_chat.answer([{'role': 'user', 'text': 'What do our insurers pay?'}], client=client)['answer'] == 'Here.'\n"
+              "print(sorted(t['name'] for t in sent[0]['tools'] if t['name'] in ('rates', 'breakdown')))\n")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "REMITWATCH_"))}
+    out = subprocess.run([sys.executable, "-c", script], cwd=root, env=dict(env, REMITWATCH_ALLOW_OPEN="1", REMITWATCH_SHOW_PHI="1"),
+                         capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip().endswith("['breakdown', 'rates']"), out.stdout
+
+
 # -------------------------------------------------------------- the Worklist's own rows and count line (8 Dec 2026)
 @pytest.fixture(params=HOSTS)
 def owner_world(request, tmp_path, monkeypatch):
@@ -1719,7 +1818,7 @@ BLIND_CALLS = [("count", {"list": "work_now"}), ("group", {"list": "work_now", "
                # every page shows the banner: a document's list (the Worklist's own count and dollars), the Collections
                # panel, the Rates tab and the pages tool's (the review of 8 Dec 2026)
                ("make_document", {"format": "csv", "title": "Work now", "blocks": [{"list": {"list": "work_now"}}]}),
-               ("collections", {}), ("rates", {}), ("pages", {"view": "progress"})]
+               ("collections", {}), ("rates", {}), ("insurers", {}), ("pages", {"view": "progress"})]
 
 
 @pytest.mark.parametrize("call", BLIND_CALLS, ids=[f"{n}-{a.get('view', '')}" for n, a in BLIND_CALLS])

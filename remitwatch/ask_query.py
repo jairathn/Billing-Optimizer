@@ -4,11 +4,15 @@
 Two tools: schema (the tables and columns Ask may read, with what each table holds) and query (one SQLite SELECT, run on a
 connection that cannot write, under SQLite's own authorizer). What a query may read is what the person asking may see on
 the pages:
-- the analytic tables only (the 835s, EMA's reports and ledger, the 837s, the items and their history, rates, Results,
-  the self-audit, the Providers tab's tables); never meta, file names, uploads, fax or packet documents, or internal tables;
+- the analytic tables only (the 835s, EMA's reports and ledger, the 837s, the items and their history, rates, the insurer
+  map, Results, the self-audit, the Providers tab's tables); never meta, file names, uploads, fax or packet documents, or
+  internal tables;
 - patients' names and ids only where the site shows them (REMITWATCH_SHOW_PHI, as the Worklist does);
 - the clinicians' columns and the Providers tab's tables for everyone signed in: Ask is not locked to the owner (the
   owner's decision of 7 Dec 2026), though the Providers tab itself still opens with the owner's password.
+Joins are written with ON: SQLite builds the columns of a join with USING or NATURAL without a word to the authorizer, so a
+query that holds either word, alone or as part of another, is refused before it runs (_UNSEEN_JOIN). And it names no database
+for a table no column is read from (SELECT count(*) FROM meta), as for a WITH table of the query's own: those two are told apart by name (_hidden_tables).
 A query runs at most QUERY_SECONDS; at most QUERY_ROWS rows go back to the model (a document's query block writes up to
 api_chat.MAX_ROWS into the file, and the model sees only the count). Nothing a query returns is logged: the event log keeps
 counts and time. A figure worked out here is the model's own arithmetic, not a dashboard figure: the instructions have it
@@ -80,6 +84,30 @@ TABLES = {
     "fee_table": "The practice's own fee (charge) per code.",
     "payer_rates": "Each payer group's usual allowed amount per code, as the rules read it.",
     "rate_points": "The rate observations behind payer_rates.",
+    # the insurer map (insurer_map.py), which the server's analysis makes: no column of it names or points at a patient
+    "imap_plans": "The insurer map, one row per plan as the Insurers page names it: plan_id, insurer, lob, ptype, name, negotiable, "
+                  "payer_names (JSON: the names on its remittances), list_id (its price list), patients. fold is not '' where the row "
+                  "is several small plans together (folded: how many): no plan with fewer than 11 patients has a row or a name of "
+                  "its own.",
+    "imap_uses": "Every line on file once, by plan_id ('': plans too small to name) and use: full (paid at its full price, the only "
+                 "ones a price is read on), special (a reduced share), patient, nothing (denied or nothing paid), second (as second "
+                 "insurer), reversal, replaced and others. lines and paid_cents are of all time; the year_ columns are of the "
+                 "months the Insurers page shows.",
+    "imap_lists": "The price lists plans share: list_id, name, plans (how many are on it).",
+    "imap_list_prices": "A price list's own price: list_id, year (of service), code, part, place, price_cents, on share of its lines.",
+    "imap_cells": "What each plan pays for each code: plan_id, code, part ('' the whole service, 26, TC), place (office, facility, "
+                  "center), clinician (physician, pa_np, any, unnamed). price_cents is the price for one unit in price_year, read on "
+                  "price_lines payments with price_share of them at it. price_from: plan or list (20 payments or more), few (5 to 19: "
+                  "no one price where price_share is under 0.6), differ and none (no price). last_cents: the year before. "
+                  "medicare_cents: Medicare's fee, or what Medicare paid where medicare_from is 'paid'. few_patients 1: fewer than 11 "
+                  "patients. The year_ columns are of the months the page shows; year_older_cents is the part of "
+                  "year_allowed_cents allowed for services of a year before price_year.",
+    "imap_lines": "The payments behind imap_cells: cell_id, line_key (join lines for the day, charge, allowed and paid), year (of "
+                  "service), per_cents (allowed for one unit), priced (1: a price is read on it), npi, office_id. Only lines of the "
+                  "last 24 months that a price is read on or that make the page's months: count every payment in lines.",
+    "imap_offices": "The offices of imap_lines: office_id, name, state.",
+    "imap_items": "The underpaid items by plan: finding_id, plan_id (empty for a contract question, which is its price list's), "
+                  "list_id, code, signal.",
     "progress_snapshots": "Items and dollars by category and status after each analysis run.",
     "results_items": "The Results tab's per-item figures (money back, how, when).",
     "results_money": "The Results tab's money records.",
@@ -128,17 +156,21 @@ PHI_COLUMNS = {
                "authorization_number", "prior_authorization", "group_number"},
     "ema_rows": {"patient_id", "policy_number", "auth_number", "group_number", "batch_name"},
     # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under, the
-    # claim's authorization number (REF*G1) and its referral number (REF*9F, kept since the 837 reader's version 7), and
-    # the A/R's initials
-    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth", "referral"},
+    # claim's authorization number (REF*G1) and its referral number (REF*9F, kept since the 837 reader's version 7), its
+    # group's number and name (SBR03, SBR04), and the A/R's initials
+    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth", "referral", "sbr_group_number",
+                   "sbr_group_name"},
     "ema_ar": {"patient_name", "initials"},
     "plb": {"reference"},
     # an item's evidence: a takeback's (TAKEBACK) and a vendor fee's (FEE_SKIM) copy the provider-level adjustment's
     # reference whole, and a Medicare one can carry the patient's Medicare number and name (plb.reference above)
-    "findings": {"notes", "evidence"},
-    "finding_events": {"note"},
-    "item_reports": {"note"},
-    "spot_checks": {"note"},
+    # (and what a person typed is kept more than once: an item let go, done or sent says it again in its state's sentence,
+    # the decision log, a report's record and a spot check keep that sentence, and a change's Undo the note before it)
+    "findings": {"notes", "evidence", "state_basis"},
+    "item_decisions": {"evidence"},
+    "finding_events": {"note", "undo"},
+    "item_reports": {"note", "state_before"},
+    "spot_checks": {"note", "basis"},
     "hide_rules": {"note"},
 }
 # never readable, whatever the site shows: what no page ever shows. A remittance's free-form references (other_refs) can
@@ -157,6 +189,8 @@ NEVER_COLUMNS = {
                      "payer_other_ids", "payee_id", "source_name", "isa_receiver", "gs_receiver", "receiver_id"},
     "ema_rows": {"source_name"},
     "claims_837": {"source_name"},
+    "line_links": {"ema_source"},
+    "line_handling": {"ema_source"},
 }
 DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
 
@@ -164,6 +198,7 @@ DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tok
 class _Policy:
     def __init__(self, show_phi: bool, ledger: bool):
         self.show_phi, self.ledger = show_phi, ledger
+        self.hidden: frozenset[str] = frozenset()       # the real tables that may not be read, in lower case (_connect)
         self.refused: list[str] = []
 
     def table_ok(self, db: str | None, table: str) -> bool:
@@ -182,7 +217,11 @@ class _Policy:
         if action == sqlite3.SQLITE_READ:
             table, col = str(a1 or ""), str(a2 or "")
             if db in (None, "", "temp"):
-                # a CTE or subquery of the query itself: SQLite names the database (main, ledger) for every real table
+                # a WITH table of the query's own, or a real table no column is read from, by the name the query writes: SQLite
+                # names the database (main, ledger) with every column it reads
+                if table.lower() in self.hidden or table.lower().startswith(("sqlite_", "pragma_")):
+                    self.refused.append(f"table {table}")
+                    return sqlite3.SQLITE_DENY
                 return sqlite3.SQLITE_OK
             if not self.table_ok(db, table):
                 self.refused.append(f"table {table}")
@@ -204,6 +243,15 @@ def _policy(ctx: dict) -> _Policy:
     # everyone signed in reads the same (the owner's decision of 7 Dec 2026: Ask is not locked to the owner); patients'
     # names and ids only where the site shows them
     return _Policy(show_phi=bool(getattr(_api(), "SHOW_PHI", False)), ledger=False)
+
+
+def _hidden_tables(conn: sqlite3.Connection, policy: _Policy) -> frozenset[str]:
+    """The names of the store's and the ledger's own tables that may not be read, in lower case. A name that both have is the
+    store's, as SQLite takes it where a query names no database."""
+    ok = {}
+    for db in ("ledger", "main") if policy.ledger else ("main",):
+        ok |= {t.lower(): policy.table_ok(db, t) for (t,) in conn.execute(f"SELECT name FROM {db}.sqlite_master WHERE type IN ('table', 'view')")}
+    return frozenset(t for t, readable in ok.items() if not readable)
 
 
 def _connect(policy: _Policy) -> sqlite3.Connection:
@@ -229,6 +277,7 @@ def _connect(policy: _Policy) -> sqlite3.Connection:
     except (AttributeError, sqlite3.Error) as exc:       # a Python without setlimit (before 3.11): the clock still holds
         from . import runlog
         runlog.caught(exc, "ask.value_limit", level="warning")
+    policy.hidden = _hidden_tables(conn, policy)
     conn.set_authorizer(policy.authorizer)
     return conn
 
@@ -242,6 +291,11 @@ def _cell(v: Any) -> Any:
 
 
 _ONE_SELECT = re.compile(r"^\s*(WITH|SELECT)\b", re.I)
+# what is no SQL word in a query: strings, quoted names and comments, as SQLite reads them (a doubled quote closes one and opens the next, which
+# comes to the same; a comment that is never closed runs to the end)
+_QUOTED = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.S)
+# (the letters, whatever stands beside them: the servers' SQLite reads 0x1NATURAL as a number and the word)
+_UNSEEN_JOIN = re.compile(r"USING|NATURAL", re.I)
 
 
 def _interrupt(conn: sqlite3.Connection) -> None:
@@ -260,6 +314,9 @@ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
         raise ToolError("Send one SELECT query, under 8,000 characters.")
     if not _ONE_SELECT.match(text):
         raise ToolError("Only a SELECT (or WITH ... SELECT) query can run: Ask reads, it never changes anything.")
+    if _UNSEEN_JOIN.search(_QUOTED.sub(" ", text)):
+        raise ToolError("USING and NATURAL are not taken here, nor a name that holds either word. Write the join with ON: "
+                        "JOIN lines ON lines.claim_key = claims.claim_key.")
     policy = _policy(ctx)
     conn = _connect(policy)
     # the query's time: QUERY_SECONDS, or what the question has left (api_chat.answer's deadline). A timer interrupts SQLite
@@ -346,9 +403,12 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {"table": {"type": "string"}}, "additionalProperties": False}},
     {"name": "query", "description": "Run one read-only SQLite SELECT over the store, for any question the page tools do "
                                      "not answer (production by clinician, office or code; collections over time; payer "
-                                     "behaviour; anything the data holds). Money is in cents. At most 200 rows come back, "
-                                     "so aggregate with GROUP BY. A figure from a query is your own arithmetic: say it was "
-                                     "worked out from the data, and check it against a page tool's figure where one exists.",
+                                     "behaviour; anything the data holds). What insurers pay, and on which payments, is in "
+                                     "the imap_ tables: imap_lines joins lines by line_key, imap_cells by cell_id, and "
+                                     "imap_cells joins imap_plans by plan_id. Money is in cents. At most 200 rows come back, "
+                                     "so aggregate with GROUP BY. Write every join with ON: USING and NATURAL are refused. A figure "
+                                     "from a query is your own arithmetic: say it was worked out from the data, and check it "
+                                     "against a page tool's figure where one exists.",
      "input_schema": {"type": "object", "properties": {"sql": {"type": "string"},
                                                        "why": {"type": "string", "description": "One line: what the query works out."}},
                       "required": ["sql"], "additionalProperties": False}},

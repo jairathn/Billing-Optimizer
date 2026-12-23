@@ -50,7 +50,9 @@ def test_every_route_of_the_app_has_a_place_and_a_name():
     work = next(it for g in groups for it in g["items"] if it.get("tab") == "worklist")
     assert [s["tab"] for s in work["sub"]] == ["denials", "bundling", "downcoding", "contracts", "fees"]
     owner = next(g for g in groups if g.get("label") == "Owner")
-    assert [it["tab"] for it in owner["items"]] == ["policy", "providers", "calculator"] and owner["lock"]   # policy moved to Owner
+    assert [it["tab"] for it in owner["items"]] == ["policy", "insurers", "providers", "calculator"] and owner["lock"]   # policy moved to Owner
+    lock = re.search(r'<button id="lockBtn"[^>]*title="([^"]*)"', read("shell.js")).group(1)       # it names every page it closes
+    assert "Insurers, the Providers and Calculator tabs and lines billed by provider close again" in lock
     settings = next(g for g in groups if g.get("label") == "Settings")
     assert [it.get("tab") or it.get("href") for it in settings["items"]] == ["data", "/upload", "/setup"]
 
@@ -178,7 +180,7 @@ def test_the_shell_in_a_browser(tmp_path):
     assert got.returncode == 0, got.stderr[-2000:]
     out = json.loads(got.stdout.strip().splitlines()[-1])
     assert out["errors"] == [] and out["failed"] == [], (out["errors"], out["failed"])
-    assert out["places"][:2] == ["today", "worklist"] and {"policy", "providers", "calculator", "data", "/upload", "/setup"} <= set(out["places"])
+    assert out["places"][:2] == ["today", "worklist"] and {"policy", "insurers", "providers", "calculator", "data", "/upload", "/setup"} <= set(out["places"])
     assert out["title_today"].endswith("Today · RemitWatch")
     assert out["icons"] and all(status == 200 for _href, status in out["icons"]), out["icons"]
     assert sorted(m for m, _c in out["theme_colors"]) == ["(prefers-color-scheme: dark)", "(prefers-color-scheme: light)"]

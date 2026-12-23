@@ -1014,6 +1014,19 @@ def check_followup_date(conn: sqlite3.Connection, today: str) -> dict:
     return _result("followup_date", [(f, c, f) for f, c in rows])
 
 
+def _changed_since(conn: sqlite3.Connection) -> set[str]:
+    """The items a person changed after the last run read them (detect.EVENTS_SEEN_META): their stored state is from before the
+    change, and every page shows them by their status until the run the change asks for (pipeline.people_changed_since_detection).
+    None on a store of before that record."""
+    from .detect import EVENTS_SEEN_META
+    if not _has_table(conn, "finding_events") or not _has_table(conn, "meta"):
+        return set()
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (EVENTS_SEEN_META,)).fetchone()
+    if not row or not str(row[0]).isdigit():
+        return set()
+    return {r[0] for r in conn.execute("SELECT DISTINCT finding_id FROM finding_events WHERE id > ? AND kind IN ('manual', 'undo')", (int(row[0]),))}
+
+
 def check_open_and_closed(conn: sqlite3.Connection, today: str) -> dict:
     cols = _findings_ok(conn)
     if "work_state" not in cols:
@@ -1028,6 +1041,8 @@ def check_open_and_closed(conn: sqlite3.Connection, today: str) -> dict:
                                   (status IN ('resolved','lost','dismissed') AND work_state IN ('work_now','waiting'))
                                OR (status IN ('open','in_progress','appealed') AND {auto} IS NOT NULL)
                                OR (status = 'resolved' AND {auto} IS NOT NULL AND COALESCE(work_state, '') <> 'done'))""").fetchall()
+    theirs = _changed_since(conn) if rows else set()
+    rows = [r for r in rows if r[0] not in theirs]
     kinds = Counter(k for _f, _c, k in rows)
     return _result("open_and_closed", [(f, c, f) for f, c, _k in rows], info={"by_kind": dict(kinds)})
 

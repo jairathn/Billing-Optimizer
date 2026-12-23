@@ -105,6 +105,31 @@ def test_collected_allowed_and_the_gap_with_its_reason(store):
         assert not [r for r in d["rows"] if r[0] == code], code
 
 
+def test_a_payer_that_gives_what_it_paid_as_allowed_is_read_as_detection_reads_it(tmp_path):
+    """99213 at 150.00: 60.00 off, 70.00 paid and 20.00 on the patient is a price of 90.00, whether the remittance says 90.00 was
+    allowed or repeats the 70.00. The Rates tab said 70.00 for the second, and the worklist and the Insurers page 90.00."""
+    from remitwatch.detect import Detector
+    echo = "CAS*CO*45*60.00~CAS*PR*2*20.00~"
+    files = [("20260320", "BETA HEALTH PLAN", three(100, "99213", "150.00", "70.00", "70.00", echo)
+              # nothing on the patient: the 90.00 allowed and paid is the price
+              + three(200, "99214", "150.00", "90.00", "90.00", "CAS*CO*45*60.00~")
+              # a patient's share taken back beside the payment is no share
+              + three(300, "99212", "150.00", "90.00", "90.00", "CAS*CO*45*60.00~CAS*PR*2*-5.00~")
+              # the adjustments leave less than what was paid: never below it
+              + three(400, "99215", "150.00", "70.00", "70.00", "CAS*CO*45*90.00~CAS*PR*2*20.00~"))]
+    for store in (Store(str(tmp_path / "s.sqlite")), compact_store()):
+        assert store.ingest_835_paths(write_files(tmp_path, files))["errors"] == 0
+        ratebook.build(store.conn, log=lambda *a: None)
+        d = ratebook.read(store.conn)
+        got = {code: row(d, code, "BETA HEALTH PLAN") for code in ("99213", "99214", "99212", "99215")}
+        assert {code: r["allowed_avg_cents"] for code, r in got.items()} == {"99213": 9000, "99214": 9000, "99212": 9000, "99215": 7000}
+        assert (got["99213"]["collected_avg_cents"], got["99213"]["unexplained_lines"]) == (9000, 0)
+        det = Detector(store)
+        det.load()
+        assert {l["procedure_code"]: l["allowed_cents"] for l in det.lines} == {code: r["allowed_avg_cents"] for code, r in got.items()}
+        store.close()
+
+
 def test_every_line_and_every_cent_is_accounted_for(store):
     ratebook.build(store.conn, log=lambda *a: None)
     d = ratebook.read(store.conn)

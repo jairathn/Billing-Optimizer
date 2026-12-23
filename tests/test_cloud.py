@@ -957,6 +957,11 @@ def test_login_is_hard_to_guess_and_guessing_is_slowed(site, monkeypatch):
     assert r.headers["x-frame-options"] == "DENY" and "frame-ancestors 'none'" in r.headers["content-security-policy"]
     assert r.headers["cache-control"] == "no-store" and r.headers["x-content-type-options"] == "nosniff"
     assert tc.get("/setup", headers=auth).headers["x-frame-options"] == "DENY"
+    # the page and its scripts are asked for again at every visit, so that after a release no browser runs old scripts in a new page
+    for path in ("/", "/static/shell.js", "/static/rw.css"):
+        r = tc.get(path, headers=auth)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+    assert tc.get(path, headers=auth | {"If-None-Match": r.headers["etag"]}).status_code == 304
 
 
 def test_secret_never_follows_a_redirect_off_the_site_and_packets_stay_in_the_practice(site, monkeypatch):

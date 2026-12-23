@@ -16,7 +16,7 @@
   if(localStorage.getItem('rw:sidebar') === 'rail') document.documentElement.setAttribute('data-sidebar', 'rail'); } catch(e){} })();
 </script>
 <link rel="preload" href="/static/fonts/inter-latin-opsz-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/rw.css?v=2026-11-29">
+<link rel="stylesheet" href="/static/rw.css?v=2026-12-23">
 </head>
 <body>
 <a class="skip-link" href="#view">Skip to the page</a>
@@ -67,12 +67,13 @@
 <script src="/static/asc.js"></script>
 <script src="/static/faxes.js"></script>
 <script src="/static/rates.js"></script>
+<script src="/static/insurers.js"></script>
 <script src="/static/chat.js"></script>
 <script>
 // The app's routes (the sidebar, static/shell.js, draws the places): Today, Work's views (the category pages and the
 // Worklist), Faxes, Bigger wins, Results and the rest. The keys are the addresses (#today, #denials ...) and never change.
 const TABS = [['today','Today'],['denials','Denials'],['bundling','Bundling & modifiers'],['downcoding','Downcoding'],['contracts','Contracts & underpayment'],
-  ['fees','Fees & takebacks'],['worklist','Worklist'],['faxes','Faxes'],['wins','Bigger wins'],['results','Results'],['progress','Progress'],['data','Data'],['providers','Providers'],['calculator','Calculator'],['rates','Rates'],['more','More']];
+  ['fees','Fees & takebacks'],['worklist','Worklist'],['faxes','Faxes'],['wins','Bigger wins'],['results','Results'],['progress','Progress'],['data','Data'],['providers','Providers'],['calculator','Calculator'],['rates','Rates'],['insurers','Insurers'],['more','More']];
 // pages opened by their address or from More, not from the main row; the owner's write-off policy table is one (static/policy.js)
 const CLASSIC = [['overview','Overview'],['alerts','Alerts'],['explorer','Who & what'],['payers','Payers & rates'],['policy','Write-off policy']];
 const ALIASES = {appeals:'worklist'};        // the earlier Appeals queue is the Worklist
@@ -129,13 +130,15 @@ const state = {tab:'today', year:'', status:'open', page:{}, filt:{}, summary:nu
 const HANDLING = {WRITE_OFF:'written off in EMA', TRANSFER_RESPONSIBILITY:'moved to patient in EMA', IGNORE:'ignored in EMA', MIXED:'mixed handling in EMA'};
 const $ = s => document.querySelector(s);
 const money = c => (c==null?'–':(c<0?'-':'')+'$'+Math.round(Math.abs(c)/100).toLocaleString());
-const money2 = c => (c==null?'–':'$'+(c/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
+const money2 = c => (c==null?'–':(c<0?'-':'')+'$'+(Math.abs(c)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
 const showPhi = () => !!(state.meta && state.meta.show_phi);       // names on screen; false until the site's settings have arrived
+// an insurer's plans of one kind, as a sentence names them: Anthem's commercial plans. Its Medicare Advantage plans are another contract
+const plansOf = (insurer, kind) => insurer + (/s$/i.test(insurer) ? "' " : "'s ") + (kind === 'medicare_advantage' ? 'Medicare Advantage' : 'commercial') + ' plans';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mods = js => { try { const a = JSON.parse(js||'[]'); return Array.isArray(a)&&a.length ? '-'+esc(a.join(',')) : ''; } catch(e){ return ''; } };
 async function api(path, opts){ if(opts && opts.method==='POST'){ opts.headers = Object.assign({'X-Requested-With':'remitwatch'}, opts.headers||{}); }
   // what each clinician is doing may be kept for the owner: the password typed into the Providers tab rides along on those calls only
-  if(state.ownerKey && /^\/api\/(activity\/|breakdown|lessons)/.test(path)){ opts = Object.assign({}, opts||{}); opts.headers = Object.assign({'X-Owner-Password': state.ownerKey}, opts.headers||{}); }
+  if(state.ownerKey && /^\/api\/(activity\/|breakdown|lessons|insurers)/.test(path)){ opts = Object.assign({}, opts||{}); opts.headers = Object.assign({'X-Owner-Password': state.ownerKey}, opts.headers||{}); }
   const r = await fetch(path, opts); if(!r.ok){ let m='', b=null; try{ b=await r.json(); m=(b&&b.detail)||''; }catch(e){} if(Array.isArray(m)) m = m.map(x=>(x&&x.msg)||'').filter(Boolean).join('; '); if(typeof m !== 'string') m = '';
     const err = new Error(m || ('The server did not answer as expected ('+r.status+').')); err.status = r.status; err.code = b && b.code; err.body = b; throw err; } return r.json(); }
 // a short line at the foot of the page saying what finished, when the panel has moved on to another item since it started
@@ -183,12 +186,14 @@ vizTheme();
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);       // never a name every object has (constructor, __proto__, toString)
 function tabOpen(k){ return TABS.some(t=>t[0]===k) || CLASSIC.some(t=>t[0]===k) || own(ALIASES, k); }
+// a place pressed in the sidebar, the tab bar or Go to. Insurers opens at its list, not where the reader last stood in it
+const goTab = tab => { if(tab === 'insurers' && typeof imHome === 'function') imHome(); state.tab = tab; location.hash = tab; render(); };
 function initNav(){
   // the shell: the sidebar, the phone's tab bar, Help, the theme, Search and go to (static/shell.js)
-  RWShell.mount({page: 'app', link: '#', go: tab => { state.tab = tab; location.hash = tab; render(); }, find: text => findClaim(text),
+  RWShell.mount({page: 'app', link: '#', go: goTab, find: text => findClaim(text),
     onTheme: () => { vizTheme(); if(state.tab === 'providers'){ if(typeof pvRedraw === 'function' && pvRedraw()) return; render(); } }});
   document.querySelectorAll('#nav a[data-tab], #tabbar a[data-tab]').forEach(a=>a.onclick=e=>{ e.preventDefault(); if(e.target.closest('.bdg') && typeof badgeOpen === 'function') badgeOpen(a.dataset.tab);
-    state.tab=a.dataset.tab; location.hash=state.tab; render();});
+    goTab(a.dataset.tab);});
   $('#yearSel').onchange = e=>{state.year=e.target.value; render();};
   $('#statusSel').onchange = e=>{state.status=e.target.value; render();};
   $('#lockBtn').onclick = ()=>{ pvForget(); render(); };
@@ -254,7 +259,7 @@ async function render(){
     data: (typeof dataTab === 'function' ? dataTab : data), results: (typeof resultsTab === 'function' ? resultsTab : notHere('Results')),
     policy: (typeof policyTab === 'function' ? policyTab : notHere('Write-off policy')),
     alerts: alertsTab, explorer: explorerTab, progress: progressTab, providers: providersTab, calculator: calculatorTab,
-    rates: (typeof ratesTab === 'function' ? ratesTab : notHere('Rates'))};
+    rates: (typeof ratesTab === 'function' ? ratesTab : notHere('Rates')), insurers: (typeof insurersTab === 'function' ? insurersTab : notHere('Insurers'))};
   const fn = own(pages, state.tab) ? pages[state.tab] : todayTab;
   try { await fn(v); } catch(e){ if(run === state.run){ v.innerHTML = `<div class="panel">Error: ${esc(e.message)}</div>`; } console.error(e); }
   if(run === state.run) sweepCharts();
@@ -297,7 +302,7 @@ async function overview(v){
     ${kpi('Identified leakage', money(total(s.by_category)), 'all categories, '+(state.status==='all'?'all':'open')+' findings', 'overview')}
     ${kpi('Appealable', money(appealable.shortfall_cents), (appealable.n||0).toLocaleString()+' findings', 'appeals')}
     ${kpi('Correctable billing errors', money(fix.shortfall_cents), (fix.n||0).toLocaleString()+' lines to resubmit', 'appeals')}
-    ${kpi('Contract gap vs Medicare', money((cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))), 'commercial and MA rates', 'contracts')}
+    ${kpi('Contract gap vs Medicare', money((cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))), 'every year on file; one year is on Insurers', 'contracts')}
     ${kpi('Bundled away', money(cat.bundling), 'E/M, add-ons, Mohs stages', 'bundling')}
     ${kpi('Denied, never paid', money((cat.denial||0) - total(sigRows(['NO_ANSWER','REJECTED_PRE_PAYER']))), 'lines and whole claims; not claims unanswered or rejected before the payer', 'denials')}
     ${kpi('Downcoded', money(cat.downcoding), 'code or level reduced', 'downcoding')}
@@ -407,7 +412,7 @@ async function trendChart(id, params, label){
 async function payers(v){
   const ps = await api('/api/payers');
   const prov = await api('/api/providers');
-  v.innerHTML = `<div class="grid two"><div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th>Kind</th><th class="num">Findings</th><th class="num">Open $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th></tr></thead>
+  v.innerHTML = `<div class="grid two"><div class="panel"><h2>By payer</h2><div class="small">What each plan pays for each code is on <a href="#insurers">Insurers</a>.</div><table><thead><tr><th>Payer</th><th>Kind</th><th class="num">Findings</th><th class="num">Open $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th></tr></thead>
     <tbody>${ps.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="small muted">${esc(r.payer_kind)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.owner_cents)}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div>
     <div class="panel"><h2>By rendering provider</h2><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th><th class="num">Findings</th><th class="num">Dollars</th></tr></thead>
     <tbody>${prov.map(r=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div></div>`;
@@ -472,7 +477,7 @@ function closeDetail(){
   state.detailSeq = (state.detailSeq||0) + 1; state.detailId = null;
   if(/^#item=/.test(location.hash)) history.replaceState(null, '', '#' + state.tab);       // the address names the page again
   const back = state.detailFrom; state.detailFrom = null;
-  if(state.dirty){ state.dirty = false; if(state.tab==='today' || state.tab==='fees' || DESKS[state.tab]){       // statuses changed: redraw the list behind
+  if(state.dirty){ state.dirty = false; if(state.tab==='today' || state.tab==='fees' || state.tab==='insurers' || DESKS[state.tab]){       // statuses changed: redraw the list behind
     render().then(()=>{ if(!land(rowFor())){ const r = document.querySelector('#view tr.row') || document.querySelector('#view button'); if(r) r.focus(); } }); return; } }
   if(land(rowFor())) return;
   if(back && back.isConnected) back.focus();

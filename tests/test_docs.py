@@ -286,6 +286,7 @@ def test_the_ask_limits_in_the_docs_are_the_codes():
                  *(f"{n:,}" for n in rows.values()), str(secs["serverless"] // 60), str(secs["server"] // 60), "12"}
     not_the_codes = {"7", "2026",                   # the owner's decisions of 7 Dec 2026
                      "99214",                       # a code in an example question
+                     "30",                          # the days Anthropic keeps requests for one of the models: its rule, not the code's
                      "1", "5", "10"}                # the price estimate, in cents: Anthropic's prices, not the code's
     assert set(re.findall(r"\b\d[\d,]*\b", prose)) <= the_codes | not_the_codes, \
         sorted(set(re.findall(r"\b\d[\d,]*\b", prose)) - the_codes - not_the_codes)

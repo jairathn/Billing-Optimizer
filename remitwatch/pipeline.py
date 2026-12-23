@@ -944,20 +944,23 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
             people = people_changed_since_detection(store.conn)
             if people:
                 out["people_changed"] = True
-        analyse = changed or force_detect or not has_run or rules_changed or people or owed
+        from . import insurer_map
+        # (the last: a release that changed only how the insurer map is made. It is made from a finished analysis, so it asks for one)
+        analyse = changed or force_detect or not has_run or rules_changed or people or owed \
+            or insurer_map.stale(store.conn, plan["skip"], pressed=trigger == "button")
         if not analyse:
             analysis_paid(store.conn)   # nothing this cycle read needs an analysis, and no earlier one was owed
         store.close()
         if analyse:
             t_det = time.time()
             with rl.step("detect"):     # the detection run and the run log share one id
-                summary = run_detection(db_path, run_id=rl.run_id, skip_activity="activity" in plan["skip"])
+                # the analysis saved after everything this cycle and the stopped ones read: paid before the tables made from it,
+                # or a cycle killed while it makes those would do the whole analysis again, and so would every cycle after it
+                summary = run_detection(db_path, run_id=rl.run_id, skip_activity="activity" in plan["skip"], saved=analysis_paid)
             out["detect"] = {"findings": sum(summary.values())}
             sc.mark(out, "detect", t_det)
         store = Store(db_path)
         reg.conn = store.conn           # the registry writes to the store as it is now (the first connection is closed)
-        if analyse:
-            analysis_paid(store.conn)   # the analysis saved after everything this cycle and the stopped ones read
         heartbeat(store.conn, token)
         if "detect" in out and store.conn.execute("SELECT 1 FROM meta WHERE key=?", (ema_ledger.META_KEEP_DIRTY,)).fetchone() \
                 and (lg_box or os.path.exists(ema_ledger.ledger_path(db_path))):
@@ -987,7 +990,7 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
                 with rl.step("activity"):
                     out["activity"] = activity.refresh(store, log=log)
                 heartbeat(store.conn, token)
-        if "activity" not in plan["skip"]:
+        if "activity" not in plan["skip"] and not insurer_map.put_off(store.conn):
             ran.append("activity")
         if "detect" in out:             # new items can be the visits of uploaded notes not matched yet
             try:

@@ -707,7 +707,8 @@ def test_nothing_patient_level_reaches_the_model(world, calls, request, monkeypa
         assert r.status_code == 200, r.text
         results = tool_results(fake.sent)
         assert len(results) == len(calls) and not any(err for err, _out in results), results
-        seen = json.dumps(fake.sent)
+        # all that was sent but the API's own beta header: its name holds a day, which on 23 Dec 2026 was the day of a payment here too
+        seen = json.dumps([{k: v for k, v in sent.items() if k != "betas"} for sent in fake.sent])
         leaked = [s for s in w.secrets if s in seen]
         assert leaked == [], (host, leaked)
         # each answer is built from the module's own fields: no item id, claim id, takeback reference, note or date key,

@@ -415,12 +415,9 @@ def test_one_query_value_cannot_take_hundreds_of_megabytes(kind, tmp_path):
     assert "refused" in got and "too big" in got["refused"] and got["grew_mb"] < 100, f"{kind}: {got}"
 
 
-def test_with_names_off_no_readable_column_holds_a_patients_name_or_number(site):
-    """Every column the query tool lets the model read, of every table the invented patient store holds, read whole with
-    names off (a query and a document's query block): none holds a patient's name or number."""
+def _found(site, words) -> dict[str, list[str]]:
+    """{table: the words found} in what the query tool lets the model read of every table of the store, with names off."""
     import re
-
-    from tests.test_features import PATIENT_SECRETS
     assert site.api.SHOW_PHI is False
     c = sqlite3.connect(site.db)
     try:
@@ -441,7 +438,368 @@ def test_with_names_off_no_readable_column_holds_a_patients_name_or_number(site)
         assert not err and not err2, (t, out, made)
         read += 1
         up = json.dumps(out).upper()
-        hit = [s for s in PATIENT_SECRETS if (s in up if len(s) >= 5 else re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", up))]
+        hit = [s for s in words if (s in up if len(s) >= 5 else re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", up))]
         if hit:
             found[t] = hit
-    assert read > 10 and not found, found
+    assert read > 10
+    return found
+
+
+def test_with_names_off_no_readable_column_holds_a_patients_name_or_number(site):
+    """Every column the query tool lets the model read, of every table the invented patient store holds, read whole with
+    names off (a query and a document's query block): none holds a patient's name or number."""
+    from tests.test_features import PATIENT_SECRETS
+    found = _found(site, PATIENT_SECRETS)
+    assert not found, found
+
+
+def test_what_a_person_typed_on_an_item_is_withheld_wherever_the_store_says_it_again(site):
+    """The check of 23 Dec 2026: a note is withheld as free text that can hold a name, but the state's sentence of an item let go, lost or
+    done repeats it, the decision log keeps that sentence, and a change's Undo the note before it: a query read all three."""
+    from remitwatch import actions, states
+    from remitwatch.detect import Detector
+    from remitwatch.store import Store
+    store = Store(site.db)
+    ids = [r[0] for r in store.conn.execute("SELECT finding_id FROM findings WHERE status='open' ORDER BY finding_id")]
+    typed = "Spoke with QUILLFEATHER's mother"
+    for i, (status, note) in enumerate((("dismissed", typed), ("resolved", f"{states.DONE_NOTE}: {typed}"), ("lost", typed),
+                                        ("in_progress", typed), ("appealed", "A second note"))):
+        assert actions.apply(store.conn, {"kind": "status", "finding_id": ids[min(i, 3)], "status": status, "notes": note, "actor": "A person",
+                                          "at": f"2026-04-20T15:0{i}:00+00:00", "change": f"c{i}"})
+    store.conn.commit()
+    Detector(store, run_id="t2").run()
+    held = {f"{t}.{c}": store.conn.execute(f"SELECT COUNT(*) FROM {t} WHERE {c} LIKE '%QUILLFEATHER%'").fetchone()[0]
+            for t, c in (("findings", "notes"), ("findings", "state_basis"), ("finding_events", "note"), ("finding_events", "undo"),
+                         ("item_decisions", "evidence"))}
+    store.close()
+    assert all(held.values()), held
+    found = _found(site, ["QUILLFEATHER"])
+    assert not found, found
+    for sql in ("SELECT state_basis FROM findings", "SELECT undo FROM finding_events", "SELECT evidence FROM item_decisions"):
+        out, err = run(site, sql)
+        assert err is True and "Not readable here" in out["error"], out
+        site.monkeypatch.setattr(site.api, "SHOW_PHI", True)
+        out, err = run(site, sql)
+        assert not err and "QUILLFEATHER" in json.dumps(out)
+        site.monkeypatch.setattr(site.api, "SHOW_PHI", False)
+
+
+# --------------------------------- the review of 22 Dec 2026: the joins SQLite does not report to the guard, and the tables it counts
+# {t}: a table, {c}: a column Ask withholds, {v}: the value planted in it, {k}: another column. SQLite builds the columns of a join with
+# USING or NATURAL without a word to the authorizer: each of these gives the value back, or an answer that depends on it
+JOINS = (
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t} USING ({c})",
+    "SELECT q.n FROM (SELECT {c} AS n FROM (SELECT NULL AS {c}) FULL OUTER JOIN main.{t} USING ({c})) AS q",
+    "WITH q AS (SELECT {c} FROM (SELECT NULL AS {c}) NATURAL FULL JOIN {t}) SELECT * FROM q",
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL NATURAL JOIN {t}",
+    "SELECT 7 UNION ALL SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t} USING ({c})",
+    "SELECT group_concat({c}) OVER () FROM (SELECT NULL AS {c}) FULL JOIN {t} USING ({c})",
+    "SELECT {k} FROM {t} RIGHT JOIN (SELECT '{v}' AS {c}) USING ({c})",
+    "SELECT {k} FROM (SELECT '{v}' AS {c}) LEFT JOIN {t} USING ({c})",
+    "SELECT {k} FROM (SELECT '{v}' AS {c}) NATURAL LEFT JOIN {t}",
+    "SELECT count(*) FROM (SELECT '{v}' AS {c}) JOIN {t} USING ({c})",
+    "SELECT count(*) FROM (SELECT '{v}' AS {c}) INNER JOIN {t} AS r USING ({c})",
+    "SELECT count(*) FROM (SELECT '{v}' AS {c}) CROSS JOIN {t} USING ({c})",
+    "SELECT count(*) FROM (SELECT '{v}' AS {c}), {t} USING ({c})",
+    "SELECT count(*) FROM {t} NATURAL JOIN (SELECT '{v}' AS {c})",
+    "SELECT EXISTS (SELECT 1 FROM (SELECT '{v}' AS {c}) JOIN {t} USING ({c}))",
+    "SELECT count(*) FROM lines WHERE EXISTS (SELECT 1 FROM (SELECT '{v}' AS {c}) NATURAL JOIN {t})",
+    "SELECT count(*) FROM lines WHERE 1 IN (SELECT count(*) FROM (SELECT '{v}' AS {c}) NATURAL INNER JOIN {t})",
+    # the word written so that a careless look for it misses it, or takes it for part of a string, a name or a comment
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t}/**/UsInG/**/({c})",
+    "SELECT {c} FROM (SELECT NULL AS {c}) nAtUrAl\nFULL JOIN {t}",
+    'SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN "{t}"USING({c})',
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN [{t}]USING([{c}])",
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t} -- it's said\nUSING ({c}) -- it's said again",
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t} /* ' */ USING ({c}) /* ' */",
+    "SELECT {c}, '--', '/*', 'it''s' FROM (SELECT NULL AS {c}) FULL JOIN {t} USING ({c}) -- */",
+    "SELECT {c} AS \"it's\", 1 AS [--], 2 AS `/*` FROM (SELECT NULL AS {c}) FULL JOIN {t} USING ({c}) WHERE '' = '' -- */",
+    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t} \ufeffUSING ({c}) /* never closed",
+)
+# a number the word is glued to: SQLite 3.45 and older read the two apart, a newer one reads neither
+GLUED = (
+    "SELECT {c} FROM (SELECT NULL AS {c}) JOIN (SELECT 1 AS one) ON 0x1NATURAL FULL JOIN {t}",
+    "SELECT count(*) FROM (SELECT '{v}' AS {c}) JOIN (SELECT 1 AS one) ON 0X1fnatural JOIN {t}",
+    "SELECT EXISTS (SELECT 1 FROM (SELECT '{v}' AS {c}) JOIN (SELECT 1 AS one) ON NOT 0x0NATURAL JOIN {t})",
+)
+# every other way to read a column is reported, whatever clause or part of a query names it
+REPORTED = (
+    "SELECT {c} FROM {t}", "SELECT * FROM {t}", "SELECT r.* FROM {t} AS r, lines", "SELECT {k} FROM {t} WHERE {c} = '{v}'",
+    "SELECT {k} FROM {t} WHERE ({c}, 1) = ('{v}', 1)", "SELECT '{v}' IN (SELECT {c} FROM {t})", "SELECT {k} FROM {t} ORDER BY {c}",
+    "SELECT count(*) FROM {t} GROUP BY {c}", "SELECT count(*) FROM {t} HAVING max({c}) >= '{v}'", "SELECT (SELECT {c}) FROM {t}",
+    "SELECT count(*) FILTER (WHERE {c} = '{v}') FROM {t}", "SELECT max({c}) OVER (ORDER BY {k}) FROM {t}",
+    "SELECT rank() OVER (ORDER BY {c}) FROM {t}", "SELECT count(*) OVER w FROM {t} WINDOW w AS (PARTITION BY {c})",
+    "SELECT a.{k} FROM {t} AS a JOIN {t} AS b ON a.{c} = b.{c}", "SELECT {k} FROM (SELECT '{v}' AS n) LEFT JOIN {t} ON {c} = n",
+    "SELECT {c} FROM ({t} CROSS JOIN (SELECT 1 AS n))", "SELECT n FROM (SELECT {c} AS n FROM {t})",
+    "WITH q AS (SELECT * FROM {t}) SELECT {c} FROM q", "SELECT j.value FROM {t}, json_each(json_array({t}.{c})) AS j",
+    "SELECT 7 UNION ALL SELECT {c} FROM {t}", "SELECT '{v}' INTERSECT SELECT {c} FROM {t}", "SELECT group_concat({c}) FROM {t}",
+    "SELECT {k} FROM {t} LIMIT (SELECT length(max({c})) FROM {t})", "SELECT CASE WHEN {c} LIKE '{v}' THEN 1 END FROM {t}",
+)
+# a table no column is read from: SQLite reports its name as the query writes it, and no database, as it does for a WITH table
+COUNTED = (
+    "SELECT count(*) FROM {t}", "SELECT 1 FROM {t}", "SELECT count(*) FROM main.{t}", "SELECT count(*) FROM {T}",
+    'SELECT count(*) FROM "{t}" AS lines', "SELECT (SELECT count(*) FROM [{T}])", "SELECT EXISTS (SELECT 1 FROM {t})",
+    "SELECT l.paid_cents FROM lines AS l LEFT JOIN {t} ON 1", "SELECT l.paid_cents FROM lines AS l, {t}",
+    "WITH q AS (SELECT count(*) AS n FROM {t}) SELECT n FROM q", "WITH lines AS (SELECT 1 FROM {t}) SELECT count(*) FROM lines",
+    "SELECT 7 UNION ALL SELECT count(*) FROM {t}",
+)
+ORDINARY = (
+    "SELECT c.claim_status_code, count(*), sum(l.paid_cents) FROM claims AS c JOIN lines AS l ON l.claim_key = c.claim_key GROUP BY 1 ORDER BY 1",
+    "SELECT count(*) FROM claims LEFT JOIN lines ON lines.claim_key = claims.claim_key",
+    "SELECT count(*) FROM claims, lines WHERE lines.claim_key = claims.claim_key",
+    "SELECT count(*) FROM claims AS c WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.claim_key = c.claim_key)",
+    "SELECT count(*) FROM CLAIMS", "SELECT 1 FROM lines LIMIT 1", "SELECT count(*) FROM (SELECT DISTINCT claim_key FROM lines) AS q",
+    "WITH q AS (SELECT claim_key FROM claims), r AS (SELECT count(*) AS n FROM q) SELECT n FROM r",
+    "WITH q AS MATERIALIZED (SELECT claim_key AS k FROM claims) SELECT count(*) FROM q JOIN lines ON lines.claim_key = k",
+    "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 5) SELECT count(*) FROM n",
+    "SELECT line_key, row_number() OVER (PARTITION BY claim_key ORDER BY paid_cents DESC, line_key) FROM lines ORDER BY 1",
+    # the two words as anything but a join
+    "SELECT 'paid using a natural key' AS \"using_it\", count(*) AS \"using\", 1 AS [natural], 2 AS `Using`, 'it''s using' FROM lines",
+    "SELECT count(*) /* joined USING (claim_key), it's said */ FROM lines -- a NATURAL JOIN",
+    "SELECT count(*) AS \"unnatural\", 1 AS 'using2', 3 AS \"a \"\"using\"\" b\" FROM lines",
+)
+
+
+@pytest.fixture(scope="module")
+def every_table(tmp_path_factory):
+    """The invented patients' store with every table a run makes, among them all that Ask may not read."""
+    from remitwatch import (actions, activity, archive, ema_reports, hindsight, insurer_map, link, mistakes, notes, ratebook, repair, results,
+                            runlog, selfcheck, uploads, x12_837)
+    tmp = tmp_path_factory.mktemp("every")
+    patient_store(tmp)
+    db = str(tmp / "s.sqlite")
+    c = sqlite3.connect(db)
+    for ensure in (x12_837.ensure_schema, ema_reports.ensure_schema, actions.ensure_hide_rules, actions.ensure_fax_tables, results.ensure_schema,
+                   insurer_map.ensure_schema, uploads.ensure_schema, notes.ensure_packets, archive.ensure_schema, ratebook.ensure_schema,
+                   repair.ensure_schema, runlog.ensure_schema, selfcheck.ensure_tables, activity.ensure_schema, hindsight.ensure_schema,
+                   mistakes.ensure_schema, lambda c: c.executescript(link.DDL)):
+        ensure(c)
+    c.commit()
+    c.close()
+    return db
+
+
+@pytest.fixture(params=["server", "serverless"])
+def planted(request, every_table, tmp_path, monkeypatch):
+    """That store, served by a server or, as the dashboard's copy, by a serverless host. In what is served, one invented row more in each
+    table that holds something Ask withholds, with a value of its own in each such column. `withheld`: [(table, column, value, another
+    column)]; `hidden`: the tables Ask may not read at all."""
+    import shutil
+
+    import remitwatch.api as api_mod
+    from remitwatch import api_chat, ask_query, cloud
+    from remitwatch.state import LocalState
+    db = str(tmp_path / "s.sqlite")
+    shutil.copyfile(every_table, db)
+    for k, v in (("DB_PATH", db), ("PASSWORD", ""), ("OWNER_PASSWORD", ""), ("SHOW_PHI", False)):
+        monkeypatch.setattr(api_mod, k, v)
+    if request.param == "serverless":
+        c = sqlite3.connect(db)
+        cloud.save_serving(LocalState(str(tmp_path / "state")), c)
+        c.close()
+        for k, v in (("REMITWATCH_STATE_DIR", str(tmp_path / "state")), ("REMITWATCH_TMP", str(tmp_path / "scratch")), ("REMITWATCH_ALLOW_OPEN", "1")):
+            monkeypatch.setenv(k, v)
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    monkeypatch.setenv("REMITWATCH_MODE", request.param)
+    c = api_mod.db()
+    c.row_factory = None
+    c.execute("PRAGMA ignore_check_constraints = ON")
+    withheld, hidden = [], []
+    for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name").fetchall():
+        cols = {r[1]: r for r in c.execute(f"PRAGMA table_info({t})")}
+        if t in ask_query.TABLES:
+            mine = sorted((ask_query.PHI_COLUMNS.get(t, set()) | ask_query.NEVER_COLUMNS.get(t, set())) & set(cols))
+        else:
+            hidden.append(t)
+            mine = [name for name, r in cols.items() if r[2].upper() == "TEXT"][:1]
+        if not mine:
+            continue
+        other = next(name for name in cols if name not in mine)
+        row = {name: 7_000_000 if "INT" in r[2].upper() else "invented" for name, r in cols.items() if r[3] or r[5] or name == other}
+        row |= {name: f"PLANTED{len(withheld) + i}X" for i, name in enumerate(mine)}
+        c.execute(f"INSERT INTO {t} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+        withheld += [(t, name, row[name], other) for name in mine]
+    c.commit()
+    c.close()
+    return types.SimpleNamespace(api=api_mod, chat=api_chat, q=ask_query, monkeypatch=monkeypatch, kind=request.param, withheld=withheld, hidden=hidden)
+
+
+def _open(planted) -> sqlite3.Connection:
+    """What the site serves, with no guard."""
+    c = planted.api.db()
+    c.row_factory = None
+    return c
+
+
+def test_a_join_with_using_or_natural_reads_nothing_that_ask_withholds(planted):
+    """Anyone signed in could have a patient's name, or any table's rows, out of the free query with a join written with USING or NATURAL:
+    SQLite tells the guard nothing of the columns it joins by. Every shape is run on the store itself first, where it does give the value,
+    or an answer that depends on it."""
+    want = {(t, c) for d in (planted.q.PHI_COLUMNS, planted.q.NEVER_COLUMNS) for t, cs in d.items() for c in cs}
+    got = {(t, c) for t, c, _v, _k in planted.withheld}
+    assert {"meta", "files"} <= set(planted.hidden)
+    if planted.kind == "server":
+        assert want <= got and {"faxes", "uploads", "run_log"} <= set(planted.hidden)
+    else:           # (the dashboard's copy holds a part of them)
+        assert {("claims", "patient_last"), ("claims", "other_refs"), ("plb", "reference"), ("findings", "evidence")} <= got & want
+    straight, leaked = _open(planted), []
+    for t, c, v, k in planted.withheld:
+        for shape in JOINS:
+            sql = shape.format(t=t, c=c, v=v, k=k)
+            rows = straight.execute(sql).fetchall()
+            assert (v in json.dumps(rows)) if v not in sql else rows != straight.execute(sql.replace(v, "NOBODY")).fetchall(), (shape, t, c, rows)
+            out, err = run(planted, sql)
+            if err is not True or v in json.dumps(out) or "ON" not in out["error"].split():
+                leaked.append((t, c, shape))
+    straight.close()
+    assert not leaked, (len(leaked), leaked[:5])
+
+
+def test_a_join_word_glued_to_a_number_is_seen_too(planted):
+    """The check of 23 Dec 2026: 0x1NATURAL is a number and the join's word to the SQLite of both hosts, and was one word to the guard. Run
+    on the store itself first: it gives the value where this SQLite reads the two apart, and is no query at all where it does not."""
+    straight, leaked, read = _open(planted), [], 0
+    for t, c, v, k in planted.withheld:
+        for shape in GLUED:
+            sql = shape.format(t=t, c=c, v=v, k=k)
+            try:
+                rows = straight.execute(sql).fetchall()
+                assert (v in json.dumps(rows)) if v not in sql else rows != straight.execute(sql.replace(v, "NOBODY")).fetchall(), (shape, t, c, rows)
+                read += 1
+            except sqlite3.OperationalError as exc:
+                assert "unrecognized token" in str(exc) and sqlite3.sqlite_version_info >= (3, 46), (sql, exc)
+            out, err = run(planted, sql)
+            if err is not True or "ON" not in out["error"].split():
+                leaked.append((t, c, shape))
+    straight.close()
+    assert not leaked, (len(leaked), leaked[:5])
+    assert read or sqlite3.sqlite_version_info >= (3, 46)
+
+
+def test_each_copy_of_what_is_withheld_is_withheld_too(planted):
+    """The check of 23 Dec 2026: a note, a plan's group and a file's name are withheld where they are written first, and the store keeps
+    each again under another name. Notes and groups where names are off; a file's name, which people choose, always."""
+    again = {"findings": ["state_basis"], "finding_events": ["undo"], "item_decisions": ["evidence"], "item_reports": ["state_before"],
+             "spot_checks": ["basis"], "claims_837": ["sbr_group_number", "sbr_group_name"]}
+    files = {t: [c] for t, c in (("ema_rows", "source_name"), ("transactions", "source_name"), ("claims_837", "source_name"),
+                                 ("line_links", "ema_source"), ("line_handling", "ema_source"))}
+    c = _open(planted)
+    here = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    named = {f"{t}.{r[1]}" for t in planted.q.TABLES for r in c.execute(f"PRAGMA table_info({t})") if r[1] in ("source_name", "ema_source", "file_name")}
+    c.close()
+    assert set(again) | set(files) <= here | ({"spot_checks"} if planted.kind == "serverless" else set())     # (the dashboard's copy has none)
+    # no other column that a read table has is named as a file's name is
+    assert named == {f"{t}.{x}" for t, xs in files.items() for x in xs}
+    for show in (False, True):
+        planted.monkeypatch.setattr(planted.api, "SHOW_PHI", show)
+        for cols, refused in ((again, not show), (files, True)):
+            for t, names in cols.items():
+                for c in names if t in here else ():
+                    out, err = run(planted, f"SELECT {c} FROM {t}")
+                    if not err and not refused:
+                        assert "PLANTED" in json.dumps(out), (t, c, show)
+                    else:
+                        assert err is refused and f"Not readable here: column {t}.{c}" in out["error"], (t, c, show, out)
+
+
+def test_no_name_ask_may_read_holds_a_join_word(planted):
+    """A name that holds one of the two words is refused, so nothing that may be read has such a name."""
+    c = _open(planted)
+    names = set(planted.q.TABLES) | set(planted.q.LEDGER_TABLES) | {f"{t}.{r[1]}" for t in planted.q.TABLES for r in c.execute(f"PRAGMA table_info({t})")}
+    c.close()
+    assert len(names) > 300 and not [n for n in names if planted.q._UNSEEN_JOIN.search(n)]
+    out, err = run(planted, "SELECT count(*) AS unnatural FROM lines")
+    assert err is True and "nor a name that holds either word" in out["error"]
+
+
+@pytest.mark.parametrize("show", [False, True])
+def test_every_other_way_to_read_a_column_is_reported_and_refused(planted, show):
+    """What the guard rests on: SQLite names every column a query reads, in any clause and at any depth. With names shown, what no page ever
+    shows and the tables Ask may not read stay refused."""
+    planted.monkeypatch.setattr(planted.api, "SHOW_PHI", show)
+    withheld = [w for w in planted.withheld if not show or w[0] not in planted.q.TABLES or w[1] in planted.q.NEVER_COLUMNS.get(w[0], ())]
+    some = [w for w in withheld if w[:2] in {("claims", "patient_last"), ("transactions", "payee_tin"), ("claims", "other_refs"), ("meta", "key")}]
+    assert len(some) >= 2 and len(withheld) > len(some)
+    straight, leaked = _open(planted), []
+    for ways, of in ((REPORTED[:4], withheld), (REPORTED, some)):
+        for t, c, v, k in of:
+            for shape in ways:
+                sql = shape.format(t=t, c=c, v=v, k=k)
+                assert straight.execute(sql).fetchall(), (shape, t, c)
+                out, err = run(planted, sql)
+                if err is not True or v in json.dumps(out) or "Not readable here" not in out["error"]:
+                    leaked.append((t, c, shape))
+    straight.close()
+    assert not leaked, (len(leaked), leaked[:5])
+
+
+def test_a_table_ask_may_not_read_cannot_be_counted(planted):
+    """SQLite names no database for a table no column is read from, and the guard took every such name for a WITH table of the query's own:
+    SELECT count(*) counted the uploads and the faxes."""
+    straight, counted = _open(planted), []
+    assert len(planted.hidden) > (20 if planted.kind == "server" else 2)
+    for t in (*planted.hidden, "sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"):
+        for shape in COUNTED:
+            if t.startswith("sqlite_temp") and "main." in shape:
+                continue
+            sql = shape.format(t=t, T=t.upper())
+            straight.execute(sql).fetchall()
+            out, err = run(planted, sql)
+            if err is not True or "Not readable here" not in out["error"]:
+                counted.append((t, shape))
+    straight.close()
+    assert not counted, (len(counted), counted[:5])
+    for t in ("pragma_table_list", "PRAGMA_database_list", "pragma_table_info('claims')", "dbstat"):
+        out, err = run(planted, f"SELECT count(*) FROM {t}")
+        assert err is True, (t, out)
+
+
+def test_ordinary_queries_still_run(planted):
+    """Joins with ON, WITH tables that no column is read from, and the words using and natural in a string, a name or a comment."""
+    straight = _open(planted)
+    for sql in ORDINARY:
+        out, err = run(planted, sql)
+        assert not err, (sql, out)
+        assert out["rows"] == [list(r) for r in straight.execute(sql).fetchmany(planted.q.QUERY_ROWS)] and out["rows"], sql
+    straight.close()
+
+
+def test_the_ledgers_own_tables_that_ask_may_not_read_cannot_be_joined_or_counted(site):
+    """The ledger is a database of its own, attached beside the store: its lists of files and settings stay out by any name, and a WITH
+    table or a table of the store that shares a name with one of them is read as before."""
+    c = sqlite3.connect(site.tmp / "ema_ledger.sqlite")
+    c.executescript("CREATE TABLE postings (posted TEXT, cpt TEXT, ins_paid INTEGER); INSERT INTO postings VALUES ('2026-04-10', '99213', 9000);"
+                    "CREATE TABLE names (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO names VALUES (1, 'Invented payer');"
+                    "CREATE TABLE ledger_meta (key TEXT, value TEXT); INSERT INTO ledger_meta VALUES ('PLANTEDX', '1');"
+                    "CREATE TABLE claims (key TEXT)")
+    c.close()
+    for sql in ("SELECT count(*) FROM ledger_meta", "SELECT 1 FROM LEDGER_META", "SELECT count(*) FROM ledger.ledger_meta",
+                "SELECT count(*) FROM ledger.claims", "SELECT count(*) FROM ledger.sqlite_master",
+                "SELECT key FROM (SELECT NULL AS key) FULL JOIN ledger_meta USING (key)",
+                "SELECT count(*) FROM (SELECT 'PLANTEDX' AS key) NATURAL JOIN ledger.ledger_meta"):
+        out, err = run(site, sql)
+        assert err is True and "PLANTEDX" not in json.dumps(out), (sql, out)
+    for sql, want in (("SELECT count(*) FROM postings", 1), ("SELECT count(*) FROM ledger.names", 1), ("SELECT count(*) FROM names", 1),
+                      ("SELECT count(*) FROM claims", direct(site, "SELECT count(*) FROM claims")[0][0]),
+                      ("WITH q AS (SELECT cpt FROM postings) SELECT count(*) FROM q", 1)):
+        out, err = run(site, sql)
+        assert not err and out["rows"] == [[want]], (sql, out)
+
+
+def test_ask_is_told_to_write_its_joins_with_on(site):
+    """In the tool's own words, so that it does not write the other joins in the first place, and in the refusal, so that it can write the
+    query again. A variable, whose name SQLite lets hold a quote, hides nothing: a query with one never runs."""
+    tool = next(t for t in site.chat.TOOLS if t["name"] == "query")
+    assert "ON" in tool["description"] and "USING" in tool["description"] and "NATURAL" in tool["description"]
+    out, err = run(site, "SELECT count(*) FROM claims JOIN lines USING (claim_key)")
+    assert err is True and "ON lines.claim_key = claims.claim_key" in out["error"], out
+    out, err = run(site, "SELECT $a('), count(*) FROM (SELECT NULL AS patient_last) FULL JOIN claims USING (patient_last) --'")
+    assert err is True and "rows" not in out, out
+
+
+def test_a_documents_query_block_takes_no_such_join_either(site):
+    for sql in ("SELECT patient_last FROM (SELECT NULL AS patient_last) FULL JOIN claims USING (patient_last)",
+                "SELECT patient_last FROM (SELECT NULL AS patient_last) NATURAL FULL JOIN claims", "SELECT count(*) FROM files"):
+        ctx = {"files": []}
+        out, err = site.chat.run_tool("make_document", {"format": "csv", "title": "Joined", "blocks": [{"query": {"sql": sql}}]}, ctx)
+        assert err is True and not ctx["files"] and "ORCHARD" not in json.dumps(out), (sql, out)

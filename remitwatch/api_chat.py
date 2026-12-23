@@ -9,21 +9,25 @@ pages' tools are modules of their own, registered in TOOL_MODULES below: Today, 
 (ask_status); one item in full, a payer's rules and the Providers tab's clinician figures (ask_items: for everyone signed
 in, since Ask is not locked to the owner, the owner's decision of 7 Dec 2026, though the Providers tab itself keeps the
 owner's password); the Rates tab, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates); Fees &
-takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); the pages no
+takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); the Insurers
+page (ask_insurers: every price the page shows with what it rests on, for everyone signed in as well); the pages no
 other tool reads, the Progress tab, the Data tab's panels, the Faxes page's batch, Listed by mistake, the team's week, the
 visit notes appeals wait for and the Calculator (ask_pages); and the read-only query where no page has the figure
-(ask_query). So every
-figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request it makes a document of those figures (Word, Excel, CSV or PDF), which goes
-back to the browser to save and is kept nowhere. It knows which screen the person is on. It decides nothing: no state,
-outcome, closure or record changes, and it reads nothing a signed-in person could not read on the pages.
+(ask_query). So every figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request
+it makes a document (Word, Excel, CSV or PDF), whose tables the server writes from the same tools, so that no figure is
+copied by the model; it goes back to the browser to save and is kept nowhere. It knows which screen the person is on. It
+decides nothing: no state, outcome, closure or record changes. What it reads is what the pages show, and the clinicians'
+and the insurers' figures for everyone signed in, though their pages keep the owner's password.
 
 What reaches the model is what the person asking may see on the pages (the owner's decision of 7 Dec 2026: "any data
 you have access to, Ask should have access to"). The page tools send counts, dollars, codes, finding types, payer groups,
 services, states, rules, the clinicians' names and figures and the staff names the pages show, and a claim's dates as
-days from today: with today's date in the instructions those days tell the date, which the pages show too. A patient's
-name, record number or member id goes only through the query tool, and only where the site shows names (ask_query). It runs only where ANTHROPIC_API_KEY is set; REMITWATCH_CHAT=0 turns it off. The question and the answer
-are never logged: a question's log lines (how many lookups it took, how long, its token counts for the cost, and what a
-tool met) go to the server's event log beside the store, or to a serverless host's function log (_question_log)."""
+days from today: with today's date in the instructions those days tell the date, which the pages show too. The payments
+behind an insurer's price give the day of service, with no claim's id. A patient's name, record number or member id goes
+only through the query tool, and only where the site shows names (ask_query). It runs only where ANTHROPIC_API_KEY is
+set; REMITWATCH_CHAT=0 turns it off. The question and the answer are never logged: a question's log lines (how many
+lookups it took, how long, its token counts for the cost, and what a tool met) go to the server's event log beside the
+store, or to a serverless host's function log (_question_log)."""
 from __future__ import annotations
 
 import base64
@@ -50,8 +54,10 @@ DEFAULT_MODEL = "claude-sonnet-5-5"     # the owner's choice of 7 Dec 2026: Sonn
 DEFAULT_EFFORT = "medium"
 EFFORTS = ("low", "medium", "high")
 # models that take the server-side fallback: a question the model declines is answered by the fallback model in the same
-# call instead of failing ("default" routes by the decline's category); Haiku has none
-FALLBACK_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1")
+# call instead of failing ("default" routes by the decline's category); Haiku has none. (What each asks of the Anthropic
+# account is in docs/OPERATIONS.md)
+FALLBACK_MODELS = ("claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6", "claude-opus-5",
+                   "claude-fable-5-2", "claude-fable-5-1")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_ROUNDS = 10              # model calls for one question that may use tools; then it answers with what it has
 MAX_TURNS = 20               # earlier questions and answers sent with a new question
@@ -189,9 +195,13 @@ TOOLS = [
                                              "Worklist's filters, as list_items takes them: the server writes every item that "
                                              "matches, up to 2,000, as a table; use it whenever the person wants the items "
                                              "themselves), or query (a read-only SELECT, as the query tool takes it: the "
-                                             "server writes every row it gives, up to 2,000). A workbook and a CSV take the "
-                                             "tables, lists and queries only. Say in the "
-                                             "answer that the file is ready and how many rows it has.",
+                                             "server writes every row it gives, up to 2,000), or insurers (the insurers tool's "
+                                             "own inputs, or view='sheet' with an insurer or a plan: the server writes every row "
+                                             "of that view as the page's own table, with its months and what each price rests "
+                                             "on). Use list, query and insurers for figures, so that none is copied by hand. A "
+                                             "sheet is the paper to hand to that insurer: make it a file of its own, with nothing "
+                                             "else in it. A workbook and a CSV take the tables, lists, queries and insurers only. "
+                                             "Say in the answer that the file is ready and how many rows it has.",
      "input_schema": {"type": "object", "properties": {
          "format": {"type": "string", "enum": ["docx", "xlsx", "csv", "pdf"]},
          "title": {"type": "string"},
@@ -203,7 +213,9 @@ TOOLS = [
                        "required": ["columns", "rows"]},
              "list": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": list(SORTS)}),
                       "required": ["list"]},
-             "query": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]}}}}},
+             "query": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]},
+             "insurers": {"type": "object", "description": "view, insurer, code and the other inputs of the insurers tool; view is "
+                                                           "also sheet, which needs insurer alone."}}}}},
          "required": ["format", "title", "blocks"], "additionalProperties": False}},
 ]
 
@@ -833,7 +845,7 @@ def _cell(v: Any) -> str:
     """A cell as text, cleaned of what a maker cannot hold; a value a spreadsheet would run as a formula is kept as text."""
     s = "" if v is None else (f"{v:,.2f}" if isinstance(v, float) else str(v))
     s = _clean(s, 500)
-    return "'" + s if s[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?[\d,]+(\.\d+)?", s) else s
+    return "'" + s if s[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?\$?[\d,]+(\.\d+)?", s) else s
 
 
 def _blocks(args: dict) -> tuple[str, list[dict]]:
@@ -844,7 +856,7 @@ def _blocks(args: dict) -> tuple[str, list[dict]]:
     out = []
     for b in blocks:
         if not isinstance(b, dict):
-            raise ToolError("Each block is an object with heading, paragraph, bullets or table.")
+            raise ToolError("Each block is an object with heading, paragraph, bullets, table, list, query or insurers.")
         if b.get("table") is not None:
             t = b["table"]
             cols, rows = (t.get("columns"), t.get("rows")) if isinstance(t, dict) else (None, None)
@@ -860,9 +872,46 @@ def _blocks(args: dict) -> tuple[str, list[dict]]:
     return title, out
 
 
+WIDE = 7           # columns an upright page holds: a document with a wider table is laid on its side
+LONG_WORD, LONG_CELL = 24, 48       # characters a column makes room for: a longer word is broken, a longer cell takes more lines
+
+
+def _wide(blocks: list[dict]) -> bool:
+    return any(len(b["table"][0]) > WIDE for b in blocks if "table" in b)
+
+
+def _widths(cols: list[str], rows: list[list[str]], width: float, letter: float, around: float) -> list[float]:
+    """Each column's part of a table's `width`, by what it holds: its longest word whole, then more for the longer cells. `letter`: the
+    width of a character on average; `around`: a cell's margins."""
+    least, wish = [], []
+    for i, head in enumerate(cols):
+        cells = [head, *(r[i] for r in rows if i < len(r))]
+        least.append(around + letter * min(LONG_WORD, max((len(w) for c in cells for w in c.split()), default=1)))
+        wish.append(around + letter * min(LONG_CELL, max(1, *map(len, cells))))
+    for parts in (least, wish):
+        if parts is least and sum(least) >= width or parts is wish and sum(wish) <= width:
+            return [p * width / sum(parts) for p in parts]
+    room = (width - sum(least)) / (sum(wish) - sum(least))
+    return [a + (b - a) * room for a, b in zip(least, wish)]
+
+
 def _docx(title: str, blocks: list[dict]) -> bytes:
+    from copy import deepcopy
+
     from docx import Document
+    from docx.enum.section import WD_ORIENT
+    from docx.enum.style import WD_STYLE_TYPE
+    from docx.oxml import OxmlElement
+    from docx.shared import Pt
     doc = Document()
+    page = doc.sections[0]
+    if _wide(blocks):
+        page.orientation, page.page_width, page.page_height = WD_ORIENT.LANDSCAPE, page.page_height, page.page_width
+        page.left_margin = page.right_margin = Pt(54)
+    frame, small = (page.page_width - page.left_margin - page.right_margin) / Pt(1), {}
+    for size in (8, 9):         # the text of a wide table, and of any other
+        small[size] = doc.styles.add_style(f"Table text {size}", WD_STYLE_TYPE.PARAGRAPH)
+        small[size].font.size = Pt(size)
     doc.add_heading(title, 0)
     for b in blocks:
         if "heading" in b:
@@ -874,14 +923,23 @@ def _docx(title: str, blocks: list[dict]) -> bytes:
                 doc.add_paragraph(line, style="List Bullet")
         elif "table" in b:
             cols, rows = b["table"]
+            size = 8 if len(cols) > WIDE else 9
             t = doc.add_table(rows=1, cols=len(cols))
             t.style = "Table Grid"
-            for i, c in enumerate(cols):
-                t.rows[0].cells[i].text = c
+            head = t.rows[0]
+            for column, cell, width in zip(t.columns, head.cells, _widths(cols, rows, frame, 0.6 * size, 11)):
+                column.width = cell.width = Pt(width)
+                cell.paragraphs[0].style = small[size]
+            head._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))       # a row stays on one page
+            empty = deepcopy(head._tr)
+            head._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))       # the heads again on every page
+            for cell, c in zip(head.cells, cols):
+                cell.paragraphs[0].add_run(c).bold = True
             for r in rows:
-                cells = t.add_row().cells
-                for i in range(len(cols)):
-                    cells[i].text = r[i] if i < len(r) else ""
+                row = deepcopy(empty)
+                for cell, value in zip(row.tc_lst, r):
+                    cell.p_lst[0].add_r().text = value
+                t._tbl.append(row)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -889,6 +947,7 @@ def _docx(title: str, blocks: list[dict]) -> bytes:
 
 def _xlsx(title: str, blocks: list[dict]) -> bytes:
     import openpyxl
+    from openpyxl.utils import get_column_letter
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     heading, n = title, 0
@@ -903,6 +962,10 @@ def _xlsx(title: str, blocks: list[dict]) -> bytes:
             ws.append(cols)
             for r in rows:
                 ws.append([_num(v) for v in r])
+            ws.freeze_panes = "A2"
+            for i, c in enumerate(cols):
+                longest = max(map(len, (c, *(r[i] for r in rows if i < len(r)))))
+                ws.column_dimensions[get_column_letter(i + 1)].width = 2 + min(LONG_CELL, longest)
     if not wb.sheetnames:
         raise ToolError("A workbook needs at least one table.")
     buf = io.BytesIO()
@@ -911,8 +974,9 @@ def _xlsx(title: str, blocks: list[dict]) -> bytes:
 
 
 def _num(v: str) -> Any:
-    """A figure stays a number in the workbook; anything else stays text."""
-    if re.fullmatch(r"-?\$?[\d,]+(\.\d+)?", v or ""):
+    """A figure stays a number in the workbook; anything else stays text, and so does an id a number would change (a zero in front, or
+    more digits than a spreadsheet keeps)."""
+    if re.fullmatch(r"-?\$?(0|[1-9][\d,]*)(\.\d+)?", v or "") and len(v) <= 16:
         try:
             return float(v.replace("$", "").replace(",", ""))
         except ValueError:
@@ -939,14 +1003,14 @@ def _csv(title: str, blocks: list[dict]) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-PDF_FRAME = 612 - 2 * 72          # a Letter page's width in points less SimpleDocTemplate's margins of one inch
+PDF_FRAME, PDF_FRAME_WIDE = 612 - 2 * 72, 792 - 2 * 72     # a Letter page's width in points, upright and on its side, less margins of an inch
 
 
 def _pdf(title: str, blocks: list[dict]) -> bytes:
     from xml.sax.saxutils import escape
 
     from reportlab.lib import colors
-    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.pagesizes import landscape, letter
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     st = getSampleStyleSheet()
@@ -955,6 +1019,7 @@ def _pdf(title: str, blocks: list[dict]) -> bytes:
     # columns to nothing
     anywhere = ParagraphStyle("rw_cell_wrap", parent=body, wordWrap="CJK")
     story: list = [Paragraph(escape(title), st["Title"])]
+    frame, page = (PDF_FRAME_WIDE, landscape(letter)) if _wide(blocks) else (PDF_FRAME, letter)
     for b in blocks:
         if "heading" in b:
             story.append(Paragraph(escape(b["heading"]), st["Heading2"]))
@@ -964,19 +1029,19 @@ def _pdf(title: str, blocks: list[dict]) -> bytes:
             story.append(ListFlowable([ListItem(Paragraph(escape(x), st["BodyText"])) for x in b["bullets"]], bulletType="bullet"))
         elif "table" in b:
             cols, rows = b["table"]
-            width = PDF_FRAME / max(1, len(cols))
-            fits = max(4, int(width / 4.6))           # characters of 8-point text a column holds on one line
+            widths = _widths(cols, rows, frame, 4.6, 8)         # (8-point text, and 4 points either side of it)
 
-            def para(s: str) -> Any:
-                return Paragraph(escape(s), anywhere if any(len(w) > fits for w in s.split()) else body)
-            data = [[para(c) for c in cols]] + [[para(r[i] if i < len(r) else "") for i in range(len(cols))] for r in rows]
-            t = Table(data, repeatRows=1, colWidths=[width] * len(cols))
-            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+            def para(s: str, width: float) -> Any:
+                return Paragraph(escape(s), anywhere if any(4.6 * len(w) > width - 7.9 for w in s.split()) else body)
+            data = [[para(r[i] if i < len(r) else "", width) for i, width in enumerate(widths)] for r in (cols, *rows)]
+            t = Table(data, repeatRows=1, colWidths=widths)
+            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.25, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                   ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
                                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8f0fe"))]))
             story.append(t)
         story.append(Spacer(1, 6))
     buf = io.BytesIO()
-    SimpleDocTemplate(buf, pagesize=letter, title=title).build(story)
+    SimpleDocTemplate(buf, pagesize=page, title=title).build(story)
     return buf.getvalue()
 
 
@@ -1040,7 +1105,7 @@ def tool_document(args: dict, ctx: dict) -> dict:
         if size["rows"] > most or size["cells"] > DOC_CELLS:
             raise ToolError(f"A {fmt} file here holds at most {most:,} table rows and {DOC_CELLS:,} cells in all, and this one "
                             "would hold more. Ask for fewer blocks or rows; a CSV or a workbook holds the most.")
-    blocks, lists, query_rows = [], [], 0
+    blocks, lists, insurers, wrote, cut = [], [], [], None, False         # (wrote: the rows of the query and insurers blocks, None with neither)
     for b in raw:
         if isinstance(b, dict) and b.get("list") is not None:
             got = _full_list(b["list"])
@@ -1052,8 +1117,16 @@ def tool_document(args: dict, ctx: dict) -> dict:
             q = b["query"].get("sql") if isinstance(b["query"], dict) else b["query"]
             res = run_sql(q, ctx, limit=MAX_ROWS)
             spend(res["columns"], res["rows"])
-            query_rows += len(res["rows"])
+            wrote, cut = (wrote or 0) + len(res["rows"]), cut or res["more"]
             blocks.append({"table": {"columns": res["columns"], "rows": res["rows"]}})
+        elif isinstance(b, dict) and b.get("insurers") is not None:
+            from .ask_insurers import written
+            made, told = written(b["insurers"])
+            for t in (x["table"] for x in made if "table" in x):
+                spend(t["columns"], t["rows"])
+            wrote, cut = (wrote or 0) + sum(t["rows"] for t in told["tables"]), cut or any("rows_left_out" in t for t in told["tables"])
+            insurers.append(told)
+            blocks += made
         else:
             if isinstance(b, dict) and isinstance(b.get("table"), dict):
                 spend(b["table"].get("columns"), b["table"].get("rows"))
@@ -1081,9 +1154,13 @@ def tool_document(args: dict, ctx: dict) -> dict:
         if len(lists) > 1:
             out["listed"]["each_list"] = [{"items": x["items"], "dollars": _dollars(x["cents"]), "the_list_holds": x["total"],
                                            "cut": x["cut"]} for x in lists]
-    if query_rows:
-        out["rows_written"] = query_rows
-    if lists or query_rows:
+    if insurers:
+        out["insurers"] = insurers
+    if wrote is not None:
+        out["rows_written"] = wrote
+        if cut:                     # (a table is never cut in silence)
+            out["cut_at_rows_a_table"] = MAX_ROWS
+    if lists or wrote:
         # figures the server wrote that the model never saw: the blind spot beside them, as the Worklist's banner says it
         bl = _blind_spot(ctx)
         if bl:
@@ -1101,7 +1178,8 @@ _TOOLS0, _RUN0 = TOOLS, RUN
 # the tools of the other pages, each in a module of its own (ask_*.py): TOOLS (definitions) and RUN ({name: fn(args,
 # ctx)}), using this module's helpers. Each tool is defined in one module (tests/test_chat.py keeps it so): one item, the
 # Providers tab and a payer's rules are ask_items'
-TOOL_MODULES: tuple = ("ask_query", "ask_status", "ask_items", "ask_rates", "ask_money", "ask_collections", "ask_pages")
+TOOL_MODULES: tuple = ("ask_query", "ask_status", "ask_items", "ask_rates", "ask_money", "ask_collections", "ask_insurers",
+                       "ask_pages")
 
 
 _PENDING: set = set()      # modules still being imported when this one plugged the rest in
@@ -1111,7 +1189,7 @@ def _plug(names: tuple = ()) -> None:
     """Each module's tools in place (every module of TOOL_MODULES, or those named), a tool replacing one of the same name.
     A module imported before this one (its own tests run alone) imports this one, whose registration then meets it half
     imported, with no tools yet: it waits in _PENDING and is plugged in at the first tool call or question (run_tool and
-    _create plug in what waits). The tools go into the registry (_TOOLS0, _RUN0), and into the lists TOOLS and RUN are
+    answer plug in what waits). The tools go into the registry (_TOOLS0, _RUN0), and into the lists TOOLS and RUN are
     bound to when those are others."""
     import importlib
     import sys
@@ -1148,8 +1226,8 @@ TOOL_FAILED = ("That lookup failed in a way Ask could not put in words (the site
 # shows while it lasts (the owner's rule 3, "Blindness is loud": every page, so every tool of a page's money figures; today
 # and health say it in their own parts, as Today and the Data tab do, and a document says it beside the lists and rows the
 # server wrote into it, tool_document)
-BLIND_TOOLS = ("count", "group", "list_items", "breakdown", "payments", "policy", "results", "collections", "rates", "providers",
-               "provider", "query", "pages")
+BLIND_TOOLS = ("count", "group", "list_items", "breakdown", "payments", "policy", "results", "collections", "rates", "insurers",
+               "providers", "provider", "query", "pages")
 
 
 def _blind_spot(ctx: dict) -> Optional[dict]:
@@ -1215,7 +1293,8 @@ SCREENS = {"today": "Today", "denials": "Denials", "bundling": "Bundling & modif
            "contracts": "Contracts & underpayment", "fees": "Fees & takebacks", "worklist": "Worklist", "faxes": "Faxes",
            "wins": "Bigger wins", "results": "Results", "progress": "Progress", "data": "Data", "providers": "Providers",
            "calculator": "Calculator", "rates": "Rates", "more": "More", "alerts": "Alerts", "upload": "Upload",
-           "policy": "Write-off policy", "overview": "Overview", "explorer": "Who and what", "payers": "Payers and rates"}
+           "policy": "Write-off policy", "overview": "Overview", "explorer": "Who and what", "payers": "Payers and rates",
+           "insurers": "Insurers"}
 
 
 def system_prompt() -> str:
@@ -1227,11 +1306,17 @@ def system_prompt() -> str:
             "your figure is the page's. For anything else the data holds, use schema, then query: write read-only SQL over "
             "the store, check it (totals that add up, a page tool's figure where one exists), and say the figure was "
             "worked out from the data. Only when neither can answer, say so in one sentence.\n"
+            "Any question on an insurer, a plan, a contract, a price or a payment gets an answer: insurers first, then a "
+            "query over the map's tables (imap_plans, imap_cells, imap_lines) and lines, claims and transactions (lines has "
+            "claim_key and transaction_key). What a contract says is not on file: say so in one sentence, and give what was "
+            "paid instead. Give a price that rests on few payments with how many there are.\n"
             "What the tools hold: the claims with money to recover (count, group, list_items: the Worklist); one item in "
             "full, or what a reason code means (item); Today, the Data tab and the Alerts page (today, health, alerts); a "
             "payer's rules and the Faxes page (payer_rules); every clinician's production and collections by month of "
             "service (providers, provider: clinic days, visits, patients, charges, allowed, what insurers paid, payer mix, "
-            "codes; the Providers tab); what payers pay (rates: the Rates tab, the Contracts table, Bigger wins) and the "
+            "codes; the Providers tab); what payers pay (rates: the Rates tab, the Contracts table, Bigger wins); what each "
+            "insurer and plan pays for each code (insurers: the Insurers page; use it for whether a plan pays under Medicare's "
+            "fee, who pays the least for a code, which insurer to renegotiate first and what changed since last year); the "
             "analysis pages' counts (breakdown: Who & what, the Overview, Payers & rates, trends, denial causes); fees, "
             "takebacks and insurer payments (payments); the Write-off policy page and money given up without a decision "
             "(policy); the practice's collections by month posted, patients included, and the A/R by age (collections); "
@@ -1248,8 +1333,10 @@ def system_prompt() -> str:
             "counts. The lists' default order is the likeliest win first. Collections for a clinician are what insurers "
             "paid on their services (insurer_paid); say that patient payments are not in it.\n"
             "A question may start with the screen the person is on, in brackets; 'this screen' or 'this item' means it.\n"
-            "When the person asks for a document, a report, a spreadsheet or a file, gather the figures with the tools, "
-            "then call make_document once with them, and say in one sentence what is in it.\n"
+            "When the person asks for a report, a summary, a document, a spreadsheet or a file, gather the figures with "
+            "the tools, then call make_document once: Word unless they ask for another format, with 3 to 5 sentences on what "
+            "matters most first, then the tables as insurers, list or query blocks, which the server writes. Then answer "
+            "with its main point and what is in it, in one or two sentences.\n"
             "When a tool's answer carries blind_spot, a feed is behind: say so beside the figure, in one sentence with the "
             "dollars the site cannot check, as every page's banner does.\n"
             "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
@@ -1594,14 +1681,12 @@ def question_seconds() -> int:
     return QUESTION_SECONDS["serverless" if runtime.serverless() else "server"]
 
 
-def _create(client, messages: list, last: bool = False, left: Optional[float] = None) -> Any:
-    """One request to the model: the instructions and tools cached between the calls of a question, and the server-side
-    fallback where the model takes it. The last call of a question may not look anything up (tool_choice none; the tools
-    stay defined, since the history holds their calls), and no call is given more time than the question has left."""
-    if _PENDING:
-        _plug(tuple(_PENDING))
-    kw = dict(model=model(), max_tokens=MAX_TOKENS, system=system_prompt(), tools=TOOLS, messages=messages,
-              output_config={"effort": effort()}, cache_control={"type": "ephemeral"})
+def _create(client, messages: list, same: dict, last: bool = False, left: Optional[float] = None) -> Any:
+    """One request to the model: the instructions and tools (`same`) cached between the calls of a question, and the
+    server-side fallback where the model takes it. The last call of a question may not look anything up (tool_choice none;
+    the tools stay defined, since the history holds their calls), and no call is given more time than the question has left."""
+    kw = dict(model=model(), max_tokens=MAX_TOKENS, messages=messages, output_config={"effort": effort()},
+              cache_control={"type": "ephemeral"}, **same)
     if last:
         kw["tool_choice"] = {"type": "none"}
     if left is not None and hasattr(client, "with_options"):
@@ -1627,6 +1712,11 @@ def answer(raw_messages: Any, client=None, screen: Any = None) -> dict:
     used: list[str] = []
     files: list[dict] = []
     ctx = {"files": files, "deadline": deadline}
+    if _PENDING:
+        _plug(tuple(_PENDING))
+    # worked out once a question: the instructions name today, so one asked just before midnight had another day in its later
+    # calls, and the newest models refuse a question whose instructions or tools change between its calls
+    same = {"system": system_prompt(), "tools": list(TOOLS)}
     tokens = dict.fromkeys(USAGE, 0)
     text, stop, rnd, cut, last = "", "", 0, False, False
     for rnd in range(MAX_ROUNDS + 1):
@@ -1635,7 +1725,7 @@ def answer(raw_messages: Any, client=None, screen: Any = None) -> dict:
         if last and rnd and isinstance(messages[-1].get("content"), list):
             # after the tool results, in the same turn: the model is asked to answer with what it has
             messages[-1]["content"].append({"type": "text", "text": LAST_WORDS})
-        resp = _create(client, messages, last=last, left=left)
+        resp = _create(client, messages, same, last=last, left=left)
         usage = getattr(resp, "usage", None)
         for k in USAGE:
             tokens[k] += int(getattr(usage, k, 0) or 0)

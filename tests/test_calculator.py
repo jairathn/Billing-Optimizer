@@ -637,6 +637,17 @@ def test_the_default_window_with_no_remittance_months(db, monkeypatch):
         assert r.status_code == 200 and (r.json()["from"], r.json()["to"]) == ("2026-01", "2026-06"), (who, r.text[:300])
 
 
+def test_the_first_weeks_of_a_new_practice_have_a_window(db, monkeypatch):
+    """Its first payments came after the 3rd of a month and no later month is on file: the first month counted is the next one, the last
+    complete month the one before. The Calculator's views read that one month instead of failing on a window of no months."""
+    c = sqlite3.connect(db)
+    c.row_factory = sqlite3.Row
+    monkeypatch.setattr(activity, "coverage", lambda conn: {"first_month": "2026-07", "last_month": "2026-06", "default_to": "2026-06"})
+    assert calculator._run_window(c, None, None, 12)[1:] == ("2026-06", "2026-06")
+    assert calculator.asc_rule(c)["months"] == 1
+    c.close()
+
+
 def test_a_copy_without_the_builds_payer_split_reads_the_exposure_table(db):
     """This fixture's provider_services carries no payers: the mix and by_kind come from the exposure table, and the visit
     codes' split by the day they were billed is None (not measured), never an error."""

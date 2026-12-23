@@ -1213,6 +1213,11 @@ dashboard's own figures, so its figures match the pages. Each page has its own l
 - The Providers tab: each clinician's production and collections, the trend, the newest weeks and the denial rates.
 - What payers pay: the Rates tab, the Contracts table, and Bigger wins (rates below Medicare, fees below what a payer
   allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
+- The Insurers page (on the server's site): what each insurer and plan pays, as a percent of Medicare's fee, code by code,
+  who pays what for one code, which plans changed their prices, what each clinician is paid for a code at each office, and
+  the payments behind a price. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
+  price comes with the number of payments it rests on, and Ask says so where they are few or do not agree. What a contract
+  says is not on file: Ask says that, and gives what was paid. "The Insurers tab" says how the prices are read.
 - Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
   decision.
 - The Results tab: what RemitWatch's work brought back, the lift, cost and return, hours saved, denials month by month
@@ -1238,17 +1243,22 @@ are one clinician's volume (the Contracts table's line counts, Who & what's line
 and those pages still open them with the owner's password. Before the first analysis, Ask says nothing is analysed yet,
 as the pages do. When the data cannot answer a question, Ask says
 so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
-open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
-payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
-nowhere. A list of items in it gives each item's day to act by, as the Worklist's export does, and its last day. Once our
-target has passed, both name the day something can still go: the payer's own limit, then a later window (a corrected claim
-after the window to appeal closed). The panel follows you from screen to screen: the conversation and whether the panel is
+open. Ask for a report, a summary or any other document ("Make a Word document of the ten largest items due this week",
+"an Excel sheet of Work now by payer", "a report on what our commercial plans pay against Medicare", a CSV or a PDF) and
+a download link appears under the answer. It is a Word document unless you name another format: what matters most first,
+then the tables. The server itself writes the tables of items, of insurers' prices and of queries, from the same
+figures, and the file is kept nowhere. A table cut at its limit says so in the file. "The meeting sheet for Aetna" makes
+the paper to hand to that insurer, with the page's own rows: read it before you send it. A list of items gives each
+item's day to act by, as the Worklist's export does, and its last day. Once our target has passed, both name the day
+something can still go: the payer's own limit, then a later window (a corrected claim after the window to appeal closed).
+The panel follows you from screen to screen: the conversation and whether the panel is
 open last until the browser tab is closed ("New" starts over). It decides and changes nothing: it marks no item, sends
 nothing and closes nothing.
 
 Where no page has the figure, Ask writes its own read-only query over the store, as Claude does when it works on a copy
 of the data (the owner's decision of 7 Dec 2026: "any data you have access to, Ask should have access to"): production
-by clinician, office or code, collections over time, a payer's behaviour, anything the data holds. It says such a figure
+by clinician, office or code, collections over time, a payer's behaviour, what an insurer paid on any of its payments (the
+insurer map's own tables are open to it), anything the data holds. It says such a figure
 was worked out from the data, since only the page figures are tested. A query can only read: SQLite itself refuses
 anything but a SELECT of the analysis tables (never the site's settings, file names, uploads or documents), stops it
 after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file). A query stops sooner
@@ -1256,8 +1266,9 @@ when the question has less time left, and one value it builds is held to 5 MB. A
 all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
 
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers and an item's
-evidence included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
+(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers, its plan's group, the
+notes people typed on an item (wherever the store keeps one again) and an item's evidence included, which can copy a Medicare
+takeback's reference, and a typed name or id is masked before the model sees it:
 a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
 of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
 beside a name the store holds, which goes with the name), anything shaped like a claim or member id (typed in groups
@@ -1282,8 +1293,11 @@ Where and how: each site answers from its own data, only where `ANTHROPIC_API_KE
 associate agreement with Anthropic covers it), behind the site's sign-in. `REMITWATCH_CHAT=0` turns it off and hides the
 button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: about 1 to 5 cents a
 question, 5 to 10 cents with a document) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is
-quicker, `high` slower). A question the model declines is answered by Anthropic's fallback model in the same call. A
-question takes at most eleven calls to the model (ten that may look things up, then one that may not and answers with
+quicker, `high` slower). `claude-sonnet-5-6` (the same price) and `claude-opus-5-6` (about twice the price, for the hardest
+questions) can be named there too. Neither has been tried on a live site: name one, ask a few questions, and take it out
+again if Ask says it could not answer. `claude-opus-5-6` works only for an Anthropic account that keeps requests for 30
+days, so first check that the practice's agreement with Anthropic allows that. A question the model declines is answered
+by Anthropic's fallback model in the same call. A question takes at most eleven calls to the model (ten that may look things up, then one that may not and answers with
 what it has) and three files, inside its own time: 4 minutes on Vercel, whose function is stopped at 5, and 7 on a
 server; ask a narrower one for the rest. An answer longer than one answer can be says it was cut off, and how to ask for a long file.
 A lookup that fails, or an input it cannot take, is told to the model in words and never fails the whole question; an
@@ -2094,14 +2108,62 @@ What the files cannot show: whether a light day was an empty schedule or patient
 
 **Who can see it.** The tab compares named clinicians. By default everyone with the dashboard login sees it. To keep it for the owner, set `REMITWATCH_OWNER_PASSWORD` (12 or more plain letters and digits, different from the dashboard password). After that:
 
-- The Providers tab shows a box asking for the owner's password. Nothing from that tab is sent to the browser until the right one is typed.
-- The password is kept in that page's memory only. Pressing Lock (on the tab, or "Lock" in the page header from any tab; it closes the Providers and Calculator tabs), leaving the page, reloading or closing it, or half an hour without use closes it again. Press Lock before leaving a shared computer, and answer "never" if the browser offers to save the password.
+- The Providers tab and the Insurers tab show a box asking for the owner's password. Nothing from those tabs is sent to the browser until the right one is typed, in either of them.
+- The password is kept in that page's memory only. Pressing Lock (on the tab, or "Lock" in the page header from any tab; it closes the Providers, Insurers and Calculator tabs), leaving the page, reloading or closing it, or half an hour without use closes it again. Press Lock before leaving a shared computer, and answer "never" if the browser offers to save the password.
 - Everyone keeps the same login, so nobody is signed out or switched, and every other tab works as before.
 - On Who and what and on Contracts, the number of lines billed (and the rate worked out from it) is left out wherever it would show how busy one clinician is: by provider, and in any other row that is three quarters or more one clinician's lines, such as a provider type or a code only one clinician bills. They show once the Providers tab has been opened on that page.
 - Still visible to everyone, because it is the billers' work: findings and dollars at stake by provider; the dates of service on those findings, which show on which days a clinician worked; and the alert that says a payer is singling out one provider, which names how many of that provider's level 4 and 5 visits to that payer were downcoded.
 - Ten wrong tries at the owner's password from one address close the provider figures to that address for ten minutes. The rest of the site is not affected. The count is per address, so someone in the same office can close the tab to the owner for a while by guessing; the owner can open it from another network.
 - What it is not: encryption. It keeps the figures off the dashboard for people who have only the dashboard login. Anyone who can open the site's state folder in Dropbox, the remittance files themselves, or the host's settings is outside it. Keep the state folder where staff cannot open it, and have the owner enter the password in the host's settings personally.
 - A weak owner password is not ignored: the figures stay closed to everyone until it is fixed, and `/setup` says why.
+
+### The Insurers tab (owner only)
+
+What every insurer pays you, plan by plan and code by code, from its own remittances. It opens with the owner's password, like
+Providers: it holds your prices with each insurer and what each clinician is paid. It is on the server's site only.
+
+**What to do with it.** The first box names the insurer to start with: its commercial plans together, or its Medicare Advantage
+ones, since that is what a contract covers. It says what they are worth and which plan holds the largest part. Open that plan, read
+its codes from the top (they are sorted by the money a better price would bring), and press Meeting sheet before you talk to the
+insurer. None of this can be appealed: these are the insurer's usual prices, so the way to more is the contract. The short payments
+that can be appealed are listed beside each plan and are the same items as on the Worklist.
+
+What the figures mean:
+
+- **A price** is what the insurer allows for one unit of a code: its own part plus the patient's. It is read on payments at full
+  price only (the insurer pays first, the first procedure of the day, no modifier that changes the price), with physicians apart
+  from PAs and NPs and the office apart from a facility. It is compared when at least 5 payments back it and at least 60% of them
+  are the same amount: a payer pays one fee for a code, to the cent, so a few that agree tell it (Medicare's own fees read exactly
+  right this way). Under 20 the page says on how many payments it rests, and so does Ask. The sheet for an insurer prints only a price on
+  20 payments.
+- **A plan** is what the remittances can tell apart: the insurer, the line of business (commercial, Medicare Advantage, Medicaid),
+  the type (PPO, HMO) and the plan's own name where it sends one. Plans with fewer than 11 patients are added up as "Small plans",
+  so that no row can point at one person.
+- **Of Medicare's fee** compares the services of the last 12 full months at the plan's prices now with the same services at
+  Medicare's published fee for the state each was seen in. Drugs, skin substitutes and radiation are in tables of their
+  own and never in that percent. It needs at least half of the plan's services money to have a price.
+- **A year at this comparison** is what those same services would allow at the other price, less what they allow at the plan's prices
+  now (one paid at last year's price counts at this year's). Codes where the plan pays more are taken off, and no code is counted past your own charge for it. It is a measure of last year's
+  services, not a promise about next year's. With fewer than 12 months on file it is the money of those months, and says so.
+- **Of your other insurers** is the middle of what your other insurers of the same kind pay for the code, where at least three have
+  a price for it.
+- **Since last year** compares a price only with one read the same way.
+
+**The meeting sheet** has two halves, each with a print button of its own. "To hand over" holds your prices with that insurer beside
+Medicare's fee, this year's and next year's: no other insurer, no clinician, no price under 20 payments or 11 patients. It can also
+be downloaded as a CSV file, or made by Ask as a Word or PDF file. "For you only" names the codes worth the most, what 100, 110 and 120 percent of Medicare's fee would
+bring, and the codes where the plan already pays more. Nothing else on the page prints, since the rest can point at a clinician or
+at a few patients.
+
+**What the remittances cannot tell.** The name of a network, unless the plan's own name says it. Whether a clinician is in it. What
+your contract says: these are the prices the insurer paid, not the ones it agreed to (your fee schedules are not on file yet).
+
+**Where it agrees with the other pages.** "Raise the rates" on Bigger wins, "Every insurer against Medicare" on Contracts and Ask
+read the same figures, added up by insurer. The Rates tab averages every payment under a payer's name, so it can differ from a
+plan's price. The Providers tab counts by the day of the visit and this page by the month of the payment, so their totals differ.
+
+**When it is made.** By every analysis, on the server, right after the lists are saved. It can never hold up or spoil an analysis:
+if it cannot be made, the last good figures stay and the page says of which day they are, and why (docs/TROUBLESHOOTING.md).
 
 ### The Calculator tab (owner only)
 

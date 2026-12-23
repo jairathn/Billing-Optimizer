@@ -304,6 +304,24 @@ def test_nothing_is_both_open_and_closed(store):
     assert r["info"]["by_kind"] == {"closed_but_listed": 2, "open_with_closing_note": 1, "closed_by_analysis_not_done": 1}
 
 
+def test_an_item_a_person_closed_after_the_run_read_it_is_theirs(store):
+    """Its stored state is the run's, from before; every page shows it by its status until the next run decides. A person's change the
+    run could see, and an item the run itself closed since, are still caught."""
+    c = store.conn
+    c.execute("INSERT INTO meta (key, value) VALUES ('detect:events_seen', '0')")
+    for i, kind in enumerate(("manual", "undo", "paid_on_later_remit", "hidden", "manual"), 1):
+        add_item(c, f"F-{i}", status="resolved", work_state="work_now")
+        c.execute("INSERT INTO finding_events (finding_id, at, kind, to_status) VALUES (?, '2026-05-01T09:00:00+00:00', ?, 'resolved')", (f"F-{i}", kind))
+    c.execute("INSERT INTO finding_events (finding_id, at, kind) VALUES ('F-5', '2026-05-01T09:00:00+00:00', 'manual')")
+    add_item(c, "F-6", status="resolved", work_state="work_now")
+    assert sorted(sc.check_open_and_closed(c, TODAY)["examples"]) == ["F-3", "F-4", "F-6"]
+    last = c.execute("SELECT MIN(id) FROM finding_events WHERE finding_id='F-5'").fetchone()[0]
+    c.execute("UPDATE meta SET value=? WHERE key='detect:events_seen'", (str(last),))
+    assert sorted(sc.check_open_and_closed(c, TODAY)["examples"]) == ["F-1", "F-2", "F-3", "F-4", "F-6"]
+    c.execute("DELETE FROM meta WHERE key='detect:events_seen'")        # a store of before that record: every item is looked at
+    assert len(sc.check_open_and_closed(c, TODAY)["examples"]) == 6
+
+
 def test_an_automatic_closure_without_its_proof_is_caught(store):
     c = store.conn
     add_item(c, "F-proof", status="resolved", work_state="done", auto_note="Paid",

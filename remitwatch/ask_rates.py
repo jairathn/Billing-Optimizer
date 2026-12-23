@@ -73,8 +73,14 @@ LEVERS_BASIS = ("What each commercial and Medicare Advantage payer allowed for o
                 "share of what Medicare paid you for the same codes and volume (100% is Medicare's rate; \"office visits\" is the "
                 "99202 to 99215 codes alone). Below Medicare is a contract question, not an error the site can appeal. A year "
                 "below Medicare under 0 means the payer paid above Medicare (the page shows a dash).")
+LEVERS_MAP_BASIS = ("as a share of Medicare's published fee for the same services (100% is Medicare's fee; \"office visits\" is the 99202 "
+                    "to 99215 codes alone). These are the Insurers page's own figures, added up by insurer. Skin substitutes, drugs and "
+                    "radiation are left out, and so is an insurer when less than half of its money is in services whose price we can "
+                    "tell. Below Medicare is a contract question, not an error the site can appeal.")
 LEVERS_NONE = ("No payer to compare yet. This fills in once a full year of remittances for office services is on file, with "
                "Medicare's own payments for the same codes to compare with (the rates RemitWatch reads from the 835s).")
+LEVERS_UNREAD = ("No insurer can be compared yet. A price is compared once at least 5 payments back it, and an insurer once half of its "
+                 "money is in prices that can be told.")
 FEES_BASIS = ("Codes billed below what a payer allows: payers pay the lesser of your charge and their rate, so they paid exactly "
               "your charge. Nothing to appeal. Fee and allowed amount are from the code's newest year.")
 FEES_NONE = "No code is capped by your charge."
@@ -436,25 +442,48 @@ def _contracts_table(args: dict, ctx: dict) -> dict:
     return out
 
 
+def _of_insurer(typed: str, rows: list[dict]) -> list[dict]:
+    """The rows of these figures that a typed name fits. A row of the insurer map is an insurer's, so a name it goes by elsewhere fits
+    too (UHC, Anthem / BCBS), and a line of business beside the name keeps the row of that one alone."""
+    from . import codes, insurer_key
+    kinds = []
+    for kind, words in (("medicare_advantage", r"\bmedicare\s+advantage\b|\bMA\b"), ("commercial", r"\bcommercial\b")):
+        typed, n = re.subn(words, " ", typed, flags=re.I)
+        kinds += [kind] * bool(n)
+    name = " ".join(typed.split())
+    family = insurer_key.family_of(codes.payer_group_kind(name, None)[0], name) if name else None
+    return [p for p in rows if (not kinds or p["payer_kind"] in kinds) and (not name or _like(name, p["payer_group"]) or p["payer_group"] == family)]
+
+
 def _vs_medicare(args: dict, ctx: dict) -> dict:
     """Bigger wins' Raise the rates, and the Contracts page's Every payer against Medicare (GET /api/brief's contracts)."""
     payer = _text(args.get("payer"), 80)
     wins = _wins("contract_levers")
     lev = wins.get("contract_levers") or {"year": None, "payers": []}
     every = lev.get("payers") or []
-    payers = [p for p in every if not payer or _like(payer, p["payer_group"])]
+    mapped = bool(lev.get("months"))       # the insurer map's figures, over its own months (insights.contract_levers)
+    payers = _of_insurer(payer, every) if payer else every
     shown = payers[:MAX_ROWS]
+    every_service, below = ("all_services_pct_of_medicare", "below_medicare_in_these_months") if mapped \
+        else ("all_office_services_pct_of_medicare", "a_year_below_medicare")
     out = {"view": "vs_medicare", "page": "Bigger wins: Raise the rates (and the Contracts page: Every payer against Medicare)",
-           "year": lev.get("year"), "basis": LEVERS_BASIS,
+           **({"months": lev["when"], "basis": "What each insurer's commercial and Medicare Advantage plans allowed from "
+                                               f"{lev['when']}, {LEVERS_MAP_BASIS} Under 0 means it paid above Medicare (the page shows a dash)."}
+              if mapped else {"year": lev.get("year"), "basis": LEVERS_BASIS}),
            "payers": [{"payer": p["payer_group"], "kind": "Medicare Advantage" if p["payer_kind"] == "medicare_advantage" else "commercial",
                        # whole percents, as Bigger wins and the Contracts page draw them (Math.round(p.pct_of_medicare*100))
-                       "lines": p["lines"], "all_office_services_pct_of_medicare": _js_round(100 * p["pct_of_medicare"]),
+                       "lines": p["lines"], every_service: _js_round(100 * p["pct_of_medicare"]),
                        "office_visits_pct_of_medicare": None if p["visit_pct_of_medicare"] is None else _js_round(100 * p["visit_pct_of_medicare"]),
-                       "a_year_below_medicare": _dollars(p["gap_cents"])} for p in shown]}
+                       below: _dollars(p["gap_cents"])} for p in shown]}
     if len(payers) > len(shown):
         out["payers_left_out"] = len(payers) - len(shown)
+    notes = [lev.get("message")]            # (the map's figures are behind the newest analysis, as the pages say)
     if not every:
-        out["message"] = LEVERS_NONE
+        notes.append(LEVERS_UNREAD if mapped else LEVERS_NONE)
+    elif not payers:
+        notes.append(f"No insurer of that name can be compared here. Those that can: {'; '.join(dict.fromkeys(p['payer_group'] for p in every))}.")
+    if any(notes):
+        out["message"] = " ".join(filter(None, notes))
     return out
 
 
@@ -739,8 +768,8 @@ TOOLS = [
                     "type it also gives the Rates tab's one answer for each code. view contracts_table (the Contracts page's "
                     "table): each payer group's usual allowed amount for the table's codes as a share of what Medicare paid "
                     "for the same code and clinician type in the last full year. view vs_medicare (Bigger wins, Raise the "
-                    "rates): each commercial and Medicare Advantage payer's office services as a share of Medicare, and what "
-                    "bringing it up to Medicare would be worth a year. view your_fees (Bigger wins, Your fees): codes whose "
+                    "rates): each insurer's commercial plans, and its Medicare Advantage ones, as a share of Medicare, and what "
+                    "bringing them up to Medicare would be worth a year (one plan at a time: the insurers tool). view your_fees (Bigger wins, Your fees): codes whose "
                     "fee is below what a payer allows, and what that left unpaid. Dollars throughout.",
      "input_schema": {"type": "object", "properties": {
          "view": {"type": "string", "enum": list(RATES_TAKES), "description": "Which page's figures (default code_rates)."},
@@ -748,8 +777,9 @@ TOOLS = [
                    "description": "code_rates: codes, each matched from its start as the Rates tab's Code box matches (99214, "
                                   "17311). contracts_table: some of the table's codes. your_fees: whole codes."},
          "payer": {"type": "string", "description": "An insurer or payer group, or part of its name (Humana, Anthem). code_rates "
-                                                    "matches the insurer as the remittances name it; the other views match the "
-                                                    "payer group."},
+                                                    "matches the insurer as the remittances name it. vs_medicare also knows the other "
+                                                    "names of an insurer (UHC, BCBS), and with Medicare Advantage or commercial after "
+                                                    "the name gives that row alone. The other views match the payer group."},
          "plan": {"type": "string", "description": "code_rates: a plan type, or part of it (PPO, HMO, Medicare Advantage, "
                                                    "Medicaid, Medicare Part B)."},
          "tier": {"type": "string", "enum": list(TIER_WORDS), "description": "contracts_table: physician (default), or "

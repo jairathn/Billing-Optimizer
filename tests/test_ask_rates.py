@@ -147,6 +147,9 @@ def built(tmp_path_factory):
         store.close()
         run_detection(db)
         plant(db)
+        with sqlite3.connect(db) as conn:       # no insurer map: with one, Raise the rates has its figures (tests/test_one_medicare_percent.py)
+            conn.execute("DELETE FROM meta WHERE key LIKE 'imap:%'")
+        conn.close()
     return db
 
 

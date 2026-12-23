@@ -294,17 +294,69 @@ def _dated(text: str) -> str:
 def _said(text: Any, secrets: tuple = (), cap: int = WORDS_CAP) -> Optional[str]:
     """A sentence the rules wrote, as the model may read it: dates as days from today, the item's own claim numbers, check
     and trace tails and row numbers out, then Ask's masker (names the store holds, ids, long numbers)."""
-    t = str(text or "").strip()
+    t = _untyped(str(text or "").strip(), secrets)
     if not t:
         return None
     t = _dated(t)
     for s in secrets:
-        t = re.sub(re.escape(s), "[an id]", t, flags=re.I)
+        if not isinstance(s, _Typed):
+            t = re.sub(re.escape(s), "[an id]", t, flags=re.I)
     t = _TAIL.sub(r"\1 [kept out]", t)
     t = _ROWS.sub("", t)
     t, _n = mask_question(t)
     t = re.sub(r"[ \t]{2,}", " ", t).strip()
     return t if len(t) <= cap else t[:cap].rsplit(" ", 1)[0] + "..."
+
+
+class _Typed(str):
+    """What a person typed on the item, held among its identifiers (_typed): no sentence about the item repeats it."""
+
+
+def _typed(f: dict, page: dict) -> tuple:
+    """The item's note and the notes of its history, longest first: Ask never gives a note, and the state's sentence of an item
+    let go, lost, done or sent quotes one (a person can type a name the store does not hold, which no masker knows). Each
+    also without its first words ("Done: ...", "Billed: ..."), as the sentence quotes it."""
+    out: set[str] = set()
+    for note in [f.get("notes")] + [e.get("note") for e in page.get("events") or [] if isinstance(e, dict)]:
+        words = " ".join(str(note or "").split())
+        out |= {words, words.partition(":")[2].strip()}
+    return tuple(_Typed(w) for w in sorted(out - {""}, key=lambda w: (-len(w), w)))
+
+
+# what a state's sentence says just before it quotes a person's note
+_QUOTES = re.compile(r"\b(?:marked \w+|let go|patient billed|hidden|started) by [^;:]*$", re.I)
+
+
+def _untyped(text: str, secrets: tuple) -> str:
+    """The sentence without a note it quotes. A state's sentence quotes one after a colon ("Let go by A person on Mar 3, 2026:
+    the note"), whole or as far as it goes before it is cut (300 characters). A note of a word or two goes only where a
+    person's act stands before the colon: "no answer by Jun 4: follow up" is the rules' own, whoever typed "follow up"."""
+    from os.path import commonprefix
+    notes = [s for s in secrets if isinstance(s, _Typed)]
+    if not notes:
+        return text
+    t, at = " ".join(text.split()), 0
+    while (at := t.find(": ", at)) >= 0:
+        rest, act = t[at + 2:], bool(_QUOTES.search(t[:at]))
+        held = 0
+        for n in notes:
+            k = len(commonprefix([rest, n]))
+            if k >= 12 or (act and k and (k == len(n) or not re.search(r"\w", rest[k:]))):
+                held = max(held, k)
+        t = t[:at] + (" (with a note, kept out here)" if held else ": ") + rest[held:].lstrip(" " if held else "")
+        at += 2
+    return t
+
+
+def _told(part: dict, key: str, secrets: tuple) -> tuple[Any, Any]:
+    """A verdict's or a step's (headline, the rest) as the panel shows them. Where its sentence quotes a note, both are cut from
+    the sentence without it: the panel's own cut falls at a colon or a full stop, so inside the note."""
+    whole = " ".join(str(part.get(key) or "").split())
+    clean = _untyped(whole, secrets)
+    if clean == whole:
+        return part.get("headline"), part.get("why")
+    from .story import _headline
+    return _headline(clean)
 
 
 def _secrets(*values: Any) -> tuple:
@@ -447,12 +499,12 @@ def _story(f: dict, x: dict, secrets: tuple) -> dict:
                             "headline": f"{STATUS_LABELS.get(f.get('status') or '', f.get('status'))} by {who}" + (f" {when}" if when else "") + ".",
                             "from": "a person's status set since the last analysis; the next analysis works the item out again"},
                 "next_step": {"route": "status", "headline": action, "buttons": _buttons(buttons)}}
+    said, todo = _told(v, "sentence", secrets), _told(nx, "action", secrets)
     verdict = {"state": v.get("state"), "label": v.get("label"), "strength": v.get("strength"),
                "strength_words": _label("features.js", "XP_STRENGTH", v.get("strength")) if v.get("strength") else None,
-               "rule": _said(v.get("rule"), secrets, 120), "headline": _said(v.get("headline"), secrets),
-               "more": _said(v.get("why"), secrets)}
-    step = {"route": nx.get("route"), "who": _said(nx.get("who"), secrets, 120), "headline": _said(nx.get("headline"), secrets),
-            "more": _said(nx.get("why"), secrets), "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
+               "rule": _said(v.get("rule"), secrets, 120), "headline": _said(said[0], secrets), "more": _said(said[1], secrets)}
+    step = {"route": nx.get("route"), "who": _said(nx.get("who"), secrets, 120), "headline": _said(todo[0], secrets),
+            "more": _said(todo[1], secrets), "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
             "buttons": _buttons(nx.get("buttons"), nx),
             "expected_dollars": _dollars(nx.get("expected_cents")), "expected_basis": _said(nx.get("expected_basis"), secrets, 300),
             "appeal_ok": nx.get("appeal_ok"), "appeal_block": nx.get("appeal_block"), "payer_rule": nx.get("payer_rule"),
@@ -709,7 +761,7 @@ def item_answer(fid: str, part: str = "all") -> dict:
                        claim.get("payer_claim_control_number"), claim.get("trace_number"), remit.get("trace_number"),
                        remit.get("source_name"), [h.get("trace_number") for h in page.get("history") or []],
                        [h.get("source_name") for h in page.get("ema") or []], [ln.get("line_control_number") for ln in page.get("lines") or []],
-                       f.get("ema_link"), ema_block.get("links") or [], [r.get("claim_id") for r in ema_block.get("ar") or []])
+                       f.get("ema_link"), ema_block.get("links") or [], [r.get("claim_id") for r in ema_block.get("ar") or []]) + _typed(f, page)
     out = _base(f, secrets)
     nx = ((page.get("explain") or {}).get("next_step") or {}) if isinstance(page.get("explain"), dict) else {}
     want = (lambda p: part in ("all", p))

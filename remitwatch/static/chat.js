@@ -5,6 +5,13 @@
 // back with it and is saved from a link; it is kept nowhere. The button appears only where the site has Ask switched on.
 (function(){
   const KEY = 'rwAsk';
+  // what to ask first, by the screen the person is on: a press asks it
+  const FIRST = {
+    insurers: ['Which insurer pays us the least against Medicare, and on which codes?', 'What does each insurer pay for 99214?',
+               'Is any clinician paid less than the others for the same code?',
+               'Make a Word report on our largest insurer for a contract meeting: what it pays, and where it pays too little.'],
+    other: ['How much is in Work now, by insurer?', 'How are each clinician\'s collections this year?', 'What does each insurer pay for 99214?',
+            'Make a Word document of the ten largest items due this week.']};
   let convo = [], open = false, busy = false;
   try { const s = JSON.parse(sessionStorage.getItem(KEY) || '{}'); convo = Array.isArray(s.convo) ? s.convo.slice(-40) : []; open = !!s.open; } catch(e){ convo = []; }
   function save(){ try { sessionStorage.setItem(KEY, JSON.stringify({convo: convo.slice(-40), open})); } catch(e){ /* private mode: the panel still works on this screen */ } }
@@ -40,7 +47,6 @@
     const close = el('button', 'rw-ask-close', '×'); close.type = 'button'; close.title = 'Close';
     tools.appendChild(clear); tools.appendChild(close); head.appendChild(tools);
     const log = el('div', 'rw-ask-log'); log.setAttribute('aria-live', 'polite');
-    const hint = 'For example: How are each clinician\'s collections this year? How much is in Work now for radiation? What has RemitWatch brought back this month? Make a Word document of the ten largest items due this week.';
     const form = el('form', 'rw-ask-form');
     const input = el('textarea'); input.rows = 2; input.maxLength = 2000; input.placeholder = 'Type a question, then press Enter';
     const send = el('button', null, 'Send'); send.type = 'submit';
@@ -49,7 +55,13 @@
     document.body.appendChild(btn); document.body.appendChild(panel);
     function paint(){
       log.textContent = '';
-      if(!convo.length) log.appendChild(el('div', 'rw-ask-hint', hint));
+      if(!convo.length){
+        const first = el('div', 'rw-ask-hint', 'Ask in your own words, or for a report. For example:');
+        for(const q of FIRST[screen().tab] || FIRST.other){
+          const b = el('button', 'rw-ask-first', q); b.type = 'button'; b.onclick = () => ask(q); first.appendChild(b);
+        }
+        log.appendChild(first);
+      }
       for(const m of convo) log.appendChild(el('div', m.role === 'user' ? 'rw-ask-q' : 'rw-ask-a', m.text));
       log.scrollTop = log.scrollHeight;
     }
@@ -57,9 +69,10 @@
     btn.onclick = () => { open = panel.hidden; panel.hidden = !open; save(); if(open){ log.scrollTop = log.scrollHeight; input.focus(); } };
     close.onclick = () => { open = false; panel.hidden = true; save(); };
     clear.onclick = () => { if(busy) return; convo = []; save(); paint(); input.focus(); };
-    async function ask(){
-      const q = input.value.trim(); if(!q || busy) return;
-      busy = true; send.disabled = true; input.value = '';
+    window.addEventListener('hashchange', () => { if(!convo.length) paint(); });       // (another screen: its own first questions)
+    async function ask(first){
+      const q = first || input.value.trim(); if(!q || busy) return;
+      busy = true; send.disabled = true; if(!first) input.value = '';
       if(!convo.length) log.textContent = '';
       log.appendChild(el('div', 'rw-ask-q', q));
       const out = el('div', 'rw-ask-a rw-ask-wait', 'Looking it up...'); log.appendChild(out); log.scrollTop = log.scrollHeight;

@@ -65,7 +65,8 @@ function rbDraw(){
   const focus = document.activeElement && document.activeElement.id;
   v.innerHTML = `
     <div class="panel rb-head"><h2>Rates</h2>
-      <p class="small muted">What each insurer allows per unit of each code, and what you actually collect, by payer and plan type. From every line a primary payer paid at its full rate${info.last_payment ? `, payments through ${esc(info.last_payment)}` : ''}.</p></div>
+      <p class="small muted">What each insurer allows per unit of each code, and what you actually collect, by payer and plan type. From every line a primary payer paid at its full rate${info.last_payment ? `, payments through ${esc(info.last_payment)}` : ''}.</p>
+      <p class="small">This tab averages every payment under a payer's name. For each plan's price, open <a href="#insurers">Insurers</a>.</p></div>
     <div class="panel rb-bar">
       <label class="small">Code<br><input id="rbCode" list="rbCodes" value="${esc(rb.code)}" placeholder="99214" autocomplete="off"></label>
       <label class="small">Insurer<br><input id="rbPayer" list="rbPayers" value="${esc(rb.payer)}" placeholder="Humana" autocomplete="off"></label>

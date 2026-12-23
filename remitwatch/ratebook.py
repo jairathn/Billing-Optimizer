@@ -3,7 +3,8 @@
 Built from the store's 835 lines, rules only, for the Rates tab. One row per code, payer name and plan type (the claim's
 filing indicator: PPO, HMO, Medicare Advantage, Medicaid ...), over the lines a primary payer paid at its full rate:
 
-  allowed     the payer's own figure for the line (835 AMT*B6): the contract or fee-schedule price.
+  allowed     the payer's own figure for the line (835 AMT*B6): the contract or fee-schedule price. Where a payer gives what it
+              paid as that figure, beside a patient's share, it is read as detection reads it (detect.allowed_with_patient).
   collected   what the insurer paid plus what it put on the patient (every PR adjustment: deductible, coinsurance,
               copay). When the payer kept its word, collected equals allowed to the cent.
   gap         allowed minus collected, with the reason the remittance itself gives. Medicare's 2% sequestration
@@ -31,7 +32,7 @@ import sqlite3
 import statistics
 from datetime import datetime, timezone
 
-VERSION = "4"                   # bump when the tables or the way they are filled change; they are then rebuilt
+VERSION = "5"                   # bump when the tables or the way they are filled change; they are then rebuilt
 INFO_KEY = "ratebook:info"
 ERROR_KEY = "ratebook:error"
 MIN_LINES = 3                   # fewer lines for a code, payer and plan say too little to call it the payer's rate
@@ -164,6 +165,7 @@ def _units(svc05, svc07, charge: int, paid: int, adjusted: int, bill: dict | Non
 
 def build(conn: sqlite3.Connection, log=print) -> dict:
     """Rebuild the rate book from the store. Raises if the reconciliation does not close (nothing is saved then)."""
+    from .detect import allowed_with_patient
     ensure_schema(conn)
     adj: dict[str, list[int]] = {}      # line_key -> [patient share, law adjustments, other named reductions, every adjustment]
     cut: set[str] = set()               # lines the payer cut by its own multiple-procedure rule
@@ -179,6 +181,13 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
             a[1] += cents
         elif reason != CONTRACTUAL:
             a[2] += cents
+    # the lines of a payer that gives what it paid as the amount allowed, with their adjustments
+    repeats: dict[str, list[tuple]] = {}
+    for key, group, reason, cents in conn.execute("""SELECT a.line_key, a.group_code, a.reason_code, COALESCE(a.amount_cents, 0)
+            FROM adjustments a JOIN lines l ON l.line_key = a.line_key
+            WHERE l.allowed_cents > 0 AND l.allowed_cents = l.paid_cents
+              AND a.line_key IN (SELECT line_key FROM adjustments WHERE group_code = 'PR' AND amount_cents > 0)"""):
+        repeats.setdefault(key, []).append((group, reason, cents))
     # this year: the newest year of a date of service no later than its line's payment (review C: one line a payer dated 2099
     # made 2099 this year, and every row's year median none), or than the day of the build for a line with no payment date
     year_row = conn.execute("""SELECT MAX(substr(l.service_date, 1, 4)) FROM lines l
@@ -203,6 +212,8 @@ def build(conn: sqlite3.Connection, log=print) -> dict:
     for key, code, payer, fi, allowed, paid, units, mods, status, yr, billed, charge, pcn, dos in conn.execute(q):
         total_lines += 1
         total_paid += paid
+        if key in repeats:
+            allowed = allowed_with_patient(allowed, charge, repeats[key])
         if not code:
             bucket = BUCKETS[6]
         elif str(status) not in ("1", "19"):       # processed as primary (19: and forwarded to the next payer)

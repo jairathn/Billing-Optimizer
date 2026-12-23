@@ -698,10 +698,20 @@ function batchRows(b, rows){
       <button data-batch="${i}">Open the batch</button></div>`; }).join('');
 }
 function bindBatches(v, b){ v.querySelectorAll('[data-batch]').forEach(bt=>bt.onclick=()=>{ const x = b.batches[Number(bt.dataset.batch)]; if(x) goWork(tdFlagGo({kind:x.kind, payer:x.payer_group, sort:'deadline'}, b)); }); }
+// Insurers against Medicare (brief's contracts): the Insurers page's own figures and months where there is a map of the plans, else
+// the last full year's as they were worked out before there was one. Bigger wins, Contracts and Today say them in the same words
+const vsMedicareOf = c => ({when: c.when || c.year || '', all: c.months ? 'All services' : 'All office services', who: c.months ? 'Insurer' : 'Payer',
+  below: c.months && c.months.n < 12 ? 'Below Medicare in these months' : 'A year below Medicare', year: !c.months || c.months.n >= 12,
+  name: p => c.months ? plansOf(p.payer_group, p.payer_kind) : p.payer_group,      // (a payer's own name said its kind before there was a map)
+  behind: c.message ? `<p class="small">${esc(c.message)}</p>` : '',
+  none: c.months ? 'No insurer can be compared yet. A price is compared once at least 5 payments back it, and an insurer once half of its money is in prices that can be told.'
+    : "No payer to compare yet. This fills in once a full year of remittances for office services is on file, with Medicare's own payments for the same codes to compare with (the rates RemitWatch reads from the 835s)."});
+const plansLink = c => c.months ? '<a href="#insurers" class="small">Each plan and what it pays</a>' : '';
 function winsTeaser(b){
-  const c = (b.contracts.payers||[]).filter(p=>p.gap_cents>0), f = b.fees || {};
+  const c = (b.contracts.payers||[]).filter(p=>p.gap_cents>0), f = b.fees || {}, cw = vsMedicareOf(b.contracts);
   const parts = [];
-  if(c.length) parts.push(`<li><b>Contracts:</b> ${esc(c[0].payer_group)} paid about ${Math.round(c[0].pct_of_medicare*100)}% of Medicare in ${esc(b.contracts.year)}, ${money(c[0].gap_cents)} a year below Medicare${c.length>1?`, and ${c.length-1} more ${c.length-1===1?'payer':'payers'}`:''}.</li>`);
+  const more = new Set(c.map(p=>p.payer_group)).size - 1;       // (an insurer can have two rows: its commercial plans, its Medicare Advantage ones)
+  if(c.length) parts.push(`<li><b>Contracts:</b> ${esc(cw.name(c[0]))} paid about ${Math.round(c[0].pct_of_medicare*100)}% of Medicare ${b.contracts.months ? 'from' : 'in'} ${esc(cw.when)}, ${money(c[0].gap_cents)} ${cw.year ? 'a year ' : ''}below Medicare${more?`, and ${pl(more, cw.who.toLowerCase()).replace(' ', ' more ')}`:''}.</li>`);
   if(f.payment_fee_cents) parts.push(`<li><b>Payment fees:</b> ${money(f.payment_fee_cents)} taken out of payments by payment vendors${f.payment_fee_since?' since '+rwMonth(f.payment_fee_since):''}.</li>`);
   if(f.charge_cap_cents) parts.push(`<li><b>Your fees:</b> ${f.charge_caps.length} ${f.charge_caps.length===1?'code is':'codes are'} billed below what a payer allows, ${money(f.charge_cap_cents)} left unpaid so far${f.charge_caps[0]&&f.charge_caps[0].top_rate_cents?` (${esc(f.charge_caps[0].code)}: your fee ${money2(f.charge_caps[0].charge_cents)}, a payer allows ${money2(f.charge_caps[0].top_rate_cents)})`:''}.</li>`);
   parts.push(`<li><b>January 1, 2027:</b> when a modifier-25 visit and a 0-day procedure fall on the same day, Medicare pays the most expensive service in full and every other service that day at 80%; G2211 becomes modifier B1.</li>`);
@@ -797,16 +807,17 @@ function bindWhatToDo(f, d, seq){
 // ---------------------------------------------------------------- Bigger wins
 async function winsTab(v){
   const b = await brief();
-  const c = b.contracts || {payers:[]}, f = b.fees || {}, causes = (b.causes||[]).slice(0, 10);
+  const c = b.contracts || {payers:[]}, cw = vsMedicareOf(c), f = b.fees || {}, causes = (b.causes||[]).slice(0, 10);
   const trend = x => !x.n_prev ? '' : (x.cents90 > x.cents_prev * 1.15 ? '<span class="sev-high">rising</span>' : (x.cents90 < x.cents_prev * 0.85 ? '<span class="ok">falling</span>' : '<span class="muted">steady</span>'));
   const why = text => `<details class="why-fold"><summary>Why</summary><div class="note">${text}</div></details>`;
   v.innerHTML = `<div class="page-head"><h1 class="page-title">Bigger wins</h1><span class="muted small">Money you fix once and collect on every future claim. None of it is appealed claim by claim, so it never shows up on Today.</span></div>
     <div class="grid two">
       <div class="panel" id="wins-rates"><h2>Raise the rates</h2><div class="small"><b>Next step:</b> get the signed fee schedule for the payers at the top and bring this to the contract talk.</div>
-        ${why(`What each commercial and Medicare Advantage payer allowed for office services in ${esc(c.year||'the last full year')}, as a share of what Medicare paid you for the same codes and volume (100% is Medicare's rate; "office visits" is the 99202 to 99215 codes alone). Below Medicare is a contract question, not an error the site can appeal.`)}
-        <table><thead><tr><th>Payer</th><th class="num">All office services</th><th class="num">Office visits</th><th class="num">A year below Medicare</th></tr></thead>
-        <tbody>${(c.payers||[]).slice(0,8).map(p=>`<tr><td>${esc(p.payer_group)}<div class="small muted">${esc(p.payer_kind==='medicare_advantage'?'Medicare Advantage':'commercial')} · ${Number(p.lines).toLocaleString()} lines</div></td><td class="num ${p.pct_of_medicare<0.9?'sev-high':(p.pct_of_medicare<1?'sev-medium':'ok')}">${Math.round(p.pct_of_medicare*100)}%</td><td class="num">${p.visit_pct_of_medicare!=null?Math.round(p.visit_pct_of_medicare*100)+'%':'–'}</td><td class="num"><b>${p.gap_cents>0?money(p.gap_cents):'–'}</b></td></tr>`).join('')}${(c.payers||[]).length ? '' : `<tr><td colspan="4" class="empty wins-empty">No payer to compare yet. This fills in once a full year of remittances for office services is on file, with Medicare's own payments for the same codes to compare with (the rates RemitWatch reads from the 835s).</td></tr>`}</tbody></table>
-        <a href="#contracts" class="small" id="ratesLink">Rates by code and payer</a></div>
+        ${why(c.months ? `What each insurer's commercial and Medicare Advantage plans allowed from ${esc(cw.when)}, as a share of Medicare's published fee for the same services (100% is Medicare's fee; "office visits" is the 99202 to 99215 codes alone). These are the Insurers page's own figures, added up by insurer. Skin substitutes, drugs and radiation are left out, and so is an insurer when less than half of its money is in services whose price we can tell. Below Medicare is a contract question, not an error the site can appeal.`
+          : `What each commercial and Medicare Advantage payer allowed for office services in ${esc(c.year||'the last full year')}, as a share of what Medicare paid you for the same codes and volume (100% is Medicare's rate; "office visits" is the 99202 to 99215 codes alone). Below Medicare is a contract question, not an error the site can appeal.`)}
+        ${cw.behind}<table><thead><tr><th>${cw.who}</th><th class="num">${cw.all}</th><th class="num">Office visits</th><th class="num">${cw.below}</th></tr></thead>
+        <tbody>${(c.payers||[]).slice(0,8).map(p=>`<tr><td>${esc(p.payer_group)}<div class="small muted">${esc(p.payer_kind==='medicare_advantage'?'Medicare Advantage':'commercial')} · ${Number(p.lines).toLocaleString()} lines</div></td><td class="num ${p.pct_of_medicare<0.9?'sev-high':(p.pct_of_medicare<1?'sev-medium':'ok')}">${Math.round(p.pct_of_medicare*100)}%</td><td class="num">${p.visit_pct_of_medicare!=null?Math.round(p.visit_pct_of_medicare*100)+'%':'–'}</td><td class="num"><b>${p.gap_cents>0?money(p.gap_cents):'–'}</b></td></tr>`).join('')}${(c.payers||[]).length ? '' : `<tr><td colspan="4" class="empty wins-empty">${cw.none}</td></tr>`}</tbody></table>
+        <a href="#contracts" class="small" id="ratesLink">Rates by code and payer</a> ${plansLink(c)}</div>
       <div class="panel" id="wins-2027"><h2>What changes on January 1, 2027</h2>
         <ul class="wins-list"><li><b>Same-day visits:</b> a modifier-25 visit with a 0-day procedure: the most expensive service is paid in full, every other service that day at 80%.</li>
           <li><b>G2211 ends:</b> it becomes modifier B1 on the visit itself. Change the charge setup in EMA before January.</li>

@@ -267,8 +267,8 @@ that item (a status line in its history). A Started the run handed on from a cla
 claim someone was chasing starts Started) keeps its label, but the rules judge it as To do: it expires past its window,
 waits on EMA's follow-up, is done when paid, and its basis says where the Started came from (states.person_started). A
 person's own Started (or Sent, with its faxes) carried to a line's new id (a new signal on the same line, or the same
-claim under its other key) moves to the new id before the states are decided, so it decides the item in the very run that
-carries it (Detector.save). A second payer's bill a person sent (Mark billed sets Sent; their own Started counts too) is never dropped when the second
+claim under its other key) moves to the new id with the save, and the states read it before that, so it decides the item in the very
+run that carries it (Detector.save). A second payer's bill a person sent (Mark billed sets Sent; their own Started counts too) is never dropped when the second
 payer answers. Paid what it owes, to $1, the run closes it as Paid with that payment as its proof (the payer's 835
 lines, else EMA's posting), recovered at what arrived, and the decision log says paid_later:paid_as_second_payer
 (paid_later:settled_by_the_patient when the patient paid the share). Paid less, or nothing, it stays listed at what is
@@ -422,6 +422,25 @@ practice is), in the first run of the week that may send it, after that week's s
 pressed Run the analysis now this week, or the chain ended before the run that sends it. A run that started before
 Sunday midnight sends the week it started in; the next run of the new week sends that week's. Two in one week means
 `REMITWATCH_REPORT_EVERY_DAYS` is set to another number than 7 (it then spaces the email that many days).
+
+**The Insurers page has no figures, or says they are of an earlier day.** The page is made by every analysis on the server, after
+the lists are saved. "Figures of Dec 20. The newer analysis of Dec 22 is not in them" ends with the reason. "The last build stopped
+(...)" names the type of the error; the run's log has it under the step `insurer_map`, with its stack. `TooSlow` is the 60 seconds it
+gives itself, `WrongTotal` a total that did not come out, with the check's name. "Cut off before its end" means that the run was killed
+while it made the map (no memory left, or the server stopped), or that another program held the store: the Data tab's list of runs
+says which. The last good figures stay either way, and the lists are not affected. "That run is not finished yet" and "The insurer map
+is being made now" need a few minutes. "That run made no map, as a run short of time or memory does" needs nothing once: such a run
+puts the map off, for a week at most. When it stays for more than a week, look at the memory figures on the Data tab. "The insurer
+map is made by the next analysis" means that there is none yet: press Sync and analyse now on the Data tab. That press makes it
+even after a build that stopped. Bigger wins, Contracts and Ask show the same figures, and say so too when they are behind. The
+serverless site has no map and says where the server's is.
+
+**A price or a percent on the Insurers page looks wrong.** Open the code on the plan's page: it shows how many payments the price was
+read on, and "the lines behind a price" lists them. The same amounts come from detection's own prices, so an item on the Worklist
+would be wrong in the same way: report the plan, the code and what the insurer's own letter or contract says. Compare months before
+comparing totals: this page counts by the month of the payment, Providers by the day of the visit, and the Rates tab averages every
+payment under a payer's name. Every build counts its lines and its dollars again from the store and saves nothing when they differ,
+so a wrong figure is a wrong reading of a price, not a line left out.
 
 **The Data tab says "The self-checks could not be read just now"** in "Running on its own" while the other panels show.
 The stored self-check summary could not be read; the error is logged under the step `ops:selfcheck` with its stack.
