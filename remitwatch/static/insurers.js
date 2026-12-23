@@ -74,8 +74,14 @@ const imPlanLink = p => imBtn('plan', esc(p.name), {plan: p.plan_id});
 const imFold = (now, key, title, body) => `<details class="dfold" data-fold="${key}"${(now.folds || {})[key] ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
 const imHelp = now => imFold(now, 'how', 'How these figures are worked out', `<p class="im-text">${esc(IM_HOW)}</p>`)
   + imFold(now, 'cannot', 'What the remittances cannot tell', `<p class="im-text">${esc(IM_CANNOT)}</p>`);
-// a small table that does not sort: its headings (a number's begin with '#') and its rows, already drawn
-const imTable = (heads, rows, cls) => `<div class="scroll"><table class="${cls || 'pvt'}"><thead><tr>${heads.map(h => `<th scope="col"${h[0] === '#' ? ' class="num"' : ''}>${h.replace(/^#/, '')}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+// a small table that does not sort: its headings (a number's begin with '#') and its rows, already drawn. On a phone each row
+// is a card named by its first cell (rw.css, table.im-s), where the headings are out of sight: so each other cell carries its
+// own, but for one that only a screen reader hears
+const imTable = (heads, rows, cls) => {
+  const said = heads.map((h, i) => i && !h.includes('sr-only') ? h.replace(/^#|<[^>]*>/g, '').replace(/"/g, '&quot;') : '');
+  const labelled = row => { let i = 0; return row.replace(/<td(?=[ >])/g, td => { const h = said[i++]; return h ? `${td} data-label="${h}"` : td; }); };
+  return `<div class="scroll"><table class="im-s ${cls || 'pvt'}"><thead><tr>${heads.map(h => `<th scope="col"${h[0] === '#' ? ' class="num"' : ''}>${h.replace(/^#/, '')}</th>`).join('')}</tr></thead><tbody>${rows.map(labelled).join('')}</tbody></table></div>`;
+};
 const imNum = html => `<td class="num">${html}</td>`;
 
 /* ------------------------------------------------------------------ tables that sort */

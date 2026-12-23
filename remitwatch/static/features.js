@@ -12,13 +12,33 @@ const FAMILY_LABELS = {downcoding:'Visit downcoding', code_change:'Procedure cod
 const DIM_FILTER = {provider:'provider', payer:'payer', plan:'plan', billed_code:'billed_code', paid_code:'code', code_pair:'code_pair', signal:'signal', month:'month',
   quarter:'quarter', year:'year', modifier:'modifier', pos:'pos', tier:'tier', location:'location', diagnosis:'diagnosis', carc:'carc', payer_kind:'payer_kind',
   code_category:'code_category', level_drop:'level_drop', action:'actionable', handling:'handling', category:'category', status:'status'};
+// the signals and categories each family's list offers to narrow by (which items a family holds, the server decides: api.py FAMILY)
 const FAMILY_BASE = {downcoding:{signal:'DOWNCODE_SVC06,DOWNCODE_VS_BILLED,DOWNCODE_CHARGE,DOWNCODE_LEVEL_REDUCED,DOWNCODE_RATE,DOWNCODE_LINE_SWAP,DOWNCODE_LEVEL_DENIED'},
-  code_change:{signal:'CODE_CHANGED'}, bundling:{category:'bundling'}, denial:{category:'denial'}, underpayment:{category:'underpayment'},
+  code_change:{signal:'CODE_CHANGED,DOWNCODE_SVC06,DOWNCODE_VS_BILLED,DOWNCODE_CHARGE,DOWNCODE_LEVEL_REDUCED,DOWNCODE_RATE,DOWNCODE_LINE_SWAP,DOWNCODE_LEVEL_DENIED'},
+  bundling:{category:'bundling'}, denial:{category:'denial'}, underpayment:{category:'underpayment'},
   all:{category:'downcoding,bundling,denial,underpayment'}};
 const pct = (x, d=1) => x==null ? '–' : (100*x).toFixed(d)+'%';
 const per100 = x => x==null ? '–' : (100*x).toFixed(x<0.01?2:1);
 const blank = (s, alt) => (s===''||s==null) ? `<span class="muted">${alt||'(none)'}</span>` : esc(s);
 const statusScope = () => state.status==='all' ? 'active' : state.status;
+// Open and Expired, on Who & what, Payers & rates, the Downcoding panels and Progress by payer. The server's open money holds
+// what expired, since nobody closed it: Open here is the rest, and Expired stands beside it, so the two add up to it. What the
+// analysis found done or accepted is in neither, whatever its status: its own part, settled (api.py _figure_parts).
+const openOf = r => ({n:(r.open_n||0) - (r.expired_n||0), cents:(r.open_cents||0) - (r.expired_cents||0)});
+const PART_LABELS = {all:'Findings', open:'Open', expired:'Expired', live:'Still appealable', paid:'Paid back', lost:'Lost', owner:'For the owner', settled:'Done or accepted'};
+// a row's dollars without what expired and what is done or accepted: the strong part of its bar, and what the rows go by
+const leftOf = r => (r.cents||0) - (r.expired_cents||0) - (r.settled_cents||0);
+const OPEN_TH = '<th class="num" title="Can still be asked for">Open</th><th class="num" title="Past every date to ask for it">Expired</th>';
+// a figure that opens the list of its own items. The list is asked for by what the figure counts (api.py _figure_sql), so
+// the two hold the same items. `at`: the row it stands in ('' for the whole table); nothing to list, nothing to press
+const figBtn = (text, n, part, at, who) => n ? `<button class="link" data-part="${part}" data-at="${esc(at)}" aria-label="${esc(`${PART_LABELS[part]}${who ? ', ' + who : ''}: ${text}. List them`)}">${esc(text)}</button>` : esc(text);
+// the list behind a figure, under the tables: its heading says which figure, and `o.all` puts the whole list back
+async function figureList(v, panel, o){
+  panel.innerHTML = `<div class="sec-head"><h2 tabindex="-1">${esc(o.title)}</h2>${o.all ? `<button class="small" data-fig-all>${esc(o.allWords)}</button>` : ''}</div><div></div>`;
+  if(o.all) panel.querySelector('[data-fig-all]').onclick = o.all;
+  if(o.go){ const h = panel.querySelector('h2'); h.focus({preventScroll:true}); h.scrollIntoView({block:'start'}); }
+  await findingsTable(v, panel.lastElementChild, {}, {fixed:{figure:JSON.stringify(o.figure), year:'', status:'all'}, options:o.options});
+}
 function post(path, body){ return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})}); }
 
 // ---------------------------------------------------------------- header: the health pill and the alert bell
@@ -80,28 +100,31 @@ async function explorerTab(v){
   const ex = state.ex = Object.assign({family:'downcoding', dim:'provider', dim2:'', payer:'', provider:'', plan:'', code:'', from:'', to:'', metric:'n', pick:null}, state.ex||{});
   const params = {dim:ex.dim, dim2:ex.dim2, family:ex.family, status:statusScope(), year:state.year, payer:ex.payer, provider:ex.provider, plan:ex.plan, code:ex.code, month_from:ex.from, month_to:ex.to};
   const res = await api('/api/breakdown?'+qs(params));
+  const dims = [ex.dim].concat(ex.dim2 ? [ex.dim2] : []), tot = openOf(res.total);
+  if(dims.includes('provider')) state.provNames = Object.assign({}, state.provNames, Object.fromEntries(res.rows.map(r => { const i = dims.indexOf('provider') + 1; return [r['k'+i], r['label'+i]]; })));
+  if(ex.pick && ex.pick.scope !== state.year + '|' + state.status) ex.pick = null;           // another year or status since: that figure is off the page
   if(res.rates_locked && state.ownerKey && typeof pvForget === 'function') pvForget();      // the password this page holds is no longer accepted: stop sending it
   if(state.ownerKey && typeof pvArmIdle === 'function') pvArmIdle();                        // looking at these figures counts as use
   const dimOpts = sel => Object.keys(DIM_LABELS).map(k=>`<option value="${k}" ${sel===k?'selected':''}>${DIM_LABELS[k]}</option>`).join('');
   const chips = [['payer','Payer'],['provider','Provider'],['plan','Plan'],['code','Billed code'],['from','From'],['to','To']].filter(([k])=>ex[k])
     .map(([k,l])=>`<span class="chip">${l}: ${esc(k==='provider'?(state.provNames||{})[ex[k]]||ex[k]:ex[k])} <a data-clear="${k}" style="cursor:pointer">✕</a></span>`).join('');
   v.innerHTML = `<div class="panel"><h2>Who and what: ${FAMILY_LABELS[ex.family]}</h2>
-    <div class="note">Every count sits next to the number of lines billed, so a busy provider or payer is not mistaken for a targeted one. "Per 100" is findings per 100 ${esc(res.rate_scope)}. Click a row to narrow everything to it, and the findings behind it are listed underneath.
+    <div class="note">Every count sits next to the number of lines billed, so a busy provider or payer is not mistaken for a targeted one. "Per 100" is findings per 100 ${esc(res.rate_scope)}. Click a row to narrow everything to it, and the findings behind it are listed underneath; click a figure to list its own findings. Open is what can still be asked for, started and sent findings included. Expired is past every date to ask for it. What is done or accepted is in neither.
       ${res.rates_locked ? '<span class="sev-medium">Lines billed and rates are left out wherever they would show how busy one clinician is. They are kept for the owner and show here once the Providers tab has been opened with the owner\'s password.</span>' : ''}</div>
     <div class="filters">
       <label class="small">Show <select id="exFam">${Object.keys(FAMILY_LABELS).map(k=>`<option value="${k}" ${ex.family===k?'selected':''}>${FAMILY_LABELS[k]}</option>`).join('')}</select></label>
       <label class="small">by <select id="exDim">${dimOpts(ex.dim)}</select></label>
       <label class="small">and by <select id="exDim2"><option value="">(nothing)</option>${dimOpts(ex.dim2)}</select></label>
       <label class="small">from <input id="exFrom" type="month" value="${esc(ex.from)}"></label><label class="small">to <input id="exTo" type="month" value="${esc(ex.to)}"></label>
-      ${ex.dim2?`<label class="small">cells <select id="exMetric"><option value="n" ${ex.metric==='n'?'selected':''}>findings</option><option value="cents" ${ex.metric==='cents'?'selected':''}>dollars</option><option value="rate" ${ex.metric==='rate'?'selected':''}>per 100 lines</option></select></label>`:''}
+      ${ex.dim2?`<label class="small">cells <select id="exMetric">${[['n','findings'],['cents','dollars'],['open','dollars open'],['expired','dollars expired'],['rate','per 100 lines']].map(([k,l])=>`<option value="${k}" ${ex.metric===k?'selected':''}>${l}</option>`).join('')}</select></label>`:''}
       ${chips}
-      <span class="muted small">${res.total.n.toLocaleString()} findings · ${money(res.total.cents)}${res.total_lines?` · ${res.total_lines.toLocaleString()} ${esc(res.rate_scope)}`:''}</span>
+      <span class="muted small" id="exTotal">${res.total.n.toLocaleString()} findings · ${money(res.total.cents)}${res.total.open_n?` · Open ${figBtn(money(tot.cents), tot.n, 'open', '', 'the whole table')} · Expired ${figBtn(money(res.total.expired_cents), res.total.expired_n, 'expired', '', 'the whole table')}`:''}${res.total.settled_n?` · Done or accepted ${figBtn(money(res.total.settled_cents), res.total.settled_n, 'settled', '', 'the whole table')}`:''}${res.total_lines?` · ${res.total_lines.toLocaleString()} ${esc(res.rate_scope)}`:''}</span>
     </div>
     <div id="exBody"></div></div>
-    <div class="panel"><h2>The findings behind it</h2><div id="exTbl"></div></div>`;
+    <div class="panel" id="exBehind"></div>`;
   const body = v.querySelector('#exBody');
-  body.innerHTML = ex.dim2 ? matrixHtml(res, ex) : listHtml(res, ex);
-  const set = (k, val) => { state.ex[k]=val; state.page.explorer=0; render(); };
+  body.innerHTML = (ex.dim2 ? matrixHtml(res, ex) : listHtml(res, ex)) + unlisted(res, ex);
+  const set = (k, val) => { state.ex[k]=val; state.ex.pick=null; state.page.explorer=0; render(); };
   v.querySelector('#exFam').onchange = e => set('family', e.target.value);
   v.querySelector('#exDim').onchange = e => { state.ex.dim2 = state.ex.dim2===e.target.value ? '' : state.ex.dim2; set('dim', e.target.value); };
   v.querySelector('#exDim2').onchange = e => set('dim2', e.target.value===ex.dim ? '' : e.target.value);
@@ -109,45 +132,69 @@ async function explorerTab(v){
   v.querySelector('#exTo').onchange = e => set('to', e.target.value);
   if(v.querySelector('#exMetric')) v.querySelector('#exMetric').onchange = e => set('metric', e.target.value);
   v.querySelectorAll('[data-clear]').forEach(a => a.onclick = () => set(a.dataset.clear, ''));
-  body.querySelectorAll('[data-k1]').forEach(el => el.onclick = () => drill(ex, el.dataset.k1, el.dataset.k2));
-  // findings list for the current scope
-  const base = Object.assign({}, FAMILY_BASE[ex.family]);
-  if(ex.payer) base.payer = ex.payer; if(ex.provider) base.provider = ex.provider; if(ex.plan) base.plan = ex.plan; if(ex.code) base.billed_code = ex.code;
-  await findingsTable(v, v.querySelector('#exTbl'), base);
+  // the findings behind the table, or behind the one figure picked: the choices the table was asked for with, the part, and
+  // the row's own values, so the list holds what the figure counts
+  const list = go => { const k = state.ex.pick, {dim, dim2, ...scope} = params;
+    return figureList(v, v.querySelector('#exBehind'), {go, options:FAMILY_BASE[ex.family], title: k ? `${PART_LABELS[k.part]}: ${k.label}` : 'The findings behind it',
+      figure: Object.assign({page:'who', part: k ? k.part : 'all', keys: k ? k.keys : []}, scope),
+      allWords:'List every finding of the table', all: k ? () => { state.ex.pick = null; state.page.explorer = 0; list(true); } : null}); };
+  const pick = (part, at) => { const r = res.rows[at];         // the list starts whole: what its own boxes narrowed before would leave items of the figure out
+    state.ex.pick = {part, keys: r ? dims.map((d, i) => [d, r['k'+(i+1)]]) : [], scope: state.year + '|' + state.status,
+      label: r ? dims.map((d, i) => `${DIM_LABELS[d]} ${keyLabel(r, i+1)}`).join(', ') : 'the whole table'};
+    state.filt.explorer = {}; state.page.explorer = 0; return list(true); };
+  v.querySelectorAll('[data-part]').forEach(el => el.onclick = e => { e.stopPropagation(); pick(el.dataset.part, el.dataset.at); });
+  body.querySelectorAll('[data-row]').forEach(el => el.onclick = () => { const r = res.rows[el.dataset.row], m = ex.dim2 ? ex.metric : '';
+    if(m==='open' || m==='expired') return pick(m, el.dataset.row);
+    if(!drill(ex, dims, r)) return pick('all', el.dataset.row); });
+  await list();
 }
 function keyLabel(r, i){ const k = r['k'+i]; return r['label'+i] || (k===''||k==null ? '(none)' : String(k)); }
-function drill(ex, k1, k2){
-  const apply = (dim, k) => {
+// Narrow the page to a row, or to a cell of two dimensions. False where the page has nothing to narrow it by (a finding type,
+// a reason code, a row with no value): narrowing to a part of it would list more than was clicked, so the row is listed instead
+function drill(ex, dims, r){
+  const keys = dims.map((d, i) => r['k'+(i+1)]);
+  if(!dims.every((d, i) => ['payer','provider','plan','billed_code','month'].includes(d) && keys[i]!=='' && keys[i]!=null)) return false;
+  dims.forEach((dim, i) => { const k = keys[i];
     if(dim==='payer') state.ex.payer=k; else if(dim==='provider') state.ex.provider=k; else if(dim==='plan') state.ex.plan=k; else if(dim==='billed_code') state.ex.code=k;
-    else if(dim==='month'){ state.ex.from=k; state.ex.to=k; }
-    else { state.filt.explorer = Object.assign({}, state.filt.explorer||{}, {}); }
-  };
-  apply(ex.dim, k1); if(k2!==undefined && ex.dim2) apply(ex.dim2, k2);
+    else { state.ex.from=k; state.ex.to=k; } });
   const next = ['provider','payer','plan','billed_code','code_pair','modifier','month'].find(d => d!==ex.dim && d!==ex.dim2 && !({payer:state.ex.payer, provider:state.ex.provider, plan:state.ex.plan, billed_code:state.ex.code}[d]));
-  if(['payer','provider','plan','billed_code','month'].includes(ex.dim)) state.ex.dim = next || 'code_pair';
-  state.ex.dim2 = ''; state.page.explorer = 0; render();
+  state.ex.dim = next || 'code_pair';
+  state.ex.dim2 = ''; state.ex.pick = null; state.filt.explorer = {}; state.page.explorer = 0; render();
+  return true;
+}
+// The answer holds the rows with the most dollars (api.py breakdown), its totals count every finding: what the others hold is
+// said, or the rows would not add up to the totals and nobody would know why
+function unlisted(res, ex){
+  const of = k => (res.total[k]||0) - res.rows.reduce((a,r)=>a+(r[k]||0), 0), n = of('n');
+  return n > 0 ? `<div class="note">${ex.dim2?'Not drawn':'Not listed'}: ${n.toLocaleString()} finding${n===1?'':'s'} (${money(of('cents'))}) in the ${ex.dim2?'cells':'rows'} with the fewest dollars${ex.dim2?', so a dot can be one of them':''}. The totals count every finding. Narrow Who & what to see the rest.</div>` : '';
 }
 function listHtml(res, ex){
   const max = Math.max(1, ...res.rows.map(r=>r.cents));
   const hasRate = res.denominator_for >= 1;
-  return `<table><thead><tr><th>${DIM_LABELS[ex.dim]}</th><th class="num">Findings</th>${hasRate?'<th class="num">Lines billed</th><th class="num">Per 100</th>':''}<th class="num">Dollars</th><th style="width:16%"></th><th class="num">Open</th><th class="num">Still appealable</th><th class="num">Paid back</th><th class="num">Lost</th></tr></thead>
-    <tbody>${res.rows.map(r=>`<tr class="row" data-k1="${esc(r.k1==null?'':r.k1)}"><td>${blank(keyLabel(r,1))}${ex.dim==='provider'&&r.k1?` <span class="muted small">${esc(r.k1)}</span>`:''}</td><td class="num">${r.n.toLocaleString()}</td>
+  return `<table><thead><tr><th>${DIM_LABELS[ex.dim]}</th><th class="num">Findings</th>${hasRate?'<th class="num">Lines billed</th><th class="num">Per 100</th>':''}<th class="num">Dollars</th><th style="width:14%"></th>${OPEN_TH}<th class="num">Still appealable</th><th class="num">Paid back</th><th class="num">Lost</th></tr></thead>
+    <tbody>${res.rows.map((r,i)=>{ const o = openOf(r), of = keyLabel(r,1), fig = (text, n, part) => figBtn(text, n, part, i, of), wide = x => (100*x/max).toFixed(1); return `<tr class="row" data-row="${i}"><td>${blank(of)}${ex.dim==='provider'&&r.k1?` <span class="muted small">${esc(r.k1)}</span>`:''}</td><td class="num">${fig(r.n.toLocaleString(), r.n, 'all')}</td>
       ${hasRate?`<td class="num">${r.lines==null?'–':r.lines.toLocaleString()}</td><td class="num"><b>${per100(r.rate)}</b></td>`:''}
-      <td class="num">${money(r.cents)}</td><td><div class="bar"><i style="width:${Math.round(100*r.cents/max)}%"></i></div></td>
-      <td class="num">${money(r.open_cents)}</td><td class="num">${money(r.live_cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${r.lost_n||0}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No findings in this view.</td></tr>'}</tbody></table>`;
+      <td class="num">${money(r.cents)}</td><td><div class="bar two" title="${esc(`${money(r.cents)}, ${money(r.expired_cents)} of it expired, ${money(r.settled_cents)} done or accepted`)}"><i style="width:${wide(leftOf(r))}%"></i><i class="gone" style="width:${wide(r.cents-leftOf(r))}%"></i></div></td>
+      <td class="num">${fig(money(o.cents), o.n, 'open')}</td><td class="num">${fig(money(r.expired_cents), r.expired_n, 'expired')}</td><td class="num">${fig(money(r.live_cents), r.live_n, 'live')}</td><td class="num">${fig(money(r.recovered_cents), r.resolved_n, 'paid')}</td><td class="num">${fig((r.lost_n||0).toLocaleString(), r.lost_n, 'lost')}</td></tr>`; }).join('') || '<tr><td colspan="11" class="muted">No findings in this view.</td></tr>'}</tbody></table>`;
 }
 function matrixHtml(res, ex){
   const rowTot = {}, colTot = {}, cell = {}, lab1 = {}, lab2 = {};
-  res.rows.forEach(r => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2); rowTot[a]=(rowTot[a]||0)+r.cents; colTot[b]=(colTot[b]||0)+r.cents; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
+  // the largest first by their money without what expired and what is done or accepted, as the list goes; where the cells show what
+  // expired, by that
+  res.rows.forEach((r, i) => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2), left=ex.metric==='expired' ? r.expired_cents||0 : leftOf(r); r.at=i; rowTot[a]=(rowTot[a]||0)+left; colTot[b]=(colTot[b]||0)+left; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
   const timeDims = ['month','quarter','year'];
   const order = (tot, dim, n) => timeDims.includes(dim) ? Object.keys(tot).sort().slice(-n) : Object.keys(tot).sort((x,y)=>tot[y]-tot[x]).slice(0,n);
   const rowsK = order(rowTot, ex.dim, 25), colsK = order(colTot, ex.dim2, 12);
-  const val = r => !r ? null : (ex.metric==='cents' ? r.cents : (ex.metric==='rate' ? r.rate : r.n));
+  // not every row and column may fit: said under the table, or money in one that is left out would be missed in silence
+  const cut = [[rowsK, rowTot, 'rows'], [colsK, colTot, 'columns']].filter(([drawn, tot]) => drawn.length < Object.keys(tot).length).map(([drawn, tot, what]) => `${drawn.length} of ${Object.keys(tot).length} ${what}`).join(' and ');
+  const dollars = {cents:r=>r.cents, open:r=>openOf(r).cents, expired:r=>r.expired_cents||0}[ex.metric];
+  const val = r => !r ? null : (dollars ? dollars(r) : (ex.metric==='rate' ? r.rate : r.n));
   const all = rowsK.flatMap(a=>colsK.map(b=>val(cell[a+'\u0001'+b]))).filter(x=>x!=null); const max = Math.max(1e-9, ...all);
-  const show = x => x==null ? '' : (ex.metric==='cents' ? money(x) : (ex.metric==='rate' ? per100(x) : x.toLocaleString()));
-  return `<div style="overflow:auto"><table class="heat"><thead><tr><th>${DIM_LABELS[ex.dim]} \\ ${DIM_LABELS[ex.dim2]}</th>${colsK.map(b=>`<th class="num">${esc(lab2[b])}</th>`).join('')}</tr></thead>
+  const show = x => x==null ? '' : (dollars ? money(x) : (ex.metric==='rate' ? per100(x) : x.toLocaleString()));
+  return `<div class="scroll"><table class="heat"><thead><tr><th>${DIM_LABELS[ex.dim]} \\ ${DIM_LABELS[ex.dim2]}</th>${colsK.map(b=>`<th class="num">${esc(lab2[b])}</th>`).join('')}</tr></thead>
     <tbody>${rowsK.map(a=>`<tr><td style="text-align:left">${esc(lab1[a])}</td>${colsK.map(b=>{ const r=cell[a+'\u0001'+b], x=val(r); if(x==null) return '<td class="muted">·</td>';
-      return `<td class="row" data-k1="${esc(a)}" data-k2="${esc(b)}" title="${r.n} findings, ${money(r.cents)}${r.lines?', '+r.lines.toLocaleString()+' lines':''}" style="cursor:pointer;background:color-mix(in srgb, var(--accent) ${Math.round(8+50*x/max)}%, transparent)">${show(x)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+      return `<td class="row" data-row="${r.at}" title="${esc(`${r.n} findings, ${money(r.cents)} (open ${money(openOf(r).cents)}, expired ${money(r.expired_cents)}, done or accepted ${money(r.settled_cents)})${r.lines?', '+r.lines.toLocaleString()+' lines':''}`)}" style="cursor:pointer;background:color-mix(in srgb, var(--accent) ${Math.round(8+50*x/max)}%, transparent)">${show(x)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    ${cut?`<div class="note">Drawn: ${cut}. Narrow Who & what to see the rest.</div>`:''}
     ${ex.metric==='rate'&&res.denominator_for<2?'<div class="note">Lines billed are not tracked for this pair of dimensions, so a rate cannot be shown; switch cells to findings or dollars.</div>':''}`;
 }
 
@@ -158,7 +205,7 @@ async function downcodeWho(el, o){
   const [prov, plan, pair, q, mx] = await Promise.all(['provider','plan','code_pair','quarter'].map(d=>api('/api/breakdown?'+qs(Object.assign({dim:d}, p)))).concat([api('/api/breakdown?'+qs(Object.assign({dim:'provider', dim2:'payer'}, p)))]));
   state.provNames = Object.fromEntries(prov.rows.map(r=>[r.k1, r.label1]));
   const tbl = (res, label, n=8) => { const rate = res.denominator_for >= 1;
-    return `<table><thead><tr><th>${label}</th><th class="num">Lines</th>${rate?'<th class="num">Per 100 visits</th>':''}<th class="num">Dollars</th></tr></thead><tbody>${res.rows.slice(0,n).map(r=>`<tr><td>${blank(keyLabel(r,1))}</td><td class="num">${r.n}</td>${rate?`<td class="num">${per100(r.rate)}</td>`:''}<td class="num">${money(r.cents)}</td></tr>`).join('')}</tbody></table>`; };
+    return `<table><thead><tr><th>${label}</th><th class="num">Lines</th>${rate?'<th class="num">Per 100 visits</th>':''}${OPEN_TH}</tr></thead><tbody>${res.rows.slice(0,n).map(r=>`<tr><td>${blank(keyLabel(r,1))}</td><td class="num">${r.n}</td>${rate?`<td class="num">${per100(r.rate)}</td>`:''}<td class="num">${money(openOf(r).cents)}</td><td class="num">${money(r.expired_cents)}</td></tr>`).join('')}</tbody></table>`; };
   const qr = q.rows.slice().sort((a,b)=>String(a.k1).localeCompare(String(b.k1)));
   el.innerHTML = `<div class="grid two">
     <div class="panel"><h2>Who is being downcoded</h2>${tbl(prov,'Provider')}</div>
@@ -192,12 +239,12 @@ async function progressTab(v){
       <div class="panel"><h2>Share paid back, by month of the first payment</h2><div class="note">Of what went wrong in each month, how much has been paid back so far, worked or not. Recent months are still in play.</div><canvas id="cCoh"></canvas></div>
     </div>
     <div class="panel"><h2>Downcoded visits per 100, by payer</h2><div class="note">The fight in one chart. A payer's line going to zero means it stopped; a line coming back is what the alerts watch for.</div><canvas id="cDcRate"></canvas></div>
-    <div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th class="num">Findings</th><th class="num">Identified</th><th class="num">Paid back</th><th class="num">Paid later</th><th class="num">Avg days to payment</th><th class="num">Being worked</th><th class="num">Lost</th><th class="num">Open</th><th class="num">Still appealable</th></tr></thead>
-      <tbody>${p.by_payer.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="num">${r.n.toLocaleString()}</td><td class="num">${money(r.cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${pct(r.resolved_n/r.n,0)}</td><td class="num">${r.avg_days==null?'–':r.avg_days}</td><td class="num">${r.working_n}</td><td class="num">${r.lost_n}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.live_cents)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th class="num">Findings</th><th class="num">Identified</th><th class="num">Paid back</th><th class="num">Paid later</th><th class="num">Avg days to payment</th><th class="num">Being worked</th><th class="num">Lost</th>${OPEN_TH}<th class="num">Still appealable</th></tr></thead>
+      <tbody>${p.by_payer.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="num">${r.n.toLocaleString()}</td><td class="num">${money(r.cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${pct(r.resolved_n/r.n,0)}</td><td class="num">${r.avg_days==null?'–':r.avg_days}</td><td class="num">${r.working_n}</td><td class="num">${r.lost_n}</td><td class="num">${money(openOf(r).cents)}</td><td class="num">${money(r.expired_cents)}</td><td class="num">${money(r.live_cents)}</td></tr>`).join('')}</tbody></table></div>
     <div class="panel"><h2>Activity</h2><table class="small"><thead><tr><th>When</th><th>What</th><th>Payer</th><th>Finding</th><th class="num">Amount</th><th>By</th></tr></thead>
       <tbody>${p.events.map(e=>`<tr class="row" data-id="${esc(e.finding_id)}"><td>${esc(atTime(e.at))}</td><td>${eventWhat(e)}${e.kind==='paid_on_later_remit'?' (paid on a later remit)':''}</td><td>${esc(e.payer_group||'')}</td><td>${esc(e.signal||'')} ${esc(e.procedure_code||'')}</td><td class="num">${money2(e.amount_cents)}</td><td>${esc(e.actor||'')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No status changes yet. Mark findings appealed, resolved or lost from their detail panel and they show up here.</td></tr>'}</tbody></table></div>`;
   // each card opens the Worklist list of its own number
-  const KPI_GO = {working:{status:'in_progress,appealed', deadline:'', sort:'deadline'}, open:{deadline:'valid', sort:'deadline'}, closed:{deadline:'expired', sort:'deadline'}};
+  const KPI_GO = {working:{status:'in_progress,appealed', deadline:'', sort:'deadline'}, open:{state:'window_open', deadline:'', sort:'deadline'}, closed:{state:'window_closed', deadline:'', sort:'deadline'}};
   v.querySelectorAll('.kpi').forEach(k=>k.onclick=()=>{ const go = KPI_GO[k.dataset.go]; if(go) goWork(go); });
   v.querySelectorAll('tr.row[data-p]').forEach(tr=>tr.onclick=()=>{ state.tab='explorer'; state.ex={family:'all', dim:'signal', dim2:'', payer:tr.dataset.p}; render(); });
   v.querySelectorAll('tr.row[data-id]').forEach(tr=>tr.onclick=()=>openDetail(tr.dataset.id));
@@ -287,13 +334,14 @@ function drawerExtras(f, r){
   const openWindow = !f.appeal_deadline || f.appeal_deadline >= today;
   // the same rule as Today's step and the list it opens: a filing date on file that has not passed
   const site = typeof siteDay === 'function' ? siteDay() : today;       // the day the lists use, not the browser's
-  const datedOpen = !!f.appeal_deadline && f.appeal_deadline >= site;
+  // never on a claim filed too late (Expired): the days to send an appeal of it still run, and nothing sent by then can win it
+  const datedOpen = f.work_state !== 'expired' && !!f.appeal_deadline && f.appeal_deadline >= site;
   const wroteOff = f.written_off_cents ? `<div class="note sev-medium"><b>Written off in EMA.</b> ${money2(f.written_off_cents)} of the money in dispute on this ${f.line_key ? 'line' : 'claim'} is written off (or moved to the patient) in EMA${f.written_off_on ? ', as of ' + esc(f.written_off_on) : ''}${!['open','in_progress'].includes(f.status) ? '.' : datedOpen ? '. The payer can still be asked for it: work it, and reverse the write-off in EMA when the payer pays.' : f.appeal_deadline ? '. Its filing window has closed.' : '. No filing date is on file for it: check the payer\'s rules before working it.'}</div>` : '';
   const notes = `${f.stale?'<div class="note sev-medium">The current rules no longer produce this finding. It is kept because someone worked it.</div>':''}${wroteOff}${why}${windows}${later}`;
   const history = (r.events||[]).length?`<h3 class="small">History</h3><table class="small"><tbody>${r.events.map(e=>`<tr><td>${esc(atTime(e.at))}</td><td>${eventWhat(e)}</td><td>${money2(e.amount_cents)}</td><td>${e.by ? 'by ' + esc(e.by) : esc(e.actor||'')}</td><td>${esc(e.note||'')}</td></tr>`).join('')}</tbody></table>`:'';
   const factsHtml = `${claims}
     <table class="small">${facts.map(([k,val])=>`<tr><td>${k}</td><td>${esc(val)}</td></tr>`).join('')}
-      <tr><td>Filing window</td><td>${f.appeal_deadline?'by <b>'+esc(typeof longDate === 'function' ? longDate(f.appeal_deadline) : f.appeal_deadline)+'</b>. ':''}${esc(f.deadline_basis||'')}</td></tr></table>${history}`;
+      <tr><td>Filing window</td><td>${!f.appeal_deadline ? '' : f.work_state === 'expired' && f.appeal_deadline >= site ? 'closed. ' : 'by <b>'+esc(typeof longDate === 'function' ? longDate(f.appeal_deadline) : f.appeal_deadline)+'</b>. '}${esc(f.deadline_basis||'')}</td></tr></table>${history}`;
   const ema = typeof state !== 'undefined' && !!(state.meta && (state.meta.modmed || state.meta.uploads));     // no page state when evaluated on its own
   const byHand = ema && !state.meta.modmed;         // no API yet: the note uploaded from EMA on the Upload page
   const builder = f.claim_key ? `${ema ? `<div class="filters" style="margin-bottom:6px"><button id="noteEma">${byHand ? 'Use the note uploaded from EMA and build the packet' : 'Get the note from EMA and build the packet'}</button>${byHand ? ' <a class="small" href="/upload">Upload notes</a>' : ''}</div><div id="emaMsg" class="small muted"></div>` : ''}<div class="note">${ema ? 'Or attach' : 'Attach'} the note for this date of service (PDF, Word or text) or paste it. The review checks the note against the CPT rules that decide this dispute, quotes it word for word, and tells you plainly when the note does not support an appeal. The result is one PDF: letter, review, remittance evidence and the note.</div>
@@ -1161,7 +1209,7 @@ async function xpFaxPreview(f, packets, d){
     // the one answer a person may give where there is one: still unpaid in EMA, the code went out as billed, or it was
     // checked and is still unpaid (EMA shows it settled, or the archive shows it likely paid)
     const answer = {stale: ['Still unpaid in EMA: fax it anyway', 'stale_ok'], check_code: ['It went out as billed: fax it', 'confirmed'],
-      check_first: ['Checked: still unpaid, fax it', 'checked']}[res.code];
+      check_first: ['Checked: still unpaid, fax it', 'checked'], check_plan: ['The longer window covers it: fax it', 'plan_checked']}[res.code];
     if(answer){
       const again = document.createElement('button'); again.textContent = answer[0]; again.id = 'xpAgain';
       again.onclick = () => { said[answer[1]] = true; again.remove(); go(); };
@@ -1251,7 +1299,12 @@ function panelDue(f, x){
   if(['done', 'accepted'].includes(ws)) return {label: 'Due', day: null, words: 'Nothing due', now: false};
   const day = nx.deadline || f.appeal_deadline;
   if(!day) return {label: 'Due', day: null, words: 'No date', now: false};
-  if(ws === 'expired') return {label: 'Window closed', day, words: '', now: false};
+  // an expired item: the day its last window closed, as its row says (rowDay), never our own earlier target. A longer window of the
+  // payer's may still cover it (f.longer, states.longer_mark): the day that one would close beside it
+  // the state by the item's own rule while a day of its own is still ahead: why, never "closed" on a day to come (desk.js lostWhy)
+  if(ws === 'expired'){ const lw = f.longer, lost = typeof lostWhy === 'function' ? lostWhy(Object.assign({}, f, {work_state: ws})) : '', shut = typeof rowDay === 'function' ? (rowDay(f) || {}).d : null;
+    if(lost) return {label: 'Window closed', day: null, words: lost[0].toUpperCase() + lost.slice(1), now: false};
+    return {label: 'Window closed', day: shut || day, words: lw ? `a longer one may be open until ${longDate(lw.until)}` : '', now: false}; }
   const c = closesText(day);
   return {label: 'Due', day, words: c.text, now: c.cls === 'due-now'};
 }

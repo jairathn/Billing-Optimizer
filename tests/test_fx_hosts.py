@@ -840,15 +840,16 @@ def test_the_regulation_reads_a_status_from_before_run_ids_once(sc_store):
 # drawer recomputes the live state on the connection it is given. The dashboard's copy did not carry the table, so on
 # Vercel the drawer's proof named the whole payment where the server names what is left of it.
 
-def _taken_world(tmp_path, kind):
+def _taken_world(tmp_path, kind, visits):
     """F1's case: C017's 99214 is denied (missing information, April 15); the corrected claim C024 is paid $117.60
     (May 20); in August the payer withholds $30.00 naming C024 from a check that pays another patient, a recoupment under
-    $500 that took the payment only in part, so no item of its own carries it."""
+    $500 that took the payment only in part. `visits`: the payer's other payments of the code. With 3 nothing says what it
+    usually allows, so no item of its own carries the part taken; with 25 one does (the owner's decision of 23 Dec 2026)."""
     from tests.review3.r3helpers import visit_denied_line, visit_paid
     from tests.test_features import clean_visits
     from tests.test_fx_ledger import BILL, OTHER, World
     w = World(tmp_path, kind)
-    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301")
+    w.remit(clean_visits(1, visits, "99214", "223.65", "117.60"), "20260301")
     w.remit([visit_denied_line(f"{BILL}C017", carc="16")], "20260415")
     w.remit([visit_paid(f"{BILL}C024", payer_ctl="PC300B")], "20260520")
     w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260803",
@@ -857,11 +858,13 @@ def _taken_world(tmp_path, kind):
     return w, BILL
 
 
-def test_the_drawer_names_the_same_proof_on_the_server_and_on_the_dashboards_copy(tmp_path, kind):
-    """F1's need test, as written: the denial is done on what is left of C024's payment, $87.60, and the drawer says
-    the same on the store and on the dashboard's copy."""
+@pytest.mark.parametrize("visits,cents", [(3, 8760), (25, 11760)], ids=["no item for the part taken", "an item for it"])
+def test_the_drawer_names_the_same_proof_on_the_server_and_on_the_dashboards_copy(tmp_path, kind, visits, cents):
+    """F1's need test: the denial is done on what is left of C024's payment, $87.60, and the drawer says the same on the
+    store and on the dashboard's copy. Where an item of its own carries the $30.00 taken, the denial is done on the whole
+    $117.60, on both."""
     from remitwatch import story
-    w, bill = _taken_world(tmp_path, kind)
+    w, bill = _taken_world(tmp_path, kind, visits)
     (f,) = w.rows(f"patient_control_number = '{bill}C017' AND COALESCE(stale, 0) = 0")
     copy = str(tmp_path / "serving.sqlite")
     cloud.build_serving(w.store.conn, copy)
@@ -872,21 +875,22 @@ def test_the_drawer_names_the_same_proof_on_the_server_and_on_the_dashboards_cop
             st = story.explain(conn, f["finding_id"], today="2026-09-20")["state"]
             proof = st.get("proof") or {}
             got[where] = (st["work_state"], proof.get("cents"), proof.get("text"))
-        assert got["store"][0] == "done" and got["store"][1] == 8760, got["store"]
+        assert got["store"][0] == "done" and got["store"][1] == cents, got["store"]
         assert got["dashboard's copy"] == got["store"], f"the drawer names another proof on the dashboard's copy: {got}"
     finally:
         served.close()
         w.store.close()
 
 
-def test_the_dashboards_copy_carries_the_takebacks_of_its_own_lines_only_and_as_the_store_defines_them(tmp_path, kind):
+@pytest.mark.parametrize("visits,listed", [(3, 0), (25, 1)], ids=["no item for the part taken", "an item for it"])
+def test_the_dashboards_copy_carries_the_takebacks_of_its_own_lines_only_and_as_the_store_defines_them(tmp_path, kind, visits, listed):
     """The copy holds ledger_taken's rows for the lines it holds, every column as the store has it (the 'listed' mark
     included), and none for a line it does not hold. A store with no ledger_taken (one no detection of this release
     has run on yet) still makes its copy, without the table, as before."""
-    w, bill = _taken_world(tmp_path, kind)
+    w, bill = _taken_world(tmp_path, kind, visits)
     c = w.store.conn
     mine = [tuple(r) for r in c.execute("SELECT line_key, taken_cents, taken_on, standing_cents, listed FROM ledger_taken")]
-    assert mine and all(r[1] > 0 for r in mine), mine
+    assert mine and all(r[1] > 0 and r[4] == listed for r in mine), mine
     # a takeback of a clean visit's payment (a line with no item, so not in the copy): invented, written beside F1's rows
     (other,) = c.execute(f"""SELECT l.line_key FROM lines l JOIN claims cl ON cl.claim_key = l.claim_key
                              WHERE cl.patient_control_number NOT LIKE '{bill}%' AND l.line_key NOT IN

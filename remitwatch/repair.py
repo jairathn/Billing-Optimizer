@@ -609,9 +609,10 @@ def note_killed_runs(registry: Registry, killed: list[dict], repaired: dict | No
     stopping at one step (each killed run counts once, under its own id). Saved at once: this run may be stopped too,
     and its markers are gone once found."""
     for k in killed:
-        target = f"step:{k.get('last_step') or 'unknown'}"
-        e = registry.failed("killed_run", target, None, reason=f"run {k.get('run_id')} stopped during {k.get('last_step')}",
-                            hold=False, run_id=str(k.get("run_id") or "") or None)
+        target = f"step:{k.get('last_step') or NO_STEP}"
+        who = f"run {k['run_id']}" if k.get("run_id") else "a run known only by the lock it left"
+        where = f"during {k['last_step']}" if k.get("last_step") else "before it noted any step"
+        e = registry.failed("killed_run", target, None, reason=f"{who} stopped {where}", hold=False, run_id=str(k.get("run_id") or "") or None)
         if k.get("started_at"):
             e["last_kill_started"] = max(str(k["started_at"]), str(e.get("last_kill_started") or ""))
         registry.record("killed_run", target, "repaired" if repaired else "noted", attempt=e["attempts"],
@@ -624,6 +625,16 @@ def note_killed_runs(registry: Registry, killed: list[dict], repaired: dict | No
     if killed:
         registry.save()
     return len(killed)
+
+
+NO_STEP = "unknown"                 # the step of a killed run nobody can name: it was killed before its log noted one
+
+
+def _went_past(entry: dict, passed: Iterable[str]) -> bool:
+    """Whether a run that finished, having passed these steps, went past the step of a killed run's count: the step's name
+    is among them, or nobody knows the step, which any run that finished went past (no run passes a step of that name)."""
+    step = str(entry.get("target", "")).split(":", 1)[-1]
+    return step in passed or (step == NO_STEP and bool(passed))
 
 
 def _step_names(steps: Iterable[Any]) -> set[str]:
@@ -643,7 +654,7 @@ def note_run_finished(registry: Registry, last_step_ok: Iterable[Any] = ()) -> N
     are: only the steps that went well count)."""
     passed = _step_names(last_step_ok)
     for e in list(registry.state["entries"].values()):
-        if e.get("remedy") == "killed_run" and str(e.get("target", "")).split(":", 1)[-1] in passed:
+        if e.get("remedy") == "killed_run" and _went_past(e, passed):
             registry.succeeded("killed_run", e["target"])
 
 
@@ -657,11 +668,9 @@ def clear_killed_by_index(registry: Registry, sink: Any = None) -> int:
     runs = runlog.read_index(sink)
     n = 0
     for e in entries:
-        step = str(e.get("target", "")).split(":", 1)[-1]
         since = str(e.get("last_kill_started") or e.get("last_at") or "")
         for r in runs:
-            if (r.get("outcome") in ("ok", "partial", "safe_mode") and str(r.get("started_at") or "") > since
-                    and step in (r.get("steps_ok") or [])):
+            if r.get("outcome") in runlog.FINISHED and str(r.get("started_at") or "") > since and _went_past(e, r.get("steps_ok") or []):
                 registry.succeeded("killed_run", e["target"], after={"status": "ok", "passed_by": r.get("run_id")})
                 n += 1
                 break

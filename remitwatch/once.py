@@ -182,8 +182,10 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
     Pooling only the takeback's own services absorbs how the ledger spread one recoupment over the lines it names; another
     code's payment on the same bill and day is never a payment of the service (a split claim's other payer claim number, a
     reprocessing that paid something else). Else, where EMA's postings of every service's lines (the bill, the day, its
-    codes) hold at least its newest full payment from that company with nothing open, and at least one takeback is posted:
-    EMA's books are the proof ({'kind': 'ema', ...}), the difference with the 835s named. A recoupment naming the bill that
+    codes) hold at least its newest full payment from that company with nothing open, and no takeback the 835s show of
+    these payments is missing there (_not_taken_back): EMA's books are the proof ({'kind': 'ema', ...}), the difference with the 835s
+    named. A takeback nobody posted leaves its payment standing in EMA while the payer has the money (Medicare's J1: the payment
+    and what it withheld of it came on one $0 check, and EMA holds the payment). A recoupment naming the bill that
     the ledger could not apply (money taken beyond the payments on file) stops it: the payer took more than this netting
     can see. None otherwise: the takeback is work, or waits under the reprocessing's denial (listed_once)."""
     if not bill or not comp:
@@ -194,6 +196,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
             return None
     rows = _bill_lines(det).get(bill, ())
     svcs: list[tuple[str, set]] = []             # (day, codes): one per service taken back
+    own: set[tuple] = set()                      # (day, code) of the payments taken back themselves, without what replaced them
     replaced: dict[str, set] = defaultdict(set)
     seen: set = set()
     for p in takes:
@@ -207,6 +210,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
         if new:
             replaced[code] |= new
         codes = _codes(p) | new
+        own |= {(day, c) for c in _codes(p)}
         for i, (d, cs) in enumerate(svcs):
             if d == day and cs & codes:
                 svcs[i] = (d, cs | codes)
@@ -218,6 +222,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
     standing = getattr(det, "standing", None) or {}
     keys: set = set()
     net = full = paid = 0
+    theirs: list[dict] = []                      # the payments taken back, and every other the 835s show of those codes
     last = ""
     fulls: list[int] = []
     again = short_once = bare = False
@@ -242,6 +247,7 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
         short_once = short_once or (s_net < s_full - TOLERANCE_CENTS and len(procs) < 2)
         keys |= set(procs)
         full, net, paid = full + s_full, net + s_net, paid + sum(procs.values())
+        theirs += [l for l in pays if any((day, c) in own for c in _codes(l))]
         fulls.append(s_full)
         last = max(last, when[k])
     out = {"net_cents": net, "full_cents": full, "processings": len(keys), "newest_on": last or None, "paid_cents": paid,
@@ -258,9 +264,46 @@ def correction_net(det, bill: str | None, takes: Iterable[dict], comp: str | Non
         if not ema or ema["held_cents"] < s_full - TOLERANCE_CENTS or ema["open_cents"] > 0:
             return None
         held, taken = held + ema["held_cents"], taken + ema["taken_cents"]
-    if taken <= 0:
-        return None
+    if taken <= 0 or _not_taken_back(det, bill, own, theirs, comp) > TOLERANCE_CENTS:
+        return None                              # a takeback EMA has not posted: its books hold money the payer has
     return dict(out, kind="ema", ema_cents=held, ema_taken_cents=taken, gap_cents=held - net)
+
+
+def _not_taken_back(det, bill: str, own: set, pays: list, comp: str) -> int:
+    """What EMA's books hold of these payments (`pays`, of the (day of service, code) in `own`) that the payer has taken back, or less than
+    zero: what EMA posted from the company under the remittances that paid them or took them back, beyond what those left of them. Compared as
+    sums, never by counting takebacks: EMA shows none where it posted a payment and its takeback as one amount, or where a person left both
+    out, and one posted under another number is a takeback all the same (the readers of 23 Dec 2026: settled money came back as work). A
+    remittance whose takeback EMA posted in full is right as it is, whatever a person posted there since: money posted again that no 835
+    explains. So is money under a number the 835s do not show for these payments (a paper check): only what was taken off there, more than
+    was put on under the same number, is a takeback. What replaced a code that was taken back is no part of this: a takeback of it is on an
+    item of its own."""
+    keys, took, paid = {l["line_key"] for l in pays}, defaultdict(int), defaultdict(int)
+    for p, day, cents, _entry in (*(getattr(det, "plb_took", None) or ()), *(getattr(det, "rev_took", None) or ())):
+        if p["line_key"] in keys:
+            took[str(day or "")[:10]] += int(cents or 0)
+    for l in pays:
+        paid[_when(l)[:10]] += int(l["paid_cents"] or 0)
+    held, away, other = defaultdict(int), defaultdict(int), defaultdict(int)
+    for svc, code in sorted(own):
+        for cents, grp, payer, check, day in det.conn.execute("""
+                SELECT COALESCE(y.ins_paid, 0), y.payer_group, y.payer, COALESCE(y.check_no, ''), substr(t.payment_date, 1, 10)
+                FROM ema_lines l JOIN ema_line_payments y ON y.link = l.link AND y.svc = l.svc AND y.cpt = l.cpt
+                LEFT JOIN ema_checks k ON k.check_no = y.check_no AND k.payer = y.payer
+                LEFT JOIN transactions t ON t.transaction_key = COALESCE(y.trace_key, k.trace_key)
+                WHERE l.bill = ? AND substr(l.svc, 1, 10) = ? AND l.cpt = ?""", (bill, svc, code)):
+            if _company_of(grp, payer) != comp:
+                continue
+            if day in took or day in paid:
+                held[day] += int(cents)
+                away[day] += max(0, -int(cents))
+            else:
+                other[check] += int(cents)
+    out = sum(min(0, cents) for cents in other.values())
+    for day in {*took, *paid}:
+        if not took[day] or away[day] < took[day] - TOLERANCE_CENTS:
+            out += held[day] - (paid[day] - took[day])
+    return out
 
 
 def _ema_net(det, bill: str, day: str, codes: set, comp: str) -> dict | None:
@@ -375,8 +418,8 @@ def wo_netted(det, key: tuple, payer_name: str | None) -> dict | None:
     """correction_net for the services a PLB WO took back (run_aggregate_rules' recoupment listing): the claim id the ledger
     read in its reference (detect.plb_wo_keys). Its services are the paying lines of the processing of that claim id its
     reference names by the payer's claim number (the payer recouping that answer's payment), else the lines the ledger
-    applied the claim's recoupments to (detect.plb_took), by the recoupment's payer company, netted against that claim
-    id's lines. None where it names or took nothing (nothing to net)."""
+    applied that recoupment to (detect.plb_took; every recoupment of the claim, where its entries were read as one), by the
+    recoupment's payer company, netted against that claim id's lines. None where it names or took nothing (nothing to net)."""
     import re
     from .detect import bill_of
     name = (getattr(det, "plb_wo_keys", None) or {}).get(key)
@@ -389,7 +432,7 @@ def wo_netted(det, key: tuple, payer_name: str | None) -> dict | None:
     named = {ck for ck, icn in numbers.items() if icn and re.search(rf"(?<![A-Z0-9]){re.escape(icn.upper())}(?![A-Z0-9])", ref)}
     takes = [l for l in rows if l.get("claim_key") in named] or \
         [p for p, _day, _cents, entry in getattr(det, "plb_took", None) or [] if (entry or {}).get("claim") == name
-         and _company_of(p.get("payer_group"), p.get("payer_name")) == comp]
+         and (entry.get("key") or key) == key and _company_of(p.get("payer_group"), p.get("payer_name")) == comp]
     return correction_net(det, bill, takes, comp, pcn=name) if takes else None
 
 
@@ -728,7 +771,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
       C10  a TAKEBACK under the item of the claim sent for its service since (nobody answered it, or it was turned back before
            it reached the payer): the money taken back can only come back once, through that claim. Where a person's own
            status keeps the takeback listed, the claim nobody answered waits under it instead. Or under the short payment of the
-           same line that a person worked before the payer took it all back (detect._fold_measured folds one nobody worked);
+           same line that a person worked before the payer took it all back (detect._fold_measured folds one nobody worked); a
+           payment taken back in part is short by what was taken beside what it was short by before, two sums, so neither waits;
       K15  an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day under the newest one, when the newest
            lists every code the older one does: one claim-level item per bill;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
@@ -873,7 +917,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         if f.get("signal") != "TAKEBACK" or not f.get("line_key") or not may_wait(fid):
             continue
         tb = ev(fid).get("taken_back") if isinstance(ev(fid).get("taken_back"), dict) else {}
-        cents = int(tb.get("cents") or f.get("shortfall_cents") or 0)
+        # what EMA holds of the payment until the takeback is posted: all of it, also where the payer took only a part
+        cents = int((ev(fid).get("paid_cents") if ev(fid).get("taken_part") else None) or tb.get("cents") or f.get("shortfall_cents") or 0)
         mine = {(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], str(f.get("procedure_code") or ""))}
 
         def posted(k: dict) -> bool:
@@ -888,8 +933,11 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
                         and bool(taken_on) and str(k.get("payment_date") or "")[:10] >= taken_on)
         if not keep:
             # the claim sent for the service since, that nobody answered or that never reached the payer: it carries the money
-            keep = find(fid, "claim", lambda k: bool(taken_on) and str(sent_on(ev(k["finding_id"])) or "")[:10] >= taken_on) \
-                or find(fid, "short", lambda k: k.get("line_key") == f.get("line_key"))
+            keep = find(fid, "claim", lambda k: bool(taken_on) and str(sent_on(ev(k["finding_id"])) or "")[:10] >= taken_on)
+        if not keep and not ev(fid).get("taken_part"):
+            # the payment is gone, and the short payment a person works carries the service. One taken back in part is short by
+            # what was taken beside what it was already short by: two sums, so neither waits
+            keep = find(fid, "short", lambda k: k.get("line_key") == f.get("line_key"))
         if keep:
             wait(fid, keep)
     for fid in sorted(rows):                                            # C10: a claim nobody answered, and its denial
@@ -955,7 +1003,7 @@ def _second_bill_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> No
     claim keeps it: it was sent, so what is left to do is to ask the payer about it, never to bill it. A person's decision on
     the claim (let go, lost, paid: decided_there) covers the share too, so the bill is no new work after it. A bill a person
     works is never put away: the claim waits under it when each of the claim's lines has such a bill."""
-    from .states import _same_payer
+    from .states import _from_second
     bills: dict[tuple, list] = defaultdict(list)            # (EMA's claim or the bill, date, code) -> the bills to its second payer
     for fid in sorted(rows):
         f = rows[fid]
@@ -978,7 +1026,7 @@ def _second_bill_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> No
                 there = {b for who in (ev(fid)["visit_ema_claim"], _bill(f.get("patient_control_number"))) if who
                          for b in bills.get((str(who), str(x[1] or "")[:10], str(x[0])), ())}
                 by_line.append([b for b in sorted(there) if b not in under
-                                and _same_payer(ev(b).get("second_payer"), f.get("payer_group"))])
+                                and _from_second(rows[b], f.get("payer_group"), ev(b).get("second_payer"))])
         worked = [[b for b in bs if not may_wait(b)] for bs in by_line]
         if worked and all(worked) and may_wait(fid):
             wait(fid, worked[0][0])

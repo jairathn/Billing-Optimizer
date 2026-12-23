@@ -273,7 +273,10 @@ def test_progress_counts_open_and_closed_windows_as_the_worklist_tiles_do(tmp_pa
     con.close()
     prog = tc.get("/api/progress", auth=auth).json()
     tiles = tc.get("/api/desk", params={"category": MONEY}, auth=auth).json()["tiles"]
-    assert prog["live"] == tiles["valid"] and prog["expired"] == tiles["expired"], (prog["live"], prog["expired"], tiles["valid"], tiles["expired"])
+    # every item to do is in one of the two: the open window holds those with no filing date too, which no day has closed
+    both = {k: sum(tiles[t][k] for t in ("valid", "decide", "older")) for k in ("n", "cents")}
+    assert prog["live"] == both and prog["expired"] == tiles["expired"] and tiles["decide"]["n"], (prog["live"], prog["expired"], tiles)
+    assert {k: prog["live"][k] + prog["expired"][k] for k in ("n", "cents")} == tiles["all"], (prog["live"], prog["expired"], tiles["all"])
     assert n_other, "the store has fee or contract items to leave out"
 
 
@@ -1023,7 +1026,7 @@ def slow_brief(tmp_path, monkeypatch):
     monkeypatch.setattr(api_mod, "DB_PATH", str(tmp_path / "none.sqlite"))
     at_work, ends, begun, answers = queue.Queue(), queue.Queue(), [], {}
 
-    def held(conn):
+    def held(conn, **_kw):
         begun.append(api_mod.DB_PATH)
         at_work.put(True)
         got = ends.get(timeout=20)
@@ -1122,7 +1125,10 @@ def test_one_stores_today_is_never_given_for_another_store(slow_brief, monkeypat
 
 def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen():
     """Every view of the page drawn in Chromium at 1280 and at 390 px (the same file with the word "layout"): nothing ends
-    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps."""
+    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps. On the
+    phone nothing at all scrolls sideways, not even a table in a box of its own: each row of a small table is a card, and each
+    cell but the first has its column's heading over it. After the owner's password the focus is on the title of the page it
+    opened (Insurers, Providers, Calculator), not on a box that is gone."""
     import shutil
     import subprocess
     node = shutil.which("node")
@@ -1133,7 +1139,7 @@ def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen
                        capture_output=True, text=True, timeout=180)
     assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
     out = json.loads(r.stdout)
-    assert out["checks"] == 16 and out["wrong"] == {}
+    assert out["checks"] == 23 and out["wrong"] == {}
 
 
 def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
@@ -1144,7 +1150,7 @@ def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is
     assert "['insurers','Insurers']" in page and '<script src="/static/insurers.js"></script>' in page
     assert page.index("/static/providers.js") < page.index("/static/insurers.js") < page.index("/static/chat.js")
     assert "insurers: (typeof insurersTab === 'function' ? insurersTab : notHere('Insurers'))" in page
-    assert "'every year on file; one year is on Insurers', 'contracts')" in page
+    assert "'every year on file; one year is on Insurers'+past('contract',['CHARGE_BELOW_RATE']), 'contracts')" in page
     # an item worked from the page: its short payments are counted again, as on Today and the lists
     assert "state.tab==='insurers'" in page.split("function closeDetail(){", 1)[1].split("\n}", 1)[0]
     # on paper: the half to hand over, unless the other button was pressed; never both; and the mark again on every page

@@ -473,18 +473,18 @@ function tdSteps(b, look){
   // money the biller wrote off in EMA while the payer can still be asked for it: the quiet loss
   const wo = b.written_off || {};
   if(wo.n) steps.push({n:steps.length+1, title:'Work what EMA wrote off', line:`Written off in EMA but still inside the filing window${(wo.payers||[])[0] ? ` (most: ${esc(wo.payers[0].payer_group)}, ${money(wo.payers[0].cents)})` : ''}. Reverse the write-off in EMA when the payer pays.`,
-      count: wo.n, cents: wo.cents, btn: true, go:{handling:'written_off', sort:'shortfall'}});
+      count: wo.n, cents: wo.cents, btn: true, go:{handling:'written_off', state:'todo', sort:'shortfall'}});
   // claims EMA shows sent and unpaid that no remittance answers: nobody is chasing them, and their filing limit runs
   const na = (b.no_answer || {}).chase || {}, rj = (b.no_answer || {}).rejected || {};
   if(na.n) steps.push({n:steps.length+1, title:'Chase claims the payer never answered', line:`Sent and never answered: look ${na.n===1?'it':'them'} up on the payer's portal or call${na.first_deadline ? `; the soonest must be filed by ${esc(longDate(na.first_deadline))}` : ''}.${rj.n ? ` ${Number(rj.n).toLocaleString()} more never reached the payer: rejected, or still in EMA's print batch (under Fix and resubmit).` : ''}`,
-      chips: kindBadge(b, 'chase'), count: na.n, cents: na.cents, unit: 'claim', btn: true, go:{kind:'chase', sort:'deadline'}});
+      chips: kindBadge(b, 'chase'), count: na.n, cents: na.cents, unit: 'claim', btn: true, go:{kind:'chase', state:'todo', sort:'deadline'}});
   if(fu && fu.n) steps.push({n:steps.length+1, title:'Follow up on what you sent', line:`Sent more than ${fu.days} days ago and still unpaid. Check the portal or call.${fu.note ? ' <b>' + esc(fu.note) + '</b>' : ''}`, count: fu.n, cents: fu.cents, btn: true, go:{status:'appealed', deadline:'followup', sort:'deadline'}});
   if(top) steps.push({n:steps.length+1, title:'Clear the biggest batch', line:`${esc(kindOf(b,top.kind).label)}, ${esc(top.payer_group)}, on ${pl(top.claims, 'claim')}${top.top_code?`, mostly ${esc(top.top_code)}`:''}. The first window ${closesText(top.first_deadline).text === 'closes today' ? 'closes today' : 'closes '+closesText(top.first_deadline).text}.`,
-      chips: kindBadge(b, top.kind), count: top.n, cents: top.cents, btn: true, go:{kind: top.kind, payer: top.payer_group, sort:'deadline'}});
+      chips: kindBadge(b, top.kind), count: top.n, cents: top.cents, btn: true, go:{kind: top.kind, payer: top.payer_group, state:'todo', sort:'deadline'}});
   const older_n = Math.max(0, (b.work.undated_n||0) - (dec ? dec.n : 0)), older_c = Math.max(0, (b.work.undated_cents||0) - (dec ? dec.cents : 0));
   if(dec && dec.n){ const g = dec.groups[0]; steps.push({n:steps.length+1, title:'Decide on new items with no filing date', line:`Paid in the last ${dec.days||120} days${dec.since ? ` (since ${esc(longDate(dec.since))})` : ''}: say what each one is (bill another payer or the patient, appeal, or let go).${g?` Biggest: ${esc(labelOf(b,g.signal).label.toLowerCase())}, ${esc(g.payer_group)} (${g.n}, ${money(g.cents)}).`:''}${older_n?` <a href="#" class="see-undated">${pl(older_n, 'older one')} (${money(older_c)})</a> ${older_n===1?'has':'have'} no filing date either.`:''}`,
-      count: dec.n, cents: dec.cents, btn: true, go:{deadline:'decide', status:'open,in_progress', sort:'shortfall'}}); }
-  else if(older_n) steps.push({n:steps.length+1, title:'Items with no filing date', line:'A person has to say what they are.', count: older_n, cents: older_c, btn: true, go:{deadline:'older', status:'open,in_progress', sort:'shortfall'}});
+      count: dec.n, cents: dec.cents, btn: true, go:{deadline:'decide', state:'todo', status:'open,in_progress', sort:'shortfall'}}); }
+  else if(older_n) steps.push({n:steps.length+1, title:'Items with no filing date', line:'A person has to say what they are.', count: older_n, cents: older_c, btn: true, go:{deadline:'older', state:'todo', status:'open,in_progress', sort:'shortfall'}});
   return steps;
 }
 function tdPlanHead(steps){ const d = steps.filter(s => s.done).length; return `Plan <span class="muted">· ${d} of ${steps.length} done</span>`; }
@@ -508,7 +508,7 @@ function tdBindPlan(v, b, look, redraw){
   if(redraw){ el.innerHTML = tdPlanHtml(steps, !!v.querySelector('#tdWinsGo')); const h = v.querySelector('#tdPlanHead'); if(h) h.innerHTML = tdPlanHead(steps); }
   el.querySelectorAll('[data-step]').forEach(bt=>bt.onclick=e=>{ if(e && e.preventDefault) e.preventDefault(); const s = steps.find(x=>String(x.n)===bt.dataset.step); if(!s) return;
     if(bt.tagName === 'BUTTON') goWorkFirst(tdFlagGo(s.go, b), 'Step ' + s.n); else goWork(tdFlagGo(s.go, b)); });
-  el.querySelectorAll('.see-undated').forEach(a=>a.onclick = e => { e.preventDefault(); goWork(tdFlagGo({deadline:'older', status:'open,in_progress', sort:'shortfall'}, b)); });
+  el.querySelectorAll('.see-undated').forEach(a=>a.onclick = e => { e.preventDefault(); goWork(tdFlagGo({deadline:'older', state:'todo', status:'open,in_progress', sort:'shortfall'}, b)); });
 }
 // A feed that is late, when the blind spot does not already say it in dollars: the one banner Today shows of its own (the
 // other self-checks are on the Data tab, with a dot on Data in the sidebar). Held back until the blind spot is known.
@@ -697,7 +697,7 @@ function batchRows(b, rows){
       <div class="b-prog small muted">${done ? [x.started_n ? `${x.started_n} started` : '', x.sent_n ? `${x.sent_n} sent` : ''].filter(Boolean).join(' · ') : 'not started'}</div>
       <button data-batch="${i}">Open the batch</button></div>`; }).join('');
 }
-function bindBatches(v, b){ v.querySelectorAll('[data-batch]').forEach(bt=>bt.onclick=()=>{ const x = b.batches[Number(bt.dataset.batch)]; if(x) goWork(tdFlagGo({kind:x.kind, payer:x.payer_group, sort:'deadline'}, b)); }); }
+function bindBatches(v, b){ v.querySelectorAll('[data-batch]').forEach(bt=>bt.onclick=()=>{ const x = b.batches[Number(bt.dataset.batch)]; if(x) goWork(tdFlagGo({kind:x.kind, payer:x.payer_group, state:'todo', sort:'deadline'}, b)); }); }
 // Insurers against Medicare (brief's contracts): the Insurers page's own figures and months where there is a map of the plans, else
 // the last full year's as they were worked out before there was one. Bigger wins, Contracts and Today say them in the same words
 const vsMedicareOf = c => ({when: c.when || c.year || '', all: c.months ? 'All services' : 'All office services', who: c.months ? 'Insurer' : 'Payer',
@@ -720,7 +720,7 @@ function winsTeaser(b){
 
 // ---------------------------------------------------------------- Worklist
 const WL_DEADLINES = [['valid','Window still open'],['week','Closes within 7 days'],['month','Closes within 30 days'],['decide','To decide (no filing date, paid in the last 120 days)'],['older','No filing date, paid before that'],
-  ['followup','Sent over 30 days ago, not paid'],['missed','Window closed in the last 30 days'],['none','No filing date'],['expired','Window closed'],['','Any date']];
+  ['followup','Sent over 30 days ago, not paid'],['missed','Window closed in the last 30 days'],['none','No filing date'],['expired','Window closed'],['longer','Expired, a longer window may be open'],['','Any date']];
 // the Worklist's Service select (the service split): any service, the three families, and "Not labeled yet" while chosen
 function wlServices(cur){
   const opts = [['', 'Any service']].concat(SERVICE_PICK.map(k => [k, SERVICE_WORDS[k]]));
@@ -745,7 +745,8 @@ function whatToDoHtml(f, letter){
   // appeal closed, a Medicare reopening), as its row is dated (desk.js rowDay): never "closed" over a claim that can still go
   const own = lastOf(f.appeal_deadline, f.legal_deadline), late = !open.length && own && own < today && f.closes_on > own;
   const due = open[0] || (late ? f.closes_on : own), c = closesText(due);
-  const next = f.next_step || ((f.signal === 'CLAIM_DENIED_UNPAID' && kk !== 'check') ? k.how : lb.next);
+  const asReason = (f.signal === 'CLAIM_DENIED_UNPAID' && kk !== 'check') ? k.how : lb.next;
+  const next = f.longer ? asReason : (f.next_step || asReason);      // (what to check of a longer window is said before it)
   const openCents = wins.reduce((s,x)=>s+(x[2]||0), 0);
   const stake = (ev.deadlines||[]).length ? `${money2(openCents)} at stake on the claims still inside their windows (of ${money2(f.shortfall_cents)} in all).`
     : (f.shortfall_cents ? money2(f.shortfall_cents)+' at stake.' : 'The amount is not known: this payer has no usual rate for the code to compare with.');
@@ -754,15 +755,18 @@ function whatToDoHtml(f, letter){
   const waiting = {appealed: f.faxed_at ? `Faxed on ${longDate(practiceDate(f.faxed_at))}. It waits on the payer: once the payer's time to answer has passed, the follow-ups are faxed by themselves every week until it is paid or decided (Faxes page).`
       : `Sent${f.appealed_at?' on '+longDate(practiceDate(f.appealed_at)):''}. It waits on the payer: if it is still unpaid 30 days after sending, follow up by portal or phone.`,
     resolved:'Paid. Nothing more to do.', lost:'Lost: the payer upheld its decision.', dismissed:'Let go.'}[f.status];
-  const shut = !waiting && !!due && due < today;        // a closed window: nothing to send, so no send button and no letter
+  // a closed window: nothing to send, so no send button and no letter; unless a longer window of the payer's may still cover
+  // the item (f.longer, states.longer_mark), which a person checks first
+  // an item that is Expired while a day of its own is still ahead (filed too late: desk.js lostWhy) says why, and no day
+  const lost = !waiting && typeof lostWhy === 'function' ? lostWhy(f) : '', lw = f.longer, shut = !waiting && !lw && (!!lost || !!due && due < today);
   // an item already sent, paid or let go: its filing date is history, not an alarm
   const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
-    : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
+    : lost ? `<span class="muted">Window closed: ${esc(lost)}</span>` : lw ? `<span class="muted">Window closed ${longDate(due)}</span>` : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
   return `<div class="todo-box"><div class="todo-top">${kindBadge(b, kk)}${head}
       ${i>=0 ? `<span class="muted small">Item ${i+1} of ${Number(Math.max(state.wlTotal||0, ids.length)).toLocaleString()}</span>` : ''}</div>
     <div class="todo-what">${stake}</div>
     ${f.carc_text ? `<div class="small muted">Payer's reason: ${esc(f.carc)} ${esc(f.carc_text)}${f.rarc_text?' · '+esc(f.rarc)+' '+esc(f.rarc_text):''}</div>` : ''}
-    ${shut ? `<div class="todo-next">The filing window closed on ${longDate(due)}. Nothing to send: keep it for the record, or mark it Lost or Let go.</div>` : waiting ? `<div class="todo-next"><b>Status:</b> ${esc(waiting)}</div>` : `<div class="todo-next"><b>What to do:</b> ${esc(next)}</div>
+    ${shut ? `<div class="todo-next">${lost ? 'This claim can no longer be won' : `The filing window closed on ${longDate(due)}`}. Nothing to send: keep it for the record, or mark it Lost or Let go.</div>` : waiting ? `<div class="todo-next"><b>Status:</b> ${esc(waiting)}</div>` : `${lw ? `<div class="todo-next">${esc(lw.words)} ${esc(lw.how)}</div>` : ''}<div class="todo-next"><b>What to do${lw ? ' if it covers this item' : ''}:</b> ${esc(next)}</div>
     <div class="small muted">You need: ${esc(f.signal === 'REJECTED_PRE_PAYER' ? ((f.evidence||{}).not_sent ? "EMA's print batch (print and mail the claim, or send it electronically)" : "EMA and the rejection's reason (on the clearinghouse's rejection report)") : (k.needs||''))}</div>`}
     <div class="todo-err sev-high small" id="todoErr" role="alert"></div>
     <div class="actions todo-actions">${more && !waiting && !shut ? `<button class="primary" id="sentNext" data-to="appealed">Mark sent and open the next</button>` : ''}

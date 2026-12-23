@@ -39,9 +39,10 @@ Order of attack:
    cause; later errors are often consequences.
 2. Its `where` and `stack` point at the line. The `step` says which part of the cycle it was in; the step's
    `inputs` name what it was working on (by id or hash).
-3. A run whose outcome is "killed" was stopped by the platform and wrote nothing at its end. The next run found its open
-   marker and wrote its record: runs/<run_id>.json (the step it was in, `last_step`, its memory then and the steps it
-   finished) and events/<run_id>.jsonl (its last 20 events). The next run also logged `previous_run_killed`.
+3. A run whose outcome is "killed" was stopped by the platform and wrote nothing at its end. Whoever found its open marker
+   first wrote its record (on a server mostly the web process, as soon as the run ended; else the next run, which then also
+   logged `previous_run_killed`): runs/<run_id>.json (the step it was in, `last_step`, its memory then and the steps it
+   finished) and events/<run_id>.jsonl (its last 20 events).
 4. A run that failed before its run log started (a store that could not be opened) has a record with the error's stack
    and its `step` (open_store). A scheduled cycle that ended with an error code before its run log could say why is a
    run with an `exit_code`.
@@ -76,12 +77,14 @@ is a code bug: reproduce with an invented file of the same shape.
 
 **A run was stopped** (Vercel's 2 GB memory or 300 second limit; a server container restarted). The run's open marker
 (logs/open/) is written whenever a step starts (on Vercel also every 20 seconds within a long step), with the run's
-memory and its last 20 events. The next run finds it, records the run as killed in the step it was in, and writes its
-record (the bundle's runs/ and events/ have it). The cycle's own repair paths run (cloud.repair_ledger when the ledger
-was saved and the store was not; a Production file whose read was started three times is held). To do: look at the
-killed run's last step, its memory and its last events, and the steps before it in earlier runs; the self-regulation
-(remitwatch/selfcheck.py) spreads the work over more runs when a run passes 80% of its budget. Two kills at the same
-step in a row raise an alert; a later run that finishes and passes that step clears the count by itself.
+memory and its last 20 events. The web process of a server finds it as soon as the run ends, or else the next run does:
+the run is recorded as killed in the step it was in, with its record (the bundle's runs/ and events/ have it). The
+cycle's own repair paths run (cloud.repair_ledger when the ledger was saved and the store was not; a Production file whose
+read was started three times is held). To do: look at the killed run's last step, its memory and its last events, and the
+steps before it in earlier runs; the self-regulation (remitwatch/selfcheck.py) spreads the work over more runs when a run
+passes 80% of its budget, and for every run killed since the last one that finished, whoever found it, once each. A run
+the server ended itself because it stopped is not counted (index.json says `stopped_by`). Two kills at the same step in a
+row raise an alert; a later run that finishes and passes that step clears the count by itself.
 
 **A cycle died before its run log started** (a store that cannot be opened or brought up to date, a full disk, a
 damaged file). The cycle writes a failed run with the error's stack to the logs folder, which needs no store, and the
@@ -146,7 +149,8 @@ its own" panel every run; `snb_ema_voided`, a second payer's share on a claim EM
 place, beside a first payment only EMA shows, or for the whole claim with no service lines; `snb_refusal_read`, a refusal of
 a whole claim listed at $0.00 whose bill has an item of its own; `second_share_paid_in_ema`, a share a second payer denied and another
 plan paid half or more of by a check only EMA shows; `second_share_rest_denied_again`, a second denial of the rest of
-such a share, which the first item of that rest carries; `unseen`, a claim no source can show the answer to, when EMA's
+such a share, which the first item of that rest carries; `share_on_the_claims_item`, a refused share that the open item
+of the whole claim already holds, so that it is not listed twice; `unseen`, a claim no source can show the answer to, when EMA's
 claim for it was not found while it waits or its payer sends no ERA and the store has no EMA report;
 `unseen_second_send_nothing_left`;
 `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
@@ -156,7 +160,8 @@ another bill (a bill made again); `payer_policy_open_lines`, a claim whose only 
 the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
 `left_out_in_837_item`, `left_out_in_exports`, `left_out_answered_elsewhere`, `837_left_out_answered_elsewhere` and
 `837_left_out_under_newer_bill`, a claim whose lines a remittance left out, and the other `left_out_` counts, one whose
-lines the files can no longer tell about (below); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
+lines the files can no longer tell about (below); `under_a_dollar`, an item that asks for less than $1 now
+(rounding, counted with its cents); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
 `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
 paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
 `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
@@ -418,7 +423,8 @@ claim's day (version 5); a payment $1 to $2 below the payer's usual one (3% of i
 a payment its payer cut in part as bundled with another service of the day; a share the first payer put wholly on the
 patient where a second payer on file sent no answer (a deductible, or a copay or a coinsurance as large as the price); and
 a payment Kentucky Medicaid took back less than 12 months after the service (version 6: the owner's answers of 22 Dec
-2026). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+2026); a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to Medicaid's own
+usual price: version 7). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
 the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 

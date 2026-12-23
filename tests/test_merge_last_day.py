@@ -53,14 +53,14 @@ def _site(world, tmp_path, monkeypatch, mode):
     return make(world, tmp_path, monkeypatch, mode)
 
 
-def _due(rows: list[dict], tmp_path) -> list[dict]:
+def _due(rows: list[dict], tmp_path, today: str = TODAY) -> list[dict]:
     """The Due cell the Work page draws for each row (desk.js dueOf), on the site's day."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
     f = tmp_path / "rows.json"
     f.write_text(json.dumps(rows))
-    r = subprocess.run([node, os.path.join(HERE, "due_of_check.js"), STATIC, TODAY, str(f)], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([node, os.path.join(HERE, "due_of_check.js"), STATIC, today, str(f)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
     return json.loads(r.stdout)
 
@@ -96,6 +96,38 @@ def test_m1_a_row_every_count_keeps_open_never_says_its_window_closed(stale_worl
     assert not said, said
 
 
+def test_an_expired_item_whose_own_date_is_still_ahead_names_no_day_to_act_by(tmp_path):
+    """A claim that reached the payer too late is refused rightly, and no appeal wins it (stakes, filed_late): it is Expired while the days to send an
+    appeal still run. Its row said "Decide by Jan 12, 20 days left, last chance" beside "Expired", and its panel "Window closed" with a
+    day still to come. The row, the panel, the box drawn where the item's explanation fails, Ask and the export say why it closed, and no
+    day; nor is Ask given a count of days to it. Nor does the panel's note say the payer can still be asked for what EMA wrote off, or its
+    table of facts give the day."""
+    from remitwatch import api, api_chat, runtime
+    _day, today = runtime.practice_today, runtime.practice_today()      # (Ask counts from the practice's own day)
+    base = {"finding_id": "0" * 24, "status": "open", "signal": "DENIED_TIMELY_FILING", "carc": "29", "actionable": "appealable", "work_state": "expired",
+            "state_rule": "filed_late", "state_basis": "Lost to timely filing: no appeal can win it", "appeal_deadline": _day(3), "legal_deadline": None,
+            "closes_on": _day(3), "service_date": _day(-300), "deadline_basis": "an invented rule", "written_off_cents": 7000}
+    told = [base, dict(base, appeal_deadline=_day(-200), legal_deadline=_day(20), closes_on=_day(20)), dict(base, state_rule="expired"),
+            dict(base, appeal_deadline=_day(-40), closes_on=_day(-10)), dict(base, work_state="work_now", state_rule="open")]
+    why = ("filed too late", "filed too late", "its last day has passed")
+    cells = _due(told, tmp_path, today)
+    for r, c, w in zip(told, cells, why):
+        assert (c["l1"], c["l2"], c["cls"], c["closed"]) == ("Window closed", w, "muted", True) and c["title"] == r["state_basis"], c
+        assert c["panel"] == ["Window closed", None, w[0].upper() + w[1:]], c
+        assert f"Window closed: {w} " in c["box"] and "Nothing to send" in c["box"] and "File by" not in c["box"] and " in 3 days" not in c["box"], c["box"]
+        assert [api_chat.day_fields(r)[k] for k in ("days_left", "last_day_days", "due_days", "late_window_days")] == [None] * 4, api_chat.day_fields(r)
+        assert api_chat.due_words(r) == f"Window closed: {w}", api_chat.due_words(r)
+        assert api.file_by_day(r, today) is None and api_chat.act_and_last(r, today) == ["", ""], r
+        assert "Its filing window has closed." in c["notes"] and "can still be asked" not in c["notes"], c["notes"]
+    assert [c["facts"].split("Filing window ")[-1] for c in cells[:2]] == ["closed. an invented rule", f"by {_said(_day(-200))} . an invented rule"], cells[:2]
+    # one whose days all passed names the last of them, in its row, its panel, Ask and the file, and one still to work keeps its day, as before
+    assert cells[3]["l1"].startswith("Window closed ") and not cells[3]["l2"] and api_chat.act_and_last(told[3], today) == [_day(-10)] * 2, cells[3]
+    assert cells[3]["panel"] == ["Window closed", _day(-10), ""] and api_chat.day_fields(told[3])["due_days"] == -10, cells[3]["panel"]
+    assert "File by" in cells[4]["box"] and "(in 3 days)" in cells[4]["box"] and api_chat.day_fields(told[4])["days_left"] == 3, cells[4]["box"]
+    assert " by " in cells[4]["l1"] and cells[4]["l2"] == "in 3 days" and api_chat.act_and_last(told[4], today)[0] == _day(3), cells[4]
+    assert "The payer can still be asked for it" in cells[4]["notes"] and f"Filing window by {_said(_day(3))} ." in cells[4]["facts"], (cells[4]["notes"], cells[4]["facts"])
+
+
 # the nearest later window in 3 days, the last one in 60: the row says "in 3 days" in red, the counts and the sort say 60
 @pytest.fixture(scope="module")
 def two_window_world(site_world, tmp_path_factory):
@@ -105,6 +137,12 @@ def two_window_world(site_world, tmp_path_factory):
         ("UPDATE findings SET appeal_deadline=?, legal_deadline=NULL, closes_on=? WHERE procedure_code='15275' AND state_rule<>?",
          (_day(10), _day(10), SKIN)),
     ])
+
+
+def _said(day: str) -> str:
+    """A day as the pages write it in full ("Jun 12, 2027")."""
+    d = dt.date.fromisoformat(day)
+    return f"{d:%b} {d.day}, {d.year}"
 
 
 def _shown(cell: dict) -> str | None:

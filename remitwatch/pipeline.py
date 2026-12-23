@@ -689,6 +689,20 @@ def drop_kept_copies(store, ledger, db_path: str, log=print) -> int:
     return n
 
 
+def _killed_since(rl, last: dict | None, held: dict) -> list[dict]:
+    """The cycles killed since the last one that finished (`last`), for the self-regulation: the ones on record, whoever
+    found them (runlog.killed_since), and the one whose lock this cycle took over (`held`) when no record of it is among
+    them. A lock the last finished cycle could not remove is no killed cycle."""
+    from . import runlog
+    killed = runlog.killed_since(rl.sink, last, rl.manifest["sections"].get("killed_runs"))
+    took = _when(held, "started")
+    if took is not None:
+        at = datetime.fromtimestamp(took, timezone.utc)
+        if not any(runlog.started_near(k.get("started") or k.get("started_at"), at) for k in [last or {}, *killed]):
+            killed.append({"started_at": held["started"], "last_step": None})
+    return killed
+
+
 def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str | None = None, force_detect: bool = False,
               report: bool | None = None, email: bool = True, report_dir: str = "data/reports", log=print) -> dict:
     """Run one cycle. `report=None` sends the summary report when it is due (report.report_due: the first cycle of each ISO
@@ -734,18 +748,16 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
     rl = runlog.start_run("cycle", trigger=out["trigger"], db_path=db_path, conn=store.conn, host="server")
     out["run_id"] = rl.run_id           # the self-regulation knows each cycle by it (selfcheck.plan_next)
     reg = repair.registry_for(rl, conn=store.conn)
-    if rl.manifest["sections"].get("killed_runs"):
-        repair.note_killed_runs(reg, rl.manifest["sections"]["killed_runs"])
     log = rl.echo_to(log).log
     # the cycle's own day where the practice is, taken once: the weekly self-audit's check, its week, the Results figures and
     # the weekly summary all read it, so a cycle that crosses midnight never checks one week and says another
     day = sc.today_of()
-    # (G) self-regulation: the last cycle's figures (and a cycle the platform killed) decide what this one spreads or sheds
+    # (G) self-regulation: the last cycle's figures (and every cycle killed since) decide what this one spreads or sheds
     t_cycle = time.time()
-    killed = rl.manifest["sections"].get("killed_runs") or None     # their open markers; else a lock this cycle took over
-    if not killed and held.get("started") and held.get("token") != token:
-        killed = [{"started_at": held["started"], "last_step": None}]
-    plan = sc.plan_next(store.conn, _meta_json_or_none(store.conn, LAST_KEY), mode="server", killed=killed)
+    last = _meta_json_or_none(store.conn, LAST_KEY)
+    plan = sc.plan_next(store.conn, last, mode="server", killed=_killed_since(rl, last, held))
+    if plan.get("killed"):              # (H) the ones no cycle had counted yet: runs that keep stopping at one step raise an alert
+        repair.note_killed_runs(reg, plan["killed"])
     out["plan"] = {k: plan[k] for k in ("level", "name", "skip", "overdue")}
     rl.set("self_regulation", plan)
     if plan["actions"]:
@@ -1243,7 +1255,7 @@ class Scheduler:
             # stop) left them behind: the cycle's, and the fax run's or the backup's when it was in one
             _release_child(db_path, proc.pid, started)
         if rc:
-            runlog.note_child_exit(db_path, rc, trigger=trigger, started=started)     # never raises; noted once
+            runlog.note_child_exit(db_path, rc, trigger=trigger, started=started, stopped=self._stop.is_set())     # never raises; noted once
         return rc
 
 

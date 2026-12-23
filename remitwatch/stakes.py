@@ -101,8 +101,8 @@ def floor_view(conn: sqlite3.Connection, run_at: Any = None) -> dict:
         from . import runlog
         runlog.caught(exc, "stakes:floor_view", level="warning")       # the page shows the floor without its count
     if not rec["cents"]:
-        words = ("There is no floor (the owner's decision of 2 Dec 2026): every line with money charged is listed, whatever its "
-                 "size. Only a line charged $0.00 that no payer's rate gives an amount (a $0 post-op visit) is accepted as "
+        words = ("There is no floor (the owner's decision of 2 Dec 2026): every line with money charged is listed, from $1 of what it "
+                 "asks for. Only a line charged $0.00 that no payer's rate gives an amount (a $0 post-op visit) is accepted as "
                  "nothing at stake, with that reason on the item and in its decision log, and counted with every accepted "
                  "item. Set a floor below to accept small token charges as well.")
     else:
@@ -913,15 +913,18 @@ def rejected_answered(conn: sqlite3.Connection, claims: dict) -> dict[str, dict]
 
 
 # --------------------------------------------------------------------------------------------- C22: a second payer's day
-def second_limit(rule: dict | None, deadline: str | None, last: str | None, counted: str) -> tuple:
+def second_limit(rule: dict | None, deadline: str | None, last: str | None, counted: str, service_date: str | None = None) -> tuple:
     """C22 (the owner's default, 2 Dec 2026): a second payer whose own rule does not say how it counts a claim it gets
     second keeps its limit from the date of service as its last day. The later day counted from the first payer's
     remittance is not confirmed in its manual: an item past the confirmed limit is lost (expired), never listed until a
-    day nobody confirmed."""
+    day nobody confirmed. A last day the rule itself counts from the date of service (`service_date`: an Indiana Medicaid
+    managed care plan's 180 days for a provider outside its network, beside its 90) is confirmed, and stays."""
+    from .codes import legal_deadline
     if not rule or rule.get("cob") or not last:
         return deadline, last, counted
-    return deadline, None, (counted + "; the day counted from the remittance is not confirmed for this payer, so the limit "
-                            "from the date of service is its last day")
+    own = legal_deadline(service_date, rule) if service_date else None
+    return deadline, own if own and deadline and own > deadline else None, (
+        counted + "; the day counted from the remittance is not confirmed for this payer, so the limit from the date of service is its last day")
 
 
 # --------------------------------------------------------------------------------------------- C15: the answer's wait

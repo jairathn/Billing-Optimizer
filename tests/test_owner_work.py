@@ -279,8 +279,9 @@ def test_the_work_pages_count_the_billers_items_and_say_the_owners_once(owned, t
 def test_the_overview_progress_and_payers_leave_the_owners_work_out_of_the_billers_money(owned, tmp_path, monkeypatch):
     """The Overview's money due in 30 days, Progress's open and still-appealable figures and the payers' open dollars are
     the billers': the routine lower rate due in 5 days is in none of them. The owner's open questions are one figure of
-    their own on the Overview and on Progress, and a column of their own by payer, never added in. Both hosts."""
-    own = OWN_SQL
+    their own on the Overview and on Progress, and a column of their own by payer, never added in. By payer that column is what
+    the owner can still ask for: one past every date is in the payer's expired money. Both hosts."""
+    own, left = OWN_SQL, "COALESCE(work_state,'') NOT IN ('expired','done','accepted')"
     claims = "category IN ('denial','bundling','downcoding','underpayment') AND COALESCE(stale,0)=0"
     money = "category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0"
     today, soon = runtime.practice_today(), runtime.practice_today(30)
@@ -292,9 +293,11 @@ def test_the_overview_progress_and_payers_leave_the_owners_work_out_of_the_bille
                        f"AND appeal_deadline < ? AND NOT {own}", today, soon),
             "open": q(f"{claims} AND status='open' AND NOT {own}"),
             "live": q(f"{claims} AND status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {own}", today),
-            "payer_open": q(f"{money} AND status='open' AND payer_group=? AND NOT {own}", BCBS),
-            "payer_owner": q(f"{money} AND status='open' AND payer_group=? AND {own}", BCBS),
+            "payer_open": q(f"{money} AND status='open' AND payer_group=? AND NOT {own} AND {left}", BCBS),
+            "payer_owner": q(f"{money} AND status='open' AND payer_group=? AND {own} AND {left}", BCBS),
+            "payer_gone": q(f"{money} AND status='open' AND payer_group=? AND work_state='expired'", BCBS),
         }
+        q_owner_gone = q(f"{money} AND status='open' AND payer_group=? AND {own} AND work_state='expired'", BCBS)[0]
         # the routine lower rate (underpayment, To do, its claims due in 5 days) was in each of the billers' figures before
         assert q(f"{claims} AND status='open'") == (want["open"][0] + 1, want["open"][1] + 300_000)
     finally:
@@ -312,7 +315,9 @@ def test_the_overview_progress_and_payers_leave_the_owners_work_out_of_the_bille
         assert (s["owner_work"]["n"], s["owner_work"]["cents"]) == (4, OWNER_OPEN_CENTS), (host, s.get("owner_work"))
         assert (p["owner_work"]["n"], p["owner_work"]["cents"]) == (4, OWNER_OPEN_CENTS), (host, p.get("owner_work"))
         row = next(r for r in c.get("/api/payers").json() if r["payer_group"] == BCBS)
-        assert (row["open_cents"], row["owner_cents"]) == (want["payer_open"][1], want["payer_owner"][1]), (host, row, want)
+        assert (row["open_cents"] - row["expired_cents"], row["owner_cents"], row["expired_cents"]) == \
+            tuple(want[k][1] for k in ("payer_open", "payer_owner", "payer_gone")), (host, row, want)
+        assert want["payer_gone"][1] and q_owner_gone, "an owner's question past every date is in this store"
 
 
 # ------------------------------------------------------------------------------------------------- the weekly email
@@ -363,7 +368,10 @@ def test_the_weekly_email_leaves_the_owners_work_out_of_the_billers_money_and_sa
             store.close()
         lines = text.splitlines()
         todo = [x for x in lines if x.startswith("| To do |")]
-        assert todo == ["| To do | 5 | $1,480 |"], (kind, todo)          # two world denials, b_under, b_due, b_lost
+        assert todo == ["| To do | 4 | $1,425 |"], (kind, todo)          # two world denials, b_under, b_due
+        # b_lost is past every date to ask for it: To do held it until such items were given a row of their own
+        gone = [x for x in lines if x.startswith("| Expired ")]
+        assert gone == ["| Expired (past every date to ask for it) | 1 | $55 |"], (kind, gone)
         sent = [x for x in lines if x.startswith("| Sent |")]
         assert sent == [], (kind, sent)                                   # o_ma waits on the payer: the owner's, not here
         assert "2 items are due; open Work in RemitWatch for the list." in lines, (kind, [x for x in lines if "due" in x])

@@ -6,6 +6,7 @@ serverless host loads (Store.from_bytes, as remitwatch.cloud does) with its arch
 """
 from __future__ import annotations
 
+import datetime
 import gzip
 import json
 import os
@@ -285,6 +286,30 @@ def test_every_open_state_a_pattern_and_a_reopening_keep_their_bill(tmp_path, ki
     assert res["bills"] == 7
     # the patterns stay in the store (they belong to no bill); the items of archived bills left with them
     assert {r[0] for r in store.conn.execute("SELECT finding_id FROM findings")} == {"fa", "fb", "fc", "fg", "fi", "fl", "fm", "fn"}
+    store.close()
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_an_expired_item_a_longer_window_may_still_cover_keeps_its_bill_until_that_window_ends(tmp_path, kind):
+    """At the 24-month floor a bill left while a window of two years from its remittance was open: its mark, and the money, left with it."""
+    store = crafted(kind, tmp_path)
+    bills = {b: put_claim(store, b, "2021-03-01") for b in ("KA01AAAAA", "KB01AAAAA", "KC01AAAAA", "KD01AAAAA", "KE01AAAAA", "KF01AAAAA")}
+    put_item(store, "fa", bill="KA01AAAAA", work_state="expired")
+    put_item(store, "fb", bill="KB01AAAAA", work_state="expired")
+    put_item(store, "fc", bill="KC01AAAAA", work_state="expired")               # no longer window of its payer's
+    put_item(store, "fd", bill="KD01AAAAA", work_state="expired", stale=1)      # no longer listed
+    put_item(store, "fe", bill="KE01AAAAA", work_state="accepted", status="dismissed")
+    put_item(store, "ff", work_state="expired", evidence={"line_keys": bills["KF01AAAAA"]})
+    day_before = (datetime.date.fromisoformat(TODAY) - datetime.timedelta(days=1)).isoformat()
+    for fid, until in (("fa", TODAY), ("fb", day_before), ("fd", TODAY), ("fe", TODAY), ("ff", TODAY)):
+        store.conn.execute("UPDATE findings SET longer_until=?, longer_kind='aetna_insured' WHERE finding_id=?", (until, fid))
+    store.conn.commit()
+    freeze_all(store)
+    p = archive.plan(store.conn, today=TODAY)
+    assert sorted(b for b, *_ in p["bills"]) == ["KB01AAAAA", "KC01AAAAA", "KD01AAAAA", "KE01AAAAA"]
+    assert p["held"] == {"open item": 1, "pattern": 1}
+    assert archive.run(store.conn, sink=sink_of(tmp_path, kind), today=TODAY)["bills"] == 4
+    assert {r[0] for r in store.conn.execute("SELECT finding_id FROM findings")} == {"fa", "ff"}
     store.close()
 
 

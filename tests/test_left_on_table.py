@@ -139,7 +139,7 @@ def test_d1_the_lesion_paid_since_on_a_corrected_claim_closes_it(tmp_path, kind,
         assert "Paid on a later remittance" in got[0]["state_basis"] and "mark it Paid" in got[0]["state_basis"]
     else:
         logged = s.query("SELECT rule FROM item_decisions WHERE finding_id=? ORDER BY id", (first[0]["finding_id"],))
-        assert got == [] and logged[-1]["rule"] == "detect:no_longer_raised"
+        assert got == [] and logged[-1]["rule"] == "detect:duplicate_of_a_payment"
     s.close()
     (tmp_path / "paid_before").mkdir()
     s = _visit(tmp_path / "paid_before", kind, "20260914", billed=2, second_paid=True)

@@ -186,6 +186,18 @@ def test_every_line_on_file_has_one_use_and_the_totals_are_the_stores_own(w):
     assert tuple(conn.execute("SELECT SUM(lines), SUM(paid_cents) FROM rate_book_recon").fetchone()) == direct
 
 
+def test_visits_listed_again_on_claims_read_before_the_store_kept_what_they_took_off(w):
+    """The store fills claim_paid_minus_lines_cents for the claims it reads since it has that column. 12 visits paid $72.00 and listed again
+    on claims read before: what a claim took off is what it paid less than its lines, so they are 12 visits all the same."""
+    staff(w)
+    w.remit(many(100, 12, *FULL, dos="20260301"), MARCH, *ANTHEM)
+    w.remit([again(100 + k) for k in range(12)], APRIL, *ANTHEM)
+    w.store.conn.execute("UPDATE claims SET claim_paid_minus_lines_cents = NULL")
+    run(w)
+    assert uses(w, plan(w, "Anthem commercial PPO")["plan_id"]) == {"replaced": 12, "full": 12}
+    assert (cell(w, "Anthem commercial PPO")["year_units"], cell(w, "Anthem commercial PPO")["price_lines"]) == (12, 12)
+
+
 def test_money_paid_or_taken_at_the_claim_itself_is_beside_the_lines(w):
     """What a claim pays and its lines do not: three visits listed again and taken off at the claim, one paid 50 cents of interest and one
     paid without a line. Lines and claims together are what the remittances paid; a remittance sent twice counts once."""
@@ -833,21 +845,22 @@ def test_the_surgery_centers_own_fee_is_a_row_of_its_own_and_in_no_price_list(w)
 
 
 def test_units_of_a_dose_a_visit_and_a_misread_count(w):
-    """A drug of 4 doses and a skin substitute of 16 count as many units and have no price for one; a drug of one dose is a
-    price like any other; 999 units of a visit are a misread count, and count once, as two and a half biopsies do."""
+    """A drug of 4 doses and a skin substitute of 16 count as many units and have no price for one, and so does a drug of 40 whose insurer
+    sends the modifier in the code's own field; a drug of one dose is a price like any other; 999 units of a visit are a misread count, and
+    count once, as two and a half biopsies do."""
     lines = [("J3301", "40.00", "8.00", "4"), ("Q4186", "3000.00", "1600.00", "16"), ("J3301", "10.00", "2.00", "1"), ("99213", "160.00", "72.00", "999"),
-             ("17003", "60.00", "21.00", "3"), ("11102", "150.00", "90.00", "2.5")]
+             ("17003", "60.00", "21.00", "3"), ("11102", "150.00", "90.00", "2.5"), ("J3301 JZ", "400.00", "80.00", "40")]
     w.remit([claim(100 + k, "".join(sv(code, charge, allowed, allowed, units, f"CAS*CO*45*{float(charge) - float(allowed):.2f}~")
-                                    for code, charge, allowed, units in lines), "3420.00", "1793.00") for k in range(12)], PAID, *ANTHEM)
+                                    for code, charge, allowed, units in lines), "3820.00", "1873.00") for k in range(12)], PAID, *ANTHEM)
     run(w)
     row = plan(w, "Anthem commercial PPO")
-    assert uses(w, row["plan_id"]) == {"special": 48, "full": 24}
+    assert uses(w, row["plan_id"]) == {"special": 60, "full": 24}
     assert {r["code"]: (r["year_units"], r["group_name"], r["clinician"]) for r in cells(w, "Anthem commercial PPO")} == {
-        "J3301": (12 * 5, "drugs", "any"), "Q4186": (12 * 16, "skin", "any"), "99213": (12, "services", "unnamed"),
+        "J3301": (12 * 5, "drugs", "any"), "J3301 JZ": (12 * 40, "drugs", "any"), "Q4186": (12 * 16, "skin", "any"), "99213": (12, "services", "unnamed"),
         "17003": (36, "services", "physician"), "11102": (12, "services", "unnamed")}
     amounts = {(code, per, priced) for code, per, priced in w.store.conn.execute(
         "SELECT c.code, l.per_cents, l.priced FROM imap_lines l JOIN imap_cells c ON c.cell_id = l.cell_id WHERE c.plan_id = ?", (row["plan_id"],))}
-    assert amounts == {("J3301", 200, 0), ("J3301", 200, 1), ("Q4186", 10000, 0), ("99213", 7200, 0), ("17003", 700, 1), ("11102", 9000, 0)}
+    assert amounts == {("J3301", 200, 0), ("J3301", 200, 1), ("J3301 JZ", 200, 0), ("Q4186", 10000, 0), ("99213", 7200, 0), ("17003", 700, 1), ("11102", 9000, 0)}
 
 
 # ============================================================================================ money answered more than once
@@ -887,6 +900,10 @@ ANSWERS = {
                                                          {"replaced": 1, "reversal": 1, "patient": 1}),
     "on the patient, then denied": ([(MARCH, on_patient), (APRIL, denied)], {"patient": 1, "nothing": 1}),
     "on the patient, then a second insurer": ([(MARCH, on_patient), (APRIL, "second")], {"patient": 1, "second": 1}),
+    "on the patient, then a second insurer with a first one's claim status": ([(MARCH, on_patient), (APRIL, after_another)], {"patient": 1, "second": 1}),
+    "paid, corrected to the patient's, and the payment taken back later": (
+        [("20260305", lambda i, dos: visit(i, "99213", "160.00", "57.60", dos=dos)), (MARCH, on_patient),
+         (APRIL, lambda i, dos: reversal(i, "99213", "160.00", "57.60", dos=dos))], {"replaced": 1, "reversal": 1, "patient": 1}),
     "on the patient, and twice on one day": ([(MARCH, on_patient), (MARCH, on_patient)], {"patient": 2}),
     "the reading on the patient, the technical part paid later": (
         [(MARCH, lambda i, dos: on_patient(i, "36.00", code="88305", charge="110.00", mods="26", dos=dos)),
@@ -1436,6 +1453,33 @@ def test_a_price_lists_price_read_on_few_peoples_payments_stays_on_the_screen(w,
     elder, maple = (cell(w, f"Anthem commercial PPO ({name} PPO)", code="99213") for name in ("ELDER", "MAPLE"))
     assert (elder["price_from"], elder["price_cents"], elder["few_patients"]) == ("plan", 7200, 1)
     assert (maple["price_from"], maple["price_cents"], maple["price_lines"], maple["few_patients"]) == ("list", 7200, 26 + more, few)
+
+
+def test_a_price_known_physicians_say_alone_rests_on_their_patients_alone(w):
+    """20 payments of one person's visits to a known physician at $72.00, and 20 of as many others that name nobody, each at another amount:
+    together they agree on no price, so it is read on the physician's 20 alone. The plan's row has twelve people, but one person's payments
+    say its price; so they do on the other plan of that list, whose twelve owed all of their visits."""
+    staff(w)
+    w.remit(often(100, 20) + [nobody(200 + k, f"{40 + k}.00") for k in range(20)] + [on_patient(230 + k) for k in range(11)]
+            + [on_patient(300 + k, cls="MAPLE PPO") for k in range(12)], PAID, *ANTHEM)
+    run(w)
+    rows = {name: cell(w, name, clinician="physician") for name in ("Anthem commercial PPO", "Anthem commercial PPO (MAPLE PPO)")}
+    assert [(r["price_from"], r["price_cents"], r["price_lines"], r["year_lines"], r["few_patients"]) for r in rows.values()] == \
+        [("plan", 7200, 20, 31, 1), ("list", 7200, 20, 12, 1)]
+
+
+def test_a_price_all_the_payments_say_rests_on_everybodys(w):
+    """Anthem's 20 payments of one person's visits to a known physician at $72.00, and twelve others' that name nobody at the same: 13 people
+    say it, however many an NP was paid 85 percent for; so they do for the plan of that list whose twelve owed all of their visits. United's 3
+    payments to a known physician and 13 that name nobody, each at another amount: too few of the physician's to be read alone."""
+    staff(w)
+    w.remit(often(100, 20) + [nobody(200 + k, "72.00") for k in range(12)] + many(240, 30, "99213", "160.00", "61.20", npi=NP, prov=NR)
+            + [on_patient(300 + k, cls="MAPLE PPO") for k in range(12)], PAID, *ANTHEM)
+    w.remit(many(400, 3, *FULL) + [nobody(410 + k, f"{40 + k}.00") for k in range(13)] + [on_patient(430 + k) for k in range(11)], PAID, *UNITED)
+    run(w)
+    rows = [cell(w, name, clinician="physician") for name in ("Anthem commercial PPO", "Anthem commercial PPO (MAPLE PPO)", "UnitedHealth commercial PPO")]
+    assert [(r["price_from"], r["price_cents"], r["price_lines"], r["year_lines"], r["few_patients"]) for r in rows] == \
+        [("plan", 7200, 32, 32, 0), ("list", 7200, 32, 12, 0), ("few", 7200, 16, 14, 0)]
 
 
 def test_the_people_behind_a_price_are_those_of_its_clinicians_and_its_year(w):

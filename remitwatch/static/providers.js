@@ -89,6 +89,14 @@ function pvArmIdle(){        // any tab can show what the password opened (lines
   clearTimeout(state.pv.idle);
   if(state.ownerKey) state.pv.idle = setTimeout(() => { pvForget(); render(); }, PV_IDLE_MS);
 }
+// Once the password is accepted its box is gone, and whoever typed it stood on nothing: the focus goes to the title of the page
+// that opened, for a keyboard and a screen reader. A reader who has gone on to something else by then keeps their place
+function pvLand(){
+  const v = document.getElementById('view'), title = v && v.querySelector('h1, h2'), on = document.activeElement;
+  if(!title || (on && on !== document.body)) return;
+  title.tabIndex = -1;
+  title.focus({preventScroll: true});
+}
 function pvUnlockForm(v, message){
   v.classList.remove('busy');
   const [title, why] = PV_PAGES[state.tab] || PV_PAGES.providers;
@@ -104,7 +112,8 @@ function pvUnlockForm(v, message){
     state.ownerKey = key;
     v.classList.add('busy');
     state.pv = state.pv || {};
-    api('/api/activity/unlock').then(() => { pvKeyUi(); pvArmIdle(); if(OWNER_TABS.includes(state.tab)) render(); },         // tried with one call, so a wrong try counts once
+    api('/api/activity/unlock').then(async () => { pvKeyUi(); pvArmIdle();         // tried with one call, so a wrong try counts once
+      if(OWNER_TABS.includes(state.tab)){ const drawn = render(); pvLand(); await drawn; pvLand(); } },       // (Insurers has its title at once, the others with their figures)
       err => { pvForget(); if(OWNER_TABS.includes(state.tab) && v.isConnected) pvUnlockForm(v, err.message); });
   };
   v.querySelector('#pvKey').focus();

@@ -89,16 +89,20 @@ CAUSES_BASIS = ("Denial causes in the last 90 days of payments against the 90 da
 BREAKDOWN_BASIS = ("Every count sits next to the number of lines billed, so a busy provider or payer is not mistaken for a "
                    "targeted one. Per 100 is findings per 100 lines billed of the kind named. Dollars are how much each finding is "
                    "short: what the insurer usually allows for the service less what it allowed, the patient's part in both, never "
-                   "the charge.")
-EXPIRED_OF_THEM = ("What is open here holds what expired, since nobody closed it: expired_of_them is that part of the figure beside it, and "
-                   "nothing of it can be recovered. Take it off before you call a figure money to chase. The Worklist (count, group) "
-                   "holds what can be worked.")
+                   "the charge. Open is what can still be asked for, started and sent findings included. Expired is past every date to "
+                   "ask for it. What is done or accepted is in neither.")
+# said where something expired: the dollars of a row and "all" hold it, and an answer called the whole of them money to chase
+OPEN_AND_EXPIRED = ("Open is what can still be asked for. Expired is past every date to ask for it: nothing of it can be recovered, except "
+                    "where a longer window of the payer's may still cover it (count, the list expired with the deadline longer). No open "
+                    "figure holds it, nor what is done or accepted, but a row's dollars, all_dollars and a total's dollars hold both: for "
+                    "money to chase give open, and say beside it what expired. The Worklist (count, group) holds what can be worked.")
 LOCKED_WORDS = ("Lines billed and rates are left out wherever they would show how busy one clinician is. They are kept for the "
                 "owner and show here once the Providers tab has been opened with the owner's password.")
 TABLE_LOCKED = ("A payer's line counts are left out where they are one clinician's volume. They show with the owner's "
                 "password.")
-PAYERS_BASIS = ("Findings and dollars by payer and by clinician. Open is the billers' open money; the owner's open work (a "
-                "contract question, a payment vendor's fees) is its own column, never added into it.")
+PAYERS_BASIS = ("Findings and dollars by payer and by clinician. Open is what can still be asked for, of the billers' findings with the status "
+                "Open. Expired is past every date to ask for it. The owner's open work (a contract question, a payment vendor's fees) is its "
+                "own column, never added into either. All also holds what was started, sent, done, accepted, paid or lost.")
 TRENDS_BASIS = "Monthly counts and dollars by payer group (or finding type) for a category or finding type, all statuses, by month of service."
 OVERVIEW_BASIS = "Every finding by category, month and payer, including money past its filing window."
 
@@ -539,9 +543,13 @@ def _key(dim: str, k: Any, label: Any, who: dict) -> str:
     return "(none)" if k is None or k == "" else str(k)[:80]
 
 
-def _expired(r: dict) -> dict:
-    """The part of a row's open findings whose last day has passed, where there is one: Ask called the whole of it money still open."""
-    return {"expired_of_them": {"findings": r["expired_n"], "dollars": _dollars(r.get("expired_cents"))}} if r.get("expired_n") else {}
+def _split(r: dict) -> dict:
+    """Open, Expired, and what is done or accepted, of a row or a total, as the page draws them (features.js openOf): the server's
+    open money holds what expired, since nobody closed it, and Ask called the whole of it money still open."""
+    gone_n, gone = r.get("expired_n") or 0, r.get("expired_cents") or 0
+    return {"open": {"findings": (r.get("open_n") or 0) - gone_n, "dollars": _dollars((r.get("open_cents") or 0) - gone)},
+            "expired": {"findings": gone_n, "dollars": _dollars(gone)},
+            "done_or_accepted": {"findings": r.get("settled_n") or 0, "dollars": _dollars(r.get("settled_cents"))}}
 
 
 def _cell(r: dict, dims: list[str], who: dict) -> dict:
@@ -556,7 +564,7 @@ def _cell(r: dict, dims: list[str], who: dict) -> dict:
             out["status_words"] = STATUS_LABELS.get(str(k or ""))
     rate = r.get("rate")
     out.update({"findings": r["n"], "dollars": _dollars(r["cents"]),
-                "open": {"findings": r.get("open_n") or 0, "dollars": _dollars(r.get("open_cents")), **_expired(r)},
+                **_split(r),
                 "still_appealable": {"findings": r.get("live_n") or 0, "dollars": _dollars(r.get("live_cents"))},
                 "paid_back": {"findings": r.get("resolved_n") or 0, "dollars": _dollars(r.get("recovered_cents"))},
                 "lost": r.get("lost_n") or 0, "lines_billed": r.get("lines"),
@@ -598,10 +606,10 @@ def _who_and_what(args: dict, ctx: dict) -> dict:
            "lines_billed_by": {None: "neither: lines billed are not kept for this dimension", 1: "the first dimension",
                                2: "both dimensions"}.get(level, "the first dimension"),
            "rows": [_cell(r, dims, labels) for r in shown],
-           "total": {"findings": total.get("n") or 0, "dollars": _dollars(total.get("cents")), **_expired(total)},
+           "total": {"findings": total.get("n") or 0, "dollars": _dollars(total.get("cents")), **_split(total)},
            "total_lines_billed": res.get("total_lines"), "rates_locked": bool(res.get("rates_locked"))}
     if total.get("expired_n"):
-        out["expired_words"] = EXPIRED_OF_THEM
+        out["expired_words"] = OPEN_AND_EXPIRED
     if res.get("rates_locked"):
         out["locked"] = LOCKED_WORDS
     if len(rows) > len(shown):
@@ -628,22 +636,35 @@ def _overview(args: dict, ctx: dict) -> dict:
     def sig(names: tuple) -> int:
         return sum(r["shortfall_cents"] or 0 for r in s.get("by_signal") or [] if r["signal"] in names)
     act = {r["actionable"]: r for r in s.get("by_actionable") or []}
+
+    def left(what: str, count: str) -> dict:        # the page's: without what expired and what is done or accepted, which it names beside
+        r = act.get(what) or {}
+        return {"dollars": _dollars((r.get("shortfall_cents") or 0) - (r.get("expired_cents") or 0) - (r.get("settled_cents") or 0)),
+                count: (r.get("n") or 0) - (r.get("expired_n") or 0) - (r.get("settled_n") or 0),
+                "expired_dollars": _dollars(r.get("expired_cents")), "done_or_accepted_dollars": _dollars(r.get("settled_cents"))}
+
+    def past(kind: str, less: tuple = ()) -> dict:      # how much of one kind of money is each (less: the signals its box leaves out)
+        return {f"of_it_{word}_dollars": _dollars(sum(r.get(key) or 0 for r in s.get("by_category") or [] if r["category"] == kind)
+                                                  - sum(r.get(key) or 0 for r in s.get("by_signal") or [] if r["signal"] in less))
+                for word, key in (("expired", "expired_cents"), ("done_or_accepted", "settled_cents"))}
     dl = {r["bucket"]: r for r in s.get("deadlines") or []}
-    app, fix, d30, exp = act.get("appeal") or {}, act.get("correct_and_resubmit") or {}, dl.get("due_30d") or {}, dl.get("expired") or {}
+    d30, exp = dl.get("due_30d") or {}, dl.get("expired") or {}
     owner = s.get("owner_work") or {}
     later = s.get("resolved_by_later_remit") or {}
     tiles = [{"tile": TILES[0], "dollars": _dollars(sum(r["shortfall_cents"] or 0 for r in s.get("by_category") or [])),
-              "words": "all categories"},
-             {"tile": TILES[1], "dollars": _dollars(app.get("shortfall_cents")), "findings": app.get("n") or 0},
-             {"tile": TILES[2], "dollars": _dollars(fix.get("shortfall_cents")), "lines_to_resubmit": fix.get("n") or 0},
-             {"tile": TILES[3], "dollars": _dollars((cat.get("contract") or 0) - sig(("CHARGE_BELOW_RATE",))), "words": "commercial and MA rates"},
-             {"tile": TILES[4], "dollars": _dollars(cat.get("bundling")), "words": "E/M, add-ons, Mohs stages"},
+              "words": "all categories", "of_it_expired_dollars": _dollars((s.get("expired") or {}).get("cents")),
+              "of_it_done_or_accepted_dollars": _dollars((s.get("settled") or {}).get("cents"))},
+             {"tile": TILES[1], **left("appeal", "findings")},
+             {"tile": TILES[2], **left("correct_and_resubmit", "lines_to_resubmit")},
+             {"tile": TILES[3], "dollars": _dollars((cat.get("contract") or 0) - sig(("CHARGE_BELOW_RATE",))), "words": "commercial and MA rates",
+              **past("contract", ("CHARGE_BELOW_RATE",))},
+             {"tile": TILES[4], "dollars": _dollars(cat.get("bundling")), "words": "E/M, add-ons, Mohs stages", **past("bundling")},
              {"tile": TILES[5], "dollars": _dollars((cat.get("denial") or 0) - sig(("NO_ANSWER", "REJECTED_PRE_PAYER"))),
-              "words": "lines and whole claims; not claims unanswered or rejected before the payer"},
-             {"tile": TILES[6], "dollars": _dollars(cat.get("downcoding")), "words": "code or level reduced"},
-             {"tile": TILES[7], "dollars": _dollars(cat.get("fees")), "words": "PLB withholds"},
+              "words": "lines and whole claims; not claims unanswered or rejected before the payer", **past("denial", ("NO_ANSWER", "REJECTED_PRE_PAYER"))},
+             {"tile": TILES[6], "dollars": _dollars(cat.get("downcoding")), "words": "code or level reduced", **past("downcoding")},
+             {"tile": TILES[7], "dollars": _dollars(cat.get("fees")), "words": "PLB withholds", **past("fees")},
              {"tile": TILES[8], "dollars": _dollars(d30.get("shortfall_cents")), "appeals": d30.get("n") or 0,
-              "expired_dollars": _dollars(exp.get("shortfall_cents"))}]
+              "date_passed_dollars": _dollars(exp.get("shortfall_cents"))}]
     if owner.get("n"):
         tiles.append({"tile": TILES[9], "dollars": _dollars(owner.get("cents")), "items": owner["n"],
                       "words": "open, settled once with the payer or the vendor; in none of the figures beside it"})
@@ -665,8 +686,8 @@ def _overview(args: dict, ctx: dict) -> dict:
            "by_payer": [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["n"], "dollars": _dollars(r["shortfall_cents"])}
                         for r in s.get("by_payer") or []],
            "by_month_of_service": [{"month": m, "by_category": months[m]} for m in newest[:MAX_MONTHS]],
-           "deadlines": {"words": "the billers' appeals and corrections still open, by when their windows close; the owner's work is out",
-                         **{b: {"findings": (dl.get(b) or {}).get("n") or 0, "dollars": _dollars((dl.get(b) or {}).get("shortfall_cents"))}
+           "deadlines": {"words": "the billers' appeals and corrections still open, by when their windows close; the owner's work and what is done or accepted are out",
+                         **{"date_passed" if b == "expired" else b: {"findings": (dl.get(b) or {}).get("n") or 0, "dollars": _dollars((dl.get(b) or {}).get("shortfall_cents"))}
                             for b in ("expired", "due_30d", "due_90d", "later")}},
            "owner_line": {"words": OWNER_WORK_WORDS, "items": owner.get("n") or 0, "dollars": _dollars(owner.get("cents"))},
            "context": [{"signal": r["signal"], "words": _words(r["signal"]), "year": r["year"], "dollars": _dollars(r["shortfall_cents"])}
@@ -697,16 +718,17 @@ def _payers(args: dict, ctx: dict) -> dict:
     # each clinician named as Who & what names them (the page's NPI column stays on the page)
     labels = _clinicians()
     named = {r["npi"]: labels.get(r["npi"]) or _tell_apart({r["npi"]: r["name"]})[r["npi"]] for r in pv}
+
+    def money(r: dict) -> dict:         # the dollar columns of both tables
+        part = _split(r)
+        return {**{f"{k}_dollars": v["dollars"] for k, v in part.items()},
+                "for_the_owner_dollars": _dollars(r["owner_cents"]), "all_dollars": _dollars(r["shortfall_cents"])}
     out = {"view": "payers", "page": "Payers & rates", "basis": PAYERS_BASIS,
-           "by_payer": [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"],
-                         "open_dollars": _dollars(r["open_cents"]),
-                         **({"expired_of_them_dollars": _dollars(r["expired_cents"])} if r.get("expired_cents") else {}),
-                         "for_the_owner_dollars": _dollars(r["owner_cents"]),
-                         "all_dollars": _dollars(r["shortfall_cents"])} for r in ps[:top]],
-           "by_rendering_provider": [{"provider": named[r["npi"]], "type": r["tier"], "findings": r["findings"],
-                                      "dollars": _dollars(r["shortfall_cents"])} for r in pv[:top]]}
-    if any(r.get("expired_cents") for r in ps[:top]):
-        out["expired_words"] = EXPIRED_OF_THEM
+           "by_payer": [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], **money(r)} for r in ps[:top]],
+           "by_rendering_provider": [{"provider": named[r["npi"]], "type": r["tier"], "findings": r["findings"], **money(r)}
+                                     for r in pv[:top]]}
+    if any(r.get("expired_n") for r in ps[:top] + pv[:top]):
+        out["expired_words"] = OPEN_AND_EXPIRED
     for key, rows in (("payers_left_out", ps), ("providers_left_out", pv)):
         rest = _left(rows, top, "findings", "shortfall_cents")
         if rest:
@@ -808,13 +830,13 @@ TOOLS = [
                     "breakdown (the default; Who & what, and the Downcoding page's panels): one family of findings by one or "
                     "two dimensions (clinician, payer, plan, code, billed to paid code, finding type, category, month, quarter "
                     "or year paid, modifier, place of service, clinician type, location, diagnosis, reason code, status and "
-                    "more), each row with its findings, dollars, open, still appealable, paid back and lost, and the lines "
+                    "more), each row with its findings, dollars, open, expired, still appealable, paid back and lost, and the lines "
                     "billed behind it with findings per 100 lines. Use it for any question about a clinician's or a payer's "
                     "denials, downcoding or bundling. view "
                     "overview (the Overview page): the money by category, finding type, payer and month of service, its tiles "
                     "(appealable, correctable, denied never paid, due in 30 days...), the owner's contract questions, and the "
-                    "context rows (MIPS, the 2% reduction). view payers (Payers & rates): each payer's findings and dollars "
-                    "(open for the billers, open for the owner, all), and each rendering clinician's. view trends: findings and "
+                    "context rows (MIPS, the 2% reduction). view payers (Payers & rates): each payer's findings and dollars (open "
+                    "for the billers, expired, open for the owner, all), and each rendering clinician's. view trends: findings and "
                     "dollars per month of service by payer or by finding type, every status. view causes (Bigger wins, Stop "
                     "the leaks): the denial causes of the last 90 days of payments against the 90 days before, who fixes each "
                     "and whether it is rising. Dollars throughout.",

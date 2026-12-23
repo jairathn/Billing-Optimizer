@@ -2,8 +2,10 @@
 // of tests/imap_world.py: every view, every case with something missing, the sheet's half for the insurer and its file, and
 // the lock. Run by tests/test_desk.py: node insurers_view_check.js <static dir>. Prints {checks: {name: [ok, detail]}, words}.
 // With the word "layout" after the folder it draws the same views in Chromium, as wide as a laptop and a phone show them, and
-// checks that nothing sticks out of the page and that no code is broken in two. Exit 1 when one check is wrong. Everything
-// here is invented.
+// checks that nothing sticks out of the page and that no code is broken in two; that on a phone no table has to be pushed
+// sideways and each figure stands under its column's own heading; and where the focus goes once the password is accepted.
+// A folder named after "layout" gets a picture of each view, for a person's own look. Exit 1 when one check is wrong.
+// Everything here is invented.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const dir = process.argv[2], read = f => fs.readFileSync(path.join(dir, f), 'utf8');
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'imap_answers.json'), 'utf8'));
@@ -72,27 +74,54 @@ async function layout(){
     Object.assign(b.rows[1], {price_from: 'few', price_cents: 3000, price_lines: 8, price_share: 0.5});
     Object.assign(b.rows[2], {price_from: 'differ', price_cents: null, amounts: {n: 5, middle_from_cents: 7000, middle_to_cents: 7500,
       rows: [[7000, 11], [7500, 5], [7600, 3]].map(([per_cents, lines]) => ({per_cents, lines}))}}); })));
+  let tables = 0;
   const draw = async name => {
     for(const [screen, wide, tall, room] of [['laptop', 1280, 900, '984px'], ['phone', 390, 844, 'auto']]){
       const p = await browser.newPage({viewport: {width: wide, height: tall}});
       await p.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><main id="view" style="margin:0;max-width:none"><div style="width:${room}">${s.html}</div></main></body></html>`);
-      const seen = await p.evaluate(() => {
+      const seen = await p.evaluate(phone => {
+        document.querySelectorAll('#view details').forEach(d => { d.open = true; });       // what a fold holds has to fit as well
         const page = document.querySelector('#view > div').getBoundingClientRect(), scrolls = e => { for(; e.id !== 'view'; e = e.parentElement) if(/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
         const lines = e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
         const drawn = [...document.querySelectorAll('#view > div *')].filter(e => e.getClientRects().length && !e.closest('.sr-only'));
         return {out: drawn.filter(e => e.getBoundingClientRect().right > page.right + 1 && !scrolls(e)).map(e => e.tagName + '.' + e.className + ': ' + e.textContent.slice(0, 80)).slice(0, 5),
-          codes: drawn.filter(e => e.matches('.im-code')).length, broken: drawn.filter(e => e.matches('.im-code') && lines(e) > 1).map(e => e.textContent)};
-      });
-      ok(`${name}_on_a_${screen}`, !seen.out.length && !seen.broken.length, JSON.stringify(seen));
+          codes: drawn.filter(e => e.matches('.im-code')).length, broken: drawn.filter(e => e.matches('.im-code') && lines(e) > 1).map(e => e.textContent),
+          // a phone: what has to be pushed sideways to be read, and the cells of the small tables that do not say what they are
+          pushed: phone ? [document.documentElement, ...document.querySelectorAll('#view *')].filter(e => e.scrollWidth > e.clientWidth + 1 && (e.matches('html') || /auto|scroll/.test(getComputedStyle(e).overflowX)))
+            .map(e => `${e.tagName}.${e.className}: ${e.scrollWidth} in ${e.clientWidth}: ${e.textContent.slice(0, 60)}`) : [],
+          tables: document.querySelectorAll('#view .scroll table').length,
+          unsaid: phone ? [...document.querySelectorAll('#view .scroll table')].flatMap(t => { const heads = [...t.tHead.rows[0].cells];
+            return [...t.tBodies[0].rows].flatMap(r => [...r.cells].slice(1).filter((c, i) => { const over = getComputedStyle(c, '::before');
+              if(!c.textContent) return c.getClientRects().length;                          // a heading over nothing: a cell with nothing in it is not drawn
+              if(heads[i + 1].querySelector('.sr-only')) return over.content !== 'none';     // a heading that only a screen reader hears
+              return over.content !== JSON.stringify(heads[i + 1].textContent) || over.display !== 'block' || lines(c) > 6; }))
+              .map(c => c.dataset.label + ': ' + c.textContent.slice(0, 60)); }).slice(0, 5) : [],
+          cards: [...document.querySelectorAll('#view .scroll table')].filter(t => (getComputedStyle(t).display === 'block') !== phone || (t.tHead.getClientRects().length > 0) === phone).length,
+          // a card is named by its first cell: all across it, and the only one that stands out
+          unnamed: phone ? [...document.querySelectorAll('#view .scroll tbody tr:not(.im-all)')].filter(r => { const [a, b] = r.cells, w = e => Number(getComputedStyle(e).fontWeight);
+            return a.getBoundingClientRect().width < r.getBoundingClientRect().width - 1 || w(a) <= w(b); }).map(r => r.textContent.slice(0, 60)).slice(0, 5) : []};
+      }, screen === 'phone');
+      await p.emulateMedia({media: 'print'});        // paper is wide enough for a table, whatever it is printed from
+      seen.paper = await p.evaluate(() => [...document.querySelectorAll('#view .scroll table')].filter(t => getComputedStyle(t).display !== 'table').length);
+      await p.emulateMedia({media: null});
+      if(process.argv[4]) await p.screenshot({path: path.join(process.argv[4], `${name}-${screen}.png`), fullPage: true});
+      // a card holds whatever a practice writes in it: a long name of an office, a word without an end
+      if(screen === 'phone') seen.burst = await p.evaluate(() => { const cells = [...document.querySelectorAll('#view .scroll tbody td')].filter(c => c.textContent && !c.querySelector('button'));
+        cells.forEach(c => { c.textContent = 'Invented Skin and Surgery Center of the Northern Counties ' + 'x'.repeat(70); });
+        return cells.filter(c => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > c.parentElement.getBoundingClientRect().right + 1).map(c => `${c.closest('table').className}, cell ${c.cellIndex}`).slice(0, 5); });
+      ok(`${name}_on_a_${screen}`, !seen.out.length && !seen.broken.length && !seen.pushed.length && !seen.unsaid.length && !seen.cards && !seen.paper && !seen.unnamed.length && !(seen.burst || []).length, JSON.stringify(seen));
+      tables += seen.tables;
       if(name === 'plan') ok(`its_codes_are_seen_on_a_${screen}`, seen.codes > 8, seen.codes);
       await p.close();
     }
   };
   await s.open(); await draw('list');
   await s.press('data-im="plan"', MAPLE); await s.press('data-im="all"'); await draw('plan');
-  await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
-  await s.press('data-im="code"'); await draw('code');
+  await s.press('data-im="items"'); await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
+  await s.press('data-im="lines"', 'data-who="1000000011"', 'data-office="Office B"'); await draw('lines');
+  await s.press('data-im="back"'); await s.press('data-im="code"'); await draw('code');
   const m = s; await m.ctx.imGo({view: 'sheet', plan: MAPLE}); await draw('sheet');
+  ok('the_small_tables_are_drawn', tables > 20, tables);
   // the Ask box over the page: each first question is whole inside its button
   for(const [screen, wide, tall] of [['laptop', 1280, 900], ['phone', 390, 844]]) for(const tab of ['insurers', 'today']){
     const p = await browser.newPage({viewport: {width: wide, height: tall}});
@@ -106,7 +135,40 @@ async function layout(){
     ok(`first_questions_of_${tab}_on_a_${screen}`, seen.n === 4 && !seen.out.length, JSON.stringify(seen));
     await p.close();
   }
+  await lands(browser);
   await browser.close();
+}
+
+// The whole site, with the owner's pages locked. A right password takes its box away, and the focus was left on nothing: it goes
+// to the title of the page it opened, but not away from a reader who has gone on to something else by then
+async function lands(browser){
+  for(const [name, tab, title] of [['insurers', 'insurers', 'Insurers'], ['providers', 'providers', 'Providers'], ['calculator', 'calculator', 'Collections calculator'], ['gone_on', 'insurers', '']]){
+    const p = await browser.newPage(), thrown = [], held = [];
+    p.on('pageerror', e => thrown.push(e.message));
+    await p.route('**/*', async r => {
+      const u = new URL(r.request().url()), at = u.pathname, json = (body, status) => r.fulfill({status: status || 200, json: body});
+      if(u.hostname !== 'site.invalid') return r.abort();       // (the chart library: nothing here draws a chart)
+      if(at === '/' || at.startsWith('/static/')){ const f = at === '/' ? 'index.html' : at.slice(8);
+        return r.fulfill({contentType: {js: 'text/javascript', css: 'text/css', html: 'text/html'}[f.split('.').pop()] || 'application/octet-stream', body: fs.readFileSync(path.join(dir, f))}); }
+      if(at === '/api/meta') return json({providers: {locked: true}});
+      if(at === '/api/activity/unlock') return Object.values(r.request().headers()).includes('invented owner words') ? json({ok: true}) : json({detail: "That is not the owner's password."}, 403);
+      if(at.startsWith('/api/activity/')) return json({ready: false, message: 'No figures in this test.'});
+      const a = (Object.entries(all).find(([k]) => norm(k) === norm(at + u.search)) || [])[1];
+      if(a && name === 'gone_on') await new Promise(go => held.push(go));
+      return a ? json(a.body, a.status) : json({detail: 'not in the test'}, 404);
+    });
+    await p.goto('http://site.invalid/#' + tab); await p.waitForSelector('#pvKey');
+    const on = () => p.evaluate(() => { const e = document.activeElement; return e.id || (!e.closest('#view') ? e.tagName : e.textContent + (getComputedStyle(e).outlineStyle === 'none' ? '' : ', in a ring')); });
+    await p.fill('#pvKey', 'something else'); await p.press('#pvKey', 'Enter'); await p.waitForSelector('.pv-unlock .sev-medium');
+    const again = await on();
+    await p.fill('#pvKey', 'invented owner words'); await p.press('#pvKey', 'Enter'); await p.waitForSelector('#pvKey', {state: 'detached'});
+    let early = name;
+    if(name === 'gone_on'){ await p.waitForSelector('.loading-line'); early = await on(); await p.focus('#claimFind'); while(!held.length) await p.waitForTimeout(20); held.forEach(go => go()); await p.waitForSelector('.im-t'); }
+    await p.waitForTimeout(400);
+    const now = await on();
+    ok(`the_focus_after_the_password_${name}`, again === 'pvKey' && now === (title || 'claimFind') && (name !== 'gone_on' || early === 'Insurers') && !thrown.length, JSON.stringify({again, early, now, thrown}));
+    await p.close();
+  }
 }
 
 (async () => {

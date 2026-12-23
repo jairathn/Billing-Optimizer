@@ -314,6 +314,10 @@ def decided_no_appeal_step(item: dict, today: str) -> str:
     return f"{lead}{LATE_REQUEST.get(late or '', 'act')} by {day(by)}: {shut} on {day(passed)}.{check}"
 
 
+# what to do on an item past every date to ask for it, with no longer window of its payer's (due_now), as its drawer says it
+EXPIRED_STEP = "Expired: its last day has passed, and nothing can be recovered. There is no work to do."
+
+
 def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None,
             state: str | None = None, item: dict | None = None, today: str | None = None) -> str | None:
     """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
@@ -325,10 +329,18 @@ def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: 
     A decision not to appeal in Work now (`state`) says to confirm it, or what can still go and by when, read from its row
     (`item`) on the practice's day (`today`; decided_no_appeal_step): its signal's step was the appeal alone, so a biller
     working from the export or Ask appealed a claim a person had decided not to appeal (the release review's
-    story_export-3)."""
-    from .states import WORK_AGAIN, _today
+    story_export-3). An expired item a longer window of its payer's may still cover (states.longer_mark) says what to check;
+    any other expired item says that nothing can go (EXPIRED_STEP)."""
+    from .states import WORK_AGAIN, _today, longer_mark, longer_step
     if rule == "decided_no_appeal" and state == "work_now":
         return decided_no_appeal_step(dict(item or {}, state_basis=basis), _today(today))
+    mark = longer_mark(dict(item or {}, work_state=state), _today(today)) if state == "expired" else None
+    if mark:
+        # expired, and a longer window of the payer's may still cover it: the plan is checked first, as its drawer says
+        return longer_step(mark)
+    if state == "expired":
+        # past every date and no longer window: its signal's step said to appeal, where its drawer says nothing can be recovered
+        return EXPIRED_STEP
     if signal == "TAKEBACK" and state == "work_now" and (item or {}).get("late_kind") == "corrected":
         # past the payer's window to dispute a takeback a corrected or new claim can still go (Kentucky Medicaid: states'
         # takeback_routes): its state's words say so and by when, where its signal's step still said to dispute it
@@ -618,11 +630,20 @@ def _not_skin(conn: sqlite3.Connection) -> str:
     return f" AND NOT {held}" if held else ""
 
 
-def work(conn: sqlite3.Connection, today: str) -> dict:
+def _in_live(live: tuple | None, but: str = "") -> tuple[str, tuple]:
+    """The items the lists hold in Work now, as a condition to add to another and its values: the site gives it (api._brief), since the
+    state is read as its lists read it (a person's newer status decides). An item the analysis found done, let go or past every window
+    keeps the status To do until a person closes it, so a count by status sends a person to a pile that is mostly settled. `but`: what
+    counts whatever its state. Nothing where no condition is given."""
+    return (f" AND ({but}{live[0]})", tuple(live[1])) if live else ("", ())
+
+
+def work(conn: sqlite3.Connection, today: str, live: tuple | None = None) -> dict:
     """Work still to do (not yet sent to the payer) inside its filing window, by the kind of work it takes, with what
     falls due in 7 and 30 days, and what is sent and waiting on the payer. The billers' work only (_billers): the owner's
     work, the routine-rate patterns among it, is a line of its own (api.brief owner_work). An item that stands for many
-    claims would count them by their own dates: in window while one claim is, with the cents of those claims."""
+    claims would count them by their own dates: in window while one claim is, with the cents of those claims. `live`: the
+    items in Work now alone (_in_live); what closed is counted whatever its state, since an item in Expired is part of it."""
     soon7 = (date.fromisoformat(today) + timedelta(days=7)).isoformat()
     soon30 = (date.fromisoformat(today) + timedelta(days=30)).isoformat()
     wins = claim_windows(conn, TODO, today)
@@ -633,11 +654,12 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     skin = _not_skin(conn) + _billers()
     rule = _rule_col(conn)      # the kind as the lists hold it (work_type, kind_sql): an item back in Work now goes by its rule
     late = _late_col(conn)      # ... and one open only under a later window by that window's work
-    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl, lk in conn.execute(
-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule}, {late}
+    now, its = _in_live(live)
+    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl, lk, asks in conn.execute(
+            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule}, {late}, (1{now})
                 FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
-                  AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
+                  AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", its + TODO):
         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
         if fid in wins:
             n_in, c_in = _in(wins[fid], today)
@@ -647,12 +669,14 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
             if gone:
                 expired_n += 1
                 expired_cents += sum(gone)
-            if not n_in:
+            if not n_in or not asks:
                 continue
             cents, d7, d30 = c_in, (1, c7) if n7 else (0, 0), (1, c30) if n30 else (0, 0)
         elif dl < today:
             expired_n += 1
             expired_cents += cents
+            continue
+        elif not asks:
             continue
         else:
             d7 = (1, cents) if dl < soon7 else (0, 0)
@@ -677,7 +701,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
                             AND category IN ('denial','bundling','downcoding','underpayment'){_billers()}""").fetchone()
     undated = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings WHERE status IN ({','.join('?' * len(TODO))})
                                AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
-                               AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO).fetchone()
+                               AND category IN ('denial','bundling','downcoding','underpayment'){skin}{now}""", TODO + its).fetchone()
     return {"types": types, "total": total, "expired_n": expired_n, "expired_cents": expired_cents, "sent_n": sent[0], "sent_cents": sent[1],
             "undated_n": undated[0], "undated_cents": undated[1], "small_n": small_n, "small_cents": small_cents, "small_under": SMALL_CENTS}
 
@@ -1231,6 +1255,25 @@ def _feeds_837(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+# Why a part a payer took back is on no item (detect.Detector._taken_in_part_items' reasons), in the Data tab's words
+TAKEN_IN_PART_WHY = {
+    "still_paid": "what is left is what the payer usually allows (most recover a double payment)",
+    "no_price": "nothing on file says what the payer usually allows",
+    "second_payer": "a second payer's share",
+    "other_item": "another item of the service on the work list carries it",
+    "voided": "the practice voided the charge",
+    "not_pursued": "a visit after surgery, G2211, or no date of service",
+}
+
+
+def _taken_in_part_why(why: Any) -> str:
+    """The reasons of the parts taken back that no item lists, each with its dollars, the largest first. Nothing for a count an
+    older build saved, which has none."""
+    why = why if isinstance(why, dict) else {}
+    got = sorted(((int(v[1]), str(k)) for k, v in why.items() if isinstance(v, (list, tuple)) and len(v) > 1), reverse=True)
+    return "".join(f"{'; ' if i else ': '}${cents / 100:,.2f}, {TAKEN_IN_PART_WHY.get(k, k)}" for i, (cents, k) in enumerate(got))
+
+
 def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: str | None = None) -> list[dict]:
     """What in the data is hiding money, most urgent first. Each item says what to do and who does it. The feed check goes
     by the day the remittances reach for most payers (`feed`, else feed_day's), not the newest payment: one stray newer
@@ -1356,8 +1399,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                       "who": "Billing lead, with TriZetto: ask for the remittances that paid those claims (the payer's portal shows each "
                              "payment) and put them in the Dropbox folder."})
     # A recoupment with no listing of its own (a WO under $500, an FB or a J1 naming the claim) took part of a payment and
-    # left the rest standing: a repricing no item lists (review B-1). Counted here with its dollars until the owner says
-    # whether such a repricing is work (detect.TAKEN_IN_PART_META)
+    # left the rest standing. One that left the service short of the payer's usual amount is on the work list (the owner's
+    # decision of 23 Dec 2026); every other dollar of them is here, with the reason (detect.TAKEN_IN_PART_META)
     from .detect import TAKEN_IN_PART_META
     part = _meta(conn, TAKEN_IN_PART_META) or {}
     if isinstance(part, dict) and int(part.get("cents") or 0) > 0:
@@ -1367,8 +1410,9 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                                 f"Payers took back part of {pays} payments on {n} {'claim' if n == 1 else 'claims'} and no item lists it "
                                 f"(${cents / 100:,.2f})"),
                       "detail": ("A recoupment naming the claim (an overpayment under $500, a balance carried forward, or Medicare's "
-                                 "withholding) took part of the payment and left the rest paid: the payer repriced the service. A "
-                                 "service it took in full is on the work list; this part is not."),
+                                 "withholding) took part of the payment and left the rest paid. A service it took in full, or left "
+                                 "under what the payer usually allows, is on the work list; this is not"
+                                 + _taken_in_part_why(part.get("why")) + "."),
                       "who": "Billing lead: match each recoupment to the payer's letter, and dispute it if the first payment was right."})
     # A payment below the payer's own rate found after our target date for it had passed: the analysis makes no item (trace
     # finding T-N4) and counts its dollars instead (detect.RATE_PAST_DUE_META), the part still inside the payer's own last day
@@ -1488,12 +1532,14 @@ def ema_health(conn: sqlite3.Connection, today: str) -> list[dict]:
 MONEY_CATEGORIES = ("denial", "bundling", "downcoding", "underpayment")
 
 
-def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict]:
+def batches(conn: sqlite3.Connection, today: str, limit: int = 200, live: tuple | None = None) -> list[dict]:
     """Work still to do inside its window, as batches: one kind of work for one payer, so one person can clear a pile
     of the same thing in one sitting (one portal, one kind of letter). Each batch carries its first deadline, what
     closes within 7 and 14 days, how many of its items someone has started, how many are already sent (those have left
     the pile), and its commonest code. The billers' work only (_billers): never the owner's contract questions. An item
-    that stands for many claims would count its claims in window, by their own dates."""
+    that stands for many claims would count its claims in window, by their own dates. `live`: the items in Work now alone
+    (_in_live), and how many a person already sent."""
+    now, its = _in_live(live, "status='appealed' OR ")
     d7 = (date.fromisoformat(today) + timedelta(days=7)).isoformat()
     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
     wins = claim_windows(conn, OPEN, today)
@@ -1502,7 +1548,8 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
                        COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}, {_late_col(conn)}
                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
-                  AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
+                  AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}{now}""",
+            OPEN + (today,) + MONEY_CATEGORIES + its):
         kind = work_type(sig, act, carc, rl, lk)
         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
@@ -1538,18 +1585,20 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
     return rows[:limit]
 
 
-def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, today: str | None = None) -> dict:
+def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, today: str | None = None, live: tuple | None = None) -> dict:
     """Items with no filing date because a person has to decide what they are (a code the payer changed, a service
     called not covered, a duplicate, a payer's takeback): those paid in the last `days` days to today, where the practice
-    is (not to the newest payment: a feed that stopped must not freeze the count), by kind and payer."""
+    is (not to the newest payment: a feed that stopped must not freeze the count), by kind and payer. `live`: the items in
+    Work now alone (_in_live)."""
     if not newest:
         return {"n": 0, "cents": 0, "groups": []}
+    now, its = _in_live(live)
     since = (date.fromisoformat(today or utc_today()) - timedelta(days=days)).isoformat()
     groups = _rows(conn, f"""SELECT signal, COALESCE(payer_group,'Unknown') payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents,
                                     MAX(payment_date) last_paid
                              FROM findings WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
-                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}{_billers()}
-                             GROUP BY 1,2 ORDER BY cents DESC""", TODO + MONEY_CATEGORIES + (since,))
+                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}{_billers()}{now}
+                             GROUP BY 1,2 ORDER BY cents DESC""", TODO + MONEY_CATEGORIES + (since,) + its)
     return {"n": sum(g["n"] for g in groups), "cents": sum(g["cents"] for g in groups), "since": since, "days": days, "groups": groups[:30]}
 
 
@@ -1636,8 +1685,9 @@ def follow_ups(conn: sqlite3.Connection, newest: str | None, days: int = 30, tod
     return {"n": r[0], "cents": r[1], "days": days}
 
 
-def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
-    """Everything the home screen shows, in one call."""
+def brief(conn: sqlite3.Connection, today: str | None = None, live: tuple | None = None) -> dict:
+    """Everything the home screen shows, in one call. `live`: the items in Work now (_in_live), which the plan's counts and
+    the batches hold alone."""
     today = today or utc_today()
     tables = _tables(conn)
     if "findings" not in tables:
@@ -1647,8 +1697,9 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
     from . import runtime
     # tz: the practice's zone, which the pages date a stored moment in (today.js practiceDate), as the server does
     return {"ready": True, "today": today, "tz": runtime.practice_zone_name(), "newest_payment": newest, "feed_date": feed,
-            "work": work(conn, today), "recovered": recovered(conn, today),
-            "batches": batches(conn, today), "decide": to_decide(conn, newest, today=today), "missed": missed(conn, today), "done": done(conn, today),
+            "work": work(conn, today, live), "recovered": recovered(conn, today),
+            "batches": batches(conn, today, live=live), "decide": to_decide(conn, newest, today=today, live=live), "missed": missed(conn, today),
+            "done": done(conn, today),
             "follow_ups": follow_ups(conn, newest, today=today), "contracts": contract_levers(conn, feed or newest), "fees": fee_levers(conn, feed or newest),
             "causes": denial_causes(conn, feed or newest), "health": data_health(conn, newest, today, feed), "work_types": WORK_TYPES,
             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},

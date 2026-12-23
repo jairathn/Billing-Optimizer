@@ -2737,6 +2737,48 @@ def _taken_back_first(procs_of: Sequence[tuple], lines_of: dict, code: Any, svc:
     return out
 
 
+def _held_since(again: dict, names: set, rows: Sequence[tuple], mine: set, lines_of: dict, taken: dict,
+                checks_seen: Callable[[str], set], procs_of: Sequence[tuple]) -> int:
+    """What of a payment EMA holds under the payer's other payment of the same lines, which the payer recouped since (`again`: {(day of
+    service, code): [what it recouped, what this payment paid there]}). EMA's posting of the other payment holds this one as far as EMA has not
+    posted the recoupment too, read as balances of the line: what the payer left there (its payments, `procs_of`, less all it took back of
+    them), at most this payment's worth, against what EMA holds there of the payer (`names`), this payment's own checks (`mine`) apart but
+    for a takeback posted there alone. Never by the day or the number of the takeback's posting: the payer recovers one recoupment over two
+    checks or carries it to a later one, a person posts it under another number, and a takeback of another payment of the line, or of
+    another service, is its own there (the readers of 23 Dec 2026). What a person posted under a number no 835 carries is read as `paper`
+    where it adds money (_claims_unposted), and here where it takes money away. A takeback EMA posted on another line of the claim than the
+    one the payer took it from counts here too: what it took there beyond what the payer took of that line."""
+    left, took, gone = defaultdict(int), defaultdict(int), defaultdict(lambda: [0, 0])
+    for p in procs_of:
+        for lk, code, svc, cents in lines_of.get(p[5], ()):
+            left[(svc, code)] += max(0, cents)
+            gone[(svc, code, p[1])][0] += max(0, -cents)
+            for day, c in taken.get(lk, ()):
+                gone[(svc, code, str(day or "")[:10])][1] += int(c or 0)
+    for (svc, code, _day), by in gone.items():
+        cents = max(by)                 # a reversal is among the payer's lines and, within a run, among the ledger's takings: once
+        left[(svc, code)] -= cents
+        took[(svc, code)] += cents
+    filed = set().union(*(checks_seen(p[0]) for p in procs_of))
+    held, away, hand = defaultdict(int), defaultdict(int), defaultdict(int)
+    for r in rows:
+        if (r[2], r[3]) in mine:
+            hand[(r[0], r[1], None)] += r[6]        # under this payment's own checks: a takeback, as far as it is more than the payment
+        elif r[3] not in names:
+            continue
+        elif r[7] or (r[2], r[3]) in filed:
+            held[(r[0], r[1])] += r[6]
+            away[(r[0], r[1])] += max(0, -r[6])
+        else:
+            hand[(r[0], r[1], r[2])] += r[6]
+    for (svc, code, _check), cents in hand.items():
+        if cents < 0:
+            held[(svc, code)] += cents
+            away[(svc, code)] -= cents
+    out = sum(max(0, back - max(0, min(left[line], paid) - held[line])) for line, (back, paid) in again.items())
+    return max(0, out - sum(max(0, cents - took[line]) for line, cents in away.items() if line not in again))
+
+
 def _final_word_gap(x: dict, rows: list[tuple], under: int, procs: dict, me: tuple, mine: set, checks_other: dict,
                     lo: str, sent: dict | None = None, plbs: Callable[[str], list] | None = None,
                     bill: str | None = None, names: set | frozenset = frozenset(), only: bool = False) -> tuple[int, int]:
@@ -3413,13 +3455,20 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
     if taken is None:
         taken = defaultdict(list)
         if _table(conn, "ledger_taken"):
-            keys = sorted({lk for v in own.values() for ck, *_r in v for lk, *_l in lines_of.get(ck, ())})
+            keys = sorted({lk for ck in {ck for v in own.values() for ck, *_r in v}.union(other_cks) for lk, *_l in lines_of.get(ck, ())})
             for part in _chunks(keys):
                 _temp(conn, "ec_jl", ["lk TEXT PRIMARY KEY"], [(x,) for x in part])
                 for lk, cents, on in conn.execute("""SELECT line_key, taken_cents, taken_on FROM ledger_taken
                                                      WHERE line_key IN (SELECT lk FROM temp.ec_jl)"""):
                     taken[lk].append((str(on or "")[:10], int(cents or 0)))
                 _drop(conn, "ec_jl")
+
+    def paid_day(t: str) -> str:
+        """The day of the remittance with this key ('' when it is not on file)."""
+        if t not in day_of:
+            got = conn.execute("SELECT substr(payment_date, 1, 10) FROM transactions WHERE transaction_key = ?", (t,)).fetchone()
+            day_of[t] = str(got[0] or "") if got else ""
+        return day_of[t]
 
     def taken_after(lk: str, day: str, cents: int) -> int:
         # only what an event after the payment took: a reversal or recoupment the payment itself carries is in its sum
@@ -3508,6 +3557,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             for t in {tk, pt} & set(part):
                 checks_other[t].add((chk, payer))
         _drop(conn, "ec_jo")
+
+    def checks_seen(t: str) -> set:
+        """EMA's checks of a payment, whether it is judged here too or not."""
+        return checks_of.get(t) or checks_other.get(t) or set()
     # bill -> what each 835 of a check on several did there (NP2), read once: walked again for each of them, one number on 800
     # remittances took 10 seconds (the last review of release 2)
     on_bill: dict[str, list] = defaultdict(list)
@@ -3741,6 +3794,9 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
                 others = [p for p, cents in lacks.items() if cents > 100]
                 paper -= min(sum(lacks[p] for p in others), _on_others_lines(filed, lines_of, x["items"], others))
             twice, twice_on, copy = 0, "", 0
+            # what the payer recouped of the other payment of these lines, where EMA holds it: {(day, code): [recouped, paid]}, and EMA's payer names
+            again, again_by = {}, set()
+            asked: dict[str, int] = {}      # and what EMA lacks of one the payer reversed itself, which is judged by the claim's final word: once
             used: set = set()
             undone: dict[str, str] = {}     # the payments of these lines the payer took back since -> the takeback's payment
             for code, svc, lp, k, pcn, ck in x["lines"]:
@@ -3757,14 +3813,38 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
                     if p[5] in gone:
                         undone[p[0]] = gone[p[5]]   # the payer took it back before it paid the line again: never paid twice
                         continue
-                    theirs = checks_other.get(p[0], set())
+                    theirs = checks_seen(p[0])
                     if sum(r[6] for r in rows if (r[2], r[3]) in theirs and r[0] == svc and r[1] == code) >= lp - 100:
                         used.add(hit)
                         if me_p is not None and _one_payment(me_p, p, sent, procs.get(pcn, ())):
                             copy += k       # the other remittance of this very payment: EMA holds it, paid once
                         else:
-                            twice += k
-                            twice_on = max(twice_on, p[1] or "")
+                            # a recoupment names the claim, never which of two payments it takes: the ledger puts it on the one made
+                            # first, and so much of this one was never paid twice (it was listed as a refund to send, after the
+                            # payer had taken the money back). It explains one payment, not each: first what EMA lacks of those made
+                            # after this one, never of one the payer took back itself
+                            ps = [q for q in procs.get(pcn, ()) if q[5] not in unfiled]
+                            void = _taken_back_first(ps, lines_of, code, svc, lp, "", "~", who.get(tk) or (None, None), sent)
+                            later = []
+                            for q in ps:
+                                if q[0] in (tk, p[0]) or q[2] in ("22", "4") or not _same_835_payer(q[4], who.get(tk) or (None, None)):
+                                    continue
+                                same = [lk2 for lk2, c2, s2, lp2 in lines_of.get(q[5], ()) if (c2, s2, lp2) == (code, svc, lp)]
+                                lack = lp - sum(r[6] for r in rows if (r[2], r[3]) in checks_seen(q[0]) and r[0] == svc and r[1] == code)
+                                if q[5] in void:
+                                    asked.update({lk2: lack for lk2 in same if lack > 100})
+                                elif (q[1], q[0], q[5]) > (day, tk, ck) and any(
+                                        sum(int(c or 0) for _d, c in taken.get(lk2, ())) < lp - 100 for lk2 in same):
+                                    later.append(lack)
+                            back = min(k, max(0, sum(int(c or 0) for d, c in taken.get(hit, ()) if str(d or "")[:10] > (p[1] or ""))
+                                              - sum(min(c, lp) for c in later if c > 100)))
+                            if back > 0:
+                                got = again.setdefault((svc, code), [0, 0])
+                                got[0], got[1] = got[0] + back, got[1] + lp
+                                again_by |= {py for _c, py in theirs}
+                            if k > back:
+                                twice += k - back
+                                twice_on = max(twice_on, p[1] or "")
                         break
             held = 0
             if any(q != tk for q in undone.values()):
@@ -3795,11 +3875,19 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             if by_:
                 leans.append({"tk": tk, "bill": b, "day": day, "held": held, "lean": lean, "by": sorted(by_), "x": x,
                               "named": None})
-            dup = min(short - el - cp, twice)
+            since = 0
+            if again:
+                since = min(short - el - cp, sum(b for b, _p in again.values()), sum(asked.values()) + _held_since(
+                    again, again_by, rows, mine, lines_of, taken, checks_seen, [
+                        p for pcn in x["pcns"] for p in procs.get(pcn, ())
+                        if p[5] not in unfiled and _same_835_payer(p[4], who.get(tk) or (None, None))]))
+                res["taken_back"] += since
+                res["kept"] -= since
+            dup = min(short - el - cp - since, twice)
             res["elsewhere"] += el
             res["copy"] += cp
             res["twice"] += dup
-            left = took_back(b, short - el - cp - dup)
+            left = took_back(b, short - el - cp - since - dup)
             if off:
                 # EMA's postings that hold the payment (under its checks, or under a number no 835 carries in its time):
                 # the proof that EMA posted what the payer kept

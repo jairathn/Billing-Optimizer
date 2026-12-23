@@ -45,6 +45,7 @@ from datetime import date, timedelta
 from . import activity, runtime
 from .ascfs import ASC, WAGE_INDEX, asc_amount
 from .codes import payer_group_kind
+from .insights import _in_live
 from .mpfs import MPFS, MPFS_YEARS, WORK_RVU
 from .pfs import PFS_INDICATORS
 
@@ -619,7 +620,8 @@ def _by_kind_visit(by_kind: dict, units: Counter, allowed: Counter, visit: dict,
 
 
 def calculator(conn: sqlite3.Connection, provider: str = "mohs", month_from: str | None = None, month_to: str | None = None,
-               months: int = 6) -> dict | None:
+               months: int = 6, live: tuple | None = None) -> dict | None:
+    """`live`: the findings that can still be asked for, as a condition and its values (api._calculated)."""
     conn.row_factory = sqlite3.Row
     cov, a, b = _run_window(conn, month_from, month_to, months)
     d0, d1 = f"{a}-01", f"{b}-31"
@@ -742,7 +744,7 @@ def calculator(conn: sqlite3.Connection, provider: str = "mohs", month_from: str
         fallback_paid = round(sum(paid_share.values()) / tot_a, 4)
 
     levers = _levers(svc, sched.get("clinic_days") or 0, _paired_closures(asc_in))
-    extras = _strategy_inputs(conn, ids, d0, d1, window_months)
+    extras = _strategy_inputs(conn, ids, d0, d1, window_months, live)
     extras.update(_visit_shares(conn, ids, d0, d1))
     path = conn.execute(
         f"SELECT COALESCE(SUM(path_generated_cents),0), COALESCE(SUM(biopsy_lesions),0) FROM provider_days WHERE provider_id IN ({_in(ids)}) AND service_date BETWEEN ? AND ?",
@@ -815,25 +817,27 @@ def _states(conn, ids: list[str], d0: str, d1: str) -> dict[str, float]:
     return {st: round(v / tot, 4) for st, v in n.items()} if tot else {"KY": 1.0}
 
 
-def _strategy_inputs(conn, ids: list[str], d0: str, d1: str, months: int = 0) -> dict:
+def _strategy_inputs(conn, ids: list[str], d0: str, d1: str, months: int = 0, live: tuple | None = None) -> dict:
     """What the strategy lab needs beyond the schedule: money still recoverable on open findings this clinician
     rendered, where the clinic days were (by office, from the EMA charge exports), and the fees payment vendors took.
 
     A role average plans one average clinician's year, so its open findings are the members' total divided by the
     number of members (the total is kept apart). Offices are the pooled clinic days, like schedule.clinic_days. Vendor
     fees are those taken from payments dated within the window's months, so a year of them is the sum times 12 over
-    vendor_fees_months."""
+    vendor_fees_months. `live`: what of the open findings can still be asked for (insights._in_live): the rules find an
+    item done, let go or past every window while its status is still To do."""
     out: dict = {"open_findings": {}, "open_findings_total": {}, "open_findings_clinicians": len(ids), "offices": {},
                  "vendor_fees": {}, "vendor_fees_from": d0[:7], "vendor_fees_to": d1[:7], "vendor_fees_months": months}
     if not ids:
         return out
     try:
         today = runtime.practice_today()       # still recoverable until midnight where the practice is, as the lists count
+        now, its = _in_live(live)
         for cat, n, cents in conn.execute(
                 f"""SELECT category, COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings
                     WHERE rendering_provider_npi IN ({_in(ids)}) AND status IN ('open', 'in_progress') AND COALESCE(stale, 0) = 0
-                      AND category IN ('denial', 'bundling', 'downcoding', 'underpayment') AND (appeal_deadline IS NULL OR appeal_deadline >= ?)
-                    GROUP BY 1""", (*ids, today)):
+                      AND category IN ('denial', 'bundling', 'downcoding', 'underpayment') AND (appeal_deadline IS NULL OR appeal_deadline >= ?){now}
+                    GROUP BY 1""", (*ids, today, *its)):
             out["open_findings_total"][cat] = {"n": n, "cents": cents}
             out["open_findings"][cat] = {"n": round(n / len(ids), 1) if len(ids) > 1 else n, "cents": round(cents / len(ids))}
     except sqlite3.Error:

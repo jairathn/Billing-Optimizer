@@ -174,10 +174,11 @@ class Ans:
     payer's kind as the claim filing indicator refines it (medicare, medicare_advantage, medicaid, commercial, ...);
     `restated` marks a paid line whose claim pays less than its lines say (_restated_claims): its money is its share of
     what the claim paid, not the amount the line lists. `beside`: the keys of the lines that answer another lesion than the
-    one an item's line is about (_line_items), which answers_of leaves out."""
+    one an item's line is about (_line_items), which answers_of leaves out. `recouped`: what a recoupment on another check
+    took back since of a payment that still stands in part (_recouped_in_part)."""
     __slots__ = ("line_key", "claim_key", "txn", "pcn", "bill", "code", "orig", "mods", "charge", "paid", "allowed", "units",
                  "orig_units", "dos", "status", "payer", "payer_name", "group", "kind", "paid_on", "trace", "lcn", "adj", "rem",
-                 "standing", "claim", "restated", "beside")
+                 "standing", "claim", "restated", "beside", "recouped")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -473,9 +474,24 @@ def load_archive(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing
             a.standing = max(0, standing.get(a.line_key, 0) or 0)
         _missed_takebacks(arch)
         _restated_claims(arch)
+        _recouped_in_part(conn, arch)
     else:
         _net_payments(arch)
     return arch
+
+
+def _recouped_in_part(conn: sqlite3.Connection, arch: Archive) -> None:
+    """Ans.recouped: what a recoupment on another check (PLB, naming the claim) took back since of a payment that still stands in
+    part, by the ledger's own table (detect._save_taken). It is money the payer had paid on that answer, and the takeback's own
+    matter (detect._taken_in_part_items), so the short payment rules read the answer as it was paid. Only where that is all that
+    was taken of the payment: a restated one's money is its share of its claim's, and a reversal's part stays taken."""
+    from .states import _table          # at call time, as detect.py is
+    if not _table(conn, "ledger_taken"):
+        return
+    for lk, cents in conn.execute("SELECT line_key, taken_cents FROM ledger_taken WHERE standing_cents > 0"):
+        a = arch.lines.get(lk)
+        if a is not None and a.standing == (a.paid or 0) - cents:
+            a.recouped = cents
 
 
 def _restated_claims(arch: Archive) -> None:
@@ -1089,12 +1105,14 @@ def _in_all(answers: Iterable[Ans], expected: int) -> tuple[int, int, int]:
     - it only adds (a line for part of the charge, or the whole charge again with the difference alone allowed): what it
       allows is added, as long as the sum is no more than the expected amount;
     - it is the service paid again (_paid_in_parts reads the sum, and the payer's own allowed amount stands above it).
-    A line that repeats the patient's share of the answer before it is that answer given again, never an addition."""
+    A line that repeats the patient's share of the answer before it is that answer given again, never an addition.
+    Each answer is read as it was paid: what a recoupment took of it since (Ans.recouped) is no payment before it, and comes off
+    the money returned alone."""
     rows = sorted(answers, key=_order)
     most = max((x.charge or 0) for x in rows)
     allowed = paid = share = cut = 0
     for i, x in enumerate(rows):
-        its, got, pr = x.allowed or 0, x.standing or 0, x.pr_cents(COST_SHARE_CARCS)
+        its, got, pr = x.allowed or 0, _was_paid(x), x.pr_cents(COST_SHARE_CARCS)
         before, paid, own_cut = paid, paid + got, x.amount_of("CO", "253")
         cut += own_cut                  # sequestration: allowed, and paid to nobody
         if not i:
@@ -1112,7 +1130,28 @@ def _in_all(answers: Iterable[Ans], expected: int) -> tuple[int, int, int]:
         else:
             share = max(share, pr)
             allowed = _paid_in_parts(paid, share, max(allowed, its), expected)
-    return allowed, paid, share
+    took = _taken_since(rows)
+    if expected and paid + share > expected + 100 >= paid - took + share:
+        # a payment that came after some of an earlier one was taken back puts that money back first: what stands is not the service
+        # paid twice, and what it still lacks is the takeback's item (_taken_in_part_items), never this one's as well
+        allowed = max(allowed, expected)
+    return allowed, paid - took, share
+
+
+def _was_paid(x: Ans) -> int:
+    """What an answer paid: what stands of it, with what a recoupment took of it since."""
+    return (x.standing or 0) + (x.recouped or 0)
+
+
+def _taken_since(answers: Iterable[Ans]) -> int:
+    """What recoupments took back since of these payments that still stand in part."""
+    return sum(x.recouped or 0 for x in answers)
+
+
+def _taken_since_words(answers: Iterable[Ans]) -> str:
+    """One sentence for it, after the payments' own words, which name what was paid: '' where nothing was taken."""
+    back = _taken_since(answers)
+    return f" It took back {_usd(back)} of its payments since." if back else ""
 
 
 def _short_items(items: Iterable[Mapping]) -> dict[str, str]:
@@ -1240,6 +1279,9 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
     items = list(items)
     arch = archive or load_archive(conn, items, standing=standing)
     listed = _short_items(items)
+    # a physician's price, which the claim as sent alone shows (detect._physicians_at_np_price): the line of the difference paid since
+    # names no clinician, and is held to the lower price for PAs and NPs
+    physician = {f["line_key"]: f.get("expected_cents") or 0 for f in items if f.get("line_key") and _ev(f).get("clinician_by_837") == "physician"}
     out = []
     for f, a in _line_items(items, arch):
         if (f.get("paid_cents") or 0) > 0 and _ev(f).get("rest_denied"):
@@ -1264,9 +1306,10 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
                 continue                # (answered again since: this item closes on that newer answer's, rule 4)
             first = mine[0]
             proof = [_proof(x, "payment", True) for x in mine] + [_proof(a, _kind(a), False)] + [_proof(x, "payment", True) for x in since]
-            earlier = sum(x.standing for x in mine)
-            expected = f.get("expected_cents") or 0
+            earlier = sum(_was_paid(x) for x in mine)
+            expected = max([f.get("expected_cents") or 0] + [physician.get(x.line_key, 0) for x in mine])
             best_allowed, total, share = _in_all(mine + [a] + since, expected)
+            took = _taken_since_words(mine + [a] + since)
             owed = _owed_once(best_allowed, expected, share)
             over = total - owed if owed else 0
             left = max(0, expected - best_allowed) if expected else 0
@@ -1282,7 +1325,7 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
                                     "work_now" if short else "done", proof, strength))
                 continue
             hint = (f"{who} had already paid this service {_usd(earlier)} on {first.paid_on}; this payment is a second one "
-                    f"({_usd(a.paid)}).")
+                    f"({_usd(a.paid)}).") + took
             if over > 100:
                 hint += (f" Together they come to {_usd(total)}, {_usd(over)} more than the payer owes once: a possible overpayment to "
                          "settle with the payer, not a shortfall to chase.")
@@ -1290,7 +1333,7 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
                                     possible_overpayment_cents=over))
             else:
                 hint += (f" The rate is still {_usd(left)} short of the expected {_usd(expected)}." if short
-                         else " Together they pay the service in full.")
+                         else " Together they pay the service in full." if not took else " Before that, they paid the service in full.")
                 # an earlier answer's item a person works, or decided since this answer, holds the same money: this one waits
                 # under it (never one a person works too: then each keeps its status, and the money is the newest answer's)
                 earlier_items = {listed[x.line_key]: a.paid_on for x in mine if listed.get(x.line_key, f.get("finding_id")) != f.get("finding_id")}
@@ -1900,7 +1943,8 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
         proof = [_proof(a, "payment", False)] + [_proof(x, "payment", True) for x in later]
         first = later[0]
         who = first.payer_name or "the payer"
-        more = sum(x.standing for x in later)
+        more = sum(x.standing for x in later)       # (the recovery: what still stands; the words say what was paid)
+        gave, took = sum(_was_paid(x) for x in later), _taken_since_words([a] + later)
         short_yet = bool(expected) and _still_short(new_allowed, expected, floor=0 if on_pt else None)
         newer = _newer_listed(f, a, later, listed, dropped) if over > 100 or short_yet else []
         if newer and _persons_items(conn, {f.get("finding_id"): newer[-1].paid_on}) and not worked_ids(conn, [listed[newer[-1].line_key]]):
@@ -1914,8 +1958,9 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
             out.append(_reclass(R_TOPPED_UP, f, "answered_again", "Answered again by the payer", hint, 0, "done",
                                 proof[:1] + [_proof(y, "payment", y is x) for y in later], new_item=listed[x.line_key]))
         elif over > 100:
-            hint = (f"{who} paid this line again on {first.paid_on} ({_usd(more)}) and both payments stand: it has now paid {_usd(total)} "
-                    f"for a service it owes {_usd(owed)} once, a possible overpayment of {_usd(over)}. Settle it with the payer (which plan "
+            after = f"(after the {_usd(_taken_since([a] + later))} it took back since) " if took else ""
+            hint = (f"{who} paid this line again on {first.paid_on} ({_usd(gave)}) and both payments stand: it has now paid {_usd(total)} "
+                    f"{after}for a service it owes {_usd(owed)} once, a possible overpayment of {_usd(over)}. Settle it with the payer (which plan "
                     "is primary, then a refund or an offset); do not ask for more.")
             out.append(_reclass(R_TOPPED_UP, f, "overpaid", "Paid more than the payer owes", hint, 0, "work_now", proof,
                                 possible_overpayment_cents=over))
@@ -1926,14 +1971,14 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
             out.append(_reclass(R_TOPPED_UP, f, "reprocessed_on_patient", "Reprocessed at the rate, on the patient", hint, 0,
                                 "done", proof))
         elif expected and not short_yet:
-            note = (f"Topped up: {who} paid {_usd(more)} more on {first.paid_on} and now allows {_usd(new_allowed)}, "
+            note = (f"Topped up: {who} paid {_usd(gave)} more on {first.paid_on} and now allows {_usd(new_allowed)}, "
                     f"the expected amount; the short payment is paid in full.") if not on_pt else (
-                    f"Reprocessed: {who} paid {_usd(more)} on {first.paid_on} and now allows {_usd(new_allowed)}, the expected "
+                    f"Reprocessed: {who} paid {_usd(gave)} on {first.paid_on} and now allows {_usd(new_allowed)}, the expected "
                     "amount; any rest is the patient's share.")
-            out.append(_close(R_TOPPED_UP, f, first, more, note, "the same payer paid more later", proof, recovery=True))
+            out.append(_close(R_TOPPED_UP, f, first, more, note + took, "the same payer paid more later", proof, recovery=True))
         elif new_allowed > allowed + 100:
             left = max(expected - new_allowed, 0) if expected else short
-            hint = f"{who} paid {_usd(more)} more on {first.paid_on} (now {_usd(new_allowed)} allowed); {_usd(left)} is still short."
+            hint = f"{who} paid {_usd(gave)} more on {first.paid_on} (now {_usd(new_allowed)} allowed); {_usd(left)} is still short.{took}"
             out.append(_reclass(R_TOPPED_UP, f, "partly_topped_up", "Partly topped up", hint, left, "work_now", proof,
                                 window_from=later[-1].paid_on))
     return out

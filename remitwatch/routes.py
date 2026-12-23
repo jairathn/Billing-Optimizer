@@ -910,7 +910,17 @@ def values(conn: sqlite3.Connection, f: dict, claim: dict, line: dict, nx: dict,
         # a payment dispute says what the payer should have paid, and by how much it fell short (review routes-r2-6)
         paid, expected, short = _money(f.get("paid_cents") or 0), _money(f.get("expected_cents")), _money(f.get("shortfall_cents") or 0)
         v["rate_expected"], v["rate_shortfall"] = expected, short if f.get("shortfall_cents") else ""
+        from .states import _ev, physician_ask, units_short
+        units = units_short(f)
         v["reason"] = v["reason"] or (
+            f"{code} was billed for {units['billed']} units and allowed {_money(f.get('allowed_cents') or 0)}; at your usual "
+            f"{_money(units['price'])} a unit it is {expected}. Please {'allow' if _ev(f).get('to_patient') else 'pay'} the "
+            + (f"rest of the units billed ({short} is still due after your other payment)." if units["rest"] else
+               f"units billed (underpaid by {short}).")
+            if route == "rate" and units else
+            f"{code} was allowed {_money(f.get('allowed_cents') or 0)}. The claim names a physician, and your price for one is {expected}. "
+            f"Please reprocess it at that price (underpaid by {short})."
+            if route == "rate" and physician_ask(f) else
             f"{code} was paid {paid}; your usual rate for it is {expected}. Please reprocess it at that rate (underpaid by {short})."
             if route == "rate" else
             f"{code} was paid {paid} on the earlier fee schedule; the current rate is {expected}. Please reprocess it at the current "

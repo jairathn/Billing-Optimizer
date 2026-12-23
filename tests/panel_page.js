@@ -43,6 +43,23 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
     return { panel: all.filter(e => e.closest('#drawer')).length, page: all.length };
   });
   out.overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  // what the page's script hides is not on the screen: the letter's and the fax's own rows, where the next step offers the appeal
+  out.rows = await page.evaluate(() => ({ hidden: ['letterRow', 'fxOneRow'].filter(i => (document.getElementById(i) || {}).hidden),
+    seen: [...document.querySelectorAll('[hidden]')].filter(e => e.getClientRects().length).map(e => e.id || e.className || e.tagName) }));
+  // beside the docked panel the list is one column narrower: a line under a row (it spans every column) must end where the rows
+  // end; and an expired item a longer window may still cover says until when, every word of it on the screen
+  out.edges = await page.evaluate(() => {
+    const t = document.querySelector('#view table.wl'), row = t.querySelector('tbody tr.row'), under = document.createElement('tr');
+    under.className = 'group-row'; under.innerHTML = `<td colspan="${t.querySelectorAll('thead th').length}">A line under the row</td>`;
+    row.after(under);
+    const end = tr => Math.round(Math.max(...[...tr.children].map(c => c.getBoundingClientRect()).filter(r => r.width).map(r => r.right)));
+    const got = [end(row), end(under), Math.round(t.getBoundingClientRect().right)];
+    under.remove(); return got; });
+  out.cut = await page.evaluate(() => {
+    const el = document.querySelector('#drFacts'), was = el.innerHTML;
+    el.innerHTML = panelFactsHtml({ work_state: 'expired', appeal_deadline: '2026-05-20', shortfall_cents: 4000, longer: { until: '2028-03-10' } }, null);
+    const got = { words: el.innerText.replace(/\s+/g, ' '), cut: [...el.querySelectorAll('dd')].filter(d => d.scrollWidth > d.clientWidth).length };
+    el.innerHTML = was; return got; });
   // Next: its answers came while this item was read
   out.prefetched = gets.includes('/api/findings/' + ids[1]);
   const g0 = gets.length;

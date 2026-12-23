@@ -272,6 +272,23 @@ def test_the_calculator_is_the_tabs_own_figures_for_everyone(clinic, monkeypatch
     assert "PATIENT0" not in blob and "TWICE" not in blob and "_CENTS" not in blob
 
 
+def test_the_calculators_open_appeals_are_what_can_still_be_asked_for(clinic):
+    """"Work the open appeals" plans on what can still be appealed. An item the analysis found done, let go or past every window
+    keeps the status To do until a person closes it, so a count by status put money in the plan that nobody can ask for."""
+    from tests.test_activity import ANN
+    from tests.test_open_and_expired import fill_live
+    from tests.test_plan_counts_work_now import item
+    states = ("work_now", "cant_check", "done", "accepted", "expired")
+    rows = [item(i, state, 1000 * 10 ** i, rendering_provider_npi=ANN) for i, state in enumerate(states)]
+    rows.append(item(9, "work_now", 300, rendering_provider_npi=ANN, appeal_deadline=None))
+    clinic.kind = clinic.mode
+    fill_live(clinic, rows)
+    page = clinic.c.get(f"/api/activity/calculator?provider={ANN}&months=6").json()["strategy"]
+    assert page["open_findings_total"] == {"denial": {"n": 3, "cents": 11300}} == page["open_findings"]
+    said, err = clinic.chat.run_tool("pages", {"view": "calculator", "who": "ann"}, dict(CTX))
+    assert not err and said["strategy"]["open_findings"]["denial"]["n"] == 3, said
+
+
 # ------------------------------------------------------------------ 3. the Worklist's other lists, filing dates and EMA filter
 def test_the_worklists_states_filing_dates_and_ema_filter_are_its_own_counts(site):
     """The Worklist lists items by every state (desk.js WL_STATES), by filing date (today.js WL_DEADLINES) and by what EMA
@@ -292,8 +309,10 @@ def test_the_worklists_states_filing_dates_and_ema_filter_are_its_own_counts(sit
         listed = ok(site, "list_items", {"list": s})
         assert listed["shown"] == min(want["n"], site.chat.MAX_LIST), (s, listed)
     for d in deadlines:
-        want = api_ema.count(dict(api_ema.TODO_GO, deadline=d))
-        got = ok(site, "count", {"list": "work_now", "deadline": d})
+        # 'longer' is a choice of the expired items (the page sets that state with it): of Work now it is none, and Ask says so in words
+        go, args = (dict(api_ema.TODO_GO), {"list": "work_now"}) if d != "longer" else ({"state": "expired", "status": "all"}, {})
+        want = api_ema.count(dict(go, deadline=d))
+        got = ok(site, "count", dict(args, deadline=d))
         assert (got["items"], got["dollars"]) == (want["n"], round(want["cents"] / 100, 2)), d
     for e in ema:
         want = api_ema.count(dict(api_ema.TODO_GO, ema=e))

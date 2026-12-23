@@ -396,7 +396,7 @@ def _to_first_payer(fx: dict, s: dict, grp: str, company: str) -> bool:
     from .detect import payer_company
     f = fx["item"]
     second = S._ev(f).get("second_payer")
-    if second and grp and S._same_payer(grp, second):
+    if second and grp and S._from_second(f, grp, second):
         return False
     first = f.get("payer_group") or ""
     if grp and S._same_payer(grp, first):

@@ -336,7 +336,7 @@ def test_a_service_denied_beside_the_deductible_is_the_denials(w):
 
 
 @pytest.mark.parametrize("second,counter", [("Self Pay", "snb_self_pay"), (None, "snb_no_second_payer"),
-                                            (P["bcbs"], "snb_same_payer"), ("KENTUCKY MEDICAID", "snb_medicaid_second")])
+                                            (P["bcbs"], "snb_same_payer")])
 def test_no_second_insurer_to_bill_makes_no_item_and_is_counted(w, second, counter):
     on_patient(w)
     w.load(ema_on_patient(second=second) + [late(D(2026, 5, 18))])
@@ -348,9 +348,10 @@ def test_no_second_insurer_to_bill_makes_no_item_and_is_counted(w, second, count
 
 
 @pytest.mark.parametrize("first", ["wholly", "ordinary"])
-def test_the_bills_only_medicaid_could_be_asked_for_are_counted_apart(w, first):
-    """Medicaid as the second insurer makes no item (the owner decides that later). The number and the dollars of the bills the first
-    payer paid nothing on are counted apart from the shares beside a payment, so that there is a figure to decide on."""
+def test_the_bills_only_medicaid_could_be_asked_for_are_listed_where_the_first_payer_paid_nothing(w, first):
+    """Medicaid as the second insurer. A bill the first payer paid nothing on is listed (the owner's decision of 23 Dec 2026: until
+    then it was only counted, snb_medicaid_second_whole, to have a figure to decide on), so it is counted nowhere else. A share
+    beside the first payer's payment makes no item and is counted, as before (tests/test_deductible_with_medicaid_second.py)."""
     if first == "wholly":
         on_patient(w)
         w.load(ema_on_patient(second="KENTUCKY MEDICAID") + [late(D(2026, 5, 18))])
@@ -358,10 +359,11 @@ def test_the_bills_only_medicaid_could_be_asked_for_are_counted_apart(w, first):
         first_payer(w, 8)
         w.load(ema_claim(8, second="KENTUCKY MEDICAID") + [late(D(2026, 5, 18))])
     w.run(TODAY)
-    counts, cents = w.wiring(), 12000 if first == "wholly" else 3000
-    assert item(w) is None and (counts.get("snb_medicaid_second"), counts.get("snb_medicaid_second_cents")) == (1, cents), counts
-    assert (counts.get("snb_medicaid_second_whole"), counts.get("snb_medicaid_second_whole_cents")) == \
-        ((1, 12000) if first == "wholly" else (None, None)), counts
+    counts = {k: v for k, v in w.wiring().items() if k.startswith("snb_medicaid")}
+    if first == "wholly":
+        assert state(w) == ("work_now", "open", 12000) and counts == {}, (w.snb(), counts)
+    else:
+        assert item(w) is None and counts == {"snb_medicaid_second": 1, "snb_medicaid_second_cents": 3000}, counts
 
 
 def test_an_answer_that_is_not_the_payers_ema_bills_first_is_no_share_of_its(w):

@@ -29,7 +29,7 @@ TODAY = "2026-12-12"            # the day a test should set (runtime.practice_to
 RUN, BUILT_AT = "run-1", "2026-12-11T15:00:00+00:00"
 NEWER_RUN, NEWER_AT = "run-2", "2026-12-12T15:00:00+00:00"        # (fall_behind)
 KEY = bytes(range(16))          # the map's key (imap:key): both forms plant it, so a build makes the very ids of the answers
-VERSION = "1"                   # insurer_map.VERSION, held equal by tests/test_insurer_map_frame.py
+VERSION = "2"                   # insurer_map.VERSION, held equal by tests/test_insurer_map_frame.py
 MONTHS = ("2025-12", "2026-11")     # the 12 months: the newest payment is of December 10, 2026
 NEWEST, LAST = "2026", "2025"       # the two years of service
 

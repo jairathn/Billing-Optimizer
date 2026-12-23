@@ -1397,11 +1397,14 @@ def test_a_persons_decision_on_the_share_alone_item_stands(kind, person):
 # --------------------------------- DN2 fourth review: a supplement's status 1 share is never rated against the supplement's rate
 def _supplement_with_usual_answers(c) -> None:
     """Medicare's usual $90 (24 visits) and the supplement's usual answer after it on each (status 1, OA-23, allowed $90,
-    paid the $18 coinsurance): the supplement has a usual amount of its own on file."""
+    paid the $18 coinsurance). Those answers back no price of the supplement's any more (Detector._second_answer_lines: what it
+    allowed after Medicare is Medicare's amount), so 24 visits of other patients, who have the supplement as their first
+    insurer, give it a usual amount of its own on file, also $90."""
     usual(c, payer=KYM, n=24)
     for i in range(24):
         remit(c, "2026-02-12", f"ZZ00T{900 + i:04d}C001", [("99213", 150, 18, [("OA", "23", 132)], "2026-02-01", {"allowed": 90})],
               **SUPP)
+    usual(c, payer=SUPP, n=24, start=950)
 
 
 @pytest.mark.parametrize("allowed", [None, 4.38], ids=["share_allowed_as_paid", "share_allowed_as_medicare"])

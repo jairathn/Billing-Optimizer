@@ -832,20 +832,20 @@ def _ema_named(conn: sqlite3.Connection) -> int:
 
 
 def _held_bills(conn: sqlite3.Connection, today: str) -> dict[str, str]:
-    """Bills that stay hot whatever their age, with the reason: an open item, a worked or open pattern listing one of
-    their lines, a never-answered claim counted unseen, a recent reopening, a reopening asked for, EMA's reports still
-    listing the bill."""
+    """Bills that stay hot whatever their age, with the reason: an open item (an expired one too while a longer window of its
+    payer's may still cover it: states.longer_mark), a worked or open pattern listing one of their lines, a never-answered claim
+    counted unseen, a recent reopening, a reopening asked for, EMA's reports still listing the bill."""
     held: dict[str, str] = {}
     if _have(conn, "findings"):
         fcols = set(_cols(conn, "findings"))
         sel = ", ".join(c if c in fcols else f"NULL AS {c}" for c in
                         ("finding_id", "patient_control_number", "claim_key", "status", "work_state", "stale", "notes",
-                         "appealed_at", "evidence", "line_key", "transaction_key"))
+                         "appealed_at", "evidence", "line_key", "transaction_key", "longer_until"))
         need_claims: list[str] = []
         pattern_lines: list[str] = []
         remits: list[str] = []
-        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn in conn.execute(f"SELECT {sel} FROM findings"):
-            is_open = _is_open(status, ws, stale)
+        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn, longer in conn.execute(f"SELECT {sel} FROM findings"):
+            is_open = _is_open(status, ws, stale) or (ws == "expired" and not stale and str(longer or "") >= today)
             if is_open and txn and not ck and not lk:
                 remits.append(txn)          # a remittance-level item (a payment EMA never posted): its remittance stays whole
             if ev and '"line_keys"' in ev and not pcn and not ck:

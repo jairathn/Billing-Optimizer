@@ -67,8 +67,9 @@ FEE_WORDS = ("Payment fees: what payment vendors (such as Zelis) take out of a p
              "the tab's tile: every fee month, asked or not. 'still_to_ask' and 'payers' are the payers not asked yet; "
              "'asked' are those asked and waiting for the change. On the Fees & takebacks tab each payer opens its request "
              "letter.")
-TAKEBACK_WORDS = ("Takebacks: money a payer took back out of a later payment (an overpayment recovery of $500 or more, or a "
-                  "payment taken back in full), as the Fees & takebacks tab lists them. to_check: those in Work now and those "
+TAKEBACK_WORDS = ("Takebacks: money a payer took back out of a later payment (an overpayment recovery of $500 or more, a "
+                  "payment taken back in full, or a payment taken back in part that leaves the service under what the payer "
+                  "usually allows), as the Fees & takebacks tab lists them. to_check: those in Work now and those "
                   "with a follow-up due, whatever their age. all: every one open or started. still_disputable: the window to "
                   "dispute has not closed (the route's own 'window open' filter). days_left_to_dispute: below zero, it closed "
                   "that many days ago; none, no date. days_left_to_send_a_claim: for a takeback whose dispute has closed and "

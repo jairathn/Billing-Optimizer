@@ -112,7 +112,7 @@ const SIGNAL_HELP = {
   CLAIM_DENIED_UNPAID:'Whole claim denied (CLP02=4) and never paid later.',
   NO_ANSWER:'EMA shows the claim sent and unpaid, and no remittance answers it. Look it up on the payer\'s portal or call. If the payer has no record of it, send it again by the first-filing limit that the item\'s filing window gives.',
   REJECTED_PRE_PAYER:'EMA shows the claim rejected before it reached the payer (at the clearinghouse), or still waiting in its print batch, never sent. Correct it in EMA, or print it, and send it before the filing date shown.',
-  UNDERPAID_VS_OWN_RATE:'Allowed below the payer\'s own usual rate for this code and provider type, with no reduction reason reported.',
+  UNDERPAID_VS_OWN_RATE:'Allowed below the payer\'s own usual rate for this code and provider type, for one unit or for the units billed.',
   BUNDLED_IN_PART:'Paid in part, and the rest taken off as bundled (CO-97, B10, 234 or 236), usually the exact price of another service of that day. It looks like a normal write-down. If the note shows two separate services, the cut is owed.',
   MPPR_EXCESS:'Multiple-procedure reduction deeper than policy, or applied to an add-on code.',
   FEE_SKIM:'Payment fees withheld from the remittance (Zelis transaction fees, origination fees). Opt out: demand fee-free standard EFT.',
@@ -245,7 +245,8 @@ async function render(){
   scBar();                                       // safe mode, above everything on every page (the self-check's banner)
   blindBar();                                    // the blind-spot banner on every page; Today and Data draw their own
   // the year and status pickers belong to the analysis pages; the daily screens carry their own filters
-  ['#yearSel','#statusSel'].forEach(q=>{ $(q).parentElement.hidden = !NEEDS_SUMMARY.has(state.tab); });
+  // (Payers & rates counts every year and status, so a box to choose one would say what its tables do not do)
+  ['#yearSel','#statusSel'].forEach(q=>{ $(q).parentElement.hidden = !NEEDS_SUMMARY.has(state.tab) || state.tab === 'payers'; });
   if(!own(DESKS, state.tab) && state.tab !== 'fees'){ state.worklist = null; state.wlNext = null; state.wlTotal = null; state.wlKey = null; }   // "item 3 of 50" means something on a list page only
   if(NEEDS_SUMMARY.has(state.tab)) await loadSummary();
   if(run !== state.run) return;
@@ -295,19 +296,27 @@ function count(rows){ return rows.reduce((a,r)=>a+(r.n||0),0); }
 async function overview(v){
   const s = state.summary, cat = sumBy(s.by_category,'category');
   const appealable = s.by_actionable.find(r=>r.actionable==='appeal')||{}, fix = s.by_actionable.find(r=>r.actionable==='correct_and_resubmit')||{};
+  // what can be appealed or corrected is said without what is past every date to ask for it and what the analysis found done or
+  // accepted (nobody closed it, so its status is still open), which stand beside it
+  const left = r => ({n:(r.n||0) - (r.expired_n||0) - (r.settled_n||0), cents:(r.shortfall_cents||0) - (r.expired_cents||0) - (r.settled_cents||0)});
+  const parts = (pre, expired, settled) => (expired > 0 ? ' · '+pre+'expired '+money(expired) : '') + (settled > 0 ? ' · '+pre+'done or accepted '+money(settled) : '');
+  const gone = r => parts('', r.expired_cents, r.settled_cents);
+  // each box of one kind of money says how much of it is each (less: the signals the box leaves out)
+  const partOf = (key, kind, less) => [s.by_category.filter(r=>r.category===kind), sigRows(less||[])].map(rs=>rs.reduce((a,r)=>a+(r[key]||0),0)).reduce((a,b)=>a-b);
+  const past = (kind, less) => parts('of it ', partOf('expired_cents', kind, less), partOf('settled_cents', kind, less));
   const dl = Object.fromEntries(s.deadlines.map(d=>[d.bucket,d]));
   const hot = (state.alertsNew||[]).filter(a=>a.severity!=='info').slice(0,4);
   v.innerHTML = `${hot.length?`<div class="panel" style="margin-top:0"><h2>New alerts</h2>${hot.map(a=>`<div class="small"><span class="sev-${a.severity}">●</span> ${esc(a.title)}</div>`).join('')}<div class="small"><a id="goAlerts" href="#alerts">Open alerts</a></div></div>`:''}
   <div class="grid kpis">
-    ${kpi('Identified leakage', money(total(s.by_category)), 'all categories, '+(state.status==='all'?'all':'open')+' findings', 'overview')}
-    ${kpi('Appealable', money(appealable.shortfall_cents), (appealable.n||0).toLocaleString()+' findings', 'appeals')}
-    ${kpi('Correctable billing errors', money(fix.shortfall_cents), (fix.n||0).toLocaleString()+' lines to resubmit', 'appeals')}
-    ${kpi('Contract gap vs Medicare', money((cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))), 'every year on file; one year is on Insurers', 'contracts')}
-    ${kpi('Bundled away', money(cat.bundling), 'E/M, add-ons, Mohs stages', 'bundling')}
-    ${kpi('Denied, never paid', money((cat.denial||0) - total(sigRows(['NO_ANSWER','REJECTED_PRE_PAYER']))), 'lines and whole claims; not claims unanswered or rejected before the payer', 'denials')}
-    ${kpi('Downcoded', money(cat.downcoding), 'code or level reduced', 'downcoding')}
-    ${kpi('Fees and takebacks', money(cat.fees), 'PLB withholds', 'fees')}
-    ${kpi('Due in 30 days', money((dl.due_30d||{}).shortfall_cents), ((dl.due_30d||{}).n||0)+' appeals · expired '+money((dl.expired||{}).shortfall_cents), 'appeals')}
+    ${kpi('Identified leakage', money(total(s.by_category)), 'all categories, '+(state.status==='all'?'all':'open')+' findings'+parts('of it ', (s.expired||{}).cents, (s.settled||{}).cents), 'overview')}
+    ${kpi('Appealable', money(left(appealable).cents), left(appealable).n.toLocaleString()+' findings'+gone(appealable), 'appeals')}
+    ${kpi('Correctable billing errors', money(left(fix).cents), left(fix).n.toLocaleString()+' lines to resubmit'+gone(fix), 'appeals')}
+    ${kpi('Contract gap vs Medicare', money((cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))), 'every year on file; one year is on Insurers'+past('contract',['CHARGE_BELOW_RATE']), 'contracts')}
+    ${kpi('Bundled away', money(cat.bundling), 'E/M, add-ons, Mohs stages'+past('bundling'), 'bundling')}
+    ${kpi('Denied, never paid', money((cat.denial||0) - total(sigRows(['NO_ANSWER','REJECTED_PRE_PAYER']))), 'lines and whole claims; not claims unanswered or rejected before the payer'+past('denial',['NO_ANSWER','REJECTED_PRE_PAYER']), 'denials')}
+    ${kpi('Downcoded', money(cat.downcoding), 'code or level reduced'+past('downcoding'), 'downcoding')}
+    ${kpi('Fees and takebacks', money(cat.fees), 'PLB withholds'+past('fees'), 'fees')}
+    ${kpi('Due in 30 days', money((dl.due_30d||{}).shortfall_cents), ((dl.due_30d||{}).n||0)+' appeals · date passed '+money((dl.expired||{}).shortfall_cents), 'appeals')}
     ${(s.owner_work||{}).n ? kpi('Contract questions for the owner', money(s.owner_work.cents), s.owner_work.n.toLocaleString()+' open, settled once with the payer or the vendor; in none of the figures beside it', 'contracts') : ''}
     ${kpi('Paid on a later remittance', money((s.resolved_by_later_remit||{}).shortfall_cents), ((s.resolved_by_later_remit||{}).n||0)+' lines paid on a later remittance, worked or not, closed by the rules (Results counts as recovered only money paid after work in RemitWatch)', 'denials')}
   </div>
@@ -346,9 +355,14 @@ async function findingsTable(v, container, base, opts={}){
   const typed = String(f.q||'').slice(0,200);
   let sent = ''; try { sent = encodeURIComponent(typed); } catch(e){ sent = encodeURIComponent(typed.replace(/[\uD800-\uDFFF]/g,'')); }
   const find = Object.assign({cache:'no-store'}, sent ? {headers:{'X-Search':sent}} : {});
-  const params = Object.assign({}, base, chosen, {year:state.year, status:state.status, limit, offset:page*limit, sort: opts.sort||'shortfall'});
+  // the items of one figure (features.js figureList) are asked for by the figure itself, whatever the year and status boxes say
+  const scope = Object.assign({}, base, chosen, {year:state.year, status:state.status}, opts.fixed), offer = opts.options||base;
+  const params = Object.assign({}, scope, {limit, offset:page*limit, sort: opts.sort||'shortfall'});
   const res = await api('/api/findings?'+qs(params), find);
-  const sigs = base.signal ? base.signal.split(',') : state.summary.by_signal.filter(r=>!base.category||base.category.split(',').includes(r.category)).map(r=>r.signal);
+  const sigs = offer.signal ? offer.signal.split(',') : state.summary.by_signal.filter(r=>!offer.category||offer.category.split(',').includes(r.category)).map(r=>r.signal);
+  // the total in the parts the figure's page draws, where it holds more than one; what came back is another amount, so always
+  const split = Object.entries(res.parts||{}).filter(([k,x])=>x.n && (k==='paid' || x.n!==res.total)).map(([k,x])=>` · ${esc(PART_LABELS[k])} ${money(x.cents)}`).join('');
+  const gone = r => r.work_state==='expired' && ['open','in_progress','appealed'].includes(r.status||'open');
   const payers = state.summary.by_payer.map(r=>r.payer_group);
   // the newest remittance's age in days to the practice's day (today.js daysUntil, from the brief), as the server counts
   // days behind: never the browser's clock against midnight UTC, a day ahead of a US practice each evening
@@ -359,11 +373,11 @@ async function findingsTable(v, container, base, opts={}){
       <select data-f="payer"><option value="">All payers</option>${payers.map(x=>`<option ${f.payer===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
       <select data-f="severity"><option value="">Any severity</option>${['high','medium','low'].map(x=>`<option ${f.severity===x?'selected':''}>${x}</option>`).join('')}</select>
       <select data-f="actionable"><option value="">Any action</option>${['appeal','correct_and_resubmit','review','opt_out','renegotiate','raise_fee'].map(x=>`<option ${f.actionable===x?'selected':''}>${x}</option>`).join('')}</select>
-      <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Expired</option></select>
+      <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Date passed</option><option value="longer" ${f.deadline==='longer'?'selected':''}>Expired, a longer window may be open</option></select>
       <select data-f="handling"><option value="">Any EMA handling</option>${Object.keys(HANDLING).map(x=>`<option value="${x}" ${f.handling===x?'selected':''}>${HANDLING[x]}</option>`).join('')}</select>
       <input data-f="q" maxlength="200" placeholder="${showPhi()?'patient name, member ID, claim ID, code…':'claim ID, code, CARC…'}" value="${esc(f.q)}" ${showPhi()?'style="min-width:20rem"':''}>
       ${f.patient_of?`<span class="chip">Only ${esc(f.patient_label||'this patient')} <button class="small ptClear" title="Show all patients" aria-label="Show all patients" style="padding:0 6px;margin-left:4px">✕</button></span>`:''}
-      <span class="muted small">${res.total.toLocaleString()} findings · ${money(res.shortfall_cents)}</span>
+      <span class="muted small listTotal">${res.total.toLocaleString()} findings · ${money(res.shortfall_cents)}${split}</span>
       <button class="small csvBtn">Export CSV</button>
       ${opts.bulk?'<button id="bulkAppealed" class="small">Mark selected appealed</button>':''}
     </div>
@@ -375,7 +389,7 @@ async function findingsTable(v, container, base, opts={}){
       <td>${esc(r.original_procedure_code?r.original_procedure_code+'→':'')}${esc(r.procedure_code||'')}${r.modifiers?'-'+esc(r.modifiers):''}</td>
       <td><span class="sev-${esc(r.severity)}">●</span> ${esc(r.title)}<div class="small muted">${r.stale?'<span class="chip">stale</span>':''} ${r.hint?'<span class="chip hint">'+esc(r.hint)+'</span>':''} ${r.ema_handling?'<span class="chip">'+esc(HANDLING[r.ema_handling]||r.ema_handling)+'</span>':''}</div></td>
       <td class="num">${money2(r.charge_cents)}</td><td class="num">${money2(r.allowed_cents)}</td><td class="num">${money2(r.expected_cents)}</td><td class="num"><b>${money2(r.shortfall_cents)}</b></td>
-      <td class="small">${esc(r.carc||'')}${r.rarc?'<br>'+esc(r.rarc):''}</td><td class="small day ${r.appeal_deadline&&r.appeal_deadline<(typeof siteDay==='function'?siteDay():new Date().toISOString().slice(0,10))?'sev-high':''}">${esc(r.appeal_deadline)}</td><td><span class="chip">${esc(r.status)}</span></td></tr>`).join('')}</tbody></table>
+      <td class="small">${esc(r.carc||'')}${r.rarc?'<br>'+esc(r.rarc):''}</td><td class="small day ${r.appeal_deadline&&r.appeal_deadline<(typeof siteDay==='function'?siteDay():new Date().toISOString().slice(0,10))?'sev-high':''}">${esc(r.appeal_deadline)}</td><td><span class="chip">${esc(gone(r)?'expired':r.status)}</span></td></tr>`).join('')}</tbody></table>
     <div class="pager"><button class="prev" ${page===0?'disabled':''}>‹ prev</button><span>page ${page+1} of ${Math.max(1,Math.ceil(res.total/limit))}</span><button class="next" ${(page+1)*limit>=res.total?'disabled':''}>next ›</button></div>`;
   container.querySelectorAll('[data-f]').forEach(el=>el.onchange=()=>{ state.filt[key]=Object.assign({}, f, {[el.dataset.f]:el.value}); state.page[key]=0; render(); });
   container.querySelector('.prev').onclick=()=>{state.page[key]=page-1; render();};
@@ -390,7 +404,7 @@ async function findingsTable(v, container, base, opts={}){
   state.focusPt=false; state.focusQ=false;
   container.querySelector('.csvBtn').onclick=async()=>{      // fetched, not linked, for the same reason the search text is not in the address
     let r;
-    try { r = await fetch('/api/findings.csv?'+qs(Object.assign({},base,chosen,{year:state.year,status:state.status})), find); }
+    try { r = await fetch('/api/findings.csv?'+qs(scope), find); }
     catch(e){ RWShell.say('The export did not come back (no connection). Try again in a moment.', {error: true}); return; }
     if(!r.ok){ RWShell.say('The export did not come back ('+r.status+'). Try again in a moment.', {error: true}); return; }
     const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
@@ -410,13 +424,26 @@ async function trendChart(id, params, label){
     options:{plugins:{legend:{position:'bottom'},title:{display:true,text:label}},scales:{y:{beginAtZero:true,title:{display:true,text:'lines per month of service'}}}}});
 }
 async function payers(v){
-  const ps = await api('/api/payers');
-  const prov = await api('/api/providers');
-  v.innerHTML = `<div class="grid two"><div class="panel"><h2>By payer</h2><div class="small">What each plan pays for each code is on <a href="#insurers">Insurers</a>.</div><table><thead><tr><th>Payer</th><th>Kind</th><th class="num">Findings</th><th class="num">Open $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th></tr></thead>
-    <tbody>${ps.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="small muted">${esc(r.payer_kind)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.owner_cents)}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="panel"><h2>By rendering provider</h2><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th><th class="num">Findings</th><th class="num">Dollars</th></tr></thead>
-    <tbody>${prov.map(r=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div></div>`;
-  v.querySelectorAll('tr.row').forEach(tr=>tr.onclick=()=>goWork({payer:tr.dataset.p}));
+  const [ps, prov] = await Promise.all([api('/api/payers'), api('/api/providers')]);
+  // both tables split their money the same way, and each figure lists its own items under them
+  const heads = '<th class="num">Findings</th><th class="num" title="Can still be asked for">Open $</th><th class="num" title="Past every date to ask for it">Expired $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th>';
+  const figs = (r, i, who) => { const o = openOf(r), f = (text, n, part) => `<td class="num">${figBtn(text, n, part, i, who)}</td>`;
+    return f(r.findings.toLocaleString(), r.findings, 'all') + f(money(o.cents), o.n, 'open') + f(money(r.expired_cents), r.expired_n, 'expired') + f(money(r.owner_cents), r.owner_n, 'owner') + f(money(r.shortfall_cents), r.findings, 'all'); };
+  v.innerHTML = `<div class="panel" id="byPayer"><h2>By payer</h2><div class="note">Open is what can still be asked for. Expired is past every date to ask for it. All $ also holds what was started, sent, done, accepted, paid or lost. Click a figure to list its findings, or a payer to open its Worklist. What each plan pays for each code is on <a href="#insurers">Insurers</a>.</div><div class="scroll"><table><thead><tr><th>Payer</th><th>Kind</th>${heads}</tr></thead>
+    <tbody>${ps.map((r,i)=>`<tr><td><button class="link" data-p="${esc(r.payer_group)}">${esc(r.payer_group)}</button></td><td class="small muted">${esc(r.payer_kind)}</td>${figs(r, i, r.payer_group)}</tr>`).join('')}</tbody></table></div></div>
+    <div class="panel" id="byProvider"><h2>By rendering provider</h2><div class="scroll"><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th>${heads}</tr></thead>
+    <tbody>${prov.map((r,i)=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td>${figs(r, i, r.name||r.npi)}</tr>`).join('')}</tbody></table></div></div>
+    <div class="panel" id="payBehind" hidden></div>`;
+  v.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>goWork({payer:b.dataset.p}));
+  const panel = v.querySelector('#payBehind');
+  const list = go => { const k = state.payPick; panel.hidden = !k; if(!k) return;
+    return figureList(v, panel, {go, options:{}, figure:k.figure, title:`${PART_LABELS[k.figure.part]}: ${k.label}`, allWords:'Close this list',
+      all: () => { state.payPick = null; state.page.payers = 0; list(); }}); };
+  const picks = (sel, rows, page, key, label) => v.querySelectorAll(`${sel} [data-part]`).forEach(b=>b.onclick=()=>{ const r = rows[b.dataset.at];
+    state.payPick = {figure: Object.assign({page, part:b.dataset.part}, key(r)), label: label(r)}; state.filt.payers = {}; state.page.payers = 0; list(true); });
+  picks('#byPayer', ps, 'payers', r=>({payer:r.payer_group, kind:r.payer_kind}), r=>r.payer_group);
+  picks('#byProvider', prov, 'providers', r=>({npi:r.npi}), r=>r.name||r.npi);
+  await list();
 }
 async function data(v){
   const m = state.meta;

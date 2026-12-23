@@ -264,16 +264,37 @@ def test_the_labels_and_the_page_arithmetic_are_the_page_scripts_own():
     assert _js_object(features, "DIM_LABELS") == AR.DIM_WORDS and set(AR.DIM_WORDS) == set(api.DIMS)
     assert _js_object(features, "FAMILY_LABELS") == AR.FAMILY_WORDS and set(AR.FAMILY_WORDS) == set(api.FAMILY)
     assert "statusScope = () => state.status==='all' ? 'active' : state.status" in features
+    # Open and Expired as Who & what and Payers & rates draw them (AR._split copies the arithmetic), and the line each page says
+    # of the two, which Ask's own words repeat
+    assert "openOf = r => ({n:(r.open_n||0) - (r.expired_n||0), cents:(r.open_cents||0) - (r.expired_cents||0)})" in features
+    for line in ("Open is what can still be asked for", "Expired is past every date to ask for it"):
+        assert all(line in words for words in (_flat(features), _flat(index), AR.BREAKDOWN_BASIS, AR.PAYERS_BASIS, AR.OPEN_AND_EXPIRED)), line
     picker = re.search(r'<select id="statusSel">(.*?)</select>', index, re.S).group(1)
     assert dict(re.findall(r'<option value="(\w+)">([^<]+)</option>', picker)) == AR.STATUS_WORDS
     assert _js_object(today, "OWNER_OF") == AR.WHO_FIXES and "OWNER_OF[x.work]||'Billing'" in today
     assert f"x.cents90 > x.cents_prev * {AR.RISING}" in today and f"x.cents90 < x.cents_prev * {AR.FALLING}" in today
     assert set(re.findall(r"kpi\('([^']+)'", index)) == set(AR.TILES)
-    for formula in ("total(s.by_category)", "s.by_actionable.find(r=>r.actionable==='appeal')",
+    # what is done or accepted is in neither figure, and the pages and Ask say so and name it
+    assert "· Done or accepted ${figBtn(money(res.total.settled_cents), res.total.settled_n, 'settled'" in features
+    line = "What is done or accepted is in neither."
+    assert line in _flat(features) and line in AR.BREAKDOWN_BASIS
+    line = "also holds what was started, sent, done, accepted, paid or lost."
+    assert f"All $ {line}" in _flat(index) and f"All {line}" in AR.PAYERS_BASIS
+    # what expired, and what is done or accepted, is out of the two tiles that say what can be done (AR._overview copies the arithmetic)
+    assert ("left = r => ({n:(r.n||0) - (r.expired_n||0) - (r.settled_n||0), "
+            "cents:(r.shortfall_cents||0) - (r.expired_cents||0) - (r.settled_cents||0)})") in index
+    # and each box of one kind of money says how much of it is each
+    assert "past = (kind, less) => parts('of it ', partOf('expired_cents', kind, less), partOf('settled_cents', kind, less))" in index
+    assert ("partOf = (key, kind, less) => [s.by_category.filter(r=>r.category===kind), sigRows(less||[])]"
+            ".map(rs=>rs.reduce((a,r)=>a+(r[key]||0),0)).reduce((a,b)=>a-b)") in index
+    for kind, less in (("contract", ",['CHARGE_BELOW_RATE']"), ("bundling", ""), ("denial", ",['NO_ANSWER','REJECTED_PRE_PAYER']"), ("downcoding", ""), ("fees", "")):
+        assert index.count(f"past('{kind}'{less})") == 1, kind
+    for formula in ("total(s.by_category)", "parts('of it ', (s.expired||{}).cents, (s.settled||{}).cents)", "money(left(appealable).cents)", "money(left(fix).cents)",
+                    "s.by_actionable.find(r=>r.actionable==='appeal')",
                     "s.by_actionable.find(r=>r.actionable==='correct_and_resubmit')",
                     "(cat.contract||0) - total(sigRows(['CHARGE_BELOW_RATE']))", "money(cat.bundling)",
                     "(cat.denial||0) - total(sigRows(['NO_ANSWER','REJECTED_PRE_PAYER']))", "money(cat.downcoding)", "money(cat.fees)",
-                    "(dl.due_30d||{}).shortfall_cents", "(dl.expired||{}).shortfall_cents", "s.owner_work.cents",
+                    "(dl.due_30d||{}).shortfall_cents", "' appeals · date passed '+money((dl.expired||{}).shortfall_cents)", "s.owner_work.cents",
                     "(s.resolved_by_later_remit||{}).shortfall_cents", "s.by_signal.filter(r=>r.category!=='info')"):
         assert formula in index, formula
     for code in ("Math.round(100 * y / m)", "String(r[C('code')]).toUpperCase().startsWith(rb.code.toUpperCase())",
@@ -464,14 +485,18 @@ CASES = [  # (the tool's input, the page's own request to /api/breakdown)
 ]
 
 
-def gone(row: dict) -> dict:
-    """The part of a page's row that expired, as Ask gives it."""
-    return {"expired_of_them": {"findings": row["expired_n"], "dollars": d(row["expired_cents"])}} if row["expired_n"] else {}
+def split(row: dict) -> dict:
+    """Open and Expired of a page's row, as the page draws them (features.js openOf) and Ask gives them, and what is done or accepted,
+    which is in neither. Open and Expired stood as one figure with "expired_of_them" beside it until the page drew them apart."""
+    return {"open": {"findings": row["open_n"] - row["expired_n"], "dollars": d(row["open_cents"] - row["expired_cents"])},
+            "expired": {"findings": row["expired_n"], "dollars": d(row["expired_cents"])},
+            "done_or_accepted": {"findings": row["settled_n"], "dollars": d(row["settled_cents"])}}
 
 
 @pytest.mark.parametrize("kind", ["server", "serverless"])
-def test_what_expired_is_told_apart_inside_the_open_money(built, tmp_path, monkeypatch, kind):
-    """Who & what counts as open whatever nobody closed, what expired with it, and an answer called the whole of it money still to chase."""
+def test_what_expired_stands_apart_from_the_open_money(built, tmp_path, monkeypatch, kind):
+    """An answer called money past its last day money still to chase. The pages and Ask gave one open figure that held it, and Ask
+    a note of how much of it had expired. Now both pages draw Open without it and Expired beside it, and Ask says the same two."""
     db = str(tmp_path / "s.sqlite")
     shutil.copyfile(built, db)
     anthem = "payer_group='Anthem / BCBS' AND category='denial' AND status='open'"
@@ -482,22 +507,43 @@ def test_what_expired_is_told_apart_inside_the_open_money(built, tmp_path, monke
         conn.execute("UPDATE findings SET work_state='expired', shortfall_cents=4000 WHERE finding_id=?", (ids[0],))
         # one the newest run called expired and a person took up since: the lists hold it in Work now, so nothing of it is gone
         conn.execute("UPDATE findings SET work_state='expired', status_changed_at='2999-01-01T00:00:00+00:00' WHERE finding_id=?", (ids[1],))
+        # and one the newest run found settled though its status is still Open: in neither figure, and the Overview names it apart
+        conn.execute("UPDATE findings SET work_state='done', shortfall_cents=700 WHERE finding_id=?", (ids[2],))
     conn.close()
     site = _host(monkeypatch, db, tmp_path, kind)
-    part = {"findings": 1, "dollars": 40.0}
+    part, nothing = {"findings": 1, "dollars": 40.0}, {"findings": 0, "dollars": 0.0}
     for args in ({"by": "payer", "family": "denial"}, {"by": "payer", "family": "denial", "status": "all"}):
         got = ok(site, "breakdown", args)
         row = next(r for r in got["rows"] if r["payer"] == "Anthem / BCBS")
-        assert row["open"] == {"findings": len(ids), "dollars": 100.0 * (len(ids) - 1) + 40, "expired_of_them": part}, args
-        assert got["total"]["expired_of_them"] == part and "Take it off before you call a figure money to chase" in got["expired_words"]
-        assert all("expired_of_them" not in r["open"] for r in got["rows"] if r is not row)
+        assert (row["open"], row["expired"]) == ({"findings": len(ids) - 2, "dollars": 100.0 * (len(ids) - 2)}, part), args
+        assert got["total"]["expired"] == part and "for money to chase give open" in got["expired_words"]
+        assert row["done_or_accepted"] == got["total"]["done_or_accepted"] == {"findings": 1, "dollars": 7.0}, args
+        assert got["total"]["open"] == {"findings": sum(r["open"]["findings"] for r in got["rows"]), "dollars": sum(r["open"]["dollars"] for r in got["rows"])}
+        assert all(r["expired"] == nothing for r in got["rows"] if r is not row)
+        assert "Expired is past every date to ask for it. What is done or accepted is in neither." in got["basis"]
     payers = ok(site, "breakdown", {"view": "payers"})
     mine = next(r for r in payers["by_payer"] if r["payer"] == "Anthem / BCBS")
-    assert (mine["expired_of_them_dollars"], mine["open_dollars"]) == (40.0, row["open"]["dollars"]) and payers["expired_words"] == got["expired_words"]
-    assert all("expired_of_them_dollars" not in r for r in payers["by_payer"] if r is not mine)
-    # nothing expired: nothing said of it
+    assert (mine["expired_dollars"], mine["open_dollars"]) == (40.0, row["open"]["dollars"]) and payers["expired_words"] == got["expired_words"]
+    assert all(r["expired_dollars"] == 0 for r in payers["by_payer"] if r is not mine)
+    assert sum(r["expired_dollars"] for r in payers["by_rendering_provider"]) == 40 and "past every date to ask for it" in payers["basis"]
+    # the Overview's tiles that say what can be done leave it out as the page does, and name it beside
+    tile = {t["tile"]: t for t in ok(site, "breakdown", {"view": "overview"})["tiles"]}
+    whole = get(site, "/api/summary", status="open")
+    assert [r["expired_cents"] for r in whole["by_actionable"] if r["expired_n"]] == [4000] and whole["expired"] == {"n": 1, "cents": 4000}
+    assert tile["Appealable"]["expired_dollars"] + tile["Correctable billing errors"]["expired_dollars"] == tile["Identified leakage"]["of_it_expired_dollars"] == 40
+    kinds = ("Contract gap vs Medicare", "Bundled away", "Denied, never paid", "Downcoded", "Fees and takebacks")
+    assert sorted(tile[k]["of_it_expired_dollars"] for k in kinds) == [0, 0, 0, 0, 40]
+    assert [r["settled_cents"] for r in whole["by_actionable"] if r["settled_n"]] == [700] and whole["settled"] == {"n": 1, "cents": 700}
+    assert tile["Appealable"]["done_or_accepted_dollars"] + tile["Correctable billing errors"]["done_or_accepted_dollars"] == 7
+    assert tile["Identified leakage"]["of_it_done_or_accepted_dollars"] == 7 and sorted(tile[k]["of_it_done_or_accepted_dollars"] for k in kinds) == [0, 0, 0, 0, 7]
+    assert {k: tile[k]["dollars"] for k in tile} == page_tiles(whole)
+    n = {r["actionable"]: r["n"] - r["expired_n"] - r["settled_n"] for r in whole["by_actionable"]}
+    assert (tile["Appealable"]["findings"], tile["Correctable billing errors"]["lines_to_resubmit"]) == \
+        (n["appeal"], n.get("correct_and_resubmit", 0))
+    # nothing expired: the figure is 0, as on the page, and nothing more is said of it
     none = ok(site, "breakdown", {"by": "payer", "family": "denial", "payer": "medicare"})
-    assert none["rows"] and "expired_words" not in none and "expired_of_them" not in none["total"]
+    assert none["rows"] and "expired_words" not in none and none["total"]["expired"] == nothing
+    assert "expired_of_them" not in json.dumps([got, payers, none])
 
 
 def test_the_dollars_of_who_and_what_say_what_they_are(server):
@@ -521,7 +567,7 @@ def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_
         if params["dim"] in AR.TIME_DIMS:           # a list in time order comes newest first
             rows = sorted(rows, key=lambda r: str(r["k1"]), reverse=True)
         assert len(got["rows"]) == len(rows), args
-        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])} | gone(page["total"])
+        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])} | split(page["total"])
         assert (got["total_lines_billed"], got["rates_locked"]) == (page["total_lines"], page["rates_locked"]) and not page["rates_locked"], args
         assert "locked" not in got
         dims = [params["dim"]] + ([params["dim2"]] if params.get("dim2") else [])
@@ -529,8 +575,9 @@ def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_
             for i, dim in enumerate(dims, 1):
                 k = w[f"k{i}"]
                 assert g[dim] == (NAMES[k] if dim == "provider" else (str(k) if k not in (None, "") else "(none)")), (args, dim)
-            assert (g["findings"], g["dollars"], g["open"], g["still_appealable"], g["paid_back"], g["lost"]) == \
-                (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])} | gone(w),
+            assert {k: g[k] for k in ("open", "expired", "done_or_accepted")} == split(w), (args, w)
+            assert (g["findings"], g["dollars"], g["still_appealable"], g["paid_back"], g["lost"]) == \
+                (w["n"], d(w["cents"]),
                  {"findings": w["live_n"] or 0, "dollars": d(w["live_cents"])},
                  {"findings": w["resolved_n"] or 0, "dollars": d(w["recovered_cents"])}, w["lost_n"] or 0)
             assert g["lines_billed"] == w["lines"] and g["per_100"] == per100(w["rate"])
@@ -580,10 +627,10 @@ def page_tiles(s: dict) -> dict:
         cat[r["category"]] = cat.get(r["category"], 0) + (r["shortfall_cents"] or 0)
     sig = lambda names: sum(r["shortfall_cents"] or 0 for r in s["by_signal"] if r["signal"] in names)     # noqa: E731
     act = {r["actionable"]: r for r in s["by_actionable"]}
+    left = lambda r: (r.get("shortfall_cents") or 0) - (r.get("expired_cents") or 0) - (r.get("settled_cents") or 0)      # noqa: E731
     dl = {r["bucket"]: r for r in s["deadlines"]}
     out = {"Identified leakage": sum(r["shortfall_cents"] or 0 for r in s["by_category"]),
-           "Appealable": (act.get("appeal") or {}).get("shortfall_cents"),
-           "Correctable billing errors": (act.get("correct_and_resubmit") or {}).get("shortfall_cents"),
+           "Appealable": left(act.get("appeal") or {}), "Correctable billing errors": left(act.get("correct_and_resubmit") or {}),
            "Contract gap vs Medicare": (cat.get("contract") or 0) - sig(("CHARGE_BELOW_RATE",)), "Bundled away": cat.get("bundling"),
            "Denied, never paid": (cat.get("denial") or 0) - sig(("NO_ANSWER", "REJECTED_PRE_PAYER")), "Downcoded": cat.get("downcoding"),
            "Fees and takebacks": cat.get("fees"), "Due in 30 days": (dl.get("due_30d") or {}).get("shortfall_cents"),
@@ -610,9 +657,27 @@ def test_the_overview_is_the_pages_own_with_its_tiles_worked_out_as_the_page_wor
         months = [m["month"] for m in got["by_month_of_service"]]
         assert months == sorted(months, reverse=True)
         dl = {r["bucket"]: r for r in s["deadlines"]}
-        buckets = ("expired", "due_30d", "due_90d", "later")
+        buckets = {"date_passed": "expired", "due_30d": "due_30d", "due_90d": "due_90d", "later": "later"}
         assert {b: got["deadlines"][b] for b in buckets} == \
-            {b: {"findings": (dl.get(b) or {}).get("n") or 0, "dollars": d((dl.get(b) or {}).get("shortfall_cents"))} for b in buckets}
+            {b: {"findings": (dl.get(x) or {}).get("n") or 0, "dollars": d((dl.get(x) or {}).get("shortfall_cents"))} for b, x in buckets.items()}
+        # beside each tile what the page says beside it: what expired, and what is done or accepted, is out of the two that say what
+        # can be done, and named
+        tile, act = {t["tile"]: t for t in got["tiles"]}, {r["actionable"]: r for r in s["by_actionable"]}
+        for name, what, count in (("Appealable", "appeal", "findings"), ("Correctable billing errors", "correct_and_resubmit", "lines_to_resubmit")):
+            r = act.get(what) or {}
+            assert (tile[name][count], tile[name]["expired_dollars"], tile[name]["done_or_accepted_dollars"]) == (
+                (r.get("n") or 0) - (r.get("expired_n") or 0) - (r.get("settled_n") or 0), d(r.get("expired_cents")), d(r.get("settled_cents"))), (status, name)
+        assert tile["Identified leakage"]["of_it_expired_dollars"] == d(s["expired"]["cents"])
+        assert tile["Identified leakage"]["of_it_done_or_accepted_dollars"] == d(s["settled"]["cents"])
+        past = lambda rs, key="expired_cents": sum(r[key] for r in rs)      # noqa: E731
+        assert past(s["by_category"]) == past(s["by_signal"]) == s["expired"]["cents"], status
+        assert past(s["by_category"], "settled_cents") == past(s["by_signal"], "settled_cents") == s["settled"]["cents"], status
+        for name, kind, less in (("Contract gap vs Medicare", "contract", ("CHARGE_BELOW_RATE",)), ("Bundled away", "bundling", ()),
+                                 ("Denied, never paid", "denial", ("NO_ANSWER", "REJECTED_PRE_PAYER")), ("Downcoded", "downcoding", ()), ("Fees and takebacks", "fees", ())):
+            for word, key in (("expired", "expired_cents"), ("done_or_accepted", "settled_cents")):
+                c = past((r for r in s["by_category"] if r["category"] == kind), key) - past((r for r in s["by_signal"] if r["signal"] in less), key)
+                assert tile[name][f"of_it_{word}_dollars"] == d(c), (status, name, word)
+        assert tile["Due in 30 days"]["date_passed_dollars"] == d((dl.get("expired") or {}).get("shortfall_cents"))
         assert got["owner_line"]["items"] == s["owner_work"]["n"] and got["owner_line"]["dollars"] == d(s["owner_work"]["cents"])
         assert got["context"] == [{"signal": r["signal"], "words": SHORT_LABELS.get(r["signal"]), "year": r["year"],
                                    "dollars": d(r["shortfall_cents"])} for r in sorted(s["info"], key=lambda r: r["year"], reverse=True)]
@@ -627,11 +692,12 @@ def test_the_overview_is_the_pages_own_with_its_tiles_worked_out_as_the_page_wor
 def test_payers_and_rates_trends_and_the_denial_causes_are_the_pages_own(site):
     payers, provs = get(site, "/api/payers"), get(site, "/api/providers")
     got = ok(site, "breakdown", {"view": "payers"})
-    assert got["by_payer"] == [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], "open_dollars": d(r["open_cents"]),
-                                **({"expired_of_them_dollars": d(r["expired_cents"])} if r["expired_cents"] else {}),
-                                "for_the_owner_dollars": d(r["owner_cents"]), "all_dollars": d(r["shortfall_cents"])} for r in payers]
-    assert got["by_rendering_provider"] == [{"provider": NAMES[r["npi"]], "type": r["tier"], "findings": r["findings"],
-                                             "dollars": d(r["shortfall_cents"])} for r in provs]
+    def money(r):       # the four dollar columns of both tables
+        return {"open_dollars": d(r["open_cents"] - r["expired_cents"]), "expired_dollars": d(r["expired_cents"]),
+                "done_or_accepted_dollars": d(r["settled_cents"]),
+                "for_the_owner_dollars": d(r["owner_cents"]), "all_dollars": d(r["shortfall_cents"])}
+    assert got["by_payer"] == [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], **money(r)} for r in payers]
+    assert got["by_rendering_provider"] == [{"provider": NAMES[r["npi"]], "type": r["tier"], "findings": r["findings"], **money(r)} for r in provs]
     one = ok(site, "breakdown", {"view": "payers", "top": 1})
     assert len(one["by_payer"]) == 1 and one["payers_left_out"]["rows"] == len(payers) - 1
     assert one["payers_left_out"]["findings"] == sum(r["findings"] for r in payers[1:])

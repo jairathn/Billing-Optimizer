@@ -64,8 +64,8 @@ HIDDEN = frozenset({"patient", "patient_name", "patients_names", "claim_id", "cl
 FILE_NAMES = frozenset({"name", "file", "files_named", "names", "sync"})
 ROLES = ("mohs", "general", "apps")
 VIEWS = {
-    "progress": ((), "The Progress tab: the items by status with what was paid back, window open and window closed as the "
-                     "Worklist's tiles count them, the owner's work, money paid back by month, the cohorts by month of "
+    "progress": ((), "The Progress tab: the items by status with what was paid back, window open and window closed (every "
+                     "claim to do is in one of the two), the owner's work, money paid back by month, the cohorts by month of "
                      "service, by payer (paid back, lost, open, average days to be paid), downcoding and family trends, "
                      "and the newest activity (who changed what, as days ago)."),
     "loaded": ((), "The Data tab's What is loaded and Analysis runs: the files read (835s, EMA), the remittances (count, "
@@ -229,10 +229,9 @@ def tool_pages(args: dict, ctx: dict) -> dict:
         got = _page(lambda: a.uploads_needed(100, "ask"))
         got = dict(got, items=[dict(i, note_found=i.get("note") == "found") for i in got.get("items") or [] if isinstance(i, dict)])
     elif view == "calculator":
-        from . import calculator
         who = _clinician(args)
         f, t, months = _window(args, 6)
-        got = _page(lambda: _activity(calculator.calculator, who, f, t, months))
+        got = _page(lambda: a._calculated(who, f, t, months))
     elif view == "asc_rule":
         from . import calculator
         f, t, months = _window(args, 12)

@@ -31,7 +31,7 @@ from .detect import (DETECT_VERSION, FULL_SHARE, MAX_UNITS, NP_TIER, RATE_COMPON
                      _rate_line_keys, bill_of, component_of, feed_date, full_rate, is_surgical, professional_service,
                      read_rate, real_day)
 
-VERSION = "1"                   # bump when the tables or the way they are filled change: the next analysis makes them again
+VERSION = "2"                   # bump when the tables or the way they are filled change: the next analysis makes them again
 INFO_KEY, ERROR_KEY, KEY_KEY = "imap:info", "imap:error", "imap:key"        # rows of the meta table
 STEP = "insurer_map"            # the build's name in the run's log
 STEP_SECONDS = 60               # the build stops itself past this and keeps the last tables: it may never hold up a cycle...
@@ -77,8 +77,9 @@ USES = {
 }
 PRICED_USE = "full"                             # the only lines a price is read on: those Detector._rate_line gives an amount
 NO_PRICE_USES = ("second", "replaced")          # lines detection reads a price on and the map does not. What a second insurer paid
-#   beside the first one is no price of a service (detection knows such an answer, and reads its rates on it all the same), and
-#   what an insurer took back is no longer what it pays: 60 visits paid too low and taken back outweigh the first 30 paid again
+#   beside the first one is no price of a service (detection reads none on it either, but where the first one's answer is not on
+#   file: Detector._second_answer_lines), and what an insurer took back is no longer what it pays: 60 visits paid too low and
+#   taken back outweigh the first 30 paid again
 YEAR_USES = ("patient", "full", "special")      # the lines that make a plan's year (allowed, units, percent and gain)
 PARTS = dict(zip(RATE_COMPONENTS, ("Whole service", "Reading only (26)", "Technical part only (TC)")))
 # (codes.pos_class gives the first two. The third is the surgery center's own claims, by ema_reports.is_facility_claim: a rule
@@ -279,6 +280,11 @@ def plan_id(key: bytes, insurer: str | None, lob: str | None = None, ptype: str 
 
 
 # ------------------------------------------------------------------------------------------------------------- shared rules
+def code_alone(code: str | None) -> str:
+    """A code without its modifiers: some insurers send them in the same field, "J3301 JZ"."""
+    return re.split(r"[\s:\-,/]", (code or "").strip().upper().removeprefix("HC:"))[0]
+
+
 def group_of(code: str | None) -> str:
     """The key of GROUPS a code belongs to. Skin substitutes and radiation as the dashboard counts them apart
     (states.service_family: a skin substitute's application codes with its products), so its parts and the map's agree."""
@@ -286,9 +292,8 @@ def group_of(code: str | None) -> str:
         return "skin"
     if codes.is_radiation_code(code):
         return "radiation"
-    # (the pricing family also holds pass-through drugs and supplies: priced by the dose, like a drug. The code alone: some
-    # insurers send its modifiers in the same field, "J3301 JZ")
-    c = re.split(r"[\s:\-,/]", (code or "").strip().upper().removeprefix("HC:"))[0]
+    # (the pricing family also holds pass-through drugs and supplies: priced by the dose, like a drug)
+    c = code_alone(code)
     return "drugs" if codes.DRUG_RE.match(c) or codes.SKIN_SUBSTITUTE_RE.match(c) else "services"
 
 
@@ -360,10 +365,16 @@ def _physicians_alone(code: str, amounts: Counter, doctors: Counter | None) -> b
     return known["share"] >= PRICE_SHARE and not _same_price(known["mode"], every["mode"])
 
 
+def _no_majority(code: str, amounts: Counter, doctors: Counter | None) -> bool:
+    """Whether detection's reading of a price (read_rate) turned to the payments to known physicians by itself: all those to a clinician
+    not known to be a PA or NP (`amounts`) agree on no price, and FEW_LINES or more of them are to known physicians."""
+    return sum((doctors or {}).values()) >= FEW_LINES and full_rate(amounts, halves=is_surgical(code))["share"] < FULL_SHARE
+
+
 class _Price(NamedTuple):
     """What one type of clinician is paid for a code in one year of service: a price or why there is none (PRICE_FROM), the
     lines it was read on, their share at it, what the plan's price list pays (cents), whichever of the two it is, and whether
-    it is the plan's own as known physicians' payments alone say it (_physicians_alone)."""
+    it is the plan's own as known physicians' payments alone say it (_physicians_alone, _no_majority)."""
     source: str
     cents: int | None
     lines: int
@@ -589,8 +600,7 @@ class _Build:
             return "no_code"
         if status == "22" or paid < 0:
             return "reversal"
-        # (some insurers send what they pay as second insurer with a first one's status: the reason on it says so)
-        if status in SECOND_ROLE or paid and status in ("1", "19") and l.claim_key not in self.own_again and self.det._after_other_payer(l):
+        if status in SECOND_ROLE or paid and status in ("1", "19") and self._after_another(l):
             return "second"
         if status not in ("1", "19", "4"):
             return "other"
@@ -603,6 +613,11 @@ class _Build:
         if (l.allowed_cents or 0) <= 0:
             return "no_allowed"
         return "full" if self.per_of[i] else "special"
+
+    def _after_another(self, l) -> bool:
+        """Whether a payment was made as second insurer: some send it with a first one's status, and the reason on it says so. (What this
+        insurer itself paid before is taken off by the same reason: _paid_again.)"""
+        return l.claim_key not in self.own_again and self.det._after_other_payer(l)
 
     def _service(self, l) -> tuple:
         """The service a line answers for, and the insurer: two lines with the same are answers to one service."""
@@ -619,10 +634,12 @@ class _Build:
         reason (a cut of 2 percent of the whole claim) holds no earlier payment. And the claims that hold one: the money another insurer
         paid is taken off by the same reason 23 (_use), but here it is this insurer's own."""
         lines, standing = self.lines, self.det.standing
-        # what each claim takes off. (Interest is in what a claim paid, so its own adjustments can say more than the difference does)
-        off = {claim: max(less, sum(cents for _group, _reason, cents in self.det.claim_adj.get(claim, ()) if cents > 0))
-               for claim, less in self.conn.execute("""SELECT claim_key, -claim_paid_minus_lines_cents FROM claims
-                                                       WHERE claim_paid_minus_lines_cents < 0 AND claim_status_code IN ('1', '19', '4')""")}
+        # what each claim takes off. (Interest is in what a claim paid, so its own adjustments can say more than the difference does. A
+        # claim stored before the store kept the difference has the two totals it is made of)
+        off = {claim: max(-beyond, sum(cents for _group, _reason, cents in self.det.claim_adj.get(claim, ()) if cents > 0))
+               for claim, beyond in self.conn.execute(
+                   """SELECT claim_key, COALESCE(claim_paid_minus_lines_cents, COALESCE(paid_cents, 0) - COALESCE(line_paid_total_cents, 0)) beyond
+                      FROM claims WHERE beyond < 0 AND claim_status_code IN ('1', '19', '4')""")}
         asked = {self._service(l) for l in lines if l.claim_key in off} if off else ()
         codes_days = {(code, day) for _bill, code, _part, day, _insurer in asked}
         answers: dict[tuple, list[int]] = defaultdict(list)
@@ -655,13 +672,15 @@ class _Build:
     def _answered_since(self, on_patient: list[int]) -> Iterator[int]:
         """Those of the lines the patient owes all of that the insurer took back later, or answered again later as the first
         insurer with a payment or again all on the patient: only its newest answer to a service counts, once. Detection's ledger
-        (`standing`) says it of payments; these lines have none. A later denial takes nothing back: the first answer stands."""
+        (`standing`) says it of payments; these lines have none. A later denial takes nothing back: the first answer stands. An entry
+        that takes money back takes back a payment, never one of these."""
         lines = self.lines
         mine, asked = set(on_patient), {(lines[i].procedure_code, lines[i].service_date) for i in on_patient}
         answers: dict[tuple, list[int]] = defaultdict(list)
         for i, l in self._numbered(lines):
             if (l.procedure_code, l.service_date) in asked and (
-                    i in mine or l.claim_status_code == "22" or l.claim_status_code in ("1", "19") and (l.paid_cents or 0) > 0):
+                    i in mine or l.claim_status_code == "22" and not l.paid_cents
+                    or l.claim_status_code in ("1", "19") and (l.paid_cents or 0) > 0 and not self._after_another(l)):
                 answers[self._service(l)].append(i)
         for of in answers.values():
             standing: list[int] = []
@@ -698,6 +717,7 @@ class _Build:
         self.counted: dict[tuple, list[int]] = defaultdict(lambda: [0, 0])      # detection's price key -> (lines, cents) a price is read on
         self.again: set[tuple] = set()                  # those of them the map reads for itself (_price_lists)
         self.doctors: dict[tuple, Counter] = defaultdict(Counter)       # price key -> what known physicians were allowed for one unit
+        self.not_pas: dict[tuple, Counter] = defaultdict(Counter)       # ... and those with all who are not known to be a PA or NP
         self.people: dict[tuple, set[int]] = defaultdict(set)   # (*price key, type of clinician) -> whose payments: MIN_PATIENTS of each at most
         for i, l in self._numbered(self.lines):
             row, use, per, in_year = self.row_of[l.iprod], words[use_of[i]], self.per_of[i], self._in_year(l)
@@ -720,6 +740,8 @@ class _Build:
                     kind = self._clinician(l)
                     if kind == "physician":
                         self.doctors[key][per] += 1
+                    if kind != "pa_np":
+                        self.not_pas[key][per] += 1
                     if self.who[i] and l.year in self.years and len(people := self.people[(*key, kind)]) < MIN_PATIENTS:
                         people.add(self.who[i])
             if row is self.too_small:
@@ -760,7 +782,8 @@ class _Build:
                     if counter is not None:
                         counter[self.per_of[i]] += 1
         self.read_again: dict[tuple, dict | None] = {}
-        self.alone: set[tuple] = set()          # the price keys read on known physicians alone
+        # the price keys read on known physicians alone
+        self.alone = {key for key, known in self.doctors.items() if key[1] not in self.locked and _no_majority(key[2], self.not_pas[key], known)}
         for key, (every, pa, doctors) in amounts.items():
             if professional_service(key[2]) and _physicians_alone(key[2], every - pa, doctors):
                 self.alone.add(key)
@@ -828,6 +851,7 @@ class _Build:
         if alone := _physicians_alone(code, amounts, doctors):
             amounts = doctors
         own = read_rate(code, amounts, None, doctors)
+        alone = alone or _no_majority(code, amounts, doctors)
         lst = listed[0] if listed else None
         if own and own["n"] >= PRICE_LINES and own["share"] >= PRICE_SHARE:
             return _Price("plan", own["mode"], own["n"], own["share"], lst, alone)
@@ -953,7 +977,7 @@ class _Build:
     def _units(self, l) -> int:
         """The units a line's payment pays, by detection, whole: a count no service has is a misread one and counts once, as
         detection reads it. A drug's or a skin substitute's are doses, so any whole count is."""
-        units, code = self.det.paid_units_of(l), l.procedure_code
+        units, code = self.det.paid_units_of(l), code_alone(l.procedure_code)
         if codes.DRUG_RE.match(code) or codes.SKIN_SUBSTITUTE_RE.match(code):
             return max(round(units), 1)
         return int(units) if 1 <= units <= MAX_UNITS and units == int(units) else 1

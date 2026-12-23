@@ -136,19 +136,21 @@ def test_b1_control_a_700_wo_taking_one_service_in_full_is_listed_on_its_own(tmp
 @pytest.mark.parametrize("reason", ["WO", "J1", "FB"])
 def test_b1_the_service_taken_in_full_is_its_own_takeback_item_at_its_payment(tmp_path, kind, reason):
     """$150.00 withheld naming C017 (a WO under $500, or a J1 or FB of any size) takes the 99214's $117.60 in full and
-    $32.40 of the 17110: the 99214 is one TAKEBACK item of its own line, at $117.60, to work now; the 17110, still paid in
-    part, has none."""
+    $32.40 of the 17110: the 99214 is one TAKEBACK item of its own line, at $117.60, to work now. The 17110 is one too, at the
+    $32.40 it is short: until the owner's decision of 23 Dec 2026 a part taken of a payment was only counted."""
     w = _world_with_claim(tmp_path, kind, **KY)
     w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260803",
             plb=f"PLB*1777777772*20261231*{reason}:{BILL}C017*150.00~", **KY)
     w.run("r1", today="2026-09-20")
     tb = [r for r in w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")]
     print(reason, brief(tb), [(r["work_state"], r["state_basis"]) for r in tb])
-    assert [(r["procedure_code"], r["shortfall_cents"], r["work_state"]) for r in tb] == [("99214", 11760, "work_now")]
-    assert tb[0]["line_key"], "a line item, not the recoupment's own listing"
-    assert json.loads(tb[0]["evidence"])["taken_back"]["cents"] == 11760
+    tb = sorted(tb, key=lambda r: r["procedure_code"], reverse=True)
+    assert [(r["procedure_code"], r["shortfall_cents"], r["work_state"]) for r in tb] == [("99214", 11760, "work_now"), ("17110", 3240, "work_now")]
+    assert all(r["line_key"] for r in tb), "line items, not the recoupment's own listing"
+    assert [json.loads(r["evidence"])["taken_back"]["cents"] for r in tb] == [11760, 3240]
+    assert [json.loads(r["evidence"]).get("taken_part", False) for r in tb] == [False, True]
     marks = dict(w.store.conn.execute("SELECT line_key, listed FROM ledger_taken").fetchall())
-    assert marks.get(tb[0]["line_key"]) == 1, f"the 99214's takeback is marked as on an item of its own: {marks}"
+    assert [marks.get(r["line_key"]) for r in tb] == [1, 1], f"each takeback is marked as on an item of its own: {marks}"
     w.store.close()
 
 
@@ -158,11 +160,11 @@ def _taken_in_part(w: World) -> dict:
 
 
 @pytest.mark.parametrize("reason", ["WO", "J1", "FB"])
-def test_b1_what_a_recoupment_with_no_listing_took_of_a_payment_it_left_standing_is_counted(tmp_path, kind, reason):
-    """The rest of B-1's gap: what the same $150.00 took of the 17110 ($32.40, the payment left standing at $58.91: a
-    repricing) is on no item, as before the fix. Whether such a repricing is work is the owner's call (the open question of
-    plans/progress/fx-ledger.md); until then it is a counted gap with its dollars on the Data tab, so every dollar withheld is
-    on an item or in a count (the owner's rule 1)."""
+def test_b1_what_a_recoupment_with_no_listing_took_of_a_payment_it_left_standing_is_an_item(tmp_path, kind, reason):
+    """The rest of B-1's gap: what the same $150.00 took of the 17110 ($32.40, the payment left standing at $58.91 of the
+    $91.31 the payer usually allows). It was a count on the Data tab while the owner had not said whether such a cut is work.
+    The owner did (23 Dec 2026: list it), so it is an item, the Data tab counts nothing of it, and every dollar withheld is
+    still on an item or in a count (the owner's rule 1)."""
     from remitwatch.insights import data_health
     w = _world_with_claim(tmp_path, kind, **KY)
     w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260803",
@@ -170,11 +172,9 @@ def test_b1_what_a_recoupment_with_no_listing_took_of_a_payment_it_left_standing
     w.run("r1", today="2026-09-20")
     got = _taken_in_part(w)
     print(reason, got, _withheld_listed(w))
-    assert got == {"claims": 1, "payments": 1, "cents": 3240}, got
-    assert _withheld_listed(w) + got["cents"] == 15000, "every dollar withheld is on an item or counted"
-    check = {h["key"]: h for h in data_health(w.store.conn, "2026-08-03", "2026-09-20")}.get("taken_in_part")
-    assert check and check["ok"] is False and check["cents"] == 3240 and check["claims"] == 1, check
-    assert "$32.40" in check["title"], check["title"]
+    assert got.get("cents", 0) == 0, got
+    assert _withheld_listed(w) == 15000, "every dollar withheld is on an item"
+    assert "taken_in_part" not in {h["key"] for h in data_health(w.store.conn, "2026-08-03", "2026-09-20")}
     w.store.close()
 
 
@@ -194,7 +194,8 @@ def test_b1_a_repricing_a_listing_of_its_own_carries_is_not_counted_again(tmp_pa
 
 def test_b1_a_j1_of_700_is_on_items_and_counts_to_the_cent(tmp_path, kind):
     """A $700.00 J1 that takes the 17311 ($600.00) in full and $100.00 of the 17312: $600.00 on the 17311's TAKEBACK item and
-    $100.00 counted on the Data tab, $700.00 in all."""
+    $100.00 counted on the Data tab, $700.00 in all: nothing on file says what the payer usually allows for a 17312, so what is
+    left of its payment cannot be called short (the reason is counted with it since 23 Dec 2026)."""
     w = World(tmp_path, kind)
     w.remit([_mohs_claim(f"{BILL}C017")], "20260415", **KY)
     w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260803",
@@ -202,7 +203,7 @@ def test_b1_a_j1_of_700_is_on_items_and_counts_to_the_cent(tmp_path, kind):
     w.run("r1", today="2026-09-20")
     tb = [(r["procedure_code"], r["shortfall_cents"]) for r in w.rows("signal='TAKEBACK'")]
     assert tb == [("17311", 60000)], tb
-    assert _taken_in_part(w) == {"claims": 1, "payments": 1, "cents": 10000}, _taken_in_part(w)
+    assert _taken_in_part(w) == {"claims": 1, "payments": 1, "cents": 10000, "why": {"no_price": [1, 10000]}}, _taken_in_part(w)
     w.store.close()
 
 

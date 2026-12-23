@@ -18,6 +18,8 @@ their own ($3,242.08), so any proof citing them names another amount on Vercel.
 Invented data only, both store kinds."""
 from __future__ import annotations
 
+import pytest
+
 from remitwatch import cloud, story
 from remitwatch.store import Store
 from tests.review3.r3helpers import visit_denied_line, visit_paid
@@ -25,19 +27,30 @@ from tests.test_features import clean_visits
 from tests.test_fx_ledger import BILL, OTHER, World, kind  # noqa: F401  (kind: the both-store-kinds fixture)
 
 
-def test_the_drawer_names_the_same_proof_on_the_server_and_on_the_dashboards_copy(tmp_path, kind):  # noqa: F811
+# The payer's payments of the code on file, and what the proof reads of the $117.60 whose $30.00 was taken back. With 3 of them
+# nothing says what the payer usually allows, so no item lists the part taken: the proof is what is left. With 25 the takeback is an
+# item of its own (the owner's decision of 23 Dec 2026), so the denial is done on the whole payment, and its words name that item.
+CASES = {"no item lists the part taken": (3, 8760, "$87.60"),
+         "the part taken has an item of its own": (25, 11760, "ANTHEM took $30.00 of it back later, worked on its own takeback item")}
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_the_drawer_names_the_same_proof_on_the_server_and_on_the_dashboards_copy(tmp_path, kind, case):  # noqa: F811
     """C017's 99214 is denied (missing information, April 15). The corrected claim C024 is paid $117.60 (May 20). In August
     Anthem withholds $30.00 naming C024 from a check that pays another patient: a recoupment under $500 that took the
-    payment only in part, so no item of its own carries it. The denial is done on what is left of C024's payment,
-    $87.60; the drawer must say the same on the store and on the dashboard's copy."""
+    payment only in part. The denial is done on C024's payment, and the drawer must say the same on the store and on the
+    dashboard's copy, whether an item lists the part taken or not (CASES)."""
+    visits, cents, words = CASES[case]
     w = World(tmp_path, kind)
-    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301")
+    w.remit(clean_visits(1, visits, "99214", "223.65", "117.60"), "20260301")
     w.remit([visit_denied_line(f"{BILL}C017", carc="16")], "20260415")
     w.remit([visit_paid(f"{BILL}C024", payer_ctl="PC300B")], "20260520")
     w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260803",
             plb=f"PLB*1777777772*20261231*WO:87654321 {BILL}C024*30.00~")
     w.run("r1", today="2026-09-20")
     (f,) = w.rows(f"patient_control_number = '{BILL}C017' AND COALESCE(stale, 0) = 0")
+    part = w.rows(f"signal = 'TAKEBACK' AND patient_control_number = '{BILL}C024' AND COALESCE(stale, 0) = 0")
+    assert [x["shortfall_cents"] for x in part] == ([3000] if visits == 25 else []), "the case is not the one it names"
     copy = str(tmp_path / "serving.sqlite")
     cloud.build_serving(w.store.conn, copy)
     served = Store(copy)
@@ -47,7 +60,7 @@ def test_the_drawer_names_the_same_proof_on_the_server_and_on_the_dashboards_cop
             st = story.explain(conn, f["finding_id"], today="2026-09-20")["state"]
             proof = st.get("proof") or {}
             got[where] = (st["work_state"], proof.get("cents"), proof.get("text"))
-        assert got["store"][0] == "done" and got["store"][1] == 8760, got["store"]
+        assert got["store"][:2] == ("done", cents) and words in got["store"][2], got["store"]
         assert got["dashboard's copy"] == got["store"], f"the drawer names another proof on the dashboard's copy: {got}"
     finally:
         served.close()

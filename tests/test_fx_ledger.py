@@ -686,7 +686,9 @@ def test_a_recoupment_listed_on_its_own_carries_what_it_took_from_a_claim_in_par
     takeback named), never the same money worked twice. A recoupment under $500 has no listing of its own: the service it
     left unpaid (the 11102, taken in full) is a TAKEBACK item of its own instead, whatever the amount (review B-1, the
     owner's decision 9: it was on no item), and Medicaid's denial rests on Medicare's payments the same way (done, the
-    takeback named). The 99214, taken in part, has no item of its own."""
+    takeback named). The 99214, taken in part, is left $17.60 under what Medicare usually allows for it, so it is listed for
+    that (the owner's decision of 23 Dec 2026; before it, a part taken was only counted): the two items ask for the whole
+    $467.60, each dollar once."""
     w = World(tmp_path, kind)
     w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **KY)
     w.remit([clm(f"{BILL}C017", "4", "723.65", "0.00", sv("99214", "223.65", "0.00", 1, "CAS*CO*22*223.65~")
@@ -702,12 +704,12 @@ def test_a_recoupment_listed_on_its_own_carries_what_it_took_from_a_claim_in_par
     if listing:
         assert not lines, "a claim taken from in part has no TAKEBACK line item beside the recoupment's own listing"
     else:
-        assert [(r["procedure_code"], r["shortfall_cents"]) for r in lines] == [("11102", 45000)], brief(lines)
+        assert sorted((r["procedure_code"], r["shortfall_cents"]) for r in lines) == [("11102", 45000), ("99214", 1760)], brief(lines)
     own = [r for r in rows if r["signal"] == "TAKEBACK" and not r["line_key"]]
     assert bool(own) is listing, brief(own)
     taken = {code: listed for code, listed in w.store.conn.execute(
         "SELECT l.procedure_code, t.listed FROM ledger_taken t JOIN lines l ON l.line_key = t.line_key")}
-    assert taken == ({"11102": 1, "99214": 1} if listing else {"11102": 1, "99214": 0}), taken
+    assert taken == {"11102": 1, "99214": 1}, taken
     mcd = [r for r in rows if r["signal"] != "TAKEBACK" and "Medicaid" in (r["payer_group"] or "")]
     assert mcd, "Medicaid's denial is an item"
     assert all(r["work_state"] == "done" for r in mcd), [(r["work_state"], r["state_basis"]) for r in mcd]

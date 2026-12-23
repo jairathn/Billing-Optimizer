@@ -63,6 +63,13 @@ def test_the_panel_works_without_a_browser_box_from_the_keyboard_and_at_once(tmp
     assert out["focus"] == "drawer", out["focus"]
     assert out["filled"]["panel"] == 1 and out["filled"]["page"] == 1, out["filled"]
     assert out["overflow"] <= 0 and out["overflow_end"] <= 0
+    # one way to the appeal: the letter's and the fax's own rows step aside for the next step's button, and are off the screen
+    # (their style drew them all the same, so an item with nothing left to recover still offered its appeal, 23 Dec 2026)
+    assert out["rows"]["hidden"] == ["letterRow", "fxOneRow"] and out["rows"]["seen"] == [], out["rows"]
+    # beside the docked panel a row, the line under it and the table end at one edge (on a phone each row is a card of its own);
+    # no word of the panel's two facts is cut
+    assert width == "390" or len(set(out["edges"])) == 1, out["edges"]
+    assert "a longer one may be open until Mar 10, 2028" in out["cut"]["words"] and out["cut"]["cut"] == 0, out["cut"]
     # Next: asked for while the first was read, and opened without asking again
     assert out["prefetched"] is True and out["next_gets"] == 0, out
     # Paid: the panel's own form, its amount empty and focused; Esc closes the form and keeps the panel

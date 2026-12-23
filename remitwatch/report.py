@@ -52,8 +52,8 @@ def report_due(last_at: Any, last_day: Any, today: str, *, now: datetime | None 
 
 # The words of the weekly summary (DESIGN 2.2 and P14, unit ui-words): a status as the pages say it, what an item is in
 # words (never its rule's code name), counts with their noun, and one date format. Every figure is the one it was.
-STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go",
-                "reported": "Listed by mistake"}
+STATUS_WORDS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "expired": "Expired (past every date to ask for it)",
+                "settled": "Done or accepted (nothing left to ask for)", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go", "reported": "Listed by mistake"}
 
 
 def say_what(signal: str | None) -> str:
@@ -106,7 +106,13 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     own = owner_work_sql()
     # a person's report that an item was listed by mistake is a row of its own, never Paid or Sent (remitwatch.mistakes)
     reported = mistakes_sql(store)
-    prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
+    # what is past every date to ask for it is a row of its own too, and so is what the analysis found done or accepted though nobody
+    # closed it: neither is money still to do, started or sent; an item a person took up since the run is theirs again (todo_sql)
+    from .states import todo_sql
+    states = "work_state" in {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
+    over = f"status IN ('open','in_progress','appealed') AND NOT {todo_sql(store.conn, today)} AND work_state" if states else "0 AND 'x'"
+    prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' WHEN {over} = 'expired' THEN 'expired' WHEN {over} IN ('done','accepted') THEN 'settled'
+                             ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
                         SUM(recovered_cents) rec FROM findings
                  WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0
                    AND NOT (status IN ('open','in_progress','appealed') AND {own}) GROUP BY 1""")
@@ -114,7 +120,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines.append("## Items by status")
     lines.append("| status | items | dollars |")
     lines.append("|---|---:|---:|")
-    for st in ("open", "in_progress", "appealed", "resolved", "lost", "dismissed", "reported"):
+    for st in STATUS_WORDS:
         if st in by:
             lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
     lines.append("")

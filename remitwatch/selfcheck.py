@@ -12,9 +12,10 @@ so a test (or the fourteen simulated days of the verification) can drive it day 
    status (cloud.py already keeps memory per step; mark() adds /tmp and seconds beside it). The next run reads that status:
    past 80% of a budget (serverless: a 2,188 MB memory budget, whose 80% mark is release gate 3's 1.75 GB of the 2,278 MB
    function, so Vercel's normal runs of 1.3-1.5 GB are calm; its time budget; 512 MB of /tmp; server: the configured
-   budgets), or killed by the platform before it wrote any status (runlog's open marker, found when the next run's log
-   starts), it steps up one level, in this order, each step logged: 1 spread the work across runs (one report file per
-   run, detection in a fresh invocation), 2 run the archive at the tighter end of its allowed horizon (unit E's bounds),
+   budgets), or killed by the platform before it wrote any status (runlog.killed_since: each run killed since the last one
+   that finished, whoever found it), it steps up one level, in this order, each step logged: 1 spread the work across
+   runs (one report file per run, detection in a fresh invocation), 2 run the archive at the tighter end of its allowed
+   horizon (unit E's bounds),
    3 leave the optional steps (provider tables, report email, export-time backfill, the weekly audit) for a calm run, but
    never one of them for more than MAX_DEFER_DAYS (then it runs, in a run that does no detection, before it may be left
    again), and 4, when nothing more can be shed, one alert ("near its memory limit ... nothing was lost ... this is what
@@ -43,7 +44,7 @@ so a test (or the fourteen simulated days of the verification) can drive it day 
    precision of the WORK NOW list). A line counts as covered only when it is listed or a person (or the owner's policy)
    decided it; one RemitWatch closed, expired or set aside by itself is a gap the audit names with its item. It lists
    coverage gaps (with dollars) and possible wasted work (with the reason), keeps the confusion matrix week by week, and
-   raises an alert when any new gap appears (no dollar floor: the owner's decision 9) or more than 10 new wasted items.
+   raises an alert when any new gap appears (from a dollar up: the owner's decision 9) or more than 10 new wasted items.
 
 4. The track record (updated by after_detection from what changed; track_record). Automatic closures later reopened (a
    payment taken back) as an error rate by rule; waiting items the payer then paid or denied, and how long it took (each
@@ -669,13 +670,28 @@ def _killed_runs(killed: Any) -> list[dict]:
     return [k for k in (killed or []) if isinstance(k, dict)]
 
 
+def _counted_by_its_lock(k: dict, seen: list) -> bool:
+    """Whether a killed run was counted before, by the lock it left behind (known by the time it was taken), and its own
+    record came to light only now."""
+    from .runlog import started_near
+    for s in seen:
+        try:
+            took = datetime.fromisoformat(str(s))
+        except ValueError:                      # a run's id
+            continue
+        if started_near(k.get("started_at"), took if took.tzinfo else took.replace(tzinfo=timezone.utc)):
+            return True
+    return False
+
+
 def plan_next(conn: sqlite3.Connection, prev: dict | None, *, mode: str, budget_s: Any = None, now: Any = None,
               killed: Any = None) -> dict:
     """At the start of a run: read the previous run's status (cloud: status.json; server: meta pipeline:last) and the runs
     the platform killed since (`killed`, else the run log in progress: their open markers), record their figures
     (selfcheck_cycles), step the regulation level up (a run passed 80% of a budget, stopped before finishing, or was
     killed) or, after three calm runs, down, and return this run's plan ({'level', 'name', 'spread', 'archive_tight',
-    'skip', 'overdue', 'alert', 'actions', 'pressure'}). A status or a killed run already counted changes nothing. An
+    'skip', 'overdue', 'alert', 'actions', 'pressure'}, and 'killed' when it counted a killed run: those runs). A status
+    or a killed run already counted changes nothing. An
     optional step left for a calm run for MAX_DEFER_DAYS is not left again until it has run (record_did's 'ran', and the
     self-audit's own record)."""
     ensure_tables(conn)
@@ -720,12 +736,13 @@ def plan_next(conn: sqlite3.Connection, prev: dict | None, *, mode: str, budget_
         reg.update(last_started=prev.get("started"), last_run_key=key,
                    last_run={k: prev.get(k) for k in ("started", "finished", "seconds", "budget_seconds", "trigger", "more",
                                                       "error", "deferred")})
-    seen = list(reg.get("killed_seen") or [])
+    seen, counted_now = list(reg.get("killed_seen") or []), []
     for k in _killed_runs(killed):
         key = str(k.get("run_id") or k.get("started_at") or "")
-        if not key or key in seen:
+        if not key or key in seen or _counted_by_its_lock(k, seen):
             continue
         seen.append(key)
+        counted_now.append({f: k.get(f) for f in ("run_id", "started_at", "last_step", "last_at", "peak_mb")})
         where = f" in its step {k['last_step']}" if k.get("last_step") else ""
         st = {"started": k.get("started_at") or k.get("last_at") or now_of(now), "finished": None, "mode": mode,
               "error": f"Killed by the platform{where} before it finished (no status written)",
@@ -735,6 +752,8 @@ def plan_next(conn: sqlite3.Connection, prev: dict | None, *, mode: str, budget_
     reg["killed_seen"] = seen[-50:]
     reg.update(level=level, calm=calm, last_pressure=pressure)
     plan = plan_for(level, pressure)
+    if counted_now:
+        plan["killed"] = counted_now
     _defer(conn, reg, plan, t)
     reg["plan"] = {k: plan[k] for k in ("level", "name", "spread", "archive_tight", "skip", "overdue", "alert", "actions")}
     reg["mode"] = mode
@@ -4765,7 +4784,8 @@ def _second_odds(item: dict) -> tuple[float, str, int] | None:
     if not isinstance(odds, dict) or odds.get("rate") is None:
         return None
     n, paid, rate, second = int(odds["n"]), int(odds["paid_n"]), float(odds["rate"]), ev.get("second_payer") or "it"
-    share = f"({rate:.0%} of the dollars)"
+    # (a Medicaid plan's item is sized at its own price already: how often it paid, not how much of the share)
+    share = "(up to its own price each time)" if odds.get("by") == "answers" else f"({rate:.0%} of the dollars)"
     if odds.get("level") == "patient":
         did = {"paid": "paid the share", "part": "paid part of the share", "nothing": "left the share to the patient"}[odds["last"]]
         return rate, (f"The second payer's last answer for this patient: {second} {did} on the last bill like this one. Second payers that "
@@ -5695,7 +5715,7 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     (b) precision: every Work now item with evidence it is settled (paid
     after or before, the patient's share, worked and waiting, a duplicate listing, a facility twin, past every window) is
     possible wasted work; (c) the confusion matrix by count and dollars, kept week by week; (d) the alert when any new gap
-    (no dollar floor) or more than 10 new wasted items appear. Its rules are its own (the answer keys' rules, simplified),
+    (from a dollar up) or more than 10 new wasted items appear. Its rules are its own (the answer keys' rules, simplified),
     never the detection code. It reads the 835 archive and the store's own EMA lines (the summary keeps every line the
     ledger holds), the same on both hosts, so it takes no ledger. Returns the summary."""
     ensure_tables(conn)
@@ -5725,6 +5745,11 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
             else:
                 kept_lines.append(x)
         uniq = kept_lines
+    # money to collect that comes to less than a dollar on a line no item holds: rounding, on no list (detect.ITEM_MIN_CENTS; the
+    # owner's decision of 22 Dec 2026), so it is counted apart with its cents, never as a miss of the lists
+    small = lambda x: x["held"] is None and _kind_of(x) == "collect" and 0 < _sized_cents(x) < SHORT_PAY_MIN_CENTS      # noqa: E731
+    counted += [{"category": x["category"], "under_a_dollar_n": 1, "under_a_dollar_cents": _sized_cents(x)} for x in uniq if small(x)]
+    uniq = [x for x in uniq if not small(x)]
     # how many of a row's lines, and how much of its money, a first payer put wholly on the patient (_on_patient_lines)
     counted += [{"category": x["category"], "on_patient_n": 1, "on_patient_cents": _sized_cents(x)} for x in uniq if x.get("on_patient")]
     past_rows, past_totals, past_recent = _past_window(cov["past"], found, idx, t)
@@ -6030,9 +6055,11 @@ ON_TABLE_KINDS = ("collect", "post")
 # (question 2: $2 before; 3% of the rate as before); a payment its payer cut in part as bundled with another service of the
 # day, whatever its modifiers and units (question 3: _part_cut_lines); a share the first payer put wholly on the patient,
 # with a second payer that sent no answer (question 7: _on_patient_lines); a takeback read by the later of the payer's
-# dispute window and its claim's own (question 1: Kentucky Medicaid's 12 months; past its window before).
+# dispute window and its claim's own (question 1: Kentucky Medicaid's 12 months; past its window before). 7: a share the
+# first payer put wholly on the patient where the second payer is a Medicaid plan, up to its own usual price (the owner's
+# decision of 23 Dec 2026: such a bill was left out before). A line worth less than a dollar is counted apart from then on.
 # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
-AUDIT_VERSION = "6"
+AUDIT_VERSION = "7"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
                    "3": "claims denied as a whole, a second payer's denial, each lesion of one code denied, money a payer paid "
@@ -6067,7 +6094,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                    "6": "a payment $1 to $2 below the payer's usual one (3% of it or more); a payment its payer cut in part as "
                         "bundled with another service of the day; a share the first payer put wholly on the patient (a "
                         "deductible) where a second payer on file sent no answer; and a payment Kentucky Medicaid took back "
-                        "less than 12 months after the service"}
+                        "less than 12 months after the service",
+                   "7": "a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to "
+                        "Medicaid's own usual price)"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
@@ -6097,7 +6126,8 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # second payer step failed, or data came after it; SB21), a payment its payer cut in part as bundled with
 # another service (part_cut: how many since SERVICE_FROM and what was cut in all, whatever became of them; part_cut_low: the
 # ones it left below what the payer usually pays, by how much; part_cut_unpriced: the ones nothing of the payer's says the
-# price of; the owner's decision of 22 Dec 2026, question 3). One figure
+# price of; the owner's decision of 22 Dec 2026, question 3), a line no item holds that is worth less than a dollar
+# (under_a_dollar: rounding, which no list shows). One figure
 # says what kind of line a row holds, never beside it: the shares of its lines the first payer put wholly on the patient
 # (on_patient: since version 6 they are lines; an audit before it counted them apart; question 7)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
@@ -6113,7 +6143,7 @@ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_char
                 "answered_n", "answered_cents", "answered_charge_cents", "second_zero_n", "second_zero_cents",
                 "second_zero_held_n", "second_zero_held_cents", "second_zero_past_n", "second_zero_past_cents", "rule_blind_n",
                 "rule_blind_cents", "on_patient_n", "on_patient_cents", "part_cut_n", "part_cut_cents", "part_cut_low_n",
-                "part_cut_low_cents", "part_cut_unpriced_n", "part_cut_unpriced_cents")
+                "part_cut_low_cents", "part_cut_unpriced_n", "part_cut_unpriced_cents", "under_a_dollar_n", "under_a_dollar_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -7127,6 +7157,17 @@ class _Facts:
         return self.conn.execute("""SELECT s.paid_on, s.paid, s.st, s.payer, s.cfi, COALESCE(p.snb, 0), s.line_key FROM temp.sc_svc s
                                     LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
                                     WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
+
+    def on_patient_services(self) -> set[tuple]:
+        """The services a payer paid nothing on and left a share of to the patient, by its 835 answers: the only ones of a Medicaid
+        plan's that are a line (_cov_secondary), so that no other needs its answers read one by one. Read once an audit, when first
+        asked."""
+        got = self.__dict__.get("_on_patient")
+        if got is None:
+            got = self.__dict__["_on_patient"] = {tuple(r) for r in self.conn.execute(
+                """SELECT s.bill, s.svc, s.code FROM temp.sc_svc s JOIN temp.sc_pr p ON p.line_key = s.line_key
+                   WHERE s.paid <= 0 AND s.st IN ('1','19') AND p.snb > 0""")} if self.has_835 else set()
+        return got
 
     def bare_answers(self) -> dict[str, list]:
         """{bill: its payers' answers to a whole claim that name no service line, newest first}: their reasons and their money stand on
@@ -10670,11 +10711,27 @@ def _paid_on_another_claim_since(facts: _Facts, e: dict, key: tuple, marks: set[
     return paid, there
 
 
+def _medicaid_would_pay(facts: _Facts, group: str, code: str, shares: list[tuple[str, int]]) -> int | None:
+    """What a Medicaid plan (its group) pays at most of a service the first payer put wholly on the patient (`shares`: each line's
+    key and the share it left): its own usual payment for the code (_usual_rates) for the units of each line, never more than
+    the line's share. None where its remittances give no usual payment: what it pays is not known, and the share stands."""
+    usual = facts.usual.get((group, code))
+    if not usual:
+        return None
+    due = 0
+    for lk, share in shares:
+        row = facts.conn.execute("SELECT COALESCE(NULLIF(original_units, 0), NULLIF(paid_units, 0), 1) FROM lines WHERE line_key = ?",
+                                 (lk,)).fetchone()
+        due += min(share, int(usual * abs(float(row[0] if row else 1))))
+    return due
+
+
 def _on_patient_lines(facts: _Facts, idx: dict, found: list[tuple]) -> list[dict]:
     """The lines of the services the first payer paid nothing on and put wholly on the patient (a deductible, or a copay or
     coinsurance as large as the price), whose second payer on file sent no answer (_cov_secondary: `found`, each (the
     service and the voided one it took the place of, their answers, _put_on_patient's day and share, EMA's line, the line to
-    be)): what is left of the share is the second payer's to answer, as a share beside a payment is (the owner's decision of
+    be, the second payer's group where it is a Medicaid plan, which pays up to its own price: _medicaid_would_pay)): what is
+    left of the share is the second payer's to answer, as a share beside a payment is (the owner's decision of
     22 Dec 2026, question 7; the lists hold them since: detect._snb_whole). Worth the share less what the patient paid of it,
     never more than EMA leaves open, unless EMA wrote it off (its balance $1 or less). How many lines of the row are of this
     kind is noted in it (on_patient). Read together at the end, with one pass over the adjustments for all of them
@@ -10683,14 +10740,19 @@ def _on_patient_lines(facts: _Facts, idx: dict, found: list[tuple]) -> list[dict
         and its answer is read by the rule it belongs to (_second_denials), never here too;
       - the first payer denied that same claim since: the denial is the line;
       - what the first payer paid of it itself since is off it (_paid_by_first_since), on another EMA claim of the patient's
-        too, where the visit was billed again (_paid_on_another_claim_since);
+        too, where the visit was billed again (_paid_on_another_claim_since). Beside such a payment a Medicaid plan is owed no
+        line: it pays such a share only up to its own price, normally nothing, and detection counts it (snb_medicaid_second);
       - two lesions on two claims are two shares, as long as EMA billed both (a copy of one claim is one)."""
     if not found:
         return []
     out: list[dict] = []
     several = _answers_of(facts.conn, {k for named, *_x in found for k in named}, facts.ema)
-    for named, ans, (day, share), e, ln in found:
+    for named, ans, (day, share), e, ln, caid in found:
         ofs = [several[k] for k in named if k in several]
+        # the lines whose shares they are (a Medicaid plan's price is for each line's units): the first payer's newest answer's
+        put = [(str(a[0])[:10], a[6], int(a[5])) for a in ans if a[0] and a[2] in ("1", "19") and int(a[5] or 0) > 0
+               and _own_payer(*_group_kind(a[3], a[4]), e["group"], e["kind"])] if caid else []
+        by_line = [(lk, cents) for d, lk, cents in put if d == max(put)[0]]
         if ofs:
             own = lambda r: _own_payer(*_group_kind(r[3], r[4]), e["group"], e["kind"])      # noqa: E731
             if any(r[14] in of.next and r[7] != "22" and not own(r) for of in ofs for r in of.rows):
@@ -10714,16 +10776,19 @@ def _on_patient_lines(facts: _Facts, idx: dict, found: list[tuple]) -> list[dict
                 if not taken or (all(apart(rows, t) for t in taken) and sum(r[15] for t in (*taken, rows) for r in t) <= e["charges"]):
                     taken.append(rows)
             share = sum(share_of[r[14]] for t in taken for r in t)
+            by_line = [(r[14], share_of[r[14]]) for t in taken for r in t]
         # what the first payer paid of it itself since, on this claim or on another one the visit was billed again under
         here, closed = _paid_by_first_since(facts, ans, e, day)
         there, listed_there = _paid_on_another_claim_since(facts, e, named[0], facts.marks(ans, day), day) if e["persons"] else (0, False)
-        if closed or listed_there:
-            continue
+        if closed or listed_there or (caid and here + there > 0):
+            continue                    # (or what is left is a share beside the first payer's payment, which Medicaid takes off its price)
         left = share - max(0, int(e["pat_paid"] or 0)) - here - there
         if e["balance"] > 100:
             left = min(left, int(e["balance"]))
         elif not ln.get("denied_on"):
             ln["reason"] = "share_written_off"
+        price = _medicaid_would_pay(facts, caid, named[0][2], by_line) if caid else None
+        left = left if price is None else min(left, price)
         if left <= 100:
             continue
         # (one the second payer refused is its denial's line, not one of the row's bills nobody sent: _whole_claim_answer)
@@ -10899,7 +10964,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
     dates its item: _first_paid_on; EMA's posting where no 835 paid it), 45 days where it crossed the claim over itself
     (a status 19, or a remittance that names the carrier, as detection reads a crossover: open_balance_in_window) or where
     none of its remittances is on file to say so, with
-    a second payer on file (not Medicaid, by the one test detection's rule calls: ema_reports.medicaid_payer; not the
+    a second payer on file (not Medicaid, by the one test detection's rule calls: ema_reports.medicaid_payer, but for a
+    service the first payer put wholly on the patient, below; not the
     patient: self pay, cash or no insurance, codes.SELF_PAY as detection reads the name; and not the first payer itself,
     matched as detection matches the two: ema_checks._same_payer), no money or answer from any other payer in EMA or the
     835s (the first payer's own answer under any spelling of its group is its own: _own_payer; one it gave as second payer
@@ -10934,13 +11000,15 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
     A service the first payer paid nothing on and put wholly on the patient (a deductible) is a line too, by the same tests
     (the owner's decision of 22 Dec 2026, question 7): dated from that answer, and read at the end with the service's other
     answers (_on_patient_lines). The second payers paid well under half of such shares where they were asked: the list ranks
-    them by that record (_second_odds), and this rule counts them whole."""
+    them by that record (_second_odds), and this rule counts them whole. With a Medicaid plan second such a service is a line
+    too (the owner's decision of 23 Dec 2026), worth no more than Medicaid usually pays for the code where its own
+    remittances say (_medicaid_would_pay)."""
     conn = facts.conn
     if not _has_table(conn, "ema_line_payments"):
         return []
     from .codes import SELF_PAY
     from .ema_checks import _same_payer, answer_row_sql
-    from .ema_reports import medicaid_payer, payer_group_of
+    from .ema_reports import medicaid_group, medicaid_payer, payer_group_of
     to_second = facts.cost_share_209()
     medicaid: dict[str, bool] = {}          # second payer on file -> a Medicaid plan (read once a name)
     second_groups: dict[str, str] = {}      # second payer on file -> its group by EMA's name rules and the owner's aliases
@@ -10968,11 +11036,9 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
             # share its 835 left and the 209 money alike. A claim entered again in its place is a line of its own
             continue
         if second not in medicaid:
-            medicaid[second] = medicaid_payer(conn, second)
-        if medicaid[second]:
             # a Medicaid plan by the one test detection's rule calls (ema_reports.medicaid_payer: the owner's and learned
-            # aliases, the payer name rules, the Medicaid brands), its 209 money with it as the audit has always skipped it
-            continue
+            # aliases, the payer name rules, the Medicaid brands): the group its own remittances come under, else None
+            medicaid[second] = medicaid_group(conn, second) if medicaid_payer(conn, second) else None
         if SELF_PAY.search(" ".join(str(second).split())):
             # the patient named as the second payer (self pay, cash, no insurance): no payer to bill, its 209 money no
             # one's either. Detection's rule reads the name by the same pattern, its spaces made single
@@ -10980,6 +11046,10 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
         # the services its 835 answers name: its own, and the voided line's it took the place of
         was = [again[key]] if key in again else []
         named = [key] + was
+        if medicaid[second] and facts.on_patient_services().isdisjoint(named):
+            # beside the first payer's payment Medicaid owes the share only up to its own price, normally nothing (its 209
+            # money with it, as the audit has always skipped it): none of these needs its 835s read (N5)
+            continue
         also = ["|".join(k) for k in was]
         c209 = sum(to_second.get(k, 0) for k in named)
         # EMA closed the line at $1 or less with the share still the second payer's (other finding 5): EMA wrote the share
@@ -11001,6 +11071,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
         # share beside a payment is, dated from that answer, and sized at the end (_on_patient_lines). Asked before EMA's own
         # posting is: a payment EMA alone shows since is a part of that share paid, never the day the share was left (D1)
         put = None if paid_on or key[2] in ("G2211", "99024") else _put_on_patient(ans, own_group, own_kind)
+        if medicaid[second] and not put:
+            continue                    # (an answer put it on the patient once, but the first payer paid it: as above)
         paid_on = paid_on or (put and put[0]) or (e["last_paid"] if e["ins_paid"] > 0 else None)
         if not paid_on or (_days(paid_on, facts.today) or 0) < 30:
             continue
@@ -11062,7 +11134,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
         deadline = _second_end(conn, second, key[1], paid_on, own_group)
         # another payer's answer to the whole claim, with no service lines, answers the service too: its refusal is its denial of the
         # share, held by the item of that refusal; one that paid or put the claim on the patient leaves nothing here
-        whole = None if zero else _whole_claim_answer(facts, named, str((put and put[0]) or paid_on)[:10], own_group, own_kind, sgrp)
+        whole = None if zero else _whole_claim_answer(facts, named, str((put and put[0]) or paid_on)[:10], own_group, own_kind,
+                                                      medicaid[second] or sgrp)
         if whole == {}:
             continue
         if put:
@@ -11071,7 +11144,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
                     "key": "|".join(key), "category": "open_balance_in_window" if crossed else "secondary_not_billed",
                     "reason": "crossover_no_answer" if crossed else "second_payer", "payer_group": own_group, "month": key[1][:7],
                     "deadline": deadline, "basis": "835", "balance_cents": int(e["balance"]), "second_group": sgrp, "also_keys": also,
-                    **(whole or {})}))
+                    **(whole or {})}, medicaid[second]))
             continue
         if written > 0:
             # EMA wrote the share off (its balance $1 or less): the share as detection's item is worth, and the money the
@@ -11271,12 +11344,13 @@ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_pa
     not confirmed, and a line past the confirmed limit is past its window, never on the table."""
     try:
         from . import codes
-        from .ema_reports import payer_group_of
+        from .ema_reports import medicaid_group, medicaid_payer, payer_group_of
         from .stakes import second_limit
-        sgrp, skind = payer_group_of(conn, second)
+        # (a Medicaid plan by its own group, never by its company's commercial one, as detection dates its item)
+        sgrp, skind = (medicaid_group(conn, second), "medicaid") if medicaid_payer(conn, second) else payer_group_of(conn, second)
         rule = codes.filing_rule(sgrp, skind, payer_name=second)
         safe, last, how = codes.second_claim_window(rule, svc, str(first_paid or "")[:10] or None, first_payer=first_group)
-        safe, last, _how = second_limit(rule, safe, last, how)
+        safe, last, _how = second_limit(rule, safe, last, how, svc)
         return last or safe
     except Exception as exc:          # noqa: BLE001  (a rule that cannot date the share dates it a year from the payment)
         _caught(exc, "selfcheck.second_end")
@@ -14406,6 +14480,9 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
         out.append(f"{_dollars(r['on_patient_cents'])} of this row is {_n(r['on_patient_n'], 'service')} the first payer paid nothing on: it "
                    "put the whole allowed amount on the patient (a deductible, a coinsurance or a copay). The second payer may cover "
                    "it, or leave it to the patient too: each item says how often it does, and is ranked by that.")
+    if r.get("under_a_dollar_n"):
+        out.append(f"{_lines_word(r['under_a_dollar_n'])} worth less than $1 ({usd(r['under_a_dollar_cents'])} in all): rounding, on no list. "
+                   "Not counted.")
     if r.get("rule_blind_n"):
         out.append(f"{_dollars(r['rule_blind_cents'])} on {_lines_word(r['rule_blind_n'])} no item holds that the last analysis "
                    f"could not check: {_rule_blind_words(r.get('rule_blind_why'))}. Not counted as gaps; the next good analysis "

@@ -18,7 +18,7 @@ from datetime import date
 from typing import Any
 
 from . import part_cut
-from .codes import CARC, LEGAL, RARC, appeal_rule, member_number
+from .codes import ADD_ON_CODES, CARC, LEGAL, RARC, appeal_rule, member_number
 
 def _fax_line(number: str | None) -> str:
     d = "".join(ch for ch in (number or "") if ch.isdigit())
@@ -62,6 +62,13 @@ def money(c: int | None) -> str:
     return f"${(c or 0) / 100:,.2f}"
 
 
+def _taken_besides(ev: dict) -> str:
+    """The words for what the payer took of the same payment in a larger takeback, which is an item, and a letter, of its own (evidence
+    on_a_listing_cents: detect._emit_taken_in_part): the sums of a payment taken back in part leave it out. '' where there is none."""
+    more = int(ev.get("on_a_listing_cents") or 0)
+    return f" (before a further {money(more)} withheld from the same payment in another recoupment)" if more > 0 else ""
+
+
 def _evidence_block(d: dict) -> str:
     f = d["finding"]
     remit = d.get("remit") or {}
@@ -96,7 +103,11 @@ def _evidence_block(d: dict) -> str:
     ev = f.get("evidence") or {}
     if ev.get("basis"):
         out.append(f"  Expected amount basis: {ev['basis']}")
-    if f.get("expected_cents"):
+    if ev.get("taken_part"):
+        # a payment taken back in part: what the line allowed says nothing of what it has left
+        out.append(f"  Usual allowed: {money(ev.get('usual_cents'))}   Left after {money(ev.get('taken_cents'))} was taken back on {ev.get('taken_on')}: "
+                   f"{money(ev.get('left_cents'))}{_taken_besides(ev)}   Shortfall: {money(f.get('shortfall_cents'))}")
+    elif f.get("expected_cents"):
         out.append(f"  Expected allowed: {money(f['expected_cents'])}   Actual allowed: {money(f.get('allowed_cents'))}   Shortfall: {money(f.get('shortfall_cents'))}")
     ema = d.get("ema") or []
     billed = [e for e in ema if e.get("family") == "charge_lines" and e.get("activity_type") == "Charge"]
@@ -352,7 +363,14 @@ def next_step(f: dict) -> str | None:
 
 
 def _process(f: dict) -> str:
-    """Name the payer's own first-level process so the request lands in the right queue."""
+    """Name the payer's own first-level process so the request lands in the right queue, and the longer window it goes under where a
+    person checked that one covers it (states.longer_worked), or the payer would file it as late."""
+    from .states import longer_worked
+    longer = longer_worked(f)
+    return " ".join(x for x in (_first_level(f), (longer or {}).get("letter")) if x)
+
+
+def _first_level(f: dict) -> str:
     grp, kind = f.get("payer_group") or "", f.get("payer_kind")
     from .codes import rule_facts
     # a rule that names its route (Anthem's clinical appeal, or the clinical appeal or payment dispute a BlueCard or
@@ -426,6 +444,7 @@ def _header(d: dict, subject: str, show_phi: bool = False) -> str:
 
 
 def _closing(d: dict, ask: str) -> str:
+    from .states import longer_worked
     f = d["finding"]
     kind, sig = f.get("payer_kind"), f.get("signal") or ""
     legal: list[str] = []
@@ -439,7 +458,8 @@ def _closing(d: dict, ask: str) -> str:
         if sig in DOWNCODE_LETTER_SIGNALS or sig == "CODE_CHANGED":
             legal.append("If the member's coverage is issued in Indiana: " + LEGAL["IC_6_5"] + " The remittance shows no request for, and no "
                          "review of, the medical record before the code or payment level was changed.")
-        legal.append(LEGAL["ERISA"])
+        if not (longer_worked(f) or {}).get("insured"):         # (its first lines say that the plan is fully insured)
+            legal.append(LEGAL["ERISA"])
     elif kind == "medicare_advantage":
         legal.append(LEGAL["MA"])
     elif kind == "medicare" and _medicare_route(f) == "redetermination":
@@ -962,6 +982,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         # payer to pay the difference, and says the line was allowed, not paid, at its share (the check of 5 Dec, problem 9)
         kinds = _cost_share_words(ev)
         subject = f"Request for payment reconciliation: {code} allowed below the contracted/usual rate"
+        from .states import physician_ask, units_short
+        units = units_short(f)
         if sig == "MPPR_EXCESS" and ev.get("rank") is None:
             # the reduction on an add-on code (reason code 59): its evidence has no rank or share of a later procedure
             why = ("This add-on code was reduced as a multiple procedure (reason code 59). An add-on code is priced in full beside its "
@@ -970,13 +992,32 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             why = ("This line was reduced as a multiple procedure beyond the plan's published multiple procedure policy "
                    f"({'allowed' if kinds else 'paid'} at {int(100 * float(ev.get('pct_of_usual', 0)))}% of the usual allowed as procedure "
                    f"#{ev.get('rank')}). ")
+        elif physician_ask(f):
+            why = ("The remittance names no rendering clinician. The claim as submitted names a physician, and the amount allowed is the "
+                   "plan's lower rate for physician assistants and nurse practitioners. ")
+        elif units and f.get("carc"):
+            # units left out come with their reason more often than not (too many of them): the letter names it
+            why = f"The remittance gives reason code {f['carc']}" + (f" (\"{CARC[f['carc']]}\")" if f["carc"] in CARC else "") + " for the reduction. "
+            if f["carc"] == "59" and code in ADD_ON_CODES:
+                why += "An add-on code is priced in full beside its primary procedure, not reduced as a later procedure. "
         else:
             why = "No multiple-procedure reduction, modifier, or other adjustment reason reported on the remittance explains the lower allowed amount. "
+        allowed_at = f"CPT {code} on the date of service above was allowed at {money(f.get('allowed_cents'))}."
+        if units:
+            n, k = units["billed"], units["allowed"]
+            allowed_at = (f"CPT {code} on the date of service above was billed for {n} units and allowed at {money(f.get('allowed_cents'))}"
+                          + (f", the plan's usual amount for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
+                          + (f" Another payment covered part of the rest: {money(units['rest'])} is still due." if units["rest"] else ""))
         body = "\n".join([
-            f"CPT {code} on the date of service above was allowed at {money(f.get('allowed_cents'))}. The plan's usual allowed amount for this code and provider type is "
-            f"{money(f.get('expected_cents'))} ({ev.get('basis', '')}).",
+            f"{allowed_at} The plan's usual allowed amount for this code and provider type is "
+            + (f"{money(units['price'])} a unit, " if units else "")
+            + f"{money(f.get('expected_cents'))} "
+            + (f"for the {units['billed']} units " if units else "") + f"({ev.get('basis', '')}).",
             "",
             why,
+            f"Please allow every unit billed at that amount{'' if kinds else ' and pay the difference'}, or send the plan's written limit on "
+            "units for this code."
+            if units and units["allowed"] is not None else
             ("Please reconcile the allowed amount to the fee schedule in effect on the date of service and reprocess the line at that amount, "
              "or provide the fee schedule amount and the basis for the reduction." if kinds else
              "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction."),
@@ -988,6 +1029,30 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             ask = (f"Requested action: reprocess at the expected allowed amount of {money(f.get('expected_cents'))}, with the member's "
                    "cost share and the plan's payment recalculated on it.")
         attachments += ["Contract fee schedule excerpt for this code, if available"]
+        if units:
+            attachments.append("The visit note, where the plan asks how many units were done")
+    elif sig == "TAKEBACK" and ev0.get("taken_part"):
+        # a part of the payment taken back: the rest is still paid, so the letter names what was paid, what was withheld and what
+        # that leaves of the plan's usual amount, and asks for what is missing alone (less than was withheld, at times)
+        taken, asked, ref = money(ev0.get("taken_cents")), money(f.get("shortfall_cents")), ev0.get("reference") or "[reference]"
+        subject = f"Dispute of a partial overpayment recoupment of {taken} (remittance reference {ref})"
+        body = "\n".join([
+            f"The plan paid {money(ev0.get('paid_cents'))} for {'CPT ' + code if code else 'the service'} on the date of service above "
+            f"({((ev0.get('taken_back') or {}).get('paid') or {}).get('date') or '[date]'}). On its remittance of {ev0.get('taken_on')} it withheld {taken} of that "
+            f"payment as recovery of an alleged overpayment (provider-level adjustment {ev0.get('reason_code') or 'WO'}, reference {ref}).",
+            "",
+            f"That leaves {money(ev0.get('left_cents'))} allowed for the service{_taken_besides(ev0)}. The plan's usual allowed amount for this code and provider type is "
+            f"{money(ev0.get('usual_cents'))} ({ev0.get('basis', '')}), so {asked} is missing."
+            + (" The reference names the claim and not the service: please tell us which service was reduced." if ev0.get("claim_services") else ""),
+            "",
+            "We have no record of a written notice that identifies the covered person, the date of service, the claim reference and the basis for the "
+            "overpayment determination, or we dispute the determination for the reason stated here: [state reason, or state that no notice was received].",
+            "",
+            f"We ask that the {asked} be returned until proper notice is given and any dispute is resolved, and that the claim-level detail of the "
+            "recoupment be sent to us.",
+        ])
+        ask = f"Requested action: return {asked} and provide the claim-level detail and basis for the recoupment."
+        attachments += ["Copy of the overpayment notice, if one was received", "Proof of the original correct payment"]
     elif sig == "TAKEBACK":
         subject = f"Dispute of overpayment recoupment of {money(f.get('shortfall_cents'))} (remittance reference {ev0.get('reference') or '[reference]'})"
         body = "\n".join([
@@ -1084,6 +1149,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     subject = _medicare_subject(f, subject)
     letter = _header(d, subject, show_phi) + body + _closing(d, ask)
     rule = appeal_rule(f.get("payer_group"), f.get("payer_kind"), f.get("plan"))
+    from .states import longer_worked
+    longer = longer_worked(f) or {}         # past the item's own window: the day and the name of the one it goes under
     if (f.get("payer_group") or "").startswith("Anthem") and f.get("payer_kind") in ("commercial", "supplement", "other"):
         attachments.append("Anthem asks every dispute to include: a position statement (this letter), the provider name, address, phone, email and NPI or TIN, "
                            "the member's name and Anthem ID, the Anthem claim number and date of service, and all supporting documentation")
@@ -1096,10 +1163,10 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     attachments += [a for a in rarely_paid.enclosures(f, d.get("lines"), rules_at_hand) if a not in attachments]
     return {
         "finding_id": f.get("finding_id"), "signal": sig, "subject": subject, "letter": letter,
-        "deadline_basis": f.get("deadline_basis") or rule["label"], "process": _process(f),
+        "deadline_basis": longer.get("name") or f.get("deadline_basis") or rule["label"], "process": _process(f),
         "corrected_claim_instructions": corrected_claim,
         "attachments": attachments, "checklist": checklist,
         "evidence": _evidence_block(d),
-        "deadline": f.get("appeal_deadline"),
+        "deadline": longer.get("until") or f.get("appeal_deadline"),
         "payer_contact": {"phone": (d.get("remit") or {}).get("payer_contact_phone"), "url": (d.get("remit") or {}).get("payer_contact_url")},
     }

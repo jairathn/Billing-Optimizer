@@ -71,6 +71,11 @@ function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.s
 const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
 const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
+// expired items a longer filing window of the payer's may still cover (states.longer_mark; a row's own words are r.longer): counted
+// beside Expired with their dollars, a click from a list of their own (the Filing date choice 'longer'). They are workable once a
+// person has checked which window applies, one at a time: never a bulk fax, never "nothing to send" over them
+const LONGER_TIP = 'Past the window the payer gives most claims, and inside a longer one it gives some. The remittance does not say which applies: each item says what to check and until when.';
+const LONGER_DO = 'Check first whether the longer window covers it: each item says how to tell. If it does, press Started and work it before that window closes.';
 // the owner's skin substitute policy (28 Nov 2026): its items are a group of their own beside the counts, never in them; a
 // click opens their list (remitwatch.states SKIN_RULE, the API's state skin_policy)
 const SKIN_STATE = 'skin_policy', SKIN_RULE = 'skin_substitute_policy';
@@ -82,10 +87,12 @@ const WL_STATES = [['todo','Work now and follow-ups due'],['work_now','Work now'
   ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['traced','Waiting: something happened on the claim'],['','Any state but skin substitutes']];
 // with nothing set aside by the owner's skin substitute policy (off unless the owner turns it on, the owner's decision of 29 Nov
 // 2026), the menu offers no list of it and "Any state" is every state (skin substitute items are ordinary work, labeled)
-// the owner's own list (OWNER_FILT: Work now and Waiting together) is offered as itself, so the menu never shows another state
+// a list only a click elsewhere opens (the owner's own, Progress's two windows) is offered as itself, so the menu never shows
+// another state
+const WL_STATES_ASKED = {[OWNER_FILT.state]: 'Work now and waiting', window_open: 'Window open', window_closed: 'Window closed'};
 const wlStatesFor = (held, f) => { const base = held || (f && f.state === SKIN_STATE) ? WL_STATES
     : WL_STATES.filter(x => x[0] !== SKIN_STATE).map(x => x[0] === '' ? ['', 'Any state'] : x);
-  return f && f.state && !base.some(x => x[0] === f.state) ? base.concat([[f.state, f.state === OWNER_FILT.state ? 'Work now and waiting' : f.state]]) : base; };
+  return f && f.state && !base.some(x => x[0] === f.state) ? base.concat([[f.state, WL_STATES_ASKED[f.state] || f.state]]) : base; };
 const WL_EMA = [['','Anything EMA shows'],['auto_written_off','EMA wrote it off when the denial posted'],['written_off','Written off in EMA'],
   ['contractual','Written off as contractual'],['paid_other','Paid by another payer in EMA'],['on_ar','On EMA\'s A/R'],['ema_only','Only in EMA\'s reports'],
   ['worked','Worked in EMA'],['unworked','Nobody has worked these']];
@@ -120,8 +127,9 @@ function serviceYears(b, cur){
 function tileOf(f){ return DESK_TILES.find(([k, l, s]) => s.deadline === (f.deadline||'') && s.status === f.status && s.state === (f.state||'')); }
 function viewName(f){
   if(f.owner === 'only') return 'For the owner';
+  if(f.deadline === 'longer') return WL_DEADLINES.find(x=>x[0]==='longer')[1];      // its own words name the state too
   const d = (WL_DEADLINES.find(x=>x[0]===(f.deadline||''))||['',''])[1], s = (WL_STATUSES.find(x=>x[0]===f.status)||['',f.status])[1];
-  const st = f.state ? (WL_STATES.find(x=>x[0]===f.state)||['',f.state])[1] : '';
+  const st = f.state ? (WL_STATES.find(x=>x[0]===f.state)||['',WL_STATES_ASKED[f.state]||f.state])[1] : '';
   return [st, d, ['open,in_progress','all'].includes(f.status) ? '' : s].filter(Boolean).join(' · ');
 }
 // a desk's filter: the defaults, then what was chosen. An older link that names a status or a filing date and no state
@@ -207,7 +215,8 @@ async function deskTab(v, key){
   const T = dk.tiles, z = {n:0, cents:0}, t = k => T[k] || z;
   const tile = tileOf(f), onTile = k => tile && tile[0] === k && !f.paid;
   const ownOn = f.owner === 'only';
-  const closed = ['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state);
+  const longerOn = f.deadline === 'longer';
+  const closed = f.deadline !== 'longer' && (['expired','missed'].includes(f.deadline) || ['done','accepted','expired','window_closed','cant_check',SKIN_STATE].includes(f.state));
   const waiting = f.status === 'appealed' || f.state === 'waiting';
   // the segments: the page's one header row with the view's name (DESIGN P2; CRITIQUE_premium change 3). Each is a count
   // that opens its own list (/api/desk counts through the list's own filter); red only on "Closes in 7 days", only when it
@@ -216,7 +225,9 @@ async function deskTab(v, key){
     const x = t(k), on = onTile(k), red = k === 'todo_week' && x.n;
     return `<button class="seg ${on?'on':''} ${red?'is-red':''}" data-tile="${k}" aria-pressed="${on}" title="${esc(TILE_TIPS[k]||'')}">${esc(label)} <b>${k==='todo_week'&&!x.n ? 'None' : num(x.n)}</b>${x.n ? `<span class="wk-c">${short$(x.cents)}</span>` : ''}</button>`; }).join('');
   // the items that need no work, by state: findable under the list, never gone ("Not on the list", DESIGN P2)
-  const quiet = DESK_QUIET.filter(([k]) => t(k).n || f.state === QUIET_STATE[k]).map(([k, label, hint]) => `<a href="#" class="see-state ${f.state===QUIET_STATE[k]?'on':''}" data-state="${QUIET_STATE[k]}" title="${esc(hint)}">${esc(label)} ${num(t(k).n)}</a>`);
+  const lo = t('longer');
+  const longerLink = lo.n || longerOn ? ` (<a href="#" class="see-state see-longer ${longerOn?'on':''}" data-state="expired" data-deadline="longer" title="${esc(LONGER_TIP)}">${num(lo.n)} of them${lo.n ? `, ${short$(lo.cents)},` : ''} may still be inside a longer window</a>)` : '';
+  const quiet = DESK_QUIET.filter(([k]) => t(k).n || f.state === QUIET_STATE[k]).map(([k, label, hint]) => `<a href="#" class="see-state ${f.state===QUIET_STATE[k] && !longerOn?'on':''}" data-state="${QUIET_STATE[k]}" title="${esc(hint)}">${esc(label)} ${num(t(k).n)}</a>${k === 'st_expired' ? longerLink : ''}`);
   // the owner's skin substitute policy: a group of its own beside the counts (its items are in none of them), opening its list
   const sk = t(SKIN_STATE), skOn = f.state === SKIN_STATE;
   const skinSeg = sk.n || skOn ? `<div class="segs wk-segs wk-aside" role="group" aria-label="Set aside by the owner's policy"><button class="seg ${skOn?'on':''}" data-skin="1" aria-pressed="${skOn}" title="${esc(SKIN_TIP)}">Skin substitutes, not pursued <b>${num(sk.n)}</b>${sk.n ? `<span class="wk-c">${short$(sk.cents)}</span>` : ''}</button></div>` : '';
@@ -231,7 +242,7 @@ async function deskTab(v, key){
   const showAll = state.allReasons === key + '|' + f.kind;
   const reasonChips = f.kind && reasons.length > 1 ? `<div class="why-chips">${(showAll ? reasons : reasons.slice(0,5)).map(x=>`<button class="sigchip ${f.signal===x.signal?'on':''}" data-sig="${esc(x.signal)}" title="${esc(labelOf(b, x.signal).label)}">${esc(shortOf(b, x.signal))} <span class="muted">${num(x.n)} · ${money(x.cents)}</span></button>`).join('')}${reasons.length>5 && !showAll ? `<button class="ghost small more-why">+${reasons.length-5} more</button>` : ''}</div>` : '';
   // the policy's own list: its items are let go by the owner, some still inside a window (never "Window closed" over them)
-  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : ownOn ? 'For the owner: settled once with the payer or the vendor, never appealed claim by claim.' : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
+  const doText = k => skOn ? "Not pursued: the owner's policy for skin substitutes." : ownOn ? 'For the owner: settled once with the payer or the vendor, never appealed claim by claim.' : longerOn ? LONGER_DO : closed ? 'Window closed: nothing to send.' : waiting ? 'Sent: follow up if still unpaid 30 days after sending.' : kindLine(b, k);
   const pileRows = k => (k.piles||[]).map(p=>`<div class="pile-row" role="button" tabindex="0" data-kind="${k.key}" data-payer="${esc(p.payer)}"><span>${esc(p.payer)}</span><span class="tr-n"><b>${num(p.n)}</b> · ${money(p.cents)}</span><span></span></div>`).join('');
   const kindRows = kinds.map(k => { const top = (k.piles||[])[0];
     return `<div class="todo-row ${f.kind===k.key?'on':''}" data-kind="${k.key}" role="button" tabindex="0" aria-pressed="${f.kind===k.key}" aria-label="${esc(kindOf(b,k.key).label)}: ${esc(doText(k.key))} ${num(k.n)} items">${kindBadge(b, k.key)}<span class="tr-do ${closed||waiting?'muted':''}">${esc(doText(k.key))}</span>
@@ -282,7 +293,7 @@ async function deskTab(v, key){
   const oneKind = !!f.kind || single;
   const bulkSet = closed ? ['dismissed','open'] : waiting ? ['open','dismissed'] : ['in_progress','appealed','dismissed','open'];
   // appeals faxed in bulk only where the site allows it (REMITWATCH_BULK_APPEAL): no button that can only say it is paused
-  const bulk = typeof bulkOn === 'function' && bulkOn();
+  const bulk = !longerOn && typeof bulkOn === 'function' && bulkOn();
   // the late payers (misuse check CH-8, the Data tab's "No remittance from ... since"): their rows carry the can't-be-checked
   // mark (CRITIQUE_biller change 13). Read from the brief's own check, so the page says what the Data tab says
   const quietPayers = {};
@@ -305,11 +316,13 @@ async function deskTab(v, key){
     prevPayer = r.payer_group || '';
     // a hint under an item like one a person reported as already worked or paid: its own row, the width of the list
     const hint = r.similar_report ? `<tr class="group-row wk-hint" data-for="${esc(r.finding_id)}"><td colspan="${ncol}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.similar_report.text)}</td></tr>` : '';
-    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers}) + flagLineHtml(r, ncol) + hint;
+    // an expired item a longer window may still cover: its words under the row, how to tell on hover
+    const longer = r.longer ? `<tr class="group-row wk-hint wk-longer" data-for="${esc(r.finding_id)}"><td colspan="${ncol}" title="${esc(r.longer.how || '')}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.longer.words)}</td></tr>` : '';
+    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers}) + flagLineHtml(r, ncol) + longer + hint;
   }).join('');
   const startLbl = closed || !res.items.length ? '' : 'Start';
   // the visit notes' batch, where the list is the appeals with a visit note: a button in the toolbar, its progress under it
-  const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed;
+  const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed && !longerOn;
   // Work now's count line: how many items wait because something happened on their claims since they were listed
   // (remitwatch.hindsight). Never dropped in secret: each is on the Waiting list with its dollars and the day it comes back
   const tr = t('traced'), trOn = f.state === 'traced';
@@ -359,7 +372,7 @@ async function deskTab(v, key){
   const link = (sel, patch, focus) => v.querySelectorAll(sel).forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set(Object.assign({paid:'', q:'', owner:''}, patch), focus); });
   link('.see-followup', {state:'followup_due', status:'all', deadline:'', sort:'payer_money'}, '#listHead');
   link('.see-all', {state:'', deadline:'', status:'open,in_progress', sort:'deadline'}, '#listHead');
-  v.querySelectorAll('.see-state').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({paid:'', q:'', state:a.dataset.state, status:'all', deadline:'', sort:'shortfall', owner:''}, '#listHead'); });
+  v.querySelectorAll('.see-state').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({paid:'', q:'', state:a.dataset.state, status:'all', deadline:a.dataset.deadline||'', sort:'shortfall', owner:''}, '#listHead'); });
   v.querySelectorAll('.todo-row').forEach(r=>keyed(r, e=>{ if(e.target.closest && e.target.closest('a.pile')) return;
     set({kind: f.kind===r.dataset.kind ? '' : r.dataset.kind, signal:''}, `.todo-row[data-kind="${r.dataset.kind}"]`); }));
   v.querySelectorAll('.todo-chips [data-kind]').forEach(bt=>bt.onclick=()=>set({kind: f.kind===bt.dataset.kind ? '' : bt.dataset.kind, signal:''}, `.todo-chips [data-kind="${bt.dataset.kind}"]`));
@@ -374,7 +387,11 @@ async function deskTab(v, key){
       if(el.value === 'followup') patch.status = 'appealed';
       else if(el.value === 'missed') patch.status = 'open';
       else if(['followup','missed'].includes(f.deadline)) patch.status = 'open,in_progress';
+      // the expired items a longer window may still cover are a list of their own: its state comes and goes with it
+      if(el.value === 'longer') Object.assign(patch, {state:'expired', status:'all'});
+      else if(longerOn && el.value && el.value !== 'expired') patch.state = 'todo';
     }
+    if(el.dataset.f === 'state' && longerOn && !['expired',''].includes(el.value)) patch.deadline = '';
     // 'Oldest sent first' belongs to the sent list: leaving it goes back to soonest first
     if((patch.sort || f.sort) === 'sent' && (patch.status || f.status) !== 'appealed') patch.sort = 'deadline';
     // a state chosen with a status or filing date left from an older view: the state decides, any status
@@ -492,7 +509,8 @@ function bindBulk(v){
     const asked = ids.slice().sort().join(','), still = () => picked().sort().join(',') === asked;
     const changed = `The ticked items changed while the question was open. Nothing was changed: press ${bt.textContent.trim()} again.`;
     if(['appealed','in_progress'].includes(bt.dataset.bulk)){
-      const shut = new Set([...v.querySelectorAll('tr.row[data-closed]')].map(tr=>tr.dataset.id));
+      // (an item a longer window may still cover can be started: a person checked it. The panel says what to check)
+      const shut = new Set([...v.querySelectorAll('tr.row[data-closed]')].filter(tr => !tr.dataset.longer).map(tr=>tr.dataset.id));
       const keep = ids.filter(id=>!shut.has(id));
       if(keep.length < ids.length && !(await RWShell.ask(bt, `${pl(ids.length-keep.length, 'item')} ${ids.length-keep.length===1?'has':'have'} a closed filing window and will be left out: nothing to send there.${keep.length?'':' Nothing else is ticked.'}`, {yes: keep.length ? `Go on with ${keep.length}` : 'OK', still, changed}))) return;
       ids = keep; if(!ids.length) return;
@@ -560,6 +578,11 @@ function rowDay(r){
   if(r.closes_on && r.closes_on > own && open(r.closes_on)) return {d: r.closes_on, n: daysUntil(r.closes_on), last: true};
   return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
 }
+// why an item is Expired while a day of its own is still ahead, or '' for every other: the claim reached the payer too late, so no appeal
+// sent by that day can win it (stakes, filed_late), or the window that counts was another payer's. The row, the panel (panelDue),
+// Ask (api_chat.due_words) and the export (api.file_by_day) then name no day: "20 days left, last chance" stood beside "Expired"
+const LOST_WHY = {filed_late: 'filed too late'};
+function lostWhy(r){ const day = r.work_state === 'expired' ? rowDay(r) : null; return day && !day.closed ? LOST_WHY[r.state_rule] || 'its last day has passed' : ''; }
 function dueOf(b, r){
   // a decision not to appeal that EMA's note records beside other work is a person's to confirm (states.py
   // decided_no_appeal in Work now: "If that decision stands, Let go; if not, appeal by ..."): never "Appeal by" over it
@@ -572,6 +595,8 @@ function dueOf(b, r){
     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+  const lost = lostWhy(r);
+  if(lost) return {l1: 'Window closed', l2: lost, cls: 'muted', closed: true, title: r.state_basis || ''};
   // in Work now under a follow-up or a check first (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its
   // first problem ("Bill by", "Appeal by" over a second payer billed weeks ago); what happened on hover (the state's
   // basis), the day to file by beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
@@ -609,8 +634,8 @@ function dueOf(b, r){
   // row uses, states.last_day): never "Window closed" over it, never left out of a batch. The same words as before the Started
   if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0)
     return late(`Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`);
-  const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own;
-  return {l1: `Window closed ${shortDay(shut)}`, l2: '', cls: 'muted', closed: true, title: `The last window closed on ${shortDay(shut)}${est}`};
+  const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, lw = r.longer;
+  return {l1: `Window closed ${shortDay(shut)}`, l2: lw ? `maybe until ${shortDay(lw.until)}` : '', cls: 'muted', closed: true, title: lw ? lw.words : `The last window closed on ${shortDay(shut)}${est}`};
 }
 // what a row about no one claim is about (rowHtml's who cell), or null for a row about one claim
 const PAYMENT_ROWS = new Set(['FEE_SKIM', 'REMIT_NOT_POSTED', 'TAKEBACK']);
@@ -671,7 +696,7 @@ function rowHtml(b, r, o){
   const owner = !!r.owner_work;
   // the flags' red boxes first on the What line (the line under the row says what each means, with its one press)
   const boxes = (r.flags || []).length ? `<span class="wk-boxes${r.flags.length > 1 ? ' wk-two' : ''}">${flagBoxesHtml(r)}</span>` : '';
-  return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" data-flags="${esc(flagKeys(r))}" ${due.closed && live ? 'data-closed="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
+  return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" data-flags="${esc(flagKeys(r))}" ${due.closed && live ? 'data-closed="1"' : ''}${r.longer ? ' data-longer="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
     <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
     ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}

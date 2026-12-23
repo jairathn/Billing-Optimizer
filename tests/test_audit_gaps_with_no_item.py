@@ -1795,14 +1795,17 @@ def with_second(c, n: int, second: str | None = "OTHERCARE PLAN", *, svc: str = 
              **{"secondary_payer": second, "balance": 9000, "contractual": 6000, "status_class": "paid", **kw})
 
 
-def test_a_share_all_on_the_patient_that_no_second_payer_answered_is_a_line_of_the_row(kind):
+@pytest.mark.parametrize("second", ["OTHERCARE PLAN", "KENTUCKY MEDICAID"])
+def test_a_share_all_on_the_patient_that_no_second_payer_answered_is_a_line_of_the_row(kind, second):
     """The first payer paid nothing: it put the whole $90 on the patient (the deductible). The second payer on file may cover it, and
     sent no answer. Since the owner's decision of 22 Dec 2026 (question 7) it is a line as a share beside a payment is, whether
-    the first payer sent the claim on (782) or not (781): a gap where no item holds it. The row says how much of it is of this kind."""
+    the first payer sent the claim on (782) or not (781): a gap where no item holds it. The row says how much of it is of this kind.
+    Medicaid as the second payer is one since the owner's decision of 23 Dec 2026, which lists these bills too: at most Medicaid's
+    own price, and the whole share where none is on file, as here."""
     c = kind.conn
     for n in (781, 782):
         answer(c, n, "2026-09-25", 0, ON_PATIENT, status="19" if n == 782 else "1")      # sent on by the first payer, or not
-        with_second(c, n)
+        with_second(c, n, second)
     kind.reopen()
     got = audit(kind.conn)["rows"]
     notes = {x["key"]: " ".join(x["notes"]) for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"]}
@@ -1832,14 +1835,14 @@ def test_a_row_the_rules_before_stored_still_says_they_were_counted_apart(kind):
 
 
 @pytest.mark.parametrize("why", ["second_answered", "second_answered_status_1", "second_in_ema", "patient_paid",
-                                 "patient_paid_all_but_a_dollar", "medicaid",
+                                 "patient_paid_all_but_a_dollar",
                                  "self_pay", "no_second", "same_company", "taken_back", "paid_since", "too_soon",
                                  "too_soon_after_a_crossover", "past_the_limit", "token"])
 def test_a_share_all_on_the_patient_is_no_line_where_nothing_is_left_to_ask(kind, why):
     """Each reason that leaves nothing to ask a second payer: it answered (as second payer, with claim status 1, or in EMA alone);
-    the patient paid; Medicaid is second (it pays only up to its own rate, and its member is never billed), the patient is, nobody
-    is, or the first payer's own company is; the first payer took its answer back, or paid since; fewer than 30 days have passed, or
-    45 where the first payer sent the claim on; its filing limit has; $1 is left."""
+    the patient paid; the patient is second, nobody is, or the first payer's own company is; the first payer took its answer
+    back, or paid since; fewer than 30 days have passed, or 45 where the first payer sent the claim on; its filing limit has; $1
+    is left. (Medicaid as the second payer was one of them until the owner's decision of 23 Dec 2026: the test above.)"""
     c = kind.conn
     n, day, put, svc, line, status = 783, "2026-09-25", ON_PATIENT, SVC, {}, "1"
     if why == "too_soon":
@@ -1852,8 +1855,7 @@ def test_a_share_all_on_the_patient_is_no_line_where_nothing_is_left_to_ask(kind
         put = [("CO", "45", 149), ("PR", "1", 1)]
         line = {"balance": 100}
     answer(c, n, day, 0, put, svc=svc, status=status)
-    second = {"medicaid": "KENTUCKY MEDICAID", "self_pay": "SELF PAY", "no_second": None,
-              "same_company": "TESTCARE HEALTH"}.get(why, "OTHERCARE PLAN")
+    second = {"self_pay": "SELF PAY", "no_second": None, "same_company": "TESTCARE HEALTH"}.get(why, "OTHERCARE PLAN")
     line = {"patient_paid": {"pat_paid_joined": 9000}, "patient_paid_all_but_a_dollar": {"pat_paid_joined": 8900}}.get(why, line)
     with_second(c, n, second, svc=svc, **line)
     if why in ("second_answered", "second_answered_status_1"):

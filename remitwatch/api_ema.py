@@ -1026,6 +1026,17 @@ def _blank(key: str) -> dict:
             "later_only": 0, "later_only_cents": 0, "auto": 0, "at_posting": 0, "rule_proven": 0, "by_policy": 0, "open": 0, "upper_n": 0, "upper_cents": 0}
 
 
+def _expired_sql(c: sqlite3.Connection, fcols: set[str]) -> str:
+    """'This item to work is Expired', as every list reads it (api._state_expr): the newest run's word, unless a person's status is newer (one
+    to do or started is in Work now then)."""
+    if "work_state" not in fcols:
+        return "0"
+    run = c.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0] if _table(c, "detection_runs") else None
+    a = _api()
+    fresh = a._fresh_sql(fcols, anchor=run if isinstance(run, str) and a._ANCHOR_RE.fullmatch(run) else "")
+    return f"(COALESCE(work_state, '') = 'expired' AND NOT {fresh})"
+
+
 def policy_table(c: sqlite3.Connection) -> dict:
     """The owner's write-off policy table (O11), one row per key the owner decides:
       - write-off patterns (kind write_off): every live item EMA wrote off, by the pattern the run recorded on it, counted
@@ -1066,13 +1077,17 @@ def policy_table(c: sqlite3.Connection) -> dict:
         legal = f"(appeal_deadline < '{today}' AND {last} >= '{today}')"
         later = f"({last} < '{today}' AND closes_on >= '{today}')" if "closes_on" in fcols else "0"
         todo = "status IN ('open','in_progress')"
+        # what can still be asked for: never a claim the payer refused as filed too late (state expired), though the days to send an
+        # appeal of it still run, unless a person started it since that run. The desk's own count and the list it opens leave it out
+        # too (api._filters, "valid"); the state is read on this connection, whichever store it is
+        can = f"({todo} AND NOT {_expired_sql(c, fcols)})"
         for (key, n, cents, appealable, appealable_cents, legal_n, legal_cents, later_n, later_cents, auto, at_posting, proven,
              by_policy, open_n, upper_n, upper) in c.execute(
                 f"""SELECT json_extract(evidence, '$.writeoff_pattern') k, COUNT(*), COALESCE(SUM(shortfall_cents),0),
-                           SUM({todo} AND {last} >= '{today}'),
-                           COALESCE(SUM(CASE WHEN {todo} AND {last} >= '{today}' THEN shortfall_cents END),0),
-                           SUM({todo} AND {legal}), COALESCE(SUM(CASE WHEN {todo} AND {legal} THEN shortfall_cents END),0),
-                           SUM({todo} AND {later}), COALESCE(SUM(CASE WHEN {todo} AND {later} THEN shortfall_cents END),0),
+                           SUM({can} AND {last} >= '{today}'),
+                           COALESCE(SUM(CASE WHEN {can} AND {last} >= '{today}' THEN shortfall_cents END),0),
+                           SUM({can} AND {legal}), COALESCE(SUM(CASE WHEN {can} AND {legal} THEN shortfall_cents END),0),
+                           SUM({can} AND {later}), COALESCE(SUM(CASE WHEN {can} AND {later} THEN shortfall_cents END),0),
                            SUM(ema_outcome = 'auto_written_off'), SUM(written_off_when = 'at_posting'),
                            SUM(ema_writeoff_evidence = 'rule_proven'), SUM(ema_outcome = 'written_off_by_policy'),
                            SUM({todo}),

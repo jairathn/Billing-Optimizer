@@ -645,9 +645,11 @@ def test_names_hidden_means_initials_on_screen_and_nothing_else(tmp_path, monkey
     # each row's flags, its one press and its chance in words (remitwatch.flags): labels, sentences, a status and the payer's
     # counts, never a patient's detail
     words |= {"flags", "flag_action", "likely"}
+    # and what a longer window of its payer's may still allow on an expired row (states.longer_mark): a day, a kind and a sentence
+    words |= {"longer"}
     items = c.get(URL).json()["items"]
     assert [set(i) - cols - words for i in items] == [{"patient"}] * 6
-    said = json.dumps([[i["flags"], i["flag_action"], i["likely"]] for i in items]).upper()
+    said = json.dumps([[i["flags"], i["flag_action"], i["likely"], i["longer"]] for i in items]).upper()
     assert not [x for x in PATIENT_SECRETS if x in said], said
     assert all(isinstance(i["owner_work"], bool) for i in items)
     assert all(i["skin_code"] is None and i["skin_owed"] is False and i["skin_mixed"] is False for i in items if not i["skin_kind"])
@@ -656,8 +658,10 @@ def test_names_hidden_means_initials_on_screen_and_nothing_else(tmp_path, monkey
     # "claims" lists a routine-rate finding's EMA claim IDs (empty on these rows): claim IDs only, as patient_control_number;
     # the Skin substitute label is a column in words (product, application or blank: the owner's decision of 29 Nov 2026),
     # and so is the item's service (api.SERVICE_CSV_COLUMN, in place of the raw service_family: the service split, task 718),
-    # and its flags (api.FLAGS_CSV_COLUMN, their labels in place of the stored keys: remitwatch.flags)
-    assert set(export.splitlines()[0].split(",")) == (cols - {"skin_kind", "service_family", "item_flags"}) | {"claims", "Skin substitute", "Service", "Flags"} \
+    # and its flags (api.FLAGS_CSV_COLUMN, their labels in place of the stored keys: remitwatch.flags), and an expired item's
+    # longer window in the words its row shows (api.LONGER_CSV_COLUMN, in place of its stored day and kind)
+    assert set(export.splitlines()[0].split(",")) == (cols - {"skin_kind", "service_family", "item_flags", "longer_until", "longer_kind"}) \
+        | {"claims", "Skin substitute", "Service", "Flags", "Longer window"} \
         and len(export.splitlines()) == 7
     for page in (c.get(URL).text, export):
         for secret in PATIENT_SECRETS:

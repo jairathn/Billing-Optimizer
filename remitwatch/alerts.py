@@ -95,6 +95,10 @@ LIVE = "status != 'dismissed' AND COALESCE(stale,0) = 0"       # findings that c
 SHORT_RULES = (2, 14)
 SHORT_BEFORE = ("signal <> 'BUNDLED_IN_PART' AND COALESCE(shortfall_cents, 0) >= 200 "
                 "AND COALESCE(shortfall_cents, 0) * 20 >= COALESCE(expected_cents, 0)")
+# The rules of 23 Dec 2026 (2.15) did the same with payments for several units short of the price of one, and with a physician's visit paid
+# the price for PAs and NPs where only the claim as sent names the clinician: only a comparison they read whole counts those
+UNIT_RULES = (2, 15)
+UNITS_BEFORE = "COALESCE(evidence, '') NOT LIKE '%\"units_billed\"%' AND COALESCE(evidence, '') NOT LIKE '%\"clinician_by_837\"%'"
 
 
 def _rules_of(version) -> tuple:
@@ -357,7 +361,7 @@ class AlertEngine:
         self.recent_start = _shift(self.asof, -RECENT_DAYS)
         self.base_start = _shift(self.recent_start, -BASELINE_DAYS)
         self.active: dict[str, dict] = {}
-        self.short_since: str | None = None     # the day the rules of SHORT_RULES first ran (_where); "" when no run is on file
+        self.rules_since: dict | None = None    # the day the rules of SHORT_RULES and of UNIT_RULES first ran (_where); "" when none is on file
         self.names = {r["npi"]: r["name"] for r in conn.execute("SELECT npi, name FROM providers")}
 
     # ------------------------------------------------------------------ helpers
@@ -377,16 +381,17 @@ class AlertEngine:
         return out
 
     def _where(self, fam: str, start: str) -> str:
-        """The items of a family that a comparison reaching back to `start` counts (SHORT_BEFORE, above)."""
+        """The items of a family that a comparison reaching back to `start` counts (SHORT_BEFORE and UNITS_BEFORE, above)."""
         where = FAMILIES[fam]["where"]
         if fam != "underpayment":
             return where
-        if self.short_since is None:
+        if self.rules_since is None:
             have = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='detection_runs'").fetchone()
-            first = [r["at"] for r in self.conn.execute("SELECT version, MIN(started_at) at FROM detection_runs GROUP BY version")
-                     if r["at"] and _rules_of(r["version"]) >= SHORT_RULES] if have else []
-            self.short_since = min(first)[:10] if first else ""
-        return f"({where}) AND {SHORT_BEFORE}" if self.short_since > start else where
+            runs = [(_rules_of(r["version"]), r["at"][:10]) for r in self.conn.execute("SELECT version, MIN(started_at) at FROM detection_runs "
+                                                                                       "GROUP BY version") if r["at"]] if have else []
+            self.rules_since = {before: min((at for ran, at in runs if ran >= rules), default="")
+                                for rules, before in ((SHORT_RULES, SHORT_BEFORE), (UNIT_RULES, UNITS_BEFORE))}
+        return " AND ".join([f"({where})", *(before for before, since in self.rules_since.items() if since > start)])
 
     # ------------------------------------------------------------------ rules
     def ramp_rules(self) -> None:

@@ -323,8 +323,10 @@ def test_a_j1_withholding_the_whole_new_payment_leaves_the_visit_unpaid_and_list
 
 def test_a_j1_withholding_what_the_new_payment_adds_takes_each_lines_increase(tmp_path, kind):
     """2026-07-26: Medicare reverses C017 (99214 $90.00, 17000 $50.00) and pays it again (99214 $117.60, 17000 $60.00),
-    withholding the $37.60 the new payment adds (J1). Each line keeps what it had: 99214 $90.00, 17000 $50.00. The visit
-    and the procedure stay paid: nothing is listed."""
+    withholding the $37.60 the new payment adds (J1). Each line keeps what it had: 99214 $90.00, 17000 $50.00. Medicare
+    usually allows $117.60 and $60.00 for them, so each is short of it by its own part of what was withheld, and each is
+    listed for that. (No part taken back was listed before the owner's decision of 23 Dec 2026: this test held that nothing
+    is.)"""
     w = World(tmp_path, kind)
     w.remit(clean_visits(1, 25, "99214", "223.65", "117.60") + clean_visits(101, 25, "17000", "150.00", "60.00"), "20260301", **KY)
 
@@ -341,7 +343,8 @@ def test_a_j1_withholding_what_the_new_payment_adds_takes_each_lines_increase(tm
     by_code = {l["procedure_code"]: det.standing.get(l["line_key"], 0) for l in det.lines
                if l["patient_control_number"] == "CB0000400C017" and l.get("claim_status_code") == "1" and l.get("payment_date") == "2026-07-26"}
     assert by_code == {"99214": 9000, "17000": 5000}, by_code
-    assert taken_back(w) == []
+    got = {r["procedure_code"]: (r["shortfall_cents"], json.loads(r["evidence"])["left_cents"]) for r in taken_back(w)}
+    assert got == {"99214": (2760, 9000), "17000": (1000, 5000)}, got
     w.store.close()
 
 

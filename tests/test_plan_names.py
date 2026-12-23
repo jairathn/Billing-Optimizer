@@ -226,7 +226,7 @@ def test_the_dashboards_copy_is_built_again_for_the_maps_columns():
     (provider_tiers.source) to what the dashboard's copy holds: a copy built before holds neither, so the build is raised
     (cloud.SERVING_BUILD 21, one above the money audit's 20). A label only: the decision log does not track it."""
     from remitwatch import cloud, runlog
-    assert cloud.SERVING_BUILD == "21"
+    assert int(cloud.SERVING_BUILD) >= 21           # a later build keeps it
     assert detect.EXTRA_FINDING_COLS["plan_name"] == "TEXT" and "plan_name" not in runlog.TRACKED
     conn = sqlite3.connect(":memory:")
     detect.ensure_schema(conn)

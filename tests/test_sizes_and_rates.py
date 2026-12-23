@@ -148,6 +148,24 @@ def test_a_line_with_no_units_on_the_remittance_is_sized_by_the_units_billed(tmp
     w.store.close()
 
 
+@pytest.mark.parametrize("code,units,charge,want", [
+    ("J3301", "5", "60.00", 4500), ("Q4999", "5", "60.00", 4500),       # five doses at the payer's $9.00 a dose
+    ("J3301", "40", "60.00", 6000),                                     # never above the charge, whatever count was sent
+    ("J3301", "40", "480.00", 36000),                                   # forty doses are no misread count of a drug
+    ("J3301", "1", "12.00", 900), ("J3301", "2.5", "30.00", 900)],      # part of a dose is no count
+    ids=["a_drug", "a_skin_substitute", "at_most_the_charge", "many_doses", "one_dose", "part_of_a_dose"])
+def test_a_refused_drug_line_is_worth_every_dose_it_billed(tmp_path, kind, code, units, charge, want):
+    """The payer's rate for a drug is read on its payments of one dose. A refused line of five doses was sized at one of them, and since
+    nothing under a dollar is listed (22 Dec 2026), a cheap drug's five doses were on no list."""
+    w = World(tmp_path, kind)
+    w.remit(clean(200, 6, code, "12.00", "9.00"), "20260301")
+    w.remit([denied(901, code, charge, units=units)], "20260415")
+    w.run()
+    item = w.one("patient_control_number='CB0000901C017'")
+    assert item["expected_cents"] == want and ("units billed" in item["ev"]["basis"]) == (units in ("5", "40")), (item["expected_cents"], item["ev"]["basis"])
+    w.store.close()
+
+
 def test_a_component_line_is_sized_at_the_payers_component_rate(tmp_path, kind):
     """T-C7: an 88305-26 denial is worth the payer's own 26 rate, not its global one; with no TC payments of the payer's
     own, a TC denial is worth its global rate split as the fee schedule splits it (Medicare's own component payments)."""

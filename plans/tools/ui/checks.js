@@ -36,7 +36,7 @@ for (let i = 2; i < process.argv.length; i++) {
   if (v === undefined || v.startsWith('--')) args[k] = true; else { args[k] = v; i++; }
 }
 const base = (args.base || 'http://127.0.0.1:8771').replace(/\/$/, '');
-const PAGES = (args.pages || 'today,worklist,denials,bundling,downcoding,contracts,fees,faxes,wins,results,progress,data,more,overview,alerts,explorer,payers,policy,providers,calculator,/upload,/setup').split(',');
+const PAGES = (args.pages || 'today,worklist,denials,bundling,downcoding,contracts,fees,faxes,wins,results,progress,data,more,overview,alerts,explorer,payers,policy,providers,calculator,insurers,/upload,/setup').split(',');
 const SIZES = (args.sizes || '1366x650,1536x730,1400x900,390x844').split(',').map(s => s.split('x').map(Number));
 const THEMES = (args.themes || 'light,dark').split(',');
 const WORK = new Set(['worklist', 'denials', 'bundling', 'downcoding', 'contracts']);
@@ -169,7 +169,7 @@ async function bulkStep(page) {
       errors = []; dialogs = 0;
       const url = name.startsWith('/') ? base + name : base + '/?t=' + Date.now() + '#' + name;
       try {
-        if (!name.startsWith('/') && (name === 'providers' || name === 'calculator') && args.owner && !unlocked) {
+        if (['providers', 'calculator', 'insurers'].includes(name) && args.owner && !unlocked) {
           // the owner's pages open with the owner's password, typed in the Providers page (a reload forgets it)
           await page.goto(base + '/#providers'); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
           const box = await page.$('#view input[type=password]');

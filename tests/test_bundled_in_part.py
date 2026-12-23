@@ -193,6 +193,41 @@ def test_a_price_a_few_percent_low_is_asked_for_only_where_it_is_certain(tmp_pat
     w.store.close()
 
 
+@pytest.mark.parametrize("others,since,rule", [(3, DOS, "small_short_plan_price"), (0, "20260410", "small_short_other_day")],
+                         ids=["the plan's own price", "before a raise"])
+def test_an_item_the_cut_lists_is_not_on_record_as_let_go_for_its_price(tmp_path, kind, monkeypatch, others, since, rule):  # noqa: F811
+    """A visit is priced $90.50 where the payer usually allows $94.00, and $90.50 is its right price (its plan's own, or the price before
+    a raise): the rule for short payments lets it go and names its item as let go on purpose. $28.00 of that price was then cut as
+    bundled, so the line has an item after all, under the same id. If a mistake in a later step loses that item, the self-check has to
+    miss it and put it back. With the item still on record as let go for its price, the self-check read its going as meant, and the
+    $28.00 left the billers' list with no word to anyone."""
+    from tests.test_plan_rates import claim, many
+    w = World(tmp_path, kind)
+    own = dict(group="TESTGRP77")
+    line = sv("99213", "156.00", "62.50", "62.50", "1", "CAS*CO*45*65.50~CAS*CO*97*28.00~", DOS)
+    w.remit(many(1000, 40, "99213", "156.00", "94.00", dos=since) + many(2000, others, "99213", "156.00", "90.50", **own)
+            + [claim(1, line, "156.00", "62.50", **own)], "20260415")
+    let_go = []
+    asked = detect.Detector._retire
+    monkeypatch.setattr(detect.Detector, "_retire", lambda self, fid, why: (let_go.append((fid, why)), asked(self, fid, why))[1])
+    det = w.run(TODAY)
+    (f,) = items(w)
+    fid = f["finding_id"]
+    assert (f["signal"], f["shortfall_cents"], f["work_state"]) == (SIG, 2800, "work_now")
+    assert (fid, rule) in let_go, "the price's own rule did not let the line go: this test would show nothing"
+    assert fid not in det.retired, det.retired[fid]
+
+    def loses_it(self):
+        assert self.findings.pop(fid)["signal"] == SIG
+    monkeypatch.setattr(detect.Detector, "hook_fold", loses_it)
+    det = w.run(TODAY)
+    van = next(c for c in det.selfcheck["checks"] if c["id"] == "vanished")
+    assert (van["status"], van["n"], van["cents"], det.selfcheck["kept"]) == ("fail", 1, 2800, 1), van
+    (kept,) = items(w)
+    assert (kept["finding_id"], kept["shortfall_cents"], kept["work_state"]) == (fid, 2800, "work_now")
+    w.store.close()
+
+
 def test_a_unit_refused_as_bundled_is_a_cut(tmp_path, kind):  # noqa: F811
     """Three readings billed, two paid at the usual $65.00 and the third refused as not paid together with another service: that
     $65.00 is asked for. The line was held to two readings, the ones paid, and nothing was short."""

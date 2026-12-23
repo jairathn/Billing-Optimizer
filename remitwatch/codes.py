@@ -618,7 +618,9 @@ def plan_state(plan: str | None = None, payer_name: str | None = None) -> str | 
         # the state's code after 'of' ('<plan> Medicaid of Ky', as EMA names a plan) names it too (fx-windows)
         if re.search(r"\bKENTUCKY\b|\bOF KY\b", u) or u.startswith("KY "):
             return "KY"
-        if re.search(r"\bINDIANA\b|\bOF IN\b", u) or u.startswith("IN "):
+        # (and Indiana's own Medicaid programs, by which its managed care plans are named: Hoosier Healthwise, Hoosier Care
+        # Connect and PathWays for Aging; the Healthy Indiana Plan names the state itself)
+        if re.search(r"\bINDIANA\b|\bHOOSIER\b|\bPATHWAYS FOR AGING\b|\bOF IN\b", u) or u.startswith("IN "):
             return "IN"
         m = _STATE_RE.search(u)
         if m:
@@ -707,17 +709,81 @@ def _public(r: dict, **extra) -> dict:
     (a window that applies from an effective date, and the one before it), no_appeal (and no_appeal_step, the words of the
     work a no-appeal payer takes instead; takeback_step, what it still takes for a payment it took back once its window to
     dispute that has closed), cob (how the payer counts a claim it gets as the second payer:
-    second_claim_window), and the clock, its date-of-service alternative (or_dos), resubmit_denials, the earliest date, or
+    second_claim_window), and the clock, its date-of-service alternative (or_dos), resubmit_denials, the earliest date, the
+    longer windows its label names beside the one it uses ('longer': LONGER_WINDOWS), or
     the words of the payer's own process for the letter and the next step ('process', 'channel') where the rule has them."""
     out = {k: r[k] for k in ("days", "label", "source", "verified")}
     out.update(months=r.get("months"), year_end=r.get("year_end"), receipt_days=int(r.get("receipt_days") or 0), legal=r.get("legal"),
                since=r.get("since"), before=_public(r["before"]) if r.get("before") else None, no_appeal=bool(r.get("no_appeal")),
                no_appeal_step=r.get("no_appeal_step"), takeback_step=r.get("takeback_step"), cob=r.get("cob"))
-    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement"):
+    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement", "longer"):
         if k in r:
             out[k] = r[k]
     out.update(extra)
     return out
+
+
+# --------------------------------------------------------------------------- a longer window the remittance cannot confirm
+# Some payers have two windows, and the remittance does not say which one covers an item. The rules below use the shorter one and
+# say so in their label, so nothing is planned too late; but an item past it is filed as expired while the longer one may be open.
+# Each window here is one a rule's own label names (the rule's 'longer' lists it): how long it runs, what it can cover, the one fact
+# that decides it and how a biller finds that out, in the words the lists, the drawer, the export and Ask share
+# (states.longer_words). It moves no date: an expired item is marked with the day it ends, and a person checks the plan first.
+#   window: its length, read as a rule's is (window_end), from the day the rule's own window opened; the name of another window the
+#     rule itself holds ('or_dos', which runs from the date of service); or, with 'like', the window the same payer's own rule for
+#     a plan of that state gives, so its length is written once
+#   kinds, states: the kinds of plan, and the state the plan or the payer names (None: it names none)
+#   about: the items it is for: 'rate', a payment below the payer's rate (RATE_DISPUTES); 'unknown denial', a refusal whose reason
+#     is not known (NO_REASON_CARCS). Any item the rule dates, without it
+#   process: what goes to the payer, as states.windows names it ('appeal', a dispute; 'corrected'; 'first_filing', the claim itself)
+#   name, letter: the window in a few words and the sentence of the payer's letter, once a person has checked that it covers the item
+#   insured: that check says the plan is fully insured, so its letter asks for nothing as a self-funded plan's would (appeals._closing)
+RATE_DISPUTES = frozenset({"UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "MPPR_EXCESS", "PROVIDER_RATE_GAP", "OLD_FEE_SCHEDULE"})
+NO_REASON_CARCS = frozenset({"", "A1"})        # A1 says only that the claim or service was denied: its reason is in a remark, if anywhere
+_BY_ADDRESS = "Medicaid goes by the state the patient lives in: look at the address in EMA, or at the member's card."
+LONGER_WINDOWS: dict[str, dict] = {
+    # commercial plans only: a Medicare Advantage plan runs by Medicare's rules, not by a state's insurance law, and its card would
+    # read as "fully insured" to anyone who looked
+    "aetna_insured": {
+        "name": "Aetna's 2 years for a fully insured plan",
+        "window": {"months": 24}, "kinds": ("commercial",), "states": (None, "KY", "IN"), "process": "appeal",
+        "past": "the 180 days Aetna gives most plans", "if": "this plan is fully insured", "gives": "Aetna gives 2 years", "check": "the plan",
+        "how": "Look at the back of the member's card: a self-funded plan says it is administered by Aetna. Or call the number on it. "
+               "The 2 years are for Kentucky (participating providers) and Indiana.",
+        "letter": "The member's plan is fully insured, and Aetna takes a dispute under such a plan within 2 years in Kentucky (participating "
+                  "providers) and Indiana, its state exceptions to the 180-day filing standard.", "insured": True},
+    "humana_ky_rate": {
+        "name": "Humana's 24 months for a contracted-rate dispute in Kentucky",
+        "window": {"months": 24}, "kinds": ("medicaid",), "states": (None, "KY"), "about": "rate", "process": "appeal",
+        "past": "the 120 days Humana's Kentucky Medicaid plan gives an appeal",
+        "if": "this is that plan and the dispute is about the contracted rate", "gives": "it has 24 months", "check": "the plan",
+        "how": _BY_ADDRESS + " The 24 months are for a payment below the contracted rate, not for a denial.",
+        "letter": "This is a contracted-rate dispute, which Humana Healthy Horizons in Kentucky takes within 24 months."},
+    "wellcare_ky_payment": {
+        "name": "WellCare of Kentucky's 24 months for a claim payment appeal",
+        "window": {"months": 24}, "kinds": ("medicaid",), "states": ("KY",), "about": "unknown denial", "process": "appeal",
+        "past": "the days WellCare of Kentucky gives most denials",
+        "if": "it refused this for late filing, bundling, an unlisted code or a non-covered code", "gives": "it gives 24 months",
+        "check": "the reason", "how": "RemitWatch has no reason for this denial. Look the claim up in WellCare's portal, or call and ask why it was refused.",
+        "letter": "This is a claim payment appeal, which WellCare of Kentucky takes within 24 months."},
+    "anthem_ky": {
+        "name": "the window of Anthem's Kentucky Medicaid plan",
+        "window": {"like": "KY"}, "kinds": ("medicaid",), "states": (None,), "process": "appeal",
+        "past": "the 60 days Anthem's Indiana Medicaid plan gives", "if": "this is Anthem's Kentucky Medicaid plan", "gives": "it gives longer",
+        "check": "the plan", "how": _BY_ADDRESS,
+        "letter": "This is a payment appeal to Anthem's Kentucky Medicaid plan, inside the window that plan gives (its provider manual and KRS 205.534)."},
+    "anthem_ky_claim": {
+        "name": "the limit of Anthem's Kentucky Medicaid plan for a claim",
+        "window": {"like": "KY"}, "kinds": ("medicaid",), "states": (None,), "process": "first_filing",
+        "past": "the 90 days from the service Anthem's Indiana Medicaid plan gives a claim", "if": "this is Anthem's Kentucky Medicaid plan",
+        "gives": "it takes a claim for longer", "check": "the plan", "how": _BY_ADDRESS},
+    "indiana_denied": {
+        "name": "Indiana Medicaid's 180 days from the service for a denied claim",
+        "window": "or_dos", "kinds": ("medicaid",), "states": (None, "IN"), "process": "corrected",
+        "past": "the 60 days Indiana Medicaid gives to change a paid claim", "if": "it paid nothing on this claim",
+        "gives": "it takes a corrected claim for 180 days from the service", "check": "the claim",
+        "how": "Look the claim up in the state's portal: it was denied, or paid in part."},
+}
 
 
 # --------------------------------------------------------------------------- appeal windows
@@ -948,7 +1014,8 @@ APPEAL_RULES: list[dict] = [
      "label": "Anthem Medicaid: the remittance does not say whether this is Anthem's Kentucky or its Indiana Medicaid plan, so the "
               "shorter window is used: Indiana's claim dispute within 60 calendar days from the date on the EOB (Kentucky: a payment "
               "appeal within 90 days, and at least 120 days from receipt since April 14, 2026)",
-     "source": "Anthem (Indiana Medicaid), IHCP Works 2026: Top denials and quick tips; Anthem Kentucky Medicaid Provider Manual; " + KRS_SOURCE},
+     "source": "Anthem (Indiana Medicaid), IHCP Works 2026: Top denials and quick tips; Anthem Kentucky Medicaid Provider Manual; " + KRS_SOURCE,
+     "longer": ("anthem_ky",)},
     {"match": r"^(UnitedHealthcare|UHC)(?! Integrated)", "kinds": None, "days": 365, "months": 12, "verified": True, "legal": {"months": 12},
      "label": "UnitedHealthcare: reconsideration and appeal together within 12 months of the original EOB or PRA (one window for both steps). "
               "On a Medicare Advantage plan, a provider not contracted with it has 60 days from receipt of the notice instead (42 CFR 422.582(b))",
@@ -968,7 +1035,8 @@ APPEAL_RULES: list[dict] = [
     {"match": r"^Humana", "kinds": {"medicaid"}, "days": 120, "verified": False,
      "label": "Humana Medicaid: 120 days used. Humana Healthy Horizons in Kentucky takes an appeal of a denial or reduction within 120 days "
               "(KRS 205.534) and a contracted-rate dispute within 24 months; the Indiana plan allows 60 days. The remittance does not say which plan",
-     "source": "Humana Healthy Horizons in Kentucky appeals page (2026) and KRS 205.534; Humana Healthy Horizons in Indiana provider manual (2026)"},
+     "source": "Humana Healthy Horizons in Kentucky appeals page (2026) and KRS 205.534; Humana Healthy Horizons in Indiana provider manual (2026)",
+     "longer": ("humana_ky_rate",)},
     {"match": r"^Humana", "kinds": {"medicare_advantage"}, "days": 540, "months": 18, "verified": True, "legal": {"months": 18},
      "label": "Humana: claim dispute within 18 months of receiving the original claim determination (counted here from the remittance date). "
               + NONCONTRACTED_MA,
@@ -990,6 +1058,7 @@ APPEAL_RULES: list[dict] = [
               "the shorter window is used",
      "source": "WellCare of Kentucky 2026 Medicaid Quick Reference Guide, Clinical Appeals; 2025-2026 Kentucky Medicaid Provider Manual, "
                "Provider Appeals Process; " + KRS_SOURCE,
+     "longer": ("wellcare_ky_payment",),
      "before": {"days": 60, "verified": True, "source": "WellCare of Kentucky 2025-2026 Kentucky Medicaid Provider Manual, Provider Appeals Process",
                 "label": "WellCare of Kentucky Medicaid: an appeal within 60 calendar days of the denial (a denial before April 14, 2026, "
                          "when KRS 205.534's 120 days began)"}},
@@ -1020,7 +1089,8 @@ APPEAL_RULES: list[dict] = [
               "reconsideration decision. For a fully insured plan Aetna allows 2 years in Kentucky (participating providers) and Indiana; "
               "the remittance does not say whether the plan is fully insured, so the shorter window is used",
      "source": "Aetna, Health care professionals: Disputes and appeals overview; Dispute & appeal process: state exceptions to filing "
-               "standard (read 2026-11-26)"},
+               "standard (read 2026-11-26)",
+     "longer": ("aetna_insured",)},
     {"match": r"^Aetna", "kinds": {"medicaid"}, "days": 90, "verified": False, "legal": {"days": 180},
      "label": "Aetna Medicaid (Aetna Better Health): the remittance does not say the plan's state and the plan's own window is not checked; "
               "90 days, the Medicaid default, is the safe date, and Aetna's 180 days for its other plans the last day used",
@@ -1170,7 +1240,8 @@ CORRECTED_RULES: list[dict] = [
               "the claim's disposition' (the date on the RA); a denied claim corrected is a new claim within 180 days of the service. The "
               "remittance does not say which this line is, so the earlier of the two dates is used",
      "source": "IHCP Provider Reference Module, Claim Administrative Review and Appeals (March 24, 2026), Steps Taken Prior to the "
-               "Administrative Review Process; Claim Submission and Processing (November 24, 2026), Section 11"},
+               "Administrative Review Process; Claim Submission and Processing (November 24, 2026), Section 11",
+     "longer": ("indiana_denied",)},
     {"match": r"^Tricare", "kinds": {"tricare"}, "days": 365, "months": 12, "clock": "dos", "verified": True,
      "label": "TRICARE: a claim returned for more information goes back 'no later than the later of' one year after the service or 90 days "
               "from the date it was returned (32 CFR 199.7(d)(1))",
@@ -1438,7 +1509,8 @@ FILING_RULES: list[dict] = [
      "label": "Anthem Medicaid: the remittance does not say whether this is Anthem's Kentucky or its Indiana Medicaid plan, so the shorter "
               "limit is used: Indiana's 90 calendar days from the date of service (Kentucky's: 365 days); as the second payer, both count "
               "from the other payer's answer",
-     "source": "Anthem (Indiana Medicaid), IHCP Works 2026: Top denials and quick tips; Anthem Kentucky Medicaid Provider Manual"},
+     "source": "Anthem (Indiana Medicaid), IHCP Works 2026: Top denials and quick tips; Anthem Kentucky Medicaid Provider Manual",
+     "longer": ("anthem_ky_claim",)},
     # the second payer's alternative is the later of the two dates (second_claim_window's 'later'; fx-windows)
     {"match": r"^WellCare", "kinds": {"medicaid"}, "state": "KY", "days": 365, "months": 12, "verified": True, "cob": {"later": {"months": 6}},
      "label": "WellCare of Kentucky Medicaid: 'Providers must submit claims (initialed, corrected and voided) within 12 months (or six months "
@@ -1622,6 +1694,37 @@ def second_claim_window(rule: dict | None, service_date: str | None, first_answe
         how = (f"the safe date counted from the date of service ({svc}), the last day from {whose} ({rem}): how this payer counts a "
                "second claim is not known")
     return safe, (last if last and safe and last > safe else None), how
+
+
+def longer_window(rule: dict | None, start: str | None, payer_group: str | None, payer_kind: str | None, *, signal: str | None = None,
+                  category: str | None = None, service_date: str | None = None, **facts) -> dict | None:
+    """The longer window (LONGER_WINDOWS) the rule that dates an item names beside its own, where it can cover this item: {'key',
+    'date': its last day, 'process'}. `start` is the day the rule's own window opened. None without that day, for another kind of
+    plan, for a plan of a state it is not for, and for an item it is not about. It never says that window applies: the remittance does
+    not tell, and a person checks."""
+    if not rule or _day(start) is None:
+        return None
+    f, kind = _facts(dict(facts)), payer_kind or "other"
+    reasons = set(f.get("carcs") or ()) | {_carc_of(f.get("carc"))}
+    for key in rule.get("longer") or ():
+        w = LONGER_WINDOWS[key]
+        if kind not in w["kinds"] or f.get("state") not in w["states"]:
+            continue
+        if w.get("about") == "rate" and signal not in RATE_DISPUTES:
+            continue
+        if w.get("about") == "unknown denial" and not ((category in ("denial", "bundling") or signal == "EMA_DENIED")
+                                                       and reasons <= NO_REASON_CARCS):
+            continue
+        at, own = start, w["window"]
+        if isinstance(own, str):
+            at, own = service_date, rule.get(own)       # the rule's other window runs from the date of service
+        elif own.get("like"):
+            look = filing_rule if w["process"] == "first_filing" else appeal_rule
+            own = look(payer_group, payer_kind, **dict(facts, state=own["like"]))
+        end = max((d for d in (window_end(at, own), legal_deadline(at, own)) if d), default=None)
+        if end:
+            return {"key": key, "date": end, "process": w["process"]}
+    return None
 
 
 # --------------------------------------------------------------------------- statutes cited in letters

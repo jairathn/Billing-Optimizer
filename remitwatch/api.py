@@ -685,26 +685,34 @@ def summary(year: Optional[str] = None, status: str = "open", _: str = Depends(r
         params.append(status)
     w = " AND ".join(where)
     out: dict[str, Any] = {}
-    out["by_category"] = rows(f"SELECT category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY category ORDER BY shortfall_cents DESC", tuple(params))
+    # what of these dollars is past every date to ask for it is said apart (`expired`), and so is what the analysis found done or
+    # accepted though nobody closed it (`settled`), by kind of money and by what can be done
+    gone, over = f"({NOBODY_CLOSED} AND {_gone()})", f"({NOBODY_CLOSED} AND {_settled()})"
+    past = ", ".join(f"COALESCE(SUM({cond}),0) {k}_n, COALESCE(SUM(CASE WHEN {cond} THEN shortfall_cents END),0) {k}_cents"
+                     for k, cond in (("expired", gone), ("settled", over)))
+    out["by_category"] = rows(f"SELECT category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents, {past} FROM findings WHERE {w} GROUP BY category ORDER BY shortfall_cents DESC", tuple(params))
     # one row per signal (its highest severity, every action it takes), so a row opens a list of the same size
     out["by_signal"] = rows(f"""SELECT signal, category, CASE MIN(CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END)
                                        WHEN 0 THEN 'high' WHEN 1 THEN 'medium' WHEN 2 THEN 'low' ELSE 'info' END severity,
-                                       GROUP_CONCAT(DISTINCT actionable) actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents, SUM(charge_cents) charge_cents
+                                       GROUP_CONCAT(DISTINCT actionable) actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents, SUM(charge_cents) charge_cents, {past}
                                 FROM findings WHERE {w} GROUP BY signal, category ORDER BY shortfall_cents DESC""", tuple(params))
     out["by_payer"] = rows(f"SELECT payer_group, payer_kind, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY payer_group, payer_kind ORDER BY shortfall_cents DESC LIMIT 25", tuple(params))
     out["by_year"] = rows(f"SELECT year, category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY year, category ORDER BY year", tuple(params))
     out["by_month"] = rows(f"SELECT substr(COALESCE(service_date, payment_date),1,7) month, category, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND COALESCE(service_date, payment_date) >= '2023-01' GROUP BY 1,2 ORDER BY 1", tuple(params))
     out["by_provider"] = rows(f"SELECT rendering_provider_npi npi, MAX(rendering_provider_name) name, MAX(provider_tier) tier, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND rendering_provider_npi IS NOT NULL GROUP BY rendering_provider_npi ORDER BY shortfall_cents DESC LIMIT 20", tuple(params))
     # what a biller can appeal or correct: the owner's work is out (a repricing request's 'appeal' is the owner's question)
-    out["by_actionable"] = rows(f"SELECT actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} AND NOT {owner_work_sql()} "
+    out["by_actionable"] = rows(f"SELECT actionable, COUNT(*) n, SUM(shortfall_cents) shortfall_cents, {past} FROM findings WHERE {w} AND NOT {owner_work_sql()} "
                                 "GROUP BY actionable ORDER BY shortfall_cents DESC", tuple(params))
+    for k, cond in (("expired", gone), ("settled", over)):
+        out[k] = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE {w} AND {cond}", tuple(params))
     out["by_handling"] = rows(f"SELECT COALESCE(ema_handling,'unknown') ema_handling, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE {w} GROUP BY 1 ORDER BY shortfall_cents DESC", tuple(params))
     out["resolved_by_later_remit"] = one("SELECT COUNT(*) n, SUM(recovered_cents) shortfall_cents FROM findings WHERE status='resolved' AND auto_note IS NOT NULL")
     # an item the rules no longer find (stale: kept only for its notes and history) is in no total, so not in these either
     # the billers' appeals by when they close: the owner's work is out (detect.OWNER_WORK_SIGNALS), the routine-rate
-    # reviews and repricing requests among it, whose claims each close on their own day: no biller appeals them
-    out["deadlines"] = rows("SELECT CASE WHEN appeal_deadline < ? THEN 'expired' WHEN appeal_deadline < ? THEN 'due_30d' WHEN appeal_deadline < ? THEN 'due_90d' ELSE 'later' END bucket, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND actionable IN ('appeal','correct_and_resubmit') "
-                            f"AND signal NOT IN {OWNER_WORK_SQL} GROUP BY 1", (_day(0), _day(30), _day(90)))
+    # reviews and repricing requests among it, whose claims each close on their own day: no biller appeals them. What is done or
+    # accepted needs no appeal, and what expired is no appeal to send though its own day is ahead
+    out["deadlines"] = rows(f"SELECT CASE WHEN appeal_deadline < ? OR {_gone()} THEN 'expired' WHEN appeal_deadline < ? THEN 'due_30d' WHEN appeal_deadline < ? THEN 'due_90d' ELSE 'later' END bucket, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND actionable IN ('appeal','correct_and_resubmit') "
+                            f"AND signal NOT IN {OWNER_WORK_SQL} AND NOT {_settled()} GROUP BY 1", (_day(0), _day(30), _day(90)))
     out["owner_work"] = _owner_work_figure()
     out["info"] = rows("SELECT signal, year, title, shortfall_cents, evidence FROM findings WHERE category='info' ORDER BY signal, year")
     out["years"] = [r["year"] for r in rows("SELECT DISTINCT year FROM findings WHERE year >= '2023' ORDER BY year")]
@@ -726,6 +734,8 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 # the rule that decided its state, the owner's policy that covers its money (the skin substitute policy), and the
                 # later window an item past its own deadline is open under: its last day and kind (the row's Due column)
                 "state_rule, owner_policy, late_until, late_kind, "
+                # a longer window of the payer's that may still cover an expired item: its last day and which one (_with_longer)
+                "longer_until, longer_kind, "
                 # the last day any of its windows stays open (states.last_day: the row's Due cell dates it by the same day
                 # every count does, merge review m-1)
                 "closes_on, "
@@ -849,6 +859,21 @@ def _finding_cols() -> str:
     return ", ".join(cols)
 
 
+def _with_longer(items: list[dict]) -> list[dict]:
+    """Each row's mark where it is expired and a longer window of its payer's may still cover it (states.longer_mark, the reading
+    the filter 'longer' and its count share): {'until', 'words', 'how', ...}, else None. The pages show its words and add none.
+    One a person Started or Sent since is dated by that window at once, as the next analysis will store it: its row and its
+    panel said "Window closed" until then."""
+    from .states import longer_mark, longer_taken, under_longer
+    today = _day(0)
+    for r in items:
+        if isinstance(r, dict):
+            r["longer"] = longer_mark(r, today)
+            if longer_taken(r):
+                r.update({k: v for k, v in under_longer(r, today).items() if k in ("late_until", "late_kind", "closes_on")})
+    return items
+
+
 def _with_skin(items: list[dict]) -> list[dict]:
     """The Skin substitute label on each item (the owner's decision of 29 Nov 2026): 'product', 'application' or None. The
     kind the newest analysis stored (findings.skin_kind, '' for none); a row saved before that column (NULL, or no column
@@ -956,8 +981,11 @@ def _columns() -> set[str]:
 # The item states (remitwatch.states, amendment 13.1) a list narrows to, plus 'followup_due' (a waiting item whose
 # follow-up day has come: the state is worked out at each run, the day can pass between two runs) and 'todo' (work now
 # and the follow-ups due: what the Worklist and the category pages open with). Several may be given, comma separated.
+# 'window_closed' is what Progress's card of that name counts and opens: what Expired holds, and an item whose last day
+# passed since the newest run, which still stands where that run left it. 'window_open' is its other card: everything else
+# nobody finished, one past our own date and inside the payer's limit too, and one with no date.
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
-STATE_FILTERS = STATES + ("followup_due", "todo", "skin_policy", "staff_writeoff", "traced")
+STATE_FILTERS = STATES + ("followup_due", "todo", "window_open", "window_closed", "skin_policy", "staff_writeoff", "traced")
 STATE_WORDS = {"work_now": "Work now", "waiting": "Waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
                "cant_check": "Can't be checked", "followup_due": "Follow-up due", "todo": "Work now and follow-ups due"}
 # an item the run has not given a state yet (a store saved before states, or a run whose states step failed) is read the
@@ -1059,8 +1087,8 @@ def _state_cols(cols: set[str], alias: str = "", anchor: str | None = None) -> l
 
 
 def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, list] | None:
-    """`state=` as one condition: work_now, waiting, done, accepted, expired, cant_check, followup_due, todo (several,
-    comma separated, are any of them). None when nothing is asked; '0' for a name it does not know. The state is
+    """`state=` as one condition: work_now, waiting, done, accepted, expired, cant_check, followup_due, todo, window_open, window_closed
+    (several, comma separated, are any of them). None when nothing is asked; '0' for a name it does not know. The state is
     _state_expr's: a status a person set since the newest run decides it at once."""
     wanted = [x.strip() for x in (states or "").split(",") if x.strip()]
     if not wanted:
@@ -1084,6 +1112,12 @@ def _state_sql(states: str | None, cols: set[str], today: str) -> tuple[str, lis
         elif x == "todo":
             parts.append(f"({ws} = 'work_now' OR ({ws} = 'waiting' AND {due}))")
             params += [today] if due != "0" else []
+        elif x == "window_open":
+            parts.append(f"({ws} IN ('work_now','waiting','cant_check') AND NOT COALESCE({_last_day(today)} < ?, 0))")
+            params.append(today)
+        elif x == "window_closed":
+            parts.append(f"({ws} = 'expired' OR ({ws} IN ('work_now','waiting','cant_check') AND {_last_day(today)} < ?))")
+            params.append(today)
         elif x == "skin_policy" and "state_rule" in cols:
             # the items the owner's skin substitute policy holds: accepted with its rule (a person's newer status decides first)
             parts.append(_skin_held(cols))
@@ -1347,14 +1381,19 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
              today: str | None = None, owner: str | None = None, pattern: str | None = None, family: str | None = None,
-             flag: str | None = None):
+             flag: str | None = None, figure: str | None = None):
     """The WHERE clause every list, count and export shares. `owner`: 'out' leaves the owner's work out (the billers'
     counts and money), 'only' keeps nothing else (the owner's own line and its list); detect.OWNER_WORK_SIGNALS says which
     items those are. The category 'owner' stands for every item of the owner's work whatever its own category, so the
     Worklist and the Contracts page can list them after the claims. `family`: the services (family_names; an unknown
     name is a 400). `flag`: the flags (remitwatch.flags: 'out' hides every flagged item, 'only' keeps nothing else, a
-    flag's key keeps that kind alone; an unknown one is a 400)."""
+    flag's key keeps that kind alone; an unknown one is a 400). `figure`: the items one figure of Who & what or Payers &
+    rates counts (_figure_sql)."""
     where, params = [], []
+    if figure:
+        behind, theirs = _figure_sql(figure)
+        where.append(behind)
+        params += theirs
     fam = _family_sql(family, _columns()) if family is not None else None
     if fam is not None:
         where.append(fam[0])
@@ -1453,6 +1492,12 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
     if code:
         where.append("procedure_code=?")
         params.append(code)
+    if deadline == "expired" or (deadline != "missed" and deadline in (*DEADLINE_RANGES, "due")):
+        # an item that is Expired while a day of its own is still ahead (the claim reached the payer too late: its row says "Window
+        # closed") is among the closed windows, never among those still open or closing soon
+        shut = f"COALESCE({_state_expr(_columns())}, '') = 'expired'"
+        if deadline != "expired":
+            where.append(f"NOT ({shut})")
     if deadline == "due":
         # a routine-rate finding is due when any of its claims is (its row shows the last of their dates)
         ids = sorted({fid for fid, _g, _c, d, _n, _x in _windows(STATUSES) if d and _day(0) <= d < _day(45)})
@@ -1461,7 +1506,7 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
                      + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
         params.extend([_day(0), _day(45)] + ids)
     elif deadline == "expired":
-        where.append(f"{_last_day()} < ?")
+        where.append(f"({_last_day()} < ? OR {shut})")
         params.append(_day(0))
     elif deadline in DEADLINE_RANGES:
         # a routine-rate finding is in range when one of its claims is, by that claim's own date
@@ -1489,6 +1534,11 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
                 dparams += inside
         where.append(f"((COALESCE(signal,'') NOT IN {PATTERN_SQL} AND {dated})" + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
         params.extend(dparams + ids)
+    elif deadline == "longer":
+        # expired, and a longer window of the payer's may still cover it (states.longer_mark: the row's own mark)
+        from .states import longer_sql
+        cols = _columns()
+        where.append(longer_sql(_state_expr(cols, anchor=_run_anchor()), today or _day(0), cols))
     elif deadline == "none":
         where.append("appeal_deadline IS NULL")
     elif deadline == "followup":
@@ -1963,14 +2013,17 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
              owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
              pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
-             flags_last: int = Query(0, ge=0, le=1), request: Request = None, _: str = Depends(require_auth)):
+             flags_last: int = Query(0, ge=0, le=1), figure: Optional[str] = None,
+             request: Request = None, _: str = Depends(require_auth)):
     """A list. sort: likely (the default the pages open on: remitwatch.flags, the likeliest win first, then dollars, then the
     day due; flagged items last), value, shortfall, deadline, payer_money, payer, date, paid, sent. owner_last: the owner's
     work after every item a biller works; flags_last: flagged items after every unflagged one in any order (Today's plan
-    lists). flag: the flags filter (remitwatch.flags). Each item carries its flags, its one press and its chance in words."""
+    lists). flag: the flags filter (remitwatch.flags). figure: the items one figure of Who & what or Payers & rates counts
+    (_figure_sql); the answer's `parts` then split the list's total as those pages do. Each item carries its flags, its one
+    press and its chance in words."""
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
+                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag, figure=figure)
     own = owner_work_sql()
     delta, each = _pattern_cents(w, params, deadline)
     # the last day the money can be asked for (_last_day): an item past our target and inside the payer's own limit sorts
@@ -2022,12 +2075,15 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
     _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
+    _with_longer(data)                  # expired, and a longer window of its payer's may still cover it (states.longer_mark)
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
         r["owner_work"] = r.get("signal") in OWNER_WORK_SIGNALS        # the page draws it under "For the owner"
     cents = (total["shortfall_cents"] or 0) + delta if total["n"] else total["shortfall_cents"]
     out = {"total": total["n"], "shortfall_cents": cents, "items": data}
+    if figure:
+        out["parts"] = _figure_split(figure, w, params)
     billers = f"{w}{' AND' if w else ' WHERE'} NOT {own}"
     if sort == "payer_money":
         # each payer's count and dollars in the whole list (not the rows shown), for the group's own line: with the owner's
@@ -2047,7 +2103,9 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
 
 
 SKIN_CSV_COLUMN = "Skin substitute"         # the Skin substitute label's column in both exports: product, application or blank
+LONGER_CSV_COLUMN = "Longer window"         # both exports: the longer window that may still cover an expired item, in the row's words
 FLAGS_CSV_COLUMN = "Flags"                  # the flags' column in both exports: their labels (remitwatch.flags), or blank
+PART_CSV_COLUMN = "Open or expired"         # in the export of a figure of Who & what or Payers & rates: Open, Expired or blank
 
 
 def _csv_cell(v: Any) -> Any:
@@ -2070,18 +2128,25 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
                  owner: Optional[str] = Query(None, pattern="^(only|out)?$"), pattern: Optional[str] = Query(None, max_length=1000),
-                 family: Optional[str] = None, flag: Optional[str] = None, request: Request = None, _: str = Depends(require_auth)):
+                 family: Optional[str] = None, flag: Optional[str] = None, figure: Optional[str] = None,
+                 request: Request = None, _: str = Depends(require_auth)):
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
-                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
-    data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
+                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag, figure=figure)
+    part = f', {_figure_part_sql(figure)} "{PART_CSV_COLUMN}"' if figure else ""
+    data = _with_skin(rows(f"SELECT {_finding_cols()}{part} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
     for r in data:
         # the flags in their labels (remitwatch.flags), never the stored keys
         r[FLAGS_CSV_COLUMN] = ", ".join(flags.LABELS[k] for k in flags.keys_of(r))
         r.pop("item_flags", None)
     if view == "worklist":
         return _worklist_csv(data, deadline, w, params)
+    _with_longer(data)
     for r in data:
+        # the longer window in the row's own words, never the store's keys
+        r[LONGER_CSV_COLUMN] = (r.pop("longer") or {}).get("words") or ""
+        r.pop("longer_until", None)
+        r.pop("longer_kind", None)
         # the label in words a spreadsheet reader keeps: product, application or blank (never a column name of the store);
         # the page's words for it are no column of the file
         r[SKIN_CSV_COLUMN] = r.pop("skin_kind", None) or ""
@@ -2141,7 +2206,8 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
     while it is open, whatever rule keeps the item in Work now (a person's Started, a follow-up with nothing sent:
     states.LATE_KIND_RULES); once every window has closed, the last of them. The export dated a row by its later window
     under open_late alone, so after a person's Started its File by fell back to the target that had passed while the row,
-    Ask and Today's counts said the later window's last day (the review of the merge, 14 Dec 2026, N1)."""
+    Ask and Today's counts said the later window's last day (the review of the merge, 14 Dec 2026, N1). None for an expired item with a
+    day still ahead (it was filed too late, or another payer's window is what closed): no day to file it by, as its row says."""
     def day(x: Any) -> str | None:
         return str(x)[:10] if x else None
     from .states import SKIN_RULE, row_legal
@@ -2153,7 +2219,7 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
         days = sorted(d for d in (own_day, legal, closes or late) if d)
         still = [d for d in days if d >= today]
         return (still or days or [None])[-1]
-    if not own_day:
+    if not own_day or r.get("work_state") == "expired" and max(d for d in (own_day, legal, closes) if d) >= today:
         return None
     for d in (own_day, legal):
         if d and d >= today:
@@ -2184,6 +2250,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             f"SELECT finding_id, evidence FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part)))
 
     today = _day(0)
+    _with_longer(data)
 
     def file_by(r: dict) -> str | None:
         # the day the row's Due column shows (file_by_day); a routine-rate pattern's own day is its claims' in range
@@ -2193,7 +2260,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS, file_by(r) is None, file_by(r) or "", -(r.get("shortfall_cents") or 0)))
     cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, SERVICE_CSV_COLUMN, FLAGS_CSV_COLUMN,
             "Date of service", "Claim ID"] \
-        + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
+        + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window", LONGER_CSV_COLUMN]
 
     def chunks():
         buf = io.StringIO()
@@ -2214,7 +2281,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
-                   " ".join(x for x in (r.get("carc"), r.get("carc_text") if "carc_text" in r else None, r.get("rarc")) if x), r.get("deadline_basis")]
+                   " ".join(x for x in (r.get("carc"), r.get("carc_text") if "carc_text" in r else None, r.get("rarc")) if x), r.get("deadline_basis"),
+                   (r.get("longer") or {}).get("words") or ""]
             out.writerow([_csv_cell(x) for x in row])
             if i % 400 == 399:
                 yield buf.getvalue()
@@ -2385,6 +2453,15 @@ def finding_detail(finding_id: str, _: str = "ok"):
     return out
 
 
+def _letter_detail(finding_id: str) -> dict:
+    """finding_detail as the item's letter reads it: an item past every window its remittance proves, inside a longer one of its
+    payer's, is open under that one (states.under_longer), so the letter asks for what that window takes and names it."""
+    from .states import under_longer
+    out = finding_detail(finding_id, "ok")
+    out["finding"] = under_longer(out["finding"], _day(0))
+    return out
+
+
 @app.get("/api/findings/{finding_id}")
 def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = Depends(require_auth)):
     """An item's panel: finding_detail. story=1 adds what /api/findings/{id}/explain gives, in the same answer. The state
@@ -2413,6 +2490,7 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"),
                              state=f.get("work_state"), item=f, today=_day(0)) or next_step(f)
     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
+    _with_longer([f])                   # the longer window that may still cover it, as its row says it (states.longer_mark)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
     from . import mistakes
@@ -3357,24 +3435,24 @@ def trends(category: Optional[str] = None, signal: Optional[str] = None, by: str
 
 @app.get("/api/payers")
 def payers(_: str = Depends(require_auth)):
-    """Each payer's findings and dollars. Open is the billers' open money; the owner's open work (a contract question, a
-    payment vendor's fees: detect.OWNER_WORK_SIGNALS) is its own column, never added into it. What expired is still
-    open there, since nobody closed it: expired_cents is that part of the open money."""
-    own, gone = owner_work_sql(), f"{_state_expr(_columns())}='expired'"
-    return rows(f"""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
-                           SUM(CASE WHEN status='open' AND NOT {own} THEN shortfall_cents ELSE 0 END) open_cents,
-                           SUM(CASE WHEN status='open' AND NOT {own} AND {gone} THEN shortfall_cents ELSE 0 END) expired_cents,
-                           SUM(CASE WHEN status='open' AND {own} THEN shortfall_cents ELSE 0 END) owner_cents
-                    FROM findings WHERE category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0
-                    GROUP BY payer_group, payer_kind ORDER BY shortfall_cents DESC""")
+    """Each payer's findings and dollars, in the parts _figure_parts defines. Open is the billers' money that can still be
+    asked for; the owner's open work (a contract question, a payment vendor's fees: detect.OWNER_WORK_SIGNALS) is its own
+    column, never added into it. open_cents holds what expired too, since nobody closed it: the page takes expired_cents off
+    its Open and draws it beside. The rows go by what is left (Open as the page draws it), then by every dollar."""
+    return rows(f"""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents, {_open_columns('payers')}
+                    FROM findings WHERE {FIGURE_BASE['payers']}
+                    GROUP BY payer_group, payer_kind ORDER BY open_cents - expired_cents DESC, shortfall_cents DESC""")
 
 
 @app.get("/api/providers")
 def providers(_: str = Depends(require_auth)):
-    return rows("""SELECT f.rendering_provider_npi npi, MAX(COALESCE(p.name, f.rendering_provider_name)) name, MAX(p.tier) tier, COUNT(*) findings, SUM(f.shortfall_cents) shortfall_cents
-                   FROM findings f LEFT JOIN providers p ON p.npi=f.rendering_provider_npi
-                   WHERE f.category IN ('downcoding','bundling','denial','underpayment') AND f.rendering_provider_npi IS NOT NULL AND COALESCE(f.stale,0)=0
-                   GROUP BY f.rendering_provider_npi ORDER BY shortfall_cents DESC""")
+    """Each rendering clinician's findings and dollars, split and ordered as the payers' are."""
+    return rows(f"""SELECT f.npi, COALESCE(p.name, f.name) name, p.tier, f.findings, f.shortfall_cents, f.open_n, f.open_cents,
+                           f.expired_n, f.expired_cents, f.settled_n, f.settled_cents, f.owner_n, f.owner_cents
+                    FROM (SELECT rendering_provider_npi npi, MAX(rendering_provider_name) name, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
+                                 {_open_columns('providers')}
+                          FROM findings WHERE {FIGURE_BASE['providers']} GROUP BY rendering_provider_npi) f
+                    LEFT JOIN providers p ON p.npi=f.npi ORDER BY f.open_cents - f.expired_cents DESC, f.shortfall_cents DESC""")
 
 
 @app.get("/api/ratebook")
@@ -3432,7 +3510,7 @@ def _with_payer_rules(detail: dict) -> dict:
 def appeal(finding_id: str, _: str = Depends(require_auth)):
     from .appeals import build_packet
 
-    detail = _with_payer_rules(finding_detail(finding_id, "ok"))
+    detail = _with_payer_rules(_letter_detail(finding_id))
     f = detail["finding"]
     if not f.get("claim_key") and f.get("signal") not in ("TAKEBACK", "FEE_SKIM"):
         # context rows (sequestration, MIPS) and contract-level findings have no letter: there is nothing to reprocess
@@ -3878,16 +3956,10 @@ def _provider_names() -> dict[str, str]:
     return {r["npi"]: r["name"] for r in rows("SELECT npi, name FROM providers")} if has_table("providers") else {}
 
 
-@app.get("/api/breakdown")
-def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "downcoding", status: str = "active",
-              payer: Optional[str] = None, provider: Optional[str] = None, plan: Optional[str] = None, code: Optional[str] = None,
-              year: Optional[str] = None, month_from: Optional[str] = None, month_to: Optional[str] = None, signal: Optional[str] = None,
-              limit: int = Query(400, le=2000), request: Request = None, _: str = Depends(require_auth)):
-    """Findings grouped by one or two dimensions, with the number of billed lines behind them where the store has it,
-    so every count comes with a rate (findings per 100 lines). Lines billed by clinician are how busy each clinician
-    is, so when an owner's password is set they are left out unless it came with the request."""
-    if dim not in DIMS or (dim2 and dim2 not in DIMS) or family not in FAMILY or dim == dim2:
-        raise HTTPException(400, "unknown dimension or family")
+def _who_where(family: str, status: str, payer: Optional[str], provider: Optional[str], plan: Optional[str], code: Optional[str],
+               year: Optional[str], month_from: Optional[str], month_to: Optional[str], signal: Optional[str]) -> tuple[list, list, list, list]:
+    """What Who & what counts for one choice of its filters: the conditions on the findings and their values, then those on
+    the lines billed. Its figures (breakdown) and the lists behind them (_figure_sql) both read these."""
     fwhere, ewhere = [FAMILY[family][0], "month IS NOT NULL", "COALESCE(stale,0)=0"], [FAMILY[family][1]]
     fparams: list[Any] = []
     eparams: list[Any] = []
@@ -3907,19 +3979,32 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
         fwhere.append("month>=?"); fparams.append(month_from); ewhere.append("month>=?"); eparams.append(month_from)
     if month_to:
         fwhere.append("month<=?"); fparams.append(month_to); ewhere.append("month<=?"); eparams.append(month_to)
+    return fwhere, fparams, ewhere, eparams
+
+
+@app.get("/api/breakdown")
+def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "downcoding", status: str = "active",
+              payer: Optional[str] = None, provider: Optional[str] = None, plan: Optional[str] = None, code: Optional[str] = None,
+              year: Optional[str] = None, month_from: Optional[str] = None, month_to: Optional[str] = None, signal: Optional[str] = None,
+              limit: int = Query(400, le=2000), request: Request = None, _: str = Depends(require_auth)):
+    """Findings grouped by one or two dimensions, with the number of billed lines behind them where the store has it,
+    so every count comes with a rate (findings per 100 lines). Lines billed by clinician are how busy each clinician
+    is, so when an owner's password is set they are left out unless it came with the request."""
+    if dim not in DIMS or (dim2 and dim2 not in DIMS) or family not in FAMILY or dim == dim2:
+        raise HTTPException(400, "unknown dimension or family")
+    fwhere, fparams, ewhere, eparams = _who_where(family, status, payer, provider, plan, code, year, month_from, month_to, signal)
     dims = [dim] + ([dim2] if dim2 else [])
     fcols = ", ".join(f"{DIMS[d][0]} k{i+1}" for i, d in enumerate(dims))
     grp = ", ".join(str(i + 1) for i in range(len(dims)))
-    # what expired is open in every figure here, since nobody closed it: its own part, by the state the lists read
-    gone = f"(status IN ('open','in_progress','appealed') AND {_state_expr(_columns())}='expired')"
-    expired = f"COALESCE(SUM({gone}),0) expired_n, COALESCE(SUM(CASE WHEN {gone} THEN shortfall_cents END),0) expired_cents"
-    data = rows(f"""SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {expired},
-                           SUM(status IN ('open','in_progress','appealed')) open_n,
-                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
+    # what expired is open in every figure here, since nobody closed it, and so is what the analysis found done or accepted: each
+    # its own part, by the state the lists read. The page draws them apart from Open, and the rows go by their money without them. Which
+    # rows are kept is another matter: the ones with the most dollars, or the first left out would be those with the most that expired
+    split, live = _open_columns("who"), _still_appealable()
+    data = rows(f"""SELECT * FROM (SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {split},
                            SUM(status='resolved') resolved_n, COALESCE(SUM(CASE WHEN status='resolved' THEN recovered_cents END),0) recovered_cents,
-                           SUM(status='lost') lost_n, SUM(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL}) live_n,
-                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL} THEN shortfall_cents END),0) live_cents
-                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents DESC LIMIT ?""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
+                           SUM(status='lost') lost_n, COALESCE(SUM({live}),0) live_n, COALESCE(SUM(CASE WHEN {live} THEN shortfall_cents END),0) live_cents
+                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents DESC LIMIT ?)
+                    ORDER BY cents - expired_cents - settled_cents DESC, cents DESC""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
     # denominators: for both dimensions when the exposure table carries them, otherwise for the first only
     exp_dims = [d for d in dims if DIMS[d][1]]
     exposure: dict[tuple, dict] = {}
@@ -3941,7 +4026,7 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
         for i, d in enumerate(dims):
             if d == "provider":
                 r[f"label{i+1}"] = names.get(r[f"k{i+1}"]) or r[f"k{i+1}"] or "(no rendering provider on the remit)"
-    totals = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {expired} FROM findings WHERE {' AND '.join(fwhere)}", tuple(fparams))
+    totals = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {split} FROM findings WHERE {' AND '.join(fwhere)}", tuple(fparams))
     total_lines = one(f"SELECT SUM(lines) lines FROM exposure WHERE {' AND '.join(ewhere)}", tuple(eparams)) if has_table("exposure") else {"lines": None}
     by_clinician = "provider" in dims or (provider is not None and provider != "")
     locked = False
@@ -3968,6 +4053,120 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
             "rates_locked": locked,
             "rate_scope": {"downcoding": "office visit lines billed", "code_change": "procedure lines billed"}.get(family, "service lines billed"),
             "denominator_for": exposure_level, "dims": sorted(DIMS)}
+
+
+# --------------------------------------------------------------------------- the items behind a figure
+# Who & what ('who') and Payers & rates (its payers and its clinicians) draw every figure in parts: what can still be asked
+# for (Open), what is past every date to ask for it (Expired), and the rest. A click on a figure lists its items
+# (GET /api/findings?figure=): both read the conditions here, so the list always holds what the figure counts.
+FIGURE_BASE = {"payers": "category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0",
+               "providers": "category IN ('downcoding','bundling','denial','underpayment') AND rendering_provider_npi IS NOT NULL AND COALESCE(stale,0)=0"}
+FIGURE_KEYS = {"payer": "payer_group", "kind": "payer_kind", "npi": "rendering_provider_npi"}      # what a row of Payers & rates stands for
+FIGURE_TAKES = {"who": ("family", "status", "payer", "provider", "plan", "code", "year", "month_from", "month_to", "signal", "keys"),
+                "payers": ("payer", "kind"), "providers": ("npi",)}
+FIGURE_UNREAD = "That figure did not read. Reload the page and click it again."
+FIGURE_LONGEST = 1500               # characters: its length is checked where it is read, since Ask calls the list's route from Python
+
+
+NOBODY_CLOSED = "status IN ('open','in_progress','appealed')"
+
+
+def _settled() -> str:
+    """The analysis found that an item asks for no work: done (paid or settled) or accepted (let go), as the lists name them. Its
+    status can still be Open, since no person closed it: a page that went by the status alone counted it as money to ask for."""
+    return f"COALESCE({_state_expr(_columns())},'') IN ('done','accepted')"
+
+
+def _gone() -> str:
+    return f"COALESCE({_state_expr(_columns())},'')='expired'"
+
+
+def _still_open() -> str:
+    """Nobody closed it and it is not done or accepted: what can still be asked for, and what expired with it."""
+    return f"({NOBODY_CLOSED} AND NOT {_settled()})"
+
+
+def _still_appealable() -> str:
+    """An item of the billers, not started or started, whose own last day (the one value it takes) is still ahead. An item
+    can expire before that day (another payer answered the claim, and its window to dispute the answer closed): nothing of
+    it can be asked for any more, so it is in Expired alone. This is always a part of Open."""
+    return f"(status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {owner_work_sql()} AND NOT {_gone()} AND NOT {_settled()})"
+
+
+def _figure_parts(page: str) -> dict[str, tuple[str, list]]:
+    """Each part of a page's figures as one condition with its values: what its columns add up, and what the list behind a
+    figure holds. An item nobody closed is in exactly one of Open, Expired, Done or accepted and, on Payers & rates, For the
+    owner. Who & what counts started and sent items too; Payers & rates what nobody has started."""
+    status = NOBODY_CLOSED if page == "who" else "status='open'"
+    left = f"{status} AND NOT {_gone()} AND NOT {_settled()}"
+    parts = {"all": ("1", []), "open": (f"({left})", []), "expired": (f"({status} AND {_gone()})", []), "settled": (f"({status} AND {_settled()})", [])}
+    if page != "who":           # the owner's work is a column of its own there, in none of the open dollars beside it
+        return dict(parts, open=(f"({left} AND NOT {owner_work_sql()})", []), owner=(f"({left} AND {owner_work_sql()})", []))
+    return dict(parts, live=(_still_appealable(), [_day(0)]), paid=("status='resolved'", []), lost=("status='lost'", []))
+
+
+def _open_columns(page: str) -> str:
+    """Those parts on each row of a page, their items and dollars. open_n and open_cents hold what expired too, and the page draws
+    Open as the first less expired_n and expired_cents; then what is done or accepted (settled), and on Payers & rates the owner's."""
+    parts = {k: cond for k, (cond, _none) in _figure_parts(page).items()}
+    split = [("open", f"({parts['open']} OR {parts['expired']})")] + [(k, parts[k]) for k in ("expired", "settled", "owner") if k in parts]
+    return ", ".join(f"COALESCE(SUM({cond}),0) {name}_n, COALESCE(SUM(CASE WHEN {cond} THEN shortfall_cents END),0) {name}_cents" for name, cond in split)
+
+
+def _figure(figure: str) -> dict:
+    """`figure=` read and checked: the page, the part, and what the page was narrowed to (Who & what: the choices it asked
+    /api/breakdown with, and the row's own values as keys, [dimension, value] each). One that does not read is refused in
+    words, never answered with every item."""
+    if len(figure) > FIGURE_LONGEST:
+        raise HTTPException(400, FIGURE_UNREAD)
+    try:
+        f = json.loads(figure)
+        json.dumps(f, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        raise HTTPException(400, FIGURE_UNREAD) from None
+    page = f.get("page") if isinstance(f, dict) else None
+    keys = f.get("keys", []) if isinstance(f, dict) else []
+    fine = (isinstance(page, str) and page in FIGURE_TAKES and set(f) <= {"page", "part", *FIGURE_TAKES[page]}
+            and isinstance(f.get("part"), str) and f["part"] in _figure_parts(page)
+            and all(v is None or isinstance(v, str) for k, v in f.items() if k != "keys")
+            and isinstance(keys, list) and len(keys) <= 2
+            and all(isinstance(k, list) and len(k) == 2 and isinstance(k[0], str) and k[0] in DIMS
+                    and (k[1] is None or isinstance(k[1], str) or (type(k[1]) is int and abs(k[1]) < 10**9)) for k in keys)
+            and (page != "who" or (f.get("family") or "downcoding") in FAMILY))
+    if not fine:
+        raise HTTPException(400, FIGURE_UNREAD)
+    return f
+
+
+def _figure_sql(figure: str) -> tuple[str, list]:
+    """The items a figure counts, as one condition with its values."""
+    f = _figure(figure)
+    if f["page"] == "who":
+        where, params, _lines, _line_params = _who_where(f.get("family") or "downcoding", f.get("status") or "active", *(f.get(k) for k in FIGURE_TAKES["who"][2:-1]))
+        keys = [(DIMS[dim][0], value) for dim, value in f.get("keys", [])]
+    else:
+        where, params = [FIGURE_BASE[f["page"]]], []
+        keys = [(FIGURE_KEYS[k], f[k]) for k in FIGURE_TAKES[f["page"]] if k in f]
+    part, values = _figure_parts(f["page"])[f["part"]]
+    where += [f"({expr}) IS ?" for expr, _value in keys] + [part]       # IS: a row with no value finds the items with none
+    return "(" + " AND ".join(where) + ")", params + [value for _expr, value in keys] + values
+
+
+def _figure_split(figure: str, w: str, params: list) -> dict:
+    """A figure's list in the parts its page draws: the items and dollars of each, and for what was paid back what came."""
+    parts = {k: v for k, v in _figure_parts(_figure(figure)["page"]).items() if k in ("open", "expired", "owner", "settled")}
+    parts["paid"] = ("status='resolved'", [])
+    cols = ", ".join(f"COALESCE(SUM({cond}),0) {k}_n, COALESCE(SUM(CASE WHEN {cond} THEN {'recovered_cents' if k == 'paid' else 'shortfall_cents'} END),0) {k}_cents"
+                     for k, (cond, _none) in parts.items())
+    got = one(f"SELECT {cols} FROM findings{w}", tuple(params))
+    return {k: {"n": got[f"{k}_n"], "cents": got[f"{k}_cents"]} for k in parts}
+
+
+def _figure_part_sql(figure: str) -> str:
+    """Which of them an item is, in the page's own words, for the export: Open, Expired, For the owner, Done or accepted, or blank."""
+    parts = _figure_parts(_figure(figure)["page"])
+    return "CASE " + " ".join(f"WHEN {parts[k][0]} THEN '{word}'" for k, word in (("open", "Open"), ("expired", "Expired"), ("owner", "For the owner"), ("settled", "Done or accepted"))
+                              if k in parts) + " ELSE '' END"
 
 
 # --------------------------------------------------------------------------- one clinician must not show through a total
@@ -4044,12 +4243,12 @@ def _activity(fn, *args):
 
 
 def _written_off_summary() -> dict:
-    """Open items on the claim pages, inside their filing window, whose disputed money the biller wrote off in EMA: what
+    """Open items on the claim pages, inside their filing window and in Work now, whose disputed money the biller wrote off in EMA: what
     "Work what EMA wrote off" opens (the Worklist with handling=written_off), with the payers that hold the most."""
     if not _has_written_off():
         return {"n": 0, "cents": 0, "written_off_cents": 0, "payers": []}
     w, params = _filters(None, CLAIM_CATEGORIES, None, None, TODO_STATUSES, None, None, None, None, None, "valid", "written_off", None, None, None, True,
-                         owner="out")
+                         state="todo", owner="out")
     tot = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, COALESCE(SUM(written_off_cents),0) w, MIN(written_off_on) since FROM findings{w}", tuple(params)) or {}
     payers = rows(f"""SELECT payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
                       GROUP BY payer_group ORDER BY cents DESC, n DESC LIMIT 3""", tuple(params))
@@ -4057,12 +4256,12 @@ def _written_off_summary() -> dict:
 
 
 def _no_answer_summary() -> dict:
-    """Claims EMA shows sent and unpaid that the payer never answered (Chase the payer), as the Worklist's kind opens them,
-    and those EMA calls rejected before they reached the payer (under Fix and resubmit)."""
+    """Claims in Work now that EMA shows sent and unpaid and the payer never answered (Chase the payer), as the Worklist's kind opens
+    them, and those EMA calls rejected before they reached the payer (under Fix and resubmit)."""
     out = {}
     for name, kind, signal in (("chase", "chase", "NO_ANSWER"), ("rejected", None, "REJECTED_PRE_PAYER")):
         w, params = _filters(signal if kind is None else None, CLAIM_CATEGORIES, None, None, TODO_STATUSES, None, None, None, None, None, "valid",
-                             None, None, None, kind, True, owner="out")
+                             None, None, None, kind, True, state="todo", owner="out")
         r = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, MIN(appeal_deadline) first FROM findings{w}", tuple(params)) or {}
         out[name] = {"n": r.get("n") or 0, "cents": r.get("cents") or 0, "first_deadline": r.get("first")}
     return out
@@ -4173,7 +4372,7 @@ def _brief() -> dict:
     from . import insights
     conn = db()
     try:
-        out = insights.brief(conn)
+        out = insights.brief(conn, live=_state_sql("todo", _columns(), runtime.practice_today()))
     finally:
         conn.close()
     if out.get("ready"):
@@ -4343,6 +4542,7 @@ STATE_TILES = (
     ("waiting", "waiting", None),               # a person or EMA shows the work was done: waiting on the payer
     ("followup_due", "followup_due", None),     # waiting, and its follow-up day has come
     ("done", "done", None), ("accepted", "accepted", None), ("st_expired", "expired", None), ("cant_check", "cant_check", None),
+    ("longer", "expired", "longer"),            # of the expired, those a longer window of the payer's may still cover
     ("skin_policy", "skin_policy", None),       # the items the owner's skin substitute policy holds: a flag of their own
     ("traced", "traced", None),                 # of the waiting, those held because something happened on their claims
 )
@@ -4576,8 +4776,14 @@ def activity_calculator(provider: str = Query("mohs", pattern=r"^[A-Za-z0-9:_-]{
     """What one clinician's schedule is worth at each payer's rates (remitwatch.calculator): the schedule now, per clinic
     day, how it turns into billed codes, each payer's rate and Medicare's, and what was allowed. The page does the
     arithmetic as the sliders move. Owner only: it is one named clinician's money."""
+    return _calculated(provider, month_from, month_to, months)
+
+
+def _calculated(*asked) -> dict:
+    """The Calculator's answer (remitwatch.calculator) for the tab and for Ask: its open findings are those that can still be asked
+    for, as the lists read an item's state."""
     from . import calculator
-    return _activity(calculator.calculator, provider, month_from, month_to, months)
+    return _activity(lambda conn, *of: calculator.calculator(conn, *of, live=(f"NOT {_settled()} AND NOT {_gone()}", ())), *asked)
 
 
 @app.get("/api/activity/asc_rule")
@@ -4854,12 +5060,14 @@ def progress(_: str = Depends(require_auth)):
     # and a report that the item was listed by mistake is its own row ('reported'), never paid or worked
     out["pipeline"] = rows(f"SELECT CASE WHEN {DONE_SQL} THEN 'done' WHEN {reported} THEN 'reported' ELSE status END status, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, "
                            f"COALESCE(SUM(recovered_cents),0) recovered_cents FROM findings WHERE {MONEY} AND {billers} GROUP BY 1")
-    # window open and window closed, counted as the Worklist's tiles count them (the billers' items: the routine-rate
-    # patterns are the owner's work, counted in owner_work), so the figures here are the ones a click on those tiles lists
+    # window open and window closed, counted as the Worklist counts them under the same states (the billers' items: the routine-rate
+    # patterns are the owner's work, counted in owner_work): what can still be got back is never an item done or accepted, nor one
+    # past every date by its state while its own is ahead (_gone). The two are the states window_open and window_closed (STATE_FILTERS):
+    # every item nobody finished is in one of them. Each card opens its own list (features.js KPI_GO)
     token = _WINDOWS_MEMO.set({})
     try:
-        out["live"] = _bucket(CLAIM_CATEGORIES, None, TODO_STATUSES, "valid")
-        out["expired"] = _bucket(CLAIM_CATEGORIES, None, TODO_STATUSES, "expired")
+        out["live"] = _bucket(CLAIM_CATEGORIES, None, TODO_STATUSES, None, state="window_open")
+        out["expired"] = _bucket(CLAIM_CATEGORIES, None, TODO_STATUSES, None, state="window_closed")
         out["owner_work"] = _owner_work_figure()        # the owner's open questions: never in the two figures above
     finally:
         _WINDOWS_MEMO.reset(token)
@@ -4872,8 +5080,9 @@ def progress(_: str = Depends(require_auth)):
     out["by_payer"] = rows(f"""SELECT payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, SUM({paid}) resolved_n,
                                       COALESCE(SUM(CASE WHEN {paid} THEN recovered_cents END),0) recovered_cents,
                                       SUM(status='lost') lost_n, SUM(({working}) AND NOT {own}) working_n,
-                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') AND NOT {own} THEN shortfall_cents END),0) open_cents,
-                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {own} THEN shortfall_cents END),0) live_cents,
+                                      COALESCE(SUM(CASE WHEN {_still_open()} AND NOT {own} THEN shortfall_cents END),0) open_cents,
+                                      COALESCE(SUM(CASE WHEN {_still_open()} AND NOT {own} AND {_gone()} THEN shortfall_cents END),0) expired_cents,
+                                      COALESCE(SUM(CASE WHEN {_still_appealable()} THEN shortfall_cents END),0) live_cents,
                                       ROUND(AVG(CASE WHEN {paid} AND recovered_date IS NOT NULL THEN julianday(recovered_date) - julianday(payment_date) END)) avg_days
                                FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL
                                GROUP BY 1 HAVING n >= 25 ORDER BY cents DESC LIMIT 30""", (_day(0),))
@@ -5165,7 +5374,7 @@ def appeals_build(request: Request, finding_id: str = Form(...), text: str = For
         raise HTTPException(400, "attach the visit note or paste its text")
     if len(text) > 2_000_000:
         raise HTTPException(413, "pasted text is too long")
-    detail = finding_detail(finding_id, "ok")
+    detail = _letter_detail(finding_id)
     raw_claim = one("SELECT * FROM claims WHERE claim_key=?", (detail["finding"].get("claim_key"),)) if detail["finding"].get("claim_key") else None
     name = file.filename if (file is not None and data) else ""
     ident = _note_identity(detail, raw_claim, name, data, text or None)
@@ -5442,7 +5651,7 @@ def appeals_from_ema(body: dict = Body(default={}), _: str = Depends(require_aut
     fid = str(body.get("finding_id") or "")
     if not re.fullmatch(r"[A-Za-z0-9:_\-.]{1,120}", fid):
         raise HTTPException(400, "finding_id is required")
-    detail = finding_detail(fid, "ok")
+    detail = _letter_detail(fid)
     f = detail["finding"]
     if not f.get("claim_key"):
         raise HTTPException(400, "This item is not tied to one claim, so it has no visit note to read.")
@@ -5916,13 +6125,20 @@ def _packet_problem(packet_id: str | None, f: dict, first: bool = False) -> str 
     """Why a stored packet must not be faxed as it is (it can be built again, or a person takes it), or None: the uploaded
     note it rests on was taken back or matched to a visit again since it was built; or Claude's review in it was written
     before its quotations were checked against the note. first: before its first fax, another note uploaded for the visit
-    since counts too (the packet is built again, and a person picks when two notes fit)."""
+    since counts too (the packet is built again, and a person picks when two notes fit), and so does a letter that does not
+    name the payer's longer window its item goes under (states.longer_worked)."""
     meta = _packet_meta(packet_id) if packet_id else None
     if not meta:
         return "The packet cannot be found."
     a = meta.get("analysis") or {}
     if a.get("mode") == "ai" and "quote_check" not in a:
         return "It was built before Claude's quotations were checked against the note."
+    if first:
+        from .states import longer_worked
+        named = (longer_worked(f) or {}).get("letter")
+        if named and named not in " ".join(str((_stored_packet(packet_id) or {}).get("letter") or "").split()):
+            # built while the shorter window was open: the payer's clerk would file it as late
+            return "Its letter does not name the longer window it goes under now."
     if runtime.serverless() or not has_table("uploaded_notes") or meta.get("mode") == "letter":
         return None         # notes are uploaded on a server only; a letter on the payer's own rate rests on no note
     built, sha = meta.get("created_at") or "", meta.get("note_sha256")
@@ -6611,14 +6827,26 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
     item marked Sent. What cannot go comes back held, with why and what to do. A packet built earlier is reused (one
     built without the review is built again when the review can now run, and so is one whose note was taken back since);
     rebuild: build it again anyway. stale_ok: a person checked in EMA that it is still unpaid although the remittances are
-    behind; confirmed: a person checked in EMA that the higher code went out on the claim. An item whose appeal never got
-    through (every try failed) can be sent again, to the number saved now."""
+    behind; confirmed: a person checked in EMA that the higher code went out on the claim; plan_checked: a person checked that
+    the payer's longer window covers an item past its own (states.longer_open). An item whose appeal never got through (every
+    try failed) can be sent again, to the number saved now."""
     from . import fax
     user = acting(request, user)            # the fax, the note check and the Sent are kept under the person's own name
     fid = str(body.get("finding_id") or "")
     if not re.fullmatch(FAX_KEY, fid):
         raise HTTPException(400, "finding_id is required")
     detail = finding_detail(fid, "ok")
+    # past every window its remittance proves, a longer one of the payer's may still cover it: one item a person sends goes under
+    # that window once they say they checked the plan (plan_checked, or their Started once the others had closed). Never in bulk:
+    # BULK_RULE takes no item past its own day
+    from .states import legal_route, longer_open, longer_taken, under_longer
+    was = detail["finding"]
+    read, beyond = under_longer(was, _day(0)), None
+    if read is not was:
+        # its state as the lists read it: a status set since the newest run decides it (a Started the run handed on is older)
+        listed = dict(was, work_state=_status_state(was)) if str(was.get("status_changed_at") or "") > (_run_anchor() or "~") else was
+        beyond = None if longer_taken(listed) else longer_open(read, _day(0))
+        detail["finding"] = read
     f = detail["finding"]
     kind = _letter_kind(f)
     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
@@ -6671,11 +6899,26 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
                     .get(kind, "This one is not an appeal."))
     if f.get("status") not in ("open", "in_progress") and not again:
         return dict(out, status="skipped", reason=f"It is {STATUS_WORDS.get(f.get('status'), f.get('status'))}.")
+    # the safe date (appeal_deadline) is what a bulk send keeps to (BULK_RULE); one item a person sends goes until the last
+    # window closes: the payer's own limit (legal_deadline) when it is later (orchestrator decision 2), or a later window that
+    # takes this letter, which its row and its panel are dated by (late_until; the longer window a person checked is one)
+    today = _day(0)                 # open until midnight where the practice is
+    own_limit, later = (f.get("legal_deadline") or "")[:10], legal_route(f)
+    if later and later.get("process") == "corrected":
+        # an appeal whose payer's corrected-claim limit is the day kept: the appeal goes until its own last day only, never
+        # up to the corrected claim's (the release review, story_export-1); past it only a corrected claim can go. A corrected
+        # claim's item keeping its payer's dispute window keeps it: what is faxed past its limit is that dispute
+        own_limit = str(later.get("own_limit") or "")[:10]
+    late = str(f.get("late_until") or "")[:10] if f.get("late_kind") == "appeal" else ""
+    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], *(() if body.get("bulk") else (own_limit, late))) if d), default="")
     # a payer that files no faxed request at the first level (CGS): a person files it on the payer's portal or by mail. An
     # item whose window has closed is told that instead, below
     route = fax.no_fax(f.get("payer_group"), 1, f.get("payer_name"))
-    if route and not (f.get("appeal_deadline") and f["appeal_deadline"] < _day(0)):
+    if route and not (last and last < today):
         return held("no_fax_route", route)
+    if beyond and body.get("plan_checked") is not True:
+        return held("check_plan", f"Not sent yet: {beyond['words']} {beyond['how']} If it covers this item, press \"The longer window covers it: "
+                                  "fax it\".", until=beyond["until"])
     # remittances that stopped coming: anything could have been paid since, and a paid claim must not be appealed. Only a
     # person's "still unpaid in EMA" passes this: it says nothing about which code went out (the check below). In bulk that
     # answer covers many items at once, so EMA's own sign of a payment after the denial, or of no balance left, still holds
@@ -6707,17 +6950,6 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         billed = ev.get("billed_code") or ev.get("charge_implies") or "the higher level"
         return held("check_code", f"The remittance does not say the payer changed the code. Check in EMA that {billed} went out on the claim, "
                                   "then press \"It went out as billed: fax it\" in the item.")
-    # the safe date (appeal_deadline) is what a bulk send keeps to (BULK_RULE); one item a person sends goes until the last
-    # window closes: the payer's own limit (legal_deadline) when it is later (orchestrator decision 2)
-    today = _day(0)                 # open until midnight where the practice is
-    from .states import legal_route
-    own_limit, later = (f.get("legal_deadline") or "")[:10], legal_route(f)
-    if later and later.get("process") == "corrected":
-        # an appeal whose payer's corrected-claim limit is the day kept: the appeal goes until its own last day only, never
-        # up to the corrected claim's (the release review, story_export-1); past it only a corrected claim can go. A corrected
-        # claim's item keeping its payer's dispute window keeps it: what is faxed past its limit is that dispute
-        own_limit = str(later.get("own_limit") or "")[:10]
-    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], "" if body.get("bulk") else own_limit) if d), default="")
     if last and last < today:
         which = "the payer's own limit" if last != (f.get("appeal_deadline") or "")[:10] else "its filing window"
         return held("expired", f"Not sent: {which} closed on {last}.")

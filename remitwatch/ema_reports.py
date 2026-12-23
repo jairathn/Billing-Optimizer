@@ -1338,10 +1338,20 @@ def medicaid_payer(conn: sqlite3.Connection, ema_payer: str | None) -> bool:
     payer_group_of (the owner's aliases, the learned ones, then the payer name rules) is Medicaid; or the name names a
     Medicaid plan by itself (codes.names_medicaid_plan: the word Medicaid in any spelling the rules know, or a Medicaid
     brand); or it carries the words the audit has always read so (_MEDICAID_WORDS). Medicaid pays a second payer's share
-    only up to its own rate, and its member cannot be billed: no second payer's money to chase."""
+    only up to its own price, and its member cannot be billed: a share left beside the first payer's payment is no money to
+    chase, and one the first payer paid nothing on is worth what Medicaid pays for the service."""
     name = str(ema_payer or "")
     return (payer_group_of(conn, name)[1] == "medicaid" or codes.names_medicaid_plan(name)
             or bool(_MEDICAID_WORDS.search(name.upper())))
+
+
+def medicaid_group(conn: sqlite3.Connection, ema_payer: str | None) -> str:
+    """The payer group of a second payer that is a Medicaid plan (medicaid_payer), by which its price, its filing limit and the
+    words name it: its own by payer_group_of where that is a Medicaid group; else the one that plan's own remittances come
+    under (codes.payer_group_kind with Medicaid's filing indicator): EMA's 'Humana Healthy Horizons' is Humana's Medicaid
+    plan, whose prices and limits are never those of Humana's commercial plans."""
+    group, kind = payer_group_of(conn, ema_payer)
+    return group if kind == "medicaid" else codes.payer_group_kind(ema_payer, "MC")[0]
 
 
 def learn_payer_aliases(conn: sqlite3.Connection) -> dict:

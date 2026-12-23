@@ -2132,6 +2132,286 @@ def test_a_payment_made_twice_beside_a_takeback_of_other_money_is_still_an_overp
     assert (s["twice_n"], s["twice_cents"], s["overpaid_n"]) == (1, 9000, 1), s
 
 
+@pytest.mark.parametrize("took,ema_took,want", [(90, 0, {}), (90, 90, {"missing": 9000}), (40, 0, {"overpaid": 5000}), (90, 40, {"missing": 4000})],
+                         ids=["all_of_it", "ema_posted_the_takeback", "a_part_of_it", "ema_posted_a_part_of_the_takeback"])
+@pytest.mark.parametrize("before", [False, True], ids=["since_the_second", "between_the_two"])
+def test_a_payment_whose_twin_the_payer_recouped_was_never_paid_twice(world, tmp_path, took, ema_took, want, before):
+    """The payer paid the visit $90 twice, EMA holding the first, and recouped one of the two on another check (PLB WO naming the
+    claim). The second was called an overpayment to refund, after the payer had already taken it back: the practice would have
+    paid it back twice. What the payer did not take is still paid twice, and what EMA took back of the first is to post."""
+    store, lg = world
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    on = "2026-03-10" if before else "2026-03-28"
+    remit(store, trace=F.check_no(4), paid_on=on, claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), took)])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
+            pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    if ema_took:
+        rows.append(pay(F.link_no(1), F.check_no(4), -ema_took, posted=D(2026, 3, 30)))
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    lists = [("overpaid" if r.startswith("overpaid") else "missing", c) for r, c in got(store, tk)]
+    assert lists == list(want.items()), said(store, tk)
+    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]       # the weekly self-audit's own reading
+    assert (j["missing"], j["overpaid"]) == (want.get("missing", 0), want.get("overpaid", 0)), j
+    assert j["kept"] + j["taken_back"] == 9000 and j["taken_back"] == took * 100 - want.get("missing", 0), j
+
+
+def test_a_difference_the_payer_paid_and_took_back_again_is_no_refund(world, tmp_path):
+    """The payer paid a claim's two services $90 and $80, answered it again for less, then once more in full with only the
+    difference, $30, in the money (its lines say $90 and $80, the claim what was paid before). Later it recouped $30 naming the
+    claim. EMA holds the first payment: nothing is to post, and nothing is owed back."""
+    store, lg = world
+    full = _visit_biopsy(90, 80)
+    remit(store, trace=F.check_no(1), paid_on="2026-01-05", claims=[full])
+    remit(store, trace=F.check_no(2), paid_on="2026-02-20", claims=[dict(_visit_biopsy(75, 65), paid=0, claim_adj=[("CO", "B13", 140)])])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-10", claims=[dict(full, paid=30, claim_adj=[("CO", "B13", 140)])])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), 30)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), charge(F.link_no(2), patient=1), later(),
+            pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 1, 7)), pay(F.link_no(1), F.check_no(1), 80, cpt="11102", posted=D(2026, 1, 7)),
+            pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    assert got(store, tk) == [], said(store, tk)
+    assert summary(store)["overpaid_n"] == 0, summary(store)
+
+
+def test_what_the_payer_recouped_of_one_service_hides_nothing_of_another(world, tmp_path):
+    """The payer paid a visit $90 and a biopsy $80 on one remittance and the visit's $90 on an earlier one, then recouped $40
+    naming the claim. EMA holds the first payment alone: $50 of the visit is paid twice, and all of the biopsy's $80 is to post."""
+    store, lg = world
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_visit_biopsy(90, 80)])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), 40)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), charge(F.link_no(2), patient=1), later(),
+            pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)), pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]
+    assert (j["missing"], j["overpaid"], j["taken_back"]) == (8000, 5000, 4000), j
+
+
+def test_an_older_takeback_in_ema_is_not_the_one_of_the_payment_recouped_since(world, tmp_path):
+    """Before the two payments of $90 the payer had paid the visit once and reversed it, both posted in EMA. The recoupment
+    since took one of the two back, and EMA has not posted it: nothing is to post and nothing is owed. The older takeback in
+    EMA is the older payment's, never this one's."""
+    store, lg = world
+    remit(store, trace=F.check_no(6), paid_on="2026-01-05", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(5), paid_on="2026-01-20", claims=[_cl(1, -90, "22")])
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), 90)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later(), pay(F.link_no(1), F.check_no(6), 90, posted=D(2026, 1, 7)),
+            pay(F.link_no(1), F.check_no(5), -90, posted=D(2026, 1, 22)), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
+            pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    assert got(store, tk) == [] and summary(store)["overpaid_n"] == 0, said(store, tk)
+
+
+def test_an_older_takeback_a_person_posted_late_is_not_the_one_of_the_payment_recouped_since(world, tmp_path):
+    """The same, the older takeback posted in EMA only after the next payment had come (a person posts a takeback late): it is
+    still the older payment's. It was read as the recoupment's own posting, and $90 the payer had already taken back was
+    asked to be posted."""
+    store, lg = world
+    remit(store, trace=F.check_no(6), paid_on="2026-01-05", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(5), paid_on="2026-02-20", claims=[_cl(1, -90, "22")])
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), 90)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later(), pay(F.link_no(1), F.check_no(6), 90, posted=D(2026, 1, 7)),
+            pay(F.link_no(1), F.check_no(5), -90, posted=D(2026, 3, 4)), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
+            pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    assert got(store, tk) == [] and summary(store)["overpaid_n"] == 0, said(store, tk)
+
+
+@pytest.mark.parametrize("with_it", [False, True], ids=["on_another_remittance", "beside_the_recoupment"])
+def test_the_takeback_of_another_service_is_not_the_one_of_the_payment_recouped_since(world, tmp_path, with_it):
+    """The payer paid a visit $90 and a biopsy $80 and took the biopsy back, which EMA posted. It recouped the visit's $90 naming
+    the claim (on the remittance that took the biopsy back, or later), which EMA has not posted, and paid the visit again. The
+    payer left $90 and EMA holds $90: nothing is to post."""
+    store, lg = world
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_visit_biopsy(90, 80)])
+    back, took = _cl(1, -80, "22", code="11102"), [("WO", F.claim_id(1), 90)]
+    remit(store, trace=F.check_no(5), paid_on="2026-03-10", claims=[_cl(2, 200), back], plb=took if with_it else ())
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    if not with_it:
+        remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=took)
+    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), charge(F.link_no(2), patient=1), later(),
+            pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)), pay(F.link_no(1), F.check_no(1), 80, cpt="11102", posted=D(2026, 3, 3)),
+            pay(F.link_no(1), F.check_no(5), -80, cpt="11102", posted=D(2026, 3, 12)), pay(F.link_no(2), F.check_no(5), 200, patient=1, posted=D(2026, 3, 12))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    assert got(store, tk) == [], said(store, tk)
+    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]
+    assert (j["missing"], j["overpaid"], j["taken_back"]) == (0, 0, 9000), j
+
+
+def test_a_recoupments_posting_is_its_own_where_its_remittance_also_reversed_a_refusal_of_the_visit(world, tmp_path):
+    """The payer paid the visit $90 and refused a copy of it as a duplicate. On one remittance it then took that refusal back ($0)
+    and recouped the $90, which EMA posted there; later it paid the visit again. EMA holds nothing of the $90 the payer left: it is
+    to post. (The remittance reversed the same visit too, so the posting read as the reversal's, and the $90 was on no list.)"""
+    store, lg = world
+    refused, undone = ({"pcn": F.claim_id(1), "status": st, "lines": [ln("99213", c, 0, [("CO", "18", c)])]} for st, c in (("1", 150), ("22", -150)))
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(2), paid_on="2026-03-05", claims=[refused])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-10", claims=[_cl(2, 120), undone], plb=[("WO", F.claim_id(1), 90)])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
+            pay(F.link_no(1), F.check_no(4), -90, posted=D(2026, 3, 12)), pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 12))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]
+    assert (j["missing"], j["overpaid"], j["taken_back"]) == (9000, 0, 0), j
+    assert got(store, tk) == [("post_payment", 9000)], said(store, tk)
+
+
+@pytest.mark.parametrize("hand", [D(2026, 3, 30), D(2026, 3, 22)], ids=["after the recoupment", "before it"])
+def test_a_takeback_a_person_posted_by_hand_leaves_the_money_to_post_whatever_its_day(world, tmp_path, hand):
+    """EMA took the visit's $90 back under a number no 835 carries: EMA holds nothing of the $90 the payer left, so it is to post, on
+    whatever day the person posted it (one posted before the recoupment's own day hid the $90)."""
+    store, lg = world
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), 90)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
+            pay(F.link_no(1), "HAND-1", -90, posted=hand), pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]
+    assert (j["missing"], j["taken_back"]) == (9000, 0) and got(store, tk) == [("post_payment", 9000)], j
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["ema lacks both", "ema holds the last"])
+def test_one_recoupment_explains_one_of_two_payments_made_again(world, tmp_path, held):
+    """The payer paid the visit $90 three times and recouped it once: $180 stands. EMA holds the first alone: one $90 is paid
+    twice and is listed once (each of the other two took the recoupment as its own, so it was on no list). Where EMA holds the
+    last one too, it holds all the payer left, and nothing is to send back or to post."""
+    store, lg = world
+    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
+    second = remit(store, trace=F.check_no(3), paid_on="2026-03-10", claims=[_cl(1, 90)])
+    third = remit(store, trace=F.check_no(5), paid_on="2026-03-20", claims=[_cl(1, 90)])
+    remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(2, 120)], plb=[("WO", F.claim_id(1), 90)])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
+            pay(F.link_no(2), F.check_no(4), 120, patient=1, posted=D(2026, 3, 30))]
+    if held:
+        rows.append(pay(F.link_no(1), F.check_no(5), 90, posted=D(2026, 3, 22)))
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
+    run(store)
+    lists = [("overpaid" if r.startswith("overpaid") else "missing", c) for tk in (second, third) for r, c in got(store, tk)]
+    assert lists == ([] if held else [("overpaid", 9000)]), (said(store, second), said(store, third))
+
+
+# A payment made again whose twin the payer recouped: what is to post is what the payer left on the line and EMA does not hold, as sums
+# (ema_checks._held_since), however the payer recovered the money and however EMA's takeback was posted (the readers of 23 Dec 2026: a
+# takeback was told by its day and its number, and money to post left the list without a word). {case: (remittances: (check, day, what each
+# paid on the claim's codes, what its PLB took of the claim), EMA's postings on the claim: (check or a number no 835 carries, dollars, code, the
+# payer where it is another), what is listed of which)}
+V, B = "99213", "11102"
+ONE, TWO = (1, "2026-03-01", {V: 90}, ()), (3, "2026-03-20", {V: 90}, ())
+MADE_AGAIN = {
+    "recovered over two checks": ([ONE, TWO, (4, "2026-03-28", {}, [("WO", 50)]), (6, "2026-04-05", {}, [("WO", 40)])],
+                                  [(1, 90, V), (4, -50, V), (6, -40, V)], {3: [("post_payment", 9000)]}),
+    "recovered in part over two checks": ([ONE, TWO, (4, "2026-03-28", {}, [("WO", 50)]), (6, "2026-04-05", {}, [("WO", 30)])],
+                                          [(1, 90, V), (4, -50, V), (6, -30, V)], {3: [("post_payment", 8000)]}),
+    "carried to a later check, posted where it was announced": (
+        [ONE, TWO, (4, "2026-03-28", {}, [("WO", 90), ("FB", -90)]), (6, "2026-04-05", {}, [("FB", 90)])], [(1, 90, V), (4, -90, V)], {3: [("post_payment", 9000)]}),
+    "carried in part, each check posted at what it took": (
+        [ONE, TWO, (4, "2026-03-28", {}, [("WO", 90), ("FB", -40)]), (6, "2026-04-05", {}, [("FB", 40)])],
+        [(1, 90, V), (4, -50, V), (6, -40, V)], {3: [("post_payment", 9000)]}),
+    "posted under another check of the payer": ([ONE, TWO, (8, "2026-03-24", {}, ()), (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V), (8, -90, V)],
+                                                {3: [("post_payment", 9000)]}),
+    "posted under this payment's own check, alone": ([ONE, (3, "2026-03-20", {V: 90}, [("WO", 90)])], [(1, 90, V), (3, -90, V)], {3: [("post_payment", 9000)]}),
+    "three payments, two recoupments, the second posted": (
+        [ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)]), (6, "2026-04-05", {}, [("WO", 90)])], [(1, 90, V), (6, -90, V)],
+        {3: [("post_payment", 9000)]}),
+    "the same, ema holding the first two": (
+        [ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)]), (6, "2026-04-05", {}, [("WO", 90)])],
+        [(1, 90, V), (2, 90, V), (6, -90, V)], {1: [], 2: [], 3: []}),
+    "another service's part of the recoupment posted": ([(1, "2026-03-01", {V: 90, B: 80}, ()), TWO, (4, "2026-03-28", {}, [("WO", 170)])],
+                                                        [(1, 90, V), (1, 80, B), (4, -80, B)], {1: [], 3: []}),
+    "each of the two recouped in part or in full, a part of it posted": (
+        [ONE, TWO, (4, "2026-03-28", {}, [("WO", 90)]), (6, "2026-04-05", {}, [("WO", 40)])], [(1, 90, V), (4, -60, V)], {3: [("post_payment", 2000)]}),
+    "a part of it posted by hand": ([ONE, TWO, (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V), (4, -90, V), ("HAND-2", 50, V)], {3: [("post_payment", 4000)]}),
+    "the recoupment posted on the claim's other line": ([(1, "2026-03-01", {V: 90, B: 80}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])],
+                                                        [(1, 90, V), (1, 80, B), (4, -90, B)], {1: [], 3: [("post_payment", 9000)]}),
+    "the second insurer's share on the line": ([ONE, TWO, (4, "2026-03-28", {}, [("WO", 90)]), (12, "2026-04-02", {V: 20}, (), "TESTCARE HEALTH")],
+                                               [(1, 90, V), (4, -90, V), (12, 20, V, "commercial")], {3: [("post_payment", 9000)]}),
+    "the last of three posted in part": ([ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V), (3, 50, V)],
+                                         {2: [("overpaid_wait", 4000)], 3: []}),
+    "the last of three withheld on its own check": ([ONE, (2, "2026-03-10", {V: 90}, ()), (3, "2026-03-20", {V: 90}, [("J1", 90)]),
+                                                     (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V)], {2: [], 3: []}),
+    "the last of three reversed by the payer, one more recouped": (
+        [ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (5, "2026-03-25", {V: -90}, ()), (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V)], {2: []}),
+    "the same, the recoupment posted": (
+        [ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (5, "2026-03-25", {V: -90}, ()), (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V), (4, -90, V)],
+        {2: [], 3: [("post_payment", 9000)]}),
+    "the last of three reversed by the payer, a part of another recouped and posted": (
+        [ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (5, "2026-03-25", {V: -90}, ()), (4, "2026-03-28", {}, [("WO", 40)])], [(1, 90, V), (4, -40, V)],
+        {2: [("overpaid_wait", 5000)], 3: [("post_payment", 9000)]}),
+    "the first of three reversed by the payer, the recoupment posted": (
+        [ONE, (5, "2026-03-05", {V: -90}, ()), (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])],
+        [(1, 90, V), (5, -90, V), (2, 90, V), (4, -90, V)], {1: [], 2: [], 3: [("post_payment", 9000)]}),
+    "the same, the recoupment not posted": (
+        [ONE, (5, "2026-03-05", {V: -90}, ()), (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])],
+        [(1, 90, V), (5, -90, V), (2, 90, V)], {1: [], 2: [], 3: []}),
+    "the same, the first and its reversal left out": (
+        [ONE, (5, "2026-03-05", {V: -90}, ()), (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])],
+        [(2, 90, V), (4, -90, V)], {1: [("post_payment", 9000)], 2: [], 3: []}),
+}
+
+
+@pytest.mark.parametrize("case", MADE_AGAIN)
+def test_what_the_payer_left_of_a_payment_made_again_is_listed_as_far_as_ema_lacks_it(world, tmp_path, case):
+    store, lg = world
+    sends, books, want = MADE_AGAIN[case]
+    tks, days, rows = {}, {}, [charge(F.link_no(1))] + [charge(F.link_no(1), cpt=B)] * any(B in x[2] for x in sends) + [later()]
+    for n, day, paid, plb, *second in sends:
+        days[n] = on = D.fromisoformat(day)
+        claim = {"pcn": F.claim_id(1), "status": "22" if min(paid.values(), default=0) < 0 else "2" if second else "1",
+                 "lines": [ln(c, 150 if d > 0 else -150, d, [("CO", "45", 150 - d if d > 0 else -150 - d)]) for c, d in paid.items()]}
+        if not paid:        # a recoupment's check pays another patient's visit, of a day and a code of its own
+            last, first = F.x12_name(2)
+            claim = {"pcn": F.claim_id(9), "last": last, "first": first, "lines": [ln("99212", 90, 50, [("CO", "45", 40)], svc=day)]}
+            rows += [charge(F.link_no(9), "99212", 90, patient=2, svc=on), pay(F.link_no(9), F.check_no(n), 50, "99212", patient=2, svc=on, posted=on)]
+        tks[n] = remit(store, trace=F.check_no(n), paid_on=day, claims=[claim], plb=[(why, F.claim_id(1), d) for why, d in plb],
+                       payer=(second or ["BLUE CROSS TEST"])[0])
+    rows += [pay(F.link_no(1), F.check_no(n) if isinstance(n, int) else n, d, cpt=c, posted=days.get(n, D(2026, 4, 2)), payer=F.PAYERS[(by or ["bcbs"])[0]])
+             for n, d, c, *by in books]
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store)
+    # (EMA's claim is known to be the bill's: where it is not, any payment reads as not posted)
+    assert store.conn.execute("SELECT conflict FROM ema_link_map WHERE link = ?", (F.link_no(1),)).fetchone()[0] == 0
+    assert {n: got(store, tks[n]) for n in want} == want, {n: said(store, t) for n, t in tks.items()}
+    judged = ec._claims_unposted(store.conn, [{"tk": tks[n], "paid_on": str(days[n])} for n in want])       # the weekly self-audit's own reading
+    both = {n: [sum(c for r, c in on if (r == "post_payment") is post) for post in (True, False)] for n, on in want.items()}
+    if case == "recovered in part over two checks":
+        both[3][1] = 1000       # EMA holds $10 the payer paid twice, beside the $80 to post: one item, of what is to do first
+    assert {n: [judged[tks[n]]["missing"], judged[tks[n]]["overpaid"]] for n in want} == both, judged
+
+
+@pytest.mark.parametrize("which", ["the first", "the last"])
+def test_a_remittance_short_on_another_claim_still_holds_the_visit_it_posted(world, tmp_path, which):
+    """The payer paid the visit $90 again, EMA holding it already, and the remittance of the payment EMA holds also paid another patient $70 EMA
+    never posted. That remittance is judged itself, and what EMA holds of it was not seen: the visit's second payment was asked to be posted
+    too. With a third payment and one recoupment, EMA holding the first and the last, it holds all the payer left of the visit."""
+    store, lg = world
+    both = [_cl(1, 90), _cl(2, 70)]
+    sends = [(1, "2026-03-01", both), (3, "2026-03-20", [_cl(1, 90)])] if which == "the first" else \
+        [(1, "2026-03-01", [_cl(1, 90)]), (2, "2026-03-10", [_cl(1, 90)]), (3, "2026-03-20", both)]
+    tks = {n: remit(store, trace=F.check_no(n), paid_on=day, claims=claims) for n, day, claims in sends}
+    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), charge(F.link_no(3), patient=2), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3))]
+    if which == "the last":
+        remit(store, trace=F.check_no(4), paid_on="2026-03-28", claims=[_cl(3, 120)], plb=[("WO", F.claim_id(1), 90)])
+        rows += [pay(F.link_no(1), F.check_no(3), 90, posted=D(2026, 3, 22)), pay(F.link_no(3), F.check_no(4), 120, patient=2, posted=D(2026, 3, 30))]
+    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
+    run(store)
+    want = {1: [("post_payment", 7000)], 3: [("overpaid_wait", 9000)]} if which == "the first" else {2: [], 3: [("post_payment", 7000)]}
+    assert {n: got(store, tks[n]) for n in want} == want, {n: said(store, t) for n, t in tks.items()}
+
+
 # ------------------------- a posting under a number no 835 carries, on a line only another payment of the claim paid (K8)
 @pytest.mark.parametrize("first", ["no_trace", "traced"])
 @pytest.mark.parametrize("ema,want", [({"99213": 90}, 8000), ({"99213": 90, "11102": 80}, 0), ({"99213": 170}, 0), ({}, 8000)],

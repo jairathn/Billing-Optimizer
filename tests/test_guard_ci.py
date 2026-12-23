@@ -72,18 +72,33 @@ def recoup(store, trace, day, ref, dollars):
 
 def test_k10_the_first_payment_taken_back_after_the_corrected_claim_paid_is_no_work(world):
     """The cluster's test: the payer withheld the original's $888.48 naming the claim after the corrected claim paid
-    $1,000.34. The services the recoupment took back (the original's 17311 and 14040, netted per service, never the day)
-    still net the corrected claim's payments of them, $922.78: no item to work (it was 'Overpayment recovery of $888.48')."""
+    $1,000.34. It took the original's two payments, 17311's and 14040's, each to the cent. Both services still hold the corrected
+    claim's payment, so nothing is listed of it (it was 'Overpayment recovery of $888.48'), and the run counts it by its name."""
     store, _lg = world
     svc, cid = D(2026, 1, 5), F.claim_id(1)
     first_and_corrected(store, cid, svc)
     recoup(store, "880000103", svc + dt.timedelta(days=69), f"PC100 {cid}", 888.48)
+    det = run(store, today="2026-09-01")
+    assert items(store, "TAKEBACK") == [], brief(items(store, "TAKEBACK"))
+    assert sorted((p["procedure_code"], cents, str(p["payment_date"])) for p, _d, cents, _e in det.plb_took) == [
+        ("14040", 60673, "2026-01-16"), ("17311", 28175, "2026-01-16")]
+    assert (det.ema_counts["takeback_on_its_services"], det.ema_counts["takeback_on_its_services_cents"]) == (1, 88848), det.ema_counts
+
+
+def test_k10_a_part_of_the_first_payment_taken_back_after_the_corrected_claim_paid_is_no_work(world):
+    """The same recoupment at $850.00, which is no payment of the claim: it keeps a listing of its own. The services it took from (the
+    original's 17311 and 14040, netted per service, never the day) still net more than the corrected claim's payments of
+    them, $922.78: done, with the netting as its proof."""
+    store, _lg = world
+    svc, cid = D(2026, 1, 5), F.claim_id(1)
+    first_and_corrected(store, cid, svc)
+    recoup(store, "880000103", svc + dt.timedelta(days=69), f"PC100 {cid}", 850.00)
     run(store, today="2026-09-01")
     assert listed(store, "TAKEBACK") == [], brief(items(store, "TAKEBACK"))
     done = items(store, "TAKEBACK")
     assert done and all((r["work_state"], r["state_rule"]) == ("done", "takeback_netted") for r in done), brief(done)
     ev = json.loads(done[0]["evidence"])["netted"]
-    assert (ev["kind"], ev["net_cents"], ev["full_cents"], ev["processings"]) == ("835", 92278, 92278, 2), ev
+    assert (ev["kind"], ev["net_cents"], ev["full_cents"], ev["processings"]) == ("835", 96126, 92278, 2), ev
     assert ev["codes"] == ["14040", "17311"] and ev["services"] == 2, ev
     assert "duplicate" in done[0]["state_basis"], done[0]["state_basis"]
     from remitwatch import story
@@ -132,8 +147,8 @@ def test_k10_ema_holding_the_newest_payment_after_posting_the_takebacks_proves_i
     """The 835s on file net short ($888.48 and $923.48 withheld from $1,888.82), but EMA posted both takebacks and holds
     the corrected claim's $1,000.34 with nothing open (a person reposted the second recoupment, which no 835 on file
     explains). EMA's books prove each service paid once; the $923.48 between them is named on the item. Each recoupment
-    nets the services of the answer it names: PC100's 17311 and 14040, PC200's three lines. The recoupments come across a
-    year end."""
+    nets the services of the answer it names: PC100's 17311 and 14040, each with an item of its own (it took both payments to
+    the cent), PC200's three lines. The recoupments come across a year end."""
     store, lg = world
     svc, cid = D(2025, 10, 20), F.claim_id(1)
     first_and_corrected(store, cid, svc)
@@ -154,13 +169,14 @@ def test_k10_ema_holding_the_newest_payment_after_posting_the_takebacks_proves_i
     assert listed(store, "TAKEBACK") == [], brief(items(store, "TAKEBACK"))
     done = items(store, "TAKEBACK")
     assert done and all(r["state_rule"] == "takeback_netted" for r in done), brief(done)
-    by_ref = {json.loads(r["evidence"])["reference"].split()[0]: r for r in done}
-    assert sorted(by_ref) == ["PC100", "PC200"], brief(done)
-    n = json.loads(by_ref["PC200"]["evidence"])["netted"]
+    by_ref = {(json.loads(r["evidence"])["reference"].split()[0], r["procedure_code"]): r for r in done}
+    assert {k: r["shortfall_cents"] for k, r in by_ref.items()} == {("PC100", "14040"): 60673, ("PC100", "17311"): 28175, ("PC200", None): 92348}, brief(done)
+    n = json.loads(by_ref["PC200", None]["evidence"])["netted"]
     assert (n["kind"], n["ema_cents"], n["full_cents"], n["net_cents"], n["gap_cents"]) == ("ema", 100034, 100034, 7686, 92348), n
-    assert "$923.48" in by_ref["PC200"]["state_basis"] and "no 835 on file" in by_ref["PC200"]["state_basis"], by_ref["PC200"]["state_basis"]
-    n = json.loads(by_ref["PC100"]["evidence"])["netted"]
-    assert (n["kind"], n["ema_cents"], n["full_cents"], n["codes"]) == ("ema", 92278, 92278, ["14040", "17311"]), n
+    assert "$923.48" in by_ref["PC200", None]["state_basis"] and "no 835 on file" in by_ref["PC200", None]["state_basis"], by_ref["PC200", None]["state_basis"]
+    for code, cents in (("14040", 64103), ("17311", 28175)):
+        n = json.loads(by_ref["PC100", code]["evidence"])["netted"]
+        assert (n["kind"], n["ema_cents"], n["full_cents"], n["codes"]) == ("ema", cents, cents, [code]), n
 
 
 def test_k10_ema_holding_less_than_the_newest_payment_keeps_the_takeback_listed(world, tmp_path):
@@ -183,6 +199,133 @@ def test_k10_ema_holding_less_than_the_newest_payment_keeps_the_takeback_listed(
     run(store, today="2026-03-01")
     got = listed(store, "TAKEBACK")
     assert got and not any(r["state_rule"] == "takeback_netted" for r in items(store, "TAKEBACK")), brief(items(store, "TAKEBACK"))
+
+
+@pytest.mark.parametrize("posted", [False, True], ids=["nobody posted it", "posted, and the money posted again"])
+def test_k10_a_payment_withheld_on_its_own_remittance_is_work_until_ema_posts_the_withholding(world, tmp_path, posted):
+    """Medicare paid a visit $60.00, took it back and refused it, then took the refusal back, paid the visit again $60.25 and
+    withheld the same $60.25 on that very remittance (a PLB J1: the check was $0). EMA posted the payment and not what was withheld, so its books show the visit
+    paid with nothing open, and the item was done: "EMA posted the takebacks". The payer has the money: it is work. Once EMA
+    has posted the withholding, and a person posted the money again, EMA's books are the proof they were."""
+    store, lg = world
+    svc, cid, link = D(2026, 1, 6), F.claim_id(12), F.link_no(12)
+    s = svc.isoformat()
+    remit(store, trace=F.check_no(1201), paid_on="2026-01-20", claims=[{"pcn": cid, "icn": "PC950", "lines": [ln("99213", 95, 60.00, [("CO", "45", 35)], svc=s)]}])
+    remit(store, trace=F.check_no(1202), paid_on="2026-03-02", claims=[
+        {"pcn": cid, "icn": "PC951", "status": "22", "lines": [ln("99213", -95, -60.00, [("CO", "45", -35)], svc=s)]},
+        {"pcn": cid, "icn": "PC951", "lines": [ln("99213", 95, 0, [("CO", "97", 95)], svc=s)]}])
+    remit(store, trace=F.check_no(1203), paid_on="2026-04-20", plb=[("J1", cid, 60.25)], claims=[
+        {"pcn": cid, "icn": "PC952", "status": "22", "lines": [ln("99213", -95, 0, [("CO", "97", -95)], svc=s)]},
+        {"pcn": cid, "icn": "PC952", "lines": [ln("99213", 95, 60.25, [("CO", "45", 34.75)], svc=s)]}])
+    rows = [charge(link, "99213", 95, svc=svc, contractual=34.75), pay(link, F.check_no(1201), 60.00, "99213", svc=svc, posted=D(2026, 1, 22)),
+            pay(link, F.check_no(1202), -60.00, "99213", svc=svc, posted=D(2026, 3, 4)), pay(link, F.check_no(1203), 60.25, "99213", svc=svc, posted=D(2026, 4, 21))]
+    if posted:
+        rows += [pay(link, F.check_no(1203), -60.25, "99213", svc=svc, posted=D(2026, 4, 28)), pay(link, "HAND-7", 60.25, "99213", svc=svc, posted=D(2026, 5, 4))]
+    load(store, lg, tmp_path, rows + [later(posted=D(2026, 5, 20))], [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 5, 15))])
+    run(store, today="2026-06-01")
+    got = [(r["shortfall_cents"], r["work_state"], r["state_rule"]) for r in items(store, "TAKEBACK")]
+    if posted:
+        assert got == [(6025, "done", "takeback_netted")], brief(items(store, "TAKEBACK"))
+    else:
+        assert got == [(6025, "work_now", "fees")], brief(items(store, "TAKEBACK"))
+
+
+@pytest.mark.parametrize("posted", [False, True], ids=["nobody posted the recoupment", "posted"])
+def test_k10_a_reversal_ema_posted_with_its_repayment_as_one_amount_is_posted(world, tmp_path, posted):
+    """The payer reversed a visit's $60.00 and paid $62.00 in its place on one remittance, which EMA posted as one amount ($2.00).
+    It took the $62.00 back later and paid it again on a check EMA alone shows. Of the two takebacks the reversal needs no posting
+    of its own; the recoupment does: posted, EMA's books show the visit paid and settled; not posted, they hold money twice."""
+    store, lg = world
+    svc, cid, link = D(2026, 1, 6), F.claim_id(12), F.link_no(12)
+    s = svc.isoformat()
+    remit(store, trace=F.check_no(1211), paid_on="2026-01-20", claims=[{"pcn": cid, "icn": "PC960", "lines": [ln("99213", 95, 60.00, [("CO", "45", 35)], svc=s)]}])
+    remit(store, trace=F.check_no(1212), paid_on="2026-03-02", claims=[
+        {"pcn": cid, "icn": "PC961", "status": "22", "lines": [ln("99213", -95, -60.00, [("CO", "45", -35)], svc=s)]},
+        {"pcn": cid, "icn": "PC961", "lines": [ln("99213", 95, 62.00, [("CO", "45", 33)], svc=s)]}])
+    recoup(store, F.check_no(1213), D(2026, 4, 20), cid, 62.00)
+    rows = [charge(link, "99213", 95, svc=svc, contractual=33), pay(link, F.check_no(1211), 60.00, "99213", svc=svc, posted=D(2026, 1, 22)),
+            pay(link, F.check_no(1212), 2.00, "99213", svc=svc, posted=D(2026, 3, 4)), pay(link, "HAND-8", 62.00, "99213", svc=svc, posted=D(2026, 5, 4))]
+    if posted:
+        rows.append(pay(link, F.check_no(1213), -62.00, "99213", svc=svc, posted=D(2026, 4, 22)))
+    load(store, lg, tmp_path, rows + [later(posted=D(2026, 5, 20))], [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 5, 15))])
+    run(store, today="2026-06-01")
+    got = [("netted" in json.loads(r["evidence"]), r["shortfall_cents"]) for r in items(store, "TAKEBACK")]
+    assert got == [(posted, 6200)], brief(items(store, "TAKEBACK"))
+
+
+# Whether EMA's books miss a takeback is read as sums, remittance by remittance (once._not_taken_back), never by counting the takebacks EMA
+# shows: it shows none where it posted a payment and its takeback as one amount or a person left both out, and one posted under another number
+# is a takeback too (the readers of 23 Dec 2026: settled money came back as work, and a recoupment nobody posted read as settled).
+# {case: (remittances: (check, day, [(claim status, what it paid)], what a PLB took and why), EMA's postings: (check, dollars, day, the payer
+# where it is another), settled)}
+REFUSED = [(1, "2026-01-20", [("1", 60)], None), (2, "2026-03-02", [("22", -60), ("1", 0)], None), (3, "2026-04-20", [("22", 0), ("1", 60)], ("J1", 60))]
+REFUSED_BOOKS = [(1, 60, D(2026, 1, 22)), (2, -60, D(2026, 3, 4)), ("PAPER-7", 60, D(2026, 4, 10))]        # (paid on paper too: no 835 on file)
+CORRECTED = [(1, "2026-01-20", [("1", 60)], None), (2, "2026-03-02", [("1", 62)], ("WO", 60)), (3, "2026-04-20", [], ("WO", 62))]
+CORRECTED_BOOKS = [(1, 60, D(2026, 1, 22)), (2, 62, D(2026, 3, 4)), ("PAPER-7", 62, D(2026, 3, 25)), (3, -62, D(2026, 4, 22))]
+LEFT_OUT = [(1, "2026-01-20", [("1", 60)], None), (2, "2026-01-27", [("22", -60)], None), (3, "2026-03-02", [("1", 62)], None), (4, "2026-04-20", [], ("WO", 62))]
+LEFT_OUT_BOOKS = [(3, 62, D(2026, 3, 4)), ("PAPER-7", 62, D(2026, 3, 25)), (4, -62, D(2026, 4, 22))]
+AGAIN_THAT_DAY = [(1, "2026-01-20", [("1", 60)], None), (2, "2026-03-02", [("22", -60), ("1", 60)], None), (4, "2026-04-20", [], ("WO", 60))]
+POSTED_AS_SUMS = {
+    "a withheld payment, both halves posted, on two days": (REFUSED, REFUSED_BOOKS + [(3, 60, D(2026, 4, 21)), (3, -60, D(2026, 4, 28))], True),
+    "a withheld payment, both halves posted as one amount": (REFUSED, REFUSED_BOOKS + [(3, 60, D(2026, 4, 21)), (3, -60, D(2026, 4, 21))], True),
+    "a withheld payment, neither half posted": (REFUSED, REFUSED_BOOKS, True),
+    "a withheld payment, the withholding posted under another number": (REFUSED, REFUSED_BOOKS + [(3, 60, D(2026, 4, 21)), ("HAND-9", -60, D(2026, 4, 28))], True),
+    "a corrected payment and the recoupment of the first beside it, on two days": (CORRECTED, CORRECTED_BOOKS + [(2, -60, D(2026, 3, 5))], True),
+    "a corrected payment and the recoupment of the first beside it, as one amount": (CORRECTED, CORRECTED_BOOKS + [(2, -60, D(2026, 3, 4))], True),
+    "a payment and its reversal, both posted": (LEFT_OUT, LEFT_OUT_BOOKS + [(1, 60, D(2026, 1, 22)), (2, -60, D(2026, 1, 29))], True),
+    "a payment and its reversal, both left out": (LEFT_OUT, LEFT_OUT_BOOKS, True),
+    "a recoupment nobody posted, beside a reversal paid again that day": (
+        AGAIN_THAT_DAY, [(1, 60, D(2026, 1, 22)), (2, -60, D(2026, 3, 4)), (2, 60, D(2026, 3, 5))], False),
+    "the same, the reversal and the payment on two remittances of one day": (
+        [AGAIN_THAT_DAY[0], (2, "2026-03-02", [("22", -60)], None), (3, "2026-03-02", [("1", 60)], None), AGAIN_THAT_DAY[2]],
+        [(1, 60, D(2026, 1, 22)), (2, -60, D(2026, 3, 4)), (3, 60, D(2026, 3, 4))], False),
+    "the same, a second insurer's payment and takeback posted on the line": (
+        AGAIN_THAT_DAY, [(1, 60, D(2026, 1, 22)), (2, -60, D(2026, 3, 4)), (2, 60, D(2026, 3, 5)), ("SECOND-1", 60, D(2026, 4, 1), "commercial"),
+                         ("SECOND-2", -60, D(2026, 4, 22), "commercial")], False),
+    "a withholding nobody posted, beside a posting moved to its right check": (
+        REFUSED, REFUSED_BOOKS[:2] + [("WRONG-1", 60, D(2026, 4, 21)), ("WRONG-1", -60, D(2026, 4, 23)), (3, 60, D(2026, 4, 23))], False),
+}
+
+
+@pytest.mark.parametrize("case", POSTED_AS_SUMS)
+def test_k10_a_takeback_is_missing_from_emas_books_only_where_their_sums_say_so(world, tmp_path, case):
+    store, lg = world
+    sends, books, settled = POSTED_AS_SUMS[case]
+    svc, cid, link = D(2026, 1, 6), F.claim_id(12), F.link_no(12)
+    check = lambda n: F.check_no(1220 + n) if isinstance(n, int) else n      # noqa: E731
+    for n, day, answers, plb in sends:
+        claims = [{"pcn": cid, "icn": f"PC97{n}", "status": st, "lines": [
+            ln("99213", -100 if st == "22" else 100, paid, [("CO", "45", (-40 if st == "22" else 40))] if paid else [("CO", "97", -100 if st == "22" else 100)],
+               svc=svc.isoformat())]} for st, paid in answers]
+        # (a recoupment's remittance pays another patient)
+        claims = claims or [{"pcn": F.claim_id(9), "last": "OTHERPATIENT", "lines": [ln("99212", 90, 50, [("CO", "45", 40)], svc=day)]}]
+        remit(store, trace=check(n), paid_on=day, claims=claims, plb=[(plb[0], cid, plb[1])] if plb else ())
+    rows = [charge(link, "99213", 100, svc=svc, contractual=40), later(posted=D(2026, 5, 20))]
+    rows += [pay(link, check(n), dollars, "99213", svc=svc, posted=on, payer=F.PAYERS[(by or ["bcbs"])[0]]) for n, dollars, on, *by in books]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 5, 15))])
+    run(store, today="2026-06-01")
+    got = items(store, "TAKEBACK")
+    assert got and {(r["work_state"], r["state_rule"]) for r in got} == {("done", "takeback_netted") if settled else ("work_now", "fees")}, brief(got)
+
+
+def test_k10_a_code_paid_again_as_a_lower_one_whose_payment_was_recouped_is_listed_once(world, tmp_path):
+    """The payer reversed 14301's $900 and paid the service as 14021, $800, on one remittance, which EMA posted on the two lines. It took the
+    $800 back since, and nobody posted that. The $800 is on an item of its own; the $900 the payer replaced is settled, never asked for too."""
+    store, lg = world
+    svc, cid, link = D(2026, 1, 6), F.claim_id(12), F.link_no(12)
+    s = svc.isoformat()
+    remit(store, trace=F.check_no(1231), paid_on="2026-01-20", claims=[{"pcn": cid, "icn": "PC981", "lines": [ln("14301", 1400, 900, [("CO", "45", 500)], svc=s)]}])
+    remit(store, trace=F.check_no(1232), paid_on="2026-03-02", claims=[
+        {"pcn": cid, "icn": "PC981", "status": "22", "lines": [ln("14301", -1400, -900, [("CO", "45", -500)], svc=s)]},
+        {"pcn": cid, "icn": "PC981", "lines": [ln("14021", 1150, 800, [("CO", "45", 350)], svc=s)]}])
+    recoup(store, F.check_no(1234), D(2026, 4, 20), cid, 800)
+    rows = [charge(link, "14021", 1150, svc=svc, contractual=350), charge(link, "14301", 0.01, svc=svc, contractual=0.01), later(posted=D(2026, 5, 20)),
+            pay(link, F.check_no(1231), 900, "14301", svc=svc, posted=D(2026, 1, 22)), pay(link, F.check_no(1232), -900, "14301", svc=svc, posted=D(2026, 3, 4)),
+            pay(link, F.check_no(1232), 800, "14021", svc=svc, posted=D(2026, 3, 4))]
+    load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 5, 15))])
+    run(store, today="2026-06-01")
+    got = items(store, "TAKEBACK")
+    assert [(r["procedure_code"], r["shortfall_cents"]) for r in got if r["work_state"] == "work_now"] == [("14021", 80000)], brief(got)
 
 
 # K10 is netted per service, never per day (the independent check of 2 Dec 2026): a takeback is a duplicate returned only

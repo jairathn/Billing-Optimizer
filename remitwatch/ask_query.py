@@ -57,7 +57,9 @@ TABLES = {
                 "(work_now, waiting, done, accepted, expired, cant_check), status, state_rule, appeal_deadline (act by), "
                 "legal_deadline (the payer's last day; on some items another request's: a corrected claim's limit, later than "
                 "the window to appeal), closes_on (the last day of any window), late_kind and late_until (past the item's own "
-                "last day: what can still go, corrected, appeal or reopening, and until when), service_date, payment_date, "
+                "last day: what can still go, corrected, appeal or reopening, and until when), longer_kind and longer_until (with "
+                "work_state expired: a longer window of the payer's that may still cover it once a person checks, and until when; an "
+                "item is one of these only while that day is not past), service_date, payment_date, "
                 "service_family, stale (1: no longer listed). The owner's line is the signals in detect.OWNER_WORK_SIGNALS.",
     "finding_events": "Each item's history: finding_id, at, kind, from_status, to_status, actor (the staff member), note.",
     "finding_heirs": "Item ids carried to new ids by a later analysis (old_id, new_id).",

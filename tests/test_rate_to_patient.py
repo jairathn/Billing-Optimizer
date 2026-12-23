@@ -3,9 +3,9 @@
 The payer allowed $76.00 for a 99213 it usually allows at $94.00 and put all $76.00 on the patient's deductible: it paid
 $0. The rate gate used to need a payment, so the line was never rated. The $18.00 is the practice's all the same (from
 the patient, or from the payer once the deductible is met), so the line is listed at the gap like a paid line below the
-rate, with every check the gate makes, and its next step asks the payer to reprocess at its usual rate. The owner set no
-dollar floor for these lines; the 5 percent test stays. A later answer of the payer at the rate, reversed and answered
-again or answered again alone, takes the item off the list.
+rate, with every check the gate makes, and its next step asks the payer to reprocess at its usual rate. Such a line is
+listed from a dollar up, as every item is; the 5 percent test stays. A later answer of the payer at the rate, reversed and
+answered again or answered again alone, takes the item off the list.
 
 Invented data only; both store kinds (the server's file store and the compact in-memory image)."""
 from __future__ import annotations
@@ -119,19 +119,23 @@ def test_the_rate_rules_still_hold_for_a_line_on_the_patient(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_no_dollar_floor_for_a_line_on_the_patient_and_the_floor_stays_for_a_paid_line(tmp_path, kind):
-    """The owner set no dollar floor for these lines: $0.50 below a $3.00 rate (17 percent) is listed. A paid line $0.50
-    short keeps the $1.00 floor of a one-off appeal (under a dollar is rounding: the owner's decision of 22 Dec 2026)."""
+def test_a_line_on_the_patient_is_listed_from_a_dollar_as_a_paid_line_is(tmp_path, kind):
+    """The rule changed: this line was listed at $0.50 below a $3.00 rate, for the owner had set no dollar floor for it. The owner's
+    decision of 22 Dec 2026 holds for every item since: from $1 up everything is listed, and less is rounding (detect.ITEM_MIN_CENTS).
+    So $1.00 below the rate is listed, on the patient or paid, and $0.50 is not; the patient's is counted with its cents."""
     s = _store(tmp_path, kind)
     _remits(s, tmp_path, _visits(300, 25, "36415", "10.00", "3.00"), "20260415")
     _remits(s, tmp_path, [
         bill(420, svc("36415", "10.00", "0.00", "2.50", "CAS*PR*1*2.50~CAS*CO*45*7.50~"), charge="10.00", pr="2.50"),
         bill(421, svc("36415", "10.00", "2.50", "2.50", "CAS*CO*45*7.50~"), charge="10.00", paid="2.50"),
+        bill(422, svc("36415", "10.00", "0.00", "2.00", "CAS*PR*1*2.00~CAS*CO*45*8.00~"), charge="10.00", pr="2.00"),
+        bill(423, svc("36415", "10.00", "2.00", "2.00", "CAS*CO*45*8.00~"), charge="10.00", paid="2.00"),
     ], "20260515")
-    rows = run(s, today=TODAY)
-    it = one(rows, 420)
-    assert len(it) == 1 and it[0]["shortfall_cents"] == 50, it
-    assert not one(rows, 421)
+    det = detect.Detector(s, run_id="r1", today=TODAY)
+    det.run()
+    rows = {r["finding_id"]: r for r in map(dict, s.query("SELECT * FROM findings"))}
+    assert [[r["shortfall_cents"] for r in one(rows, n)] for n in (420, 421, 422, 423)] == [[], [], [100], [100]]
+    assert (det.ema_counts["under_a_dollar"], det.ema_counts["under_a_dollar_cents"]) == (1, 50)
     s.close()
 
 

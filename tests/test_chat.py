@@ -876,6 +876,10 @@ def test_work_now_carries_todays_own_closing_within_7_days(site):
     due7 = api_ema.count({"state": "todo", "status": api_ema.TODO, "deadline": "week", "sort": "deadline"})
     assert not err and got["closing_within_7_days"]["items"] == due7["n"]
     assert got["closing_within_7_days"]["dollars"] == round(due7["cents"] / 100, 2)
+    # asked with the filing-date filter at any date, its word for no filter, the figure is there too; under a range it is not
+    any_date, err = site.chat.run_tool("count", {"list": "work_now", "deadline": "any"}, {"files": []})
+    assert not err and any_date == got
+    assert "closing_within_7_days" not in site.chat.run_tool("count", {"list": "work_now", "deadline": "month"}, {"files": []})[0]
 
 
 def test_a_document_of_a_whole_list_is_filled_by_the_server_and_the_rows_never_reach_the_model(site):
@@ -1595,7 +1599,8 @@ def test_what_expired_is_said_beside_what_is_left_to_work(three_states):
     alone, err = run("count", list="expired")
     assert not err and (alone["items"], alone["dollars"]) == (1, 117.6) and "expired" not in alone
     for call in (("count", {}), ("group", {"by": "payer"}), ("group", {"by": "service"})):
-        for held in ({"list": "work_now"}, {"list": "all_listed"}, {"list": "work_now", "payer": "Anthem / BCBS", "code": "99214"}):
+        for held in ({"list": "work_now"}, {"list": "all_listed"}, {"list": "work_now", "payer": "Anthem / BCBS", "code": "99214"},
+                     {"list": "work_now", "deadline": "any"}):       # (any date is the filter's own word for none)
             got, err = run(call[0], **call[1], **held)
             assert not err and got["items"] == 4 and got["expired"] == gone, (call, held, got)
     # under the same filters: nothing of another code's, and none where the question is of days or of a list that is not worked
@@ -2148,10 +2153,11 @@ def test_what_was_lost_says_what_it_counts(site):
 
 
 def test_the_lists_say_what_their_dollars_are(site):
-    """An item's dollars are the payer's usual allowed amount, the patient's part in it: a count and a list gave them with no word of it."""
+    """An item's dollars are the payer's usual allowed amount, the patient's part in it: a count, a list and the lists' groups gave them with no word of it."""
     from remitwatch.api_ema import BASIS
     assert "the patient's part included" in BASIS["shortfall"]
-    for tool, args in (("count", {"list": "work_now"}), ("list_items", {"list": "work_now", "limit": 2}), ("count", {"list": "expired"})):
+    for tool, args in (("count", {"list": "work_now"}), ("list_items", {"list": "work_now", "limit": 2}), ("count", {"list": "expired"}),
+                       ("group", {"list": "work_now", "by": "payer"}), ("group", {"list": "work_now", "by": "service"})):
         got, err = site.chat.run_tool(tool, args, {"files": []})
         assert not err and got["dollars_basis"] == BASIS["shortfall"], (tool, args)
 
@@ -2159,7 +2165,9 @@ def test_the_lists_say_what_their_dollars_are(site):
 def test_the_instructions_name_both_parts_of_a_gain_and_what_is_still_open(site):
     words = site.chat.system_prompt()
     assert "how much of it the insurer would pay and how much patients would" in words and "use insurers with view prices" in words
-    assert "unless its deadline_basis names a longer window for some plans" in words and "say beside it what still can" in words
+    # an expired item a longer window may still cover is named by the item's own mark, the one its row and its panel show, no longer by
+    # the words of its deadline's rule: those name the longer window of items it never covers and of items it has closed for too
+    assert "unless it carries longer_window" in words and "say beside it what still can" in words
     tool = next(t for t in site.chat.TOOLS if t["name"] == "make_document")
     assert "it writes its own heading and its own notes on how to read it, so put none before it" in tool["description"]
 

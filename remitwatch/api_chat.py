@@ -134,7 +134,8 @@ SERVICES = ("skin_substitute", "radiation", "other")
 DEADLINE_WORDS = {"any": "Any date (the default)", "valid": "Window still open", "week": "Closes within 7 days",
                   "month": "Closes within 30 days", "decide": "To decide (no filing date, paid in the last 120 days)",
                   "older": "No filing date, paid before that", "followup": "Sent over 30 days ago, not paid",
-                  "missed": "Window closed in the last 30 days", "none": "No filing date", "expired": "Window closed"}
+                  "missed": "Window closed in the last 30 days", "none": "No filing date", "expired": "Window closed",
+                  "longer": "Expired, a longer window may be open"}
 DEADLINES = {k: ("" if k == "any" else k) for k in DEADLINE_WORDS}
 # what EMA shows (desk.js WL_EMA), in its words
 EMA_WORDS = {"auto_written_off": "EMA wrote it off when the denial posted", "written_off": "Written off in EMA",
@@ -385,10 +386,18 @@ def _finding_type(typed: str) -> str:
     return sig
 
 
+def _list_of(args: dict) -> Any:
+    """The list a tool call names, else Work now; with the filter 'longer', which is about expired items, the list Expired."""
+    return args.get("list") or ("expired" if args.get("deadline") == "longer" else "work_now")
+
+
 def _go(args: dict) -> dict:
     """The Worklist filter (api_ema._where's `go`) a tool call asks for."""
     a, ema = _api(), _ema()
-    lst = _word(args.get("list") or "work_now", LIST_WORDS, "Unknown list: use " + ", ".join(LIST_WORDS) + ".")
+    lst = _word(_list_of(args), LIST_WORDS, "Unknown list: use " + ", ".join(LIST_WORDS) + ".")
+    if args.get("deadline") == "longer" and lst != "expired":
+        # any other list holds none of them, and its 0 would read as "no expired item has a longer window"
+        raise ToolError("The filing-date filter longer is about expired items: use it with the list expired.")
     go = {"work_now": lambda: dict(ema.TODO_GO), "owner_line": lambda: dict(a.OWNER_GO),
           "waiting": lambda: {"state": "waiting", "status": "all", "deadline": ""},
           "follow_ups_due": lambda: {"state": "followup_due", "status": "all", "deadline": ""},
@@ -422,17 +431,30 @@ def _dollars(cents: Any) -> float:
     return round((cents or 0) / 100, 2)
 
 
-EXPIRED_WORDS = ("Under the same filters, what is in the list Expired: its last day has passed and nothing can be recovered. Where you say how "
-                 "much is left to chase or that little is, say this beside it.")
+EXPIRED_WORDS = ("Under the same filters, what is in the list Expired: its last day has passed and nothing can be recovered, except what "
+                 "longer_window counts, where it is given. Where you say how much is left to chase or that little is, say this beside it.")
+LONGER_WORDS = ("Of what expired, the items a longer window of the payer's may still cover: the remittance does not say, so a person checks "
+                "each one first. List them with the list expired and the deadline longer.")
+
+
+def _of_days(args: dict) -> bool:
+    """Whether a list is asked for under the filing-date filter: 'any' is its own word for none (the Worklist's default)."""
+    return bool(DEADLINES.get(args.get("deadline") or "any"))
 
 
 def _expired_beside(args: dict) -> dict:
     """What expired beside what is left to work: asked what matters about a payer, Ask said how little was left to chase and not that the
-    rest of it had expired unworked. Nothing under a filing-date filter, which asks for days, and nothing where nothing expired."""
-    if (args.get("list") or "work_now") not in ("work_now", "all_listed") or args.get("deadline"):
+    rest of it had expired unworked. Nothing under a filing-date filter, which asks for days, and nothing where nothing expired. With
+    either, the part a longer window may still cover, as the Work page says it beside its count of expired items."""
+    lst = _list_of(args)
+    if lst not in ("work_now", "all_listed", "expired") or _of_days(args):
         return {}
+    may = _ema().count(_go(dict(args, list="expired", deadline="longer")))
+    longer = {"longer_window": {"items": may["n"], "dollars": _dollars(may["cents"]), "words": LONGER_WORDS}} if may.get("n") else {}
+    if lst == "expired":
+        return longer
     gone = _ema().count(_go(dict(args, list="expired")))
-    return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS}} if gone.get("n") else {}
+    return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS, **longer}} if gone.get("n") else {}
 
 
 def _basis() -> str:
@@ -447,7 +469,7 @@ def tool_count(args: dict, ctx: dict) -> dict:
     go = _go(args)
     whole = ema.count(dict(go))
     parts = ema.split(dict(go)) if whole.get("n") else []
-    out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
+    out = {"list": LIST_WORDS[_list_of(args)], "items": whole["n"], "dollars": _dollars(whole["cents"]),
            "dollars_basis": _basis(),
            "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
     if whole.get("n") and not go.get("flag"):
@@ -457,7 +479,7 @@ def tool_count(args: dict, ctx: dict) -> dict:
         out["flagged"] = {"items": part["n"], "dollars": _dollars(part["cents"]),
                           "by_flag": [{"flag": f["label"], "items": k["n"], "dollars": _dollars(k["cents"])}
                                       for f in flags.FLAGS for k in [ema.count(dict(go, flag=f["key"]))] if k["n"]]}
-    if (args.get("list") or "work_now") == "work_now" and not args.get("deadline"):
+    if _list_of(args) == "work_now" and not _of_days(args):
         # Today's "closes in 7 days": To do and Started only (api_ema.today's due7), the figure Today and the red count show
         soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
         out["closing_within_7_days"] = {"items": soon["n"], "dollars": _dollars(soon["cents"]),
@@ -478,7 +500,7 @@ def tool_group(args: dict, ctx: dict) -> dict:
     whole = ema.count(dict(go))
     if by == "service":
         parts = ema.split(dict(go)) if whole.get("n") else []
-        return {"by": "service", "items": whole["n"], "dollars": _dollars(whole["cents"]),
+        return {"by": "service", "items": whole["n"], "dollars": _dollars(whole["cents"]), "dollars_basis": _basis(),
                 "groups": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]} | _expired_beside(args)
     col = DIMS[by]
     deadline = go.get("deadline") or None
@@ -498,7 +520,7 @@ def tool_group(args: dict, ctx: dict) -> dict:
             if fid in each:
                 groups[k][1] += int(each[fid][0] or 0) - int(stored or 0)
     ordered = sorted(groups.items(), key=lambda kv: (-kv[1][1], -kv[1][0], kv[0]))
-    out = {"by": by, "items": whole["n"], "dollars": _dollars(whole["cents"]),
+    out = {"by": by, "items": whole["n"], "dollars": _dollars(whole["cents"]), "dollars_basis": _basis(),
            "groups": [{by: k or "(none)", "items": n, "dollars": _dollars(cents)} for k, (n, cents) in ordered[:top]]}
     rest = ordered[top:]
     if rest:
@@ -530,7 +552,9 @@ DAYS_WORDS = ("days_left: to the day to act by (the item's own safe date; for a 
               "in range); last_day_days: to the payer's own last day, which can still be ahead when the safe date has "
               "passed; due_days: the last day any of its windows stays open, the day the lists count it by; "
               "late_window_days: a later window an item past its own last day is still open under (late_window_kind "
-              "names it); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it")
+              "names it); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it; "
+              "longer_window: an expired item a longer window of its payer's may still cover, with what to check first, how a "
+              "biller can tell, and days_left to that window's last day")
 
 
 def _when_words(n: Optional[int]) -> str:
@@ -556,6 +580,8 @@ def due_words(f: dict) -> Optional[str]:
         n = _days_left(d) if d else None
         return ("No filing date" if n is None else (f"Window open {_when_words(n)}" if open_ else f"Window closed {-n} days ago")) + \
             ", not pursued (the owner's skin substitute policy)"
+    if _lost_ahead(f):
+        return "Window closed: " + ("filed too late" if f.get("state_rule") == "filed_late" else "its last day has passed")     # (desk.js lostWhy)
     if f.get("state_rule") == "open_late" and (f.get("late_until") or closes):
         last = closes or f.get("late_until")
         m = _days_left(last)
@@ -576,17 +602,53 @@ def due_words(f: dict) -> Optional[str]:
         named = f.get("late_until") == closes and f.get("state_rule") != "decided_no_appeal"
         return f"{(LATE_VERB.get(f.get('late_kind') or '') if named else None) or 'Act by'}: late, " + ("last day" if k == 0 else _when_words(k))
     shut = max((d for d in (legal, closes) if d and str(d) > str(own)), default=own)
-    return f"Window closed {-(_days_left(shut) or 0)} days ago"
+    said, may = f"Window closed {-(_days_left(shut) or 0)} days ago", longer_window(f).get("longer_window")
+    if not may:
+        return said
+    return f"{said}; a longer one may be open, " + ("last day" if may["days_left"] == 0 else f"{may['days_left']} day{'s' if may['days_left'] != 1 else ''} left")
+
+
+def act_and_last(it: dict, today: str) -> list[str]:
+    """[the day to act by, the last day] of an item, as a list's file shows them. The first is the export's File by (api.file_by_day). The last
+    day is the payer's own limit while it is the later of the two, else that same day: our target and the item's own limit were
+    both gone by for an item open only under a later window (a corrected claim after the window to appeal closed), and nothing
+    in the file said what was still open. Neither for an expired item no day of its own can win (due_words)."""
+    own, legal = str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10], str(it.get("legal_deadline") or "")[:10]
+    act = _api().file_by_day(it, today, own=it.get("next_deadline"))
+    if own and not act:
+        return ["", ""]
+    act = act or own
+    return [act, legal if act == own or legal >= act else act]
+
+
+def longer_window(f: dict) -> dict:
+    """{'longer_window': the longer window of its payer's that may still cover an expired item}, from the mark its row and its panel
+    show (api._with_longer: states.longer_mark), in days; {} for any other item."""
+    mark = f.get("longer")
+    if not mark:
+        return {}
+    from .ask_items import _dated
+    return {"longer_window": {"words": _dated(mark["words"]), "how_to_tell": mark["how"], "days_left": _days_left(mark["until"])}}
 
 
 def day_fields(f: dict) -> dict:
     """An item's days, as the lists and the item's panel give them (one helper, so the list and the item cannot drift
-    apart): days from today to each day the store keeps, and the Due cell in words (due_words)."""
+    apart): days from today to each day the store keeps, and the Due cell in words (due_words). No day of an item that is
+    Expired while one of its own is still ahead (filed too late): nothing sent by that day can win it."""
     from .states import row_legal
-    return {"days_left": _days_left(f.get("next_deadline") or f.get("appeal_deadline")),
-            "last_day_days": _days_left(row_legal(f)), "due_days": _days_left(f.get("closes_on")),
-            "late_window_days": _days_left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
-            "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f)}
+    left = _days_left if not _lost_ahead(f) else (lambda _day: None)
+    return {"days_left": left(f.get("next_deadline") or f.get("appeal_deadline")),
+            "last_day_days": left(row_legal(f)), "due_days": left(f.get("closes_on")),
+            "late_window_days": left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
+            "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f), **longer_window(f)}
+
+
+def _lost_ahead(f: dict) -> bool:
+    """An item that is Expired while a day of its own is still ahead: the claim reached the payer too late, so no appeal sent by that day
+    can win it, or the window that counts was another payer's (static/desk.js lostWhy)."""
+    from .states import row_legal
+    own = f.get("next_deadline") or f.get("appeal_deadline")
+    return bool(own) and f.get("work_state") == "expired" and any((_days_left(d) or 0) >= 0 for d in (own, row_legal(f), f.get("closes_on")) if d)
 
 
 def _row(it: dict) -> dict:
@@ -620,7 +682,7 @@ def _findings(go: dict, sort: str, limit: int) -> dict:
                      code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
                      limit=limit, offset=0, kind=None, live=1, paid=0, min=0, ema=None, state=go.get("state"),
                      work_state=None, ema_outcome=None, source=None, owner_last=0, owner=go.get("owner") or "out",
-                     pattern=None, family=go.get("family"), flag=go.get("flag"), flags_last=0, request=_Req(), _="ask")
+                     pattern=None, family=go.get("family"), flag=go.get("flag"), flags_last=0, figure=None, request=_Req(), _="ask")
     return res if isinstance(res, dict) else {}
 
 
@@ -633,7 +695,7 @@ def tool_list(args: dict, ctx: dict) -> dict:
     items = res.get("items") or []
     out = [_row(it) for it in items[:limit]]
     total = int(res.get("total") or 0)
-    return {"list": LIST_WORDS[args.get("list") or "work_now"], "dollars_basis": _basis(), "items": out, "shown": len(out),
+    return {"list": LIST_WORDS[_list_of(args)], "dollars_basis": _basis(), "items": out, "shown": len(out),
             # the Worklist's count line above its rows: the list's own count and dollars, whatever rows are shown
             "in_list": {"items": total, "dollars": _dollars(res.get("shortfall_cents")),
                         "words": (f"The list holds {total:,} items; these are its first {len(out)} by "
@@ -1180,8 +1242,9 @@ def _list_title(flt: dict, go: dict) -> str:
           "service": _api().SERVICE_ROW_WORDS.get(flt.get("service")), "ema": EMA_WORDS.get(flt.get("ema")),
           "deadline": DEADLINE_WORDS.get(flt.get("deadline")) if flt.get("deadline") != "any" else None,
           "flag": flags.FILTER_WORDS.get(flt.get("flag"))}
-    narrowed = ", ".join(str(words) for k, words in of.items() if flt.get(k) and words)
-    return LIST_TITLES[flt.get("list") or "work_now"] + (f": {narrowed}" if narrowed else "")
+    longer = flt.get("deadline") == "longer"         # its name says Expired already, as the Work page's title does
+    narrowed = ", ".join(str(words) for k, words in of.items() if flt.get(k) and words and not (longer and k == "deadline"))
+    return (DEADLINE_WORDS["longer"] if longer else LIST_TITLES[flt.get("list") or "work_now"]) + (f": {narrowed}" if narrowed else "")
 
 
 def _full_list(flt: Any) -> dict:
@@ -1201,15 +1264,6 @@ def _full_list(flt: Any) -> dict:
     def amount(it: dict) -> Any:
         return it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")
     today = _api()._day(0)
-
-    def days(it: dict) -> list[str]:
-        """[the day to act by, the last day]. The first is the export's File by (api.file_by_day). The last day is the payer's
-        own limit while it is the later of the two, else that same day: our target and the item's own limit were both gone by
-        for an item open only under a later window (a corrected claim after the window to appeal closed), and nothing in the
-        file said what was still open."""
-        own, legal = str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10], str(it.get("legal_deadline") or "")[:10]
-        act = _api().file_by_day(it, today, own=it.get("next_deadline")) or own
-        return [act, legal if act == own or legal >= act else act]
     from .alerts import SWING_CATEGORY_LABELS
     from .insights import SHORT_LABELS
     from .results import STATE_LABELS
@@ -1221,11 +1275,14 @@ def _full_list(flt: Any) -> dict:
         return LIST_TITLES["owner_line"] if mine else STATE_LABELS.get(it.get("work_state"), it.get("work_state"))
     rows = [[SHORT_LABELS.get(it.get("signal"), it.get("signal")), SWING_CATEGORY_LABELS.get(it.get("category"), it.get("category")),
              it.get("payer_group"), it.get("procedure_code"), services.get(it.get("service_family") or "unlabeled"),
-             ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), state(it), *days(it),
+             ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), state(it), *act_and_last(it, today),
              str(it.get("service_date") or "")[:10], it.get("patient_control_number")]
             for it in items]
+    columns, may = LIST_COLUMNS, [(it.get("longer") or {}).get("words") or "" for it in items]
+    if any(may):                                     # a column of its own, as in the Worklist's export, where an item has one
+        columns, rows = [*LIST_COLUMNS, _api().LONGER_CSV_COLUMN], [[*r, words] for r, words in zip(rows, may)]
     total = int(res.get("total") or 0)
-    return {"title": _list_title(flt, go), "columns": LIST_COLUMNS, "rows": rows, "items": len(rows),
+    return {"title": _list_title(flt, go), "columns": columns, "rows": rows, "items": len(rows),
             "cents": sum(int(amount(it) or 0) for it in items), "total": total, "cut": total > len(rows)}
 
 
@@ -1513,7 +1570,7 @@ def system_prompt() -> str:
             "Say the same things of every item, code or insurer you name, or look them up first: what is said of one alone reads as "
             "if it were not so of the others. Before you write lowest, worst, most, all or every, check it against each row the tool gave. "
             "Where you name only the largest, say so and give what the rest come to. Of an expired item, say plainly that nothing can be "
-            "recovered, unless its deadline_basis names a longer window for some plans: then say to check the patient's plan first; and "
+            "recovered, unless it carries longer_window: then say what to check first and how many days are left if it holds; and "
             "where you say how much is left to chase, say beside it what expired. Where you say that something can no longer be asked for, "
             "say beside it what still can.\n"
             "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "

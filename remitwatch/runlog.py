@@ -1637,6 +1637,29 @@ def _record_killed(sink, name: str, body: dict) -> dict:
     return entry
 
 
+FINISHED = ("ok", "partial", "safe_mode")       # outcomes of a run that went past every step it had to
+
+
+def killed_since(sink, last: dict | None, found: Iterable[dict] | None = None) -> list[dict]:
+    """The runs that were killed since the last cycle that finished (`last`: its summary, with its run id and its start; None
+    when none ever did), oldest first, whoever found them. On a server the web process is mostly first (note_child_exit, as
+    soon as its child ends), and it takes the open marker away: the index has every one of them. `found`: what the run
+    that starts now found itself, which counts when the index cannot be read too. Never a cycle that finished, nor one the
+    server ended because it stopped (`stopped_by`): nothing ran short there. A store made anew beside the old logs, or put
+    back from a backup, remembers no newer cycle: the ones the index saw finish count as well, or kills of months ago would.
+    A run that stopped at once (no store in its folder) is listed as partial too: it passed no step, and ends nothing."""
+    since, done = str((last or {}).get("started") or ""), (last or {}).get("run_id")
+    runs = {k.get("run_id"): k for k in found or ()}
+    try:
+        index = read_index(sink)
+        runs.update((r.get("run_id"), r) for r in index if r.get("outcome") == "killed")
+        since = max([since, *(str(r.get("started_at") or "") for r in index if r.get("outcome") in FINISHED and r.get("steps_ok"))])
+    except Exception as exc:        # noqa: BLE001
+        _note_internal("killed_since", exc)
+    return sorted((r for rid, r in runs.items() if (rid is None or rid != done) and not r.get("stopped_by")
+                   and str(r.get("started_at") or "") >= since), key=lambda r: str(r.get("started_at") or ""))
+
+
 TAKEOVER_MATCH_SECONDS = 120        # a run's marker starts this soon after it took its lock (the lock names no run id)
 
 
@@ -2573,11 +2596,13 @@ def record_early_failure(exc: BaseException, step: str = "open_store", *, kind: 
 
 
 def note_child_exit(db_path: str, returncode: int | None, *, trigger: str = "schedule", started: float | None = None,
-                    now: datetime | None = None, kind: str = "cycle") -> dict | None:
+                    now: datetime | None = None, kind: str = "cycle", stopped: bool = False) -> dict | None:
     """The scheduler's child process (a cycle) ended with an error code (a negative one: a signal killed it). If the
     child's run log said so already, nothing more. If it left an open marker, that run is recorded as killed now.
     Otherwise a run is added from the exit code, so the panel and the bundle show it: a cycle that died before its run
-    log started is never silent. started: when the child started (seconds since the epoch). Never raises."""
+    log started is never silent. started: when the child started (seconds since the epoch). stopped: the server itself
+    ended the child because it stops, which the record says (`stopped_by`): it is no sign that a cycle takes too much
+    (killed_since). Never raises."""
     if not returncode:
         return None
     try:
@@ -2585,8 +2610,12 @@ def note_child_exit(db_path: str, returncode: int | None, *, trigger: str = "sch
         t = now or utcnow()
         began = datetime.fromtimestamp(started, timezone.utc) if started else t - timedelta(hours=12)
         since = _iso(began)
+        by = {"stopped_by": "server"} if stopped else {}
         for k in find_killed_runs(sink, now=t, host="server"):
             if str(k.get("started_at") or "") >= since:
+                if by:
+                    k.update(by)
+                    update_index(sink, k)
                 return k
         if any(str(r.get("started_at") or "") >= since for r in read_index(sink)):
             return None
@@ -2596,7 +2625,7 @@ def note_child_exit(db_path: str, returncode: int | None, *, trigger: str = "sch
                 "could not be opened, or the process was stopped. Run the cycle by hand on a copy to see the error.")
         entry = {"run_id": rid, "kind": kind, "host_mode": "server", "trigger": scrub(trigger, "trigger"), "started_at": since,
                  "finished_at": _iso(t), "seconds": round((t - began).total_seconds(), 1), "outcome": outcome,
-                 "exit_code": int(returncode), "errors": 0, "repairs": 0, "note": note}
+                 "exit_code": int(returncode), "errors": 0, "repairs": 0, "note": note, **by}
         m = dict(entry, schema=SCHEMA, errors=[], repairs=[], steps=[], inputs=[], sections={})
         update_index(sink, entry)
         sink.write_run(rid, since[:10], m, [])

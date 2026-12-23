@@ -136,7 +136,7 @@ def test_the_page_offers_it():
     today = open(os.path.join(root, "remitwatch", "static", "today.js")).read()
     desk = open(os.path.join(root, "remitwatch", "static", "desk.js")).read()
     feat = open(os.path.join(root, "remitwatch", "static", "features.js")).read()
-    assert "title:'Work what EMA wrote off'" in today and "go:{handling:'written_off', sort:'shortfall'}" in today
+    assert "title:'Work what EMA wrote off'" in today and "go:{handling:'written_off', state:'todo', sort:'shortfall'}" in today
     assert "handling:f.handling" in desk and "chip('handling', 'Written off in EMA, still workable')" in desk and "written off in EMA</span>" in desk
     assert "<b>Written off in EMA.</b>" in feat
 
@@ -231,8 +231,12 @@ def test_the_page_counts_them_and_today_points_at_them(open_claims, monkeypatch)
     c = TestClient(api.app)
     na = c.get("/api/brief").json()["no_answer"]
     # the claim sent again in September for an August visit went out on time: past Anthem's 90 days from the visit it stays
-    # listed (the payer owes a claim it has, and takes proof of timely filing for one it has no record of)
-    assert na["chase"]["n"] == 3 and na["rejected"]["n"] == 1 and na["chase"]["first_deadline"] == "2027-09-10"   # Medicare's firm year
+    # listed (the payer owes a claim it has, and takes proof of timely filing for one it has no record of). Its money is asked
+    # for by the payer's denial item, so it waits there (listed under): Today sends nobody to it, and its button opens the rest
+    assert na["chase"]["n"] == 2 and na["rejected"]["n"] == 1 and na["chase"]["first_deadline"] == "2027-09-10"   # Medicare's firm year
+    to_work = c.get("/api/findings?kind=chase&state=todo&status=open,in_progress&deadline=valid&live=1&limit=50").json()["items"]
+    assert {i["patient_control_number"] for i in to_work} == {"CB0000501C017", "CB0000601C017"}
+    assert sum(i["shortfall_cents"] or 0 for i in to_work) == na["chase"]["cents"]
     kinds = {k["key"]: k for k in c.get("/api/worklist/counts?category=denial,bundling,downcoding,underpayment&status=open,in_progress&deadline=valid&live=1").json()["kinds"]}
     assert kinds["chase"]["n"] == 3
     items = c.get("/api/findings?kind=chase&status=open,in_progress&deadline=valid&live=1&limit=50").json()["items"]
@@ -251,10 +255,10 @@ def test_the_page_counts_them_and_today_points_at_them(open_claims, monkeypatch)
     conn = sqlite3.connect(db)
     assert _hide_matching(conn, "Anthem / BCBS", "NO_ANSWER", "x", "2026-11-21") == 0
     conn.close()
-    assert c.get("/api/brief").json()["no_answer"]["chase"]["n"] == 3
+    assert c.get("/api/brief").json()["no_answer"]["chase"]["n"] == 2
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     today = open(os.path.join(root, "remitwatch", "static", "today.js")).read()
-    assert "title:'Chase claims the payer never answered'" in today and "go:{kind:'chase', sort:'deadline'}" in today
+    assert "title:'Chase claims the payer never answered'" in today and "go:{kind:'chase', state:'todo', sort:'deadline'}" in today
     desk = open(os.path.join(root, "remitwatch", "static", "desk.js")).read()
     # the page mirrors the server's list (actions.NEVER_HIDDEN, which the server enforces): every signal it names is on it,
     # and the two claim chases always are (the list grew with EMA's reports: NOT_SENT, REMIT_NOT_POSTED, ...)

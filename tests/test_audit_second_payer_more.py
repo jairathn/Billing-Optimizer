@@ -2491,19 +2491,20 @@ def test_SB2_what_is_a_next_payers_zero_answer(kind, case, want_line, want_zero,
                                          ("22", [("CO", "27", 30)])])
 def test_SB2_the_second_payers_zero_answer_end_to_end(w, status, adjs, says):
     """The reader's SB2 end to end: Cigna's own 835 answered the share with $0; EMA posted nothing of it. Detection: answered
-    (snb_second_answered_835), no item of any kind. The audit: no line in any list (before: a $30 gap with no item), and
-    the $30 named in the second payer row, so the money is not lost from every figure (other finding 8); Cigna's denial
-    (status 4, CO-27) is named in the denials row instead, as no payer's to pay, whatever EMA calls the claim."""
+    (snb_second_answered_835), and nothing to work: its refusal of the whole claim (status 4, CO-27: the coverage had ended) is an item of its
+    own since 23 Dec 2026, done, as the same answer given as second payer is. The audit: no line in any list (before: a $30 gap with no
+    item), and the $30 named in the second payer row, so the money is not lost from every figure (other finding 8); Cigna's denial is named
+    in the denials row instead, as no payer's to pay, whatever EMA calls the claim."""
     first_payer(w, 8)
     WR.remit(w.s, trace=F.check_no(208), paid_on="2026-04-15", payer="CIGNA TEST", status=status,
              claims=[{"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA", "lines": [(S, "99213", 150, 0, adjs)]}])
     w.load(ema_claim(8, status=EMA_STATUS[says]) + [late(D(2026, 5, 8))], [ar(8, status=EMA_STATUS[says])])
     det = w.run(TODAY)
     assert w.snb() == [] and det.ema_counts["snb_second_answered_835"] == 1
-    assert other_items(w) == [], other_items(w)
+    of_the_denials = status == "4"
+    assert other_items(w) == ([("DENIED_NONCOVERED", "done", "archive_other_payer_paid", "Cigna")] if of_the_denials else []), other_items(w)
     got, summ = w.audit(TODAY)
     assert got == EMPTY, got
-    of_the_denials = status == "4"
     assert denied(w.conn, summ) == ([], {"to_patient": (1, 3000)} if of_the_denials else {}), denied(w.conn, summ)
     assert zero_figures(summ) == ({} if of_the_denials else {"second_payer": (1, 3000)}), zero_figures(summ)
     every = [(lst, x["category"]) for lst in ("gap", "listed", "held", "past_window")

@@ -57,7 +57,7 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "21"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "22"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
@@ -77,7 +77,8 @@ SERVING_BUILD = "21"                # bump when SERVING_TABLES changes: a copy m
                                     # the insurer map, the plan each item's fees are read in, findings.plan_name (a '#'
                                     # label or words, never a raw group number or contract class; the map's pages to come
                                     # name it), and how each clinician was typed, provider_tiers.source: a copy built
-                                    # before holds neither)
+                                    # before holds neither; 22: the longer window that may still cover an expired item,
+                                    # findings.longer_until and longer_kind: codes.LONGER_WINDOWS)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing
@@ -2497,6 +2498,8 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         prev_status = _read_json(state, STATUS)
         if prev_status.get(IMAGE_KEY):
             out[IMAGE_KEY] = prev_status[IMAGE_KEY]        # the record of the last save, kept by a run that saves nothing
+        if prev_status.get("regulate"):
+            out["regulate"] = prev_status["regulate"]      # so too the regulation, kept by a run that stops before its plan
         try:
             with rl.step("load"):
                 store, existed = load_raw(state, status=out)
@@ -2523,7 +2526,9 @@ def run_cloud_cycle(state, client=None, *, budget_s: int | None = None, trigger:
         if takeover:
             repair.note_stale_lock(reg, ["lock.json"], "cloud.acquire")
         # (G) self-regulation: the last run's status (and a run the platform killed) decide what this one spreads or sheds
-        killed = list(rl.manifest["sections"].get("killed_runs") or [])      # their open markers
+        # every run killed since the last one that finished: one that found the marker of the run before it and was then
+        # killed too saved nothing, so what it found counts here; nor did one that stopped before its plan count anything
+        killed = runlog.killed_since(rl.sink, prev_status if "plan" in prev_status else None, rl.manifest["sections"].get("killed_runs"))
         held = _takeover_kill(takeover, prev_status, killed, rl)               # the run whose lock this run took over
         if held:
             killed.append(held)
