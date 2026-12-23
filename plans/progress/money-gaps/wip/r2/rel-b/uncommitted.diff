@@ -1,0 +1,59 @@
+diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
+index 45a4028be1d2d313ef30c01c6805ad86e189dddd..4f9c2572aaa785489c2324427157f6b282e1cd62 100644
+--- a/plans/HANDOFF.md
++++ b/plans/HANDOFF.md
+@@ -5,7 +5,7 @@
+ Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
+ plan, briefs and research.
+ 
+-Last updated: 23 Dec 2026, 23:55 UTC (the "Now" block: the rest of the owner's list).
++Last updated: 23 Dec 2026, 23:50 UTC (the "Now" block: the rest of the owner's list).
+ 
+ ## 00. Two sessions take turns (read this first, every time you resume)
+ 
+@@ -32,7 +32,7 @@
+   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
+   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
+ 
+-### Now (23 Dec 2026, 23:55 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the owner's list
++### Now (23 Dec 2026, 23:50 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the owner's list
+ 
+ **Start here.** The owner, 23 Dec: "Fix it all. Finish your to do list." The first half (the next block) is live since 17:15 UTC, as
+ `f2461d21`. This is the second half, one commit on top. It changes the lists: detection's rules are 2.15 and the weekly check's are version 7.
+@@ -107,12 +107,12 @@
+ - The last mends came after this measure. On a copy of the live store they changed one item: a payment of $29 that EMA's books already hold is no
+   longer asked to be posted.
+ 
+-**The checks:** the whole suite (28,700 tests) in the four environments on the code of this release. (The counts of the four runs.) On 3.11 with SQLite 3.40.0 the
+-433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. Two
++**The checks:** the whole suite (28,732 tests) in the four environments on the code of this release. 3.13, 3.12 and the pinned libraries gave the same: 28,689 passed, 42 skipped, one expected failure, none failed. On 3.11 with SQLite 3.40.0 the
++443 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. Two
+ independent readers went through the last fixes: what they proved is mended, each with a table of cases, and what they found and this release
+ leaves is named below. The parts of those last two rules were broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a
+-test now. 436 small worlds of one service paid two or three times, reversed and recouped, with every way of posting them in EMA, were run
+-through this code and through the code before it: nothing that was right before is wrong now, and 39 are right that were wrong. A whole analysis
++test now. 990 small worlds of one service paid up to three times, reversed, recouped or withheld, with many ways of posting that in EMA, were
++run through this code and through the code before it: nothing that was right before is wrong now, and 59 are right that were wrong. A whole analysis
+ on the private copy, started from the store the code before it had left: no failed step, nothing held, every self-check passed. The map worked
+ out again by the independent check: no new difference. Every page was opened on that copy, and each of Progress's five cards opened the
+ list of its own number. The docs tests and the privacy scans on the release tree: clean.
+@@ -170,11 +170,18 @@
+   payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
+   earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
+   items for the one service (the first price and the new one).
++- *Credits.* Money a payer withheld on the very remittance that paid it (a PLB J1 or FB) and EMA never took off is not taken off a credit either:
++  `states.unposted_takebacks` reads WO and 72. Such a credit asks for a refund nobody is owed. One on the private copy ($36, Medicare): do not
++  send that refund. It was so before this release; the next one mends it.
+ - *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
+   closed", and the filing date filter calls it closed, until the next analysis.
+ 
+ **Next:**
+-- The practice's contract fee schedules, when the owner has them: until then the app shows what is paid, not what was agreed.
++- The rest of the insurer map, which the owner asked for on 23 Dec ("I'd just like the entire to do list to be done, including the insurer
++  map"): a place for the practice's contracts (a fee list, or a percent of Medicare's fee) with what is paid beside what was agreed; the owner's
++  own names for coded plans; alerts of a plan's price cut, price rise and first payments; the signs that a clinician is not set up with a plan;
++  the surgery center's own fees against Medicare's (from EMA's books: no remittance this app reads carries them); the older rate pages folded in.
++- With it: the credit named under "Known, and left", and `ema_lines.allowed`, which adds the allowed amount once for each posting of a line.
+ - When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
+ 
+ ### Earlier on 23 Dec (17:15 UTC, same session): Ask answers better, and nobody's saving costs an analysis a step
