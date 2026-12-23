@@ -1,3 +1,27 @@
+fbab3ca12a44f3b94237b97fe6d2960acc27d35b 563b275683aa4b3e93d52d9256de4be6499e6988
+The Insurers page answers its review: what is asked again on the way back, no price where few payments agree, and words that say no more than is known
+
+- A plan alone that pays under the comparison leads where its insurer's better plans hide it.
+- Going back asks again, and an answer waits while a button is pressed.
+- 'One plan you pick' with none picked, or with one no longer on file, no longer stops the page.
+- A price that fewer than 60% of a few payments agree on is shown as no one price, and is nobody's lowest.
+- The meeting sheet says where a figure is what Medicare paid us, and gives no number of patients for several plans.
+- The page's check compares every drawn figure with the answer it came from.
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+563b275683aa4b3e93d52d9256de4be6499e6988 027369da68cd1b2d0a54a744e105bc5ab2e40677
+The map: in a practice's first month of payments the pages that name insurers open as before
+
+A map with no full month yet has no figures of its own; levers() stopped on it, and with it Today, every
+Work list and Bigger wins. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 027369da68cd1b2d0a54a744e105bc5ab2e40677 942d68f84e2f764e4005a6bd547c7e9387db28db
 The map: a drug's code sent with its modifier is a drug, and this year's few payments that agree come before last year's that do not
 

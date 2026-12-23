@@ -1,5 +1,5 @@
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..a16c1a7552507e4ce8d4a3fb98f8d96f12d76a70 100644
+index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..a43b0eb395744bf95b051aa0cfa7f048b8787395 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -52,6 +52,18 @@
@@ -16,7 +16,7 @@ index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..a16c1a7552507e4ce8d4a3fb98f8d96f
 +
 +The build checks itself. Lines and paid cents by plan and use must equal the store's own count, and the code rows must add up to their plans, or nothing is saved. The lines behind prices are compared with detection's own count and the difference is recorded. A failure, or more than 60 seconds, leaves the last good tables, records only the error's type (`imap:error`) and never touches the run. `insurer_map.py` is not a rule file (it decides nothing about an item); when its own `VERSION` changes, `insurer_map.stale` asks the pipeline for one analysis.
 +
-+`insurer_map_read.py` answers the questions of `api_insurers.py` (six addresses under `/api/insurers`, all behind the owner's password), of Ask (`ask_insurers.py`) and of `insights.contract_levers` (`levers`: the same figures added up by insurer and line of business, for Bigger wins, Contracts and Today). It only reads the tables and the lists' own state of an item. Every field of every answer is written down once, in `insurer_map.SHAPES`. The tables hold no patient, no group number and no contract class: ids in an address are keyed with a key of the map's own, a payer's name is kept only where 11 patients stand behind it, and an employer group or a coded plan keeps its `#` label.
++`insurer_map_read.py` answers the questions of `api_insurers.py` (six addresses under `/api/insurers`, all behind the owner's password), of Ask (`ask_insurers.py`) and of `insights.contract_levers` (`levers`: the same figures added up by insurer and line of business, for Bigger wins, Contracts and Today). It only reads the tables and the lists' own state of an item. Every field of every answer is written down once, in `insurer_map.SHAPES`. The tables hold no patient, no group number and no coded contract class: ids in an address are keyed with a key of the map's own, a payer's name is kept only where 11 patients stand behind it, and an employer group or a coded plan keeps its `#` label.
 +
  ## Detection
  
@@ -1291,7 +1291,7 @@ index 26f409be93b1c6759a432a2b575f420bba245adf..18380e2a66ad8a148982d0643c4f402c
      for r in conn.execute("""SELECT payer_group, code, tier, mode_cents, medicare_cents FROM payer_rates
                               WHERE year=? AND pos_class='office' AND n >= 20 AND medicare_cents > 0 AND mode_cents > 0""", (year,)):
 diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
-index 908b9033d691033e222f5ed597559fd57a3ec768..d707312ac10d03327e13fc6df2226476fe88123a 100644
+index 908b9033d691033e222f5ed597559fd57a3ec768..f272a7620edb35044cef375b57787326e4aaaae1 100644
 --- a/remitwatch/insurer_map.py
 +++ b/remitwatch/insurer_map.py
 @@ -14,11 +14,21 @@
@@ -2124,8 +2124,35 @@ index 908b9033d691033e222f5ed597559fd57a3ec768..d707312ac10d03327e13fc6df2226476
    last_cents          cents
    price_cents         cents
    change              share
+@@ -499,7 +1204,8 @@
+   choices             [Choice]    how the practice bills the code, the most allowed first
+   medicare            [StateFee]  Medicare's published fee in price_year for that place and type of clinician, in the states of
+                                   the practice's offices, by their letters; [] where it has none
+-  rows                [AtRow]     of every kind of insurer: the lowest price first, then those with none, the most allowed first
++  rows                [AtRow]     of every kind of insurer: the lowest price first, then those with no price or no one price, the
++                                  most allowed first
+ Choice
+   part                part
+   place               place
+@@ -591,7 +1297,7 @@
+   insurer             text
+   practice            text?       appeals.PRACTICE's name; null where it is not set (it is then '[practice name]')
+   printed             day         today, where the practice is
+-  patients            count       of the plans in its parts, added up
++  patients            count?      of the one plan in its parts; null for several, since a person can be on two of them
+   parts               [SheetPart] one for each price list with a price to print, the most allowed first
+ SheetPart
+   list_name           text
+@@ -609,6 +1315,7 @@
+   price_cents         cents
+   price_year          year
+   medicare_cents      cents?
++  medicare_from       medicare_from?
+   pct                 share?
+   medicare_next_cents cents?
+   last_cents          cents?
 diff --git a/remitwatch/insurer_map_read.py b/remitwatch/insurer_map_read.py
-index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d0fa4f615 100644
+index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..7c4a1a4146ad39c418eadc4ee98f2dd694fbf164 100644
 --- a/remitwatch/insurer_map_read.py
 +++ b/remitwatch/insurer_map_read.py
 @@ -140,12 +140,17 @@
@@ -2194,7 +2221,7 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
          "together": {**{k: sum(r[k] for r in insurers) for k in together}, **_total(insurers, "gain_cents", "insurer_part_cents"),
                       "share": _share(sum(r["year_allowed_cents"] for r in insurers), m.all_allowed) or 0.0},
          "quiet": sorted(quiet, key=lambda r: r["last_month"], reverse=True), "second": second, "accounting": _accounting(conn, m)}
-@@ -440,16 +446,29 @@
+@@ -440,16 +446,35 @@
      return bool(row["year_allowed_cents"] or row["no_allowed_cents"])
  
  
@@ -2203,20 +2230,26 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
 -    can = [r for r in rows if r["gain_cents"] is not None and not r["fold"]]
 +def _lead(m: _Map, rows: list[dict], base: tuple) -> dict | None:
 +    """Where to start. A contract is with an insurer, so its commercial plans together, or its Medicare Advantage ones (as `levers`
-+    adds them up); each of its plans alone where they have no percent together. The largest gain; where none pays under the
-+    comparison, the one that pays the least of it. With the plan of it to open first."""
++    adds them up); each of its plans alone where they have no percent together. The largest gain; where no insurer's plans together
++    pay under the comparison, a plan alone that does, since better plans can hide it; where none does either, the insurer that pays
++    the least of it. With the plan of it to open first."""
 +    of: dict[tuple, list[dict]] = defaultdict(list)
 +    for r in rows:
 +        if r["negotiable"] == "yes":
 +            of[r["insurer_id"], r["kind"]].append(r)
 +    can: list[tuple[dict, list[dict]]] = []
++    under: list[dict] = []
 +    for plans in of.values():
-+        together = m.insurer_row(plans, base)
-+        can += [(together, plans)] if together["pct"] is not None else [(r, [r]) for r in plans if r["pct"] is not None]
++        together, alone = m.insurer_row(plans, base), [r for r in plans if r["pct"] is not None]
++        can += [(together, plans)] if together["pct"] is not None else [(r, [r]) for r in alone]
++        under += [r for r in alone if r["gain_cents"] > 0]
      if not can:
          return None
 -    best = max(can, key=lambda r: r["gain_cents"])
 +    best, plans = max(can, key=lambda c: c[0]["gain_cents"])
++    if best["gain_cents"] <= 0 and under:
++        best = max(under, key=lambda r: (not r["fold"], r["gain_cents"]))
++        plans = [best]
      kind = "below" if best["gain_cents"] > 0 else "none"
 -    best = best if kind == "below" else min(can, key=lambda r: r["pct"])
 -    return {"kind": kind, **{k: best[k] for k in ("plan_id", "name", "pct", "gain_cents", "insurer_part_cents")},
@@ -2231,7 +2264,7 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
  
  
  def _accounting(conn, m: _Map) -> dict:
-@@ -464,6 +483,40 @@
+@@ -464,6 +489,40 @@
              "copies_lines": made["copies_lines"], "copies_paid_cents": made["copies_paid_cents"]}
  
  
@@ -2247,9 +2280,9 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
 +def levers(conn: sqlite3.Connection) -> dict | None:
 +    """The list's figures against Medicare's fee for the pages that name insurers and no plans (Raise the rates, Contracts, Today and
 +    Ask: insights.contract_levers): an insurer's commercial plans, and its Medicare Advantage ones, added up as the list adds them.
-+    None where there is no map to read."""
++    None where there is no map to read, or none of a full month of payments yet: those pages then work as they did before there was one."""
 +    first = head(conn)
-+    if not first["ready"]:
++    if not first["ready"] or not first["months"]:
 +        return None
 +    m, of, payers = _Map(conn), defaultdict(list), []
 +    for p in m.plans.values():
@@ -2272,7 +2305,7 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
  @_answer
  def plan_answer(conn, plan: str, against: str = "medicare", pct: int = 100, other: str | None = None) -> dict:
      """One plan: its figures, every code row, what changed, and its short payments."""
-@@ -476,7 +529,8 @@
+@@ -476,7 +535,8 @@
          if money < im.MOST_MONEY * services and r["allowed_cents"]:
              r["most_money"] = True
              money += r["allowed_cents"]
@@ -2282,7 +2315,16 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
                  "change": _change(c["price_cents"], c["last_cents"]),
                  "medicare_change": _change(c["medicare_cents"], c["medicare_last_cents"])}
                 for c in cells if c["price_cents"] and c["last_cents"]
-@@ -590,7 +644,7 @@
+@@ -533,7 +593,7 @@
+         rows.append({"list_id": p["list_id"], "name": p["name"] if own else p["list_name"], "insurer": p["insurer"],
+                      "plans": [{"plan_id": c["plan_id"], "name": m.plans[c["plan_id"]]["name"]} for c in cells],
+                      **m.one_row(cells), "amounts": m.amounts(cells[0])})
+-    rows.sort(key=lambda r: (r["price_cents"] is None, r["price_cents"] or -r["allowed_cents"], r["name"]))
++    rows.sort(key=lambda r: (not _told(r), r["price_cents"] if _told(r) else -r["allowed_cents"], r["name"]))
+     return {"against": _against(m, MEDICARE), **_service(code, *way),
+             "choices": [{**dict(zip(("part", "place", "clinician"), w)), "allowed_cents": allowed[w]} for w in choices],
+             "medicare": _state_fees(conn, code, *way), "rows": _shaped("AtRow", rows)}
+@@ -590,7 +650,7 @@
                    (*ids, year))
      prices: dict[str, int | None] = dict.fromkeys(im.SHAPES["Prices"])
      for c in cells:
@@ -2291,6 +2333,21 @@ index a1b34fe1bf5a0818cfe199f5b57f0ae4793ae9d6..dcff5a166d00ea8ea521bffa8098d65d
              # the price of the year asked for: this year's, or last year's where it was read the same way
              prices[c["clinician"]] = {c["price_year"]: c["price_cents"], str(int(c["price_year"]) - 1): c["last_cents"]}.get(year)
      there: dict[tuple[str, str], list[dict]] = defaultdict(list)
+@@ -696,11 +756,13 @@
+     for p in sorted((m.plans[i] for i in ids), key=lambda p: (-m.year(p["plan_id"], "year_allowed_cents"), p["name"], p["plan_id"])):
+         by_list[p["list_id"] or p["plan_id"]].append(p)
+     parts = [(on, part) for on in by_list.values() if (part := _part(m, on))]       # (a list with no price to print has no part)
++    printed = [p for on, _part_of in parts for p in on]
+     first, name = m.plans[ids[0]], appeals.PRACTICE["name"]
+     return {
+         "against": _against(m, MEDICARE), "title": first["short_name"] if plan else first["insurer"], "insurer": first["insurer"],
+         "practice": None if name == "[practice name]" else name, "printed": m.today,
+-        "patients": sum(p["patients"] for on, _part_of in parts for p in on),
++        # (of one plan alone: a person who changed plans is on two of an insurer's, and it knows its own members)
++        "patients": printed[0]["patients"] if len(printed) == 1 else None,
+         "parts": sorted((part for _on, part in parts), key=lambda part: -part["hand"]["allowed_cents"])}
+ 
+ 
 diff --git a/remitwatch/pipeline.py b/remitwatch/pipeline.py
 index 394830a6ba8a935e79119b2c0fd69bc2cc107c88..65b83838faad7fd64bd3c95679b4ba23bba03522 100644
 --- a/remitwatch/pipeline.py
@@ -2398,7 +2455,7 @@ index be913219b41516d82ff1c11e2d66ac59685ca3ea..ecd2710dcf01d3914cde002d56edfa31
  }
  
 diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
-index 941fb7be07040bcda8f046144a21283447ca385d..2eadfeaa641e4eb3d12aa91164fdc32bc7f1f082 100644
+index 941fb7be07040bcda8f046144a21283447ca385d..97dee1e38bbf162f7887de0365229184e177b78e 100644
 --- a/remitwatch/static/index.html
 +++ b/remitwatch/static/index.html
 @@ -16,7 +16,7 @@
@@ -2410,6 +2467,15 @@ index 941fb7be07040bcda8f046144a21283447ca385d..2eadfeaa641e4eb3d12aa91164fdc32b
  </head>
  <body>
  <a class="skip-link" href="#view">Skip to the page</a>
+@@ -130,7 +130,7 @@
+ const HANDLING = {WRITE_OFF:'written off in EMA', TRANSFER_RESPONSIBILITY:'moved to patient in EMA', IGNORE:'ignored in EMA', MIXED:'mixed handling in EMA'};
+ const $ = s => document.querySelector(s);
+ const money = c => (c==null?'–':(c<0?'-':'')+'$'+Math.round(Math.abs(c)/100).toLocaleString());
+-const money2 = c => (c==null?'–':'$'+(c/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
++const money2 = c => (c==null?'–':(c<0?'-':'')+'$'+(Math.abs(c)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
+ const showPhi = () => !!(state.meta && state.meta.show_phi);       // names on screen; false until the site's settings have arrived
+ const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const mods = js => { try { const a = JSON.parse(js||'[]'); return Array.isArray(a)&&a.length ? '-'+esc(a.join(',')) : ''; } catch(e){ return ''; } };
 @@ -410,7 +410,7 @@
  async function payers(v){
    const ps = await api('/api/payers');
@@ -2420,19 +2486,22 @@ index 941fb7be07040bcda8f046144a21283447ca385d..2eadfeaa641e4eb3d12aa91164fdc32b
      <div class="panel"><h2>By rendering provider</h2><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th><th class="num">Findings</th><th class="num">Dollars</th></tr></thead>
      <tbody>${prov.map(r=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div></div>`;
 diff --git a/remitwatch/static/insurers.js b/remitwatch/static/insurers.js
-index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02ff05421d3 100644
+index d5a0d9c19901c30c7628f7f8eb935651df0124bd..1d183c02f21b002773b9d4d66ba3030f1c44e69b 100644
 --- a/remitwatch/static/insurers.js
 +++ b/remitwatch/static/insurers.js
-@@ -19,7 +19,7 @@
+@@ -17,9 +17,10 @@
+ const IM_CLINICIANS = {physician: 'Physician', pa_np: 'PA or NP', any: 'Any', unnamed: 'Clinician not named'};
+ const IM_SHOW = {negotiable: 'Insurers you can negotiate with', government: 'Prices set by the government', all: 'All insurers'};
  const IM_PCT = [50, 300];                        // the percent of Medicare's fee a person may type
++const IM_AGREE = 0.6;                            // of a few payments, the share at one amount that makes it a price (PRICE_SHARE)
  const IM_STATES = {work_now: 'Work now', waiting: 'Waiting for an answer'};
  const IM_CODE = /^[A-Z0-9]\d{3}[A-Z0-9]$/;       // what a billing code looks like: 99213, J3301, 0054T
 -const IM_HOW = "A price is what the insurer allows for one unit of a code: its own part plus the patient's. We read it on payments at full price only: the insurer paying first, the first procedure of the day, no modifier that changes the price. Physicians are kept apart from PAs and NPs, and the office from a surgery center or hospital. A price is compared only when at least 20 payments back it and at least 60% of them are the same amount. 'Of Medicare's fee' weighs each code by what this plan allowed on it in the 12 months. 'A year at this comparison' is what those same services would have allowed at the other price, less what they did allow. Codes where this plan pays more are taken off. It is a measure of last year's services, not a promise about next year's. The Providers tab counts by the day of the visit; this page counts by the month of payment, so their totals differ.";
-+const IM_HOW = "A price is what the insurer allows for one unit of a code: its own part plus the patient's. We read it on payments at full price only: the insurer paying first, the first procedure of the day, no modifier that changes the price. Physicians are kept apart from PAs and NPs, and the office from a surgery center or hospital. A price is compared only when at least 5 payments back it and at least 60% of them are the same amount. The page says so where there are fewer than 20. 'Of Medicare's fee' weighs each code by what this plan allowed on it in the 12 months. 'A year at this comparison' is what those same services would have allowed at the other price, less what they did allow. Codes where this plan pays more are taken off. It is a measure of last year's services, not a promise about next year's. The Providers tab counts by the day of the visit; this page counts by the month of payment, so their totals differ.";
++const IM_HOW = "A price is what the insurer allows for one unit of a code: its own part plus the patient's. We read it on payments at full price only: the insurer paying first, the first procedure of the day, no modifier that changes the price. Physicians are kept apart from PAs and NPs, and the office from a surgery center or hospital. A price is compared only when at least 5 payments back it and at least 60% of them are the same amount. The page says so where there are fewer than 20. 'Of Medicare's fee' weighs each code by what this plan allowed on it in the months shown. What another price would bring is what those same services would have allowed at it, less what they did allow. Codes where this plan pays more are taken off. No code is compared with more than your own average charge for it, because no insurer pays more than you charge. It is a measure of the months shown, not a promise about next year. The Providers tab counts by the day of the visit; this page counts by the month of payment, so their totals differ.";
  const IM_CANNOT = "The name of a network, unless the plan's own name says it. Whether a clinician is in the network. What your contract says: these are the prices the insurer paid, not the prices it agreed to. When a contract starts, ends or renews. Who owns the price when a company only handles claims for an employer: the network it rents may set it. Two price lists at one insurer mean two sets of prices, and nothing more.";
  const IM_CONTRACT = "These are the prices this plan paid. Your contract's own fees are not on file, so this page cannot say whether it paid what it agreed to. Ask the insurer for the fee schedule of your contract.";
  
-@@ -34,6 +34,10 @@
+@@ -34,6 +35,10 @@
  const imPct = x => x == null ? '–' : (x > 0 && x < 0.005 ? '&lt;1%' : Math.round(100 * x) + '%');
  const imMoved = x => { if(x == null) return '–'; const r = Math.round(100 * x); return (r > 0 ? '+' : '') + (r || 0) + '%'; };
  const imCents = c => c == null ? '–' : money2(c);
@@ -2443,7 +2512,16 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
  const imMonth = m => monthName(m).slice(0, 3);
  // Dec 2025 to Nov 2026; Jun to Nov 2026
  const imSpan = m => m.from === m.to ? monthName(m.to) : (m.from.slice(0, 4) === m.to.slice(0, 4) ? imMonth(m.from) : monthName(m.from)) + ' to ' + monthName(m.to);
-@@ -113,11 +117,17 @@
+@@ -44,6 +49,8 @@
+   if(n === 12) return {n: '12 months', col: 'A year', per: 'a year', more: 'more a year', year: true};
+   return {n: months, col: `In ${months}`, per: `in ${months}`, more: n === 1 ? 'more in that month' : `more in those ${n} months`, year: false};
+ }
++// after "No payment": from Dec 2025 to Nov 2026. A plan whose first payment came this month is not one that stopped paying
++const imWhen = d => !d.months ? 'in a full month yet' : (d.months.n === 1 ? 'in ' : 'from ') + imSpan(d.months);
+ const imPayments = d => d.months ? `Payments of ${imSpan(d.months)}${d.months.n < 12 ? ` (${imTerm(d).n})` : ''}.` : 'No full month of payments is on file yet.';
+ // The comparison as a heading names it (of, at) and inside a sentence (pays): the page always says which one it is
+ function imCmpWords(a){
+@@ -113,11 +120,17 @@
    if(r.open_n) lines.push(`${plural(r.open_n, 'short payment', 'short payments')} open, ${money(r.open_cents)}`);
    return `<div class="im-card">${lines.map(x => `<div>${x}</div>`).join('')}</div>`;
  }
@@ -2463,7 +2541,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
    const sheet = ins && as !== 'plan' && ins.insurer_id && ins.plans.some(p => p.negotiable !== 'no')
      ? imBtn('sheet', 'Sheet', {insurer: ins.insurer_id}, 'small', ` aria-label="Meeting sheet for ${esc(ins.name)}"`) : '';
    return `<tr class="im-${as}${as === 'sum' ? '' : ' im-go'}"><td class="im-name">${name}${under.map(x => `<span class="sub">${x}</span>`).join('')}${imCard(r, d, as === 'sum')}</td>`
-@@ -136,19 +146,22 @@
+@@ -136,20 +149,25 @@
      // the plan with the price cut is on top even where the insurer's other plans hide it
      const place = i => { const v = col.low ? i.plans.map(col.v).filter(x => x != null) : []; return v.length ? Math[sort.dir > 0 ? 'min' : 'max'](...v) : col.v(i); };
      body = imSorted(d.insurers, place, sort.dir).map(i => i.plans.length === 1 ? imListRow(i.plans[0], cols, d, 'one', i)
@@ -2483,19 +2561,55 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
 +  const l = d.lead, many = l && l.plans_n > 1, c = imCmpWords(d.against), card = (head, text) => `<div class="panel act im-lead"><div><h2>${head}</h2><p>${text}</p></div>${l ? imBtn('plan', `Open ${esc(l.name)}`, {plan: l.plan_id}, 'primary') : ''}</div>`;
 +  if(!l) return card('No plan can be compared yet', 'A price is compared once at least 5 payments back it. The table shows what each insurer allowed so far.');
 +  const who = many ? esc(l.insurer) + (/s$/i.test(l.insurer) ? "' " : "'s ") + (l.payer_kind === 'medicare_advantage' ? 'Medicare Advantage' : 'commercial') + ' plans' : esc(l.name);
-+  if(l.kind === 'none') return card(`No insurer pays under ${esc(c.at)}`, `Every insurer you can negotiate with pays at least this. The lowest ${many ? 'are' : 'is'} ${who}, at ${imPct(l.pct)}.`);
++  if(l.kind === 'none') return card(`No insurer pays under ${esc(c.at)}`, `Every insurer you can negotiate with pays at least this, as far as its prices can be read. The lowest ${many ? 'are' : 'is'} ${who}, at ${imPct(l.pct)}.`);
    const parts = l.patient_part_cents > 0 ? `about ${imAbout(l.insurer_part_cents)} from the insurer, the rest from patients` : 'all of it from the insurer';
 -  return card(`Start with ${esc(l.name)}`, `On the services you bill it, it pays <b>${imPct(l.pct)}</b> of ${esc(c.pays)}. At ${esc(c.at)} the same services would allow <b>about ${imAbout(l.gain_cents)} ${imTerm(d).more}</b>: ${parts}. This is a contract question. None of it can be appealed.`);
 +  return card(`Start with ${who}`, `On the services you bill ${many ? 'them, they pay' : 'it, it pays'} <b>${imPct(l.pct)}</b> of ${esc(c.pays)}. At ${esc(c.at)} the same services would allow <b>about ${imAbout(l.gain_cents)} ${imTerm(d).more}</b>: ${parts}.${
 +    many ? ` The largest part is ${esc(l.name)}: about ${imAbout(l.plan_gain_cents)}.` : ''} This is a contract question. None of it can be appealed.`);
  }
++// above Medicare's fee most codes are held to the practice's own charge, so 300% is not three times as far away as 100%
++const imHeld = d => d.against.pct > 1 ? '<p class="im-text">No code is compared with more than your own average charge for it.</p>' : '';
  const imOption = (v, words, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(words)}</option>`;
  function imControls(im){
-@@ -204,18 +217,18 @@
+   const now = im.now, d = now.data, cmp = im.cmp, plans = d.insurers.flatMap(i => i.plans).filter(p => !p.fold).map(p => [p.plan_id, p.name]);
+@@ -175,8 +193,8 @@
+   const quiet = () => imTable(['Plan', '#Patients', 'Last payment'], d.quiet.map(p => `<tr><td>${imPlanLink(p)}</td>${imNum(n0(p.patients))}<td>${monthName(p.last_month)}</td></tr>`));
+   const second = () => `<p class="im-text">These plans paid after another insurer had. What they paid is not in the figures above.</p>${
+     imTable(['Plan', `#Lines, ${t.n}`, `#Paid, ${t.n}`], d.second.map(p => `<tr><td>${esc(p.name)}</td>${imNum(n0(p.year_lines))}${imNum(money2(p.year_paid_cents))}</tr>`))}`;
+-  return imHead('Insurers', `What each plan pays you, read from its own remittances. ${imPayments(d)}`, d) + imLead(d) + imControls(im) + imListRows(im)
+-    + `<div class="im-folds">${d.quiet.length ? imFold(now, 'quiet', `No payment in the last ${t.n} (${plural(d.quiet.length, 'plan', 'plans')})`, quiet()) : ''}${
++  return imHead('Insurers', `What each plan pays you, read from its own remittances. ${imPayments(d)}`, d) + imLead(d) + imControls(im) + imHeld(d) + imListRows(im)
++    + `<div class="im-folds">${d.quiet.length ? imFold(now, 'quiet', `No payment ${imWhen(d)} (${plural(d.quiet.length, 'plan', 'plans')})`, quiet()) : ''}${
+       d.second.length ? imFold(now, 'second', 'Pays second (what second insurers paid)', second()) : ''}${imFold(now, 'lines', 'Every line accounted for', imAccounting(d))}${imHelp(now)}</div>`;
+ }
+ 
+@@ -185,9 +203,13 @@
+   return `no one price: ${a.rows.slice(0, 3).map((x, i) => `${money2(x.per_cents)} on ${n0(x.lines)}${i ? '' : ' lines'}`).join(', ')}${
+     a.n > 3 ? `, and ${plural(a.n - 3, 'other amount', 'other amounts')}. Half of the lines are between ${money2(a.middle_from_cents)} and ${money2(a.middle_to_cents)}` : ''}`;
+ }
++// a few payments, and most of them not the same: no price, and nobody's lowest
++const imSplit = r => r.price_from === 'few' && r.price_share < IM_AGREE;
++const imTold = r => imSplit(r) ? null : r.price_cents;
+ // a price, and what a reader has to know about it
+ function imPriced(r, d){
+   if(r.price_from === 'differ') return [imDiffer(r.amounts), []];
++  if(imSplit(r)) return [`no one price: ${money2(r.price_cents)} on ${n0(Math.round(r.price_share * r.price_lines))} of ${plural(r.price_lines, 'payment', 'payments')}`, []];
+   if(r.price_cents == null) return ['<span class="muted">too few payments</span>', []];
+   const under = [], few = r.price_from === 'few', off = r.price_from === 'plan' && r.list_cents ? Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents) : 0;
+   if(few) under.push(`on ${plural(r.price_lines, 'payment', 'payments')} only`);
+@@ -198,24 +220,24 @@
+ }
+ const imPrice = (r, d) => { const [price, under] = imPriced(r, d); return price + under.map(x => `<span class="sub">${esc(x)}</span>`).join(''); };
+ // the same in one sentence of a phone's card, with what it is held against after it
+-const imPriceLine = (r, d, after) => { const [price, under] = imPriced(r, d); return price + (under.length ? ` (${esc(under.join(', '))})` : '') + (after ? (r.price_cents == null ? '. ' : ', ') + after : ''); };
++const imPriceLine = (r, d, after) => { const [price, under] = imPriced(r, d); return price + (under.length ? ` (${esc(under.join(', '))})` : '') + (after ? (imTold(r) == null ? '. ' : ', ') + after : ''); };
+ function imCodeCols(d){
+   const c = imCmpWords(d.against), said = d.against.kind === 'others' || d.against.pct === 1;       // the comparison price is a column of its own already
    return [{k: 'code', h: 'Code', text: true, v: r => r.code}, {k: 'family', h: 'Service', text: true, v: r => r.family, f: r => esc(r.family) + (r.note ? `<span class="sub">${esc(r.note)}</span>` : '')},
      {k: 'place', h: 'Where', text: true, v: imPlace, f: imWhere}, {k: 'clinician', h: 'Clinician', text: true, v: r => IM_CLINICIANS[r.clinician], f: imKind},
-     {k: 'units', h: 'Units', v: r => r.units, f: r => n0(r.units)}, {k: 'price', h: 'Price now', v: r => r.price_cents, f: r => imPrice(r, d)},
+-    {k: 'units', h: 'Units', v: r => r.units, f: r => n0(r.units)}, {k: 'price', h: 'Price now', v: r => r.price_cents, f: r => imPrice(r, d)},
 -    {k: 'medicare', h: `Medicare ${imYear(d, 0)}`, v: r => r.medicare_cents, f: r => imCents(r.medicare_cents) + (r.medicare_from === 'paid' ? '<span class="sub">what Medicare paid you</span>' : '')},
++    {k: 'units', h: 'Units', v: r => r.units, f: r => n0(r.units)}, {k: 'price', h: 'Price now', v: imTold, f: r => imPrice(r, d)},
 +    {k: 'medicare', h: `Medicare ${imYear(d, 0)}`, v: r => r.medicare_cents, f: r => imAt(r, d, imCents(r.medicare_cents)) + (r.medicare_from === 'paid' ? '<span class="sub">what Medicare paid you</span>' : '')},
      {k: 'pct', h: esc(c.of), low: true, v: r => r.pct, f: r => imPct(r.pct) + (r.pct == null || said && !r.at_charge ? '' : `<span class="sub">of ${r.at_charge ? 'your own charge, ' : ''}${money2(r.against_cents)}</span>`)},
      {k: 'others', h: 'Other insurers', v: r => r.others_cents, f: r => imCents(r.others_cents)},
@@ -2514,12 +2628,26 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
    if(r.gain_cents != null) lines.push(`<b>${imSigned(r.gain_cents)}</b> ${imTerm(d).per} at ${esc(c.at)}`);
    return `<div class="im-card">${lines.map(x => `<div>${x}</div>`).join('')}</div>`;
  }
-@@ -268,10 +281,10 @@
+@@ -224,7 +246,8 @@
+ function imCodeRows(im){
+   const now = im.now, d = now.data, cols = imCodeCols(d), sort = now.sort, col = cols.find(c => c.k === sort.k) || cols[cols.length - 1], price = cols.findIndex(c => c.k === 'price');
+   const most = d.rows.filter(r => r.most_money), some = most.length > 0 && most.length < d.rows.length;
+-  if(!d.rows.length) return `<div id="imRows"><div class="sec-head"><h2>Its codes</h2></div><p class="im-text">No service of this plan was paid in the last ${imTerm(d).n}.</p></div>`;
++  if(!d.rows.length) return `<div id="imRows"><div class="sec-head"><h2>Its codes</h2></div><p class="im-text">${d.plan.note ? esc(d.plan.note)
++    : d.apart.length ? 'It paid only for drugs, skin substitutes or radiation' : `No service of this plan was paid ${imWhen(d)}`}.</p></div>`;
+   const cell = (c, r) => `<td class="${c.text ? '' : 'num '}im-wide">${c.f(r)}</td>`;
+   const body = imSorted(some && !now.all ? most : d.rows, col.v, sort.dir).map(r => {
+     const open = now.open && now.open.key === imRowKey(r) && !imPhone();
+@@ -267,11 +290,13 @@
+ const imService = r => `<td>${imWhoBtn(r, true)}</td><td>${esc(r.family)}</td><td>${imWhere(r)}</td><td>${imKind(r)}</td>`;
  function imChanges(d){
    const cut = d.cut ? `<p class="im-text">An alert is open for this insurer: <a href="#alerts">${esc(d.cut.title)}</a>. The alert compares the last 60 days with the months before. This table compares two years.</p>` : '';
-   if(!d.changes.length) return cut + '<p class="im-text">No price here moved by 1% or more.</p>';
+-  if(!d.changes.length) return cut + '<p class="im-text">No price here moved by 1% or more.</p>';
 -  return cut + imTable(['Code', 'Service', 'Where', 'Clinician', `#Price ${imYear(d, -1)}`, '#Price now', '#Change', "#Medicare's fee", `#Allowed, ${imTerm(d).n}`], d.changes.map(r => `<tr>${imService(r)}${imNum(money2(r.last_cents))}${imNum(money2(r.price_cents))}${imNum(imMoved(r.change))}${imNum(imMoved(r.medicare_change))}${imNum(money(r.allowed_cents))}</tr>`));
-+  return cut + imTable(['Code', 'Service', 'Where', 'Clinician', `#Price ${imYear(d, -1)}`, '#Price now', '#Change', "#Medicare's fee", `#Allowed, ${imTerm(d).n}`], d.changes.map(r => `<tr>${imService(r)}${imNum(imAt(r, d, money2(r.last_cents), -1))}${imNum(imAt(r, d, money2(r.price_cents)))}${imNum(imMoved(r.change))}${imNum(imMoved(r.medicare_change))}${imNum(money(r.allowed_cents))}</tr>`));
++  const both = d.rows.filter(r => r.change != null).length, takes = 'That takes 20 payments in both years.';
++  if(!both) return cut + `<p class="im-text">None of its prices can be compared with last year's. ${takes}</p>`;
++  if(!d.changes.length) return cut + `<p class="im-text">No price that can be compared with last year's moved by 1% or more: ${n0(both)} of its ${plural(d.rows.length, 'code', 'codes')}. ${takes}</p>`;
++  return cut + `<p class="im-text">${n0(both)} of its ${plural(d.rows.length, 'code', 'codes')} can be compared with last year's. ${takes}</p>` + imTable(['Code', 'Service', 'Where', 'Clinician', `#Price ${imYear(d, -1)}`, '#Price now', '#Change', "#Medicare's fee", `#Allowed, ${imTerm(d).n}`], d.changes.map(r => `<tr>${imService(r)}${imNum(imAt(r, d, money2(r.last_cents), -1))}${imNum(imAt(r, d, money2(r.price_cents)))}${imNum(imMoved(r.change))}${imNum(imMoved(r.medicare_change))}${imNum(money(r.allowed_cents))}</tr>`));
  }
  const imApart = d => `<p class="im-text">These are in the allowed amount above, but not in the percent or in what another price would bring. Drugs and skin substitutes are priced by the product, and radiation is counted apart.</p>${
 -  imTable(['Code', 'Service', 'Where', 'Clinician', '#Units', '#Allowed', '#Price now', `#Medicare ${imYear(d, 0)}`], d.apart.map(r => `<tr>${imService(r)}${imNum(n0(r.units))}${imNum(money(r.allowed_cents))}${imNum(imPrice(r, d))}${imNum(imCents(r.medicare_cents))}</tr>`))}`;
@@ -2527,8 +2655,21 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
  function imPlanHtml(im){
    const now = im.now, d = now.data, p = d.plan, names = d.payer_names.map(esc), last = names.pop();
    const paid = p.folded ? `${plural(p.folded, 'small plan', 'small plans')} together: each has too few patients to be shown alone.` : last ? `Paid under the ${names.length ? `names ${names.join(', ')} and ` : 'name '}${last}.` : '';
-@@ -331,13 +344,15 @@
- const imAtCols = d => [{k: 'name', h: 'Insurer and plan', text: true, v: r => r.name}, {k: 'price', h: 'Price now', low: true, v: r => r.price_cents, f: r => imPrice(imAtRow(r), d)},
+@@ -289,7 +314,7 @@
+ function imAgainst(r, d){
+   const p = d.prices, own = r.clinician && p[r.clinician] != null ? p[r.clinician] : p.any, all = v => v != null && r.cells.every(c => !c || c.per_cents === v);
+   if(!r.clinician && p.any == null) return all(p.physician) ? 'the physician price' : all(p.pa_np) ? 'the PA and NP price' : imNone;       // nothing tells which of the two it is held to
+-  if(own == null) return '<span class="muted">the plan has no one price</span>';
++  if(own == null) return '<span class="muted">no price of the plan to compare with</span>';       // that year: too few payments, or no one amount
+   if(all(own)) return own === p.pa_np ? 'the PA and NP price' : 'the same';
+   return r.cells.map((c, i) => {
+     if(!c || c.per_cents === own) return '';
+@@ -328,19 +353,21 @@
+ /* ------------------------------------------------------------------ one code at every insurer */
+ // (a row of several plans is their price list itself: its price is its own)
+ const imAtRow = r => r.plans.length > 1 && r.price_from === 'list' ? Object.assign({}, r, {price_from: 'plan'}) : r;
+-const imAtCols = d => [{k: 'name', h: 'Insurer and plan', text: true, v: r => r.name}, {k: 'price', h: 'Price now', low: true, v: r => r.price_cents, f: r => imPrice(imAtRow(r), d)},
++const imAtCols = d => [{k: 'name', h: 'Insurer and plan', text: true, v: r => r.name}, {k: 'price', h: 'Price now', low: true, v: imTold, f: r => imPrice(imAtRow(r), d)},
    {k: 'pct', h: "Of Medicare's fee", low: true, v: r => r.pct, f: r => imPct(r.pct)}, {k: 'units', h: `Units, ${imTerm(d).n}`, v: r => r.units, f: r => n0(r.units)},
    {k: 'last', h: 'A year ago', low: true, v: r => r.last_cents, f: r => imCents(r.last_cents)}];
 +const imNames = (plans, now) => { const of = plans[0].plan_id, many = imHowMany(of, plans, now);
@@ -2543,10 +2684,17 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
 +  const row = r => `<tr><td class="im-name">${r.plans.length === 1 ? imPlanLink(r.plans[0]) : `<b>${esc(r.name)}</b>${imNames(r.plans, now)}`}
        <div class="im-card"><div>${imPriceLine(imAtRow(r), d, r.pct == null ? '' : `${imPct(r.pct)} of Medicare's fee`)}</div><div>${plural(r.units, 'unit', 'units')}${r.last_cents == null ? '' : `, ${money2(r.last_cents)} a year ago`}</div></div></td>${
      r.price_from === 'differ' ? `<td class="num im-wide" colspan="2">${imPrice(r, d)}</td>${cell(cols[3], r)}${cell(cols[4], r)}` : cols.slice(1).map(c => cell(c, r)).join('')}</tr>`;
-   return imHead(`${d.code} at every insurer`, `${esc(d.family)}. ${esc(imWay(d))}. ${fees ? `Medicare's published fee in ${imYear(d, 0)}: ${fees}.` : 'Medicare publishes no fee for this.'}`, d)
-@@ -349,15 +364,21 @@
+-  return imHead(`${d.code} at every insurer`, `${esc(d.family)}. ${esc(imWay(d))}. ${fees ? `Medicare's published fee in ${imYear(d, 0)}: ${fees}.` : 'Medicare publishes no fee for this.'}`, d)
++  return imHead(`${d.code} at every insurer`, `${esc(d.family)}. ${esc(imWay(d))}. ${fees ? `Medicare's published fee in ${imYear(d, 0)}: ${fees}.` : 'No published Medicare fee is on file for this.'}`, d)
+     + (d.rows.length ? `<div class="filters im-ctl${picks ? '' : ' im-ph'}">${picks}${imSortBox(cols, now.sort)}</div><div id="imRows"><div class="im-box"><table class="im-t">${imHeads(cols, now.sort)}<tbody>${imSorted(d.rows, col.v, now.sort.dir).map(row).join('')}</tbody></table></div></div>
+       <p class="im-text">Plans on one price list share a row. A plan whose own payments show another price has its own.</p>` : `<p class="im-line">No insurer has paid you for ${esc(d.code)} billed this way.</p>`) + `<div class="im-folds">${imHelp(now)}</div>`;
+ }
+@@ -348,23 +375,31 @@
+ /* ------------------------------------------------------------------ the meeting sheet: two halves, printed one at a time */
  // What may be handed over is drawn from the answer's `hand` alone. A plan is never named by its number (#...): that can be
  // an employer's group, and a price list's name is the software's own word
++const IM_READ = 'How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each. Where plans are paid the same prices, their payments are read together.';
++const imPaidUs = r => r.medicare_from === 'paid';       // (the insurer can look up a published fee, so the paper says where a figure is not one)
  const imPlain = s => String(s).replace(/\s*#\S*/g, '');
 -const imPartName = (d, i) => { const p = d.parts[i]; return d.parts.length < 2 && p.plans.length < 2 ? '' : `<h3>${d.parts.length > 1 ? `Price list ${i + 1} of ${d.parts.length}: ` : 'Plans: '}${esc(p.plans.map(imPlain).join(', '))}</h3>`; };
 +const imPlainNames = p => [...new Set(p.plans.map(imPlain))];       // two plans told apart by their numbers alone read as one
@@ -2562,26 +2710,40 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
 +  const heads = ['Code', 'Service', 'Where', 'Clinician', `#Units, ${t.n}`, '#Price now', `#Medicare ${imYear(d, 0)}`, '#Of Medicare', `#Medicare ${imYear(d, 1)}`, `#Price in ${imYear(d, -1)}`, '#Change'];
    const row = r => `<tr><td>${esc(r.code)}</td><td>${esc(r.family)}${r.plan ? `<span class="sub">${esc(imPlain(r.plan))} only</span>` : ''}</td><td>${imWhere(r)}</td><td>${imKind(r)}</td>${imNum(n0(r.units))}${
 -    imNum(`<b>${money2(r.price_cents)}</b>${r.price_year === d.price_year ? '' : `<span class="sub">in ${esc(r.price_year)}</span>`}`)}${imNum(imCents(r.medicare_cents))}${imNum(imPct(r.pct))}${imNum(imCents(r.medicare_next_cents))}${imNum(imCents(r.last_cents))}${imNum(imMoved(r.change))}</tr>`;
-+    imNum(imAt(r, d, `<b>${money2(r.price_cents)}</b>`))}${imNum(imAt(r, d, imCents(r.medicare_cents)))}${imNum(imPct(r.pct))}${imNum(imAt(r, d, imCents(r.medicare_next_cents), 1))}${imNum(imAt(r, d, imCents(r.last_cents), -1))}${imNum(imMoved(r.change))}</tr>`;
++    imNum(imAt(r, d, `<b>${money2(r.price_cents)}</b>`))}${imNum(imAt(r, d, imCents(r.medicare_cents)) + (imPaidUs(r) ? '<span class="sub">what Medicare paid us</span>' : ''))}${imNum(imPct(r.pct))}${imNum(imAt(r, d, imCents(r.medicare_next_cents), 1))}${imNum(imAt(r, d, imCents(r.last_cents), -1))}${imNum(imMoved(r.change))}</tr>`;
    return `<div class="im-top"><b>${esc(d.practice || '')}</b><span>${imLongDay(d.printed, {day: 'numeric'})}</span></div><h2>What ${esc(imPlain(d.title))} pays us</h2>
-     <p>From ${esc(d.insurer)}'s own remittances${of}. Patients seen: ${n0(d.patients)}.</p>${d.parts.map((p, i) => `${imPartName(d, i)}${imTable(heads, p.hand.rows.map(row), 'im-paper')}
+-    <p>From ${esc(d.insurer)}'s own remittances${of}. Patients seen: ${n0(d.patients)}.</p>${d.parts.map((p, i) => `${imPartName(d, i)}${imTable(heads, p.hand.rows.map(row), 'im-paper')}
 -    <p>The services listed: ${money(p.hand.allowed_cents)} allowed${p.hand.pct == null ? '' : `, ${imPct(p.hand.pct)} of Medicare's ${imYear(d, 0)} fee for the same services`}.</p>`).join('')}
-+    <p>The services listed: ${money(p.hand.allowed_cents)} allowed${p.hand.pct == null ? '' : `, ${imPct(p.hand.pct)} of Medicare's fee for the same services`}.</p>`).join('')}
-     <p>How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each.</p>`;
+-    <p>How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each.</p>`;
++    <p>From ${esc(d.insurer)}'s own remittances${of}.${d.patients == null ? '' : ` Patients seen: ${n0(d.patients)}.`}</p>${d.parts.map((p, i) => `${imPartName(d, i)}${imTable(heads, p.hand.rows.map(row), 'im-paper')}
++    <p>The services listed: ${money(p.hand.allowed_cents)} allowed${p.hand.pct == null ? '' : `, ${imPct(p.hand.pct)} of Medicare's fee for the same services${p.hand.rows.some(imPaidUs) ? ', or of what Medicare paid us where a row says so' : ''}`}.</p>`).join('')}
++    <p>${IM_READ}</p>`;
  }
  function imOwn(d){
-@@ -382,8 +403,8 @@
+   const t = imTerm(d), others = r => r.others_cents == null ? `<span class="muted">${r.others_n ? `only ${n0(r.others_n)} ${r.others_n === 1 ? 'has' : 'have'} a price` : 'none has a price'}</span>` : `${money2(r.others_cents)}<span class="sub">the middle of ${n0(r.others_n)}</span>`;
+   const table = rows => imTable(['Code', 'Service', 'Where', 'Clinician', `#${t.col} at Medicare's fee`, '#Your other insurers pay'], rows.map(r => `<tr><td>${esc(r.code)}</td><td>${esc(r.family)}${r.plan ? `<span class="sub">${esc(r.plan)} only</span>` : ''}</td><td>${imWhere(r)}</td><td>${imKind(r)}</td>${imNum(imSigned(r.gain_cents))}${imNum(others(r))}</tr>`), 'im-paper');
+   return d.parts.map((p, i) => { const o = p.own, at = o.at.filter(a => a.gain_cents != null); return `${imPartName(d, i)}
+-    ${o.top.length ? `<h3>Ask for these first: the codes worth the most</h3>${table(o.top)}` : "<p>No code here pays under Medicare's fee.</p>"}
++    ${o.top.length ? `<h3>Ask for these first: the codes worth the most</h3>${table(o.top)}` : `<p>${at.length ? "No code here pays under Medicare's fee." : `No gain is worked out for ${p.plans.length > 1 ? 'these plans' : 'this plan'}.`}</p>`}
+     ${at.length ? `<h3>What a percent of Medicare's fee would bring ${t.per}</h3><p>${at.map(a => `At ${imPct(a.pct)}: <b>${imSigned(a.gain_cents)}</b>`).join('. ')}.</p>` : ''}
+     ${o.above.length ? `<h3>Codes where it already pays more than Medicare</h3><p>If every price moved to Medicare's fee, these would go down.</p>${table(o.above)}` : ''}
+     <h3>Short payments still open</h3><p>${o.open_n ? `${n0(o.open_n)}, worth ${money(o.open_cents)}. These can be appealed now, whatever the contract says.` : 'None.'}</p>`; }).join('');
+@@ -382,10 +417,10 @@
  function imCsv(d){
    const text = x => { const s = (/^[=+\-@\t\r]/.test(x) ? "'" : '') + x; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
    const usd = c => c == null ? '' : (c / 100).toFixed(2), share = x => x == null ? '' : (100 * x).toFixed(2) + '%';
 -  const head = ['Plans', 'Code', 'Service', 'Part', 'Where', 'Clinician', `Units, ${imTerm(d).n}`, 'Price now', 'Price read in', `Medicare ${imYear(d, 0)}`, `Of Medicare ${imYear(d, 0)}`, `Medicare ${imYear(d, 1)}`, `Price in ${imYear(d, -1)}`, 'Change'];
 -  const rows = d.parts.flatMap(p => p.hand.rows.map(r => [...[r.plan ? imPlain(r.plan) : p.plans.map(imPlain).join('; '), r.code, r.family, IM_PARTS[r.part] || r.part, imPlace(r), IM_CLINICIANS[r.clinician] || r.clinician].map(x => text(String(x))),
-+  const head = ['Plans', 'Code', 'Service', 'Part', 'Where', 'Clinician', `Units, ${imTerm(d).n}`, 'Price now', 'Price read in', 'Medicare that year', 'Of Medicare', 'Medicare the year after', 'Price the year before', 'Change'];
+-    Number(r.units), usd(r.price_cents), text(String(r.price_year)), usd(r.medicare_cents), share(r.pct), usd(r.medicare_next_cents), usd(r.last_cents), share(r.change)]));
+-  return [head.map(text)].concat(rows).map(r => r.join(',')).join('\r\n') + '\r\n';
++  const head = ['Plans', 'Code', 'Service', 'Part', 'Where', 'Clinician', `Units, ${imTerm(d).n}`, 'Price now', 'Price read in', 'Medicare that year', 'Medicare figure', 'Of Medicare', 'Medicare the year after', 'Price the year before', 'Change'];
 +  const rows = d.parts.flatMap(p => p.hand.rows.map(r => [...[r.plan ? imPlain(r.plan) : imPlainNames(p).join('; '), r.code, r.family, IM_PARTS[r.part] || r.part, imPlace(r), IM_CLINICIANS[r.clinician] || r.clinician].map(x => text(String(x))),
-     Number(r.units), usd(r.price_cents), text(String(r.price_year)), usd(r.medicare_cents), share(r.pct), usd(r.medicare_next_cents), usd(r.last_cents), share(r.change)]));
-   return [head.map(text)].concat(rows).map(r => r.join(',')).join('\r\n') + '\r\n';
++    Number(r.units), usd(r.price_cents), text(String(r.price_year)), usd(r.medicare_cents), r.medicare_cents == null ? '' : imPaidUs(r) ? 'what Medicare paid us' : 'published fee', share(r.pct), usd(r.medicare_next_cents), usd(r.last_cents), share(r.change)]));
++  return [head.map(text)].concat(rows, [[], [text(IM_READ)]]).map(r => r.join(',')).join('\r\n') + '\r\n';
  }
-@@ -413,7 +434,7 @@
+ function imSave(d){
+   const url = URL.createObjectURL(new Blob([imCsv(d)], {type: 'text/csv'})), a = document.createElement('a');
+@@ -413,13 +448,15 @@
    const now = im.now, d = now.data;
    if(now.error) return `${imHead('Insurers')}<div class="notice">${esc(now.error)}</div>${imBtn('again', 'Try again', {}, 'small')}`;
    if(!d) return `${imHead('Insurers')}<div class="loading-line">Reading what your insurers pay</div>`;
@@ -2590,14 +2752,77 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..ba412fc2f3e4957d21514cd97fc7a02f
    if(now.view === 'who') return imHead(`${d.code} at ${d.name}: who is paid what, and where`, '', d) + imWhoHtml(now);
    return ({list: imListHtml, plan: imPlanHtml, lines: imLinesHtml, code: imCodeHtml, sheet: imSheetHtml})[now.view](im);
  }
-@@ -516,6 +537,7 @@
+ // The address a view asks. An office sent empty is the office not known; left out, it is every office
+ function imPath(im, x){
+-  const c = im.cmp, cmp = {against: c.kind === 'medicare' ? '' : c.kind, pct: c.kind === 'medicare' && c.pct !== 100 ? c.pct : '', with: c.kind === 'plan' ? c.with : ''}, code = {plan: x.plan, code: x.code, part: x.part, place: x.place};
++  // ("one plan you pick" with none picked yet compares nothing: until then a view keeps the comparison with Medicare's fee)
++  const c = im.cmp, kind = c.kind === 'plan' && !c.with ? 'medicare' : c.kind;
++  const cmp = {against: kind === 'medicare' ? '' : kind, pct: kind === 'medicare' && c.pct !== 100 ? c.pct : '', with: kind === 'plan' ? c.with : ''}, code = {plan: x.plan, code: x.code, part: x.part, place: x.place};
+   const ask = {list: Object.assign({show: x.show === 'negotiable' ? '' : x.show}, cmp), plan: Object.assign({plan: x.plan}, cmp), code: Object.assign({clinician: x.clinician}, code), sheet: {plan: x.plan, insurer: x.insurer},
+     who: Object.assign({year: x.year}, code), lines: Object.assign({year: x.year, amount: x.amount, who: x.who, office: x.office, page: x.page > 1 ? x.page : ''}, code)}[x.view];
+   const q = [qs(ask), ask.office === '' ? 'office=' : ''].filter(Boolean).join('&');
+@@ -432,8 +469,20 @@
+   const im = state.im = state.im || {now: {view: 'list', show: 'negotiable', find: '', sort: {k: 'allowed', dir: -1}}, trail: [], cmp: {kind: 'medicare', pct: 100, with: ''}, seq: 0};
+   im.el = v;
+   imDraw();                              // what is held already stays on the screen while it is asked again
+-  await imLoad(im.now);
+-}
++  await imAsk();
++}
++// Asks for the view on the screen again, then for who is paid what under its open row: both can have changed since they were
++// drawn (a short payment marked sent, another percent typed), and an answer the reader did not wait for was never kept
++async function imAsk(){
++  const im = state.im, now = im.now;
++  await imLoad(now);
++  if(state.im === im && im.now === now && now.open && !now.error) await imLoad(now.open);
++}
++// While a button of the mouse or a finger is down nothing is drawn under it: a button drawn anew in the middle of its press is
++// not pressed. An answer that comes then waits until it is let go, or a second (a menu can swallow the letting go)
++let imDown = null;
++window.addEventListener('pointerdown', () => { let go; imDown = new Promise(done => { go = done; }); imDown.go = go; setTimeout(go, 1000); }, true);
++for(const k of ['pointerup', 'pointercancel']) window.addEventListener(k, () => { if(imDown) setTimeout(imDown.go, 0); imDown = null; }, true);
+ // Asks for `x` (the view, or who is paid what under one of its rows) and draws the page with the answer
+ async function imLoad(x){
+   const im = state.im, seq = im.seq = im.seq + 1, late = () => state.im !== im || seq !== im.seq;       // locked since, or a newer question asked
+@@ -443,9 +492,12 @@
+   catch(e){
+     if(late()) return;
+     if(pvLocked() && [403, 429, 503].includes(e.status)){ const v = im.el; pvForget(); pvUnlockForm(v, e.message); return; }
++    // the plan compared with is not on file any more (the figures were made again): held to Medicare's fee, and asked once more
++    if([400, 404].includes(e.status) && ['list', 'plan'].includes(x.view) && im.cmp.kind === 'plan' && im.cmp.with){ im.cmp = {kind: 'medicare', pct: 100, with: ''}; return imLoad(x); }
+     failed = e.status ? e.message : 'The site did not answer just now. Try again in a moment.';
+     if(e.status === 404) im.trail.forEach(t => { t.data = null; });       // the figures were made again: the way back asks for the new ones
+   }
++  if(imDown) await imDown;
+   if(late()) return;
+   im.el.classList.remove('busy');
+   x.error = failed; if(got) x.data = got;
+@@ -482,9 +534,9 @@
+ function imBack(depth){
+   const im = state.im;
+   while(im.trail.length > depth) im.now = im.trail.pop();
+-  im.seq++; im.el.classList.remove('busy');       // an answer still on its way was for the view just left
++  im.seq++;                              // an answer still on its way was for the view just left
+   imDraw(); window.scrollTo(0, im.now.scroll || 0); imFocus(im.el, im.now.stood);
+-  if(!im.now.data) imLoad(im.now);
++  return imAsk();
+ }
+ // Pressed in the sidebar the page opens at its list (index.html goTab); the browser's own Back opens it where it was
+ function imHome(){
+@@ -516,10 +568,11 @@
    back: () => { const n = state.im.trail.length; if(history.state && history.state.im === n) history.back(); else imBack(n - 1); },
    sort: (x, now) => { now.sort = {k: x.k, dir: now.sort.k === x.k ? -now.sort.dir : imFirst(imColsOf(now).find(c => c.k === x.k))}; imDraw(); },
    all: (x, now) => { now.all = !now.all; imDraw(); },
 +  plans: (x, now) => { const w = now.wide || []; now.wide = w.includes(x.of) ? w.filter(of => of !== x.of) : w.concat(x.of); imDraw(); },
    items: (x, now) => { now.items = !now.items; imDraw(); },
    allitems: (x, now) => { now.allItems = true; imDraw(); },
-   page: (x, now) => { now.page = Number(x.page); return imLoad(now); },
+-  page: (x, now) => { now.page = Number(x.page); return imLoad(now); },
+-  again: (x, now) => imLoad(now),
++  page: async (x, now) => { now.page = Number(x.page); await imLoad(now); if(state.im && state.im.now === now){ window.scrollTo(0, 0); imFocus(state.im.el, 'title'); } },       // the button pressed is not on the next page
++  again: () => imAsk(),
+   item: x => openDetail(x.id),
+   claim: (x, now, b) => { state.detailFrom = b; openClaim(x.bill); },
+   print: x => imPrint(x.half),
 diff --git a/remitwatch/static/rates.js b/remitwatch/static/rates.js
 index 237dc5cd79d8ad5ddc633fcdf7751703d8459396..aa292566b89de8d5f254e0a08d2f814e22c29f8b 100644
 --- a/remitwatch/static/rates.js
@@ -2613,7 +2838,7 @@ index 237dc5cd79d8ad5ddc633fcdf7751703d8459396..aa292566b89de8d5f254e0a08d2f814e
        <label class="small">Code<br><input id="rbCode" list="rbCodes" value="${esc(rb.code)}" placeholder="99214" autocomplete="off"></label>
        <label class="small">Insurer<br><input id="rbPayer" list="rbPayers" value="${esc(rb.payer)}" placeholder="Humana" autocomplete="off"></label>
 diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
-index d62d8d99ccfc09f07bb7b795beea7dcc177855db..e26a39dbf524923752e00b159dfb616becdb2b75 100644
+index d62d8d99ccfc09f07bb7b795beea7dcc177855db..24fae901e61fef083959b6495adbca30ef733390 100644
 --- a/remitwatch/static/rw.css
 +++ b/remitwatch/static/rw.css
 @@ -2157,6 +2157,7 @@
@@ -2624,6 +2849,15 @@ index d62d8d99ccfc09f07bb7b795beea7dcc177855db..e26a39dbf524923752e00b159dfb616b
  .im-ctl { gap: var(--sp-2) var(--sp-4); }
  .im-ctl label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
  .im-page .im-ctl { margin: var(--sp-5) 0 var(--sp-3); }
+@@ -2179,7 +2180,7 @@
+ table.im-t th[aria-sort] button.im-h::after { margin-left: 3px; content: "↑"; }
+ table.im-t th[aria-sort="descending"] button.im-h::after { content: "↓"; }
+ table.im-t td.num .sub { white-space: normal; }
+-table.im-t td.im-name { min-width: 13rem; }
++table.im-t td.im-name { min-width: 13rem; overflow-wrap: anywhere; }      /* a name with no space in it breaks, and never widens the list */
+ table.im-codes td.im-name { min-width: 0; }
+ table.im-t td.im-end { padding-top: 4px; padding-bottom: 4px; text-align: right; }
+ tr.im-go { cursor: pointer; }
 @@ -2194,11 +2195,12 @@
  .im-price { font-weight: var(--fw-medium); }
  .im-plans { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; }
@@ -2724,7 +2958,7 @@ index 76c26642716f0fb9c7c5899393d6e77ce0deb092..3cccbe7d5fa30b929553cef231708b75
    }
  
 diff --git a/tests/imap_answers.json b/tests/imap_answers.json
-index 765583020f016631767cb8c72a0e2052542a9581..3493b556967ed48d0bc97f9a040640394996b1d7 100644
+index 765583020f016631767cb8c72a0e2052542a9581..122f91729d9804e8d5ab858bca4efba2bbf44dc5 100644
 --- a/tests/imap_answers.json
 +++ b/tests/imap_answers.json
 @@ -6,8 +6,9 @@
@@ -3121,6 +3355,52 @@ index 765583020f016631767cb8c72a0e2052542a9581..3493b556967ed48d0bc97f9a04064039
      },
      {
       "list_id": "8e510b39698d", "name": "Medicare KY (CGS J15)", "insurer": "Medicare",
+@@ -948,33 +949,33 @@
+       "rows": [
+        {
+         "code": "99214", "family": "Established patient visits", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 35,
+-        "price_cents": 10000, "price_year": "2026", "medicare_cents": 12797, "pct": 0.7814, "medicare_next_cents": 12227, "last_cents": 9500,
+-        "change": 0.0526
++        "price_cents": 10000, "price_year": "2026", "medicare_cents": 12797, "medicare_from": "published", "pct": 0.7814,
++        "medicare_next_cents": 12227, "last_cents": 9500, "change": 0.0526
+        },
+        {
+         "code": "99213", "family": "Established patient visits", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 48,
+-        "price_cents": 7200, "price_year": "2026", "medicare_cents": 8979, "pct": 0.8019, "medicare_next_cents": 8580, "last_cents": 7200,
+-        "change": 0.0
++        "price_cents": 7200, "price_year": "2026", "medicare_cents": 8979, "medicare_from": "published", "pct": 0.8019, "medicare_next_cents": 8580,
++        "last_cents": 7200, "change": 0.0
+        },
+        {
+         "code": "17110", "family": "Destruction, benign", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 22,
+-        "price_cents": 11000, "price_year": "2026", "medicare_cents": 10373, "pct": 1.0604, "medicare_next_cents": 9717, "last_cents": null,
+-        "change": null
++        "price_cents": 11000, "price_year": "2026", "medicare_cents": 10373, "medicare_from": "published", "pct": 1.0604,
++        "medicare_next_cents": 9717, "last_cents": null, "change": null
+        },
+        {
+         "code": "99213", "family": "Established patient visits", "part": "", "place": "office", "clinician": "pa_np", "plan": null, "units": 21,
+-        "price_cents": 6120, "price_year": "2026", "medicare_cents": 7609, "pct": 0.8043, "medicare_next_cents": 7271, "last_cents": null,
+-        "change": null
++        "price_cents": 6120, "price_year": "2026", "medicare_cents": 7609, "medicare_from": "published", "pct": 0.8043, "medicare_next_cents": 7271,
++        "last_cents": null, "change": null
+        },
+        {
+         "code": "88305", "family": "Pathology and lab", "part": "", "place": "office", "clinician": "any", "plan": null, "units": 20,
+-        "price_cents": 5200, "price_year": "2026", "medicare_cents": 6508, "pct": 0.799, "medicare_next_cents": 6201, "last_cents": null,
+-        "change": null
++        "price_cents": 5200, "price_year": "2026", "medicare_cents": 6508, "medicare_from": "published", "pct": 0.799, "medicare_next_cents": 6201,
++        "last_cents": null, "change": null
+        },
+        {
+         "code": "17000", "family": "Destruction, premalignant", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 20,
+-        "price_cents": 4500, "price_year": "2026", "medicare_cents": 6133, "pct": 0.7337, "medicare_next_cents": 5763, "last_cents": null,
+-        "change": null
++        "price_cents": 4500, "price_year": "2026", "medicare_cents": 6133, "medicare_from": "published", "pct": 0.7337, "medicare_next_cents": 5763,
++        "last_cents": null, "change": null
+        }
+       ],
+       "allowed_cents": 1242800, "pct": 0.8278
 @@ -987,7 +988,7 @@
         },
         {
@@ -3139,6 +3419,75 @@ index 765583020f016631767cb8c72a0e2052542a9581..3493b556967ed48d0bc97f9a04064039
        "above": [
         {
          "code": "17110", "family": "Destruction, benign", "part": "", "place": "office", "clinician": "physician", "plan": null,
+@@ -1020,7 +1021,7 @@
+   "body": {
+    "ready": true, "message": null, "built_at": "2026-12-11T15:00:00+00:00", "months": {"from": "2025-12", "to": "2026-11", "n": 12},
+    "price_year": "2026", "behind": null, "against": {"kind": "medicare", "pct": 1.0, "plan_id": null, "words": "Medicare's fee"}, "title": "Aetna",
+-   "insurer": "Aetna", "practice": null, "printed": "2026-12-12", "patients": 71,
++   "insurer": "Aetna", "practice": null, "printed": "2026-12-12", "patients": null,
+    "parts": [
+     {
+      "list_name": "Aetna", "plans": ["Aetna commercial PPO (MAPLE PPO)", "Aetna commercial PPO (CEDAR PPO)", "Aetna commercial PPO (BIRCH PPO)"],
+@@ -1028,43 +1029,43 @@
+       "rows": [
+        {
+         "code": "99214", "family": "Established patient visits", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 46,
+-        "price_cents": 10000, "price_year": "2026", "medicare_cents": 12793, "pct": 0.7817, "medicare_next_cents": 12222, "last_cents": 9500,
+-        "change": 0.0526
++        "price_cents": 10000, "price_year": "2026", "medicare_cents": 12793, "medicare_from": "published", "pct": 0.7817,
++        "medicare_next_cents": 12222, "last_cents": 9500, "change": 0.0526
+        },
+        {
+         "code": "99213", "family": "Established patient visits", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 59,
+-        "price_cents": 7200, "price_year": "2026", "medicare_cents": 8974, "pct": 0.8023, "medicare_next_cents": 8575, "last_cents": 7200,
+-        "change": 0.0
++        "price_cents": 7200, "price_year": "2026", "medicare_cents": 8974, "medicare_from": "published", "pct": 0.8023, "medicare_next_cents": 8575,
++        "last_cents": 7200, "change": 0.0
+        },
+        {
+         "code": "17110", "family": "Destruction, benign", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 22,
+-        "price_cents": 11000, "price_year": "2026", "medicare_cents": 10373, "pct": 1.0604, "medicare_next_cents": 9717, "last_cents": null,
+-        "change": null
++        "price_cents": 11000, "price_year": "2026", "medicare_cents": 10373, "medicare_from": "published", "pct": 1.0604,
++        "medicare_next_cents": 9717, "last_cents": null, "change": null
+        },
+        {
+         "code": "99214", "family": "Established patient visits", "part": "", "place": "office", "clinician": "physician",
+-        "plan": "Aetna commercial PPO (CEDAR PPO)", "units": 20, "price_cents": 9600, "price_year": "2026", "medicare_cents": 12780, "pct": 0.7512,
+-        "medicare_next_cents": 12208, "last_cents": null, "change": null
++        "plan": "Aetna commercial PPO (CEDAR PPO)", "units": 20, "price_cents": 9600, "price_year": "2026", "medicare_cents": 12780,
++        "medicare_from": "published", "pct": 0.7512, "medicare_next_cents": 12208, "last_cents": null, "change": null
+        },
+        {
+         "code": "99213", "family": "Established patient visits", "part": "", "place": "office", "clinician": "physician",
+-        "plan": "Aetna commercial PPO (CEDAR PPO)", "units": 20, "price_cents": 6912, "price_year": "2026", "medicare_cents": 8952, "pct": 0.7721,
+-        "medicare_next_cents": 8554, "last_cents": null, "change": null
++        "plan": "Aetna commercial PPO (CEDAR PPO)", "units": 20, "price_cents": 6912, "price_year": "2026", "medicare_cents": 8952,
++        "medicare_from": "published", "pct": 0.7721, "medicare_next_cents": 8554, "last_cents": null, "change": null
+        },
+        {
+         "code": "99213", "family": "Established patient visits", "part": "", "place": "office", "clinician": "pa_np", "plan": null, "units": 21,
+-        "price_cents": 6120, "price_year": "2026", "medicare_cents": 7609, "pct": 0.8043, "medicare_next_cents": 7271, "last_cents": null,
+-        "change": null
++        "price_cents": 6120, "price_year": "2026", "medicare_cents": 7609, "medicare_from": "published", "pct": 0.8043, "medicare_next_cents": 7271,
++        "last_cents": null, "change": null
+        },
+        {
+         "code": "88305", "family": "Pathology and lab", "part": "", "place": "office", "clinician": "any", "plan": null, "units": 20,
+-        "price_cents": 5200, "price_year": "2026", "medicare_cents": 6508, "pct": 0.799, "medicare_next_cents": 6201, "last_cents": null,
+-        "change": null
++        "price_cents": 5200, "price_year": "2026", "medicare_cents": 6508, "medicare_from": "published", "pct": 0.799, "medicare_next_cents": 6201,
++        "last_cents": null, "change": null
+        },
+        {
+         "code": "17000", "family": "Destruction, premalignant", "part": "", "place": "office", "clinician": "physician", "plan": null, "units": 20,
+-        "price_cents": 4500, "price_year": "2026", "medicare_cents": 6133, "pct": 0.7337, "medicare_next_cents": 5763, "last_cents": null,
+-        "change": null
++        "price_cents": 4500, "price_year": "2026", "medicare_cents": 6133, "medicare_from": "published", "pct": 0.7337, "medicare_next_cents": 5763,
++        "last_cents": null, "change": null
+        }
+       ],
+       "allowed_cents": 1762240, "pct": 0.8102
 @@ -1077,7 +1078,7 @@
         },
         {
@@ -3179,7 +3528,7 @@ index 765583020f016631767cb8c72a0e2052542a9581..3493b556967ed48d0bc97f9a04064039
     "insurers": [
      {
 diff --git a/tests/imap_world.py b/tests/imap_world.py
-index cf3e259831863a29dfe747aaba8e7764ace8ebd9..8ad53e864875324dc4e50128141358a6f26c7aab 100644
+index cf3e259831863a29dfe747aaba8e7764ace8ebd9..3bb7582c0e72f4aeb469da01f6b1f5aa16562108 100644
 --- a/tests/imap_world.py
 +++ b/tests/imap_world.py
 @@ -91,7 +91,7 @@
@@ -3300,7 +3649,17 @@ index cf3e259831863a29dfe747aaba8e7764ace8ebd9..8ad53e864875324dc4e50128141358a6
              "few_patients": all(c["few_patients"] for c in cells)}      # (11 behind one of them are 11 behind them all)
  
  
-@@ -956,7 +972,7 @@
+@@ -925,7 +941,8 @@
+     return {**_service(dict(zip(("code", "part", "place", "clinician"), (ask["code"], *way)))),
+             "choices": [{"part": w[0], "place": w[1], "clinician": w[2], "allowed_cents": ways[w]} for w in choices],
+             "medicare": [{"state": s, "cents": fee} for s, fee in sorted(fees.items()) if fee],
+-            "rows": sorted(rows, key=lambda r: (r["price_cents"] is None, r["price_cents"] or -r["allowed_cents"], r["name"]))}
++            "rows": sorted([r for r in rows if _told(r)], key=lambda r: (r["price_cents"], r["name"]))
++            + sorted([r for r in rows if not _told(r)], key=lambda r: (-r["allowed_cents"], r["name"]))}
+ 
+ 
+ # ------------------------------------------------------------------------------------- clinicians by offices, and the lines
+@@ -956,7 +973,7 @@
      behind = [l for c in cells for l in _behind(c, year)]
      prices: dict = dict.fromkeys(("physician", "pa_np", "any"))
      for c in cells:
@@ -3309,10 +3668,59 @@ index cf3e259831863a29dfe747aaba8e7764ace8ebd9..8ad53e864875324dc4e50128141358a6
              before = str(int(c["price_year"]) - 1)
              prices[c["clinician"]] = {c["price_year"]: c["price_cents"], before: c["last_cents"]}.get(year)
      seen = Counter(map(_office, behind))
+@@ -1004,7 +1021,7 @@
+ def _sheet(ask: dict, _base: tuple) -> dict:
+     plans = [p for p in tables()["imap_plans"]
+              if ask.get("plan", p["plan_id"]) == p["plan_id"] and ask.get("insurer", p["insurer_id"]) == p["insurer_id"]]
+-    parts, patients = [], 0
++    parts, patients = [], []
+     for list_id in dict.fromkeys(p["list_id"] for p in plans):
+         on = _by_allowed([_plan_row(p, MEDICARE) for p in plans if p["list_id"] == list_id])
+         rows = []
+@@ -1020,9 +1037,9 @@
+         if not rows:
+             continue            # a list with no price that may be printed has no part
+         rows, fee = _by_allowed([{**r, "year_allowed_cents": r["allowed_cents"]} for r in rows]), [r for r in rows if r["pct"]]
+-        patients += sum(r["patients"] for r in on)
+-        hand = ("code", "family", "part", "place", "clinician", "plan", "units", "price_cents", "price_year", "medicare_cents", "pct",
+-                "medicare_next_cents", "last_cents", "change")
++        patients += [r["patients"] for r in on]
++        hand = ("code", "family", "part", "place", "clinician", "plan", "units", "price_cents", "price_year", "medicare_cents", "medicare_from",
++                "pct", "medicare_next_cents", "last_cents", "change")
+         mine = ("code", "family", "part", "place", "clinician", "plan", "gain_cents", "others_cents", "others_n")
+         by_gain = sorted(rows, key=lambda r: -r["gain_cents"])
+         parts.append({
+@@ -1036,7 +1053,7 @@
+                     "above": [{k: r[k] for k in mine} for r in reversed(by_gain) if r["gain_cents"] < 0],
+                     "open_n": sum(r["open_n"] for r in on), "open_cents": sum(r["open_cents"] for r in on)}})
+     return {"title": plans[0]["short_name"] if "plan" in ask else plans[0]["insurer"], "insurer": plans[0]["insurer"], "practice": None,
+-            "printed": TODAY, "patients": patients, "parts": sorted(parts, key=lambda r: -r["hand"]["allowed_cents"])}
++            "printed": TODAY, "patients": patients[0] if len(patients) == 1 else None, "parts": sorted(parts, key=lambda r: -r["hand"]["allowed_cents"])}
+ 
+ 
+ # ------------------------------------------------------------------------------------------------------ the answers on file
 diff --git a/tests/insurers_view_check.js b/tests/insurers_view_check.js
-index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0b6baf30f 100644
+index 128ad55a9b2258b9d4d48d82ab39660241217632..71007cba44a394dd5b13f4c23e177c17fbdc9d04 100644
 --- a/tests/insurers_view_check.js
 +++ b/tests/insurers_view_check.js
+@@ -33,7 +33,7 @@
+       return {ok: a.status === 200, status: a.status, json: async () => copy(a.body)};
+     }};
+   ctx.window = Object.assign(ctx, {phone: false, matchMedia: q => ({matches: /640/.test(q) && ctx.phone}), addEventListener: (k, f) => { (listeners[k] = listeners[k] || []).push(f); },
+-    getSelection: () => '', scrollTo(){}, scrollY: 0, print(){ ctx.printed = [...body.classList.set]; (listeners.afterprint || []).splice(0).forEach(f => f()); }});
++    getSelection: () => '', scrollTo(x, y){ ctx.scrolled = y; }, scrollY: 0, print(){ ctx.printed = [...body.classList.set]; (listeners.afterprint || []).splice(0).forEach(f => f()); }});
+   vm.createContext(ctx);
+   const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /async function api\(path, opts\)\{[\s\S]*?return r\.json\(\); \}/, /function qs\(o\)[^\n]*\n/].map(re => grab(index, re)).join('\n');
+   for(const src of [helpers, 'const palette = [];', read('providers.js'), read('insurers.js')]) vm.runInContext(src, ctx);
+@@ -52,7 +52,7 @@
+   const change = async (im, value, more) => { const b = {dataset: Object.assign({im}, more), value, closest: s => s === '[data-im]' ? b : null}; await v.onchange({target: b}); };
+   const type = async (value, enter) => { v.oninput({target: {dataset: {im: 'find'}, value}}); if(enter) await v.onsubmit({preventDefault(){}}); };
+   const run = code => vm.runInContext(code, ctx);
+-  return {ctx, v, hist, asked, opened, press, change, type, run, open: () => ctx.insurersTab(v), get html(){ return v.innerHTML; }, get said(){ return text(v.innerHTML); }};
++  return {ctx, v, hist, asked, opened, press, change, type, run, fire: k => (listeners[k] || []).forEach(f => f({})), open: () => ctx.insurersTab(v), get html(){ return v.innerHTML; }, get said(){ return text(v.innerHTML); }};
+ }
+ const all = Object.fromEntries(Object.values(cases).filter(c => c.state === 'built').map(c => [c.request, {status: c.status, body: c.body}]));
+ const only = (name, edit) => { const b = copy(cases[name].body); if(edit) edit(b); return {[cases[name].request]: {status: cases[name].status, body: b}}; };
 @@ -67,37 +67,64 @@
    const s = site(all);
    await s.open();
@@ -3335,10 +3743,11 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0
 -  ok('list_together', JSON.stringify(cells(row(/<b>Together<\/b>/))) === JSON.stringify(['$49,646', '89%', '–', '–', '–', '+$7,400', '2, $29']), cells(row(/<b>Together<\/b>/)));
 +  ok('list_together', JSON.stringify(cells(row(/<b>Together<\/b>/))) === JSON.stringify(['$49,646', '89%', '–', '–', '–', '+$7,460', '2, $29']), cells(row(/<b>Together<\/b>/)));
    has('list_together_words', s.said, 'No practice gets all of this. Use it to choose where to start.');
-   has('list_folds', s.said, 'No payment in the last 12 months (1 plan)', 'Pays second (what second insurers paid)', 'Every line accounted for', 'How these figures are worked out', 'What the remittances cannot tell');
+-  has('list_folds', s.said, 'No payment in the last 12 months (1 plan)', 'Pays second (what second insurers paid)', 'Every line accounted for', 'How these figures are worked out', 'What the remittances cannot tell');
++  has('list_folds', s.said, 'No payment from Dec 2025 to Nov 2026 (1 plan)', 'Pays second (what second insurers paid)', 'Every line accounted for', 'How these figures are worked out', 'What the remittances cannot tell');
    has('list_accounting', s.said, 'Paid at its full price 818 $50,623.78 715 $55,405.84 yes', 'Denied, or nothing paid 2 $0.00 2 $0.00 no', 'Every line 860 $51,574.18', '2 of these lines are in plans too small to name ($128.00 paid)', 'Not counted twice: 1 line ($64.00 paid)');
 -  has('help_how', s.said, "A price is what the insurer allows for one unit of a code: its own part plus the patient's. We read it on payments at full price only: the insurer paying first, the first procedure of the day, no modifier that changes the price. Physicians are kept apart from PAs and NPs, and the office from a surgery center or hospital. A price is compared only when at least 20 payments back it and at least 60% of them are the same amount. 'Of Medicare's fee' weighs each code by what this plan allowed on it in the 12 months. 'A year at this comparison' is what those same services would have allowed at the other price, less what they did allow. Codes where this plan pays more are taken off. It is a measure of last year's services, not a promise about next year's. The Providers tab counts by the day of the visit; this page counts by the month of payment, so their totals differ.");
-+  has('help_how', s.said, "A price is what the insurer allows for one unit of a code: its own part plus the patient's. We read it on payments at full price only: the insurer paying first, the first procedure of the day, no modifier that changes the price. Physicians are kept apart from PAs and NPs, and the office from a surgery center or hospital. A price is compared only when at least 5 payments back it and at least 60% of them are the same amount. The page says so where there are fewer than 20. 'Of Medicare's fee' weighs each code by what this plan allowed on it in the 12 months. 'A year at this comparison' is what those same services would have allowed at the other price, less what they did allow. Codes where this plan pays more are taken off. It is a measure of last year's services, not a promise about next year's. The Providers tab counts by the day of the visit; this page counts by the month of payment, so their totals differ.");
++  has('help_how', s.said, "A price is what the insurer allows for one unit of a code: its own part plus the patient's. We read it on payments at full price only: the insurer paying first, the first procedure of the day, no modifier that changes the price. Physicians are kept apart from PAs and NPs, and the office from a surgery center or hospital. A price is compared only when at least 5 payments back it and at least 60% of them are the same amount. The page says so where there are fewer than 20. 'Of Medicare's fee' weighs each code by what this plan allowed on it in the months shown. What another price would bring is what those same services would have allowed at it, less what they did allow. Codes where this plan pays more are taken off. No code is compared with more than your own average charge for it, because no insurer pays more than you charge. It is a measure of the months shown, not a promise about next year. The Providers tab counts by the day of the visit; this page counts by the month of payment, so their totals differ.");
    has('help_cannot', s.said, "The name of a network, unless the plan's own name says it. Whether a clinician is in the network. What your contract says: these are the prices the insurer paid, not the prices it agreed to. When a contract starts, ends or renews. Who owns the price when a company only handles claims for an employer: the network it rents may set it. Two price lists at one insurer mean two sets of prices, and nothing more.");
  
    // sorting: a first press on a percent or a change puts the lowest on top, and a row with no figure is last either way
@@ -3433,16 +3842,17 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0
    has('sheet_hand', text(hand), 'To hand over', 'December 12, 2026 What Aetna commercial PPO pays us', "From Aetna's own remittances, paid December 2025 to November 2026. Patients seen: 40.",
 -    'Code Service Where Clinician Units, 12 months Price now Medicare 2026 Of Medicare 2026 Medicare 2027 Price in 2025 Change',
 -    '99214 Established patient visits Office Physician 35 $100.00 $127.97 78% $122.27 $95.00 +5%', "The services listed: $12,428 allowed, 83% of Medicare's 2026 fee for the same services.",
+-    'How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each.');
 +    'Code Service Where Clinician Units, 12 months Price now Medicare 2026 Of Medicare Medicare 2027 Price in 2025 Change',
 +    '99214 Established patient visits Office Physician 35 $100.00 $127.97 78% $122.27 $95.00 +5%', "The services listed: $12,428 allowed, 83% of Medicare's fee for the same services.",
-     'How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each.');
++    'How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each. Where plans are paid the same prices, their payments are read together.');
    has('sheet_own', text(own), 'For you only: do not hand this over', 'For you only: Aetna commercial PPO, December 12, 2026. Do not hand this over.', '99214 Established patient visits Office Physician +$973 $112.00 the middle of 3', '17000 Destruction, premalignant Office Physician +$300 only 2 have a price',
 -    'At 100%: +$2,559. At 110%: +$3,938. At 120%: +$5,317.', '17110 Destruction, benign Office Physician -$132', '2, worth $29.');
 +    'At 100%: +$2,619. At 110%: +$4,049. At 120%: +$5,479.', '17110 Destruction, benign Office Physician -$132', '2, worth $29.');
    ok('sheet_prints', /^<div class="secs im-page"><div class="no-print">/.test(m.html) && !/im-on-paper/.test(m.html), m.html.slice(0, 200));
    has('sheet_says_what_is_left_out', m.said, 'A price that rests on fewer than 20 payments or 11 patients is left out.');
    ok('sheet_one_filled_button', (m.html.match(/class="[^"]*\bprimary\b/g) || []).length === 1 && /primary/.test(hand), 'not one');
-@@ -276,11 +303,28 @@
+@@ -276,21 +303,244 @@
      has('hand_over_' + name + '_names_the_plans', text(half), 'Aetna commercial PPO (CEDAR PPO)', 'Aetna Medicare Advantage', '76');
    }
    has('hand_over_a_part_a_list', text(theirs), 'Price list 1 of 2: Aetna commercial PPO, Aetna commercial PPO (CEDAR PPO), Aetna commercial PPO (BIRCH PPO)', 'Price list 2 of 2: Aetna Medicare Advantage', 'Aetna commercial PPO (CEDAR PPO) only');
@@ -3454,8 +3864,9 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0
 +  has('hand_over_many_plans_in_small_text', toHand, '<h3>Price list 1 of 2: 41 plans</h3><p class="im-names">Aetna plan 1., Aetna plan 2.,', 'Aetna plan 40., Aetna commercial POS</p>', '<h3>Price list 2 of 2: Aetna commercial PPO (MAPLE PPO)</h3>');
    const csv = m.run('imCsv(state.im.now.data)').split('\r\n');
 -  ok('csv_rows', csv.length === 8 && csv[7] === '' && csv[0] === '"Plans","Code"'.replace(/"/g, '') + ',Service,Part,Where,Clinician,"Units, 12 months",Price now,Price read in,Medicare 2026,Of Medicare 2026,Medicare 2027,Price in 2025,Change', csv.join('\n'));
-+  ok('csv_rows', csv.length === 8 && csv[7] === '' && csv[0] === '"Plans","Code"'.replace(/"/g, '') + ',Service,Part,Where,Clinician,"Units, 12 months",Price now,Price read in,Medicare that year,Of Medicare,Medicare the year after,Price the year before,Change', csv.join('\n'));
-   ok('csv_row', csv[1] === 'Aetna commercial PPO (MAPLE PPO),99214,Established patient visits,Whole service,Office,Physician,35,100.00,2026,127.97,78.14%,122.27,95.00,5.26%', csv[1]);
+-  ok('csv_row', csv[1] === 'Aetna commercial PPO (MAPLE PPO),99214,Established patient visits,Whole service,Office,Physician,35,100.00,2026,127.97,78.14%,122.27,95.00,5.26%', csv[1]);
++  ok('csv_rows', csv.length === 10 && csv.slice(7).join('|') === '|"How it was read: the usual allowed amount for one unit, first procedure of the day, on at least 20 payments each. Where plans are paid the same prices, their payments are read together."|' && csv[0] === '"Plans","Code"'.replace(/"/g, '') + ',Service,Part,Where,Clinician,"Units, 12 months",Price now,Price read in,Medicare that year,Medicare figure,Of Medicare,Medicare the year after,Price the year before,Change', csv.join('\n'));
++  ok('csv_row', csv[1] === 'Aetna commercial PPO (MAPLE PPO),99214,Established patient visits,Whole service,Office,Physician,35,100.00,2026,127.97,published fee,78.14%,122.27,95.00,5.26%', csv[1]);
    ok('csv_guard', (() => { const d = copy(cases.sheet.body), r = d.parts[0].hand.rows; r.length = 5; ['=1+1', '+1', '-1', '@A1', '\t=1'].forEach((x, i) => { r[i].family = x; }); r[0].plan = 'A, "B"\n=C'; r[1].change = -0.03;
      m.ctx.planted = d; const f = m.run('imCsv(planted)'); return ["'=1+1", "'+1", "'-1", "'@A1", "'\t=1"].every(x => f.includes(',' + x + ',')) && f.includes('"A, ""B""\n=C"') && /,-3\.00%\r\n/.test(f); })(), 'a cell can run');
 +  // a price last read in 2025: each of its figures stands under a heading of another year, so each says its own
@@ -3472,7 +3883,215 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0
    const named = site(only('sheet', b => { b.practice = 'Test Practice, PLLC'; }));
    Object.assign(named.ctx.state, {im: {now: {view: 'sheet', plan: MAPLE}, trail: [], cmp: {kind: 'medicare', pct: 100, with: ''}, seq: 0}});
    await named.open();
-@@ -291,6 +335,7 @@
+   has('sheet_practice', named.said, 'Test Practice, PLLC December 12, 2026');
+   hasNot('sheet_no_practice', hand, 'null', 'undefined', '[');
+ 
++  // ---------------------------------------------------------------- what is asked when, and what is drawn when
++  const from = (answers, a) => (Object.entries(answers).find(([k]) => norm(k) === norm(a)) || [])[1], tick = () => new Promise(done => setTimeout(done, 0));
++  const last = x => x.asked[x.asked.length - 1][0];
++  // "one plan you pick" with none picked compares nothing: another kind of insurer, and a plan, open as before
++  const pick = site(all);
++  await pick.open(); await pick.change('against', 'plan'); await pick.change('show', 'government');
++  ok('no_plan_picked_yet_another_kind_shown', last(pick) === '/api/insurers?show=government' && /Set by the government/.test(pick.said) && /Pick a plan/.test(pick.html), last(pick) + ' ' + pick.said.slice(0, 200));
++  await pick.press('data-im="plan"', MAPLE);
++  ok('no_plan_picked_yet_a_plan_opened', last(pick) === `/api/insurers/plan?plan=${MAPLE}` && /Patients 40/.test(pick.said), last(pick) + ' ' + pick.said.slice(0, 200));
++  // the plan compared with is not in the newest figures: back to Medicare's fee, not a page with no way out
++  for(const status of [404, 400]){
++    const lost = site(a => /with=/.test(a) ? {status, body: cases.unknown_plan.body} : from(all, a));
++    await lost.open(); await lost.change('against', 'plan'); await lost.change('with', CIGNA);
++    ok('a_plan_no_longer_there_is_compared_with_no_more_' + status, JSON.stringify(lost.asked.map(a => a[0])) === JSON.stringify(['/api/insurers', `/api/insurers?against=plan&with=${CIGNA}`, '/api/insurers'])
++      && /<option value="medicare" selected>/.test(lost.html) && /Start with Aetna/.test(lost.said), lost.asked.map(a => a[0]).join(' ') + lost.said.slice(0, 200));
++  }
++  // the way back shows what is held and asks again: a percent typed just before the plan was opened, an item worked on its page
++  const at110s = Object.assign({}, all, {'/api/insurers?pct=110': {status: 200, body: Object.assign(copy(cases.list.body), {against: {kind: 'medicare', pct: 1.1, plan_id: null, words: "110% of Medicare's fee"}})},
++    [`/api/insurers/plan?pct=110&plan=${MAPLE}`]: {status: 200, body: copy(cases.plan.body)}});
++  const left = site(at110s);
++  await left.open(); left.ctx.scrollY = 640; const planButton = {dataset: {im: 'plan', plan: MAPLE}, closest: x => x === '.page-title' ? null : planButton, focus(){ stood++; }}; let stood = 0;
++  left.v.contains = x => x === planButton; left.ctx.document.activeElement = planButton;
++  const typed110 = left.change('pct', '110'); await left.press('data-im="plan"', MAPLE); await typed110;
++  hasNot('the_plan_is_open', left.said, 'Start with');
++  left.ctx.document.activeElement = null; stood = 0; left.v.querySelectorAll = () => [planButton];
++  await left.press('data-im="back"');
++  ok('the_way_back_asks_again', last(left) === '/api/insurers?pct=110' && /At 110% of Medicare's fee the same services/.test(left.said), last(left) + ' ' + left.said.slice(0, 500));
++  ok('the_way_back_leads_to_the_same_place', left.ctx.scrolled === 640 && stood > 0, left.ctx.scrolled + ' ' + stood);
++  let openNow = 3; const worked = site(a => a === '/api/insurers' ? {status: 200, body: Object.assign(copy(cases.list.body), {together: Object.assign(copy(cases.list.body.together), {open_n: openNow})})} : from(all, a));
++  await worked.open(); await worked.press('data-im="plan"', MAPLE); openNow = 1; await worked.press('data-im="back"');
++  has('an_item_worked_is_off_the_list_on_the_way_back', text(rowsOf(worked.html).find(r => /<b>Together<\/b>/.test(r))), '1, $29');
++  // who is paid what, left before its answer came, is asked again on the way back
++  let whoAsked = 0; const early = site(a => /\/who\?/.test(a) && ++whoAsked === 1 ? new Promise(() => {}) : from(all, a));
++  await early.open(); await early.press('data-im="plan"', MAPLE);
++  early.press('data-im="who"', 'data-code="99213"', 'data-clinician="physician"'); await tick();
++  has('who_is_being_read', early.said, 'Reading who is paid what');
++  await early.press('data-im="sheet"'); await early.press('data-im="back"');
++  ok('who_is_asked_again_on_the_way_back', whoAsked === 2 && /One, Doctor/.test(early.said) && !/Reading who is paid what/.test(early.said), whoAsked + ' ' + early.said.slice(-600));
++  // nothing is drawn under a button that is being pressed: it would be another button by the time it is let go
++  const held = site(all); await held.open();
++  const asBefore = held.html; held.fire('pointerdown');
++  const waits = held.change('against', 'others'); await tick(); await tick();
++  ok('nothing_is_drawn_under_a_press', held.html === asBefore && held.asked.length === 2, held.said.slice(0, 200));
++  held.fire('pointerup'); await waits;
++  has('drawn_when_the_press_is_over', held.said, 'A year at the middle of your other insurers');
++  held.fire('pointerdown'); const dropped = held.change('against', 'medicare'); await tick(); held.fire('pointerup'); await held.press('data-im="plan"', MAPLE); await dropped;
++  ok('the_press_itself_counts', held.ctx.state.im.now.view === 'plan' && /Patients 40/.test(held.said), held.said.slice(0, 200));
++  // Next, Previous, the year, Try again and the boxes ask what they say
++  const linesAt = `/api/insurers/lines?plan=${MAPLE}&code=99213&place=office&year=2026&amount=7200&who=1000000011&office=Office%20B`, paged = [];
++  const pager = site(a => { if(!/\/lines\?/.test(a)) return from(all, a); const n = Number((a.match(/page=(\d+)/) || [])[1] || 1); paged.push(n); return {status: 200, body: Object.assign(copy(all[linesAt].body), {page: n, pages: 3})}; });
++  await pager.open(); await pager.ctx.imGo({view: 'lines', plan: MAPLE, code: '99213', part: '', place: 'office', year: '2026', amount: 7200, who: '1000000011', office: 'Office B'});
++  const pages = async words => { pager.ctx.scrolled = 900; const n = pager.html.match(new RegExp(`data-page="(\\d+)"[^>]*>${words}<`))[1]; await pager.press('data-im="page"', `data-page="${n}"`); return pager.said.match(/Page \d of \d/)[0]; };
++  ok('next_and_previous', await pages('Next') === 'Page 2 of 3' && await pages('Next') === 'Page 3 of 3' && await pages('Previous') === 'Page 2 of 3' && JSON.stringify(paged) === '[1,2,3,2]', paged);
++  ok('a_new_page_begins_at_its_top', pager.ctx.scrolled === 0, pager.ctx.scrolled);
++  const years = site(a => /\/who\?/.test(a) ? {status: 200, body: Object.assign(copy(cases.who.body), {years: ['2026', '2025'], year: /year=2025/.test(a) ? '2025' : '2026', prices: /year=2025/.test(a) ? {physician: null, pa_np: null, any: null} : cases.who.body.prices})} : from(all, a));
++  await years.open(); await years.press('data-im="plan"', MAPLE); await years.press('data-im="who"', 'data-code="99213"', 'data-clinician="physician"');
++  hasNot('the_year_of_the_price_has_a_price', years.said, 'no price of the plan to compare with');
++  await years.change('year', '2025');
++  ok('another_year_is_asked', /year=2025/.test(last(years)) && /<option value="2025" selected>/.test(years.html), last(years));
++  has('a_year_whose_price_is_not_read_says_so', years.said, 'One, Doctor Physician $72.00 (11) $72.00 (11) $72.00 (2) no price of the plan to compare with');
++  let sick = 2; const ill = site(a => sick-- > 1 ? from(all, a) : sick >= 0 ? {status: 500, body: {detail: 'The site could not answer.'}} : from(all, a));
++  await ill.open(); await ill.change('against', 'others');
++  ok('an_error_is_said_over_figures_held', /The site could not answer\./.test(ill.said) && /Try again/.test(ill.said) && !/Start with/.test(ill.said), ill.said.slice(0, 200));
++  await ill.press('data-im="again"');
++  ok('try_again_asks_again', ill.asked.length === 3 && last(ill) === '/api/insurers?against=others' && /Start with/.test(ill.said), ill.asked.map(a => a[0]));
++  const boxes = site(all); await boxes.open();
++  await boxes.change('sortby', 'gain');
++  ok('the_sort_box_of_a_phone', boxes.ctx.state.im.now.sort.k === 'gain' && boxes.ctx.state.im.now.sort.dir === -1 && /<option value="gain" selected>/.test(boxes.html), JSON.stringify(boxes.ctx.state.im.now.sort));
++  await boxes.change('against', 'others');
++  has('the_box_shows_what_was_picked', boxes.html, '<option value="others" selected>');
++  await boxes.change('against', 'medicare'); await boxes.change('show', 'government');
++  has('and_so_does_show', boxes.html, '<option value="government" selected>');
++  await boxes.change('show', 'negotiable');
++  await boxes.press('data-im="sheet"', AETNA);
++  ok('a_sheet_of_an_insurer_is_asked', last(boxes) === `/api/insurers/sheet?insurer=${AETNA}`, last(boxes));
++
++  // ---------------------------------------------------------------- few payments that do not agree are no price
++  const split = {price_from: 'few', price_cents: 3000, price_share: 0.5, price_lines: 8, pct: null, last_cents: null, change: null, gain_cents: null};
++  const two = site(Object.assign({}, all, only('code', b => { Object.assign(b.rows[2], split); }), only('plan', b => { Object.assign(b.rows[0], split); })));
++  await two.open(); await two.ctx.imGo({view: 'code', code: '99213', place: 'office', clinician: 'physician', part: '', sort: {k: 'price', dir: 1}});
++  const unfixed = site(Object.assign({}, all, only('code', b => { b.medicare = []; })));
++  await unfixed.open(); await unfixed.ctx.imGo({view: 'code', code: '99213', place: 'office', clinician: 'physician', part: '', sort: {k: 'price', dir: 1}});
++  has('a_code_without_a_published_fee', unfixed.said, 'No published Medicare fee is on file for this.');
++  has('few_that_do_not_agree_are_no_price', two.said, 'no one price: $30.00 on 4 of 8 payments');
++  hasNot('few_that_do_not_agree_are_not_the_lowest', text(rowsOf(two.html)[1]), '$30.00');
++  has('few_that_do_not_agree_stand_last', text(rowsOf(two.html).pop()), '$30.00');
++  await two.ctx.imGo({view: 'plan', plan: MAPLE, sort: {k: 'price', dir: 1}}); await two.press('data-im="all"');
++  const cards = rowsOf(two.html.split('im-codes')[1].split('</table>')[0]).slice(1).map(text), at30 = cards.findIndex(r => r.includes('$30.00'));
++  ok('nor_on_the_plans_page', at30 >= 0 && cards.slice(at30 + 1).every(r => /no one price|too few payments/.test(r)), cards);
++  has('few_that_do_not_agree_on_a_card', cards[at30], /no one price: \$30\.00 on 4 of 8 payments\. Medicare \$/);
++
++  // ---------------------------------------------------------------- where nothing can be compared, the page says that and no more
++  const planWith = async edit => { const x = site(Object.assign({}, all, only('plan', edit))); await x.open(); await x.press('data-im="plan"', MAPLE); return x; };
++  has('some_can_be_compared', (await planWith()).said, 'What changed since last year 2 of its 9 codes can be compared with last year\'s. That takes 20 payments in both years. Code');
++  has('none_can_be_compared', (await planWith(b => { b.changes = []; b.rows.forEach(r => { r.change = null; }); })).said, "None of its prices can be compared with last year's. That takes 20 payments in both years.");
++  has('none_that_can_be_compared_moved', (await planWith(b => { b.changes = []; })).said, "No price that can be compared with last year's moved by 1% or more: 2 of its 9 codes. That takes 20 payments in both years.");
++  has('no_allowed_amounts_is_not_nothing_paid', (await planWith(b => { b.rows = []; b.plan.note = 'Its remittances give no allowed amount, so its prices cannot be read'; })).said, 'Its codes Its remittances give no allowed amount, so its prices cannot be read.');
++  has('drugs_alone_are_not_nothing_paid', (await planWith(b => { b.rows = []; b.plan.note = null; })).said, 'Its codes It paid only for drugs, skin substitutes or radiation.');
++  has('nothing_paid', (await planWith(b => { b.rows = []; b.apart = []; b.plan.note = null; })).said, 'Its codes No service of this plan was paid from Dec 2025 to Nov 2026.');
++  const quietAt = async months => { const x = site(only('list', b => { b.months = months; })); await x.open(); return x.said; };
++  has('quiet_in_one_month', await quietAt({from: '2026-11', to: '2026-11', n: 1}), 'No payment in Nov 2026 (1 plan)');
++  has('quiet_before_a_full_month', await quietAt(null), 'No payment in a full month yet (1 plan)');
++  // above Medicare's fee most codes are held to the practice's own charge, and the page says so where the box is
++  const HELD = '<p class="im-text">No code is compared with more than your own average charge for it.</p>';
++  const fresh = site(all); await fresh.open(); hasNot('at_medicares_fee_no_word_of_it', fresh.html, HELD);
++  await fresh.change('against', 'others'); hasNot('nor_beside_the_other_insurers', fresh.html, HELD);
++  has('above_it_held_to_the_charge', at110.html + left.html, HELD);
++
++  // ---------------------------------------------------------------- the paper says whose figure each one is
++  const paperOf = async edit => { const x = site(Object.assign({}, all, only('sheet', edit))); await x.open(); await x.press('data-im="plan"', MAPLE); await x.press('data-im="sheet"'); return [...halves(x.html).map(text), x.run('imCsv(state.im.now.data)')]; };
++  const [onTwo, , fileTwo] = await paperOf(b => { b.patients = null; Object.assign(b.parts[0].hand.rows[1], {medicare_from: 'paid'}); });
++  hasNot('several_plans_have_no_number_of_patients', onTwo, 'Patients seen', 'null');
++  has('the_paper_says_what_medicare_paid_us', onTwo, '$89.79 what Medicare paid us 80%', "of Medicare's fee for the same services, or of what Medicare paid us where a row says so.");
++  has('and_so_does_the_file', fileTwo, ',89.79,what Medicare paid us,80.19%,', ',127.97,published fee,');
++  const ownOf = async (n, gain) => (await paperOf(b => { b.parts[0].plans = b.parts[0].plans.concat(n > 1 ? ['Another plan'] : []); Object.assign(b.parts[0].own, {top: [], at: b.parts[0].own.at.map(a => ({pct: a.pct, gain_cents: gain}))}); }))[1];
++  has('no_gain_worked_out', await ownOf(1, null), 'No gain is worked out for this plan.');
++  has('no_gain_worked_out_for_two', await ownOf(2, null), 'No gain is worked out for these plans.');
++  has('nothing_under_the_fee', await ownOf(1, -100), "No code here pays under Medicare's fee.");
++
++  // ---------------------------------------------------------------- every figure drawn is the answer's own, worked out here a second time
++  const off = [], same = (name, got, want) => { if(JSON.stringify(got) !== JSON.stringify(want)) off.push(`${name}: ${JSON.stringify(got)} is not ${JSON.stringify(want)}`); };
++  const NONE = '\u2013', digits = (c, n) => (Math.abs(c) / 100).toLocaleString('en-US', {minimumFractionDigits: n, maximumFractionDigits: n});
++  const whole = c => c == null ? NONE : '$' + digits(100 * Math.round(c / 100), 0), exact = c => c == null ? NONE : (c < 0 ? '-$' : '$') + digits(c, 2);
++  const part = x => x == null ? NONE : x > 0 && x < 0.005 ? '<1%' : Math.round(100 * x) + '%';
++  const turn = (x, words) => x == null ? NONE : (x > 0 ? '+' : x < 0 ? '-' : '') + words, moved = x => turn(x == null ? null : Math.round(100 * x), Math.abs(Math.round(100 * x)) + '%'), more = c => turn(c == null ? null : Math.round(c / 100), whole(Math.abs(c)));
++  const day = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
++  const WHERE = {office: 'Office', facility: 'Facility', center: "Surgery center's own fee"}, WHO = {physician: 'Physician', pa_np: 'PA or NP', any: 'Any', unnamed: 'Clinician not named'}, PART = {26: 'Reading only (26)', TC: 'Technical part only (TC)'};
++  const where = r => WHERE[r.place] + (r.part ? ' ' + PART[r.part] : ''), way = r => [r.code, r.part, r.place, r.clinician].join('|');
++  const wide = r => [...r.matchAll(/<td class="(?:num )?im-wide"[^>]*>([\s\S]*?)<\/td>/g)].map(m => text(m[1])), tds = r => [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m => text(m[1]));
++  const said = r => { const c = r.match(/<div class="im-card">([\s\S]*?)<\/div><\/div>/) || r.match(/<div class="im-card">([\s\S]*?)<\/td>/); return [...(c[1] + '</div>').matchAll(/<div>([\s\S]*?)<\/div>/g)].map(m => text(m[1])); };
++  const tableAfter = (html, mark) => rowsOf(html.slice(html.indexOf(mark)).match(/<tbody>([\s\S]*?)<\/tbody>/)[1]), attr = (r, k) => (r.match(new RegExp(` data-${k}="([^"]*)"`)) || [])[1];
++  const opens = (n, c) => n ? [`${n} short payment${n === 1 ? '' : 's'} open, ${whole(c)}`] : [];
++  // the list, in its three kinds: each insurer, its plans and all of them together, in the table and on a phone's card
++  for(const [name, k, x] of [['list'], ['list_others', 'against', 'others'], ['list_government', 'show', 'government']]){
++    const p = site(all), b = cases[name].body, others = b.against.kind === 'others'; await p.open(); if(k) await p.change(k, x);
++    const paid = r => r.year_allowed_cents || !r.no_allowed_cents ? whole(r.year_allowed_cents) : whole(r.no_allowed_cents) + ' paid';
++    const want = b.insurers.flatMap(i => i.plans.length === 1 ? [[i.plans[0], i.plans[0].name]] : [[i, i.name, true], ...i.plans.map(q => [q, q.name.replace(i.name + ' ', '')])]).concat(b.insurers.length > 1 ? [[b.together, 'Together', true]] : []);
++    const drawn = tableAfter(p.html, 'im-list');
++    same(name + ' rows', drawn.length, want.length);
++    want.forEach(([r, called, sum], n) => {
++      same(`${name} ${called}`, wide(drawn[n]), [paid(r), part(r.share), part(r.pct)].concat(others ? [] : part(r.others_pct), moved(r.change), more(r.gain_cents), r.open_n ? `${r.open_n}, ${whole(r.open_cents)}` : '0'));
++      same(`${name} ${called}, its card`, said(drawn[n]), [r.year_allowed_cents || !r.no_allowed_cents ? `${paid(r)} allowed, ${part(r.share)} of your money` : paid(r)].concat(sum || r.pct == null ? [] : `${part(r.pct)} of ${others ? 'your other insurers' : "Medicare's fee"}`,
++        sum || r.change == null ? [] : `${moved(r.change)} since last year`, r.gain_cents == null ? [] : `${more(r.gain_cents)} a year at ${others ? 'the middle of your other insurers' : "Medicare's fee"}`, opens(r.open_n, r.open_cents)));
++      same(`${name}, row ${n}`, [text(drawn[n]).toLowerCase().startsWith(called.toLowerCase()), sum || attr(drawn[n], 'plan')], [true, sum || r.plan_id]);
++    });
++    same(name + ' quiet', tableAfter(p.html, 'data-fold="quiet"').map(tds), b.quiet.map(q => [q.name, String(q.patients), new Date(q.last_month + '-15').toLocaleDateString('en-US', {month: 'short', year: 'numeric'})]));
++    same(name + ' second', tableAfter(p.html, 'data-fold="second"').map(tds), b.second.map(q => [q.name, String(q.year_lines), exact(q.year_paid_cents)]));
++    same(name + ' every line', tableAfter(p.html, 'data-fold="lines"').slice(0, -1).map(tds), b.accounting.uses.map(u => [u.words, String(u.lines), exact(u.paid_cents), String(u.year_lines), exact(u.year_allowed_cents), u.in_year ? 'yes' : 'no']));
++  }
++  // a price in words, by where it was read
++  const priced = (r, year, list) => r.price_from === 'differ' ? 'no one price: ' + r.amounts.rows.map((a, i) => `${exact(a.per_cents)} on ${a.lines}${i ? '' : ' lines'}`).join(', ') : r.price_cents == null ? 'too few payments'
++    : [exact(r.price_cents)].concat(r.price_from === 'few' ? `on ${r.price_lines} payments only` : [], r.price_from === 'list' && list ? 'from the price list it shares' : [],
++      r.price_from === 'plan' && r.list_cents && Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents) ? `${Math.abs(Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents))}% ${r.price_cents < r.list_cents ? 'under' : 'over'} the price list it shares` : [], r.price_year !== year ? `its ${r.price_year} price` : []).join(' ');
++  const older = (r, year, words, k) => words === NONE || !r.price_year || r.price_year === year ? words : `${words} in ${Number(r.price_year) + (k || 0)}`;
++  // a plan's codes, what is kept apart and what changed, against Medicare's fee and against another plan's prices
++  for(const name of ['plan', 'plan_against_plan']){
++    const p = site(all), b = cases[name].body, y = b.price_year, other = b.against.kind === 'plan'; await p.open(); if(other) p.ctx.state.im.cmp = {kind: 'plan', pct: 100, with: CIGNA};
++    await p.press('data-im="plan"', b.plan.plan_id); if(/data-im="all"/.test(p.html)) await p.press('data-im="all"');
++    const drawn = tableAfter(p.html, 'im-codes');
++    same(name + ' codes', drawn.map(r => ['code', 'part', 'place', 'clinician'].map(k => attr(r, k)).join('|')), b.rows.map(way));
++    b.rows.forEach((r, n) => {
++      const at = `${name} ${way(r)}`, medicare = older(r, y, exact(r.medicare_cents)) + (r.medicare_from === 'paid' ? ' what Medicare paid you' : ''), note = r.note ? [r.note] : [];
++      const of = r.pct == null || !other && !r.at_charge ? '' : ` of ${r.at_charge ? 'your own charge, ' : ''}${exact(r.against_cents)}`;
++      const front = [[r.family].concat(note).join(' '), where(r), WHO[r.clinician], String(r.units), priced(r, y, true)];
++      same(at, wide(drawn[n]), r.price_from === 'differ' ? front : front.concat(medicare, part(r.pct) + of, exact(r.others_cents), r.change == null || r.price_year === y ? moved(r.change) : `${moved(r.change)} ${r.price_year - 1} to ${r.price_year}`, more(r.gain_cents)));
++      const card = said(drawn[n]), words = priced(r, y, true).split(' ').slice(1).join(' ');
++      same(at + ', its card', card, [r.family, [WHERE[r.place]].concat(r.part ? PART[r.part] : [], WHO[r.clinician]).join(', ')].concat(note,
++        (r.price_cents == null ? priced(r, y, true) : exact(r.price_cents) + (words ? ` (${words.replace(/ its (\d+) price/, ', its $1 price')})` : ''))
++          + (r.medicare_cents == null ? '' : `${r.price_cents == null ? '. ' : ', '}Medicare ${exact(r.medicare_cents)}${r.price_year && r.price_year !== y ? ` in ${r.price_year}` : ''}`),
++        r.pct == null ? [] : `${part(r.pct)} ${r.at_charge ? `of your own charge, ${exact(r.against_cents)}` : `of ${other ? 'the prices of ' + b.against.words : "Medicare's fee"}`}`,
++        `${r.units} unit${r.units === 1 ? '' : 's'}${r.change == null ? '' : `, ${moved(r.change)} ${r.price_year === y ? 'since last year' : `from ${r.price_year - 1} to ${r.price_year}`}`}`, r.gain_cents == null ? [] : `${more(r.gain_cents)} a year at ${other ? 'the prices of ' + b.against.words : "Medicare's fee"}`).map(x => x.trim()));
++    });
++    const four = r => [r.code, r.family, where(r), WHO[r.clinician]];
++    if(b.apart.length) same(name + ' apart', tableAfter(p.html, 'data-fold="apart"').map(tds), b.apart.map(r => four(r).concat(String(r.units), whole(r.allowed_cents), priced(r, y, true), older(r, y, exact(r.medicare_cents)))));
++    if(b.changes.length) same(name + ' changes', tableAfter(p.html, 'data-fold="changes"').map(tds), b.changes.map(r => four(r).concat(older(r, y, exact(r.last_cents), -1), older(r, y, exact(r.price_cents)), moved(r.change), moved(r.medicare_change), whole(r.allowed_cents))));
++    if(b.items.length){ await p.press('data-im="items"'); same(name + ' items', tableAfter(p.html, 'im-items').map(tds), b.items.map(i => [i.title, {work_now: 'Work now', waiting: 'Waiting for an answer'}[i.state], i.due ? `${day(i.due)} in ${i.days_left} days` : NONE, exact(i.cents)])); }
++  }
++  // one code at every insurer
++  for(const name of ['code', 'code_one_way']){
++    const b = copy(cases[name].body), y = b.price_year; b.rows.forEach((r, n) => { if(r.last_cents) r.last_cents -= 100 * (n + 1); });       // (or last year's could be this year's)
++    const p = site(Object.assign({}, all, only(name, x => { x.rows = b.rows; }))); await p.open(); await p.ctx.imGo({view: 'code', code: b.code, sort: {k: 'price', dir: 1}, ...(name === 'code' ? {part: '', place: 'office', clinician: 'physician'} : {})});
++    const drawn = tableAfter(p.html, 'class="im-t"');
++    same(name + ' rows', drawn.map(r => [...r.matchAll(/ data-plan="([^"]*)"/g)].map(m => m[1])), b.rows.map(r => r.plans.map(q => q.plan_id)));
++    b.rows.forEach((r, n) => { const price = priced(r, y, r.plans.length === 1), words = price.split(' ').slice(1).join(' ');
++      same(`${name} ${r.name}`, wide(drawn[n]), [price].concat(r.price_from === 'differ' ? [] : part(r.pct), String(r.units), exact(r.last_cents)));
++      same(`${name} ${r.name}, its card`, said(drawn[n]), [(r.price_cents == null ? price : exact(r.price_cents) + (words ? ` (${words.replace(/ its (\d+) price/, ', its $1 price')})` : '')) + (r.pct == null ? '' : `, ${part(r.pct)} of Medicare's fee`),
++        `${r.units} unit${r.units === 1 ? '' : 's'}${r.last_cents == null ? '' : `, ${exact(r.last_cents)} a year ago`}`]); });
++  }
++  // who is paid what, and the lines behind it
++  { const p = site(all), b = cases.who.body, l = cases.lines.body; await p.open(); await p.press('data-im="plan"', MAPLE); await p.press('data-im="who"', 'data-code="99213"', 'data-clinician="physician"');
++    same('who', tableAfter(p.html, 'class="im-who"').map(r => tds(r).slice(0, -1)), b.rows.map(r => [r.name, r.clinician ? WHO[r.clinician] : ''].concat(r.cells.map(c => c ? `${exact(c.per_cents)} (${c.lines}${c.lines < c.all_lines ? ` of ${c.all_lines}` : ''})` : NONE))));
++    await p.press('data-im="lines"', 'data-who="1000000011"', 'data-office="Office B"');
++    same('lines', tableAfter(p.html, 'im-lines').map(tds), l.rows.map(r => [day(r.service_date), r.clinician, r.office, String(r.units), exact(r.charge_cents), exact(r.allowed_cents), exact(r.paid_cents), exact(r.patient_cents), 'Open the claim'])); }
++  // the meeting sheet: both halves and the file
++  { const p = site(all), b = cases.sheet.body, y = b.price_year, q = b.parts[0]; await p.open(); await p.press('data-im="plan"', MAPLE); await p.press('data-im="sheet"');
++    const [one, mine] = halves(p.html), four = r => [r.code, r.family, where(r), WHO[r.clinician]];
++    same('to hand over', tableAfter(one, 'im-paper').map(tds), q.hand.rows.map(r => four(r).concat(String(r.units), exact(r.price_cents), exact(r.medicare_cents), part(r.pct), exact(r.medicare_next_cents), exact(r.last_cents), moved(r.change))));
++    const own = r => four(r).concat(more(r.gain_cents), r.others_cents == null ? (r.others_n ? `only ${r.others_n} ${r.others_n === 1 ? 'has' : 'have'} a price` : 'none has a price') : `${exact(r.others_cents)} the middle of ${r.others_n}`);
++    same('for you', tableAfter(mine, 'Ask for these first').map(tds), q.own.top.map(own)); same('for you, above', tableAfter(mine, 'already pays more').map(tds), q.own.above.map(own));
++    const plainCents = c => c == null ? '' : (c / 100).toFixed(2), hundredths = x => x == null ? '' : (100 * x).toFixed(2) + '%';
++    same('the file', p.run('imCsv(state.im.now.data)').split('\r\n').slice(1, 1 + q.hand.rows.length), q.hand.rows.map(r => [q.plans[0], r.code, r.family.includes(',') ? `"${r.family}"` : r.family, r.part ? PART[r.part] : 'Whole service', WHERE[r.place], WHO[r.clinician], r.units, plainCents(r.price_cents), r.price_year,
++      plainCents(r.medicare_cents), r.medicare_cents == null ? '' : r.medicare_from === 'paid' ? 'what Medicare paid us' : 'published fee', hundredths(r.pct), plainCents(r.medicare_next_cents), plainCents(r.last_cents), hundredths(r.change)].join(',')));
++    same('the sheet is of the newest year', q.hand.rows.map(r => r.price_year === y), q.hand.rows.map(() => true)); }
++  ok('every_figure_drawn_is_the_answers', !off.length, off.length + ' wrong\n' + off.slice(0, 6).join('\n'));
++
+   // ---------------------------------------------------------------- when something is missing
    const plain = async (name, meta, edit) => { const x = site({'/api/insurers': {status: cases[name].status, body: copy(cases[name].body)}}, meta); if(edit) edit(x); await x.open(); return x; };
    has('behind', (await plain('behind')).said, 'Figures of Dec 11. The newer analysis of Dec 12 is not in them: the last build stopped (ValueError).', '100%');
    for(const n of ['not_ready', 'serverless']){ const x = await plain(n); ok(n, x.said === 'Insurers ' + cases[n].body.message, x.said); }
@@ -3480,17 +4099,18 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0
    const gone = site(Object.assign({}, all, {[`/api/insurers/plan?plan=${MAPLE}`]: {status: 404, body: cases.unknown_plan.body}}));
    await gone.open(); await gone.press('data-im="plan"', MAPLE);
    has('unknown_plan', gone.said, '‹ All insurers', cases.unknown_plan.body.detail);
-@@ -302,11 +347,16 @@
+@@ -302,11 +552,16 @@
    has('no_answer', down.said, 'The site did not answer just now. Try again in a moment.', 'Try again');
    const short = site(only('list', b => { b.months = {from: '2026-06', to: '2026-11', n: 6}; }));
    await short.open();
 -  has('six_months', short.said, 'Payments of Jun to Nov 2026 (6 months).', 'about $2,560 more in those 6 months', 'Allowed, 6 months', "In 6 months at Medicare's fee", 'No payment in the last 6 months');
-+  has('six_months', short.said, 'Payments of Jun to Nov 2026 (6 months).', 'about $4,210 more in those 6 months', 'Allowed, 6 months', "In 6 months at Medicare's fee", 'No payment in the last 6 months');
++  has('six_months', short.said, 'Payments of Jun to Nov 2026 (6 months).', 'about $4,210 more in those 6 months', 'Allowed, 6 months', "In 6 months at Medicare's fee", 'No payment from Jun to Nov 2026');
    hasNot('six_months_is_no_year', short.said.replace(/How these figures[\s\S]*/, ''), 'a year', 'A year', '12 months');
 -  const none = site(only('list', b => { b.lead = {kind: 'none', plan_id: MAPLE, name: 'Aetna commercial PPO', pct: 1.04, gain_cents: -500, insurer_part_cents: -400, patient_part_cents: -100}; }));
 +  const none = site(only('list', b => { b.lead = {kind: 'none', insurer: 'Aetna', payer_kind: 'commercial', plans_n: 1, plan_id: MAPLE, name: 'Aetna commercial PPO', pct: 1.04, gain_cents: -500, insurer_part_cents: -400, patient_part_cents: -100, plan_gain_cents: -500}; }));
    await none.open();
-   has('lead_none', none.said, "Every insurer you can negotiate with pays at least this. The lowest is Aetna commercial PPO, at 104%.");
+-  has('lead_none', none.said, "Every insurer you can negotiate with pays at least this. The lowest is Aetna commercial PPO, at 104%.");
++  has('lead_none', none.said, "No insurer pays under Medicare's fee Every insurer you can negotiate with pays at least this, as far as its prices can be read. The lowest is Aetna commercial PPO, at 104%.");
 +  // two or more plans go by their insurer and kind, one by its own name
 +  const led = async more => { const x = site(only('list', b => { Object.assign(b.lead, more); })); await x.open(); return x.said; };
 +  has('lead_none_together', await led({kind: 'none', insurer: 'United Funds', payer_kind: 'medicare_advantage', pct: 1.04}), "The lowest are United Funds' Medicare Advantage plans, at 104%.");
@@ -3499,6 +4119,15 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..c2f978ee78a0019f8e509f37d9f4f1b0
    const empty = site(only('list', b => { b.lead = null; b.months = null; b.insurers = []; b.quiet = []; b.second = []; }));
    await empty.open();
    has('nothing_yet', empty.said, 'No full month of payments is on file yet.', 'No plan can be compared yet', 'No insurer of this kind paid you in these months.');
+@@ -377,7 +632,7 @@
+   }
+   ok('every_value_is_escaped', !raw.length, raw.slice(0, 4).join('\n'));
+ 
+-  const words = s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT})');
++  const words = s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT, agree: IM_AGREE})');
+   const wrong = Object.entries(out).filter(([, r]) => !r[0]);
+   console.log(JSON.stringify({checks: Object.keys(out).length, wrong: Object.fromEntries(wrong), words}));
+   process.exit(wrong.length ? 1 : 0);
 diff --git a/tests/medicare_percent_check.js b/tests/medicare_percent_check.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e03c9ac049b2ed012ff5c81fcca76b007b3669d
@@ -4541,6 +5170,24 @@ index cad7d5acaac67fbda418928d75ab8b3a5c71e28b..b4e25b31a419c003b7058fb41318465d
  
  
  def test_secret_never_follows_a_redirect_off_the_site_and_packets_stay_in_the_practice(site, monkeypatch):
+diff --git a/tests/test_desk.py b/tests/test_desk.py
+index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..1a0dc60acc96c1ed09c21ea98d8803a4d584aba8 100644
+--- a/tests/test_desk.py
++++ b/tests/test_desk.py
+@@ -1003,10 +1003,11 @@
+     assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
+     out = json.loads(r.stdout)
+     assert out["checks"] > 120 and out["wrong"] == {}
+-    # the page's words are the analysis's own, and so are the 20 payments and 11 patients that its sentences name
++    # the page's words are the analysis's own, and so are the 20 payments and 11 patients that its sentences name, and the
++    # share of a few payments that have to agree before the page shows their amount as a price
+     assert (insurer_map.PRICE_LINES, insurer_map.MIN_PATIENTS) == (20, 11)
+     assert out["words"] == {"parts": insurer_map.PARTS, "places": insurer_map.PLACES, "clinicians": insurer_map.CLINICIANS,
+-                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE)}
++                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE), "agree": insurer_map.PRICE_SHARE}
+ 
+ 
+ def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
 diff --git a/tests/test_features.py b/tests/test_features.py
 index b4b043b5320e3d136d22abf3cec4e807b19837cf..c7affe7f8533e7bb011f40a363f9dbebda348f4f 100644
 --- a/tests/test_features.py
@@ -5797,7 +6444,7 @@ index a3334c1ac92b3a73c27eb9b27411d5bac55723f4..297e30a1500aeda666697b2a6f371060
  
  def test_the_words_and_numbers_of_the_practice_are_the_maps():
 diff --git a/tests/test_insurer_map_read.py b/tests/test_insurer_map_read.py
-index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb65772e5d9bc 100644
+index 39217b9bf4c29f9269abef36e345e329e4481698..13633e33527526711ca4a8179568f39e1651edb6 100644
 --- a/tests/test_insurer_map_read.py
 +++ b/tests/test_insurer_map_read.py
 @@ -8,6 +8,7 @@
@@ -5838,7 +6485,7 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb657
  # ================================================================================================================ maps written by hand
  RAN = "2026-12-11T14:00:00+00:00"
  
-@@ -258,6 +273,47 @@
+@@ -258,6 +273,57 @@
      assert (row["against_cents"], row["at_charge"], row["note"]) == (10000, False, None)
  
  
@@ -5868,6 +6515,16 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb657
 +    assert read.sheet_answer(store.conn, plan=plan)["parts"] == []
 +
 +
++def test_a_price_that_few_payments_do_not_agree_on_is_nobodys_lowest(store):
++    """Four of eight payments at 30.00 are no price: at one code the plan stands after those that have one, with those that have none."""
++    m = Map(store.conn)
++    m.cell(m.plan("split"), price=3000, price_from="few", price_lines=8, price_share=0.5, list_cents=None)
++    m.cell(m.plan("none", "Cigna"), price=None, price_from="none", price_lines=2, price_share=None, list_cents=None, allowed=200000)
++    m.cell(m.plan("agreed", "Humana"), price=9000, price_from="few", price_lines=5, price_share=0.6, list_cents=None)
++    m.cell(m.plan("plain", "Anthem"), price=9500)
++    assert [r["name"] for r in fits(read.code_answer(store.conn, "99213"), "CodeAnswer")["rows"]] == ["agreed", "plain", "none", "split"]
++
++
 +def test_the_own_charge_never_reads_as_less_than_the_plan_already_pays(store):
 +    """The average charge is of a year's bills, some of them from before the practice raised its fees, so it can lie under today's
 +    price. A plan that pays the comparison price, or more, is compared with that price; one that pays under it gains nothing at a
@@ -5886,7 +6543,7 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb657
  def test_a_code_the_owner_never_pursues_is_not_compared(store):
      m = Map(store.conn)
      plan = m.plan("mine")
-@@ -310,8 +366,10 @@
+@@ -310,8 +376,10 @@
      assert (rows_of(body)["change"], body["plan"]["change"], body["plan"]["medicare_change"], body["changes"]) == (None, None, None, [])
      m.cell(plan, "99214", price=9900, last_cents=10000, medicare_last_cents=9000)       # 1 percent of last year's price, which is listed...
      m.cell(plan, "17000", price=9901, last_cents=10000, medicare_last_cents=None)       # ...and a cent less, which is not
@@ -5898,7 +6555,7 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb657
      # 200,000 allowed, which last year's prices would have made 101,010 and 101,000
      assert (body["plan"]["change"], body["plan"]["medicare_change"]) == (-0.01, 0.1111)
  
-@@ -415,8 +473,10 @@
+@@ -415,8 +483,10 @@
      assert (by_name["Centene"]["gain_cents"], by_name["Centene"]["pct"], by_name["Centene"]["note"]) == (None, 0.4, im.NOTES["rarely"])
      assert body["together"]["share"] == 1.0 and round(sum(i["share"] for i in body["insurers"]), 3) == 1.0
      # 133,324 allowed at 3,001 a unit, held to 8,953: 133,324 x 5,952 / 3,001, of which the insurer paid 106,659 in 133,324
@@ -5911,7 +6568,7 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb657
  
  
  def test_every_total_of_a_plan_is_the_sum_of_its_rows(store):
-@@ -438,13 +498,43 @@
+@@ -438,13 +508,64 @@
              assert part["own"]["at"][0] == {"pct": 1.0, "gain_cents": row["gain_cents"]}
  
  
@@ -5955,15 +6612,63 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..5e6748de0a36677ca4db951c705eb657
 -    assert (lead["kind"], lead["name"], lead["pct"], lead["gain_cents"]) == ("none", "least above", 1.04, -38462)
 +    assert (lead["kind"], lead["insurer"], lead["plans_n"], lead["name"], lead["pct"], lead["gain_cents"], lead["plan_gain_cents"]) == (
 +        "none", "Cigna", 2, "least above", 1.0409, -43224, -38462)
++
++
++def test_a_plan_that_pays_less_leads_where_its_insurers_other_plans_hide_it(store):
++    """Each insurer's plans together pay more than Medicare's fee, and one plan alone pays less. That plan is where to start: "nobody
++    pays under it" would stand right above that plan's own row. A plan with a name comes before a fold of small ones."""
++    m = Map(store.conn)
++    m.cell(m.plan("high"), price=12000, allowed=900000)
++    m.cell(m.plan("low"), price=8000)                                           # 25,000 more at the fee
++    m.cell(m.plan("small", fold="list", folded=3), price=5000, allowed=50000)   # 50,000
++    m.cell(m.plan("above", "Cigna"), price=10500)
++    body = fits(read.list_answer(store.conn), "ListAnswer")
++    lead = body["lead"]
++    assert [i["gain_cents"] for i in body["insurers"]] == [-75000, -4762]
++    assert (lead["kind"], lead["name"], lead["plans_n"], lead["pct"], lead["gain_cents"], lead["insurer_part_cents"], lead["plan_gain_cents"]) == (
++        "below", "low", 1, 0.8, 25000, 20000, 25000)
++    # of two such plans, the one where the most money is
++    m.cell(m.plan("lower", "Cigna"), price=9900, allowed=297000)                # 3,000 more at the fee
++    assert read.list_answer(store.conn)["lead"]["name"] == "low"
++    # with no plan that has a name under it, the small ones are what is left to say
++    store.conn.execute("DELETE FROM imap_cells WHERE plan_id IN (?, ?)", (ident("plan", "low"), ident("plan", "lower")))
++    assert read.list_answer(store.conn)["lead"]["name"] == "small"
  
  
  def test_a_store_with_nothing_in_the_months(store):
+@@ -746,13 +867,25 @@
+     body = fits(read.sheet_answer(store.conn, insurer=ident("insurer", "Aetna")), "SheetAnswer")
+     part, = body["parts"]
+     assert (body["title"], body["practice"], body["patients"], part["list_name"], part["plans"]) == (
+-        "Aetna", "Invented Skin Clinic", 80, "Aetna", ["Aetna commercial", "Aetna commercial PPO"])
++        "Aetna", "Invented Skin Clinic", None, "Aetna", ["Aetna commercial", "Aetna commercial PPO"])      # (a person can be on both)
+     assert [(r["code"], r["plan"], r["price_cents"]) for r in part["hand"]["rows"]] == [("99213", None, 8000), ("99213", "Aetna commercial", 7000)]
+     text = json.dumps(body)
+     assert not [w for w in ("#", "Someone", "1000000011", "Cigna", "Humana", "Anthem", "9111", "9333", "6100", "6200") if w in text]
+     assert "9222" not in json.dumps(part["hand"]) and part["own"]["top"][0]["others_cents"] == 9222     # the middle one, on the practice's half
+     alone = fits(read.sheet_answer(store.conn, plan=coded), "SheetAnswer")
+     assert (alone["title"], alone["parts"][0]["hand"]["rows"][0]["plan"]) == ("Aetna commercial", None) and "#" not in json.dumps(alone)
++    assert alone["patients"] == 40
++
++
++def test_the_sheet_says_whose_figure_medicares_is(store):
++    """Where no published fee is on file (the reading part of a slide), what Medicare paid the practice stands in its place. The insurer
++    can look a published fee up, so the paper has to say which of the two each row has."""
++    m = Map(store.conn)
++    plan = m.plan("mine")
++    m.cell(plan)
++    m.cell(plan, "88305", part="26", clinician="any", price=3000, fee=3600, allowed=50000, medicare_from="paid")
++    part, = fits(read.sheet_answer(store.conn, plan=plan), "SheetAnswer")["parts"]
++    assert [(r["code"], r["medicare_cents"], r["medicare_from"]) for r in part["hand"]["rows"]] == [("99213", 10000, "published"), ("88305", 3600, "paid")]
+ 
+ 
+ def test_the_sheet_starts_with_the_ten_rows_worth_the_most(store):
 diff --git a/tests/test_one_medicare_percent.py b/tests/test_one_medicare_percent.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef3c2058bbb29ce445d67d70fe7ba9b73337c111
+index 0000000000000000000000000000000000000000..60820bef26538e0c7560ee118139314ceb94dce7
 --- /dev/null
 +++ b/tests/test_one_medicare_percent.py
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,210 @@
 +"""One insurer, one percent of Medicare: "Raise the rates" (Bigger wins), "Every payer against Medicare" (Contracts), Today's line and
 +Ask say of an insurer what the Insurers list says, over the same months. Where there is no map they work as they did, and say the year.
 +
@@ -6077,6 +6782,16 @@ index 0000000000000000000000000000000000000000..ef3c2058bbb29ce445d67d70fe7ba9b7
 +    conn.execute("DELETE FROM imap_cells")
 +    got = insights.contract_levers(conn, DAY)
 +    assert (got["payers"], got["months"]) == ([], MONTHS)
++
++
++def test_in_a_practices_first_month_of_payments_the_pages_still_open(conn):
++    """A map with no full month of payments has no figures of its own: the pages that name insurers work as with no map. (They
++    stopped: Today, every list and Bigger wins ask for these figures.)"""
++    _last_years_rates(conn)
++    Map(conn, months=None, price_year=None)
++    assert read.levers(conn) is None
++    got = insights.contract_levers(conn, DAY)
++    assert (got["year"], "months" in got, [p["gap_cents"] for p in got["payers"]]) == ("2025", False, [300 * 1000])
 +
 +
 +def test_an_insurer_has_a_percent_where_half_of_its_money_has_one(conn):
