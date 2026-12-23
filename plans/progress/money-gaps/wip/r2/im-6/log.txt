@@ -1,3 +1,23 @@
+3aa1d3ba7d056d63d9523323776c2016c1799317 1e7e66716351dac512cd877991b077763ed95caa
+Ask: the first questions are whole inside their buttons [skip ci]
+
+Two of the four questions the box offers ran out of their buttons, on a phone three of them. The browser check now opens the
+box at both widths.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e7e66716351dac512cd877991b077763ed95caa 17e37e9c61759306be70c7f91b4f0478154ad874
+People who open the site in the same second no longer wait for each other [skip ci]
+
+Every request for Today worked the same figures out for itself, all at the same time: on a copy of a real store four at once
+took 17 to 40 seconds, a dozen over 100, one alone 1.2. One is now worked out at a time, and everyone who asked before it
+began takes its answer; an answer begun before the question is never given. The Insurers page's answers take turns too
+(four at once: 11 seconds before, 0.6 now).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 17e37e9c61759306be70c7f91b4f0478154ad874 0e167de840987839671eed6160231bbc14e63270
 The insurers page: a code is never broken in two, and nothing sticks out of a laptop's or a phone's screen [skip ci]
 

@@ -28,7 +28,7 @@ index 155acb4004f012eb565fbc8346aeda60c769e6c5..67fb067d046301e18d7c0872552af370
  REMITWATCH_CHAT_MODEL=claude-sonnet-5-5
  REMITWATCH_CHAT_EFFORT=medium
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..a6f156ab4401d39130470c2701592700b470efd9 100644
+index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..751b2ae6c1bbe75b9b72e6a5ada45f3673b97e89 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -52,6 +52,26 @@
@@ -67,6 +67,15 @@ index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..a6f156ab4401d39130470c2701592700
  A paid line whose payer took a part of it off under a bundling reason (CARC 97, B10, 234, 236) is one item for all that is missing on it (`BUNDLED_IN_PART`, under the id an `UNDERPAID_VS_OWN_RATE` item of the line has, so every rule that closes a short payment closes it). `part_cut.read` hands the rule for short payments the line at its price before the cut, so every check of that rule reads it; what the rule finds the price short of joins the cut (`part_cut.join`, evidence `under_usual`), and `part_cut.settle` makes the item once the day's procedures are ranked. A cut under the short payments' 3 percent and $1 leaves the line to that rule as it stands. The cut is worth what the payer allowed before it, never more than its usual amount for the units billed, a later procedure's at the payer's share of that usual amount (taken once: a price already at the half is what the line was owed). The day's order goes by the prices before any cut (`part_cut.priced`), the same from every line of the day, so its missing half is asked for once, and a first procedure cut below the later ones is still the first (`part_cut.came_first`: a claim's own order, `surg_rank`, goes by what was allowed); and a second lesion's cut is never closed by the payment of the first one under the same code (`archive_rules.units_split`). An amount the payer allows the code on most of its own answers, the cut ones counted, is its price, and nothing is short; where nothing of the payer's own shows a price, the cut is counted (`part_cut_no_price`), never sized by another payer's amount. A visit with modifier 25 cut to half joins the owner's question about that payer's halved visits (`part_cut.hold`, `stakes.em25_hold`). Evidence `part_cut` keeps the cut, the service of that patient's day the payer allowed exactly the cut (each bill as the payer had it when it made the cut; `gone` where it took that payment back since), the modifier the pair lacked then (`done` where an answer since carries it: the cut line's own claim is what is left to put right), a biopsy a pathology reading may belong to, and any other line the same amount was taken out of. A missing modifier opens the later window (Medicare's reopening, a corrected claim); a pair billed right is a dispute. The weekly check judges the same lines by a rule of its own (`selfcheck._part_cut_due` and `_part_cut_lines`) and counts every such cut in its short payments row, the ones whose price nothing shows apart (`part_cut_unpriced`).
  
  A short payment under 5 percent of the usual amount, or under $2, is an item only where that amount is certain to be its price (`detect.small_short`). `_emit_underpaid` holds such lines back and `_settle_small_short` judges them together in one pass over the lines (`_price_in_doubt`): a line whose own plan (`_plan_keys`) shows another price is counted with its dollars (`small_short_plan_price`), and so is one whose usual amount is another year's or was not paid for services on both sides of its day, or on it (`small_short_other_day`). An item or a review an earlier run listed for such lines leaves by that name. A plan is read apart from its payer only from 5 percent and $2 on two codes (`PLAN_GAP`, `PLAN_GAP_CENTS`). Where such a plan shows no price of its own for a code, `_count_apart` counts what the line falls short of the payer's other plans by, and its item, a later procedure's too, leaves by the route `plan_price_unknown`; a person's item stays. A line of a payer that prices by Medicare's fee schedule (`MEDICARE_PRICED`), allowed the published fee of its own year in its own office's state or a known cut of it (`_at_medicare_fee`), is paid right at any size of difference and leaves as `paid_medicare_fee`. The weekly check reads the same by rules of its own (`selfcheck._price_unsure` and `_price_of_day`, counted apart as `unsure_price`; `_at_published_fee`).
+@@ -282,6 +304,8 @@
+ 
+ `api.py` exposes JSON endpoints: `brief` (everything Today and Bigger wins show, and the red number on each category tab), `desk` (a category page's tiles and kinds of work), `claims/search` and `claims/{bill}` (find a claim; the whole bill), `fees/payers` and `fees/letter` (payment fees by payer and each payer's request letter), summary, findings with filters and CSV export, `worklist/counts`, finding detail, payer rates, `breakdown` (any one or two of 23 dimensions with denominators), `progress`, `alerts`, `sync/status`, `sync/run`, the Dropbox webhook, the appeal packet endpoints, `coverage` (how complete the newest months are and which payer weeks are missing) and `activity/overview|trend|recent|provider/{id}` (what each clinician did). `static/index.html`, `static/features.js`, `static/providers.js`, `static/today.js`, `static/desk.js` and `static/claim.js` are a single-page dashboard (vanilla JS, Chart.js from a CDN, no build step). The scripts share one global scope, so a test checks that no top-level name is declared twice.
+ 
++Python does one piece of work at a time, and requests that read the store side by side give each other their turn at every row: four people who opened the site in the same second waited 20 to 40 seconds for Today, which one alone gets in 1.2 (measured on a copy of a real store, 23 Dec 2026). So `/api/brief`, which every page load asks for, is worked out by one request at a time, and everyone who asked before that one began takes its answer (`api._Together`): a crowd costs two calculations at most, and nobody is given figures from before they asked. The Insurers page's answers are worked out one after the other (`api_insurers._TURN`).
++
+ Authentication is one shared HTTP Basic login, closed by default on both hosts: without `REMITWATCH_PASSWORD` every data route answers 503 and `/` and `/upload` go to `/setup`, which says what to set (`api.password_problem`); only `REMITWATCH_ALLOW_OPEN=1` opens the site without one, on a developer's own machine (`api.open_allowed`). A password with a character a browser cannot send is refused everywhere; one shorter than 12 characters is refused on Vercel and accepted on a server, so an update never locks the staff out, with a warning on `/setup` and in the log at start (`api.password_warning`). An optional second password (`REMITWATCH_OWNER_PASSWORD`) keeps what each clinician is doing for the owner: the page sends it in the `X-Owner-Password` header with the `activity` calls, `breakdown` and the rate calls, and holds it in memory only (forgotten on Lock, on leaving the page and after half an hour). Without it the `activity` routes answer 403 (never 401, which would make the browser drop its login), and `breakdown`, `rates` and `rates/matrix` leave out the number of lines wherever three quarters or more of a cell is one clinician's work, which covers the provider dimension and any stand-in for it. Wrong tries are slowed by their own counter. It is a screen for the dashboard, not encryption: the state folder holds the same tables. State-changing calls must carry an `X-Requested-With` header, which a cross-site form cannot send. With `REMITWATCH_SHOW_PHI=0` the API returns an allowlist of claim columns and the patient's initials (none in the CSV export); names and member numbers appear only in the packet PDF, which every login can build, and the search box does not look at names or run any query on them (it would otherwise answer whether a given person is a patient). With `REMITWATCH_SHOW_PHI=1` every findings list, the detail view and the CSV export carry the name and member number from the remittance, and the search box matches them. In both settings the detail view sends the same allowlist of claim columns, never the whole claim loop. A number is treated as a member number only when the payer labelled it one (`codes.member_number`, one rule for the screens, the export, the search and the appeal letter): a Social Security number (qualifier 34), the old Medicare claim number built on one (HN), a tax ID (FI) and a nine-digit number labelled a medical record number are never shown, exported, searched or printed; the letter leaves `[member ID]` for the biller instead. A stored number is matched with or without its spaces and dashes, and a typed name is also tried in capitals, because SQLite compares letters outside A to Z by case. Clicking a name asks for the patient on that claim (`patient_of`, same name and same member number exactly), because one member number often covers a family. The page sends the search text in an `X-Search` header and fetches the export, so a name is never part of an address that an access log keeps. The patient is attached to a page of findings by primary key, so it needs no other index. One known limit when names are hidden: the reference a payer writes on an overpayment recovery is shown as the payer wrote it; in this practice's files it holds claim numbers, but a payer could put a member number there. Every value that originates in a payer or EMA file is escaped before it is put in the page.
+ 
+ ## Daily screens
 diff --git a/CLAUDE.md b/CLAUDE.md
 index d42cb13faaee7c509d24808e8495e950636de796..ac44ed18634bf0fa000c20b013d8a31e31173efe 100644
 --- a/CLAUDE.md
@@ -454,9 +463,18 @@ index 5ea8e3d0b4ab2746f2f622ae85e40f4d23d2c508..3b099ea093ecd6fac9a1b8bc691e0df1
  **Private files** (never in git): the private download (the judge's verdicts, the word lists, main's measure) is needed again
  in a new container; the measures can be made again with measure.sh. Results, with no private value, are in
 diff --git a/remitwatch/api.py b/remitwatch/api.py
-index fe412f1f482bbb9b3db292b538a522b4cc084a14..496d31709446a2e5676091d6bb2055d84c2ffcd2 100644
+index fe412f1f482bbb9b3db292b538a522b4cc084a14..c66049a0439dedaeb7123c6d111b245a313d1e8a 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
+@@ -22,7 +22,7 @@
+ import threading
+ from datetime import date, datetime, timedelta, timezone
+ from pathlib import Path
+-from typing import Any, Optional
++from typing import Any, Callable, Optional
+ 
+ import hashlib
+ import hmac
 @@ -123,6 +123,9 @@
      resp.headers.setdefault("Referrer-Policy", "no-referrer")
      if request.url.path.startswith("/api/"):
@@ -467,6 +485,47 @@ index fe412f1f482bbb9b3db292b538a522b4cc084a14..496d31709446a2e5676091d6bb2055d8
      return resp
  
  
+@@ -4123,8 +4126,40 @@
+             "gap_cents": tot.get("gap_cents"), "this_week": t["this_week"]}
+ 
+ 
++class _Together:
++    """One calculation at a time, and one answer for everyone who asked before it began. Every request used to work Today out
++    for itself, all at the same time, and Python does one piece of work at a time: four people who opened the site in the same
++    second waited 20 to 40 seconds for what one alone gets in 1.2 (a copy of a real store, 23 Dec 2026). A request never takes
++    an answer begun before it came in, so what a person saved is always in what they see next; a crowd costs two calculations
++    at most. A failure is told to the one it happened to, and the next in line works it out. The answer is shared: read it,
++    never change it."""
++
++    def __init__(self) -> None:
++        self._turn = threading.Lock()                       # held by the one who works it out
++        self._begun = 0                                     # how many calculations were begun so far
++        self._last: tuple[int, Any, Any] = (0, None, None)  # the last one that ended: its number, what it was about, its answer
++
++    def __call__(self, about: Any, work: Callable[[], Any]) -> Any:
++        came = self._begun
++        with self._turn:
++            if self._last[0] > came and self._last[1] == about:
++                return self._last[2]
++            self._begun += 1
++            answer = work()
++            self._last = (self._begun, about, answer)
++            return answer
++
++
++_BRIEF = _Together()
++
++
+ @app.get("/api/brief")
+ def brief(_: str = Depends(require_auth)):
++    """Today and Bigger wins in one call (`_brief`), worked out once for everyone who asks at the same moment."""
++    return _BRIEF((DB_PATH, _ARCHIVED_DB.get()), _brief)
++
++
++def _brief() -> dict:
+     """Everything the home screen shows in one call: the open work still inside its filing window by the kind of work it
+     takes and what falls due soon, what came back, the bigger levers that are not claim by claim (payer rates against
+     Medicare, fees below what payers allow, payment fees, denial causes that keep recurring) and what in the data is
 diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
 index 11198a441a017a6695e3f5a485fa38ee6ea6f74d..5af7f653f51cb791d721232e862ffdd807a882b6 100644
 --- a/remitwatch/api_chat.py
@@ -874,6 +933,39 @@ index 11198a441a017a6695e3f5a485fa38ee6ea6f74d..5af7f653f51cb791d721232e862ffdd8
          usage = getattr(resp, "usage", None)
          for k in USAGE:
              tokens[k] += int(getattr(usage, k, 0) or 0)
+diff --git a/remitwatch/api_insurers.py b/remitwatch/api_insurers.py
+index 3621097f69e9d56a0ff65c39d5235690f6356ff7..90be79277d2f560dc6e59bc0fcbd7599f6cea841 100644
+--- a/remitwatch/api_insurers.py
++++ b/remitwatch/api_insurers.py
+@@ -18,6 +18,7 @@
+ from __future__ import annotations
+ 
+ import re
++import threading
+ from typing import Callable, Optional
+ 
+ from fastapi import APIRouter, Depends, HTTPException, Request
+@@ -32,6 +33,9 @@
+ LIKE = {**{k: "|".join(im.CHOICES[k]) for k in ("against", "show", "part", "place", "clinician")},
+         "pct": "[0-9]{2,3}", "year": "[0-9]{4}", "amount": "[0-9]{1,9}", "page": "[1-9][0-9]{0,5}", "code": ".{1,20}"}
+ MAY_BE_EMPTY = ("part", "office")       # the whole service, and the office not known
++# One answer is worked out at a time. Python does one piece of work at a time anyway, and reads that run side by side give each
++# other their turn at every row: four lists asked in the same second took 11 seconds, one alone 0.15
++_TURN = threading.Lock()
+ 
+ 
+ def _api():
+@@ -70,7 +74,9 @@
+         conn.execute("BEGIN")           # one state of the store for every read of the answer, whatever a build commits meanwhile
+         body = read.head(conn)
+         if body["ready"]:               # (with no map there is nothing to choose from: the reason is said, and no value is refused)
+-            body = reader(conn, **_asked(request, needs, takes))
++            asked = _asked(request, needs, takes)
++            with _TURN:
++                body = reader(conn, **asked)
+         return JSONResponse(body)
+     except read.NoChoice:
+         raise HTTPException(400, im.NO_CHOICE) from None
 diff --git a/remitwatch/archive.py b/remitwatch/archive.py
 index 15e04e744a6b12011542387e0083af8563bde370..733d6974d2af84884268ada4f2d55a70bce55944 100644
 --- a/remitwatch/archive.py
@@ -4752,14 +4844,14 @@ index 237dc5cd79d8ad5ddc633fcdf7751703d8459396..aa292566b89de8d5f254e0a08d2f814e
        <label class="small">Code<br><input id="rbCode" list="rbCodes" value="${esc(rb.code)}" placeholder="99214" autocomplete="off"></label>
        <label class="small">Insurer<br><input id="rbPayer" list="rbPayers" value="${esc(rb.payer)}" placeholder="Humana" autocomplete="off"></label>
 diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
-index d62d8d99ccfc09f07bb7b795beea7dcc177855db..28e9fcb8ae54b7b16b95c178e3cb671aaad0c767 100644
+index d62d8d99ccfc09f07bb7b795beea7dcc177855db..72ba9b848c694f2c2ed47389d77141ceb53d142f 100644
 --- a/remitwatch/static/rw.css
 +++ b/remitwatch/static/rw.css
 @@ -2043,6 +2043,8 @@
  .rw-ask-file{display:block;margin-top:6px;font-weight:600}
  .rw-ask-log{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
  .rw-ask-hint{color:#555;font-size:.9em}
-+.rw-ask-first{display:block;width:100%;margin-top:6px;padding:6px 10px;border:1px solid #c5d4ec;border-radius:8px;background:#f5f8fd;color:#1f4f99;font:inherit;text-align:left;cursor:pointer}
++.rw-ask-first{display:block;width:100%;height:auto;margin-top:6px;padding:6px 10px;white-space:normal;border:1px solid #c5d4ec;border-radius:8px;background:#f5f8fd;color:#1f4f99;font:inherit;text-align:left;cursor:pointer}
 +.rw-ask-first:hover{background:#e8f0fe}
  .rw-ask-q{align-self:flex-end;background:#e8f0fe;padding:6px 10px;border-radius:8px;max-width:85%;white-space:pre-wrap}
  .rw-ask-a{align-self:flex-start;padding:6px 10px;border-radius:8px;max-width:95%;white-space:pre-wrap;border:1px solid #e2e2e2}
@@ -6239,7 +6331,7 @@ index cf3e259831863a29dfe747aaba8e7764ace8ebd9..23a6d72ac10fe1594d347d5d50af3abd
  
  
 diff --git a/tests/insurers_view_check.js b/tests/insurers_view_check.js
-index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db10bf2a2d 100644
+index 128ad55a9b2258b9d4d48d82ab39660241217632..dbb3a905a76ae9ad11669c324caf74f5a437ab78 100644
 --- a/tests/insurers_view_check.js
 +++ b/tests/insurers_view_check.js
 @@ -1,7 +1,9 @@
@@ -6265,7 +6357,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    for(const src of [helpers, 'const palette = [];', read('providers.js'), read('insurers.js')]) vm.runInContext(src, ctx);
    const form = {'#pvUnlock': focusable(), '#pvKey': focusable()};
    const v = {innerHTML: '', isConnected: true, classList: {add(){}, remove(){}}, addEventListener(){}, contains: () => false, querySelectorAll: () => [],
-@@ -52,13 +54,50 @@
+@@ -52,13 +54,63 @@
    const change = async (im, value, more) => { const b = {dataset: Object.assign({im}, more), value, closest: s => s === '[data-im]' ? b : null}; await v.onchange({target: b}); };
    const type = async (value, enter) => { v.oninput({target: {dataset: {im: 'find'}, value}}); if(enter) await v.onsubmit({preventDefault(){}}); };
    const run = code => vm.runInContext(code, ctx);
@@ -6309,6 +6401,19 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
 +  await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
 +  await s.press('data-im="code"'); await draw('code');
 +  const m = s; await m.ctx.imGo({view: 'sheet', plan: MAPLE}); await draw('sheet');
++  // the Ask box over the page: each first question is whole inside its button
++  for(const [screen, wide, tall] of [['laptop', 1280, 900], ['phone', 390, 844]]) for(const tab of ['insurers', 'today']){
++    const p = await browser.newPage({viewport: {width: wide, height: tall}});
++    await p.route('**/*', r => r.fulfill(r.request().url().includes('/api/chat/status') ? {json: {on: true}} : {contentType: 'text/html',
++      body: `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><script>${read('chat.js')}</script></body></html>`}));
++    await p.goto('http://site.invalid/#' + tab);
++    await p.click('.rw-ask-btn');
++    const seen = await p.evaluate(() => { const own = document.querySelector('.rw-ask-panel').getBoundingClientRect(), all = [...document.querySelectorAll('.rw-ask-first')];
++      return {n: all.length, out: all.filter(b => { const r = document.createRange(); r.selectNodeContents(b); const t = r.getBoundingClientRect(), box = b.getBoundingClientRect();
++        return t.right > box.right || t.bottom > box.bottom || box.right > own.right; }).map(b => b.textContent)}; });
++    ok(`first_questions_of_${tab}_on_a_${screen}`, seen.n === 4 && !seen.out.length, JSON.stringify(seen));
++    await p.close();
++  }
 +  await browser.close();
 +}
 +
@@ -6317,7 +6422,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    // Paper takes the meeting sheet alone: any other view can point at a clinician or at a few patients, and says one sentence
    const PAPER = 'What is on this screen can point at one clinician or at a few patients, so it does not print. To print prices, open a plan and press Meeting sheet.';
    const paper = html => text(html.replace(/^<div class="secs im-page no-print">[\s\S]*<\/div>(?=<p class="im-on-paper">)/, ''));
-@@ -67,37 +106,71 @@
+@@ -67,37 +119,71 @@
    const s = site(all);
    await s.open();
    has('list_head', s.said, 'Insurers What each plan pays you, read from its own remittances. Payments of Dec 2025 to Nov 2026.', 'Figures of Dec 11');
@@ -6396,7 +6501,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    // find: the plans whose name fits, as it is typed; a code opens what every insurer pays for it
    await s.type('birch');
    ok('find_a_plan', JSON.stringify(order()) === JSON.stringify(['Aetna commercial PPO (BIRCH PPO)']), order());
-@@ -107,13 +180,13 @@
+@@ -107,13 +193,13 @@
    has('find_a_code', s.said, '99215 at every insurer', 'No insurer has paid you for 99215 billed this way.', "Medicare's published fee in 2026: $182.08 in IN, $181.60 in KY.");
    has('back_is_named', s.html, /data-im="back">‹ All insurers</);
    await s.press('data-im="back"');
@@ -6412,7 +6517,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    const p2 = site(all);
    await p2.open(); await p2.change('against', 'plan');
    ok('a_plan_to_compare_with_is_picked_first', p2.asked.length === 1 && /Pick a plan/.test(p2.html), p2.asked);
-@@ -122,7 +195,7 @@
+@@ -122,7 +208,7 @@
    has('plan_against_plan', p2.said, 'Of the prices of Cigna commercial PPO 95%', 'A year at the prices of Cigna commercial PPO +$348', '96% of $112.00');
    const at110 = site(a => ({status: 200, body: Object.assign(copy(cases.list.body), {against: {kind: 'medicare', pct: 1.1, plan_id: null, words: "110% of Medicare's fee"}})}));
    await at110.open(); await at110.change('pct', '110');
@@ -6421,7 +6526,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    ok('at_110_percent_asked', at110.asked[1][0] === '/api/insurers?pct=110', at110.asked[1]);
    await at110.change('pct', '9'); await at110.change('pct', '900'); await at110.change('pct', '');
    ok('a_percent_stays_in_its_range', JSON.stringify(at110.asked.slice(2).map(a => a[0])) === JSON.stringify(['/api/insurers?pct=50', '/api/insurers?pct=300', '/api/insurers']), at110.asked);
-@@ -140,13 +213,13 @@
+@@ -140,13 +226,13 @@
    await s.press('data-im="plan"', MAPLE);
    has('plan_head', s.said, 'Aetna commercial PPO (MAPLE PPO) Paid under the name AETNA. Payments of Dec 2025 to Nov 2026. Meeting sheet', 'Its price list is shared with 2 other plans: see them Aetna commercial PPO (CEDAR PPO) Aetna commercial PPO (BIRCH PPO)');
    ok('plan_never_prints', paper(s.html) === PAPER, paper(s.html));
@@ -6437,7 +6542,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    has('plan_row_pa', code(/data-code="99213"[^>]*data-clinician="pa_np"/), 'Established patient visits Office PA or NP 21 $61.20 $76.09 80% $68.00 – +$313');
    has('plan_row_own_charge', code(/data-code="17000"/), 'This is your own charge: raise your fee first', '75% of your own charge, $60.00');
    // on a phone's card as in the table: held to the practice's own charge, the percent is of that charge and not of Medicare's fee
-@@ -172,12 +245,13 @@
+@@ -172,12 +258,13 @@
    ok('many_items_begin_with_the_largest', /item25\./.test(lots.html) && !/item26\./.test(lots.html) && /Show all 39/.test(lots.said), lots.said.slice(0, 300));
    await lots.press('data-im="allitems"');
    has('many_items_all', lots.html, 'item39.');
@@ -6454,7 +6559,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    await near.open(); await near.ctx.imGo({view: 'plan', plan: MAPLE, sort: {k: 'gain', dir: -1}});
    has('plan_price_notes', near.said, '4% under the price list it shares', 'from the price list it shares', 'its 2025 price', 'what Medicare paid you', 'no one price: $61.10 on 9 lines, $74.00 on 8, $70.00 on 7, and 5 other amounts. Half of the lines are between $61.10 and $74.00');
  
-@@ -248,11 +322,11 @@
+@@ -248,11 +335,11 @@
    const halves = h => { const [, hand, own] = h.split('<section '); return [hand, own]; };
    const [hand, own] = halves(m.html);
    has('sheet_hand', text(hand), 'To hand over', 'December 12, 2026 What Aetna commercial PPO pays us', "From Aetna's own remittances, paid December 2025 to November 2026. Patients seen: 40.",
@@ -6471,7 +6576,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    ok('sheet_prints', /^<div class="secs im-page"><div class="no-print">/.test(m.html) && !/im-on-paper/.test(m.html), m.html.slice(0, 200));
    has('sheet_says_what_is_left_out', m.said, 'A price that rests on fewer than 20 payments or 11 patients is left out.');
    ok('sheet_one_filled_button', (m.html.match(/class="[^"]*\bprimary\b/g) || []).length === 1 && /primary/.test(hand), 'not one');
-@@ -276,21 +350,252 @@
+@@ -276,21 +363,252 @@
      has('hand_over_' + name + '_names_the_plans', text(half), 'Aetna commercial PPO (CEDAR PPO)', 'Aetna Medicare Advantage', '76');
    }
    has('hand_over_a_part_a_list', text(theirs), 'Price list 1 of 2: Aetna commercial PPO, Aetna commercial PPO (CEDAR PPO), Aetna commercial PPO (BIRCH PPO)', 'Price list 2 of 2: Aetna Medicare Advantage', 'Aetna commercial PPO (CEDAR PPO) only');
@@ -6726,7 +6831,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    const gone = site(Object.assign({}, all, {[`/api/insurers/plan?plan=${MAPLE}`]: {status: 404, body: cases.unknown_plan.body}}));
    await gone.open(); await gone.press('data-im="plan"', MAPLE);
    has('unknown_plan', gone.said, '‹ All insurers', cases.unknown_plan.body.detail);
-@@ -302,11 +607,21 @@
+@@ -302,11 +620,21 @@
    has('no_answer', down.said, 'The site did not answer just now. Try again in a moment.', 'Try again');
    const short = site(only('list', b => { b.months = {from: '2026-06', to: '2026-11', n: 6}; }));
    await short.open();
@@ -6751,7 +6856,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db
    const empty = site(only('list', b => { b.lead = null; b.months = null; b.insurers = []; b.quiet = []; b.second = []; }));
    await empty.open();
    has('nothing_yet', empty.said, 'No full month of payments is on file yet.', 'No plan can be compared yet', 'No insurer of this kind paid you in these months.');
-@@ -377,8 +692,5 @@
+@@ -377,8 +705,5 @@
    }
    ok('every_value_is_escaped', !raw.length, raw.slice(0, 4).join('\n'));
  
@@ -8780,10 +8885,18 @@ index cad7d5acaac67fbda418928d75ab8b3a5c71e28b..b4e25b31a419c003b7058fb41318465d
  
  def test_secret_never_follows_a_redirect_off_the_site_and_packets_stay_in_the_practice(site, monkeypatch):
 diff --git a/tests/test_desk.py b/tests/test_desk.py
-index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..50c303d2f0398de181ae451b36932c06c9521f5d 100644
+index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..1aa4ed05f128b7171cc7f4195b87b1fe38f582f6 100644
 --- a/tests/test_desk.py
 +++ b/tests/test_desk.py
-@@ -1003,10 +1003,27 @@
+@@ -4,6 +4,7 @@
+ 
+ import json
+ import os
++import sqlite3
+ import sys
+ from datetime import timedelta
+ 
+@@ -1003,10 +1004,136 @@
      assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
      out = json.loads(r.stdout)
      assert out["checks"] > 120 and out["wrong"] == {}
@@ -8794,6 +8907,115 @@ index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..50c303d2f0398de181ae451b36932c06
      assert out["words"] == {"parts": insurer_map.PARTS, "places": insurer_map.PLACES, "clinicians": insurer_map.CLINICIANS,
 -                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE)}
 +                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE), "agree": insurer_map.PRICE_SHARE}
++
++
++@pytest.fixture
++def slow_brief(tmp_path, monkeypatch):
++    """Today's request held in the hand: (ask(name) starts one and waits until it is in line or at work, let(answer) ends the one
++    at work, how many were worked out, the answers by name). `insights.brief` is stood in for; what is held is who works."""
++    import queue
++    import threading
++
++    import remitwatch.api as api_mod
++    from remitwatch import insights
++    monkeypatch.setattr(api_mod, "DB_PATH", str(tmp_path / "none.sqlite"))
++    at_work, ends, begun, answers = queue.Queue(), queue.Queue(), [], {}
++
++    def held(conn):
++        begun.append(api_mod.DB_PATH)
++        at_work.put(True)
++        got = ends.get(timeout=20)
++        if isinstance(got, Exception):
++            raise got
++        return {"ready": False, "said": got}
++
++    def ask(name, at=None):
++        def run():
++            try:
++                answers[name] = api_mod.brief("x")["said"]
++            except Exception as exc:                                 # noqa: BLE001 - what a person would get, looked at by the test
++                answers[name] = type(exc).__name__
++        t = threading.Thread(target=run, daemon=True)
++        t.start()
++        threads.append(t)
++        if at == "work":
++            assert at_work.get(timeout=20)
++        else:
++            t.join(0.2)                                             # in line behind the one at work
++    threads: list = []
++    monkeypatch.setattr(insights, "brief", held)
++
++    def done():
++        for t in threads:
++            t.join(20)
++        assert not any(t.is_alive() for t in threads)
++    yield ask, ends, at_work, begun, answers, done
++    for _ in threads:
++        ends.put("the test is over")
++
++
++def test_a_crowd_that_opens_today_costs_two_calculations_not_one_each(slow_brief):
++    """Every request used to work Today out for itself, all at the same time, and Python does one piece of work at a time: four
++    people who opened the site in the same second waited 20 to 40 seconds for what one alone gets in 1.2. Now one is worked out
++    at a time, and everyone who asked before it began takes its answer."""
++    ask, ends, at_work, begun, answers, done = slow_brief
++    ask("first", at="work")
++    for name in ("second", "third", "fourth", "fifth"):
++        ask(name)
++    assert len(begun) == 1                                           # the others wait
++    ends.put("before")
++    assert at_work.get(timeout=20)
++    ends.put("after")
++    done()
++    assert len(begun) == 2 and answers == {"first": "before", "second": "after", "third": "after", "fourth": "after", "fifth": "after"}
++
++
++def test_todays_answer_is_never_older_than_the_question(slow_brief):
++    """A person saves a change and Today is asked again while another request is still working out the figures of before the
++    change: that answer is not theirs. Nor is one that was finished before they asked."""
++    ask, ends, at_work, begun, answers, done = slow_brief
++    ask("before the change", at="work")
++    ask("after the change")
++    ends.put("old")
++    assert at_work.get(timeout=20)
++    ends.put("new")
++    done()
++    assert answers == {"before the change": "old", "after the change": "new"} and len(begun) == 2
++    ask("later", at="work")
++    ends.put("newest")
++    done()
++    assert answers["later"] == "newest" and len(begun) == 3
++
++
++def test_a_failed_calculation_of_today_is_nobody_elses_answer(slow_brief):
++    """Where working Today out fails, the one who asked is told, and the next in line works it out: nobody waits for ever."""
++    ask, ends, at_work, begun, answers, done = slow_brief
++    ask("first", at="work")
++    ask("second")
++    ask("third")
++    ends.put(sqlite3.OperationalError("invented"))
++    assert at_work.get(timeout=20)
++    ends.put(sqlite3.OperationalError("invented"))
++    assert at_work.get(timeout=20)
++    ends.put("fine again")
++    done()
++    assert answers.pop("first") == "OperationalError" and sorted(answers.values()) == ["OperationalError", "fine again"] and len(begun) == 3
++
++
++def test_one_stores_today_is_never_given_for_another_store(slow_brief, monkeypatch):
++    ask, ends, at_work, begun, answers, done = slow_brief
++    import remitwatch.api as api_mod
++    ask("first", at="work")
++    ask("one store")
++    here = api_mod.DB_PATH
++    monkeypatch.setattr(api_mod, "DB_PATH", here + ".other")
++    ask("another store")
++    ends.put("a")
++    for said in ("b", "c"):
++        assert at_work.get(timeout=20)
++        ends.put(said)
++    done()
++    assert len(begun) == 3 and {answers["one store"], answers["another store"]} == {"b", "c"}
 +
 +
 +def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen():
@@ -8809,7 +9031,7 @@ index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..50c303d2f0398de181ae451b36932c06
 +                       capture_output=True, text=True, timeout=180)
 +    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
 +    out = json.loads(r.stdout)
-+    assert out["checks"] == 12 and out["wrong"] == {}
++    assert out["checks"] == 16 and out["wrong"] == {}
  
  
  def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
@@ -11319,6 +11541,66 @@ index 39217b9bf4c29f9269abef36e345e329e4481698..6e7bba9e7899b73bb7b735bc31340fc3
  def test_the_serverless_site_names_the_servers(monkeypatch):
      monkeypatch.setenv("REMITWATCH_MODE", "serverless")
      monkeypatch.setenv("REMITWATCH_SERVER_SITE", "https://remit.example")
+diff --git a/tests/test_insurers_api.py b/tests/test_insurers_api.py
+index 20563e09009d0f9968ef0e714b3b38fcb18e737a..3efc25fff6c48fd691517b46380731388065d09c 100644
+--- a/tests/test_insurers_api.py
++++ b/tests/test_insurers_api.py
+@@ -6,6 +6,7 @@
+ import logging
+ import os
+ import sys
++import time
+ from collections import Counter
+ from concurrent.futures import ThreadPoolExecutor
+ from threading import Barrier
+@@ -246,16 +247,44 @@
+ def test_two_people_reading_at_once_each_get_their_own_answer(built, monkeypatch):
+     want = [get(built, address) for address in ROUTES]
+     assert {status for status, _body in want} == {200}
+-    head, both = read.head, Barrier(2, timeout=30)
++    head, both, begun = read.head, Barrier(2, timeout=30), []
+ 
+-    def head_together(conn):            # each has begun its read before either goes on
++    def head_together(conn):            # each has begun its read before either goes on (a reader asks for the head again, in its turn)
+         out = head(conn)
+-        both.wait()
++        if not any(conn is c for c in begun):
++            begun.append(conn)
++            both.wait()
+         return out
+     monkeypatch.setattr(read, "head", head_together)
+     for i in range(0, len(ROUTES), 2):
+         with ThreadPoolExecutor(2) as pool:
+             assert list(pool.map(lambda address: get(TestClient(api.app), address), ROUTES[i:i + 2])) == want[i:i + 2]
++    assert len(begun) == len(ROUTES)
++
++
++def test_answers_asked_at_the_same_moment_are_worked_out_one_after_the_other(built, monkeypatch):
++    """Four lists asked in the same second took 11 seconds, one alone 0.15 (a copy of a real store, 23 Dec 2026): each read gave
++    the others its turn at every row. One that is refused or fails lets the next go on."""
++    want, at_work, most = [get(built, address) for address in ROUTES], [], []
++
++    def alone(name, reader):
++        def run(conn, **asked):
++            at_work.append(name)
++            most.append(len(at_work))
++            try:
++                time.sleep(0.05)
++                return reader(conn, **asked)
++            finally:
++                at_work.remove(name)
++        return run
++    for name in ("list_answer", "plan_answer", "code_answer", "who_answer", "lines_answer", "sheet_answer"):
++        monkeypatch.setattr(read, name, alone(name, getattr(read, name)))
++    unknown = "/api/insurers/plan?plan=000000000000"
++    asked = [unknown, *ROUTES, unknown]
++    with ThreadPoolExecutor(len(asked)) as pool:
++        got = list(pool.map(lambda address: get(TestClient(api.app), address), asked))
++    assert got[1:-1] == want and [got[0][0], got[-1][0]] == [404, 404]
++    assert len(most) == len(asked) and max(most) == 1
+ 
+ 
+ @pytest.mark.parametrize("address, status", [(ROUTES[1], 200), ("/api/insurers?pct=20", 400), ("/api/insurers/plan?plan=000000000000", 404)])
 diff --git a/tests/test_one_medicare_percent.py b/tests/test_one_medicare_percent.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..6b65d5e8d5bde1db971aa5594f5a521764ea0ccc
