@@ -1,0 +1,18 @@
+92fbb7ce56359c51c57c5c7631d96d176126bb12 b6bca086faf267dfd2d25d360e48829c474a6884
+No step of an analysis is skipped, and none is stopped, because people save while it runs [skip ci]
+
+An analysis fills small tables of its own (temporary ones) in about a hundred places. Python opens a transaction before each of those
+writes, and before a write of many rows that turns out to have none. From its next read on the analysis then saw the store as it was
+at that moment, and as soon as a person saved anything, its own next write was refused at once ("database is locked"). The steps for
+denials in EMA, payments never posted and payments rarely made were skipped that way (and their items put back, or the whole run held),
+and the Results tab could lose its denials.
+
+store.Connection, the store's connection on a server for the analysis and the site: a write that puts nothing in the store leaves no
+transaction behind. A transaction that was open before stays open.
+
+Tests: somebody saves after every statement of the analysis, the insurer map, the self-audit and the Results figures; they find what they
+find on a quiet day and log no error.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

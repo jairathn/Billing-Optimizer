@@ -1,0 +1,273 @@
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 5ea03f4430ce36019fb3ecf30a92cd2addac8728..be150bf5e5b37ae0cd8f8b0c4196c6f5f3d08aba 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -97,7 +97,7 @@
+ 
+ An automatic closure applies only to findings that are open, in progress or appealed, and never again to a finding a person moved away from "resolved" after the analysis closed it; that decision follows the line when its signal changes. Lost, dismissed and findings a person marked recovered keep their status and amount; a later payment shows on them as a hint. A person's status change clears the automatic note. If the payment behind an automatic closure is later withdrawn, the finding returns to exactly the status it had; a recovery a person recorded on such a payment reopens with a hint when no payment for its service stands any more. A reopening by the analysis ends a person's earlier override or confirmation, so a later payment can close the finding again and a recovery recorded after the reopening stands on its own. Rows from the earlier release, whose status action left the automatic note in place, are read as the person's when a person acted after the closure. On a serverless host the journal records the status the person was looking at, so a change made on a copy older than the analysis does not count as overriding a closure they never saw.
+ 
+-People go on working while an analysis runs. The save (`Detector.save`) reads every item, decides the states (more than a minute on a large store) and writes every item again. So right before it writes, it takes the store and looks once more at what people write on an item (`detect.PEOPLES`: the status with its note and amounts, the state a report puts the item in, the work days). What they changed in between stands, on the item or on the one its line's money moved to (`Detector._changed_meanwhile`), and the next run judges it. The store is taken for those few seconds only, and a person's Save waits for them. Where the run would drop the very item a person just changed, or began a fax for, it saves nothing (`ChangedMeanwhile`), and the next run reads the change. An item's history, faxes and reports move to its new id with that same write, never before it: the states read them under the old id, so a run that ends early leaves every item with its own. An item a person closed in that time gets its state decided once more (`_restate_closed`), and the self-check reads their change as theirs (`selfcheck._changed_since`): it never holds the run.
++People go on working while an analysis runs. The save (`Detector.save`) reads every item, decides the states (more than a minute on a large store) and writes every item again. So right before it writes, it takes the store and looks once more at what people write on an item (`detect.PEOPLES`: the status with its note and amounts, the state a report puts the item in, the work days). What they changed in between stands, on the item or on the one its line's money moved to (`Detector._changed_meanwhile`), and the next run judges it. The store is taken for those few seconds only, and a person's Save waits for them. Where the run would drop the very item a person just changed, or began a fax for, it saves nothing (`ChangedMeanwhile`), and the next run reads the change. An item's history, faxes and reports move to its new id with that same write, never before it: the states read them under the old id, so a run that ends early leaves every item with its own. An item a person closed in that time gets its state decided once more (`_restate_closed`), and the self-check reads their change as theirs (`selfcheck._changed_since`): it never holds the run. The analysis also fills small tables of its own (temporary ones) all through a run. Python opens a transaction before each of those writes, which would leave the run with the store as it was then, and its next write refused as soon as anybody had saved something; the store's connection (`store.Connection`) ends that transaction at once, so no step is skipped because people work.
+ 
+ A paid line whose payer took a part of it off under a bundling reason (CARC 97, B10, 234, 236) is one item for all that is missing on it (`BUNDLED_IN_PART`, under the id an `UNDERPAID_VS_OWN_RATE` item of the line has, so every rule that closes a short payment closes it). `part_cut.read` hands the rule for short payments the line at its price before the cut, so every check of that rule reads it; what the rule finds the price short of joins the cut (`part_cut.join`, evidence `under_usual`), and `part_cut.settle` makes the item once the day's procedures are ranked. A cut under the short payments' 3 percent and $1 leaves the line to that rule as it stands. The cut is worth what the payer allowed before it, never more than its usual amount for the units billed, a later procedure's at the payer's share of that usual amount (taken once: a price already at the half is what the line was owed). The day's order goes by the prices before any cut (`part_cut.priced`), the same from every line of the day, so its missing half is asked for once, and a first procedure cut below the later ones is still the first (`part_cut.came_first`: a claim's own order, `surg_rank`, goes by what was allowed); and a second lesion's cut is never closed by the payment of the first one under the same code (`archive_rules.units_split`). An amount the payer allows the code on most of its own answers, the cut ones counted, is its price, and nothing is short; where nothing of the payer's own shows a price, the cut is counted (`part_cut_no_price`), never sized by another payer's amount. A visit with modifier 25 cut to half joins the owner's question about that payer's halved visits (`part_cut.hold`, `stakes.em25_hold`). Evidence `part_cut` keeps the cut, the service of that patient's day the payer allowed exactly the cut (each bill as the payer had it when it made the cut; `gone` where it took that payment back since), the modifier the pair lacked then (`done` where an answer since carries it: the cut line's own claim is what is left to put right), a biopsy a pathology reading may belong to, and any other line the same amount was taken out of. A missing modifier opens the later window (Medicare's reopening, a corrected claim); a pair billed right is a dispute. The weekly check judges the same lines by a rule of its own (`selfcheck._part_cut_due` and `_part_cut_lines`) and counts every such cut in its short payments row, the ones whose price nothing shows apart (`part_cut_unpriced`).
+ 
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 1e85f179390e29d148ea8ee81f92af92d12e2012..5095a0b500703fca67ca6a9af132a5a87dcc7136 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -262,6 +262,12 @@
+ when a person pressed a status on it while the run ran, the row is kind 'stale' and holds the stale mark and the state
+ only, never the person's status (never written up as a hide rule or as a payment that no longer stands).
+ 
++**A step, or a whole run, failed with "database is locked".** Two connections wanted to write to the store at once. The
++site waits up to 30 seconds and a run up to 60, so a person's Save during a run is not the cause: the run looks at the store
++afresh before it writes (store.Connection: a write into a temporary table leaves no transaction open behind it). Look for
++something that holds the store for longer: a program opened on the live file by hand (work on a copy), or a run's own write
++left open while it works on (the manifest's step and `where` name it). The next run does the step again.
++
+ **An item a person worked changed state, or left the list.** A Started counts as a person's only when a person set it on
+ that item (a status line in its history). A Started the run handed on from a claim's chase (the payer's answer to a
+ claim someone was chasing starts Started) keeps its label, but the rules judge it as To do: it expires past its window,
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index c66049a0439dedaeb7123c6d111b245a313d1e8a..d4fbe48d1dbec6896f0eede591bb47d7ad810abf 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -522,7 +522,8 @@
+             return flags.register(SERVING_COPY.connection())    # the dashboard's copy, fetched from the state folder and kept fresh
+         except StorageUnavailable:
+             raise HTTPException(status_code=503, detail="The site could not reach its storage in Dropbox just now. Reload the page in a minute.")
+-    conn = sqlite3.connect(DB_PATH, timeout=30)
++    from . import store
++    conn = sqlite3.connect(DB_PATH, timeout=30, factory=store.Connection)
+     conn.row_factory = sqlite3.Row
+     return flags.register(conn)
+ 
+diff --git a/remitwatch/store.py b/remitwatch/store.py
+index b83f45a84922312f01085654c83f9b8b326234f3..f8397c02da103d1ff1669dc440c54b1a43d0698b 100644
+--- a/remitwatch/store.py
++++ b/remitwatch/store.py
+@@ -11,6 +11,7 @@
+ import contextlib
+ import json
+ import os
++import re
+ import sqlite3
+ import time
+ from datetime import datetime, timezone
+@@ -225,10 +226,43 @@
+     ensure_schema(conn)
+ 
+ 
++_WRITES = re.compile(r"\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(temp\s*\.\s*)?[\"`\[]?(\w+)", re.I)
++
++
++class Connection(sqlite3.Connection):
++    """The store's connection. A write that puts nothing in the store leaves no transaction behind: one into a temporary table, which
++    is this connection's own, and one of many rows that had none.
++
++    Python opens a transaction before every INSERT, UPDATE and DELETE all the same. From its next read on, the connection would then
++    see the store as it was at that moment, and its own next write would be refused at once ("database is locked", whatever its
++    timeout) if anybody had saved something meanwhile. A transaction that was open before stays open."""
++
++    def _own_table(self, sql: str) -> bool:
++        if self.in_transaction:
++            return False
++        m = _WRITES.match(sql)
++        return bool(m) and (bool(m.group(1)) or super().execute(
++            "SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (m.group(2),)).fetchone() is not None)
++
++    def execute(self, sql, *args):
++        own = self._own_table(sql)
++        out = super().execute(sql, *args)
++        if own:
++            self.commit()
++        return out
++
++    def executemany(self, sql, *args):
++        was, own, changed = self.in_transaction, self._own_table(sql), self.total_changes
++        out = super().executemany(sql, *args)
++        if own or not was and self.total_changes == changed:
++            self.commit()
++        return out
++
++
+ def connect(db_path: str, compact: bool = False) -> sqlite3.Connection:
+     if db_path != ":memory:":
+         os.makedirs(os.path.dirname(os.path.abspath(db_path)) or ".", exist_ok=True)
+-    conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
++    conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False, factory=Connection)
+     conn.row_factory = sqlite3.Row
+     conn.executescript(ddl(compact))
+     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+diff --git a/tests/test_own_tables_hold_no_view.py b/tests/test_own_tables_hold_no_view.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..906f04c6e684e2c1f3a87b911ec7f62ee63acc1d
+--- /dev/null
++++ b/tests/test_own_tables_hold_no_view.py
+@@ -0,0 +1,154 @@
++"""An analysis fills small tables of its own (temporary ones) in about a hundred places, and often has no row to write. Python opens a
++transaction before each of those writes all the same, and from its next read on the analysis would see the store as it was then: as soon
++as a person saved anything, its own next write was refused at once with "database is locked". The step was skipped, or the run ended.
++The store's connection leaves no transaction behind a write that wrote nothing to the store (remitwatch.store.Connection). Invented
++data only."""
++from __future__ import annotations
++
++import os
++import sqlite3
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import api, detect, insurer_map, results, runlog, selfcheck, store  # noqa: E402
++from remitwatch import ema_reports as er  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests import test_ema_pages as pages  # noqa: E402
++
++META = "INSERT INTO meta (key, value) VALUES (?, ?)"
++
++
++def _saves(path: str) -> bool:
++    """Somebody saves something on a connection of their own, as the site does. False where the store is taken just then."""
++    c = sqlite3.connect(path, timeout=0)
++    try:
++        c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('somebody:saved', datetime('now'))")
++        c.commit()
++        return True
++    except sqlite3.OperationalError as exc:
++        assert "locked" in str(exc)
++        return False
++    finally:
++        c.close()
++
++
++def _busy(path: str, saved: list) -> type:
++    """The store's connection, with somebody saving after every statement of it, before what a query found is read."""
++    class Busy(store.Connection):
++        def execute(self, sql, *a):
++            out = super().execute(sql, *a)
++            saved.append(_saves(path))
++            return out
++
++        def executemany(self, sql, *a):
++            out = super().executemany(sql, *a)
++            saved.append(_saves(path))
++            return out
++    return Busy
++
++
++@pytest.mark.parametrize("fill", ["INSERT INTO temp.own VALUES (1)", "insert or ignore into own values (1)", "DELETE FROM own", "UPDATE own SET a=2",
++                                  "INSERT INTO own SELECT 1 FROM meta LIMIT 1", "REPLACE INTO \"own\" VALUES (3)", "many", "no rows"])
++def test_a_write_that_puts_nothing_in_the_store_leaves_it_free(tmp_path, fill):
++    path = str(tmp_path / "remitwatch.sqlite")
++    conn = store.connect(path)
++    conn.execute("CREATE TEMP TABLE IF NOT EXISTS own (a INTEGER PRIMARY KEY)")
++    if fill == "many":
++        conn.executemany("INSERT INTO own VALUES (?)", [(n,) for n in range(3)])
++        assert [r[0] for r in conn.execute("SELECT a FROM own")] == [0, 1, 2]
++    elif fill == "no rows":
++        conn.executemany(META, [])
++    else:
++        conn.execute(fill)
++    conn.execute("SELECT COUNT(*) FROM meta").fetchone()
++    assert _saves(path)
++    assert conn.execute("SELECT COUNT(*) FROM meta WHERE key='somebody:saved'").fetchone()[0] == 1, "it reads what is there now"
++    conn.execute(META, ("mine", "1"))
++    conn.commit()
++    conn.close()
++
++
++def test_a_transaction_that_is_open_stays_open(tmp_path):
++    """What is written to the store before and after stands or falls together, as it always did."""
++    path = str(tmp_path / "remitwatch.sqlite")
++    conn = store.connect(path)
++    conn.execute("CREATE TEMP TABLE own (a)")
++    for begin in (lambda: conn.execute("BEGIN IMMEDIATE"), lambda: conn.execute(META, ("first", "1")),
++                  lambda: conn.executemany(META, [("first", "1"), ("third", "1")])):
++        begin()
++        conn.executemany("INSERT INTO own VALUES (?)", [(1,), (2,)])
++        conn.execute("DELETE FROM own")
++        conn.executemany(META, [])
++        conn.execute(META, ("second", "1"))
++        assert conn.in_transaction and not _saves(path)
++        conn.rollback()
++        assert conn.execute("SELECT COUNT(*) FROM meta WHERE key IN ('first', 'second', 'third')").fetchone()[0] == 0
++    # a table of the store's that has the name of one of its own from before is the store's
++    conn.execute("DROP TABLE own")
++    conn.execute("CREATE TABLE own (a)")
++    conn.commit()
++    conn.execute("INSERT INTO own VALUES (1)")
++    assert conn.in_transaction
++    conn.rollback()
++    assert conn.execute("SELECT COUNT(*) FROM own").fetchone()[0] == 0
++    conn.close()
++
++
++def _world(folder) -> str:
++    path = str(folder / "remitwatch.sqlite")
++    pages.build_world(path, folder)
++    c = sqlite3.connect(path)
++    c.execute("UPDATE claims SET line_paid_total_cents=paid_cents")     # as the reader of a remittance stores it
++    c.commit()
++    c.close()
++    return path
++
++
++def test_people_who_save_all_through_a_run_neither_stop_it_nor_a_step_of_it(tmp_path, monkeypatch):
++    """Somebody saves after every statement of the analysis, the insurer map, the weekly self-audit and the Results figures. They
++    find what they find on a quiet day, and log no error."""
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    got, saved = {}, []
++    for day in ("quiet", "busy"):
++        folder = tmp_path / day
++        folder.mkdir()
++        path, errors = _world(folder), []
++        with monkeypatch.context() as m:
++            if day == "busy":
++                m.setattr(store, "Connection", _busy(path, saved))
++            m.setattr(runlog, "caught", lambda exc, where, *a, **kw: errors.append((where, str(exc))))
++            s = store.Store(path)
++            det = detect.Detector(s, run_id="c2", today=pages.TODAY)
++            det.keep_rate_lines = True
++            det.run()
++            insurer_map.refresh(det)
++            selfcheck.self_audit(s.conn, today=pages.TODAY, force=True)
++            results.refresh(s.conn, host="server", force=True)
++            s.close()
++        c = sqlite3.connect(path)
++        got[day] = {t: sorted(c.execute(q).fetchall(), key=str) for t, q in {
++            "items": "SELECT signal, status, work_state, stale, shortfall_cents, expected_cents FROM findings",
++            "map": "SELECT use, lines, paid_cents, year_allowed_cents FROM imap_uses",
++            "audit": "SELECT list, category, reason, cents FROM selfcheck_audit_items"}.items()}
++        c.close()
++        assert (det.ema_errors, errors) == ([], []), day
++    assert got["busy"] == got["quiet"] and got["quiet"]["items"] and got["quiet"]["map"]
++    assert sum(saved) > 1000, "and people did save, all the time"
++
++
++def test_the_site_reads_and_writes_on_the_same_kind_of_connection(tmp_path, monkeypatch):
++    """Here with the figures the Results tab brings up to date behind the page."""
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    path, saved = _world(tmp_path), []
++    monkeypatch.setattr(api, "DB_PATH", path)
++    monkeypatch.setattr(store, "Connection", _busy(path, saved))
++    conn = api.db()
++    try:
++        results.refresh(conn, host="server", force=True)
++        assert results.dashboard(conn) and not results.needs_compute(conn)
++    finally:
++        conn.close()
++    assert any(saved)
+diff --git a/tests/test_press_during_run.py b/tests/test_press_during_run.py
+index 552da528f1170209c55f1eb1098fe668eb9f1bb8..eea213997b25a260261d71ecd7ad6844e1a9c616 100644
+--- a/tests/test_press_during_run.py
++++ b/tests/test_press_during_run.py
+@@ -416,7 +416,6 @@
+ 
+     def reads(conn, *a, **kw):
+         out = own(conn, *a, **kw)
+-        assert conn.in_transaction
+         saved.append(_press(db, fid, status="in_progress"))
+         return out
+     monkeypatch.setattr(hindsight, "_acted_since", reads)
