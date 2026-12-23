@@ -1,3 +1,72 @@
+3abea45f0ab91ceaa25d09493bc881b0d3455113 c31858b214aa0c2835716d635c3eef17acb0aab6
+A test for the one break nothing noticed: a recoupment's own posting beside a refusal taken back [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c31858b214aa0c2835716d635c3eef17acb0aab6 24f5efdcf956ad642cc449fb62ff26f4dfe33e2d
+Invented check numbers through the helper [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+24f5efdcf956ad642cc449fb62ff26f4dfe33e2d 2843126adb2397c9054d823900f24728c78ae10f
+Every item to do is in one of Progress's two windows [skip ci]
+
+Window open read our own target date and Window closed the payer's last day,
+so an item past the first and inside the second, the most urgent money there
+is, was in neither card, and so was one with no filing date. The open window
+is now everything in Work now, Waiting and Can't be checked that no day has
+closed (state window_open), and its card opens that list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2843126adb2397c9054d823900f24728c78ae10f 44b5a5c1722cf9080dc75af5310c3194d8c2036b
+A test that a reversal EMA posted with its repayment as one amount is posted [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+44b5a5c1722cf9080dc75af5310c3194d8c2036b 5855e439239c9c3cc46679b645a93ed75e0f6bf4
+A claim filed too late counts down nowhere, and is among the closed windows [skip ci]
+
+The panel named our own earlier target where the row names the later last
+day; the fallback What to do box still said File by, in 20 days; Ask was
+given the day counts; and the filing-date filter kept such an item among the
+windows still open and left it out of the closed ones.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5855e439239c9c3cc46679b645a93ed75e0f6bf4 36495d45cbb84016d02d3cf7c074345ad39040b1
+Only a recoupment's own posting in EMA is its posting, and it explains one payment [skip ci]
+
+A payment made twice and recouped once: any negative posting from the first
+payment's day on was read as EMA's posting of the recoupment. An older
+takeback a person posted late, and the takeback of another service of the
+claim, then made money the payer had taken back money to post. Now it is the
+posting under the remittance that took it, or by hand from that day on. And
+of three payments with one recoupment, one is still paid twice: it was on no
+list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+36495d45cbb84016d02d3cf7c074345ad39040b1 3056277f9dfff6cec325deae6b5fe9902693fc97
+A takeback EMA never posted is work, whatever EMA shows paid [skip ci]
+
+A takeback was called part of a correction, and done, where EMA holds the
+newest full payment with nothing open and at least one takeback is posted.
+Medicare paid claims again and withheld the same money on that very
+remittance (PLB J1, a $0 check): EMA posted the payment and not the
+withholding, so the item said EMA had posted the takebacks while the payer
+had the money. EMA's books are the proof only once every takeback the 835s
+show of those payments is posted there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 3056277f9dfff6cec325deae6b5fe9902693fc97 1dcd2ddb16cee62c492f55ad91cd3e77a9642a66
 An invented member number no scan can take for a real one
 
