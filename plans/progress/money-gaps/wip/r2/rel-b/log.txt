@@ -1,3 +1,263 @@
+10635ff58676d10ce8dc04cb9f4d47face778a9c 4b400cfb7a15ba5ec1d79dbf40e0d0f547f0d003
+An invented amount of a browser check in fewer digits [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4b400cfb7a15ba5ec1d79dbf40e0d0f547f0d003 160548afbc1ea57a5df70c92136748a32ef7068f bacd369807454b73982610686dc42bb11d7523ea
+Take in the second payer reader's last commits [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+# Conflicts:
+#	remitwatch/detect.py
+
+bacd369807454b73982610686dc42bb11d7523ea db9383f889aae2e5be8cd1f2dc023f5f07e5180d
+A large recoupment's own listing stands for what it took, and no other
+
+A recoupment of $500 or more that took only a part of a payment is listed on its own, and
+that listing stood for the whole claim. So $250 taken on another check was on no item and
+in no count, and a payment another check had taken whole kept its item beside a listing of
+the same money: $1,250 taken asked for $1,950. Each recoupment is now read by its own entry
+in the ledger. What others took is on the services' items, or counted, and an item that
+shares a payment with a listing says so in its sums, its sentence and its letter.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+160548afbc1ea57a5df70c92136748a32ef7068f 30481c058a1804d742bcfb1ca42ec6dd245f1afe
+Progress says what can still be got back without what is done or accepted [skip ci]
+
+"Window open: items you can still get back" counted every item nobody closed
+whose own date is ahead, done and accepted ones too. It counts what stands in
+Work now, Waiting and Can't be checked. "Window closed" counts what Expired
+holds, and an item whose date passed since the newest analysis.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+30481c058a1804d742bcfb1ca42ec6dd245f1afe b0530bd1f29d02a061fa335ee546deba04b56536 ac60a904e6f35dbc2fa08a00b85d5bd6aea354e8
+Take in the pages reader's last commits [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b0530bd1f29d02a061fa335ee546deba04b56536 69076b3191a371b84c407d027f0219acd363733f
+A payment the payer has recouped since is no refund to send [skip ci]
+
+Where the payer paid the same lines twice and EMA holds one of the two, the
+other was listed as an overpayment to refund. A recoupment names the claim,
+never which of the two payments it takes, and the ledger puts it on the one
+made first: the rule never looked there, so the practice was told to send back
+money the payer had already taken. What the payer recouped of the twin since
+comes off, less what EMA has posted of that takeback, which is then to post.
+The weekly self-audit reads the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+69076b3191a371b84c407d027f0219acd363733f 4be58c3bc759b9d12cd4751195125209ead6ae8c
+Today's plan and the Calculator count what can still be asked for [skip ci]
+
+The numbered plan, its batches, "Work what EMA wrote off", the claims never
+answered and the items with no filing date counted every open item inside its
+filing window. An item already done, accepted, expired or listed under another
+one was in the count and in the list its button opened, so a biller sent to
+"the biggest batch" found mostly items that needed no work. They count what
+Work now holds, and each button opens exactly those items. What is due in 30
+days on the Overview and "Work the open appeals" in the Calculator leave out
+what is done, accepted or expired as well.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ac60a904e6f35dbc2fa08a00b85d5bd6aea354e8 e5bb4890b63ae9d43431fc9640c3d3f46aea2546
+Who & what says what its table leaves out
+
+The answer holds the 400 rows with the most dollars and its totals count every
+finding, so on a page with more rows the rows did not add up to the totals and
+nothing said why. In two dimensions a cell left out was a dot, as if it held
+nothing. A line under the table gives the findings and the dollars left out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+db9383f889aae2e5be8cd1f2dc023f5f07e5180d e9cfa9aac06c935a0cc9f01c985dca7a4c8e4fab
+Of two equal recoupments on one check, its reversal tells only one
+
+The second of them keeps its own listing. And a run starts anew where a failed one left its
+own takeback tables on the connection.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e5bb4890b63ae9d43431fc9640c3d3f46aea2546 219f9b4fa5f47420170f3d65870dab49130be1db
+A run that found no store neither ends nor forgets a killed run
+
+On the serverless host a press can stop at once because the store is not in
+its folder. It counts nothing, but its status was read as that of a cycle that
+finished: a run killed before it was never counted. Its status also dropped the
+level that a press with nothing to do had set in its status alone. A status
+without a plan no longer ends the kills before it, a run that passed no step
+does not count as finished in the list of runs, and the regulation's state is
+kept in the status of a run that stops early, as the record of the last save is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e9cfa9aac06c935a0cc9f01c985dca7a4c8e4fab 3982372ba701fb2e78e25efbe71256a135480fd7
+A recoupment is put on the payments of the claim that add up to it
+
+A recoupment names the claim, never the service. The ledger netted a claim's recoupments
+into one sum and took it from the largest payment, so $70 and then $90 taken on two checks
+asked for $230, one $160 for two services named the wrong ones, a recoupment beside its own
+reversal was counted twice once another followed, and an earlier takeback took the day of a
+later check. Each recoupment now takes the payments its amount adds up to, on its own day,
+under its own reference. An item on another payment, and a large recoupment's own listing
+its services carry or the payer gave back, leave the list by name.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+219f9b4fa5f47420170f3d65870dab49130be1db 72b25c9784c9994ccc8759b6df95f621b23ff5a2
+The tests of killed cycles move the last finished cycle back everywhere
+
+Since the list of runs tells too which cycles finished, a test that moved only
+the store's summary back left a cycle that had "finished" seconds ago, and the
+rules under test (a run counted by its lock is not counted again by its record;
+a lock and its record are one run) never came into question. One helper moves
+the summary and the run's line back together.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4be58c3bc759b9d12cd4751195125209ead6ae8c 4187f5f8505007354f2f62bdfe288cd10f9160eb
+A later build of the dashboard's copy keeps the map's columns [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4187f5f8505007354f2f62bdfe288cd10f9160eb dbb89ebe59b73188ebfddd15009cc41eabd53a23
+The pages reader's test knows the part done or accepted [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dbb89ebe59b73188ebfddd15009cc41eabd53a23 47f80e665f8823b7150ae34a9808e27983d07dd1 72b25c9784c9994ccc8759b6df95f621b23ff5a2
+Merge the pages reader's commit: a large expired figure is never left out of the two dimension table [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+47f80e665f8823b7150ae34a9808e27983d07dd1 01f6a2ce5a238012cc723776b2f5ae36a762e67c
+The owner's expired questions are in Expired, and the dollar rule's words and tests follow every dose [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+72b25c9784c9994ccc8759b6df95f621b23ff5a2 f7ecb2583ec0110e0580c261987b0bfc36858426
+A large expired figure is never left out of the two dimension table
+
+Who & what's answer keeps 400 rows. Kept in the order of the money without
+what expired, the first ones left out were those with the most that expired,
+and the table drew a dot for them. The rows with the most dollars are kept
+again, and then stand in the page's order. Cells of "dollars expired" were laid
+out by the money that did not expire, so with more than 25 rows the largest
+could be missing: they go by what expired now. A table that cannot draw every
+row and column says how many it drew.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+01f6a2ce5a238012cc723776b2f5ae36a762e67c 8af75d736a8d91a3cc652c7ce403e1a1878c87f0 d23baee1f10262ab151950bef5821e5ed6a64cb3
+Merge the windows reader's commit: a denied drug of many units is no rounding [skip ci]
+
+The runbook keeps the reader's text: a payment taken back carries the longer
+window too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8af75d736a8d91a3cc652c7ce403e1a1878c87f0 df0fb2880c1779b3eb52911160729de8bd061d77 f7ecb2583ec0110e0580c261987b0bfc36858426
+Merge the pages reader's commits: Still appealable never holds what expired [skip ci]
+
+Their fix is taken into the one definition of the figures' parts. Their note
+that Open holds what is done or accepted is answered by taking it out, and
+their test of it now holds the new rule.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+df0fb2880c1779b3eb52911160729de8bd061d77 065a956f8d8a977d6e8699247f75d67712baa9f4
+Open is what can still be asked for, without what is done or accepted [skip ci]
+
+Who & what, Payers & rates, Progress, the Overview's boxes and the weekly
+summary went by an item's status alone. The analysis finds an item done (paid
+or settled) or accepted (let go) and leaves its status Open, so about half of
+the money the pages called open asked for no work. An item nobody closed is
+now in exactly one part: Open, Expired, Done or accepted, or on Payers & rates
+For the owner. One set of conditions makes the columns, the lists behind the
+figures, the export's words and Ask's answers. Appealable and Correctable
+leave both out and name them beside.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f7ecb2583ec0110e0580c261987b0bfc36858426 2e6766f8bf10a9f77c2790760bc5872f8a2968b6
+Open says that it holds what is Done or Accepted and not closed
+
+The rules leave the status of an item Open when they find it settled or let
+go, and Open and Expired must add up to every open dollar, so such an item is
+in Open. Both pages called all of Open what can still be asked for, and Ask was
+told to give Open for money to chase. The pages, Ask and the README now say
+what else Open holds, and Ask takes money to chase from the Worklist.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2e6766f8bf10a9f77c2790760bc5872f8a2968b6 8ccbcbf3a994680d6d93e7850d450dd77de6391c
+Killed runs that finished cycles followed are over, on every store
+
+A store with no last cycle of its own beside the old logs (made anew, or put
+back from a backup) counted every run killed since at once: five over five
+months, each followed by cycles that finished, sent the first cycle to the last
+level, without the weekly report and the self-audit. The index of runs knows
+the cycles that finished, and it now ends the count too.
+
+A run killed before it noted any step is counted under an unknown step, which
+no run ever passes, so two of them, however far apart, left an open problem and
+its alert for good. A run that finishes clears that count, and the words no
+longer say "run None stopped during None".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d23baee1f10262ab151950bef5821e5ed6a64cb3 d3e3b44d613af9ac74733624b93f7d2bc600675a
+A denied drug of many units is not dropped as rounding for the price of one
+
+A denied drug is sized at the payer's price for one unit, whatever the line billed. Ten units of a drug paid
+60 cents each are $6.00 the payer owes; the item asked for 60 cents, and it left the lists as less than a
+dollar. The dollar is now held against every unit the line or the claim billed, never above its charge, for
+a denial nothing was paid on. A short payment is its whole line's already.
+
+The runbook says which marked items have a letter to fax and how the others are worked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8ccbcbf3a994680d6d93e7850d450dd77de6391c 629fe59e82b729f3b5cb7440613f902f33efe708
+Expired money is never counted as Still appealable too
+
+The rules can call an item expired while its own last day is still ahead:
+another payer answered the claim, and that payer's window to dispute the
+answer closed. Its dollars stood under Expired and under Still appealable at
+once, on Who & what, in the list behind the figure, on Progress and in Ask.
+One condition now says what is still appealable, and all of them read it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 065a956f8d8a977d6e8699247f75d67712baa9f4 5200f26dbce27b9e99972e459078a91e120abf36 d3e3b44d613af9ac74733624b93f7d2bc600675a
 b-windows' amended commit joined: each longer window's rule says whether its letter speaks of a fully insured plan [skip ci]
 

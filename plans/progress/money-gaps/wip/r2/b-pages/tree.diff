@@ -73,7 +73,7 @@ index 2eaa86b33ba831cb8ba86884bbb443fc137b3c55..3c1728f5cd35237fbc4ff030e1326178
            await page.goto(base + '/#providers'); await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
            const box = await page.$('#view input[type=password]');
 diff --git a/remitwatch/api.py b/remitwatch/api.py
-index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..57c72a1bd4f1d4036b9a988f4afa0555674615a3 100644
+index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..f9befbda0ad6fdd6a1831e8b72dea64d6b026f31 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
 @@ -695,9 +695,13 @@
@@ -225,7 +225,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..57c72a1bd4f1d4036b9a988f4afa0555
      fwhere, ewhere = [FAMILY[family][0], "month IS NOT NULL", "COALESCE(stale,0)=0"], [FAMILY[family][1]]
      fparams: list[Any] = []
      eparams: list[Any] = []
-@@ -3907,19 +3918,31 @@
+@@ -3907,19 +3918,33 @@
          fwhere.append("month>=?"); fparams.append(month_from); ewhere.append("month>=?"); eparams.append(month_from)
      if month_to:
          fwhere.append("month<=?"); fparams.append(month_to); ewhere.append("month<=?"); eparams.append(month_to)
@@ -253,20 +253,22 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..57c72a1bd4f1d4036b9a988f4afa0555
 -                           SUM(status IN ('open','in_progress','appealed')) open_n,
 -                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
 +    # what expired is open in every figure here, since nobody closed it: its own part, by the state the lists read. The page
-+    # takes it off its Open and draws it beside, and the rows go by their money without it
++    # takes it off its Open and draws it beside, and the rows go by their money without it. Which rows are kept is another
++    # matter: the ones with the most dollars, or the first left out would be those with the most that expired
 +    split = _open_columns("who")
-+    data = rows(f"""SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {split},
++    data = rows(f"""SELECT * FROM (SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {split},
                             SUM(status='resolved') resolved_n, COALESCE(SUM(CASE WHEN status='resolved' THEN recovered_cents END),0) recovered_cents,
 -                           SUM(status='lost') lost_n, SUM(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL}) live_n,
 -                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL} THEN shortfall_cents END),0) live_cents
 -                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents DESC LIMIT ?""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
 +                           SUM(status='lost') lost_n, COALESCE(SUM({_still_appealable()}),0) live_n,
 +                           COALESCE(SUM(CASE WHEN {_still_appealable()} THEN shortfall_cents END),0) live_cents
-+                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents - expired_cents DESC, cents DESC LIMIT ?""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
++                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents DESC LIMIT ?)
++                    ORDER BY cents - expired_cents DESC, cents DESC""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
      # denominators: for both dimensions when the exposure table carries them, otherwise for the first only
      exp_dims = [d for d in dims if DIMS[d][1]]
      exposure: dict[tuple, dict] = {}
-@@ -3941,7 +3964,7 @@
+@@ -3941,7 +3966,7 @@
          for i, d in enumerate(dims):
              if d == "provider":
                  r[f"label{i+1}"] = names.get(r[f"k{i+1}"]) or r[f"k{i+1}"] or "(no rendering provider on the remit)"
@@ -275,7 +277,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..57c72a1bd4f1d4036b9a988f4afa0555
      total_lines = one(f"SELECT SUM(lines) lines FROM exposure WHERE {' AND '.join(ewhere)}", tuple(eparams)) if has_table("exposure") else {"lines": None}
      by_clinician = "provider" in dims or (provider is not None and provider != "")
      locked = False
-@@ -3970,6 +3993,111 @@
+@@ -3970,6 +3995,111 @@
              "denominator_for": exposure_level, "dims": sorted(DIMS)}
  
  
@@ -387,7 +389,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..57c72a1bd4f1d4036b9a988f4afa0555
  # --------------------------------------------------------------------------- one clinician must not show through a total
  SOLO_SHARE = 0.75       # a count that is three quarters one clinician's lines says how busy that clinician is (the usual dominance rule for published tables)
  
-@@ -4873,7 +5001,8 @@
+@@ -4873,7 +5003,8 @@
                                        COALESCE(SUM(CASE WHEN {paid} THEN recovered_cents END),0) recovered_cents,
                                        SUM(status='lost') lost_n, SUM(({working}) AND NOT {own}) working_n,
                                        COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') AND NOT {own} THEN shortfall_cents END),0) open_cents,
@@ -555,17 +557,26 @@ index bd6af888b70f94eb5efb49724db008d1f5b48eb8..33950478ceecbcc57f3c3953832f2455
                      "the leaks): the denial causes of the last 90 days of payments against the 90 days before, who fixes each "
                      "and whether it is rising. Dollars throughout.",
 diff --git a/remitwatch/cloud.py b/remitwatch/cloud.py
-index 2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79..76f6c4144c02886c75de3d68ef9beb86a1d07fb8 100644
+index 2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79..1d609fb69934a0aaadce55e6d749c2b43eb9b7f3 100644
 --- a/remitwatch/cloud.py
 +++ b/remitwatch/cloud.py
-@@ -2523,7 +2523,9 @@
+@@ -2497,6 +2497,8 @@
+         prev_status = _read_json(state, STATUS)
+         if prev_status.get(IMAGE_KEY):
+             out[IMAGE_KEY] = prev_status[IMAGE_KEY]        # the record of the last save, kept by a run that saves nothing
++        if prev_status.get("regulate"):
++            out["regulate"] = prev_status["regulate"]      # so too the regulation, kept by a run that stops before its plan
+         try:
+             with rl.step("load"):
+                 store, existed = load_raw(state, status=out)
+@@ -2523,7 +2525,9 @@
          if takeover:
              repair.note_stale_lock(reg, ["lock.json"], "cloud.acquire")
          # (G) self-regulation: the last run's status (and a run the platform killed) decide what this one spreads or sheds
 -        killed = list(rl.manifest["sections"].get("killed_runs") or [])      # their open markers
 +        # every run killed since the last one that finished: one that found the marker of the run before it and was then
-+        # killed too saved nothing, so what it found counts here
-+        killed = runlog.killed_since(rl.sink, prev_status, rl.manifest["sections"].get("killed_runs"))
++        # killed too saved nothing, so what it found counts here; nor did one that stopped before its plan count anything
++        killed = runlog.killed_since(rl.sink, prev_status if "plan" in prev_status else None, rl.manifest["sections"].get("killed_runs"))
          held = _takeover_kill(takeover, prev_status, killed, rl)               # the run whose lock this run took over
          if held:
              killed.append(held)
@@ -723,10 +734,10 @@ index b1d46a4e3955bcc2fbf4657077412ccaaa5de081..64eed88a0c4d857d4260948ae533e380
              lines.append(f"| {STATUS_WORDS[st]} | {by[st]['n']:,} | {money(by[st]['rec'] if st == 'resolved' else by[st]['cents'])} |")
      lines.append("")
 diff --git a/remitwatch/runlog.py b/remitwatch/runlog.py
-index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..734b261dda11b41a612c446c3b7daa1c75b08e6c 100644
+index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..b2e7845a49c74be54fca5039050362e053470280 100644
 --- a/remitwatch/runlog.py
 +++ b/remitwatch/runlog.py
-@@ -1637,6 +1637,28 @@
+@@ -1637,6 +1637,29 @@
      return entry
  
  
@@ -739,13 +750,14 @@ index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..734b261dda11b41a612c446c3b7daa1c
 +    soon as its child ends), and it takes the open marker away: the index has every one of them. `found`: what the run
 +    that starts now found itself, which counts when the index cannot be read too. Never a cycle that finished, nor one the
 +    server ended because it stopped (`stopped_by`): nothing ran short there. A store made anew beside the old logs, or put
-+    back from a backup, remembers no newer cycle: the ones the index saw finish count as well, or kills of months ago would."""
++    back from a backup, remembers no newer cycle: the ones the index saw finish count as well, or kills of months ago would.
++    A run that stopped at once (no store in its folder) is listed as partial too: it passed no step, and ends nothing."""
 +    since, done = str((last or {}).get("started") or ""), (last or {}).get("run_id")
 +    runs = {k.get("run_id"): k for k in found or ()}
 +    try:
 +        index = read_index(sink)
 +        runs.update((r.get("run_id"), r) for r in index if r.get("outcome") == "killed")
-+        since = max([since, *(str(r.get("started_at") or "") for r in index if r.get("outcome") in FINISHED)])
++        since = max([since, *(str(r.get("started_at") or "") for r in index if r.get("outcome") in FINISHED and r.get("steps_ok"))])
 +    except Exception as exc:        # noqa: BLE001
 +        _note_internal("killed_since", exc)
 +    return sorted((r for rid, r in runs.items() if (rid is None or rid != done) and not r.get("stopped_by")
@@ -755,7 +767,7 @@ index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..734b261dda11b41a612c446c3b7daa1c
  TAKEOVER_MATCH_SECONDS = 120        # a run's marker starts this soon after it took its lock (the lock names no run id)
  
  
-@@ -2573,11 +2595,13 @@
+@@ -2573,11 +2596,13 @@
  
  
  def note_child_exit(db_path: str, returncode: int | None, *, trigger: str = "schedule", started: float | None = None,
@@ -771,7 +783,7 @@ index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..734b261dda11b41a612c446c3b7daa1c
      if not returncode:
          return None
      try:
-@@ -2585,8 +2609,12 @@
+@@ -2585,8 +2610,12 @@
          t = now or utcnow()
          began = datetime.fromtimestamp(started, timezone.utc) if started else t - timedelta(hours=12)
          since = _iso(began)
@@ -784,7 +796,7 @@ index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..734b261dda11b41a612c446c3b7daa1c
                  return k
          if any(str(r.get("started_at") or "") >= since for r in read_index(sink)):
              return None
-@@ -2596,7 +2624,7 @@
+@@ -2596,7 +2625,7 @@
                  "could not be opened, or the process was stopped. Run the cycle by hand on a copy to see the error.")
          entry = {"run_id": rid, "kind": kind, "host_mode": "server", "trigger": scrub(trigger, "trigger"), "started_at": since,
                   "finished_at": _iso(t), "seconds": round((t - began).total_seconds(), 1), "outcome": outcome,
@@ -867,7 +879,7 @@ index 0923e86b8f25fd234fafa262c9d7e0fa3313ba17..a343c16690f8e6b6d6bca9e3a0695a1a
      reg["plan"] = {k: plan[k] for k in ("level", "name", "spread", "archive_tight", "skip", "overdue", "alert", "actions")}
      reg["mode"] = mode
 diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
-index d9d579e8bd2a0aec833d4b542e887733211b5fdc..73444d5082634f39a012805e7f4a84f1ebdabf6b 100644
+index d9d579e8bd2a0aec833d4b542e887733211b5fdc..06ddfd931a3a04eb4cfffa309c1d97844fe9525f 100644
 --- a/remitwatch/static/features.js
 +++ b/remitwatch/static/features.js
 @@ -12,13 +12,30 @@
@@ -933,13 +945,14 @@ index d9d579e8bd2a0aec833d4b542e887733211b5fdc..73444d5082634f39a012805e7f4a84f1
 -    <div class="panel"><h2>The findings behind it</h2><div id="exTbl"></div></div>`;
 +    <div class="panel" id="exBehind"></div>`;
    const body = v.querySelector('#exBody');
-   body.innerHTML = ex.dim2 ? matrixHtml(res, ex) : listHtml(res, ex);
+-  body.innerHTML = ex.dim2 ? matrixHtml(res, ex) : listHtml(res, ex);
 -  const set = (k, val) => { state.ex[k]=val; state.page.explorer=0; render(); };
++  body.innerHTML = (ex.dim2 ? matrixHtml(res, ex) : listHtml(res, ex)) + unlisted(res, ex);
 +  const set = (k, val) => { state.ex[k]=val; state.ex.pick=null; state.page.explorer=0; render(); };
    v.querySelector('#exFam').onchange = e => set('family', e.target.value);
    v.querySelector('#exDim').onchange = e => { state.ex.dim2 = state.ex.dim2===e.target.value ? '' : state.ex.dim2; set('dim', e.target.value); };
    v.querySelector('#exDim2').onchange = e => set('dim2', e.target.value===ex.dim ? '' : e.target.value);
-@@ -109,45 +129,59 @@
+@@ -109,45 +129,68 @@
    v.querySelector('#exTo').onchange = e => set('to', e.target.value);
    if(v.querySelector('#exMetric')) v.querySelector('#exMetric').onchange = e => set('metric', e.target.value);
    v.querySelectorAll('[data-clear]').forEach(a => a.onclick = () => set(a.dataset.clear, ''));
@@ -985,6 +998,12 @@ index d9d579e8bd2a0aec833d4b542e887733211b5fdc..73444d5082634f39a012805e7f4a84f1
 +  state.ex.dim = next || 'code_pair';
 +  state.ex.dim2 = ''; state.ex.pick = null; state.filt.explorer = {}; state.page.explorer = 0; render();
 +  return true;
++}
++// The answer holds the rows with the most dollars (api.py breakdown), its totals count every finding: what the others hold is
++// said, or the rows would not add up to the totals and nobody would know why
++function unlisted(res, ex){
++  const of = k => (res.total[k]||0) - res.rows.reduce((a,r)=>a+(r[k]||0), 0), n = of('n');
++  return n > 0 ? `<div class="note">${ex.dim2?'Not drawn':'Not listed'}: ${n.toLocaleString()} finding${n===1?'':'s'} (${money(of('cents'))}) in the ${ex.dim2?'cells':'rows'} with the fewest dollars${ex.dim2?', so a dot can be one of them':''}. The totals count every finding. Narrow Who & what to see the rest.</div>` : '';
  }
  function listHtml(res, ex){
    const max = Math.max(1, ...res.rows.map(r=>r.cents));
@@ -1002,12 +1021,14 @@ index d9d579e8bd2a0aec833d4b542e887733211b5fdc..73444d5082634f39a012805e7f4a84f1
  function matrixHtml(res, ex){
    const rowTot = {}, colTot = {}, cell = {}, lab1 = {}, lab2 = {};
 -  res.rows.forEach(r => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2); rowTot[a]=(rowTot[a]||0)+r.cents; colTot[b]=(colTot[b]||0)+r.cents; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
-+  // the largest first by their money without what expired, as the list goes
-+  res.rows.forEach((r, i) => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2), left=r.cents-(r.expired_cents||0); r.at=i; rowTot[a]=(rowTot[a]||0)+left; colTot[b]=(colTot[b]||0)+left; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
++  // the largest first by their money without what expired, as the list goes; where the cells show what expired, by that
++  res.rows.forEach((r, i) => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2), gone=r.expired_cents||0, left=ex.metric==='expired' ? gone : r.cents-gone; r.at=i; rowTot[a]=(rowTot[a]||0)+left; colTot[b]=(colTot[b]||0)+left; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
    const timeDims = ['month','quarter','year'];
    const order = (tot, dim, n) => timeDims.includes(dim) ? Object.keys(tot).sort().slice(-n) : Object.keys(tot).sort((x,y)=>tot[y]-tot[x]).slice(0,n);
    const rowsK = order(rowTot, ex.dim, 25), colsK = order(colTot, ex.dim2, 12);
 -  const val = r => !r ? null : (ex.metric==='cents' ? r.cents : (ex.metric==='rate' ? r.rate : r.n));
++  // not every row and column may fit: said under the table, or money in one that is left out would be missed in silence
++  const cut = [[rowsK, rowTot, 'rows'], [colsK, colTot, 'columns']].filter(([drawn, tot]) => drawn.length < Object.keys(tot).length).map(([drawn, tot, what]) => `${drawn.length} of ${Object.keys(tot).length} ${what}`).join(' and ');
 +  const dollars = {cents:r=>r.cents, open:r=>openOf(r).cents, expired:r=>r.expired_cents||0}[ex.metric];
 +  const val = r => !r ? null : (dollars ? dollars(r) : (ex.metric==='rate' ? r.rate : r.n));
    const all = rowsK.flatMap(a=>colsK.map(b=>val(cell[a+'\u0001'+b]))).filter(x=>x!=null); const max = Math.max(1e-9, ...all);
@@ -1018,10 +1039,11 @@ index d9d579e8bd2a0aec833d4b542e887733211b5fdc..73444d5082634f39a012805e7f4a84f1
      <tbody>${rowsK.map(a=>`<tr><td style="text-align:left">${esc(lab1[a])}</td>${colsK.map(b=>{ const r=cell[a+'\u0001'+b], x=val(r); if(x==null) return '<td class="muted">·</td>';
 -      return `<td class="row" data-k1="${esc(a)}" data-k2="${esc(b)}" title="${r.n} findings, ${money(r.cents)}${r.lines?', '+r.lines.toLocaleString()+' lines':''}" style="cursor:pointer;background:color-mix(in srgb, var(--accent) ${Math.round(8+50*x/max)}%, transparent)">${show(x)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
 +      return `<td class="row" data-row="${r.at}" title="${esc(`${r.n} findings, ${money(r.cents)} (open ${money(openOf(r).cents)}, expired ${money(r.expired_cents)})${r.lines?', '+r.lines.toLocaleString()+' lines':''}`)}" style="cursor:pointer;background:color-mix(in srgb, var(--accent) ${Math.round(8+50*x/max)}%, transparent)">${show(x)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
++    ${cut?`<div class="note">Drawn: ${cut}. Narrow Who & what to see the rest.</div>`:''}
      ${ex.metric==='rate'&&res.denominator_for<2?'<div class="note">Lines billed are not tracked for this pair of dimensions, so a rate cannot be shown; switch cells to findings or dollars.</div>':''}`;
  }
  
-@@ -158,7 +192,7 @@
+@@ -158,7 +201,7 @@
    const [prov, plan, pair, q, mx] = await Promise.all(['provider','plan','code_pair','quarter'].map(d=>api('/api/breakdown?'+qs(Object.assign({dim:d}, p)))).concat([api('/api/breakdown?'+qs(Object.assign({dim:'provider', dim2:'payer'}, p)))]));
    state.provNames = Object.fromEntries(prov.rows.map(r=>[r.k1, r.label1]));
    const tbl = (res, label, n=8) => { const rate = res.denominator_for >= 1;
@@ -1030,7 +1052,7 @@ index d9d579e8bd2a0aec833d4b542e887733211b5fdc..73444d5082634f39a012805e7f4a84f1
    const qr = q.rows.slice().sort((a,b)=>String(a.k1).localeCompare(String(b.k1)));
    el.innerHTML = `<div class="grid two">
      <div class="panel"><h2>Who is being downcoded</h2>${tbl(prov,'Provider')}</div>
-@@ -192,8 +226,8 @@
+@@ -192,8 +235,8 @@
        <div class="panel"><h2>Share paid back, by month of the first payment</h2><div class="note">Of what went wrong in each month, how much has been paid back so far, worked or not. Recent months are still in play.</div><canvas id="cCoh"></canvas></div>
      </div>
      <div class="panel"><h2>Downcoded visits per 100, by payer</h2><div class="note">The fight in one chart. A payer's line going to zero means it stopped; a line coming back is what the alerts watch for.</div><canvas id="cDcRate"></canvas></div>
@@ -1380,10 +1402,10 @@ index 1207684ef399aab5c07fe50a96fec73e2697ec85..25ca6cfc314bf3c7e17046da8b43273c
    // Paper takes the meeting sheet alone: any other view can point at a clinician or at a few patients, and says one sentence
 diff --git a/tests/open_expired_browser.js b/tests/open_expired_browser.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..42a88a6dde08f1c754feff7357ed18d2d05d4c1b
+index 0000000000000000000000000000000000000000..f14cfaf1e2ea696bd458c6b1e7d091660e8732dc
 --- /dev/null
 +++ b/tests/open_expired_browser.js
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,209 @@
 +// Who & what and Payers & rates in a browser (Playwright, Chromium), on the invented store of tests/test_open_and_expired.py,
 +// which starts it. Usage: node open_expired_browser.js <port> <user> <password> [<folder for screenshots>]. It presses the
 +// figures as a person does and reads the list each opens: the list's own count line must say what the figure says. Prints
@@ -1394,6 +1416,9 @@ index 0000000000000000000000000000000000000000..42a88a6dde08f1c754feff7357ed18d2
 +//   who_adds_up    on each row and in the totals Open and Expired add up to the dollars of what nobody closed
 +//   who_row        a click on a row lists the row's findings, whether the page can be narrowed to it or not
 +//   who_cells      two dimensions: a cell lists its findings, and an expired cell the expired ones alone
++//   who_many       more rows and columns than two dimensions can draw: the largest of what the cells show are drawn, and the table
++//                  says that it leaves some out
++//   who_unlisted   the server's answer holds its largest rows alone: what stands in the others is said, for the totals count it
 +//   who_clear      the whole list comes back, and another status takes the picked figure away
 +//   who_export     the export of a figure's list holds as many findings as the list
 +//   pay_figures    Payers & rates, both tables: every figure of every row, the owner's work too
@@ -1517,6 +1542,29 @@ index 0000000000000000000000000000000000000000..42a88a6dde08f1c754feff7357ed18d2
 +        say('who_cells', /\(open \$[\d,]+, expired \$[\d,]+\)/.test(title), title);
 +      }
 +    }
++    // 30 payers by 14 finding types: the last payer and the last type hold the most, and all of it expired
++    const many = await page.evaluate(() => { const rows = [];
++      for (let p = 0; p < 30; p++) for (let t = 0; t < 14; t++) { const gone = p === 29 && t === 13, cents = gone ? 9e7 : 1000 * (60 - p - t);
++        rows.push({ k1: `Payer ${p}`, k2: `TYPE_${t}`, n: 1, cents, open_n: 1, open_cents: cents, expired_n: gone ? 1 : 0, expired_cents: gone ? cents : 0 }); }
++      const div = document.createElement('div'), some = rows.filter(r => r.k1 === 'Payer 3' && Number(r.k2.slice(5)) < 12);
++      const read = (rows, metric) => { div.innerHTML = matrixHtml({ rows }, { dim: 'payer', dim2: 'signal', metric });
++        return { cells: [...div.querySelectorAll('td.row')].map(c => c.textContent), at: [div.querySelectorAll('tbody tr').length, div.querySelectorAll('thead th').length - 1], note: (div.querySelector('.note') || {}).textContent || '' }; };
++      return { expired: read(rows, 'expired'), open: read(rows, 'open'), few: read(some, 'open') }; });
++    say('who_many', many.expired.cells[0] === '$900,000', 'the most that expired is not drawn first: ' + many.expired.cells.slice(0, 3));
++    for (const m of ['expired', 'open']) say('who_many', String(many[m].at) === '25,12' && many[m].note === 'Drawn: 25 of 30 rows and 12 of 14 columns. Narrow Who & what to see the rest.', m + ': ' + JSON.stringify([many[m].at, many[m].note]));
++    say('who_many', many.few.note === '' && String(many.few.at) === '1,12', 'a table that shows everything says it does not: ' + JSON.stringify([many.few.at, many.few.note]));
++    // an answer cut short, as the server cuts one of more than 400 rows: here the last two are gone
++    let gone;
++    await page.route('**/api/breakdown*', async r => { const a = await r.fetch(), d = await a.json(), cut = d.rows.splice(-2);
++      gone = { n: cut.reduce((x, y) => x + y.n, 0), cents: cut.reduce((x, y) => x + y.cents, 0) }; await r.fulfill({ response: a, json: d }); });
++    const notes = () => page.$$eval('#exBody .note', all => all.map(e => e.textContent));
++    for (const [two, words] of [['', a => `Not listed: ${a} in the rows with the fewest dollars.`], ['signal', a => `Not drawn: ${a} in the cells with the fewest dollars, so a dot can be one of them.`]]) {
++      await choose(page, '#exDim2', two);
++      const want = words(`${gone.n} findings (${await page.evaluate(c => money(c), gone.cents)})`) + ' The totals count every finding. Narrow Who & what to see the rest.', got = await notes();
++      say('who_unlisted', gone.n > 1 && got.length === 1 && got[0] === want, `${JSON.stringify(got)} where ${want}`);
++    }
++    await page.unroute('**/api/breakdown*');
++    for (const two of ['', 'signal']) { await choose(page, '#exDim2', two); const got = await notes(); say('who_unlisted', !got.length, 'a whole table says it is not: ' + got); }
 +    await shot(page, 'who-cells');
 +    await sideways(page, 'who, desk');
 +    // -------------------------------------------------------------------------------------------- Payers & rates
@@ -1764,10 +1812,10 @@ index 1aa4ed05f128b7171cc7f4195b87b1fe38f582f6..148a077fe22a952827fb00038a41c864
  def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
 diff --git a/tests/test_killed_cycles.py b/tests/test_killed_cycles.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b483b8e34f
+index 0000000000000000000000000000000000000000..3cd63084d2d654db6c198e2abd8db6fdf5645151
 --- /dev/null
 +++ b/tests/test_killed_cycles.py
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,392 @@
 +"""
 +A cycle the system killed (the memory limit, the time limit) makes the cycles after it take less at once, whoever finds it
 +first.
@@ -1858,6 +1906,17 @@ index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b4
 +        "run_id": run_id, "kind": kind, "host_mode": "server", "trigger": "schedule", "started_at": runlog._iso(started),
 +        "last_step": step, "last_at": runlog._iso(started + timedelta(seconds=40)), "pid": GONE, "host": runlog._host_tag(),
 +        "peak_mb": 2900})
++
++
++def finished_hours_ago(conn, db: str, hours: int) -> datetime:
++    """Hours have passed since the last cycle finished: its summary in the store and its line in the list of runs both say
++    so, since either one alone tells which killed runs are over. Returns when it started."""
++    last, at = pipeline._meta_json_or_none(conn, pipeline.LAST_KEY), datetime.now(timezone.utc) - timedelta(hours=hours)
++    pipeline._meta_set(conn, pipeline.LAST_KEY, dict(last, started=runlog._iso(at), finished=runlog._iso(at + timedelta(minutes=1))))
++    line = next(r for r in index(db) if r["run_id"] == last["run_id"])
++    assert line["outcome"] in runlog.FINISHED
++    runlog.update_index(sink(db), dict(line, started_at=runlog._iso(at)))
++    return at
 +
 +
 +def regulation(db: str) -> dict:
@@ -1978,7 +2037,8 @@ index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b4
 +    five_killed_months_ago(where)
 +    assert runlog.killed_since(where, None) == []
 +    at = datetime.now(timezone.utc) - timedelta(minutes=30)
-+    for i, outcome in enumerate(("killed", "failed", "skipped")):              # a run that failed or was skipped went past nothing
++    # a run that failed or was skipped went past nothing, nor did one that stopped at once (its store was missing: partial, no step)
++    for i, outcome in enumerate(("killed", "failed", "skipped", "partial")):
 +        runlog.update_index(where, {"run_id": f"run-20261203T10170{i}Z-0c0{i}", "started_at": runlog._iso(at + timedelta(minutes=i)), "outcome": outcome})
 +    assert [k["run_id"] for k in runlog.killed_since(where, None)] == ["run-20261203T101700Z-0c00"]
 +
@@ -2051,10 +2111,9 @@ index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b4
 +
 +def test_a_lock_the_last_finished_cycle_could_not_remove_is_no_killed_cycle(db):
 +    """It finished hours ago and wrote its summary; only its lock stayed. The next cycle takes the lock over: nothing died."""
-+    out = cycle(db)
++    cycle(db)
 +    s = Store(db)
-+    ago = datetime.now(timezone.utc) - timedelta(hours=4)
-+    pipeline._meta_set(s.conn, pipeline.LAST_KEY, dict(out, started=runlog._iso(ago), finished=runlog._iso(ago + timedelta(minutes=1))))
++    ago = finished_hours_ago(s.conn, db, 4)
 +    pipeline._meta_set(s.conn, pipeline.LOCK_KEY, {"started": runlog._iso(ago), "heartbeat": runlog._iso(ago), "pid": GONE, "token": "feedfacefeedface"})
 +    s.conn.commit()
 +    s.close()
@@ -2067,10 +2126,7 @@ index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b4
 +    or by a later cycle: one run, counted once."""
 +    assert cycle(db)["plan"]["level"] == 0
 +    s = Store(db)
-+    # hours have passed since that last cycle finished
-+    last = pipeline._meta_json_or_none(s.conn, pipeline.LAST_KEY)
-+    ago = datetime.now(timezone.utc) - timedelta(hours=9)
-+    pipeline._meta_set(s.conn, pipeline.LAST_KEY, dict(last, started=runlog._iso(ago), finished=runlog._iso(ago + timedelta(minutes=1))))
++    finished_hours_ago(s.conn, db, 9)
 +    took = datetime.now(timezone.utc) - timedelta(hours=4)
 +    pipeline._meta_set(s.conn, pipeline.LOCK_KEY, {"started": runlog._iso(took), "heartbeat": runlog._iso(took), "pid": GONE, "token": "feedfacefeedface"})
 +    s.conn.commit()
@@ -2090,9 +2146,7 @@ index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b4
 +    the second one alone."""
 +    assert cycle(db)["plan"]["level"] == 0
 +    s = Store(db)
-+    last = pipeline._meta_json_or_none(s.conn, pipeline.LAST_KEY)
-+    ago = datetime.now(timezone.utc) - timedelta(hours=9)
-+    pipeline._meta_set(s.conn, pipeline.LAST_KEY, dict(last, started=runlog._iso(ago), finished=runlog._iso(ago + timedelta(minutes=1))))
++    finished_hours_ago(s.conn, db, 9)
 +    took = datetime.now(timezone.utc) - timedelta(hours=4)
 +    pipeline._meta_set(s.conn, pipeline.LOCK_KEY, {"started": runlog._iso(took), "heartbeat": runlog._iso(took), "pid": GONE, "token": "feedfacefeedface"})
 +    s.conn.commit()
@@ -2125,12 +2179,41 @@ index 0000000000000000000000000000000000000000..a5903b70bea5cebd4534be5db81257b4
 +        out = _cloud(state, client, trigger="press", force_detect=True)
 +        reg = json.loads(state.get(cloud.STATUS))["regulate"]
 +        assert out["plan"]["level"] == 2 and reg["killed_seen"] == killed, (press, out["plan"], reg["killed_seen"], killed)
++
++
++@pytest.mark.parametrize("counted_first", [False, True])
++def test_a_press_that_found_no_store_neither_ends_nor_forgets_a_killed_run(box, monkeypatch, counted_first):
++    """A run was killed. The press after it stopped at once: the store was not in its folder. That press counted nothing, so the
++    first press once the store is back counts the killed run. Where a press with nothing to do had counted it before
++    (`counted_first`), in its status alone since it saves no store, the level it set is still there."""
++    root, client, state = box
++    write_remits(root / DATA, visits_with_downcodes())
++    assert _cloud(state, client)["plan"]["level"] == 0
++    monkeypatch.setattr(cloud, "lock_stale_seconds", lambda: 0)
++    monkeypatch.setattr(runlog, "SERVERLESS_STALE_SECONDS", 0)
++    time.sleep(1.1)                                                          # a later second: each run is older than the next
++    rid = runlog.new_run_id()
++    assert cloud.acquire(state, run_id=rid)
++    runlog.start_run("cycle", trigger="press", state=state, host="serverless", run_id=rid).step("save_store").__enter__()
++    time.sleep(1.1)
++    if counted_first:
++        assert _cloud(state, client, trigger="press")["plan"]["level"] == 1
++        time.sleep(1.1)
++    image = state.get(cloud.RAW)
++    state.delete(cloud.RAW)
++    out = _cloud(state, client, trigger="press")
++    assert out["error"] == cloud.IMAGE_MISSING and "plan" not in out
++    state.put(cloud.RAW, image)
++    for press in range(2):                                                   # once, however often it runs after that
++        time.sleep(1.1)
++        out = _cloud(state, client, trigger="press")
++        assert (out["plan"]["level"], json.loads(state.get(cloud.STATUS))["regulate"]["killed_seen"]) == (1, [rid]), (press, out["plan"])
 diff --git a/tests/test_open_and_expired.py b/tests/test_open_and_expired.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..9840683478cc16838e16dc2d7dbbaca297c76fe5
+index 0000000000000000000000000000000000000000..7acd52c4754e22236d585d10723fe36ca9cb0673
 --- /dev/null
 +++ b/tests/test_open_and_expired.py
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,474 @@
 +"""Open and Expired on Who & what and Payers & rates (GET /api/breakdown, /api/payers, /api/providers), on Progress by payer,
 +on the Overview's tiles and in the weekly summary: what can still be asked for, and beside it what is past every date to
 +ask for it. "Open" on these pages held both, so money that nobody can get back read as money to chase. What each test
@@ -2343,6 +2426,23 @@ index 0000000000000000000000000000000000000000..9840683478cc16838e16dc2d7dbbaca2
 +    assert [r["k1"] for r in get(site, "/api/breakdown", dim="payer", family="denial", status="open")["rows"]] == [BIRCH, CEDAR, ACORN]
 +    assert [r["payer_group"] for r in get(site, "/api/payers")] == [BIRCH, CEDAR, ACORN]
 +    assert [r["npi"] for r in get(site, "/api/providers")] == [NPI_B, NPI_A]
++
++
++def test_a_row_of_nothing_but_expired_money_is_never_left_out_for_being_last(site):
++    """The answer keeps 400 rows, and two dimensions make more of them. Kept in the order of the money without what expired, the
++    first ones left out were those with the most that expired: here the largest amount of all, a dot in the table. The 400 rows
++    with the most dollars are kept, as they always were, and then stand in the page's order."""
++    row = dict(rows_of()[0], signal="DENIED_OTHER", category="denial", status="open", month="2026-03", year="2026", work_state="work_now")
++    items = [dict(row, finding_id=f"{0xD0000 + i:024x}", payer_group=f"Plan {i // 20:02d}", billed_code=f"99{i % 20:03d}", shortfall_cents=1000 + i)
++             for i in range(420)]
++    items[7].update(work_state="expired", shortfall_cents=9000000)
++    fill_live(site, items)
++    page = get(site, "/api/breakdown", dim="payer", dim2="billed_code", family="denial", status="open")
++    kept = sorted(items, key=lambda r: -r["shortfall_cents"])[:400]
++    assert {(r["k1"], r["k2"]) for r in page["rows"]} == {(r["payer_group"], r["billed_code"]) for r in kept}
++    assert page["rows"][-1]["expired_cents"] == 9000000 == page["total"]["expired_cents"]
++    left = [r["cents"] - r["expired_cents"] for r in page["rows"]]
++    assert left == sorted(left, reverse=True)
 +
 +
 +def fill_live(site, items: list[dict]) -> None:
@@ -2586,7 +2686,7 @@ index 0000000000000000000000000000000000000000..9840683478cc16838e16dc2d7dbbaca2
 +        srv.terminate()
 +        srv.wait(timeout=10)
 +    assert run.returncode == 0 and out.get("fails") == [], (out, run.stderr[-2000:])
-+    assert set(out["checks"]) == {"who_open", "who_all", "who_adds_up", "who_row", "who_cells", "who_clear", "who_export", "pay_figures",
++    assert set(out["checks"]) == {"who_open", "who_all", "who_adds_up", "who_row", "who_cells", "who_many", "who_unlisted", "who_clear", "who_export", "pay_figures",
 +                                  "pay_worklist", "overview", "other_tables", "focus", "sideways"}, out["checks"]
 diff --git a/tests/test_owner_work.py b/tests/test_owner_work.py
 index 6621bbb763480efc087ad01b14d75fa44b21292b..d926f2783e06ec2d6afbc4bb87cf8f4f69185ac3 100644

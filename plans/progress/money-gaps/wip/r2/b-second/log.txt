@@ -1,3 +1,39 @@
+bacd369807454b73982610686dc42bb11d7523ea db9383f889aae2e5be8cd1f2dc023f5f07e5180d
+A large recoupment's own listing stands for what it took, and no other
+
+A recoupment of $500 or more that took only a part of a payment is listed on its own, and
+that listing stood for the whole claim. So $250 taken on another check was on no item and
+in no count, and a payment another check had taken whole kept its item beside a listing of
+the same money: $1,250 taken asked for $1,950. Each recoupment is now read by its own entry
+in the ledger. What others took is on the services' items, or counted, and an item that
+shares a payment with a listing says so in its sums, its sentence and its letter.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+db9383f889aae2e5be8cd1f2dc023f5f07e5180d e9cfa9aac06c935a0cc9f01c985dca7a4c8e4fab
+Of two equal recoupments on one check, its reversal tells only one
+
+The second of them keeps its own listing. And a run starts anew where a failed one left its
+own takeback tables on the connection.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e9cfa9aac06c935a0cc9f01c985dca7a4c8e4fab 3982372ba701fb2e78e25efbe71256a135480fd7
+A recoupment is put on the payments of the claim that add up to it
+
+A recoupment names the claim, never the service. The ledger netted a claim's recoupments
+into one sum and took it from the largest payment, so $70 and then $90 taken on two checks
+asked for $230, one $160 for two services named the wrong ones, a recoupment beside its own
+reversal was counted twice once another followed, and an earlier takeback took the day of a
+later check. Each recoupment now takes the payments its amount adds up to, on its own day,
+under its own reference. An item on another payment, and a large recoupment's own listing
+its services carry or the payer gave back, leave the list by name.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 3982372ba701fb2e78e25efbe71256a135480fd7 aa43fee4fbf3f0bf92d8357ac774916f0c7ace76
 Medicaid is not asked for what is left beside a payment the first payer made since
 
