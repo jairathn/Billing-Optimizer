@@ -1,5 +1,10 @@
 # The insurer map: design
 
+**Built, 23 Dec 2026.** This is the design as it was approved; HANDOFF's block of 23 Dec lists where the built map differs from it and why.
+One change came from the owner (22 Dec: Ask is to be "a chatbot with full data access"): Ask gives every price the page shows, also one on
+few payments or few patients, and says so beside it. So "or given to Ask" in the table of minimums (3), "and Ask" in 5.1 and the free
+queries of 6.3 no longer hold: the minimums stay for the half of the meeting sheet that is handed to an insurer.
+
 For the agent that will have it built. A design only: nothing in the repository was changed, no test suite was run, no
 real data was opened.
 

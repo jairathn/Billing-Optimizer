@@ -58,7 +58,50 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 22 Dec, 20:00 UTC (release 3: the owner's answers; session on `claude/epic-davinci-imb6tj`)
+## Resume here, 23 Dec, 02:00 UTC (the insurer map and a wider Ask are in their last checks; session on `claude/epic-davinci-imb6tj`)
+
+**The owner, 22 Dec, about 23:52 UTC:** "I'd like the AI "ask" feature also to be able to ask questions of any insurer contract/payment
+questions to make it easy for people to understand it and ask questions of this complex data. It basically should be a chatbot with full
+data access (the same access you have right now) that can quickly generate reports or summaries of requested information when needed. Maybe
+like a Sonnet 5.5 or 5.6 level intelligence." Built, in the same release as the map (`remitwatch/ask_insurers.py`, `ask_query.py`; HANDOFF's
+new block says what it can do and what it cannot: no contract is on file, so it says what is paid, never what was agreed).
+
+**The release tree is the branch `im-6`** (saved as a bundle in `wip/r2/im-6/`), at 3aa1d3ba; what it adds to release 3 is `git diff 1e66c1d4
+im-6`. `im-ask` and `im-build` are in it whole. Code is written, reviewed and answered:
+- The review of the map (eight agents, `wip/scratch/imap/review.js`): every finding is answered with a test that failed before, or named in
+  HANDOFF's block as known (a price an insurer changes inside a year).
+- The measure: a whole analysis of the final code on the private copy gave the same items, amounts, states and events as release 3's.
+- The independent check (`im-7`: `scripts/check_insurer_map.py`): every class of difference was judged. The map was wrong in one, fixed in
+  027369da. What the script itself must still learn is listed below.
+- Found after the review and fixed, all three live in main until this release: Ask's free queries could read hidden columns through a join
+  written with USING or NATURAL (0b0968e8); a change a person saved in the last third of a run was undone (a49a39dc,
+  tests/test_press_during_run.py); people who opened the site in the same second held each other up (1e7e6671, `api._Together`).
+- The page and the Ask box are drawn in Chromium at laptop and phone width by a test (`node tests/insurers_view_check.js remitwatch/static
+  layout`): codes broken in two, a table off the screen and questions running out of their buttons were found by looking at pictures.
+
+**Running since 01:54 UTC:** `wip/scratch/imap/chain_map.sh` in the container: the four environments one after another on a snapshot of
+3aa1d3ba, 45 to 50 minutes each, none started between 04:08 and 05:01 UTC (a run must not cross midnight at the practice). The last ends at
+about 05:50. If the container is lost: `apply_r2.sh`, then the same script on a new snapshot.
+
+**Then, in this order:** HANDOFF's block (`wip/scratch/imap/handoff_block.md`: fill in @@TIME@@ and @@CHECKS@@) above release 3's in im-6's
+plans/HANDOFF.md; tests/test_docs.py again in each environment; the privacy scans (`release_scan.sh`) and the two amount checks;
+`make_release_map.sh` (one signed commit on c44a32c5, [skip ci]); the push to main; `plans/tools/poll_health.py`; the report to the owner.
+The first run after the release makes the first map by itself: read `checks` in the meta row `imap:info` and the step "insurer_map" in the
+run's manifest. If the map cannot go out, the three faults above go to main on their own.
+
+**After the release:**
+- The owner's answer on the 11 lines left wholly to the deductible with Medicaid second (asked 22 Dec, recommended: list them).
+- The rest of "database is locked": a write before the save on an old view of the store (about 45 places that fill temporary tables).
+- Teach the independent script what the map knows by now, then move it with its test to `plans/tools/insurer_map/`: a later denial after an
+  answer left to the patient keeps the first answer; readings picked by the smallest sum of line differences; a later denial with the whole
+  charge as its allowed amount is a denial; of two equal lines of one day a single reversal takes back one; a reason for lines at full
+  price on plans with no one price list; a list read on PAs' and NPs' lines alone; `pa_np_cents`; a code with its modifier in the same field;
+  the build's and the reader's newer rules (05198d78 to 6570e132).
+- Offer the owner two small next steps: payments of several units short of the usual amount, and takebacks of a part.
+- Second-insurer answers that report claim status 1 are read by detection's own usual rates too (the map no longer does): fixing it there
+  changes the lists, so it needs its own measure.
+
+## Resume here, 22 Dec, 23:00 UTC (release 3 is live; the insurer map is next; session on `claude/epic-davinci-imb6tj`)
 
 **The owner answered HANDOFF's questions and the Vercel one on 22 Dec, in their words:** 1 (Kentucky Medicaid takebacks stay 12
 months) "yes". 2 (list payments 3 to 5% short) "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary
@@ -68,29 +111,37 @@ small? I think we should include it all in case we get to a future where AI can 
 (a duplicate refusal opens no new window) "Yes". 7 (bills left wholly to the deductible with a second insurer nobody asked) "Yes". 8:
 "We're retiring the Vercel site".
 
-**Release 3 is the branch `q-owner`**, made at main's 6bc83a2b and saved as a bundle in `wip/r2/q-owner/`. `bash
-plans/progress/money-gaps/wip/apply_r2.sh .claude/worktrees` makes its worktree again, and the insurer map's (`im-*`, below).
-- 20:00 UTC: all code is written, reviewed and merged. The review found 48 problems and a last reader of everything together nine
-  more. All that can meet a real claim are fixed; the rest are named in HANDOFF's new block (`wip/scratch/release/handoff_r3.py`
-  writes it, `limits_r3.md` beside it). The last one was the worst, and main has it too: a payer that refuses a claim whole and
-  pays it later froze the whole list (`closure_proof`). A store frozen by main's code is released by the first run of this one (tried).
-- Running: the full suite on the newest Python, then the pinned libraries, 3.12 and 3.11 (`wip/scratch/release/queue.sh`), and the
-  measure on the private copy against m_fast.
-- Then, in this order: both node checks, HANDOFF's new block, the privacy scans, one signed commit on main on top of 6bc83a2b with
-  [skip ci] (`make_release_r3.sh`), the server's /api/health.
+**Release 3 is live: main is c44a32c5 since 22 Dec, 22:53 UTC; the server runs it since 22:55 and says it is healthy** (Vercel built it
+too). Its tree is q-owner's head (1e66c1d4, saved as a bundle in `wip/r2/q-owner/`), its parent 6bc83a2b, one signed commit with [skip ci].
+Every check passed: the suite in the four environments in this container (on 3.11 only the 432 tests that need `Connection.serialize`
+fail: `wip/scratch/release/py311_fails.py` checks it test by test), both node checks, every privacy scan, the measure (HANDOFF's block).
+The owner has the report of 22:56 UTC, with the steps to turn Vercel off, and one question: should the 11 lines ($688) left wholly to the
+deductible with Medicaid as the second insurer be listed (`snb_medicaid_second_whole`)? I recommended yes. No answer yet.
 
-**The insurer map's own pages come next** (the owner: "We have to move on to the insurer map soon"). The design is
-`plans/progress/insurer-map-pages.md`. Unit 0 (the tables, the shape of every answer, an invented practice) is done on `im-0`; units 1
-(the build), 2 with 3 (the readers and endpoints) and 4 (the page) are being built on `im-1`, `im-2` and `im-4`. Then 5 (Ask) and 7 (an
-independent check), then 6 (the older pages agree), the check on a copy of the store, the documents, and a release of its own. The
-map's branches start from q-owner's code: once release 3 is on main, what they add is `git diff q-owner im-0`.
+**The insurer map's own pages are next** (the owner: "We have to move on to the insurer map soon"). The design is
+`plans/progress/insurer-map-pages.md`. Everything comes together on `im-6` (saved in `wip/r2/im-6/`): units 0 to 6 and 8, on q-owner's last
+code; what it adds is `git diff 1e66c1d4 im-6`. Five rules differ from the design, with a test each: a price on 5 to 19 payments of which 60
+percent agree counts in a plan's percent and gain; the comparison price is held to the practice's average charge, never under what the
+plan already pays; the first box names an insurer's commercial or Medicare Advantage plans together; a line whose remittance names no
+person takes the clinician of the practice's own claim (UMWA could not be compared before); price lists are read again with those
+clinicians. Browsers now ask for the pages' scripts again after a release.
+- 22:56 UTC: the one review of the whole runs (`wip/scratch/imap/review.js` with `review_brief.md`, eight agents, on a snapshot of im-6's
+  d36f60aa). Fix what holds, each with a test.
+- Unit 7, the independent check (`scripts/check_insurer_map.py` on `im-7`), is being finished. It is a second copy of the map's rules,
+  2,000 lines long, for development: it goes to `plans/tools/` on this branch, not to main. Run it on a private copy with the map built.
+- 23:10 UTC: im-6 is at 942d68f8 (since the review's snapshot: the list shows an insurer's first five plans until all are asked for, the
+  sheet counts a price list's plans and names them in small text, the page before its first figures links to the Data tab). Running: the
+  whole suite once on d36f60aa (`$SP/runs/im1_py3`), and measure.sh of 1cf4376d from release 3's own store (`/root/rw-priv/m_im2`): the
+  items, amounts and states must be the same as release 3's.
+- Ready for the release, in `wip/scratch/imap/`: HANDOFF's block (`handoff_block.md`, with @@TIME@@, @@REVIEW@@ and @@CHECKS@@ to fill in),
+  the release's message (`release_msg_map.txt`) and the script that makes the one signed commit on c44a32c5 (`make_release_map.sh`).
+- Then: the four environments on the final tree, the scans (`/root/rw-main` is at c44a32c5), the release.
 
 **GitHub's checks no longer start by themselves (22 Dec).** The owner asked us to change how we work if we were the cause of a warning
 about GitHub minutes. The warning turned out to be about another account, and this repository's runs are free (public, billed $0.00).
 But the suite holds 23,607 tests and ran whole on every push: 7,638 minutes in December, nothing hanging (679 runs, the longest 156
 minutes). So the change stays: tests.yml starts only by hand, on this branch and in release 3, and release-checks.yml is off (it can
-come back if the owner wants the final checks in 17 minutes). Until release 3 is on main, main's own copy still starts on a push: every
-commit pushed carries [skip ci], the release commit too. The four environments run in the session's container (`wip/scratch/release/snap.sh`, `group.sh`,
+come back if the owner wants the final checks in 17 minutes). Since release 3 nothing starts on a push to main either. The four environments run in the session's container (`wip/scratch/release/snap.sh`, `group.sh`,
 `groupwait.sh`: a copy of the tree, then test files in parts side by side), about two hours in all, never across 05:00 UTC.
 
 ## Resume here, 22 Dec (release 2: the last fixes, then the release; session on `claude/epic-davinci-imb6tj`)
