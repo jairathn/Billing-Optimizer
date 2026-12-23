@@ -1,0 +1,20 @@
+75cfa77997851736597bfa9e08740c6b7c6e5a66 a3750f4c3b6eaaee2f1d1d78125816d52314a219
+List the share a next payer refused when its claim status does not say it answered second [skip ci]
+
+A second insurer that refused the whole claim (claim status 4) after the first insurer paid every service of it, one that
+refused the share as a duplicate, and one that refused the share of a G2211: each was on no list, and the weekly self-check
+counted it as missed. Each service is now an item worth what is left of its share, as when the same answer comes with claim
+status 2.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a3750f4c3b6eaaee2f1d1d78125816d52314a219 965e79ace78cab62b46d42eacf4fc2ce26a94322
+Ask: any filing date is no filter, and grouped counts say what their dollars are [skip ci]
+
+A count asked for with the filing-date filter at "any", the filter's own word for none, left out what expired and what
+closes within 7 days. The groups of a list now say what their dollars rest on, as the count and the list do.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

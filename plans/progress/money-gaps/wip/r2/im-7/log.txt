@@ -1,3 +1,14 @@
+1f6e5e6b7213eec86eea43af8e2f5d7acb30e8c2 a59ccd982ac9c253a410b73f64c89f6ef934b5fa
+The insurer map's check: what it cannot see is said so, and is no reason [skip ci]
+
+- A fee between the two states', where this check cannot place every visit, could not be checked. It was a reason.
+- An entry that pays something back is a payment's: it takes back no answer left to the patient.
+- A drug's code sent with its modifier in the same field counts its doses.
+- An open contract question of a payer with no price list on the map is named. Where that list is on the map it is a fault.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a59ccd982ac9c253a410b73f64c89f6ef934b5fa c25a9c0e0b8bf3ae545847877ee97dc331836686
 The insurer map's check follows the rules the map has learned since [skip ci]
 

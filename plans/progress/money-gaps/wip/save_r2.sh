@@ -40,7 +40,7 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second im-0 im-1 im-2 im-4 im-5 im-6 im-7 nx-locks a-tests rel-b b-rates b-second b-windows b-pages; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second im-0 im-1 im-2 im-4 im-5 im-6 im-7 nx-locks a-tests rel-b b-rates b-second b-windows b-pages b-refused; do
   w="$WT/$name"; d="$HERE/$name"
   case "$name" in r3-*) BASE=$BASE_R3 ;; q-*|im-*|nx-*|a-tests|rel-b|b-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi

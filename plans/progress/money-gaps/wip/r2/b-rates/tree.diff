@@ -1,5 +1,5 @@
 diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
-index a196f9838f705c0464ee51db9916e8f227862d56..76a03852baba1bc7f89e637ff6bd5b1ff3ba205e 100644
+index a196f9838f705c0464ee51db9916e8f227862d56..9d822f19a761538e2d90292cd64c91822ebb7bf2 100644
 --- a/remitwatch/appeals.py
 +++ b/remitwatch/appeals.py
 @@ -18,7 +18,7 @@
@@ -20,7 +20,7 @@ index a196f9838f705c0464ee51db9916e8f227862d56..76a03852baba1bc7f89e637ff6bd5b1f
          if sig == "MPPR_EXCESS" and ev.get("rank") is None:
              # the reduction on an add-on code (reason code 59): its evidence has no rank or share of a later procedure
              why = ("This add-on code was reduced as a multiple procedure (reason code 59). An add-on code is priced in full beside its "
-@@ -970,13 +972,30 @@
+@@ -970,13 +972,31 @@
              why = ("This line was reduced as a multiple procedure beyond the plan's published multiple procedure policy "
                     f"({'allowed' if kinds else 'paid'} at {int(100 * float(ev.get('pct_of_usual', 0)))}% of the usual allowed as procedure "
                     f"#{ev.get('rank')}). ")
@@ -48,12 +48,13 @@ index a196f9838f705c0464ee51db9916e8f227862d56..76a03852baba1bc7f89e637ff6bd5b1f
 +            + (f"for the {units['billed']} units " if units else "") + f"({ev.get('basis', '')}).",
              "",
              why,
-+            "Please allow every unit billed at that amount and pay the difference, or send the plan's written limit on units for this code."
++            f"Please allow every unit billed at that amount{'' if kinds else ' and pay the difference'}, or send the plan's written limit on "
++            "units for this code."
 +            if units and units["allowed"] is not None else
              ("Please reconcile the allowed amount to the fee schedule in effect on the date of service and reprocess the line at that amount, "
               "or provide the fee schedule amount and the basis for the reduction." if kinds else
               "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction."),
-@@ -988,6 +1007,8 @@
+@@ -988,6 +1008,8 @@
              ask = (f"Requested action: reprocess at the expected allowed amount of {money(f.get('expected_cents'))}, with the member's "
                     "cost share and the plan's payment recalculated on it.")
          attachments += ["Contract fee schedule excerpt for this code, if available"]
@@ -63,7 +64,7 @@ index a196f9838f705c0464ee51db9916e8f227862d56..76a03852baba1bc7f89e637ff6bd5b1f
          subject = f"Dispute of overpayment recoupment of {money(f.get('shortfall_cents'))} (remittance reference {ev0.get('reference') or '[reference]'})"
          body = "\n".join([
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89c6f053b4 100644
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..bc1d0d0f97ca46856bc9038c5b79f7b8f24f1c1f 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -2580,9 +2580,12 @@
@@ -88,10 +89,11 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
                  continue
              r = self.rates.get((l.rate_base, l["year"], code, l["provider_tier"], l["pos_class"]))
              if r and r["n"] >= 10 and r["mode"]:
-@@ -2669,12 +2672,37 @@
+@@ -2669,13 +2672,38 @@
          has_zero_day = any(GLOBAL_DAYS.get(o.get("procedure_code") or "") == 0 and o.get("procedure_code") not in EM_CODES for o in claim_lines)
          return has_em25 and has_zero_day
  
+-    def _rate_line(self, l) -> tuple[int, str] | None:
 +    def _second_answer_lines(self) -> frozenset:
 +        """The paid lines with an allowed amount that a payer answered after another payer, though it reports claim status 1 or 19:
 +        CARC 22 or 23 on the line or its claim, and another payer's answer of the same service on file. What such a line was
@@ -117,16 +119,18 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +            self.ema_counts["second_answers_not_rates_cents"] += cents
 +        return frozenset(out)
 +
-     def _rate_line(self, l) -> tuple[int, str] | None:
++    def _rate_line(self, l, on_patient: bool = False) -> tuple[int, str] | None:
          """(amount per unit, component) of a clean full-rate line the payer's rate is read on (claim status 1 or 19, paid,
          one listed code unchanged, first procedure on its claim, no pricing modifier but 26/TC, no multiple-procedure,
          bundling or level cut, not priced off the clinician's contract (CO-147: what archive rule 8 disputes, never the
          payer's rate, though a few such lines agree: fix7c), not under Medicare's 2027 same-day rule, a count of units that
 -        is a count); None otherwise."""
-+        is a count, not answered after another payer (_second_answer_lines)); None otherwise."""
-         if l.claim_status_code not in ("1", "19") or (l.paid_cents or 0) <= 0 or not l.allowed_cents:
+-        if l.claim_status_code not in ("1", "19") or (l.paid_cents or 0) <= 0 or not l.allowed_cents:
++        is a count, not answered after another payer (_second_answer_lines)); None otherwise. `on_patient`: a line paid $0 too."""
++        if l.claim_status_code not in ("1", "19") or ((l.paid_cents or 0) <= 0 and not on_patient) or not l.allowed_cents:
              return None
          code = l.procedure_code
+         if not code or l.original_procedure_code or l.surg_rank > 1 or is_unlisted(code):
 @@ -2685,7 +2713,7 @@
              return None
          if any(rc in ("59", "B10", "97", "236", "234", "150", "186", "147") for _g, rc, _a in self.adj.get(l.line_key, ())):
@@ -216,10 +220,10 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
                  # cut in part as bundled (the owner's decision of 22 Dec 2026): read below as the payer priced it before the cut.
                  # What that price is short of joins the cut's own item (_emit), one item for the line (part_cut.settle)
                  l, allowed = cut, cut["allowed_cents"]
-+            if paid > 0 and allowed > 0 and not cut and not orig and not l["pricing_mod"]:
++            if (paid > 0 or to_pt) and allowed > 0 and not cut and not orig and not l["pricing_mod"]:
 +                units = self._units_owed(l, code)
 +                if units != 1:
-+                    self._several_units(l, code, units, allowed, adj, top, rarc, copies)
++                    self._several_units(l, code, units, allowed, adj, top, rarc, copies, to_pt)
 +                    continue
              if (paid > 0 or to_pt) and allowed > 0 and l.get("paid_units") in (None, 1, 1.0) and not orig and not l["pricing_mod"]:
                  if l["line_key"] in copies:
@@ -235,7 +239,26 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
          self._settle_co45_candidates()
          self._settle_unpaid_lines()
          self._emit_rests()
-@@ -10173,6 +10223,210 @@
+@@ -10154,8 +10204,9 @@
+         carrier's own name carries). It is paid right whatever the payer's other lines were allowed: Medicare's fees move
+         every January, by 3 to 5 percent for the common visits in 2027, and until the new year has a rate of its own its
+         first visits are held to last year's; and a plan pays each office its own state's fee. A facility line at the
+-        facility fee (so is one nothing places), a line of a clinician who is no physician at 85 percent of it, a later
+-        procedure at the payer's share of it, and Medicare's same-day 80 percent are read as the ordinary rule reads them."""
++        facility fee (so is one nothing places), a line of a clinician who is no physician (nor is one by the claim as sent,
++        _tier_from_837) at 85 percent of it, a later procedure at the payer's share of it, and Medicare's same-day 80 percent
++        are read as the ordinary rule reads them."""
+         year = str(l.get("year") or "")
+         if self._rate_kind(l) not in MEDICARE_PRICED or component_of(l.get("modifiers_list")):
+             return False
+@@ -10168,11 +10219,240 @@
+             shares.add(self.mppr_pct(l)[0])
+         if self._same_day_policy_claim(l):
+             shares.add(MEDICARE_SAME_DAY_EM["pct"])
+-        if l.get("provider_tier") != "physician" and professional_service(code):
++        if l.get("provider_tier") != "physician" and l["line_key"] not in self.__dict__.get("_physician_by_837", ()) \
++                and professional_service(code):
+             shares |= {x * NP_TIER for x in shares}
          fees = [f for st in states for fac in settings if (f := medicare_amount(year, st, code, facility=fac))]
          return any(abs(allowed - f * x) <= 1 for f in fees for x in shares)
  
@@ -252,11 +275,13 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +                    for o in self.lines_by_claim.get(l["claim_key"], ()))
 +        return paid if split else billed
 +
-+    def _several_units(self, l, code: str, units: float, allowed: int, adj: list, top: str | None, rarc: str | None, copies: set) -> None:
++    def _several_units(self, l, code: str, units: float, allowed: int, adj: list, top: str | None, rarc: str | None, copies: set,
++                       to_pt: dict | None) -> None:
 +        """The rule for short payments on a line of several units: held to the payer's usual amount per unit times its units, never
 +        above its charge, with the checks a line of one unit has. One short of it waits for _settle_several_units, which reads what
-+        the payer does with several units of the code. Not read: a drug or a skin substitute (doses, priced by archive_rules), half
-+        a unit, an answer delivered again, a payment taken back since.
++        the payer does with several units of the code. A line wholly on the patient (`to_pt`) is short by the same gap, with no
++        dollar floor. Not read: a drug or a skin substitute (doses, priced by archive_rules), half a unit, an answer delivered again,
++        a payment taken back since.
 +        Counted with what it falls short by, and listed nowhere:
 +        - several_units_surgical: a procedure Medicare cuts for its second unit (is_surgical). What the payer owes for the second
 +          is its multiple-procedure share, which the line does not say;
@@ -280,7 +305,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +        if 0 < charge < due:
 +            due, basis = charge, f"{basis}, capped at the line's charge"
 +        gap = due - allowed
-+        if not short_enough(gap, due):
++        if not short_enough(gap, due, 0 if to_pt else None):
 +            return
 +        why = ("several_units_surgical" if is_surgical(code) else "several_units_past_count" if units > MAX_UNITS else None if worked else
 +               "paid_medicare_fee" if self._at_medicare_fee(l, code, allowed / units) else "plan_price_unknown" if r.get("plan_unknown") else
@@ -296,7 +321,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +                       resolved_by=self.later_payment(l, expected=due, min_paid=(l.get("paid_cents") or 0) + gap // 2))
 +            return
 +        top = "59" if any(rc == "59" for _g, rc, _a in adj) else top       # a multiple-procedure cut the payer names: the letter answers it
-+        self.__dict__.setdefault("_unit_cands", []).append((l, code, units, allowed, rate, due, basis, r, top, rarc))
++        self.__dict__.setdefault("_unit_cands", []).append((l, code, units, allowed, rate, due, basis, r, top, rarc, to_pt))
 +
 +    def _units_apart(self, l, why: str, gap: int) -> None:
 +        """A line of several units the payer's price proves nothing about: counted with what it falls short by, and an item an earlier
@@ -313,7 +338,8 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +        - several_units_np_rate: a PA's or NP's line by its claim, at that rate a unit (_paid_np_rate_by_837), or one at 85 percent
 +          where nothing says what the payer pays PAs and NPs; np_level_medicare_85: at the PA/NP level a Medicare Advantage plan
 +          pays the clinician now (_own_level_of);
-+        - several_units_own_price: the amount a unit its own plan or product pays (_own_plan_amount, _own_product_amount);
++        - several_units_own_price: the amount a unit its own plan or product pays (_own_plan_amount, _own_product_amount; for a line on
++          the patient, what its plan allowed on another bill too, _plan_amount_repeats);
 +        - several_units_routine: an amount a unit the payer uses again and again: SECOND_RATE_MIN_LINES lines or more, of one unit
 +          (its routine-rate review's amount) or of several, or the clinician's own level. A payer's rule nobody here can prove wrong.
 +          Of lines of several units a whole number of units at the price is no such amount: it says how many units were left out.
@@ -324,7 +350,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +        if not cands:
 +            return
 +        most, usage, single = self._units_paid({(self._base(c[0]), c[1]) for c in cands})
-+        for l, code, units, allowed, rate, due, basis, r, top, rarc in cands:
++        for l, code, units, allowed, rate, due, basis, r, top, rarc, to_pt in cands:
 +            key, per, gap, worked = (self._base(l), code), int(round(allowed / units)), due - allowed, l["line_key"] in self.worked_underpaid
 +            # k whole units at the price: within a dollar, and never so near a cheap code's price that any amount would be
 +            k = int(round(allowed / rate))
@@ -335,7 +361,8 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +                       "several_units_np_rate" if self._paid_np_rate_by_837(l, rate, per, r)
 +                       or (r.get("np_unknown") and r.get("mode") and in_band(allowed / units / r["mode"], NP_BAND)) else
 +                       "np_level_medicare_85" if level == "tier" else
-+                       "several_units_own_price" if self._own_plan_amount(l, code, allowed) or self._own_product_amount(l, code, per, rate) else
++                       "several_units_own_price" if self._own_plan_amount(l, code, allowed) or self._own_product_amount(l, code, per, rate)
++                       or (to_pt and self._plan_amount_repeats(l, code, per, rate)) else
 +                       "several_units_routine" if level == "level" or (disc and abs(per - disc["mode"]) <= 1)
 +                       or (pk and str(pk[1]) == str(l["year"]) and single[pk][per] >= SECOND_RATE_MIN_LINES)
 +                       or (not whole and usage[key][per] >= SECOND_RATE_MIN_LINES) else None)
@@ -346,10 +373,11 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +            price = f"${rate/100:.2f} a unit"
 +            title = f"{code}: allowed {k} of the {units} units billed at {who}'s usual {price}" if whole else \
 +                f"{code} x {units}: allowed ${allowed/100:.2f}, usual ${due/100:.2f} ({price}{'' if due == units * rate else ', capped at the line' + chr(39) + 's charge'})"
-+            one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal", title, l, due, gap, top, rarc,
++            one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal", title + _on_pt_words(to_pt), l, due, gap, top, rarc,
 +                       {"basis": basis, "usual_share": round(r["share"], 3), "usual_n": r["n"], "units_billed": units,
-+                        **({"units_allowed": k} if whole else {}), "unit_price_cents": rate, "most_units_paid": most[key] or 1})
-+            if not worked and small_short(gap, due):
++                        **({"units_allowed": k} if whole else {}), "unit_price_cents": rate, "most_units_paid": most[key] or 1,
++                        **({"to_patient": to_pt} if to_pt else {})})
++            if not worked and small_short(gap, due, 0 if to_pt else None):
 +                self.__dict__.setdefault("_small_shorts", []).append((l, allowed, r, one_off))
 +            else:
 +                self._emit(*one_off)
@@ -387,48 +415,65 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +        names a physician (_tier_from_837). Where most of the insurer's lines of a code are PAs' and NPs', its usual amount for the
 +        code is that lower price, so no other rule calls the line short. The price for physicians is read on the unnamed lines whose
 +        claim names one: one rate base (a plan read apart, its own), year, code, place and part, TIER_MIN_LINES lines or more,
-+        FULL_SHARE of them at one amount. A line allowed NP_BAND of it is an item. Counted with its dollars, and no item:
++        FULL_SHARE of them at one amount. A line allowed NP_BAND of it is an item, all of it on the patient or not (the owner's rule of
++        5 Dec 2026). Counted with its dollars, and no item:
 +        - physician_at_np_price_routine: SECOND_RATE_MIN_LINES lines or more at the lower price are what the insurer pays physicians
 +          as a rule: one contract question. (A routine-rate review does not fit: it asks for the insurer's usual amount, and that is
 +          the lower price here.)
-+        - physician_at_np_price_own_product: a line of a product (claim filing indicator) that paid no physician the full price, or
-+          at exactly a plan's own amount (_own_plan_amount): that product's or plan's price.
-+        Read on the lines a price is read on (build_baselines' clean lines: paid as first payer, one unit, first procedure, no
-+        modifier that sets a price). Not a drug, a supply or a test (professional_service), a facility's line, a payment taken back,
-+        an answer delivered again, a line another rule lists, or one short of the insurer's usual amount (the one-unit rule's). A
-+        person's own item stays."""
++        - physician_at_np_price_own_product: what the line's own product or plan allows physicians (the test of _own_product_amount,
++          read on their lines alone: beside its PAs' and NPs' the lower price is every product's), or a schedule read apart
++          (_own_plan_amount) where the insurer's own usual amount is another; the published Medicare fee, from an insurer that follows
++          it (_at_medicare_fee); and a line on the patient of a plan that was not seen to allow a physician the full price.
++        Read on the lines a price is read on (_rate_line), of one unit. Not a drug, a supply or a test (professional_service), a
++        facility's line, a payment taken back, an answer delivered again or to a claim the practice voided, or a line on a list
++        already: another rule's item, a review or a request this run makes, or one a person worked. A line the one-unit rule let go is
++        read all the same: it did not know whose line it was. A person's own item stays."""
 +        keys = self.__dict__.get("_physician_by_837")
 +        if not keys:
 +            return
 +        by: dict[tuple, list] = defaultdict(list)
 +        for l in self.lines:
-+            if l["line_key"] in keys and l.get("clean") and l["pos_class"] != "facility" and professional_service(l["procedure_code"]):
-+                by[(self._rate_group(l), l["year"], l["procedure_code"], l["pos_class"], component_of(l["modifiers_list"]))].append(l)
-+        listed = {f.get("line_key") for f in self.findings.values()}
-+        for (_grp, year, code, _pos, _part), lines in by.items():
-+            price, n = Counter(l["allowed_cents"] for l in lines).most_common(1)[0]
-+            if len(lines) < TIER_MIN_LINES or n < FULL_SHARE * len(lines):
++            if l["line_key"] not in keys or l["pos_class"] == "facility" or not professional_service(l["procedure_code"]):
 +                continue
-+            products = {(l["claim_filing_indicator"] or "").strip() for l in lines if l["allowed_cents"] == price}
-+            low = []
++            share = self._pt_share(l) if l["line_key"] in self.pt_lines else None       # (held to the price, never a part of it)
++            if self.paid_units_of(l) == 1 and self._rate_line(l, on_patient=bool(share)):
++                by[(self._rate_group(l), l["year"], l["procedure_code"], l["pos_class"], component_of(l["modifiers_list"]))].append((l, share))
++        listed = {f.get("line_key") for f in self.findings.values()}
++        for groups in (self.second_rates, self.provider_gaps, self.old_schedule):       # (listed after the line rules)
++            listed.update(x[0]["line_key"] for group in groups.values() for x in group)
++        for worked_on in (self.pattern_lines, self.old_worked_lines):
++            listed.update(x["line_key"] for group in worked_on.values() for x in group)
++        for (_grp, year, code, _pos, _part), judged in by.items():
++            lines = [l for l, share in judged if not share]
++            if len(lines) < TIER_MIN_LINES:
++                continue
++            price, n = Counter(l["allowed_cents"] for l in lines).most_common(1)[0]
++            if n < FULL_SHARE * len(lines):
++                continue
++            own: dict[tuple, Counter] = defaultdict(Counter)        # what each product, and each plan of it, allows physicians
 +            for l in lines:
++                for k in self._product_keys(l, code):
++                    own[k][l["allowed_cents"]] += 1
++            in_full = {k for l in lines if l["allowed_cents"] == price for k in self._plan_keys(l)}
++            low = []
++            for l, share in judged:
 +                allowed, charge, worked = l["allowed_cents"], l["charge_cents"] or 0, l["line_key"] in self.worked_underpaid
 +                due = min(price, charge) if charge > 0 else price
-+                if not in_band(allowed / price, NP_BAND) or not short_enough(due - allowed, due):
++                if not in_band(allowed / price, NP_BAND) or not short_enough(due - allowed, due, 0 if share else None):
 +                    continue
 +                if not worked:
 +                    if self._gone(l) or l["line_key"] in self.answer_copies or l["line_key"] in listed or l["claim_key"] in self.void_claims:
 +                        continue
-+                    rate, _basis, r = self.usual_rate(l, code)
-+                    if rate and r and allowed < rate and short_enough(min(rate, due) - allowed, min(rate, due)):
-+                        continue            # (short of its usual amount too: the one-unit rule has judged it)
-+                    if (l["claim_filing_indicator"] or "").strip() not in products or self._own_plan_amount(l, code, allowed):
++                    plans, mine = self._plan_keys(l), [own[k] for k in self._product_keys(l, code) if k in own]
++                    if any(sum(c.values()) >= PRODUCT_MIN_LINES and c[allowed] >= 2 and c[allowed] * 3 >= sum(c.values()) * 2 for c in mine) \
++                            or (self._own_plan_amount(l, code, allowed) and abs(allowed - (self.usual_rate(l, code)[0] or 0)) > 1) \
++                            or (share and plans and not in_full.intersection(plans)) or self._at_medicare_fee(l, code, allowed):
 +                        self.ema_counts["physician_at_np_price_own_product"] += 1
 +                        self.ema_counts["physician_at_np_price_own_product_cents"] += due - allowed
 +                        self._retire(_fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), "physician_at_np_price_own_product")
 +                        continue
-+                low.append((l, allowed, due, worked))
-+            for l, allowed, due, worked in low:
++                low.append((l, allowed, due, worked, share))
++            for l, allowed, due, worked, share in low:
 +                if len(low) >= SECOND_RATE_MIN_LINES and not worked:
 +                    self.ema_counts["physician_at_np_price_routine"] += 1
 +                    self.ema_counts["physician_at_np_price_routine_cents"] += due - allowed
@@ -436,36 +481,28 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..16bb02ab7501d1641476231139b17e89
 +                    continue
 +                _adj, top, _pr, _carcs = self._line_carcs(l)
 +                who = self._plan_label(l, "short") or l["payer_group"]
++                self.retired.pop(_fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), None)       # (the one-unit rule may have let it go)
 +                self._emit("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal",
-+                           f"{code} allowed ${allowed/100:.2f}, the lower price for PAs and NPs, vs ${due/100:.2f} for a physician ({l['payer_group']})",
-+                           l, due, due - allowed, top, ",".join(self.rem.get(l["line_key"], [])) or None,
++                           f"{code} allowed ${allowed/100:.2f}, the lower price for PAs and NPs, vs ${due/100:.2f} for a physician "
++                           f"({l['payer_group']}){_on_pt_words(share)}", l, due, due - allowed, top, ",".join(self.rem.get(l["line_key"], [])) or None,
 +                           {"basis": f"{who} usual {year} rate for {code} where the claim as sent names a physician (n={len(lines)})"
 +                                     + (", capped at the line's charge" if due < price else ""),
-+                            "usual_share": round(n / len(lines), 3), "usual_n": len(lines), "clinician_by_837": "physician"})
++                            "usual_share": round(n / len(lines), 3), "usual_n": len(lines), "clinician_by_837": "physician",
++                            **({"to_patient": share} if share else {})})
 +
      def _settle_small_short(self) -> None:
          """The payments 3 to 5 percent (or $1 to $2) under the payer's usual amount (small_short, held back by
          _emit_underpaid): each is an item only where that amount is certain to be its price (_price_in_doubt). The others are
-@@ -10183,13 +10437,17 @@
-         settled = self.__dict__.pop("_counted_apart", None) or {}       # (_count_apart: their items leave by name here too)
+@@ -10184,6 +10464,9 @@
          doubt = self._price_in_doubt(cands) if cands else {}
          for l, allowed, r, one_off in cands:
--            why = doubt.get(l["line_key"])
-+            why, several = doubt.get(l["line_key"]), "units_billed" in one_off[10]
-+            if not why and several:
-+                self._emit(*one_off)        # (every other check is made: _settle_several_units)
+             why = doubt.get(l["line_key"])
++            if not why and "units_billed" in one_off[10]:
++                self._emit(*one_off)        # (what is allowed for several units is no price of one: _settle_several_units judged it)
 +                continue
              if not why:
                  self._emit_underpaid(l, allowed, r, one_off, old_schedule=False, certain=True)
                  continue
-             self.ema_counts[why] += 1
-             self.ema_counts[f"{why}_cents"] += one_off[7]
--            self.held_in_doubt[(r.get("key"), allowed)] += 1       # it still shows the amount is one the payer uses routinely
-+            if not several:
-+                self.held_in_doubt[(r.get("key"), allowed)] += 1   # it still shows the amount is one the payer uses routinely
-         self._retire_settled_days({**settled, **doubt})
- 
-     def _price_in_doubt(self, cands: list[tuple]) -> dict[str, str]:
 diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
 index 38955d35b1ea416f06c8fa3b084f987ab0b75255..4bd4c66601534ca9d7ce4cbaaf878c04c0245c3f 100644
 --- a/remitwatch/insurer_map.py
@@ -483,10 +520,10 @@ index 38955d35b1ea416f06c8fa3b084f987ab0b75255..4bd4c66601534ca9d7ce4cbaaf878c04
  PARTS = dict(zip(RATE_COMPONENTS, ("Whole service", "Reading only (26)", "Technical part only (TC)")))
  # (codes.pos_class gives the first two. The third is the surgery center's own claims, by ema_reports.is_facility_claim: a rule
 diff --git a/remitwatch/routes.py b/remitwatch/routes.py
-index 93a73d70b2ff76e89d03818870b297c98b494e36..424425edfd3b6de9410d0e53cd4d67dcaa436d76 100644
+index 93a73d70b2ff76e89d03818870b297c98b494e36..6b5e0fd9dfa0f8587bb32319f138fcc1ca37e9e9 100644
 --- a/remitwatch/routes.py
 +++ b/remitwatch/routes.py
-@@ -910,7 +910,15 @@
+@@ -910,7 +910,16 @@
          # a payment dispute says what the payer should have paid, and by how much it fell short (review routes-r2-6)
          paid, expected, short = _money(f.get("paid_cents") or 0), _money(f.get("expected_cents")), _money(f.get("shortfall_cents") or 0)
          v["rate_expected"], v["rate_shortfall"] = expected, short if f.get("shortfall_cents") else ""
@@ -494,19 +531,20 @@ index 93a73d70b2ff76e89d03818870b297c98b494e36..424425edfd3b6de9410d0e53cd4d67dc
 +        units = units_short(f)
          v["reason"] = v["reason"] or (
 +            f"{code} was billed for {units['billed']} units and allowed {_money(f.get('allowed_cents') or 0)}; at your usual "
-+            f"{_money(units['price'])} a unit it is {expected}. Please pay the units billed (underpaid by {short})."
++            f"{_money(units['price'])} a unit it is {expected}. Please {'allow' if (f.get('evidence') or {}).get('to_patient') else 'pay'} the "
++            f"units billed (underpaid by {short})."
 +            if route == "rate" and units else
-+            f"{code} was paid {paid}. The claim names a physician, and your price for one is {expected}. Please reprocess it at that "
-+            f"price (underpaid by {short})."
++            f"{code} was allowed {_money(f.get('allowed_cents') or 0)}. The claim names a physician, and your price for one is {expected}. "
++            f"Please reprocess it at that price (underpaid by {short})."
 +            if route == "rate" and physician_ask(f) else
              f"{code} was paid {paid}; your usual rate for it is {expected}. Please reprocess it at that rate (underpaid by {short})."
              if route == "rate" else
              f"{code} was paid {paid} on the earlier fee schedule; the current rate is {expected}. Please reprocess it at the current "
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index ed619af10f756a70becee8ee1c432e4d2a8d8d33..107d29c8f53132ad2bd4740754a0596456567aeb 100644
+index ed619af10f756a70becee8ee1c432e4d2a8d8d33..cf55d2576f8305698712b09fcd50e0c82a318e0c 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -7076,12 +7076,53 @@
+@@ -7076,12 +7076,55 @@
      return sorted(best.values(), key=lambda d: -(d["allowed"] or 0))
  
  
@@ -524,7 +562,8 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..107d29c8f53132ad2bd4740754a05964
 +
 +
 +def units_ask(f: dict) -> str | None:
-+    """What to ask the payer for on such a line: 'pay the 2 units of 17003 it left out, at its usual $5.00 a unit ($10.00)'."""
++    """What to ask the payer for on such a line: 'pay the 2 units of 17003 it left out, at its usual $5.00 a unit ($10.00)'. A line
++    wholly on the patient asks to allow them: who pays them is the new answer's to say."""
 +    u, code = units_short(f), f.get("procedure_code")
 +    if not u:
 +        return None
@@ -532,7 +571,8 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..107d29c8f53132ad2bd4740754a05964
 +    if u["allowed"] is None:
 +        return f"reprocess all {u['billed']} units of {code} {at} ({usd(f.get('expected_cents'))}{cap})"
 +    n = u["billed"] - u["allowed"]
-+    return f"pay the {n} unit{'' if n == 1 else 's'} of {code} it left out, {at} ({usd(f.get('shortfall_cents'))}{cap})"
++    verb = "allow" if _ev(f).get("to_patient") else "pay"
++    return f"{verb} the {n} unit{'' if n == 1 else 's'} of {code} it left out, {at} ({usd(f.get('shortfall_cents'))}{cap})"
 +
 +
 +def physician_ask(f: dict) -> str | None:
@@ -561,7 +601,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..107d29c8f53132ad2bd4740754a05964
      if "_short_check" in fx:
          return fx["_short_check"]
      f = fx["item"]
-@@ -7093,7 +7134,10 @@
+@@ -7093,7 +7136,10 @@
          facility = tot["several"] or bool(fx["ema"]["twins"]) or (f.get("pos_class") or "") == "facility"
          visit = str(f.get("procedure_code") or "").startswith("99")
          half = ratio is not None and 0.4 <= ratio <= 0.6
@@ -587,10 +627,27 @@ index f7e175a0baa0f93c322f3bbdc89ad5ff47df32ac..6fdedc895a64be59a6f0be6ca493876c
    MPPR_EXCESS:'Multiple-procedure reduction deeper than policy, or applied to an add-on code.',
    FEE_SKIM:'Payment fees withheld from the remittance (Zelis transaction fees, origination fees). Opt out: demand fee-free standard EFT.',
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 3dda56311d0cb151ec1d8c70385a98ff222b7180..e8ad972b89e9f540e88da7b9c767be9726b55f2b 100644
+index 3dda56311d0cb151ec1d8c70385a98ff222b7180..8a8aa7c767991a0daf81859fbab1c1b0466b3780 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -2108,6 +2108,19 @@
+@@ -2097,17 +2097,32 @@
+     billed = f.get("original_procedure_code") or f.get("billed_code")
+     ns = _mark(rows, "own_remit")
+     share = _on_patient(f)
++    # paid $0, all of the allowed amount on the patient's cost share (build 1): allowed short, never "paid short" (the check of
++    # 5 Dec, problem 12)
++    on_them, less = (f", all of it on the patient's {_share_kinds(share)}", "less, and paid $0.") if share else ("", "less.")
+     if f.get("signal") == part_cut.SIGNAL:
+         # cut in part as bundled (the owner's decision of 22 Dec 2026): never worded like an ordinary short payment
+         head = part_cut.head(f, usd, _refs(ns)) + (f" All of what was allowed is on the patient's {_share_kinds(share)}." if share else "")
+-    elif share:
+-        # paid $0, all of the allowed amount on the patient's cost share (build 1): allowed short, never "paid short" (the
+-        # check of 5 Dec, problem 12)
+-        head = (f"Allowed below its rate, all of it on the patient's {_share_kinds(share)}: {grp} allowed {usd(f.get('allowed_cents'))} "
+-                f"for {code} against its usual {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} less, and paid $0.")
++    elif share and not S.units_short(f) and not S.physician_ask(f):
++        head = (f"Allowed below its rate{on_them}: {grp} allowed {usd(f.get('allowed_cents'))} "
++                f"for {code} against its usual {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} {less}")
      elif f.get("category") == "downcoding" and billed and billed != code:
          head = (f"Paid at a lower level: billed {billed}, paid as {code} ({usd(f.get('paid_cents'))}) {_refs(ns)}, "
                  f"{usd(f.get('shortfall_cents'))} less than {billed} brings.")
@@ -598,19 +655,20 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..e8ad972b89e9f540e88da7b9c767be97
 +        # a line of several units: how many of them were allowed, and the price of one (never "17003 against its usual $60.00")
 +        u, most = S.units_short(f), S.units_most(f)
 +        usual = (f"against its usual {usd(f.get('expected_cents'))} ({usd(u['price'])} a unit{', up to the charge' if u['capped'] else ''}) "
-+                 f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} less.")
-+        head = (f"Paid short: {grp} allowed {u['allowed']} of the {u['billed']} units of {code} billed, {usd(f.get('allowed_cents'))} {usual}"
++                 f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} {less}")
++        lead = f"Allowed below its rate{on_them}" if share else "Paid short"
++        head = (f"{lead}: {grp} allowed {u['allowed']} of the {u['billed']} units of {code} billed, {usd(f.get('allowed_cents'))} {usual}"
 +                if u["allowed"] is not None else
-+                f"Paid short: {grp} allowed {usd(f.get('allowed_cents'))} for {u['billed']} units of {code} {usual}")
++                f"{lead}: {grp} allowed {usd(f.get('allowed_cents'))} for {u['billed']} units of {code} {usual}")
 +        head += f" {most[:1].upper()}{most[1:]}." if most else ""
 +    elif S.physician_ask(f):
-+        head = (f"Paid at the lower price for PAs and NPs: {grp} allowed {usd(f.get('allowed_cents'))} for {code}, and pays a physician "
-+                f"{usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} less. Its remittance names no clinician; the "
-+                "claim as sent names a physician.")
++        head = (f"{'Allowed' if share else 'Paid'} at the lower price for PAs and NPs{on_them}: {grp} allowed {usd(f.get('allowed_cents'))} "
++                f"for {code}, and pays a physician {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} {less} "
++                "Its remittance names no clinician; the claim as sent names a physician.")
      else:
          head = (f"Paid short: {grp} allowed {usd(f.get('allowed_cents'))} for {code} against its usual {usd(f.get('expected_cents'))} "
                  f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} less.")
-@@ -3398,11 +3411,24 @@
+@@ -3398,11 +3413,24 @@
              steps.append("Send it from EMA through the clearinghouse and keep the acceptance report (proof of timely filing).")
      elif route == "rate":
          chk = _short_check(conn, fx)
@@ -637,18 +695,19 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..e8ad972b89e9f540e88da7b9c767be97
              steps.append(f"The argument: {chk['text']}.")
          else:
              steps.append("Check first that no multiple-procedure reduction (a higher-valued procedure the same day) or facility rate (a "
-@@ -5184,7 +5210,9 @@
+@@ -5184,8 +5212,9 @@
          needs, argument = _appeal_needs(conn, f, fx)
          return f"appeal: {argument} It needs {', '.join(needs)}."
      if route == "rate":
 -        on = _on_patient(f)
-+        on, ask = _on_patient(f), S.units_ask(f) or S.physician_ask(f)
-+        if ask:
-+            return f"ask {f.get('payer_group') or 'the payer'} to {ask}."
-         return (f"ask {f.get('payer_group') or 'the payer'} to reprocess {f.get('procedure_code')} at its usual rate ({usd(f.get('expected_cents'))})."
+-        return (f"ask {f.get('payer_group') or 'the payer'} to reprocess {f.get('procedure_code')} at its usual rate ({usd(f.get('expected_cents'))})."
++        on, ask = _on_patient(f), S.units_ask(f) or S.physician_ask(f) or (f"reprocess {f.get('procedure_code')} at its usual rate "
++                                                                           f"({usd(f.get('expected_cents'))})")
++        return (f"ask {f.get('payer_group') or 'the payer'} to {ask}."
                  + (f" It allowed {usd(f.get('allowed_cents'))}, all of it on the patient's {_share_kinds(on)}." if on else ""))
      return None
-@@ -5464,8 +5492,9 @@
+ 
+@@ -5464,8 +5493,9 @@
      if f.get("category") in S.SHORT:
          chk = _short_check(conn, fx)
          if chk and chk["kind"] == "reduced":
@@ -660,7 +719,7 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..e8ad972b89e9f540e88da7b9c767be97
                      # a line on the patient says where its gap goes once reprocessed, as the rate route's steps do
                      ([_on_patient_words(f, grp)] if _on_patient(f) else [])
                      + ["Compare the payer's allowed amounts for the day's procedures on the remittance: the highest-valued one is paid in "
-@@ -5723,7 +5752,11 @@
+@@ -5723,7 +5753,11 @@
                        for k, w in (("medicare_cents", ""), ("payer_rate_cents", ", the patient's part included")))
          return (f"what Medicare allows for {code}{fee} less what the payer usually allows{usual}, times the {ev['lines']:,} payments that "
                  "rate was read on")
@@ -675,10 +734,10 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..e8ad972b89e9f540e88da7b9c767be97
      return f"{whose} less what it paid"
 diff --git a/tests/test_physician_paid_the_pa_price.py b/tests/test_physician_paid_the_pa_price.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba6d9a98eb
+index 0000000000000000000000000000000000000000..2106589bfca90bf0fc3317e23fc75a2c0b59264a
 --- /dev/null
 +++ b/tests/test_physician_paid_the_pa_price.py
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,424 @@
 +"""A physician's visit paid at the lower price for physician assistants and nurse practitioners, by an insurer whose remittances never
 +name the clinician.
 +
@@ -698,14 +757,16 @@ index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import appeals, routes, selfcheck, story  # noqa: E402
++from remitwatch import appeals, detect, routes, selfcheck, story, x12_837  # noqa: E402
 +from remitwatch.actions import apply_status  # noqa: E402
 +from remitwatch.detect import _fid  # noqa: E402
-+from tests.test_plan_rates import DR, NR, claim, pcn, reversal, types  # noqa: E402
++from remitwatch.mpfs import medicare_amount  # noqa: E402
++from tests.test_plan_rates import DR, NR, claim, many, pcn, reversal, types  # noqa: E402
 +from tests.test_short_payments_of_several_units import count, failed, nameless, sent_as  # noqa: E402
 +from tests.test_sizes_and_rates import DOC, NP, World, sv  # noqa: E402
 +
 +CIGNA = {"payer": "CIGNA HEALTHCARE", "payer_id": "CIGNA"}
++HUMANA = {"payer": "HUMANA MEDICARE ADVANTAGE", "payer_id": "61101"}
 +TODAY = "2026-06-15"
 +SHORT = "signal='UNDERPAID_VS_OWN_RATE'"
 +ROUTINE = "physician_at_np_price_routine"
@@ -728,17 +789,37 @@ index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba
 +    world.store.close()
 +
 +
-+def one(i: int, allowed: str, code: str = "99213", charge: str = "160.00", units: str = "1", cas: str = "", dos: str = "20260401", **kw) -> str:
++@pytest.fixture
++def on_patient_rated(monkeypatch):
++    """The rule for lines the payer put wholly on the patient switched on (detect.ON_PATIENT_RATE), whatever the release holds."""
++    monkeypatch.setattr(detect, "ON_PATIENT_RATE", True)
++
++
++def one(i: int, allowed: str, code: str = "99213", charge: str = "160.00", units: str = "1", cas: str = "", dos: str = "20260401",
++        cfi: str = "CI", **kw) -> str:
 +    """A claim of one line paid at `allowed`, naming no clinician."""
 +    co = f"{float(charge) - float(allowed):.2f}"
-+    return nameless(claim(i, sv(code, charge, allowed, allowed, units, cas or f"CAS*CO*45*{co}~", dos), charge, allowed, cfi="CI", dos=dos, **kw))
++    return nameless(claim(i, sv(code, charge, allowed, allowed, units, cas or f"CAS*CO*45*{co}~", dos), charge, allowed, cfi=cfi, dos=dos, **kw))
 +
 +
-+def visits(w, start: int, n: int, allowed: str, npi: str | None, day: str = "20260420", code: str = "99213", **kw) -> None:
++def on_patient(i: int, allowed: str = "68.00", **kw) -> str:
++    """The same visit with all of the allowed amount on the patient's deductible, so paid $0."""
++    line = sv("99213", "160.00", "0.00", allowed, "1", f"CAS*PR*1*{allowed}~CAS*CO*45*{160 - float(allowed):.2f}~")
++    return nameless(claim(i, line, "160.00", "0.00", cfi="CI", **kw))
++
++
++def visits(w, start: int, n: int, allowed: str, npi: str | None, day: str = "20260420", code: str = "99213", payer: dict = CIGNA, **kw) -> None:
 +    """`n` such claims, sent under the clinician `npi` (None: no claim as sent is on file)."""
-+    w.remit([one(start + k, allowed, code, **kw) for k in range(n)], day, **CIGNA)
++    w.remit([one(start + k, allowed, code, **kw) for k in range(n)], day, **payer)
 +    for k in range(n if npi else 0):
 +        sent_as(w, start + k, npi, code)
++
++
++def in_kentucky(w) -> None:
++    """Every claim as sent names a Kentucky office (a product's price is its office's state's)."""
++    x12_837.ensure_schema(w.store.conn)
++    w.store.conn.execute("UPDATE claims_837 SET billing_state = 'KY'")
++    w.store.conn.commit()
 +
 +
 +# =============================================================================================== what is listed
@@ -780,11 +861,11 @@ index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba
 +
 +
 +@pytest.mark.parametrize("what", ["no claim as sent", "another year", "a price of its own", "a small difference", "far below", "drug", "facility",
-+                                  "several units", "taken back", "copy", "after another payer"])
++                                  "several units", "units on the claim only", "taken back", "copy", "after another payer", "voided"])
 +def test_lines_left_alone(w, what):
 +    """A line nothing says who gave; the price of another year; a line paid $75.00 (6 percent under: no PA's price) or $64.00 (20 percent); a
-+    drug, whose price hangs on nobody's degree; a surgery center's line; several units; a payment taken back since; an answer delivered
-+    twice (one item); and an answer after another payer."""
++    drug, whose price hangs on nobody's degree; a surgery center's line; several units, on the remittance or on the claim alone; a payment
++    taken back since; an answer delivered twice (one item); an answer after another payer; and one to a claim the practice voided."""
 +    listed = 0
 +    if what == "no claim as sent":
 +        visits(w, 900, 1, "68.00", None, "20260520")
@@ -806,6 +887,15 @@ index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba
 +        for start, n, allowed, npi in ((300, 40, "17.00", NP), (350, 12, "20.00", DOC)):
 +            visits(w, start, n, allowed, npi, code="96900", charge="60.00")
 +        visits(w, 900, 1, "34.00", DOC, code="96900", charge="120.00", units="2")
++    elif what == "units on the claim only":
++        for start, n, allowed, npi in ((300, 40, "17.00", NP), (350, 12, "20.00", DOC), (900, 1, "17.00", DOC)):
++            visits(w, start, n, allowed, npi, code="96900", charge="60.00", units="" if start == 900 else "1")
++        w.store.conn.execute("UPDATE lines_837 SET units = 2, charge_cents = 6000, line_seq = 1, patient_control_number = ? WHERE claim_837_key = 's900'",
++                             (pcn(900),))
++        w.store.conn.commit()
++    elif what == "voided":
++        w.remit([one(900, "68.00").replace("*11~NM1*QC", "*11*8~NM1*QC")], "20260520", **CIGNA)
++        sent_as(w, 900, DOC)
 +    elif what == "taken back":
 +        visits(w, 900, 1, "68.00", DOC, "20260520")
 +        w.remit([nameless(reversal(900, "99213", "160.00", "68.00", cfi="CI"))], "20260601", **CIGNA)
@@ -834,14 +924,182 @@ index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba
 +    w.store.close()
 +
 +
-+def test_a_product_that_pays_no_physician_the_full_price_is_only_counted(w):
-+    """Twelve physicians' visits at $80.00 were on Cigna's PPO claims. On its HMO claims (filing indicator HM) two were allowed $68.00 and
-+    none more: that product's own price, a contract question."""
-+    w.remit([one(900 + k, "68.00").replace("*CI*PC", "*HM*PC") for k in range(2)], "20260520", **CIGNA)
-+    for k in range(2):
-+        sent_as(w, 900 + k, DOC)
++def test_a_line_another_rule_lists_is_one_item(w):
++    """The visit was charged the fee of 99214 and paid as 99213: that item asks for the higher level's price, this line's lower price with it."""
++    visits(w, 300, 30, "120.00", DOC, code="99214", charge="220.00")
++    visits(w, 900, 1, "68.00", DOC, "20260520", charge="220.00")
++    w.run(today=TODAY)
++    rows = w.rows(f"patient_control_number='{pcn(900)}'")
++    assert [r["signal"] for r in rows] == ["DOWNCODE_CHARGE"], [r["title"] for r in rows]
++
++
++def test_too_few_lines_behind_the_usual_amount_prove_the_physicians_price_all_the_same(tmp_path, kind):
++    """Twelve physicians' visits at $80.00 and three NPs': the $80.00 is Cigna's usual amount, with too few lines behind it for a line of a
++    clinician nobody names. Twelve lines by physicians are enough for a physician's."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    visits(w, 100, 3, "68.00", NP)
++    visits(w, 200, 12, "80.00", DOC)
++    visits(w, 900, 1, "68.00", DOC, "20260520")
 +    det = w.run(today=TODAY)
-+    assert not w.rows(SHORT) and count(det, "physician_at_np_price_own_product") == (2, 2400), dict(det.ema_counts)
++    assert w.one(SHORT)["patient_control_number"] == pcn(900) and not failed(det), failed(det)
++    w.store.close()
++
++
++def test_a_products_price_made_by_its_pas_lines_is_no_physicians(tmp_path, kind):
++    """Cigna's usual amount is the $80.00. On its HMO claims three NPs' visits were allowed $68.00: beside them a visit at $68.00 that names
++    nobody looks paid the HMO's own price. The claim names a physician."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    visits(w, 200, 24, "80.00", DOC)
++    visits(w, 100, 3, "68.00", NP, cfi="HM")
++    visits(w, 900, 1, "68.00", DOC, "20260520", cfi="HM")
++    in_kentucky(w)
++    det = w.run(today=TODAY)
++    row = w.one(SHORT)
++    assert row["ev"].get("clinician_by_837") == "physician" and row["finding_id"] not in det.retired, det.retired
++    w.store.close()
++
++
++@pytest.mark.parametrize("most", [NP, DOC], ids=["most lines are NPs'", "most lines are physicians'"])
++def test_85_percent_of_medicares_fee_is_no_physicians_price(tmp_path, kind, most):
++    """An Advantage plan pays by Medicare's fee schedule. 85 percent of the fee is right for a PA or NP, and an unnamed line at it is read
++    as theirs; the claim as sent names a physician for this one. The weekly audit does not call the item settled."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    fee = medicare_amount("2026", "KY", "99213")
++    full, lower = f"{fee / 100:.2f}", f"{round(fee * 0.85) / 100:.2f}"
++    plan = dict(payer=HUMANA, cfi="16")
++    visits(w, 100, 40 if most == NP else 3, lower, NP, **plan)
++    visits(w, 200, 12 if most == NP else 30, full, DOC, **plan)
++    visits(w, 900, 1, lower, DOC, "20260520", **plan)
++    in_kentucky(w)
++    det = w.run(today=TODAY)
++    row = w.one(SHORT)
++    gap = fee - round(fee * 0.85)
++    assert (row["patient_control_number"], row["shortfall_cents"]) == (pcn(900), gap)
++    assert ("clinician_by_837" in row["ev"]) == (most == NP) and not failed(det), failed(det)
++    # the three NPs' own visits are paid right and counted so (where most are theirs, the 85 percent is the usual amount itself)
++    assert count(det, "paid_medicare_fee") == ((0, 0) if most == NP else (3, 3 * gap)), dict(det.ema_counts)
++    said = selfcheck.self_audit(w.store.conn, today=TODAY, force=True)
++    assert (said["precision"]["possible_waste"], said["coverage"]["missed"], said["gaps_n"], said["wasted_n"]) == (0, 0, 0, 0), said
++    w.store.close()
++
++
++def test_medicares_own_fee_is_a_physicians_price(tmp_path, kind):
++    """The plan pays its physicians a fifth more than Medicare's fee. One physician's visit was allowed the fee itself, which is near a
++    PA's share of the plan's price by chance: paid by the published schedule, and counted."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    fee = medicare_amount("2026", "KY", "99213")
++    full = round(fee / 0.84)
++    plan = dict(payer=HUMANA, cfi="16")
++    visits(w, 100, 40, f"{round(full * 0.85) / 100:.2f}", NP, **plan)
++    visits(w, 200, 12, f"{full / 100:.2f}", DOC, **plan)
++    visits(w, 900, 1, f"{fee / 100:.2f}", DOC, "20260520", **plan)
++    in_kentucky(w)
++    det = w.run(today=TODAY)
++    assert not w.rows(SHORT) and count(det, "physician_at_np_price_own_product") == (1, full - fee), dict(det.ema_counts)
++    w.store.close()
++
++
++def test_a_line_of_a_review_someone_worked_stays_there(tmp_path, kind):
++    """Six unnamed visits at $68.00 beside Cigna's usual $80.00 are one question for the owner, who asked it. Then the NPs' visits come in,
++    and $68.00 is the usual amount. Two of the six are physicians' by their claims: they stay on that review, with no second item."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    visits(w, 200, 24, "80.00", DOC)
++    visits(w, 300, 4, "68.00", None, "20260422")
++    visits(w, 900, 2, "68.00", DOC, "20260422")
++    det = w.run(today=TODAY)
++    review = w.one("signal='SECOND_RATE'")
++    assert len(review["ev"]["line_keys"]) == 6 and not w.rows(SHORT) and count(det, ROUTINE) == (0, 0)
++    apply_status(w.store.conn, review["finding_id"], "appealed", "Asked Cigna about the six", actor="owner", at="2026-06-16T15:00:00+00:00")
++    visits(w, 400, 60, "68.00", NP, "20260618")
++    det = w.run(today="2026-06-20")
++    assert not w.rows(SHORT), [r["title"] for r in w.rows(SHORT)]
++    assert len(w.one("signal='SECOND_RATE'")["ev"]["line_keys"]) == 6 and not failed(det), failed(det)
++    w.store.close()
++
++
++def test_a_product_that_pays_physicians_the_lower_price_is_only_counted(w):
++    """The twelve physicians' visits at $80.00 were on Cigna's commercial claims. On its HMO claims (filing indicator HM) two were allowed
++    $68.00: two items, as two lines are no price of a product for any other short payment. A third shows the HMO's own price for
++    physicians, a contract question: all three are counted."""
++    for k in range(3):
++        sent_as(w, 900 + k, DOC)
++    in_kentucky(w)
++    w.remit([one(900 + k, "68.00", cfi="HM") for k in range(2)], "20260520", **CIGNA)
++    det = w.run(today=TODAY)
++    assert len(w.rows(SHORT)) == 2 and count(det, "physician_at_np_price_own_product") == (0, 0), dict(det.ema_counts)
++    w.remit([one(902, "68.00", cfi="HM")], "20260601", **CIGNA)
++    det = w.run(today=TODAY)
++    assert not w.rows(SHORT) and count(det, "physician_at_np_price_own_product") == (3, 3600) and not failed(det), failed(det)
++
++
++@pytest.mark.parametrize("most_of_cignas", ["68.00", "60.00"], ids=["the same lower price", "another amount"])
++def test_the_amount_of_an_employers_plan(tmp_path, kind, most_of_cignas):
++    """An employer's plan at Cigna pays the visit at $68.00, on a schedule of its own. A physician's visit at $68.00 under no plan's number
++    may be that plan's, and is counted. Where $68.00 is also what Cigna itself pays its PAs and NPs, the plan's equal amount says nothing,
++    and the visit is an item."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    visits(w, 100, 40, most_of_cignas, NP)
++    visits(w, 200, 12, "80.00", DOC)
++    plan = dict(group="EMP100", cfi="CI")
++    w.remit([nameless(c) for c in many(300, 24, "99214", "220.00", "130.00", cfi="CI") + many(330, 24, "17003", "12.00", "5.00", cfi="CI")
++             + many(400, 24, "99213", "160.00", "68.00", **plan) + many(430, 24, "99214", "220.00", "100.00", **plan)
++             + many(460, 24, "17003", "12.00", "3.00", **plan)], "20260420", **CIGNA)
++    visits(w, 900, 1, "68.00", DOC, "20260520")
++    det = w.run(today=TODAY)
++    assert det.splits, "the plan's schedule is read apart"
++    mine = [r for r in w.rows(SHORT) if r["patient_control_number"] == pcn(900)]
++    if most_of_cignas == "68.00":
++        assert len(mine) == 1 and mine[0]["shortfall_cents"] == 1200, dict(det.ema_counts)
++    else:
++        assert not mine and count(det, "physician_at_np_price_own_product") == (1, 1200), dict(det.ema_counts)
++    w.store.close()
++
++
++def test_a_line_of_a_repricing_request_is_left_there(tmp_path, kind):
++    """Cigna raised its PAs' and NPs' price from $68.00 to $69.00 in January. A physician's visit priced at last year's $68.00 is one line of
++    the request to reprice the year's visits: no second item beside it."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (NP, "85.00", NR, 40))
++    w.remit([one(300 + k, "68.00", dos="20251110") for k in range(40)], "20251120", **CIGNA)
++    w.remit([one(400 + k, "69.00", dos="20260201") for k in range(40)], "20260220", **CIGNA)
++    w.remit([one(500 + k, "81.00", dos="20260201") for k in range(12)], "20260220", **CIGNA)
++    for k in range(12):
++        sent_as(w, 500 + k, DOC)
++    visits(w, 900, 1, "68.00", DOC, "20260520")
++    det = w.run(today=TODAY)
++    asked = w.one("signal='OLD_FEE_SCHEDULE'")
++    assert not w.rows(SHORT) and len(asked["ev"]["line_keys"]) == 1, (w.rows(SHORT), asked["ev"])
++    assert not failed(det), failed(det)
++    w.store.close()
++
++
++@pytest.mark.parametrize("plan", [None, "TESTGRP77", "TESTGRP88"], ids=["no plan named", "a plan that pays physicians in full", "another plan"])
++def test_a_physicians_visit_on_the_patients_deductible(w, on_patient_rated, plan):
++    """All of the $68.00 is on the deductible: short all the same, the patient's to pay or the payer's (the owner's rule for any short
++    payment). Under a plan that was not seen to allow a physician the $80.00, the amount may be that plan's own: counted."""
++    visits(w, 880, 1, "80.00", DOC, "20260501", group="TESTGRP77")
++    w.remit([on_patient(900, group=plan)], "20260520", **CIGNA)
++    sent_as(w, 900, DOC)
++    det = w.run(today=TODAY)
++    if plan == "TESTGRP88":
++        assert not w.rows(SHORT) and count(det, "physician_at_np_price_own_product") == (1, 1200), dict(det.ema_counts)
++        return
++    row = w.one(SHORT)
++    assert row["title"] == ("99213 allowed $68.00, the lower price for PAs and NPs, vs $80.00 for a physician (Cigna), all of it on the "
++                            "patient's deductible")
++    assert (row["shortfall_cents"], row["ev"]["to_patient"], row["ev"]["usual_n"]) == (1200, {"deductible": 6800}, 13), row["ev"]
++    assert not failed(det), failed(det)
++    said = story.explain(w.store.conn, row["finding_id"], today=TODAY)["verdict"]["sentence"]
++    assert ("Allowed at the lower price for PAs and NPs, all of it on the patient's deductible: Cigna allowed $68.00 for 99213, and pays a "
++            "physician $80.00") in said and "$12.00 less, and paid $0. Its remittance names no clinician" in said, said
++    told = " ".join(story.next_step(w.store.conn, row["finding_id"], today=TODAY)["steps"])
++    assert "put all of it on the patient's deductible" in told, told
 +
 +
 +# =============================================================================================== what the insurer does as a rule
@@ -894,7 +1152,7 @@ index 0000000000000000000000000000000000000000..5a4096bfa89009c601eddccb5c1643ba
 +        assert words in letter, (words, letter)
 +    assert "No multiple-procedure reduction" not in letter
 +    asked = routes.values(w.store.conn, f, {}, {}, {"route": "rate", "action": ""}, None, False, TODAY)["reason"]
-+    assert asked == ("99213 was paid $68.00. The claim names a physician, and your price for one is $80.00. Please reprocess it at that "
++    assert asked == ("99213 was allowed $68.00. The claim names a physician, and your price for one is $80.00. Please reprocess it at that "
 +                     "price (underpaid by $12.00).")
 +
 +
@@ -1077,10 +1335,10 @@ index 0000000000000000000000000000000000000000..ac6f598b795367ac14d38a92756ed6da
 +    assert c.execute("SELECT SUM(lines) FROM imap_uses WHERE use = 'second'").fetchone()[0] == 60
 diff --git a/tests/test_short_payments_of_several_units.py b/tests/test_short_payments_of_several_units.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda7064bb8e112
+index 0000000000000000000000000000000000000000..6388be88081ef751f62d68113dbf9c3b640ffd02
 --- /dev/null
 +++ b/tests/test_short_payments_of_several_units.py
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,732 @@
 +"""A line of several units, paid short of the payer's own price per unit.
 +
 +The rule for short payments read lines of one unit only, so a line of two units or more paid short was on no list: twelve
@@ -1092,7 +1350,6 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +test runs on both kinds of store: the server's file and the serverless image held in memory."""
 +from __future__ import annotations
 +
-+import json
 +import os
 +import sys
 +
@@ -1100,13 +1357,13 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import appeals, routes, selfcheck, story  # noqa: E402
++from remitwatch import appeals, detect, routes, selfcheck, story  # noqa: E402
 +from remitwatch.actions import apply_status  # noqa: E402
 +from remitwatch.detect import _fid  # noqa: E402
 +from remitwatch.mpfs import medicare_amount  # noqa: E402
 +from remitwatch.x12_837 import DDL as DDL_837  # noqa: E402
 +from tests.test_own_limit_on_the_pages import HOSTS  # noqa: E402
-+from tests.test_plan_rates import DR, NR, claim, pcn, reversal, types  # noqa: E402
++from tests.test_plan_rates import DR, NR, claim, pcn, reversal, types, visit  # noqa: E402
 +from tests.test_sizes_and_rates import DOC, NP, World, clean, clm, paid, sv  # noqa: E402
 +from tests.test_step_from_evidence import _env, _says  # noqa: E402, F401
 +
@@ -1132,9 +1389,21 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +    world.store.close()
 +
 +
++@pytest.fixture
++def on_patient_rated(monkeypatch):
++    """The rule for lines the payer put wholly on the patient switched on (detect.ON_PATIENT_RATE), whatever the release holds."""
++    monkeypatch.setattr(detect, "ON_PATIENT_RATE", True)
++
++
 +def several(i: int, n: int, allowed: str, code: str = "17003", each: float = 12.00, **kw) -> str:
 +    """A claim with one line of `n` units, charged `each` a unit and paid at `allowed` for all of them."""
 +    return paid(i, code, f"{n * each:.2f}", allowed, units=str(n), **kw)
++
++
++def on_patient(i: int, n: int, allowed: str, code: str = "17003", each: float = 12.00, **kw) -> str:
++    """The same line with all of the allowed amount on the patient's deductible, so paid $0."""
++    line = sv(code, f"{n * each:.2f}", "0.00", allowed, str(n), f"CAS*PR*1*{allowed}~CAS*CO*45*{n * each - float(allowed):.2f}~", kw.get("dos", "20260401"))
++    return claim(i, line, f"{n * each:.2f}", "0.00", **kw)
 +
 +
 +def count(det, name: str) -> tuple[int, int]:
@@ -1191,6 +1460,74 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +    assert (row["expected_cents"], row["shortfall_cents"]) == (1800, 600)
 +    assert row["title"] == "17003 x 4: allowed $12.00, usual $18.00 ($5.00 a unit, capped at the line's charge)"
 +    assert "capped at the line's charge" in row["ev"]["basis"]
++    said = story.explain(w.store.conn, row["finding_id"], today=TODAY)["verdict"]["sentence"]
++    step = story.next_step(w.store.conn, row["finding_id"], today=TODAY)
++    assert "against its usual $18.00 ($5.00 a unit, up to the charge)" in said, said
++    assert step["action"] == "Ask Anthem / BCBS to reprocess all 4 units of 17003 at its usual $5.00 a unit ($18.00, up to the line's charge)."
++    assert "$5.00 a unit for the 4 units of 17003, up to the line's charge, less" in step["expected_basis"], step["expected_basis"]
++
++
++def test_units_left_out_of_a_line_on_the_patients_deductible(w, on_patient_rated):
++    """Ten of twelve units allowed, all of it on the deductible: the two left out are short all the same, the patient's to pay or the payer's
++    once the deductible is met (the owner's rule for a line of one unit). The words ask the payer to allow them, not to pay them."""
++    w.remit([on_patient(900, 12, "50.00")], "20260520")
++    det = w.run(today=TODAY)
++    row = w.one(SHORT)
++    assert row["title"] == ("17003: allowed 10 of the 12 units billed at Anthem / BCBS's usual $5.00 a unit, all of it on the patient's "
++                            "deductible")
++    assert (row["expected_cents"], row["shortfall_cents"], row["ev"]["to_patient"]) == (6000, 1000, {"deductible": 5000})
++    assert row["work_state"] == "work_now" and not failed(det), failed(det)
++    said = story.explain(w.store.conn, row["finding_id"], today=TODAY)["verdict"]["sentence"]
++    assert ("Allowed below its rate, all of it on the patient's deductible: Anthem / BCBS allowed 10 of the 12 units of 17003 billed, $50.00 "
++            "against its usual $60.00 ($5.00 a unit)") in said and "$10.00 less, and paid $0." in said, said
++    step = story.next_step(w.store.conn, row["finding_id"], today=TODAY)
++    assert step["action"] == "Ask Anthem / BCBS to allow the 2 units of 17003 it left out, at its usual $5.00 a unit ($10.00).", step["action"]
++    assert "put all of it on the patient's deductible" in " ".join(step["steps"])
++    told = letter(row)
++    for words in ("Please allow every unit billed at that amount, or send the plan's written limit on units for this code.",
++                  "Requested action: reprocess at the expected allowed amount of $60.00, with the member's cost share"):
++        assert words in told, (words, told)
++    f = dict(row, evidence=row["ev"])
++    asked = routes.values(w.store.conn, f, {}, {}, {"route": "rate", "action": ""}, None, False, TODAY)["reason"]
++    assert asked.endswith("Please allow the units billed (underpaid by $10.00)."), asked
++
++
++def test_a_line_on_the_patient_is_left_alone_while_that_rule_is_held(w, monkeypatch):
++    monkeypatch.setattr(detect, "ON_PATIENT_RATE", False)
++    w.remit([on_patient(900, 12, "50.00")], "20260520")
++    det = w.run(today=TODAY)
++    assert not w.rows(SHORT) and not failed(det), failed(det)
++
++
++def test_a_line_on_the_patient_has_no_dollar_floor_and_waits_for_a_certain_price(w, on_patient_rated):
++    """Four units allowed $19.20 of $20.00, on the deductible: 80 cents, 4 percent. Listed once the payer's price is shown on both sides
++    of the visit's day; the same line paid by the payer is under the dollar a payment has to be short by."""
++    w.remit([on_patient(900, 4, "19.20", dos="20260502"), several(901, 4, "19.20", dos="20260502")], "20260520")
++    det = w.run(today=TODAY)
++    assert not w.rows(SHORT) and count(det, "small_short_other_day") == (1, 80)
++    w.remit(clean(141, 2, "17003", "12.00", "5.00", dos="20260510"), "20260525")
++    w.run(today=TODAY)
++    row = w.one(SHORT)
++    assert (row["patient_control_number"], row["shortfall_cents"]) == (pcn(900), 80)
++
++
++def test_a_line_on_the_patient_at_its_own_plans_amount_is_only_counted(w, on_patient_rated):
++    """Another visit under the same group number was allowed $4.00 for one unit: four units at $16.00 on the deductible are that plan's
++    price, as one unit is. The same line under no plan's number is short."""
++    w.remit([visit(890, "17003", "12.00", "4.00", group="TESTGRP77")], "20260510")
++    w.remit([on_patient(900, 4, "16.00", group="TESTGRP77"), on_patient(901, 4, "16.00")], "20260520")
++    det = w.run(today=TODAY)
++    assert [r["patient_control_number"] for r in w.rows(SHORT) if r["ev"].get("units_billed")] == [pcn(901)]
++    assert count(det, "several_units_own_price") == (1, 400), dict(det.ema_counts)
++
++
++def test_the_deductible_line_answered_again_in_full_closes_the_item(w, on_patient_rated):
++    w.remit([on_patient(900, 12, "50.00")], "20260520")
++    w.run(today=TODAY)
++    w.remit([on_patient(900, 12, "60.00")], "20260610")
++    det = w.run(today="2026-06-20")
++    left = [r for r in w.rows(SHORT) if not r["stale"] and r["status"] in ("open", "in_progress") and r["work_state"] == "work_now"]
++    assert not left and not failed(det), ([(r["title"], r["work_state"], r["state_rule"]) for r in left], failed(det))
 +
 +
 +def test_the_units_come_from_the_claim_where_the_remittance_gives_none(w):
@@ -1234,6 +1571,16 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +    row = w.one(SHORT)
 +    assert (row["patient_control_number"], row["shortfall_cents"], row["ev"]["units_billed"]) == (pcn(900), 200, 10)
 +    assert count(det, "small_short_other_day") == (0, 0) and not failed(det), failed(det)
++
++
++def test_a_small_one_is_never_judged_as_one_units_price(w):
++    """Ten units allowed $48.00 on an HMO claim, and three HMO visits where one unit of the code was allowed $48.00 (a price of their own):
++    what one unit was allowed there says nothing of ten."""
++    w.remit(clean(300, 3, "17003", "60.00", "48.00", cfi="HM", dos="20260410"), "20260501")
++    w.remit([several(900, 10, "48.00", cfi="HM", dos="20260502")], "20260520")
++    w.remit(clean(141, 2, "17003", "12.00", "5.00", dos="20260510"), "20260525")
++    det = w.run(today=TODAY)
++    assert w.one(SHORT)["patient_control_number"] == pcn(900) and not det.ema_counts.get("paid_product_own_amount"), dict(det.ema_counts)
 +
 +
 +# =============================================================================================== what is counted apart
@@ -1285,7 +1632,7 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +        w.remit([claim(330, line, "800.00", "320.00")], "20260420")
 +        w.remit([reversal(330, "88305", "800.00", "320.00").replace("**-1~", "**-4~")], "20260425")
 +    elif proof == "with a modifier":
-+        w.remit([several(330, 4, "320.00", "88305", 200.00, mods="26")], "20260420")
++        w.remit([several(330, 4, "320.00", "88305", 200.00, mods="50")], "20260420")
 +    elif proof == "by its price":
 +        w.remit([claim(330, line, "800.00", "320.00")], "20260420")
 +    w.remit([several(900, 4, "210.00", "88305", 200.00)], "20260520")
@@ -1465,6 +1812,21 @@ index 0000000000000000000000000000000000000000..1777a5171ff0a9b2bb334bfec7fda706
 +
 +DOC2, DR2 = "1888888887", "1*OTHER*ODA"
 +HUMANA = dict(payer="HUMANA MEDICARE ADVANTAGE", payer_id="61101")
++
++
++def test_a_clinicians_own_amount_of_the_year_before(tmp_path, kind):
++    """January's first visits are held to last year's price. Anthem paid one physician $3.50 a unit on twelve of last year's visits: four units
++    at $14.00 in January are at that amount, one question for the owner. Another physician's are short."""
++    w = World(tmp_path, kind)
++    types(w, (DOC, "100.00", DR, 1), (DOC2, "100.00", DR2, 70))
++    before = dict(dos="20251210")
++    w.remit(clean(100, 24, "17003", "12.00", "5.00", **before) + clean(140, 12, "17003", "12.00", "3.50", npi=DOC2, prov=DR2, **before)
++            + [several(130, 10, "50.00", **before)], "20251220")
++    w.remit([several(900, 4, "14.00", npi=DOC2, prov=DR2, dos="20260105"), several(901, 4, "14.00", dos="20260105")], "20260115")
++    det = w.run(today="2026-01-20")
++    assert w.one(SHORT + " AND service_date LIKE '2026%'")["patient_control_number"] == pcn(901)
++    assert count(det, "several_units_routine") == (1, 600), dict(det.ema_counts)
++    w.store.close()
 +
 +
 +@pytest.mark.parametrize("whose", ["tier", "level", "discount", "product"])

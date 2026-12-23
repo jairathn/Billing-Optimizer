@@ -1,3 +1,32 @@
+5357fcf6e3c4faea5d93763892c47cbff7940820 66cece4d77f2b1cf87d6e1f2e193f83b6a4f520b
+Ask gives Open and Expired as Who & what and Payers & rates draw them
+
+The same two names and the same two amounts on each row and in the total, in
+both tables of Payers & rates. The part "expired_of_them" inside the open
+money is gone, and with it the note to take it off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+66cece4d77f2b1cf87d6e1f2e193f83b6a4f520b a8e33dd073ffc0e397b4d06b1a2b99cd76521875
+Who & what and Payers & rates: what expired stands apart from what is open
+
+Both pages called money past every date to ask for it "Open". Open is now
+what can still be asked for, and Expired stands beside it as a figure of its
+own: in the tables, the totals, the bars, the cells, the order of the rows
+and the exports, on Payers & rates by clinician too, and on the Downcoding
+page's panels and Progress by payer, which read the same figures. The two add
+up to the old figure.
+
+Every figure opens the list of its own items. The page asks for the list by
+what the figure counts (the figure parameter of /api/findings), so the list
+holds the same items and the same dollars. Before, the list under Who & what
+left out the months chosen and read the year from another column, and a click
+on a row or a cell it could not be narrowed by changed nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a8e33dd073ffc0e397b4d06b1a2b99cd76521875 30e317e6c79fb70f78c4891c112862b81a0c0b6c
 The self-regulation learns of every killed cycle, whoever found it
 

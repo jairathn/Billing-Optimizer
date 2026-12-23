@@ -1,3 +1,22 @@
+2a395ff23e03b347c5e80b921ebd397e76ab7086 c05dc8ff5ecf958c6a1b4be0b91c6d0206e384ec
+List the bills left wholly on the patient that only Medicaid could still pay
+
+A service the first payer allowed and paid nothing on, all of it on the
+patient, was only counted where the second insurer is Medicaid. It is an
+item now, like every other second insurer's, at the share left and at
+most Medicaid's own usual price for the code where one is on file; where
+none is, the item says so. A price of $1 or less is counted apart
+(snb_medicaid_pays_nothing). A share beside the first payer's payment
+stays counted (snb_medicaid_second).
+
+No word of such an item sends anyone to the patient, its limit is the
+Medicaid plan's own (Indiana's managed plans with their last day), and
+the plan's answer closes it whichever name EMA gives the plan. The weekly
+check reads the same bills the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 c05dc8ff5ecf958c6a1b4be0b91c6d0206e384ec 30e317e6c79fb70f78c4891c112862b81a0c0b6c
 Keep the last good run's takebacks until a run is saved whole
 

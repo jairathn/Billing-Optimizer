@@ -1,3 +1,17 @@
+b0686e31594a086a518d4841fd9bbca9ed2161a7 48d49a39ae2628aa918d638a435b125606457807
+A physician's line at the PAs' price is read by whose line it is
+
+The rule no longer passes over a line the one-unit rule let go: a product's
+price made by its PAs' and NPs' lines, 85 percent of Medicare's fee, or too few
+lines behind the usual amount say nothing of a physician's line. It leaves alone
+a line that is on a list already, also in a repricing request or a review
+someone worked, and a line at its own product's price for physicians or at
+Medicare's published fee. Both new readings take a line the payer left wholly to
+the patient as the rule for one unit does: only once that rule is switched on.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 48d49a39ae2628aa918d638a435b125606457807 779191ad7d6ff64a3a055c25d1c6594e5f181837
 A physician's line paid the PAs' price is an item, by the claim as sent
 

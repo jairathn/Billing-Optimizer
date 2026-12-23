@@ -1,0 +1,81 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index a33a0daa83d59713baadda95c0446f95ab27f3b9..21fd3415a333492c58a276529bbe65435c82f9a4 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -9880,9 +9880,10 @@
+           it, put it on the patient while it paid the rest of the claim, or refused it, an item of its own (a post-op visit, a G2211 and a
+           charge of $1 or less aside: nothing to ask for on their own). The rule for whole refused claims lets such a claim go, as every
+           service of it is paid or listed elsewhere; what the first payer left of those it paid is what this payer was asked for;
+-        - a service refused as a duplicate (DUP_CARCS), or a G2211 refused, on a claim answered as if by the first payer: the rules for a
+-          first payer's own refusals read neither (the first payer's payment is no earlier answer of this payer's, and what it left of a
+-          G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so answered are those rules' items already.
++        - a service refused as a duplicate (DUP_CARCS, or CO-151 with M86, payment already made), or a G2211 refused, on a claim answered as
++          if by the first payer: the rules for a first payer's own refusals read neither (the first payer's payment is no earlier answer of
++          this payer's, and what it left of a G2211 is this payer's to pay, whatever its policy for the code). Its other refusals so
++          answered are those rules' items already.
+         A payer that itself answered the service as first payer refused a copy of its own answer, never a share; Medicaid's refusals are
+         read apart (_second_share_denied); and a claim the practice voided asks for nothing. The claim rule leaves a service whose lines
+         are items of their own (run_claim_rules), so one refusal is never two: a claim whose services the first payer put wholly on the
+@@ -9902,7 +9903,8 @@
+                 continue
+             if st == "4":
+                 claims.setdefault(x["claim_key"], []).append(x)
+-            elif x.get("service_date") and (top := self._line_carcs(x)[1]) and (top in DUP_CARCS or x["procedure_code"] == "G2211"):
++            elif x.get("service_date") and (top := self._line_carcs(x)[1]) and (top in DUP_CARCS or x["procedure_code"] == "G2211" or (
++                    top == "151" and "M86" in {*self.rem.get(x["line_key"], ()), *self.claim_rem.get(x["claim_key"], ())})):
+                 copies.append(x)
+         bills = {bill_of(x["patient_control_number"]) for x in copies} | {bill_of(xs[0]["patient_control_number"]) for xs in claims.values()}
+         firsts: dict[tuple, list] = defaultdict(list)       # (bill, code paid or billed, date) -> the lines on which a payer answered it as first payer
+diff --git a/tests/test_next_payer_refuses_the_share.py b/tests/test_next_payer_refuses_the_share.py
+index e6bd37aee9bc752c84c6db61b0591eb3a194c3bf..d850f4400382775c4aabd2665a4ab3d3650884dd 100644
+--- a/tests/test_next_payer_refuses_the_share.py
++++ b/tests/test_next_payer_refuses_the_share.py
+@@ -39,8 +39,8 @@
+ 
+ 
+ def answers(w, lines, *, on="2026-05-20", status="4", payer=CIGNA, n=8, check=208):
+-    remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, status=status,
+-          claims=[{"pcn": F.claim_id(n), "last": ME[0], "first": ME[1], "lines": lines}])
++    return remit(w.s, trace=F.check_no(check), paid_on=on, payer=payer, status=status,
++                 claims=[{"pcn": F.claim_id(n), "last": ME[0], "first": ME[1], "lines": lines}])
+ 
+ 
+ def ema(w, *more):
+@@ -113,6 +113,37 @@
+     assert live(w) == SHARE and missed(w) == [], (live(w), missed(w))
+ 
+ 
++@pytest.mark.parametrize("status", ["4", "2", "1"])
++def test_a_payment_already_made_is_no_payment_of_the_share(w, status):
++    """Cigna refused the visit saying payment was already made for it (CO-151 with remark M86). Blue Cross's $90 is the payment on the
++    bill, and none of Cigna's: the $30 is still Cigna's to pay."""
++    first_payer(w, 8)
++    tk = answers(w, [refused(reason="151")], status=status)
++    w.conn.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, code) SELECT transaction_key, claim_key, line_key, 'line', 'M86' "
++                   "FROM lines WHERE transaction_key = ?", (tk,))
++    w.conn.commit()
++    w.run(TODAY)
++    assert live(w) == [("DENIED_FREQUENCY", "99213", "Cigna", "work_now", 3000)], live(w)
++
++
++def test_a_refused_claim_the_practice_voided_asks_for_nothing(w):
++    first_payer(w, 8)
++    tk = answers(w, [refused()])
++    w.conn.execute("UPDATE claims SET claim_frequency_code = '8' WHERE transaction_key = ?", (tk,))
++    w.conn.commit()
++    w.run(TODAY)
++    assert live(w) == [], live(w)
++
++
++def test_a_token_line_of_the_refused_claim_holds_nothing_back(w):
++    """The claim to Cigna carries a quality code charged a cent, which Blue Cross's remittance does not name: nobody asks for that cent, and
++    the visit's share is listed."""
++    first_payer(w, 8)
++    answers(w, [refused(), (S, "G8427", 0.01, 0, [("CO", "16", 0.01)], {})])
++    w.run(TODAY)
++    assert live(w) == SHARE, live(w)
++
++
+ def _visit_and_g2211(w):
+     first_payer(w, 8, lines=[(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
+                              (S, "G2211", 20, 12, [("CO", "45", 4), ("PR", "2", 4)], {"allowed_cents": 1600})])

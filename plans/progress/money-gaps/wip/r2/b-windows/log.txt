@@ -1,3 +1,40 @@
+a5f060e66de5a619a105700944c210de8439bbf7 9776a8c4f140d7e8f272941a0cd4f05f81d2b4e0
+The drawer of an expired item says what to check when a longer window may still cover it
+
+It said "Nothing can be recovered". Its verdict now ends with the longer window's words, its next step is the check (how to tell, what
+to do if the window covers it and what if it does not) with the buttons that do it, dated by that window. Once a person presses
+Started, the step is the appeal under that window at once, not after the next analysis.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9776a8c4f140d7e8f272941a0cd4f05f81d2b4e0 2b36b07f45c63eeaf78e596dcf6d212ac93e82fe
+An item past its window can be faxed under the payer's longer one, once a person says it covers it
+
+An expired item with a longer window beside it was refused by the send ("its filing window closed"), and so was one a person had
+started since. The send now asks once whether the longer window covers it, in the item's own words, and takes a yes, or a Started
+or Sent from after the shorter window closed, for the answer. It is never sent in bulk. The letter names the longer window, and a
+packet built before the shorter one closed is built again, or the payer would file it as late. An item open only under a later
+window of its own is no longer refused either, and a payer that files no faxed request is never sent one past the item's own day.
+A Started item is dated by the longer window at once, before the next analysis.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2b36b07f45c63eeaf78e596dcf6d212ac93e82fe e4493f86cabdd5a099834eb2c11212f343c45fec
+Say when a longer window of the payer's may still cover an expired item
+
+Some payers have two filing windows and the remittance does not say which one covers an item (Aetna gives most plans 180 days and
+a fully insured plan in Kentucky or Indiana 2 years). The rules date the item by the shorter one, and it is filed as expired. Each
+rule that names a longer window now names it as data too (codes.LONGER_WINDOWS): its length, what it is for, the fact that decides
+it and how a biller finds that out. An expired item nobody worked or closed is saved with the last day of that window
+(findings.longer_until, longer_kind), counted with its dollars (expired_longer), listed by the filter "longer", and named in both
+exports. It stays expired and no date the rules use changes. Once a person starts or sends it, the longer window is the item's own
+later one, and its letter names it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 e4493f86cabdd5a099834eb2c11212f343c45fec 1f43f12e1dc59dfedbd419d38ed80495b4063654
 Hold every item to a dollar by what it asks for
 
