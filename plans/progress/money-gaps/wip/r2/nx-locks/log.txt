@@ -1,3 +1,27 @@
+9acb941b684c8c954dd7b54158b48d73136a4d87 10294a4dd38951b2c09052ca1b5e86ae55aef1c1
+Ask: what a second trial got wrong about insurers is answered by the insurers tool [skip ci]
+
+A Sonnet-level model answered 20 more questions about an invented practice: 15 right (9 of them could be clearer), 4 incomplete or
+misleading, 1 wrong. What came from the insurers tool:
+- An insurer's name that fits several plans was refused. It gives each plan's own figures now, and with a code or a service what they come
+  to together.
+- How many payments a price rests on is said with its year ("22 of 22 payments for services of 2026"), and for a price list's price that
+  they are every plan's on it. The units and the dollars of the 12 months say so in their names.
+- A percent stands under what it is of: where a price is held to the practice's own charge, the report's column of Medicare's fee gives
+  the percent of that fee, and the note says the rest.
+- A price read in the year before stands beside that year's fee, not this year's.
+- "What changed" says of an insurer with no payments last year whether its prices were one amount all this year, and between which months.
+  Medicare is no longer among those nobody can tell.
+- One code at every insurer names what is paid to insurers too small for a row, and gives the lowest and highest price of the other ways it
+  is billed.
+- A code that was only ever paid as several units at once says so, instead of "0 payments".
+- The one table of every price has a second one: what is not in it, and why.
+- The words for the comparison ("Medicare's fee, or your own charge where that is lower") are in the answer, and so is that an allowed
+  amount includes the patient's part.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 10294a4dd38951b2c09052ca1b5e86ae55aef1c1 350fd69fa2f88aaebc54efc7ff61fd3d5aac1a4d
 A file made again in one answer takes the first one's place [skip ci]
 

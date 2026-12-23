@@ -1,5 +1,5 @@
 diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
-index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..0dfa1b8c6afebcf33e0681eae64c56c4e7b92dcb 100644
+index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..938b72c774e138099a2ff76db251dd0f73ad1e43 100644
 --- a/plans/HANDOFF.md
 +++ b/plans/HANDOFF.md
 @@ -5,8 +5,7 @@
@@ -8,16 +8,16 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..0dfa1b8c6afebcf33e0681eae64c56c4
  
 -Last updated: 22 Dec 2026, 23:00 UTC (the "Now" block: release 3, the owner's eight answers, goes live; the Vercel site is being
 -retired).
-+Last updated: 23 Dec 2026, 02:00 UTC (the "Now" block: the insurer map's own pages and a wider Ask go live).
++Last updated: 23 Dec 2026, 05:40 UTC (the "Now" block: the insurer map's own pages and a wider Ask go live).
  
  ## 00. Two sessions take turns (read this first, every time you resume)
  
-@@ -33,7 +32,97 @@
+@@ -33,7 +32,114 @@
    `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
    for the measure, takes about an hour more (`plans/tools/world3/README.md`).
  
 -### Now (22 Dec 2026, 23:00 UTC, session on `claude/epic-davinci-imb6tj`): release 3, the owner's eight answers
-+### Now (23 Dec 2026, 02:00 UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's own pages, and a wider Ask
++### Now (23 Dec 2026, 05:40 UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's own pages, and a wider Ask
 +
 +**Start here.** Release 3 (the next block) is live since 22 Dec, 22:55 UTC, as `c44a32c5`. This release adds the Insurers page and lets Ask
 +answer any question about insurers. It goes to main as one commit on `c44a32c5` once every check passed; /api/health says whether the server
@@ -51,17 +51,21 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..0dfa1b8c6afebcf33e0681eae64c56c4
 +- The model is Claude Sonnet 5.5, as before. `REMITWATCH_CHAT_MODEL=claude-sonnet-5-6` changes it: the code is ready for it, but nobody has
 +  tried it live (there is no API key in the session's container). It cannot say what a contract promises: no fee schedule is on file.
 +
-+**Three older faults, live until this release:**
-+- Ask's free queries could read a column or a table they are meant to refuse (patients' names where REMITWATCH_SHOW_PHI hides them), by a join
-+  written with USING or NATURAL. Such a join is refused now, and a hidden table is refused even where no column of it is named.
-+- A change a person saved while an analysis was running could be undone without a word: in the last third of a run the status went back to
-+  what it was and the note was gone. The save now looks at what people write once more, right before it writes (ARCHITECTURE.md,
-+  "Detection": `Detector._changed_meanwhile`; tests/test_press_during_run.py). On the private copy no change was lost this way, but it holds
-+  only two changes made by people. If a biller says "I marked that already", look at the item's history: the line of their change is there.
++**Older faults, live until this release:**
++- Ask's free queries could read what they are meant to refuse, where REMITWATCH_SHOW_PHI hides patients' names: those names, by a join
++  written with USING or NATURAL; the notes billers typed, by their copies in the words of an item's state, an Undo, a report, the decision
++  log and a spot check; and a plan's group number and name. All of it is refused now, and a hidden table also where no column of it is named.
++- A change a person saved in the last third of an analysis was undone without a word (the status back to what it was, the note gone), or it
++  made the analysis fail. The save now looks at what people write once more, right before it writes (ARCHITECTURE.md, "Detection":
++  `Detector._changed_meanwhile`; tests/test_press_during_run.py). On the private copy no change was lost this way, but it holds only two
++  changes made by people. If a biller says "I marked that already", look at the item's history: the line of their change is there.
++- An analysis that was stopped or killed while it saved could leave an item that was getting a new id without its history and faxes, and the
++  next one could close again what a person had put back to work. They move with the save now, not before it.
 +- People who opened the site in the same second held each other up: each request worked Today's figures out for itself, all at the same time.
 +  On the private copy four at once waited 17 to 40 seconds and a dozen over 100, where one alone waits 1.2. One is worked out at a time now,
 +  and everyone who asked before it began takes its answer (`api._Together`): two and a half seconds for a dozen. The Insurers page's answers
 +  take turns too.
++- The Calculator's surgery-center view failed in a new practice's first weeks.
 +
 +**How the map is made:** ARCHITECTURE.md, "The insurer map". In short: after an analysis is saved, `insurer_map.refresh` builds eight tables
 +from the finished run in 12 to 17 seconds, with detection's own reading of a price, and checks its lines and dollars against the store before
@@ -81,9 +85,15 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..0dfa1b8c6afebcf33e0681eae64c56c4
 +with a test that failed before it. The worst: an answer that listed an earlier payment again counted twice, a second insurer's payment read
 +as a price, and a physician's price read from visits that named nobody. Then the map was worked out a second time by a script that shares no
 +code with it (`scripts/check_insurer_map.py` on the branch `im-7`; it goes to `plans/tools/insurer_map/`): every class of difference between
-+the two was judged, and one was a mistake of the map's, now fixed.
++the two was judged, and one was a mistake of the map's, now fixed. Last, three fresh readers tried to break the newest changes by running
++them: the home screen's turns held; Ask's guard and the save did not, and what they found is closed, each with a test.
 +
-+**The checks:** (the four environments are running; the counts come here.)
++**The checks:** the whole suite (26,640 tests) in the four environments on the code of this release: 26,599 passed, 40 skipped and one that is
++expected to fail on Python 3.13 with a recent SQLite, on 3.13 with the pinned libraries and on 3.12 with SQLite 3.45. On 3.11 with SQLite 3.40.0
++the 433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. The two node
++checks, the Insurers page's own check (217 values) and its layout in Chromium (16), and the privacy scans on the release tree: clean. A whole
++analysis on the private copy gave the same items, amounts, states and events as release 3's code, with no failed step, and the map's own checks
++of its lines and dollars against the store missed nothing.
 +
 +**Known, and left:**
 +- An insurer whose remittances never name the clinician: detection still reads its physicians' and its PAs' and NPs' payments as one price, so
@@ -93,17 +103,24 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..0dfa1b8c6afebcf33e0681eae64c56c4
 +- A price an insurer changes inside a year shows as "Price now" once the new amount is the usual one of the year (one price of 442 on the
 +  private copy).
 +- Free questions to Ask can read the raw contract classes, for anyone signed in, as before.
-+- An analysis that a person's change meets at the wrong moment can still stop with "database is locked" before its save; the next cycle does
-+  it again and nothing is lost. The cure is to end the old view after each temporary table: about 45 places, each to be checked.
++- A person's change at the wrong moment before the save can still make an analysis stop, or skip one of its steps, with "database is locked"
++  (`ema_errors` in the run's manifest names the step). Nothing is lost: their change asks for another analysis, which does it again. The cure
++  is the next release (below).
 +- On a phone the tables of the sheet, the clinicians and the lines scroll sideways. Only Chromium was tried.
 +- The page makes no claim about the law and none about a clinician's network status. The prices are what was paid, not what a contract says.
 +
 +**Next, in this order:**
++- A small release of its own, on the branch `nx-locks` (made from this release's tree; saved on the work branch under
++  `plans/progress/money-gaps/wip/r2/`). Two things. No step of an analysis is skipped because people save while it runs (`store.Connection`,
++  one place for all of them). And what two trials of Ask showed: a Sonnet-level model answered 24 questions about an invented practice with this
++  release's tools, 8 right, 13 unclear, incomplete or misleading, 3 wrong, and most of it came from what a tool told it. With the first trial's
++  answers in the tools it was asked 20 more: 15 right (9 of them could be clearer), 4 incomplete or misleading, 1 wrong. The second trial's
++  answers are being written there; then come the four environments, the comparison on the private copy and the scans.
 +- The owner's answer on the 11 bills left wholly to the patient's deductible with Medicaid as the second insurer (asked on 22 Dec; Claude
 +  recommended listing them). They are counted, not listed (`snb_medicaid_second_whole`).
 +- The practice's contract fee schedules, when the owner has them: until then the page shows what is paid, not what was agreed.
 +- Payments of several units short of the usual amount, and payments a payer took back in part: both counted, on no list (the next block).
-+- The rest of "database is locked" (above), and detection for an insurer that never names the clinician.
++- Detection for an insurer that never names the clinician (above).
 +- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
 +- What the block below lists as known and left still stands.
 +
@@ -111,7 +128,7 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..0dfa1b8c6afebcf33e0681eae64c56c4
  
  **Start here.** The owner answered every question of the block below on 22 Dec, and release 3 builds the answers. It goes to main as one
  commit once every check passed (the owner's rule: "Release when all checks pass"); /api/health says whether the server runs it. The next
-@@ -97,7 +186,7 @@
+@@ -97,7 +203,7 @@
    weekly check); a lump withheld after a reversal that carried nothing forward (two items for the first 35 days); a second lesion $10
    under its half beside a first one paid in full (closed).
  
