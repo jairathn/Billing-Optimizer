@@ -1,0 +1,67 @@
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 415efa830ddb0601a9036aefe4d32de70413c95c..e260a6c8e563a0b615af816093a384a542b6ed24 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -757,7 +757,7 @@
+     resolved:'Paid. Nothing more to do.', lost:'Lost: the payer upheld its decision.', dismissed:'Let go.'}[f.status];
+   // a closed window: nothing to send, so no send button and no letter; unless a longer window of the payer's may still cover
+   // the item (f.longer, states.longer_mark), which a person checks first
+-  const lw = waiting ? null : f.longer, shut = !waiting && !lw && !!due && due < today;
++  const lw = f.longer, shut = !waiting && !lw && !!due && due < today;
+   // an item already sent, paid or let go: its filing date is history, not an alarm
+   const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
+     : lw ? `<span class="muted">Window closed ${longDate(due)}</span>` : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
+diff --git a/tests/longer_window_page.js b/tests/longer_window_page.js
+index 15e19c7489d0aa06de8c0b5283086bacec2f61ba..9c6195e1c855e627be303889c099d01799b45974 100644
+--- a/tests/longer_window_page.js
++++ b/tests/longer_window_page.js
+@@ -69,7 +69,7 @@
+   const pick = async (f, value) => { const x = await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall' });
+     const s = x.v.querySelector(`select[data-f="${f}"]`); s.value = value; s.onchange(); const n = ctx.state.filt.worklist; return { state: n.state, status: n.status, deadline: n.deadline }; };
+   out.options = l.v.querySelector('select[data-f="deadline"]').querySelectorAll('option').map(o => [o.attrs.value, o.text, 'selected' in o.attrs]);
+-  out.to = { week: await pick('deadline', 'week'), any: await pick('deadline', ''), waiting: await pick('state', 'waiting'), expired: await pick('state', 'expired') };
++  out.to = { week: await pick('deadline', 'week'), any: await pick('deadline', ''), closed: await pick('deadline', 'expired'), waiting: await pick('state', 'waiting'), expired: await pick('state', 'expired') };
+   const w = await list({}), s = w.v.querySelector('select[data-f="deadline"]');
+   s.value = 'longer'; s.onchange(); const n = ctx.state.filt.worklist; out.to.longer = { state: n.state, status: n.status, deadline: n.deadline };
+   // the chosen kind of work says what to do
+@@ -86,6 +86,11 @@
+   // a payer whose expired items have no longer window: its Expired list, and the filter's own
+   out.none = { expired: said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall', payer: 'Cigna' })),
+     longer: said(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', payer: 'Cigna' })) };
++  // the visit notes' batch, on a site joined to EMA: offered over Work now's appeals, never over these
++  const joined = ctx.state.meta.modmed, batch = async f => !!(await list(f)).v.querySelector('#emaBatch');
++  ctx.state.meta.modmed = true;
++  out.batch = { work: await batch({ kind: 'note' }), longer: await batch({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', kind: 'note' }) };
++  ctx.state.meta.modmed = joined;
+   // the panel of one marked item: the due date beside its name, the next step's box, and the box shown when the story cannot be told
+   const r = await got('/api/findings/' + fid), x = await got('/api/findings/' + fid + '/explain'), f = r.finding;
+   out.due = plain(ctx.panelDue(f, x));
+diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
+index cff9091bb67309ff5642aef8f1c4d99f6d201b69..58ead57b854bc64360a93395fa0663ad0a2a85e2 100644
+--- a/tests/test_longer_window_pages.py
++++ b/tests/test_longer_window_pages.py
+@@ -464,6 +464,7 @@
+     # its rows are work: Start, and Started or Sent for the ticked ones, never a fax for all of them at once
+     assert got["start"] == "Start" and got["bulk"] == ["in_progress", "appealed", "dismissed", "open"]
+     assert out["work"]["bulk_fax"] and out["work"]["everything"] and not got["bulk_fax"] and not got["everything"]
++    assert out["batch"] == {"work": True, "longer": False}              # nor all their visit notes at once
+     assert got["kinds"] and all(k.startswith("Check first whether the longer window covers it") for k in got["kinds"])
+     assert out["kind_line"] and out["kind_line"][0].startswith("What to do: Check first whether the longer window covers it")
+     assert out["start_longer"] == {"asked": [], "ids": sorted(ids)}
+@@ -480,6 +481,7 @@
+     assert not out["none"]["longer"]["rows"] and out["none"]["longer"]["link"]["text"] == "0 of them may still be inside a longer window", out["none"]
+     # the choice carries its state with it, and leaving either leaves both
+     assert out["to"] == {"week": {"state": "todo", "status": "all", "deadline": "week"}, "any": {"state": "expired", "status": "all", "deadline": ""},
++                         "closed": {"state": "expired", "status": "all", "deadline": "expired"},
+                          "waiting": {"state": "waiting", "status": "all", "deadline": ""}, "expired": {"state": "expired", "status": "all", "deadline": "longer"},
+                          "longer": {"state": "expired", "status": "all", "deadline": "longer"}}
+     # the panel: closed on the day the row says, a longer one maybe open; the step is the check, its buttons do the work
+@@ -489,7 +491,7 @@
+     assert "expected back" not in out["box"]["text"] and "At stake $120.00" in out["box"]["text"]
+     own = out["plain_box"]["text"]
+     assert own.count(AETNA_WORDS) == 1 and out["plain_box"]["letter"] and "Nothing to send" not in own
+-    assert "What to do if it covers this item: Appeal with the visit note" in own
++    assert "What to do if it covers this item: Appeal with the visit note" in own and "Window closed Sep 6, 2026" in own and "File by" not in own, own
+ 
+ 
+ # ----------------------------------------------------------------------------------------------------------------------- Ask

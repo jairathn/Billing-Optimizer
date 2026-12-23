@@ -1,3 +1,47 @@
+aa4939b413a7020c0384ae3c4e467126f50a0eef 1e9cc2a1ee7190540a7b0fc28411856c77c87e6a
+A test: a deductible beside a service nobody answered stays the claim's own item [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e9cc2a1ee7190540a7b0fc28411856c77c87e6a 9b55997c1ad49e7afde2079bb0827361856626bc
+The older test of a second payer's $0 answer: a whole claim it refused is an item, done [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9b55997c1ad49e7afde2079bb0827361856626bc 09f4c3341fd950e6001088c9ee9f1291902c2bac
+Tests: a line nobody asks for on its own holds no refused share back [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+09f4c3341fd950e6001088c9ee9f1291902c2bac f6c5c449b707526b3b22cbc6a3f9bb4ddf8ccbee
+A payer that paid as if first and took it back early is still to be asked for its share [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f6c5c449b707526b3b22cbc6a3f9bb4ddf8ccbee 075a0dbd8773af553fbc867d7b86db92cee14867
+A claim's own reason is no reason for a line with an adjustment of its own: a test [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+075a0dbd8773af553fbc867d7b86db92cee14867 1d535554d89710a8d3cddb7d1cf598ec59e7839d
+A refused share is one item, and a first payer's own money is no second payer's [skip ci]
+
+What a second reader proved of the rule for a next payer's refused share, each with a test:
+- the claim's own item and the line's item no longer hold the same share twice
+- a claim's item a person works keeps the share, and a refusal after their work is seen
+- a remittance that names no payer, or a refused line with no code, no longer stops the run
+- a reason given for the claim as a whole is read as its lines' reason
+- a later payment by the first payer itself is no second payer's payment
+- an answer a payer took back before the refusal is no answer the refusal copies
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 1d535554d89710a8d3cddb7d1cf598ec59e7839d 6d8a4bda35552473866ea1c06fa7f8cd75f149ad
 A payment EMA took off again pays no refused share [skip ci]
 

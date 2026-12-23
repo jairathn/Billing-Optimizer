@@ -1,3 +1,9 @@
+b2b17711c917594c8cb917e23bc07dfa5c180cd8 053266acc09e811e672a7b9a66d2e5e637255454
+The page walk covers a payer with no longer window; the guide says exactly which items need a remittance date
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 053266acc09e811e672a7b9a66d2e5e637255454 cf32b8ec1ddd828e0c56791cab1de72e66f73c24
 A fax goes until the day its item's row shows, and the longer window's tests hold each of its rules
 

@@ -1,8 +1,487 @@
+8cddcd9ed3df4003dcfcf3a22b00a75159b38d3a fcd72f4d577601b40bc55f44b5a26cfd2e6c80fb
+Both rule versions rise for the rest of the owner's list [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fcd72f4d577601b40bc55f44b5a26cfd2e6c80fb 02d694a50d53a961bccccb7c9e01e83c9188fdf9 c9eedf3d4a84649ae83a81ff489979d17228093b
+Merge branch 'b-pages' into rel-b
+
+# Conflicts:
+#	remitwatch/ask_rates.py
+#	remitwatch/static/index.html
+
+02d694a50d53a961bccccb7c9e01e83c9188fdf9 f6f451c4091e8840c25c2709ecb8d85b37ce6919 b94d449fe0719e0e8dd4670c90142765cd0d7356
+Merge branch 'b-map' into rel-b
+
+f6f451c4091e8840c25c2709ecb8d85b37ce6919 7edd2e6833b0daff3be3407ece3c83a0c1661a19 aa4939b413a7020c0384ae3c4e467126f50a0eef
+Merge branch 'b-refused' into rel-b
+
+7edd2e6833b0daff3be3407ece3c83a0c1661a19 6ad5f527051cd0c1fdd6604c9a87ba071d2ce706 b2b17711c917594c8cb917e23bc07dfa5c180cd8
+Merge branch 'b-windows' into rel-b
+
+# Conflicts:
+#	remitwatch/api_chat.py
+
+6ad5f527051cd0c1fdd6604c9a87ba071d2ce706 4ec65f71bf92565177680820b91df188c62f465e 620dfa0ce71f1c5c241e5b523ed2443799b6a6a0
+Merge branch 'b-second' into rel-b
+
+# Conflicts:
+#	remitwatch/appeals.py
+
+4ec65f71bf92565177680820b91df188c62f465e a3750f4c3b6eaaee2f1d1d78125816d52314a219 517d979be38b40dfea6870536f8294b6d068b33b
+Merge branch 'b-rates' into rel-b
+
+c9eedf3d4a84649ae83a81ff489979d17228093b f23d077d0c57aef113f6883f734ee970068d0b94
+The Overview's tiles and the weekly summary say what expired apart
+
+Appealable and Correctable billing errors on the Overview held what is past
+every date to ask for it. They leave it out now and name it beside what is
+left, and Identified leakage says how much of it expired. "Due in 30 days"
+says "date passed", because that figure goes by the item's own date. The
+weekly summary's Items by status gives what expired a row of its own, so To
+do, Started and Sent hold only what can still be asked for. Ask says the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+aa4939b413a7020c0384ae3c4e467126f50a0eef 1e9cc2a1ee7190540a7b0fc28411856c77c87e6a
+A test: a deductible beside a service nobody answered stays the claim's own item [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+620dfa0ce71f1c5c241e5b523ed2443799b6a6a0 374091b82deb4fd50b226ecdd32176770f911609
+A part taken back asks once for a service billed on two bills
+
+The service of a payment taken back in part can have been billed again on another
+bill of the patient. Where that bill's answer has an open item of its own (a short
+payment, or a denial since), that item is the work, as it is for a payment taken back
+in full, and the part taken is counted under other_item. A payment made on another
+bill of the patient now closes the item also where that bill had a takeback of its own.
+What a claim's services are left above their usual amounts explains the cut of another
+one whichever of them the takeback is counted on. Tests for the parts no test held:
+the claim's limit that closes before the dispute's, a later procedure's own share, a
+withholding beyond what the new payment added, an entry before the takeback, and money
+given back that two items share.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b94d449fe0719e0e8dd4670c90142765cd0d7356 40954e480243447ad011fce9c2e3abf0e48a1faa
+The insurer map: a test that a price all the payments say rests on everybody's [skip ci]
+
+The other direction of the mend for prices read on known physicians alone: where all the payments agree, or fewer than five are to a known
+physician, the people behind the price are everybody's.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b2b17711c917594c8cb917e23bc07dfa5c180cd8 053266acc09e811e672a7b9a66d2e5e637255454
+The page walk covers a payer with no longer window; the guide says exactly which items need a remittance date
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e9cc2a1ee7190540a7b0fc28411856c77c87e6a 9b55997c1ad49e7afde2079bb0827361856626bc
+The older test of a second payer's $0 answer: a whole claim it refused is an item, done [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9b55997c1ad49e7afde2079bb0827361856626bc 09f4c3341fd950e6001088c9ee9f1291902c2bac
+Tests: a line nobody asks for on its own holds no refused share back [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+09f4c3341fd950e6001088c9ee9f1291902c2bac f6c5c449b707526b3b22cbc6a3f9bb4ddf8ccbee
+A payer that paid as if first and took it back early is still to be asked for its share [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+40954e480243447ad011fce9c2e3abf0e48a1faa a3750f4c3b6eaaee2f1d1d78125816d52314a219
+The insurer map: five mistakes a second calculation of it found [skip ci]
+
+- What a second insurer pays, sent with a first one's claim status, no longer takes the place of an answer left to the patient: the visit
+  stays in the year's money.
+- Nor does an entry that takes an earlier payment back. Only one that takes that answer back does.
+- A drug's doses are counted also where the insurer sends its modifier in the code's own field ("J3301 JZ").
+- A price read on the payments to known physicians alone, because all together agree on none, rests on their patients alone: one person's
+  payments no longer pass for eleven people's, on a plan's own price or its price list's.
+- A visit listed again on a claim stored before the store kept what the claim took off counts once too.
+
+The map's version is 2, so the next analysis fills its tables again. No table and no column changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f6c5c449b707526b3b22cbc6a3f9bb4ddf8ccbee 075a0dbd8773af553fbc867d7b86db92cee14867
+A claim's own reason is no reason for a line with an adjustment of its own: a test [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+075a0dbd8773af553fbc867d7b86db92cee14867 1d535554d89710a8d3cddb7d1cf598ec59e7839d
+A refused share is one item, and a first payer's own money is no second payer's [skip ci]
+
+What a second reader proved of the rule for a next payer's refused share, each with a test:
+- the claim's own item and the line's item no longer hold the same share twice
+- a claim's item a person works keeps the share, and a refusal after their work is seen
+- a remittance that names no payer, or a refused line with no code, no longer stops the run
+- a reason given for the claim as a whole is read as its lines' reason
+- a later payment by the first payer itself is no second payer's payment
+- an answer a payer took back before the refusal is no answer the refusal copies
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+053266acc09e811e672a7b9a66d2e5e637255454 cf32b8ec1ddd828e0c56791cab1de72e66f73c24
+A fax goes until the day its item's row shows, and the longer window's tests hold each of its rules
+
+- the send reads an appeal's later window from the item itself (late_until), whatever rule put the item where it is: an appeal
+  sent again after its fax failed was refused as closed while its row showed a later window open
+- pieces that changed nothing are gone: the variant of a rule before its date (it names the same longer window), the state beside
+  the rule that filed the item, Medicare's crossovers (none of these payers is Medicare), the bulk test before the bulk rule
+- tests for what no test held: a Started from before the closing, a decision in EMA's note on a contract question, a note of the
+  send the payer already answered, an authorization the claim carried, a claim answered again (as the same claim, as a new one, by
+  another of the payer's products), a limit from the service that ended first, a window the table does not name, the same words in
+  every list of filing dates
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cf32b8ec1ddd828e0c56791cab1de72e66f73c24 a5f060e66de5a619a105700944c210de8439bbf7
+The pages, the export and Ask show the expired items a longer window may still cover, and the archive keeps them
+
+The Worklist's row says what to check and until when, the line of the expired items counts them with their dollars, and a filing
+date choice lists them. Ask counts and names them from the same reading, in days. A bill stays out of the archive while such a
+window is open.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+517d979be38b40dfea6870536f8294b6d068b33b 8c3d1912b971ddd25417b71984bca7a1c227d195
+The insurer map's paragraph says which lines detection prices
+
+One test of the charge as a cap instead of two: the one kept checks the
+title too, which is what a price above the charge would have got wrong.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1d535554d89710a8d3cddb7d1cf598ec59e7839d 6d8a4bda35552473866ea1c06fa7f8cd75f149ad
+A payment EMA took off again pays no refused share [skip ci]
+
+EMA had posted a second payer's payment that no remittance on file carries, and took it off again: the share it had paid is owed again.
+The rule read what was posted and not what was taken off, so two such shares were on no list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+374091b82deb4fd50b226ecdd32176770f911609 76fa02ffa94493303ab885ad0db4d3cf07415e2c
+List a payment taken back in part that leaves the service short
+
+A recoupment on a later check that takes only a part of a payment was only
+counted. Where what is left is under the payer's usual amount for the
+service, it is a takeback item of the paying line now, dated and worked
+like a whole one, at the usual amount less what is left and never more
+than was taken. What was missing before the takeback stays the short
+payment's own item.
+
+The payer's other payments of the service count first, on another bill of
+the patient too, and so does what another service of the claim was paid
+above its usual amount. Every other dollar taken in part is counted with
+its reason: still paid, no price on file, a second payer's share, voided,
+on a denial's item, not pursued.
+
+The item closes when the payer pays the difference, corrects the claim or
+gives the money back on a later check. A payment taken back whole closes
+the last way too: that money was never seen as recovered before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+76fa02ffa94493303ab885ad0db4d3cf07415e2c 2a395ff23e03b347c5e80b921ebd397e76ab7086
+The runbook says the weekly check counts Medicaid as the second payer too
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6d8a4bda35552473866ea1c06fa7f8cd75f149ad 8bb0b43c0fe3b37d7a07bd3f9b9d578fd4e24e5e
+The operations guide says how a next payer's refusal is read when its status does not say so [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8c3d1912b971ddd25417b71984bca7a1c227d195 64296d3aa33da5aec4265e31e4dab6b6154b22cc
+Tests for what a biller is told after a dispute with no answer
+
+For units left out and for a physician's price, the follow-up call and the
+check of a day that may explain the amount ask for the same thing the item
+does. The payer's form reads the item's evidence as the other words do.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8bb0b43c0fe3b37d7a07bd3f9b9d578fd4e24e5e c19067e0fbed473381812a5a89e09bac945dd7cf
+An item worth nothing that the remittances prove settled asks for no work [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f23d077d0c57aef113f6883f734ee970068d0b94 5357fcf6e3c4faea5d93763892c47cbff7940820
+Insurers on a phone: a small table's rows are cards, and the password hands the focus to the page's title
+
+On a phone nothing of the page is pushed sideways any more: each row of a small table is a card named by its first
+cell, and each other cell has its column's heading over it. Paper and a laptop keep the tables.
+
+After the owner's password (Insurers, Providers, Calculator) the focus went to nothing, because its box was gone. It goes
+to the title of the page that opened, unless the reader has gone on to something else.
+
+The page checks (plans/tools/ui/checks.js) open Insurers like the owner's other pages.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+64296d3aa33da5aec4265e31e4dab6b6154b22cc b0686e31594a086a518d4841fd9bbca9ed2161a7
+The docs name the new readings, and a started item keeps its words
+
+A physician's line whose item another rule made this run is left alone, also
+once a person started it: the next run wrote the physician's words over it.
+README, ARCHITECTURE and OPERATIONS say what is read, listed and counted for
+several units, a second insurer's answer and a physician at the PAs' price.
+More tests: the charge as a cap, a payment taken back, the claim's lower
+schedule, a small line of several units, a line on the patient.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c19067e0fbed473381812a5a89e09bac945dd7cf 75cfa77997851736597bfa9e08740c6b7c6e5a66
+A payment said to be already made is read as a duplicate of the share too, with tests [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a5f060e66de5a619a105700944c210de8439bbf7 9776a8c4f140d7e8f272941a0cd4f05f81d2b4e0
+The drawer of an expired item says what to check when a longer window may still cover it
+
+It said "Nothing can be recovered". Its verdict now ends with the longer window's words, its next step is the check (how to tell, what
+to do if the window covers it and what if it does not) with the buttons that do it, dated by that window. Once a person presses
+Started, the step is the appeal under that window at once, not after the next analysis.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9776a8c4f140d7e8f272941a0cd4f05f81d2b4e0 2b36b07f45c63eeaf78e596dcf6d212ac93e82fe
+An item past its window can be faxed under the payer's longer one, once a person says it covers it
+
+An expired item with a longer window beside it was refused by the send ("its filing window closed"), and so was one a person had
+started since. The send now asks once whether the longer window covers it, in the item's own words, and takes a yes, or a Started
+or Sent from after the shorter window closed, for the answer. It is never sent in bulk. The letter names the longer window, and a
+packet built before the shorter one closed is built again, or the payer would file it as late. An item open only under a later
+window of its own is no longer refused either, and a payer that files no faxed request is never sent one past the item's own day.
+A Started item is dated by the longer window at once, before the next analysis.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+75cfa77997851736597bfa9e08740c6b7c6e5a66 a3750f4c3b6eaaee2f1d1d78125816d52314a219
+List the share a next payer refused when its claim status does not say it answered second [skip ci]
+
+A second insurer that refused the whole claim (claim status 4) after the first insurer paid every service of it, one that
+refused the share as a duplicate, and one that refused the share of a G2211: each was on no list, and the weekly self-check
+counted it as missed. Each service is now an item worth what is left of its share, as when the same answer comes with claim
+status 2.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2a395ff23e03b347c5e80b921ebd397e76ab7086 c05dc8ff5ecf958c6a1b4be0b91c6d0206e384ec
+List the bills left wholly on the patient that only Medicaid could still pay
+
+A service the first payer allowed and paid nothing on, all of it on the
+patient, was only counted where the second insurer is Medicaid. It is an
+item now, like every other second insurer's, at the share left and at
+most Medicaid's own usual price for the code where one is on file; where
+none is, the item says so. A price of $1 or less is counted apart
+(snb_medicaid_pays_nothing). A share beside the first payer's payment
+stays counted (snb_medicaid_second).
+
+No word of such an item sends anyone to the patient, its limit is the
+Medicaid plan's own (Indiana's managed plans with their last day), and
+the plan's answer closes it whichever name EMA gives the plan. The weekly
+check reads the same bills the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2b36b07f45c63eeaf78e596dcf6d212ac93e82fe e4493f86cabdd5a099834eb2c11212f343c45fec
+Say when a longer window of the payer's may still cover an expired item
+
+Some payers have two filing windows and the remittance does not say which one covers an item (Aetna gives most plans 180 days and
+a fully insured plan in Kentucky or Indiana 2 years). The rules date the item by the shorter one, and it is filed as expired. Each
+rule that names a longer window now names it as data too (codes.LONGER_WINDOWS): its length, what it is for, the fact that decides
+it and how a biller finds that out. An expired item nobody worked or closed is saved with the last day of that window
+(findings.longer_until, longer_kind), counted with its dollars (expired_longer), listed by the filter "longer", and named in both
+exports. It stays expired and no date the rules use changes. Once a person starts or sends it, the longer window is the item's own
+later one, and its letter names it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b0686e31594a086a518d4841fd9bbca9ed2161a7 48d49a39ae2628aa918d638a435b125606457807
+A physician's line at the PAs' price is read by whose line it is
+
+The rule no longer passes over a line the one-unit rule let go: a product's
+price made by its PAs' and NPs' lines, 85 percent of Medicare's fee, or too few
+lines behind the usual amount say nothing of a physician's line. It leaves alone
+a line that is on a list already, also in a repricing request or a review
+someone worked, and a line at its own product's price for physicians or at
+Medicare's published fee. Both new readings take a line the payer left wholly to
+the patient as the rule for one unit does: only once that rule is switched on.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5357fcf6e3c4faea5d93763892c47cbff7940820 66cece4d77f2b1cf87d6e1f2e193f83b6a4f520b
+Ask gives Open and Expired as Who & what and Payers & rates draw them
+
+The same two names and the same two amounts on each row and in the total, in
+both tables of Payers & rates. The part "expired_of_them" inside the open
+money is gone, and with it the note to take it off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+66cece4d77f2b1cf87d6e1f2e193f83b6a4f520b a8e33dd073ffc0e397b4d06b1a2b99cd76521875
+Who & what and Payers & rates: what expired stands apart from what is open
+
+Both pages called money past every date to ask for it "Open". Open is now
+what can still be asked for, and Expired stands beside it as a figure of its
+own: in the tables, the totals, the bars, the cells, the order of the rows
+and the exports, on Payers & rates by clinician too, and on the Downcoding
+page's panels and Progress by payer, which read the same figures. The two add
+up to the old figure.
+
+Every figure opens the list of its own items. The page asks for the list by
+what the figure counts (the figure parameter of /api/findings), so the list
+holds the same items and the same dollars. Before, the list under Who & what
+left out the months chosen and read the year from another column, and a click
+on a row or a cell it could not be narrowed by changed nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+48d49a39ae2628aa918d638a435b125606457807 779191ad7d6ff64a3a055c25d1c6594e5f181837
+A physician's line paid the PAs' price is an item, by the claim as sent
+
+Some insurers' remittances never name the clinician. Where most of such an
+insurer's lines of a code are PAs' and NPs', its usual amount for the code is
+their lower price, and a physician's line allowed that amount was on no list.
+The price for physicians is now read on the unnamed lines whose claim as sent
+names one, and a line allowed the lower price against it is an item. An
+insurer that pays physicians so as a rule is counted, not listed claim by
+claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e4493f86cabdd5a099834eb2c11212f343c45fec 1f43f12e1dc59dfedbd419d38ed80495b4063654
+Hold every item to a dollar by what it asks for
+
+The $1 floor was held against what the payer refused, so a drug charged
+$1.50 and refused whole, whose usual payment is 90 cents, came up as 90
+cents to appeal. Every item is now held to the dollar once its state and
+its size are settled, whatever rule made it. What is left out is counted
+with its cents (under_a_dollar), and an item an earlier run listed leaves
+by that name. A person's own item stays, and so does one that is settled,
+one whose amount nobody knows and one that carries another item's dollars.
+The weekly check counts such lines apart instead of calling them missed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+779191ad7d6ff64a3a055c25d1c6594e5f181837 4b2f06e83878c08a18800cffdc1bc209066a9d51
+Tests for every guard of the reading of several units
+
+Who the price is of (a PA's level, a clinician's own amount, a product, a
+plan with no price for the code), what does not prove that a payer pays
+several units, an answer delivered twice, a claim on a lower schedule, an
+authorization denial, and a payment taken back under a person's item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a3750f4c3b6eaaee2f1d1d78125816d52314a219 965e79ace78cab62b46d42eacf4fc2ce26a94322
 Ask: any filing date is no filter, and grouped counts say what their dollars are [skip ci]
 
 A count asked for with the filing-date filter at "any", the filter's own word for none, left out what expired and what
 closes within 7 days. The groups of a list now say what their dollars rest on, as the count and the list do.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4b2f06e83878c08a18800cffdc1bc209066a9d51 ab2b51ae1a9823fe71d51e4e58bbe6a915b749fd
+A line of several units is held to the payer's price a unit
+
+The rule for short payments read lines of one unit only. A line of two units
+or more paid short was on no list. It is now held to the payer's own usual
+amount a unit, with the checks a one-unit line has, and only where the payer
+has paid several units of the code in full on file. What is not listed is
+counted with its dollars. The drawer, the letter and the portal's request
+speak of units.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a8e33dd073ffc0e397b4d06b1a2b99cd76521875 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+The self-regulation learns of every killed cycle, whoever found it
+
+On a server the web process records a killed cycle as soon as its child
+ends and takes the open marker away, so the next cycle saw no killed run,
+never stepped its batches and budgets back, and could die the same way.
+The next cycle now reads the run index too: every run killed since the
+last cycle that finished, each counted once. A cycle the server ended
+itself because it stopped is not counted. The serverless cycle reads its
+index the same way, for two kills in a row.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c05dc8ff5ecf958c6a1b4be0b91c6d0206e384ec 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+Keep the last good run's takebacks until a run is saved whole
+
+Detection made ledger_taken and ledger_reversed again long before it saved
+the items, and marked the listed ones later still. A run that failed or was
+killed in between left the tables without their marks, or empty, and the
+pages read takebacks wrongly until the next good run. The run now builds
+them as tables of its own and puts them in place with the items' own save.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ab2b51ae1a9823fe71d51e4e58bbe6a915b749fd 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+A second insurer's answer backs no price
+
+A line a payer answered after another payer (claim status 1 or 19, with CARC 22
+or 23 and the other payer's answer of the service on file) is what was left of
+the other payer's bill, not the payer's price. The usual rates, the yardsticks,
+the multiple-procedure shares, the market medians and a plan product's own
+amounts no longer read it. How many were left out, with their dollars, is
+counted as second_answers_not_rates.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1f43f12e1dc59dfedbd419d38ed80495b4063654 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+A test for a line its price lets go and a bundled cut lists again
+
+The rule for short payments lets a visit at its right price go, and names its item as let go on purpose. Where part of that price
+was cut as bundled, the same line has an item after all, under the same id. If the item stayed on record as let go, the self-check
+would take its loss in a later step as meant, and the money would leave the list with no word. Taking that line out of part_cut.py
+made no test fail; it does now, on both kinds of store.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

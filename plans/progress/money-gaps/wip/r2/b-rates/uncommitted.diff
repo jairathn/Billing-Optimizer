@@ -1,0 +1,496 @@
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 9d822f19a761538e2d90292cd64c91822ebb7bf2..6476a6575ec3423280cf55e0b235fe408ecb1a53 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -986,7 +986,8 @@
+         if units:
+             n, k = units["billed"], units["allowed"]
+             allowed_at = (f"CPT {code} on the date of service above was billed for {n} units and allowed at {money(f.get('allowed_cents'))}"
+-                          + (f", the plan's usual amount for {k} unit{'' if k == 1 else 's'}." if k is not None else "."))
++                          + (f", the plan's usual amount for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
++                          + (f" Another payment covered part of the rest: {money(units['rest'])} is still due." if units["rest"] else ""))
+         body = "\n".join([
+             f"{allowed_at} The plan's usual allowed amount for this code and provider type is "
+             + (f"{money(units['price'])} a unit, " if units else "")
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 6841f4bf5daa687230cfabc0d40b53f7d68cf0e8..91c57cf3df18db68512503376f819a66715d9c94 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -1812,6 +1812,13 @@
+     change asks for, reads it."""
+ 
+ 
++def _whole_units(allowed: int, rate: int, units: float) -> int:
++    """How many whole units at the price `rate` the amount allowed for a line of `units` is, when fewer: within a dollar, and never so
++    near a cheap code's price that any amount would be. 0 when it is no whole number of them."""
++    k = int(round(allowed / rate))
++    return k if 1 <= k < units and abs(allowed - k * rate) <= min(100, rate // 10) else 0
++
++
+ class Detector:
+     def __init__(self, store: Store, run_id: str | None = None, today: str | None = None):
+         self.store = store
+@@ -9051,7 +9058,7 @@
+                 l, allowed = cut, cut["allowed_cents"]
+             if (paid > 0 or to_pt) and allowed > 0 and not cut and not orig and not l["pricing_mod"]:
+                 units = self._units_owed(l, code)
+-                if units != 1:
++                if units != 1 and not self._judged_by_one_unit(l, code, units, allowed, copies):
+                     self._several_units(l, code, units, allowed, adj, top, rarc, copies, to_pt)
+                     continue
+             if (paid > 0 or to_pt) and allowed > 0 and l.get("paid_units") in (None, 1, 1.0) and not orig and not l["pricing_mod"]:
+@@ -10230,16 +10237,60 @@
+     def _units_owed(self, l, code: str) -> float:
+         """The units a paid line is owed for: the units the payer says were billed (SVC07) where it paid fewer (SVC05), unless
+         the claim's other lines of the code and day answer the rest (a line the payer split in two), else the units it paid.
++        A half of a split line has its share of the charge and the units of all of it, so its charge a unit is not the other
++        half's. A line billed on its own has the practice's one price a unit, as this one has, and answers none of its units;
++        nor does a line with no charge.
+         A surgical code paid for one of its units stays a line of one unit: its second unit is the multiple-procedure rule's."""
+         if l.get("paid_units") == 1 and not l.get("original_units"):
+             return 1
+         paid, billed = self.paid_units_of(l), self.billed_units_of(l)
+         if billed <= paid or (paid == 1 and is_surgical(code)):
+             return paid
++        charge = l.get("charge_cents") or 0
+         split = any(o["line_key"] != l["line_key"] and o.get("procedure_code") == code and o.get("service_date") == l.get("service_date")
++                    and o.get("charge_cents") and abs(charge * (n := self.billed_units_of(o)) - o["charge_cents"] * billed) > billed * n
+                     for o in self.lines_by_claim.get(l["claim_key"], ()))
+         return paid if split else billed
+ 
++    def _judged_by_one_unit(self, l, code: str, units: float, allowed: int, copies: set) -> bool:
++        """Whether a line the payer paid for one of the `units` billed stays with the rule for one unit:
++        - a claim of a routine-rate review or a repricing request a person worked: it stays there, whatever the rules now say;
++        - a drug or a skin substitute, whose units are doses, or part of a unit (_several_units reads none);
++        - its one unit is short of the payer's price for one, and nothing shows the payer owes the others: it has not paid several units
++          of the code in full on any line on file (some codes are paid once a day), or they are more than a line holds.
++        What the other units would bring is counted with its dollars, never dropped in silence: several_units_in_worked_review,
++        several_units_never_paid, several_units_past_count. Where that one unit was paid in full, _several_units counts the line."""
++        if l.get("paid_units") not in (None, 1) or self.paid_units_of(l) != 1:
++            return False
++        if DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code) or units != int(units):
++            return True
++        key, answer = l["line_key"], (l["patient_control_number"], code, l.get("service_date"), allowed)
++        sent = key in self.line_to_pattern or answer in self.claim_to_pattern or key in self.line_to_old or answer in self.claim_to_old
++        if not sent and units <= MAX_UNITS and self._pays_several(l, code):
++            return False
++        rate, _basis, r = self.usual_rate(l, code)
++        if not rate or not r or r["share"] < FULL_SHARE or not self._backed(r):
++            return True
++        charge = l.get("charge_cents") or 0
++        one, due = (min(x, charge) if charge > 0 else x for x in (rate, int(round(units * rate))))
++        if allowed >= one and not sent:
++            return False
++        if due > one and key not in copies and not self._gone(l) and not self._second_payers_answer(l):
++            why = ("several_units_in_worked_review" if sent else "several_units_past_count" if units > MAX_UNITS else
++                   "several_units_never_paid")
++            self.ema_counts[why] += 1
++            self.ema_counts[f"{why}_cents"] += due - one
++        return True
++
++    def _pays_several(self, l, code: str) -> bool:
++        """Whether the line's payer has paid several units of the code in full on one line on file (_units_paid), read once a run
++        for every code it paid one of several units of."""
++        most = self.__dict__.get("_most_units")
++        if most is None:
++            most = self._most_units = self._units_paid({(self._base(x), x["procedure_code"]) for x in self.lines
++                                                        if x["paid_units"] in (None, 1) and abs(x["original_units"] or 0) > 1})[0]
++        return most[(self._base(l), code)] > 1
++
+     def _several_units(self, l, code: str, units: float, allowed: int, adj: list, top: str | None, rarc: str | None, copies: set,
+                        to_pt: dict | None) -> None:
+         """The rule for short payments on a line of several units: held to the payer's usual amount per unit times its units, never
+@@ -10307,7 +10358,7 @@
+           the patient, what its plan allowed on another bill too, _plan_amount_repeats);
+         - several_units_routine: an amount a unit the payer uses again and again: SECOND_RATE_MIN_LINES lines or more, of one unit
+           (its routine-rate review's amount) or of several, or the clinician's own level. A payer's rule nobody here can prove wrong.
+-          Of lines of several units a whole number of units at the price is no such amount: it says how many units were left out.
++          An amount a unit that makes a whole number of units at the price on each of its lines is none: it says how many were left out.
+         No line of several units joins a routine-rate review, a repricing request, a clinician's rate gap or the settling of a day's
+         procedures: those speak of one unit. A person's own item stays, whatever the lines show. A small one (small_short) waits for
+         _settle_small_short, as one of one unit does."""
+@@ -10317,9 +10368,7 @@
+         most, usage, single = self._units_paid({(self._base(c[0]), c[1]) for c in cands})
+         for l, code, units, allowed, rate, due, basis, r, top, rarc, to_pt in cands:
+             key, per, gap, worked = (self._base(l), code), int(round(allowed / units)), due - allowed, l["line_key"] in self.worked_underpaid
+-            # k whole units at the price: within a dollar, and never so near a cheap code's price that any amount would be
+-            k = int(round(allowed / rate))
+-            whole = 1 <= k < units and abs(allowed - k * rate) <= min(100, rate // 10)
++            k = _whole_units(allowed, rate, units)
+             if not worked:
+                 level, disc, pk = self._own_level_of(l, r), r.get("discount"), r.get("payer_key")
+                 why = ("several_units_never_paid" if most[key] < 2 else
+@@ -10330,17 +10379,17 @@
+                        or (to_pt and self._plan_amount_repeats(l, code, per, rate)) else
+                        "several_units_routine" if level == "level" or (disc and abs(per - disc["mode"]) <= 1)
+                        or (pk and str(pk[1]) == str(l["year"]) and single[pk][per] >= SECOND_RATE_MIN_LINES)
+-                       or (not whole and usage[key][per] >= SECOND_RATE_MIN_LINES) else None)
++                       or usage[key][per] >= SECOND_RATE_MIN_LINES else None)
+                 if why:
+                     self._units_apart(l, why, gap)
+                     continue
+             who = self._plan_label(l, "short") or l["payer_group"]
+             price = f"${rate/100:.2f} a unit"
+-            title = f"{code}: allowed {k} of the {units} units billed at {who}'s usual {price}" if whole else \
++            title = f"{code}: allowed {k} of the {units} units billed at {who}'s usual {price}" if k else \
+                 f"{code} x {units}: allowed ${allowed/100:.2f}, usual ${due/100:.2f} ({price}{'' if due == units * rate else ', capped at the line' + chr(39) + 's charge'})"
+             one_off = ("UNDERPAID_VS_OWN_RATE", "underpayment", "medium", "appeal", title + _on_pt_words(to_pt), l, due, gap, top, rarc,
+                        {"basis": basis, "usual_share": round(r["share"], 3), "usual_n": r["n"], "units_billed": units,
+-                        **({"units_allowed": k} if whole else {}), "unit_price_cents": rate, "most_units_paid": most[key] or 1,
++                        **({"units_allowed": k} if k else {}), "unit_price_cents": rate, "most_units_paid": most[key] or 1,
+                         **({"to_patient": to_pt} if to_pt else {})})
+             if not worked and small_short(gap, due, 0 if to_pt else None):
+                 self.__dict__.setdefault("_small_shorts", []).append((l, allowed, r, one_off))
+@@ -10349,11 +10398,12 @@
+ 
+     def _units_paid(self, wanted: set) -> tuple[Counter, dict, dict]:
+         """What the payers' standing answers of the codes `wanted` ((rate base, code)) show, in one pass over the lines, a second
+-        payer's share and an answer delivered again left out: the most units each has paid in full on one line; how many lines of
+-        several units fell short at each amount a unit; and how many of one unit were allowed each amount, by rate record. In full:
+-        within a dollar a unit of the payer's price for that line, and not short of it by what makes a line short (a dollar a unit is
+-        a fifth of a $5.00 code)."""
+-        most, usage, single = Counter(), defaultdict(Counter), defaultdict(Counter)
++        payer's share and an answer delivered again left out: the most units each has paid in full on one line, of the units billed
++        or of those it says it paid (SVC05); how many lines of several units fell short at each amount a unit, where on one of them
++        at least that is no whole number of units at the price; and how many of one unit were allowed each amount, by rate record.
++        In full: within a dollar a unit of the payer's price for that line, and not short of it by what makes a line short (a dollar
++        a unit is a fifth of a $5.00 code)."""
++        most, usage, single, odd = Counter(), defaultdict(Counter), defaultdict(Counter), set()
+         codes, after = {code for _g, code in wanted}, self.__dict__.get("second_answers") or ()
+         for x in self.lines:
+             code, allowed = x["procedure_code"], x["allowed_cents"] or 0
+@@ -10368,11 +10418,19 @@
+             rate, _basis, r = self.usual_rate(x, code)
+             if not rate or not r or r["share"] < FULL_SHARE or units != int(units) or not 1 < units <= MAX_UNITS:
+                 continue
+-            due = min(units * rate, x["charge_cents"] or units * rate)
+-            if allowed >= due - 100 * units and not short_enough(int(due - allowed), int(due)):
+-                most[(self._base(x), code)] = max(most[(self._base(x), code)], int(units))
+-            else:
+-                usage[(self._base(x), code)][int(round(allowed / units))] += 1
++            key, per, short = (self._base(x), code), int(round(allowed / units)), True
++            for n in (units, self.paid_units_of(x)):
++                due = min(n * rate, x["charge_cents"] or n * rate)
++                if n > 1 and allowed >= due - 100 * n and not short_enough(int(due - allowed), int(due)):
++                    most[key] = max(most[key], int(n))
++                    short = short and n != units
++            if short:
++                usage[key][per] += 1
++                if not _whole_units(allowed, rate, units):
++                    odd.add((key, per))
++        for key, amounts in usage.items():
++            for per in [per for per in amounts if (key, per) not in odd]:
++                del amounts[per]
+         return most, usage, single
+ 
+     def _physicians_at_np_price(self) -> None:
+diff --git a/remitwatch/routes.py b/remitwatch/routes.py
+index 03052f1f1542a762c4cd45804595decd499d6970..7e0965b6bd1c01d1c08ff79d052af5eea7d08541 100644
+--- a/remitwatch/routes.py
++++ b/remitwatch/routes.py
+@@ -915,7 +915,8 @@
+         v["reason"] = v["reason"] or (
+             f"{code} was billed for {units['billed']} units and allowed {_money(f.get('allowed_cents') or 0)}; at your usual "
+             f"{_money(units['price'])} a unit it is {expected}. Please {'allow' if _ev(f).get('to_patient') else 'pay'} the "
+-            f"units billed (underpaid by {short})."
++            + (f"rest of the units billed ({short} is still due after your other payment)." if units["rest"] else
++               f"units billed (underpaid by {short}).")
+             if route == "rate" and units else
+             f"{code} was allowed {_money(f.get('allowed_cents') or 0)}. The claim names a physician, and your price for one is {expected}. "
+             f"Please reprocess it at that price (underpaid by {short})."
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index cf55d2576f8305698712b09fcd50e0c82a318e0c..08b81b1c60d04eaa1028cc70274915384b0b11d4 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7078,28 +7078,33 @@
+ 
+ def units_short(f: dict) -> dict | None:
+     """A line of several units paid short (detect._settle_several_units): the units billed, the whole units allowed (None where the
+-    amount is no whole number of them at the price), the payer's price a unit, whether the line's charge caps what is due, and the
+-    most units of the code it has paid on one line on file where that is fewer than billed. None for every other item: those speak
+-    of one unit."""
++    amount is no whole number of them at the price), the payer's price a unit, whether the line's charge caps what is due, what is still
++    due where another payment covered part of the difference (else None), and the most units of the code it has paid on one line on file
++    where that is fewer than billed. None for every other item: those speak of one unit."""
+     ev = _ev(f)
+     billed, price, paid, most = (ev.get(k) for k in ("units_billed", "unit_price_cents", "units_allowed", "most_units_paid"))
+     if f.get("signal") != "UNDERPAID_VS_OWN_RATE" or not isinstance(billed, int) or not isinstance(price, int):
+         return None
+-    return {"billed": billed, "allowed": paid if isinstance(paid, int) else None, "price": price,
+-            "capped": billed * price > (f.get("expected_cents") or 0), "most": most if isinstance(most, int) and most < billed else None}
++    due, left = f.get("expected_cents") or 0, f.get("shortfall_cents") or 0
++    return {"billed": billed, "allowed": paid if isinstance(paid, int) else None, "price": price, "capped": billed * price > due,
++            "rest": left if 0 < left < due - (f.get("allowed_cents") or due) else None,
++            "most": most if isinstance(most, int) and most < billed else None}
+ 
+ 
+ def units_ask(f: dict) -> str | None:
+     """What to ask the payer for on such a line: 'pay the 2 units of 17003 it left out, at its usual $5.00 a unit ($10.00)'. A line
+-    wholly on the patient asks to allow them: who pays them is the new answer's to say."""
++    wholly on the patient asks to allow them: who pays them is the new answer's to say. Where another payment covered part of the
++    difference, the money still due: it is no longer the price of the units first left out."""
+     u, code = units_short(f), f.get("procedure_code")
+     if not u:
+         return None
+     at, cap = f"at its usual {usd(u['price'])} a unit", ", up to the line's charge" if u["capped"] else ""
++    verb = "allow" if _ev(f).get("to_patient") else "pay"
++    if u["rest"]:
++        return f"{verb} the {usd(u['rest'])} still due on the {u['billed']} units of {code} billed, {at}{cap}"
+     if u["allowed"] is None:
+         return f"reprocess all {u['billed']} units of {code} {at} ({usd(f.get('expected_cents'))}{cap})"
+     n = u["billed"] - u["allowed"]
+-    verb = "allow" if _ev(f).get("to_patient") else "pay"
+     return f"{verb} the {n} unit{'' if n == 1 else 's'} of {code} it left out, {at} ({usd(f.get('shortfall_cents'))}{cap})"
+ 
+ 
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 8a8aa7c767991a0daf81859fbab1c1b0466b3780..699db7c1b649fad9eff01d3c4ed7742087b6b458 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2113,7 +2113,7 @@
+         # a line of several units: how many of them were allowed, and the price of one (never "17003 against its usual $60.00")
+         u, most = S.units_short(f), S.units_most(f)
+         usual = (f"against its usual {usd(f.get('expected_cents'))} ({usd(u['price'])} a unit{', up to the charge' if u['capped'] else ''}) "
+-                 f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} {less}")
++                 f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} {'still due after another payment.' if u['rest'] else less}")
+         lead = f"Allowed below its rate{on_them}" if share else "Paid short"
+         head = (f"{lead}: {grp} allowed {u['allowed']} of the {u['billed']} units of {code} billed, {usd(f.get('allowed_cents'))} {usual}"
+                 if u["allowed"] is not None else
+@@ -3421,7 +3421,7 @@
+             steps.append(_on_patient_words(f, grp))
+         if units:
+             steps.append(f"Check the note first: it should show the {units['billed']} units billed. If it shows only the "
+-                         f"{units['allowed']} the payer allowed, let it go." if units["allowed"] is not None else
++                         f"{units['allowed']} the payer allowed, let it go." if units["allowed"] is not None and not units["rest"] else
+                          f"Check the note first: it should show the {units['billed']} units billed.")
+             if most:
+                 steps.append(f"Ask whether the plan has a limit on units a day: {most}. If it has one, ask for it in writing, and "
+diff --git a/tests/test_short_payments_of_several_units.py b/tests/test_short_payments_of_several_units.py
+index daac10f1579d9b7a44a515ed8addd47c5c77755a..cbeefe830a6e8d4f27cec3778ca29f1b4ea9d703 100644
+--- a/tests/test_short_payments_of_several_units.py
++++ b/tests/test_short_payments_of_several_units.py
+@@ -65,6 +65,13 @@
+     return claim(i, line, f"{n * each:.2f}", "0.00", **kw)
+ 
+ 
++def one_of(i: int, n: int, allowed: str, code: str = "96900", each: float = 60.00, **kw) -> str:
++    """A claim with one line of `n` units of which the payer says it paid one (SVC05 1, SVC07 `n`), at `allowed`."""
++    charge = f"{n * each:.2f}"
++    line = sv(code, charge, allowed, allowed, "1", f"CAS*CO*45*{n * each - float(allowed):.2f}~", kw.get("dos", "20260401"), billed_units=str(n))
++    return clm(pcn(i), "1", charge, allowed, line, i=i, **kw)
++
++
+ def count(det, name: str) -> tuple[int, int]:
+     return det.ema_counts.get(name, 0), det.ema_counts.get(f"{name}_cents", 0)
+ 
+@@ -232,6 +239,33 @@
+     assert not w.rows(SHORT)
+ 
+ 
++@pytest.mark.parametrize("other, more", [("paid", 0), ("denied", 1), ("no charge", 0)])
++def test_another_line_of_the_code_billed_on_its_own_answers_none_of_the_units_left_out(w, other, more):
++    """Twelve units billed and ten paid, and the claim has a line of three more units of the code, billed on its own: paid, or denied (an
++    item of its own), or an empty line with no charge. The two units left out of the twelve are owed all the same."""
++    line = {"paid": sv("17003", "36.00", "15.00", "15.00", "3", "CAS*CO*45*21.00~", mods="59"),
++            "denied": sv("17003", "36.00", "0.00", None, "3", "CAS*CO*97*36.00~", mods="59"),
++            "no charge": sv("17003", "0.00", "0.00", None, "2", billed_units="12")}[other]
++    charge, got = {"paid": ("180.00", "65.00"), "denied": ("180.00", "50.00"), "no charge": ("144.00", "50.00")}[other]
++    w.remit([clm(pcn(900), "1", charge, got, sv("17003", "144.00", "50.00", "50.00", "10", "CAS*CO*45*94.00~", billed_units="12") + line, i=900)],
++            "20260520")
++    det = w.run(today=TODAY)
++    row = w.one(SHORT)
++    assert row["title"].startswith("17003: allowed 10 of the 12 units billed") and row["shortfall_cents"] == 1000, row["title"]
++    assert len(w.rows("signal<>'UNDERPAID_VS_OWN_RATE' AND procedure_code='17003'")) == more and not failed(det), failed(det)
++
++
++@pytest.mark.parametrize("units, billed", [("2", "12"), ("2", ""), ("0", "2")], ids=["of the twelve", "its own two", "none paid of two"])
++def test_the_half_of_a_split_line_the_payer_denied_is_not_asked_for_twice(w, units, billed):
++    """Twelve units billed on one line, which the payer answered as ten paid and two denied, with the charge shared between the two: the
++    denial asks for the two, and the ten are paid in full."""
++    two = sv("17003", "120.00", "50.00", "50.00", "10", "CAS*CO*45*70.00~", billed_units="12") \
++        + sv("17003", "24.00", "0.00", None, units, "CAS*CO*222*24.00~", billed_units=billed)
++    w.remit([clm(pcn(900), "1", "144.00", "50.00", two, i=900)], "20260520")
++    w.run(today=TODAY)
++    assert not w.rows(SHORT) and w.one("procedure_code='17003'")["signal"] == "DENIED_FREQUENCY"
++
++
+ def test_small_ones_wait_until_the_price_is_certain(w):
+     """Ten units allowed $48.00 of $50.00, 4 percent short: the payer paid its price before that day, so far nothing after it."""
+     w.remit([several(900, 10, "48.00", dos="20260502")], "20260520")
+@@ -295,6 +329,127 @@
+     assert {r["ev"]["most_units_paid"] for r in w.rows(SHORT)} == {2}
+ 
+ 
++def test_the_one_unit_paid_of_two_is_held_to_the_price_of_one_where_the_payer_never_paid_two(w):
++    """Light treatment billed for two units and paid for one, at $12.00 of its $20.00. The payer has never paid two of it, so nothing says it
++    owes the second; the one it did pay is $8.00 short all the same. The second's $20.00 is counted. Once the payer pays two of it on a
++    visit, the same item asks for both."""
++    w.remit(clean(300, 24, "96900", "60.00", "20.00"), "20260420")
++    w.remit([one_of(900, 2, "12.00"), one_of(901, 2, "20.00")], "20260520")
++    det = w.run(today=TODAY)
++    row = w.one(SHORT)
++    assert row["title"] == "96900 allowed $12.00 vs usual $20.00 (Anthem / BCBS)" and "units_billed" not in row["ev"]
++    assert (row["patient_control_number"], row["expected_cents"], row["shortfall_cents"]) == (pcn(900), 2000, 800)
++    assert count(det, "several_units_never_paid") == (2, 4000) and not failed(det), (dict(det.ema_counts), failed(det))
++    w.remit([several(910, 2, "40.00", "96900", 60.00)], "20260601")
++    det = w.run(today=TODAY)
++    both = {r["patient_control_number"]: r for r in w.rows(SHORT)}
++    assert both[pcn(900)]["finding_id"] == row["finding_id"] and both[pcn(900)]["shortfall_cents"] == 2800, both[pcn(900)]["title"]
++    assert both[pcn(901)]["title"] == "96900: allowed 1 of the 2 units billed at Anthem / BCBS's usual $20.00 a unit"
++    assert len(both) == 2 and count(det, "several_units_never_paid") == (0, 0) and not failed(det), failed(det)
++
++
++def test_one_unit_paid_of_two_counts_toward_the_payers_routine_amount(w):
++    """Five visits at $15.00 of $20.00, one of them billed for two units and paid for one: one question for the payer about all five, never
++    an appeal for each of the other four."""
++    w.remit(clean(300, 24, "96900", "60.00", "20.00"), "20260420")
++    w.remit(clean(400, 4, "96900", "60.00", "15.00") + [one_of(900, 2, "15.00")], "20260520")
++    det = w.run(today=TODAY)
++    review = w.one("signal='SECOND_RATE'")
++    assert len(review["ev"]["line_keys"]) == 5 and review["shortfall_cents"] == 2500 and not w.rows(SHORT)
++    assert count(det, "several_units_never_paid") == (1, 2000) and not failed(det), failed(det)
++
++
++def as_the_release_before(w, monkeypatch, today: str = TODAY):
++    """A run that reads a line by the units the payer paid alone, as the release before lines of several units were read did."""
++    with monkeypatch.context() as m:
++        m.setattr(detect.Detector, "_units_owed", lambda self, l, code: self.paid_units_of(l))
++        return w.run(today=today)
++
++
++@pytest.mark.parametrize("paid_two", [False, True], ids=["never paid two", "paid two once"])
++@pytest.mark.parametrize("what", ["SECOND_RATE", "OLD_FEE_SCHEDULE"], ids=["a review", "a repricing request"])
++def test_a_claim_of_a_request_someone_sent_stays_in_it(w, monkeypatch, what, paid_two):
++    """Someone sent the payer one request about six visits, one of them billed for two units and paid for one. The request keeps all six,
++    and none of them is asked for again in an item of its own. The second unit is counted."""
++    if what == "SECOND_RATE":
++        price, low = "20.00", "15.00"
++    else:
++        price, low = "22.00", "20.00"                       # (last year's price, on this year's visits)
++        w.remit(clean(200, 24, "96900", "60.00", low, dos="20251103"), "20251120")
++    w.remit(clean(300, 24, "96900", "60.00", price), "20260420")
++    if paid_two:
++        w.remit([several(350, 2, f"{2 * float(price):.2f}", "96900", 60.00)], "20260420")
++    w.remit(clean(400, 5, "96900", "60.00", low) + [one_of(900, 2, low)], "20260520")
++    as_the_release_before(w, monkeypatch)
++    sent = w.one(f"signal='{what}'")
++    assert len(sent["ev"]["line_keys"]) == 6, sent["ev"]
++    apply_status(w.store.conn, sent["finding_id"], "appealed", "Sent the list", actor="owner", at="2026-06-16T15:00:00+00:00")
++    w.store.conn.commit()
++    det = w.run(today="2026-06-20")
++    now = w.one(f"signal='{what}'")
++    assert (now["finding_id"], now["status"], now["shortfall_cents"]) == (sent["finding_id"], "appealed", sent["shortfall_cents"])
++    assert sorted(now["ev"]["line_keys"]) == sorted(sent["ev"]["line_keys"]) and not w.rows(SHORT), w.rows(SHORT)
++    assert count(det, "several_units_in_worked_review") == (1, int(float(price) * 100)), dict(det.ema_counts)
++    assert not failed(det), failed(det)
++
++
++def test_an_item_someone_sent_for_the_one_unit_paid_keeps_its_amount(w, monkeypatch):
++    """A biller asked the payer for the $5.00 the one unit it paid was short. While nothing shows the payer pays two units of the code, the
++    item stays at the $5.00 asked for."""
++    w.remit(clean(300, 24, "96900", "60.00", "20.00"), "20260420")
++    w.remit([one_of(900, 2, "15.00")], "20260520")
++    as_the_release_before(w, monkeypatch)
++    row = w.one(SHORT)
++    apply_status(w.store.conn, row["finding_id"], "appealed", "Asked the payer", actor="biller", at="2026-06-16T15:00:00+00:00")
++    w.store.conn.commit()
++    det = w.run(today="2026-06-20")
++    now = w.one(SHORT)
++    assert (now["title"], now["status"], now["shortfall_cents"]) == (row["title"], "appealed", 500) and not failed(det), failed(det)
++
++
++@pytest.mark.parametrize("what", ["a drug", "half a unit", "past a count", "delivered again", "taken back"])
++def test_the_other_units_of_a_line_paid_for_one_are_counted_once(w, what):
++    """Paid for one unit of several, that one $5.00 short. A drug's units are doses, and half a unit is no unit: the one paid is judged as
++    before, and no more is said. More units than a line holds are counted as that. An answer delivered twice counts once, and one taken
++    back not at all."""
++    code = "J3301" if what == "a drug" else "96900"
++    w.remit(clean(300, 24, code, "60.00", "20.00"), "20260420")
++    line = one_of(900, {"past a count": 30, "half a unit": 1.5}.get(what, 2), "15.00", code)
++    w.remit([line], "20260520")
++    if what == "delivered again":
++        w.remit([line], "20260520")
++    if what == "taken back":
++        w.remit([reversal(900, code, "120.00", "15.00")], "20260601")
++    det = w.run(today=TODAY)
++    counted = {k: count(det, k) for k in ("several_units_never_paid", "several_units_past_count") if count(det, k)[0]}
++    assert counted == {"past a count": {"several_units_past_count": (1, 29 * 2000)},
++                       "delivered again": {"several_units_never_paid": (1, 2000)}}.get(what, {}), counted
++    if what != "taken back":
++        row = w.one(SHORT)                              # one unit's price, whatever the second delivery makes of what is left of it
++        assert row["expected_cents"] == 2000 and "units_billed" not in row["ev"], row["title"]
++
++
++def test_the_payers_own_count_of_units_paid_proves_it_pays_several(tmp_path, kind):
++    """The only line of several units on file: the payer says it paid ten of the twelve billed, at its price for each. No code paid once a
++    day is paid so: the two left out are asked for."""
++    x = World(tmp_path, kind)
++    types(x, (DOC, "100.00", DR, 1))
++    x.remit(clean(100, 24, "17003", "12.00", "5.00"), "20260420")
++    x.remit([clm(pcn(900), "1", "144.00", "50.00", sv("17003", "144.00", "50.00", "50.00", "10", "CAS*CO*45*70.00~CAS*CO*151*24.00~",
++                                                      billed_units="12"), i=900)], "20260520")
++    det = x.run(today=TODAY)
++    row = x.one(SHORT)
++    assert row["title"] == "17003: allowed 10 of the 12 units billed at Anthem / BCBS's usual $5.00 a unit", dict(det.ema_counts)
++    assert (row["shortfall_cents"], row["ev"]["most_units_paid"]) == (1000, 10) and not failed(det), failed(det)
++    # ten units it says it paid at $30.00 are not ten units paid in full
++    x.remit([reversal(900, "17003", "144.00", "50.00").replace("**-1~", "**-10~"),
++             clm(pcn(900), "1", "144.00", "30.00", sv("17003", "144.00", "30.00", "30.00", "10", "CAS*CO*45*90.00~CAS*CO*151*24.00~",
++                                                      billed_units="12"), i=900)], "20260601")
++    det = x.run(today=TODAY)
++    assert not x.rows(SHORT) and count(det, "several_units_never_paid") == (1, 3000), dict(det.ema_counts)
++    x.store.close()
++
++
+ @pytest.mark.parametrize("proof", [None, "a few dollars under", "after another payer", "taken back", "with a modifier", "by its price"])
+ def test_what_does_not_prove_the_payer_pays_several_units(w, proof):
+     """Four slides allowed $210.00 at $80.00 each. The only other line of several slides was allowed $312.00 of $320.00 (not short, and not
+@@ -346,6 +501,15 @@
+     assert not w.rows("signal IN ('SECOND_RATE', 'PROVIDER_RATE_GAP', 'OLD_FEE_SCHEDULE', 'MPPR_EXCESS')")
+ 
+ 
++def test_a_routine_amount_is_no_count_of_units_where_five_of_them_happen_to_make_three(w):
++    """Anthem allows $3.00 a unit for four units on four visits, and for five units on a fifth: $15.00, which is also three units at its price.
++    It is the same amount a unit on all five, so nobody left two units out: all five are counted."""
++    w.remit([several(900 + k, 4, "12.00") for k in range(4)] + [several(904, 5, "15.00")], "20260520")
++    det = w.run(today=TODAY)
++    assert not w.rows(SHORT), [r["title"] for r in w.rows(SHORT)]
++    assert count(det, "several_units_routine") == (5, 4 * 800 + 1000) and not failed(det), failed(det)
++
++
+ def test_an_answer_delivered_again_makes_no_amount_routine(w):
+     """Four lines at $3.00 a unit, two of them delivered twice the same day: four lines, not six."""
+     four = [several(900 + k, 4, "12.00") for k in range(4)]
+@@ -718,6 +882,32 @@
+     assert "$5.00 a unit for the " in step["expected_basis"], step["expected_basis"]
+ 
+ 
++@pytest.mark.parametrize("each", [12.00, 4.75], ids=["the price", "up to the charge"])
++def test_the_words_once_part_of_the_difference_was_paid(w, each):
++    """Of twelve units ten were paid, then one more. What is left is less than the two units first left out, so every sentence asks for the
++    money still due and none for two units; and the note may show eleven."""
++    due = min(6000, int(round(12 * each * 100)))
++    w.remit([several(900, 12, "50.00", each=each)], "20260520")
++    w.run(today=TODAY)
++    w.remit([several(900, 1, "2.50", each=2.50)], "20260610")
++    w.run(today="2026-06-20")
++    row = w.one(SHORT)
++    left, cap = f"${(due - 5250) / 100:.2f}", ", up to the line's charge" if due < 6000 else ""
++    assert (row["shortfall_cents"], row["work_state"]) == (due - 5250, "work_now"), (row["title"], row["state_rule"])
++    said = story.explain(w.store.conn, row["finding_id"], today="2026-06-20")["verdict"]["sentence"]
++    step = story.next_step(w.store.conn, row["finding_id"], today="2026-06-20")
++    assert f", {left} still due after another payment." in said and " less." not in said, said
++    assert step["action"] == (f"Ask Anthem / BCBS to pay the {left} still due on the 12 units of 17003 billed, at its usual $5.00 a unit{cap}.")
++    told = " ".join(step["steps"])
++    assert "it should show the 12 units billed." in told and "shows only" not in told and "limit on units a day" in told, told
++    asked = letter(row)
++    assert f"Another payment covered part of the rest: {left} is still due." in asked, asked
++    assert f"Requested action: pay the difference of {left}." in asked, asked
++    f = dict(row, evidence=row["ev"])
++    form = routes.values(w.store.conn, f, {}, {}, {"route": "rate", "action": ""}, None, False, "2026-06-20")["reason"]
++    assert form.endswith(f"Please pay the rest of the units billed ({left} is still due after your other payment)."), form
++
++
+ @pytest.mark.parametrize("host", HOSTS)
+ def test_the_drawer_the_export_and_ask_say_the_same(tmp_path, monkeypatch, host):
+     w = World(tmp_path, "file" if host == "server" else "compact")

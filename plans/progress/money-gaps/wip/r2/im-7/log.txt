@@ -1,3 +1,14 @@
+b0e881326ebf3c58f95ca71faf16d0acc8dd12f9 68ac16a7c606120fc1810276e0ab600bbe9ca184
+The insurer map's check: a plan's older name, too old to be on a row [skip ci]
+
+A price of the year before can rest on payments the map no longer keeps a line of. Where they came under a payer's name no row shows (Medicare's
+carrier had another one), the check found none and called the map's price a fault. It now takes such payments as the plan's own to see: only
+with the plan's filing code and class, only where its price list was read on as many lines of that year that are not found here, and only if
+they give exactly the map's price. Then the row counts as one that could not be checked, with that reason.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 68ac16a7c606120fc1810276e0ab600bbe9ca184 1f6e5e6b7213eec86eea43af8e2f5d7acb30e8c2
 The insurer map's check: a case for each rule the map has learned since [skip ci]
 

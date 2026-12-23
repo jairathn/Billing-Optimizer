@@ -25,7 +25,7 @@ index de1f037bd2cf0f0e354cfd11c0b337774d50451e..a218540ee80ae48986a8d256e96b9798
  | contract | PROVIDER_RATE_GAP | one clinician paid at a level of their own below the payer's rate, with no rule that explains it (one per payer and clinician) | review |
  | contract | MA_BELOW_MEDICARE | Medicare Advantage rate below Medicare | review contract |
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..bcdc432250e9033a6c93e9c3aefcc5ab1c57bcfc 100644
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..d24b2f20794011a85aee68a168b87138a66de11f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
 @@ -652,9 +652,13 @@
@@ -59,7 +59,7 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..bcdc432250e9033a6c93e9c3aefcc5ab
  
  A payment the payer took back (the owner's decision of 22 Dec 2026). Its window runs from the day the money was taken. Kentucky Medicaid (fee-for-service) gives 30 days to dispute it, and still takes a corrected or new claim within 12 months of the date of service. So such an item stays on the list until the later of the two days, and names each while it is open: the dispute by its day, and past it only the claim, by its own. A service paid and taken back twice is one item, on the newest payment, which names the earlier one; so is a payment that was short before it was taken back, unless somebody already works the short payment. Once somebody sent the claim again or disputed the takeback, on or after that day, the item waits for the payer and comes back as a follow-up. A payment taken back no longer proves a visit was paid, and no longer sets the price of a denied service.
  
-+A payment the payer took back in part (the owner's decision of 23 Dec 2026). Some recoupments take only a part of a payment, on a later check. They name the claim, not the service. The rest of the payment still stands, so nothing else shows that the service is now paid less than the payer usually pays. Where what is left is under the payer's usual amount for the service, the takeback is an item like a whole one, with the same days to act by. It asks for the usual amount less what is left, never more than was taken. What was already missing before the takeback is the short payment's own item: they are two sums. The payer's other payments of the service count first, on another bill of the patient too, because most recoupments recover a double payment or make room for a new one. Where another service of the claim was paid above its usual amount, that much of the takeback is not asked for. The step says to find out why first: match the takeback to the payer's letter, and dispute it only if the cut is wrong. The item closes when the payer pays the difference, corrects the claim, or gives the money back on a later check. Every other dollar taken in part is on no list. The Data tab counts it by reason: what is left is what the payer usually allows, no usual amount on file, a second payer's share, a voided charge, a denial on the list that carries it, or a code RemitWatch does not pursue. A withholding (WO) of $500 or more that took only a part keeps its own item, as before.
++A payment the payer took back in part (the owner's decision of 23 Dec 2026). Some recoupments take only a part of a payment, on a later check. They name the claim, not the service. The rest of the payment still stands, so nothing else shows that the service is now paid less than the payer usually pays. Where what is left is under the payer's usual amount for the service, the takeback is an item like a whole one, with the same days to act by. It asks for the usual amount less what is left, never more than was taken. What was already missing before the takeback is the short payment's own item: they are two sums. The payer's other payments of the service count first, on another bill of the patient too, because most recoupments recover a double payment or make room for a new one. Where another service of the claim was paid above its usual amount, that much of the takeback is not asked for. The step says to find out why first: match the takeback to the payer's letter, and dispute it only if the cut is wrong. The item closes when the payer pays the difference, corrects the claim, or gives the money back on a later check. Every other dollar taken in part is on no list. The Data tab counts it by reason: what is left is what the payer usually allows, no usual amount on file, a second payer's share, a voided charge, another item of the service on the list that carries it (a denial, or the item of the patient's other bill for it), or a code RemitWatch does not pursue. A withholding (WO) of $500 or more that took only a part keeps its own item, as before.
 +
  A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures. Its packet's correction instructions and the export's "What to do" say the same: 25 in place of 57, never a modifier added beside it. Medicare Part B makes that change by a reopening, and its step says so. The Worklist export's "What to do" reads the same evidence as the step for a modifier denial and a visit billed with no modifier, so it says what the item box says: the line as billed, the 79 a paid line of the same claim carries, 25 in place of 57, or 24 for a post-op visit.
  
@@ -142,7 +142,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..2bf5761bb4eae9d9003b0b9a4edc6bcc
          m = _STATE_RE.search(u)
          if m:
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756dca20d918 100644
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..386c378d1bede4399458dd36449808043b962473 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -96,6 +96,7 @@
@@ -561,7 +561,20 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
          bills = {bill_of(p["patient_control_number"]) for p, *_x in took}
          svcs = {(p.get("procedure_code"), p.get("service_date")) for p, *_x in took}
          answers: dict[tuple, list] = defaultdict(list)
-@@ -22073,8 +22184,17 @@
+@@ -22004,8 +22115,10 @@
+             elif (l.get("procedure_code"), l.get("service_date")) in svcs:
+                 elsewhere.append(l)
+         # the patient of each claim (member number, else name): a service the practice voided and billed again on another
+-        # claim (a global billed again as its two parts) is answered there
+-        who = self._patient_of_claims({x["claim_key"] for x in elsewhere} | {p["claim_key"] for p, *_x in took})
++        # claim (a global billed again as its two parts) is answered there. (The bills with a takeback too: another bill of the
++        # patient can have paid the service since, and have had a takeback of its own)
++        who = self._patient_of_claims({x["claim_key"] for x in elsewhere} | {p["claim_key"] for p, *_x in took}
++                                      | {x["claim_key"] for (_b, code, dos), xs in answers.items() if (code, dos) in svcs for x in xs})
+         same_svc: dict[tuple, list] = defaultdict(list)
+         for x in elsewhere:
+             if who.get(x["claim_key"]):
+@@ -22073,8 +22186,17 @@
                         if x.get("procedure_code") == code and x.get("service_date") == dos and (x.get("paid_cents") or 0) > 0
                         and component_of(x.get("modifiers_list")) == part) or 1
              if self.units_paid(cover, part) >= need:
@@ -580,7 +593,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
                      # listed before, and the service paid since the takeback: closed by that payment, its recovery (of the
                      # payment's own part: _recover counts no other part's money)
                      paid = LaterPayment(min(since))
-@@ -22136,9 +22256,263 @@
+@@ -22136,9 +22258,285 @@
                  (paid_on, day, p["claim_key"], p, cents, entry, once.line_netted(self, p) or once.person_net(self, p)))
          for _svc, rows in sorted(gone.items()):
              self._emit_newest_taken_back(rows, prev)
@@ -611,6 +624,8 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
 +        - voided: the practice voided the charge since, so the takeback answers the void;
 +        - other_item: the payer's denial of the service before this payment is still listed, at what the payment has left open (a
 +          denial after it is answered by what still stands of it: archive_rules.same_payer_paid_before, so the take is listed);
++          or the service was billed again on another bill of the patient, whose answer has an open item (_on_another_bill): that
++          answer is the work, as for a payment taken back in full;
 +        - not_pursued: no date of service, a post-operative visit (99024) or G2211.
 +        An item listed before closes by the payment of the service made since the takeback, or by the entry that gave the money
 +        back, as its recovery."""
@@ -620,6 +635,13 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
 +        for ck, patient in who.items():
 +            if patient:
 +                claims_of[patient].append(ck)
++        # the answers with an open item, a denial or a short payment: the item's line, or its claim and each code of a whole claim's
++        itemed: set = set()
++        for f in self.findings.values():
++            if f.get("category") in ("denial", "bundling", "underpayment", "downcoding") and not f.get("auto_status") \
++                    and str(f.get("carc") or "") not in DUP_CARCS:
++                itemed.update([f["line_key"]] if f.get("line_key") else
++                              [(f.get("claim_key"), c) for c in json.loads(f.get("evidence") or "{}").get("codes") or []])
 +        none: dict[str, dict] = defaultdict(dict)       # the reason -> {the paying line on no item for it: (its claim, cents)}
 +        asked: dict[tuple, list] = defaultdict(list)    # a service -> [(claim, what its item asks for)]
 +        spare: dict[str, int] = {}                      # a claim -> what its services were left above their usual amounts
@@ -663,7 +685,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
 +                            and undone.get((x["patient_control_number"], x.get("procedure_code"), dos), "") <= when(x):
 +                        others += self._left_of(x)      # answered again since: the payer put the service on the patient
 +                if ck not in spare:
-+                    spare[ck] = self._over_price(ck, set(cut))
++                    spare[ck] = self._over_price(ck)
 +                gap = price - left - others - elsewhere
 +                short = max(min(taken, gap), 0)
 +                over = min(spare[ck], short)
@@ -682,6 +704,8 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
 +                        continue
 +                    if fid in prev and self._close_given_back(prev[fid], p):
 +                        continue
++                elif self._on_another_bill(p, rows, itemed):
++                    amount, why = 0, "other_item"
 +            if amount:
 +                asked[svc].append((ck, amount))
 +                self._emit_taken_in_part(p, day, taken, entry, price, basis, amount, {
@@ -702,6 +726,17 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
 +                "claims": len({c for got in none.values() for c, _cents in got.values()}), "payments": len({lk for got in none.values() for lk in got}),
 +                "cents": sum(cents for got in none.values() for _c, cents in got.values()),
 +                "why": {why: [len(got), sum(cents for _c, cents in got.values())] for why, got in sorted(none.items())}}
++
++    def _on_another_bill(self, p, rows: list, itemed: set) -> bool:
++        """Whether the service of payment line `p` was billed again on another bill of the patient, and a first payer's answer there has
++        an open item that carries it: a short payment, or a denial since `p` (one before `p`, or of a duplicate, is closed by `p`:
++        resolve_elsewhere). `rows`: the service's other answers; `itemed`: the answers with an open item, by line, or by claim and
++        code. On `p`'s own bill no item does: `p` answers a denial since, and makes a short payment a second one."""
++        when = lambda l: l.get("payment_date") or l.get("txn_payment_date") or ""                     # noqa: E731
++        bill = bill_of(p["patient_control_number"])
++        return any(itemed & {x["line_key"], (x["claim_key"], x.get("procedure_code"))} and x.get("claim_status_code") in ("1", "19", "4")
++                   and (self.standing.get(x["line_key"], 0) > 0 or when(x) >= when(p)) and not self._after_other_payer(x)
++                   for x in rows if bill_of(x["patient_control_number"]) != bill)
 +
 +    def _left_of(self, l) -> int:
 +        """What a payment line leaves its service paid once the takes from it are off: its allowed amount (the payment and the
@@ -727,13 +762,13 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
 +        price, charge = int(round(rate * units)), l.get("charge_cents") or 0
 +        return (min(price, charge) if charge > 0 else price), basis + (f", for {int(units)} units" if units > 1 else "")
 +
-+    def _over_price(self, claim_key: str, cut: set[str]) -> int:
-+        """What the services of a claim that no takeback is counted on were allowed above their own usual amounts, added up: a
-+        recoupment names the claim, never the service, and the ledger counts it on the claim's largest payment, so an overpaid
-+        service beside that one explains as much of it. One with no usual amount on file explains nothing."""
++    def _over_price(self, claim_key: str) -> int:
++        """What the services of a claim are left above their own usual amounts, added up: a recoupment names the claim, never the
++        service, and the ledger counts it on the claim's largest payment, so an overpaid service beside that one explains as
++        much of it. One with no usual amount on file explains nothing."""
 +        over = 0
 +        for x in self.lines_by_claim.get(claim_key, []):
-+            if x["line_key"] in cut or self.standing.get(x["line_key"], 0) <= 0:
++            if self.standing.get(x["line_key"], 0) <= 0:
 +                continue
 +            price, _basis = self._part_price(x)
 +            over += max(self._left_of(x) - price, 0) if price else 0
@@ -844,7 +879,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
      def _wo_listing_sizes(self, partial: set) -> dict:
          """{(remittance, reference, cents) of a WO entry naming a claim on file: what its own listing carries}: of the claim's
          recoupments (its WO, FB, J1, CS and 72 entries of the payer, netted), what the ledger could not apply, the largest WO
-@@ -23302,12 +23676,14 @@
+@@ -23302,12 +23700,14 @@
                       SELECT ?, ?, category, status, COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings
                       WHERE COALESCE(stale,0)=0 GROUP BY category, status""", (self.run_id, self.now))
          self._save_exposure()
@@ -859,7 +894,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..96e22fd94094cfe6eea5b5b5fae7756d
          return dict(summary)
  
      def _save_exposure(self) -> None:
-@@ -23349,6 +23725,7 @@
+@@ -23349,6 +23749,7 @@
          self.conn.execute("DELETE FROM rate_points")
          self.conn.executemany("INSERT OR REPLACE INTO rate_points VALUES (?,?,?,?,?,?,?,?)", [k + (v,) for k, v in points.items()])
  
@@ -909,7 +944,7 @@ index 3cd6dc030023a427d5a1e5cd8823480e5a263adf..b526eb6b7ff5fdb03f4ec506e52821f5
      first = f.get("payer_group") or ""
      if grp and S._same_payer(grp, first):
 diff --git a/remitwatch/insights.py b/remitwatch/insights.py
-index 18380e2a66ad8a148982d0643c4f402cdb8847ef..111229a4b866a396c7a2728f745673d57690d7ec 100644
+index 18380e2a66ad8a148982d0643c4f402cdb8847ef..cdbcbbb7c6a82896a53734f629438e0b271cf508 100644
 --- a/remitwatch/insights.py
 +++ b/remitwatch/insights.py
 @@ -1231,6 +1231,25 @@
@@ -921,7 +956,7 @@ index 18380e2a66ad8a148982d0643c4f402cdb8847ef..111229a4b866a396c7a2728f745673d5
 +    "still_paid": "what is left is what the payer usually allows (most recover a double payment)",
 +    "no_price": "nothing on file says what the payer usually allows",
 +    "second_payer": "a second payer's share",
-+    "other_item": "a denial on the work list carries it",
++    "other_item": "another item of the service on the work list carries it",
 +    "voided": "the practice voided the charge",
 +    "not_pursued": "a visit after surgery, G2211, or no date of service",
 +}
@@ -1377,7 +1412,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..dcd72ecdb6867be48344efb32fba8084
      tail_ = f"; {words[oc]}" if oc in words else ""
      if claimed and oc == "auto_written_off":
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 3dda56311d0cb151ec1d8c70385a98ff222b7180..257e69461d9de9207c3185dc5fac0924da646cc1 100644
+index 3dda56311d0cb151ec1d8c70385a98ff222b7180..ae9478e6c42de84d3d020584f9860f109470f4ae 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
 @@ -1534,7 +1534,8 @@
@@ -1585,7 +1620,7 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..257e69461d9de9207c3185dc5fac0924
 +        out.append(f"{usd(n('asked_elsewhere_cents'))} of the difference is on the item of its other payment of the service.")
 +    if n("claim_services") > 1:
 +        out.append(f"The remittance names the claim, not the service, and the claim has {n('claim_services')} paid services. The amount is counted "
-+                   "on the largest payment: read in the letter which service the payer cut.")
++                   "on this service's payment: read in the letter which service the payer cut.")
 +    return out
 +
 +
@@ -1631,10 +1666,10 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..257e69461d9de9207c3185dc5fac0924
          if (a.get("paid") or 0) > 0:
 diff --git a/tests/test_a_payment_taken_back_in_part.py b/tests/test_a_payment_taken_back_in_part.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71b4ee83c1
+index 0000000000000000000000000000000000000000..390b88cb8773c9c76d40cc42a135a2502b125c6c
 --- /dev/null
 +++ b/tests/test_a_payment_taken_back_in_part.py
-@@ -0,0 +1,869 @@
+@@ -0,0 +1,1090 @@
 +"""A payment the payer took back in part, on a later check (a PLB entry WO, FB or J1 naming the claim). The payment still stands
 +for the rest, so nothing else shows that the service is now paid less than the payer usually pays: it is a takeback item at
 +what the service is short by. Most such takes recover a double payment, or a payment replaced by a new one: those leave
@@ -1665,6 +1700,7 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +from tests.test_states import (SALT_HEX, charge as ema_charge, item, later, ledger, line_key, ln, load, new_store, pay, remit, state)  # noqa: E402,F401
 +
 +CLAIM = f"{BILL}C017"
++OTHER_BILL = "CB0000777C017"        # another bill of the same patient
 +TODAY = "2026-09-20"
 +WHO = "DOE*JO****MI*W55500111"
 +
@@ -1833,6 +1869,59 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    assert sum(c for c, *_x in got) == 6500, got
 +
 +
++def test_a_cut_of_a_later_procedure_is_measured_against_its_own_share(w):
++    """The day's first wart treatment went to the patient's deductible, the second was paid at half, $45, and $20 of that was
++    taken back: $25 is left of $45, never of the $90 a first one is worth."""
++    lines = (sv("17110", "180.00", "0.00", 1, "CAS*CO*45*90.00~CAS*PR*1*90.00~", allowed="90.00")
++             + sv("17110", "180.00", "45.00", 1, "CAS*CO*45*135.00~", allowed="45.00", mods="59"))
++    w.remit([clm(CLAIM, "1", "360.00", "45.00", lines, WHO, "PC300")], "20260415")
++    take(w, "20.00")
++    w.run("r1", today=TODAY)
++    f = one(w)
++    assert (f["shortfall_cents"], f["ev"]["usual_cents"], f["ev"]["left_cents"], f["ev"].get("short_before_cents")) == (2000, 4500, 2500, None), f
++
++
++def test_a_later_procedure_paid_in_full_then_cut_to_its_share_is_not_short(w):
++    """Both wart treatments were paid in full, and the payer then took half of one back: its usual price for the second."""
++    lines = (sv("17110", "180.00", "90.00", 1, "CAS*CO*45*90.00~", allowed="90.00")
++             + sv("17110", "180.00", "90.00", 1, "CAS*CO*45*90.00~", allowed="90.00", mods="59"))
++    w.remit([clm(CLAIM, "1", "360.00", "180.00", lines, WHO, "PC300")], "20260415")
++    take(w, "45.00")
++    w.run("r1", today=TODAY)
++    assert items(w) == [] and apart(w) == {"still_paid": [1, 4500]}, (brief(items(w)), w.meta(TAKEN_IN_PART_META))
++
++
++def two_services(visit, wart, status="1"):
++    """A visit and a wart treatment on one claim, allowed and paid at these whole dollars, or their reversal (claim status 22)."""
++    sign = -1 if status == "22" else 1
++    lines = "".join(sv(code, f"{sign * charge}.00", f"{sign * got}.00", sign, f"CAS*CO*45*{sign * (charge - got)}.00~",
++                       allowed=f"{got}.00" if sign > 0 else None, mods=mods)
++                    for code, charge, got, mods in (("99214", 240, visit, "25"), ("17110", 180, wart, "")))
++    return clm(CLAIM, status, f"{sign * 420}.00", f"{sign * (visit + wart)}.00", lines, WHO, "PC300")
++
++
++def test_a_withholding_that_cut_two_services_asks_for_what_the_claim_is_short(w):
++    """The payer reversed the claim, paid both services more and withheld the $50 it had added (J1), so both stand at what they had
++    first: the visit at $140, $20 above its usual $120, and the wart treatment at $60, $30 under its $90. The claim is $10 short."""
++    w.remit([two_services(140, 60)], "20260415")
++    w.remit([two_services(140, 60, "22"), two_services(160, 90)], "20260510", plb=f"PLB*1777777772*20261231*J1:{CLAIM}*50.00~")
++    w.run("r1", today=TODAY)
++    f = one(w)
++    assert (f["procedure_code"], f["shortfall_cents"], f["ev"]["left_cents"], f["ev"]["over_elsewhere_cents"]) == ("17110", 1000, 6000, 2000), f
++    assert apart(w) == {"still_paid": [2, 4000]}, w.meta(TAKEN_IN_PART_META)
++
++
++def test_a_withholding_beyond_what_the_new_payment_added_is_one_takeback(w):
++    """Paid $100, reversed and paid again at $120 with $45 withheld beside it (J1): the $20 it had added, then $25 more of it."""
++    w.remit([paid("100.00")], "20260415")
++    w.remit([visit_reversed(CLAIM, "100.00", who=WHO, payer_ctl="PC300", charge="240.00"), paid()], "20260510",
++            plb=f"PLB*1777777772*20261231*J1:{CLAIM}*45.00~")
++    w.run("r1", today=TODAY)
++    f = one(w)
++    assert (f["shortfall_cents"], f["ev"]["taken_cents"], f["ev"]["left_cents"], f["ev"]["taken_on"]) == (4500, 4500, 7500, "2026-05-10"), f
++    assert not w.meta(TAKEN_IN_PART_META), w.meta(TAKEN_IN_PART_META)
++
++
 +# ============================================================================================================ nothing short
 +def test_a_double_payment_recovered_is_not_listed(w):
 +    """The claim was paid twice, and the payer took back half of one payment: $180 is left on a $120 service."""
@@ -1855,6 +1944,94 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    take(w, "60.00", claim=f"{BILL[:-1]}5C017")
 +    w.run("r2", today=TODAY)
 +    assert [(f["patient_control_number"], f["shortfall_cents"]) for f in items(w)] == [(f"{BILL[:-1]}5C017", 6000)], brief(items(w))
++
++
++def other_denied(carc="16", whole=False):
++    """The visit on the patient's other bill, denied on its line, or as a whole claim with the reason on the claim."""
++    if whole:
++        return clm(OTHER_BILL, "4", "240.00", "0.00", sv("99214", "240.00", "0.00"), WHO, "PC777", claim_cas=f"CAS*CO*{carc}*240.00~")
++    return visit_denied_line(OTHER_BILL, carc=carc, payer_ctl="PC777", who=WHO, code="99214", charge="240.00")
++
++
++@pytest.mark.parametrize("second,signal", [(lambda: paid("30.00", pcn=OTHER_BILL, ctl="PC777"), "UNDERPAID_VS_OWN_RATE"), (other_denied, "DENIED_MISSING_INFO"),
++                                           (lambda: other_denied(whole=True), "CLAIM_DENIED_UNPAID")], ids=["short", "denied", "whole claim denied"])
++def test_what_the_patients_other_bill_asks_for_is_not_asked_again(w, second, signal):
++    """The visit was billed twice. The first bill's $120 lost $100 to a takeback, and the second bill's answer has an item of its own,
++    a short payment or a denial, that asks for as much and more: the money of one visit is asked for once."""
++    w.remit([paid()], "20260415")
++    w.remit([second()], "20260510")
++    take(w, "100.00")
++    w.run("r1", today=TODAY)
++    work = w.rows("work_state='work_now' AND service_date='2026-04-01'")
++    assert [(f["patient_control_number"], f["signal"]) for f in work] == [(OTHER_BILL, signal)], brief(work)
++    assert (work[0]["shortfall_cents"] or work[0]["expected_cents"] or 0) >= 9000, brief(work)
++    assert items(w) == [] and apart(w) == {"other_item": [1, 10000]}, (brief(items(w)), w.meta(TAKEN_IN_PART_META))
++
++
++def test_a_second_bill_short_and_taken_back_too_asks_for_the_visit_alone(w):
++    """The second bill's visit was paid $90, $30 short, and $60 of that was taken back as well: its two items ask for the $90 its $30
++    is short of the usual $120. Nothing of the $115 taken from the first bill's payment is asked for on top."""
++    w.remit([paid()], "20260415")
++    w.remit([paid("90.00", pcn=OTHER_BILL, ctl="PC777")], "20260510")
++    take(w, "115.00")
++    take(w, "60.00", claim=OTHER_BILL)
++    w.run("r1", today=TODAY)
++    asked = {(f["patient_control_number"], f["signal"]): f["shortfall_cents"] for f in w.rows("work_state='work_now' AND shortfall_cents > 0")
++             if f["service_date"] == "2026-04-01"}
++    assert asked == {(OTHER_BILL, "UNDERPAID_VS_OWN_RATE"): 3000, (OTHER_BILL, "TAKEBACK"): 6000}, asked
++    assert apart(w) == {"other_item": [1, 11500]}, w.meta(TAKEN_IN_PART_META)
++
++
++@pytest.mark.parametrize("carc,day", [("16", "20260405"), ("18", "20260510")], ids=["denied before it was paid", "a duplicate since"])
++def test_a_denial_the_payment_answers_on_the_other_bill_hides_nothing(w, carc, day):
++    """The other bill was denied before this one was paid, or denied since as its duplicate: this payment closes that denial, so the
++    part taken back of it is on no other item."""
++    w.remit([other_denied(carc)], day)
++    w.remit([paid()], "20260415")
++    take(w, "100.00")
++    w.run("r1", today=TODAY)
++    assert one(w)["shortfall_cents"] == 10000, one(w)
++    work = w.rows("work_state='work_now' AND service_date='2026-04-01'")
++    assert [f["signal"] for f in work] == ["TAKEBACK"], brief(work)
++
++
++@pytest.mark.parametrize("status,cas,first,cents", [("2", "CAS*CO*16*240.00~", True, 6000), ("4", "CAS*CO*16*216.00~CAS*OA*23*24.00~", False, 10000)],
++                         ids=["by its claim status", "by its reason"])
++def test_a_second_insurers_denial_on_the_other_bill_hides_nothing(w, status, cas, first, cents):
++    """A second insurer denied its share of the other bill: that item is for the share, never for what this bill's payer took back. It
++    says that it answers second by its claim status, after another first insurer's $40 there, or by the reason 23 alone, where that
++    insurer's answer is not on file."""
++    w.remit([paid()], "20260415")
++    if first:
++        w.remit([paid("40.00", share=10, pcn=OTHER_BILL, ctl="PC777")], "20260510", payer="CIGNA", payer_id="CIGN1")
++    w.remit([clm(OTHER_BILL, status, "240.00", "0.00", sv("99214", "240.00", "0.00", 1, cas), WHO, "PC778")], "20260520", payer="AETNA", payer_id="AETN1")
++    take(w, "100.00")
++    w.run("r1", today=TODAY)
++    denied = w.rows(f"category='denial' AND patient_control_number='{OTHER_BILL}'")
++    assert [f["status"] for f in denied] == ["open"], brief(denied)
++    assert one(w)["shortfall_cents"] == cents, one(w)
++
++
++def test_a_denial_of_the_other_bill_another_insurer_answered_hides_nothing(w):
++    """The other bill's denial was answered by a payment of another insurer, $30: $20 and $30 are left of $120, and no other item
++    asks for the $70."""
++    w.remit([paid()], "20260415")
++    w.remit([other_denied()], "20260510")
++    w.remit([paid("30.00", pcn=OTHER_BILL, ctl="PC778")], "20260601", payer="CIGNA", payer_id="CIGN1")
++    take(w, "100.00")
++    w.run("r1", today=TODAY)
++    work = w.rows("work_state='work_now' AND service_date='2026-04-01' AND COALESCE(shortfall_cents, expected_cents, 0) > 0")
++    assert [(f["signal"], f["shortfall_cents"]) for f in work] == [("TAKEBACK", 7000)], brief(work)
++
++
++def test_a_short_payment_of_the_other_bill_that_leaves_nothing_missing_says_so(w):
++    """$80 is left of one bill's payment and $90 of the other's: more than the visit is worth, so the takeback recovered a double payment,
++    whatever the other bill's own item asks for."""
++    w.remit([paid()], "20260415")
++    w.remit([paid("90.00", pcn=OTHER_BILL, ctl="PC777")], "20260510")
++    take(w, "40.00")
++    w.run("r1", today=TODAY)
++    assert items(w) == [] and apart(w) == {"still_paid": [1, 4000]}, (brief(items(w)), w.meta(TAKEN_IN_PART_META))
 +
 +
 +def test_two_payments_each_taken_in_part_ask_once_for_what_is_short(w):
@@ -2001,11 +2178,12 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    assert items(w) == [] and apart(w) == {"voided": [1, 4000]}, (brief(items(w)), apart(w))
 +
 +
-+@pytest.mark.parametrize("status,cas", [("2", ""), ("1", "CAS*OA*23*216.00~")])
++@pytest.mark.parametrize("status,cas", [("2", "CAS*CO*45*216.00~"), ("1", "CAS*OA*23*216.00~")], ids=["by its claim status", "by its reason"])
 +def test_a_second_payers_share_is_not_listed(w, status, cas):
-+    """A supplement paid the $24 the first payer left, then took back $10 of it: its share is no price of its own."""
++    """A supplement paid the $24 the first payer left, then took back $10 of it: its share is no price of its own. It says that it
++    pays second by its claim status, or by the reason 23 alone."""
 +    w.remit([paid("120.00", share=24)], "20260415")
-+    w.remit([clm(CLAIM, status, "240.00", "24.00", sv("99214", "240.00", "24.00", 1, cas or "CAS*OA*23*216.00~", allowed="120.00"), WHO, "PG1")],
++    w.remit([clm(CLAIM, status, "240.00", "24.00", sv("99214", "240.00", "24.00", 1, cas, allowed="120.00"), WHO, "PG1")],
 +            "20260501", **GAP)
 +    take(w, "10.00", **GAP)
 +    w.run("r1", today=TODAY)
@@ -2111,6 +2289,25 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    assert f["recovered_date"] == "2026-09-10" and "$15.00" in f["auto_note"], (f["recovered_date"], f["auto_note"])
 +
 +
++def test_one_payment_that_closes_two_items_is_counted_once(w):
++    """The service was paid $120 and then $30 more (the claim's second submission), and the payer took $100 of the one and $20 of the
++    other: $30 is left of $120, and the two items ask for the $90. A payment of $89 closes both (a dollar is no work), and they
++    recover $89 between them."""
++    w.remit([paid()], "20260415")
++    w.remit([paid("30.00", pcn=f"{BILL}C117", ctl="PC301")], "20260510")
++    take(w, "100.00")
++    take(w, "20.00", claim=f"{BILL}C117")
++    w.run("r1", today="2026-08-20")
++    assert sorted(f["shortfall_cents"] for f in items(w)) == [2000, 7000], brief(items(w))
++    first = max(items(w), key=lambda f: f["shortfall_cents"])
++    steps = " ".join(story.explain(w.store.conn, first["finding_id"], today="2026-08-20")["next_step"]["steps"])
++    assert "$20.00 of the difference is on the item of its other payment of the service." in steps, steps
++    w.remit([paid("89.00", ctl="PC305")], "20260910")
++    w.run("r2", today=TODAY)
++    got = items(w)
++    assert {f["work_state"] for f in got} == {"done"} and sorted(f["recovered_cents"] for f in got) == [2000, 6900], brief(got)
++
++
 +def test_paid_again_on_another_bill_of_the_patient_closes_it(w):
 +    w.remit([paid()], "20260415")
 +    take(w, "40.00")
@@ -2119,6 +2316,23 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    w.run("r2", today=TODAY)
 +    f = one(w)
 +    assert (f["status"], f["work_state"], f["recovered_cents"], f["recovered_date"]) == ("resolved", "done", 4000, "2026-09-10"), f
++
++
++def test_paid_since_on_a_bill_that_had_a_takeback_of_its_own_closes_it(w):
++    """Paid in full on two bills of the patient, then $100 of the one and $110 of the other taken back: $30 is left of $120, and one
++    item asks for the $90. The payer pays it on the first bill: the item, of the second, closes by that payment."""
++    w.remit([paid()], "20260415")
++    w.remit([paid(pcn=OTHER_BILL, ctl="PC777")], "20260510")
++    take(w, "100.00")
++    take(w, "110.00", claim=OTHER_BILL)
++    w.run("r1", today="2026-08-20")
++    was = one(w)
++    assert (was["patient_control_number"], was["shortfall_cents"]) == (OTHER_BILL, 9000), was
++    w.remit([paid("90.00", ctl="PC305")], "20260910")
++    w.run("r2", today=TODAY)
++    f = one(w)
++    assert (f["finding_id"], f["status"], f["work_state"], f["recovered_cents"], f["recovered_date"]) == \
++        (was["finding_id"], "resolved", "done", 9000, "2026-09-10"), f
 +
 +
 +def test_a_corrected_remittance_at_a_lower_price_recovers_only_what_came_back(w):
@@ -2149,6 +2363,25 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +        "the window still runs from the day the money was taken, never from the day some of it came back"
 +
 +
++def test_the_rest_taken_too_and_some_of_it_given_back_stay_one_item(w):
++    """$40 of the $120 taken, then the other $80, then $70 given back: one item all along, at what is missing after each."""
++    w.remit([paid()], "20260415")
++    take(w, "40.00")
++    w.run("r1", today="2026-08-20")
++    fid = one(w)["finding_id"]
++    take(w, "80.00", day="20260901")
++    w.run("r2", today="2026-09-05")
++    f = one(w)
++    assert (f["finding_id"], f["status"], f["shortfall_cents"], f["ev"].get("taken_part"), f["work_state"]) == (fid, "open", 12000, None, "work_now"), f
++    assert "left_cents" not in f["ev"] and f["title"].startswith("99214 paid, then taken back by Anthem / BCBS on 2026-09-01"), f["title"]
++    take(w, "-70.00", day="20260910")
++    w.run("r3", today=TODAY)
++    f = one(w)
++    assert (f["finding_id"], f["status"], f["shortfall_cents"], f["ev"].get("taken_part"), f["ev"]["left_cents"], f["work_state"]) == \
++        (fid, "open", 5000, True, 7000, "work_now"), f
++    assert (f["ev"]["taken_cents"], f["ev"]["taken_on"]) == (5000, "2026-09-01") and not w.meta(TAKEN_IN_PART_META), f
++
++
 +def test_all_but_cents_given_back_closes_it(w):
 +    w.remit([paid()], "20260415")
 +    take(w, "40.00")
@@ -2172,24 +2405,31 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    assert (f["finding_id"], f["status"], f["work_state"], f["recovered_cents"]) == (was["finding_id"], "resolved", "done", 12000), f
 +
 +
-+def test_two_payments_of_one_claim_given_back_share_what_came_back(w):
-+    """A take of $200 took the visit's $120 whole and $80 of the slide and the wart treatment; the payer then gave all of it back."""
++@pytest.mark.parametrize("back,cents", [("200.00", [8000, 12000]), ("199.50", [7950, 12000])], ids=["all of it", "all but 50 cents"])
++def test_two_payments_of_one_claim_given_back_share_what_came_back(w, back, cents):
++    """A take of $200 took the visit's $120 whole and $80 of the slide and the wart treatment; the payer then gave it back: the two
++    items recover what came back between them, never more."""
 +    w.remit([three_services()], "20260415")
 +    take(w, "200.00")
 +    w.run("r1", today="2026-08-20")
 +    was = {f["finding_id"]: f["shortfall_cents"] for f in items(w)}
 +    assert sorted(was.values()) == [8000, 12000], brief(items(w))
-+    take(w, "-200.00", day="20260910")
++    take(w, f"-{back}", day="20260910")
 +    w.run("r2", today=TODAY)
 +    got = items(w)
-+    assert {f["finding_id"]: f["recovered_cents"] for f in got} == was and {f["work_state"] for f in got} == {"done"}, brief(got)
++    assert {f["finding_id"] for f in got} == set(was) and {f["work_state"] for f in got} == {"done"}, brief(got)
++    assert sorted(f["recovered_cents"] for f in got) == cents, brief(got)
 +
 +
-+def test_no_longer_short_for_another_reason_leaves_by_its_name(w):
-+    """The payer's usual amount moved to what is left (25 clean visits at $80 are now most of the year's): nothing was given back, so
-+    the item is no recovery. It leaves the list with the counter that holds its dollars."""
++@pytest.mark.parametrize("before", [False, True], ids=["one entry", "money added before it"])
++def test_no_longer_short_for_another_reason_leaves_by_its_name(w, before):
++    """The payer's usual amount moved to what is left (25 clean visits at $80 are now most of the year's): nothing was given back since
++    (what the payer added to a check before the takeback is none of it), so the item is no recovery. It leaves the list with the
++    counter that holds its dollars."""
 +    w.remit([paid()], "20260415")
-+    take(w, "40.00")
++    if before:
++        take(w, "-30.00", day="20260601")
++    take(w, "70.00" if before else "40.00")
 +    det = w.run("r1", today="2026-08-20")
 +    was = one(w)
 +    w.remit(clean_visits(200, 90, "99214", "240.00", "80.00"), "20260815")
@@ -2368,6 +2608,22 @@ index 0000000000000000000000000000000000000000..472998525a29bc9cf6cfba3266dd5e71
 +    world.run("r2", today="2026-10-20")
 +    f, t = one(world), told(world, today="2026-10-20")
 +    assert f["work_state"] == "work_now" and "Do not dispute the takeback" in t["action"] and "took back $40.00 of this payment" in t["action"], t["action"]
++    world.store.close()
++
++
++def test_a_part_taken_late_in_the_claims_year_names_the_claims_own_limit(tmp_path, kind):
++    """Taken back three weeks before Kentucky Medicaid's 12 months for a claim are over: the claim closes before the dispute
++    does, so the title and the step name its day, for as long as it runs."""
++    who = dict(payer="KENTUCKY MEDICAID", payer_id="KYMCD")
++    world = priced(World(tmp_path, kind), **who)
++    world.remit([paid()], "20260415", **who)
++    take(world, "40.00", day="20270310", **who)
++    world.run("r1", today="2027-03-20")
++    f, t = one(world), told(world, today="2027-03-20")
++    assert f["ev"]["claim_until"]["date"] == "2027-04-01" < f["appeal_deadline"], (f["ev"].get("claim_until"), f["appeal_deadline"])
++    assert f["title"].endswith("find out why, then dispute it, or send a corrected or new claim by 2027-04-01"), f["title"]
++    assert "If the claim was wrong, send a corrected or new claim by Apr 1, 2027." in t["action"], t["action"]
++    assert "corrected or new claim" not in told(world, today="2027-04-03")["action"]
 +    world.store.close()
 +
 +

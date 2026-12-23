@@ -1,3 +1,16 @@
+c9eedf3d4a84649ae83a81ff489979d17228093b f23d077d0c57aef113f6883f734ee970068d0b94
+The Overview's tiles and the weekly summary say what expired apart
+
+Appealable and Correctable billing errors on the Overview held what is past
+every date to ask for it. They leave it out now and name it beside what is
+left, and Identified leakage says how much of it expired. "Due in 30 days"
+says "date passed", because that figure goes by the item's own date. The
+weekly summary's Items by status gives what expired a row of its own, so To
+do, Started and Sent hold only what can still be asked for. Ask says the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 f23d077d0c57aef113f6883f734ee970068d0b94 5357fcf6e3c4faea5d93763892c47cbff7940820
 Insurers on a phone: a small table's rows are cards, and the password hands the focus to the page's title
 

@@ -1,8 +1,8 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..001656ed84b510862c538317c3075ca39f542f5d 100644
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..4654a4135796824257251b2c75cbb89f1cfd8b8a 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1064,6 +1064,28 @@
+@@ -1064,6 +1064,29 @@
  recovered. The Data tab and Ask say it too. Before, an appeal whose window had closed was counted as still appealable until
  the corrected-claim limit, and a Medicare reopening still open was in no count.
  
@@ -26,12 +26,13 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..001656ed84b510862c538317c3075ca3
 +The exports have a column for it, "Longer window", and Ask counts and names them from the same reading. Check one item at
 +a time. If the longer window covers it, press Started: the item goes back to Work now, dated by that window. Or fax it: the
 +page asks once, and the letter says which window it goes under. If it does not cover the item, let it go. A batch of faxes
-+never takes these items. An item somebody already worked, let go or closed is not marked, nor is one with no remittance date.
++never takes these items. An item somebody already worked, let go or closed is not marked, nor is a denial with no remittance
++date to count from.
 +
  ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
  
  A biller with ten minutes a day should spend them on the work most likely to be paid, and never open an item that will not
-@@ -1236,7 +1258,8 @@
+@@ -1236,7 +1259,8 @@
  as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
  months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
  every page's banner says it. Asked how much is left to work, Ask says beside it what has expired under the same filters:
@@ -41,7 +42,7 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..001656ed84b510862c538317c3075ca3
  
  A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
  payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
-@@ -1618,6 +1641,8 @@
+@@ -1618,6 +1642,8 @@
      remark N770) is no answer of its own while another answer of that payer stands: that answer is read instead.
    - Billed at a dollar or less. A denied or written off line whose charge is a token is nothing to recover, and a denied
      one is no unit of a real service of its code that day. A claim never answered owes nothing on a line under a dollar.
@@ -50,7 +51,7 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..001656ed84b510862c538317c3075ca3
    - Withdrawn by the practice. The practice voided the claim (a claim file with frequency 8, and nothing sent since), or
      EMA voided the charge or moved it to another claim: there is nothing to recover on it. It is counted apart in its row
      while its window is open, with its usual payment (its charge when none sizes it), never a gap. A charge a person
-@@ -2398,6 +2423,8 @@
+@@ -2398,6 +2424,8 @@
  
  A short payment asks only for what nobody has paid. RemitWatch adds up everybody's money on the service: what this payer paid, what the next insurers paid, the copay the last of them left to the patient, and in EMA what insurance and the patient paid once the line is closed. A second plan with the same payer, as a couple can have, counts as a next insurer. When all of it comes to the usual amount, or within 3 percent or $1 of it, the finding closes and says who paid. When a part is still missing, the finding asks for that part and its words say who paid the rest. Two lines of one code on a claim (two specimens, say) are counted together, because no remittance says which of the two another insurer's payment is for: together they are held to twice the usual amount, and what is missing is asked for once. A procedure the payer cuts when it is one of several that day has a price of its own on each line, so there only the other insurers' and the patient's money is counted together.
  
@@ -1581,10 +1582,10 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2
      has its own; the item is dated by the last, states.WINDOWED_CONTRACT): how many can still be raised and until when, or
 diff --git a/tests/longer_window_page.js b/tests/longer_window_page.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..89c24db6f5a8a0e70fdcc4d17a4e332a9ab1fc67
+index 0000000000000000000000000000000000000000..15e19c7489d0aa06de8c0b5283086bacec2f61ba
 --- /dev/null
 +++ b/tests/longer_window_page.js
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,112 @@
 +// The pages' own drawing of an expired item a longer window of its payer's may still cover (tests/test_longer_window_pages.py):
 +// the page's scripts run here and ask the site itself, on a port of this machine, so the row, the count beside Expired, the list
 +// it opens, the panel and the fax are what a person sees. Prints one JSON line.
@@ -1670,6 +1671,9 @@ index 0000000000000000000000000000000000000000..89c24db6f5a8a0e70fdcc4d17a4e332a
 +  out.every = said(every);
 +  out.start_every = await start(every);
 +  out.expired = said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall' }));
++  // a payer whose expired items have no longer window: its Expired list, and the filter's own
++  out.none = { expired: said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall', payer: 'Cigna' })),
++    longer: said(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', payer: 'Cigna' })) };
 +  // the panel of one marked item: the due date beside its name, the next step's box, and the box shown when the story cannot be told
 +  const r = await got('/api/findings/' + fid), x = await got('/api/findings/' + fid + '/explain'), f = r.finding;
 +  out.due = plain(ctx.panelDue(f, x));
@@ -2274,10 +2278,10 @@ index 0000000000000000000000000000000000000000..04524d180db41c9dc3a94ceaf2697875
 +    assert (state, longer_) == ("expired", want), (got["rule"], got["state_basis"])
 diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2783f44a51bcbb5795bda9d589e24318ac593e7f
+index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f6d201b69
 --- /dev/null
 +++ b/tests/test_longer_window_pages.py
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,582 @@
 +"""An expired item a longer window of its payer's may still cover, on the pages, in the export, in its letter and in Ask.
 +
 +The mark is one reading (states.longer_mark): the item's row, its drawer, the list's filter "Expired, a longer window may be open", the
@@ -2755,6 +2759,9 @@ index 0000000000000000000000000000000000000000..2783f44a51bcbb5795bda9d589e24318
 +    # the whole Expired list is still past working, with the words under the marked ones
 +    assert out["expired"]["start"] is None and out["expired"]["bulk"] == ["dismissed", "open"] and out["expired"]["on"] == ["Expired " + str(len(out["expired"]["rows"]))]
 +    assert {n["id"] for n in out["expired"]["notes"]} == ids and len(out["expired"]["rows"]) > len(ids)
++    # a payer with none of them: its Expired list says nothing of a longer window, and the filter's own list says none
++    assert out["none"]["expired"]["rows"] and out["none"]["expired"]["link"] is None, out["none"]
++    assert not out["none"]["longer"]["rows"] and out["none"]["longer"]["link"]["text"] == "0 of them may still be inside a longer window", out["none"]
 +    # the choice carries its state with it, and leaving either leaves both
 +    assert out["to"] == {"week": {"state": "todo", "status": "all", "deadline": "week"}, "any": {"state": "expired", "status": "all", "deadline": ""},
 +                         "waiting": {"state": "waiting", "status": "all", "deadline": ""}, "expired": {"state": "expired", "status": "all", "deadline": "longer"},

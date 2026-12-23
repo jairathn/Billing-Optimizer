@@ -1,3 +1,20 @@
+620dfa0ce71f1c5c241e5b523ed2443799b6a6a0 374091b82deb4fd50b226ecdd32176770f911609
+A part taken back asks once for a service billed on two bills
+
+The service of a payment taken back in part can have been billed again on another
+bill of the patient. Where that bill's answer has an open item of its own (a short
+payment, or a denial since), that item is the work, as it is for a payment taken back
+in full, and the part taken is counted under other_item. A payment made on another
+bill of the patient now closes the item also where that bill had a takeback of its own.
+What a claim's services are left above their usual amounts explains the cut of another
+one whichever of them the takeback is counted on. Tests for the parts no test held:
+the claim's limit that closes before the dispute's, a later procedure's own share, a
+withholding beyond what the new payment added, an entry before the takeback, and money
+given back that two items share.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 374091b82deb4fd50b226ecdd32176770f911609 76fa02ffa94493303ab885ad0db4d3cf07415e2c
 List a payment taken back in part that leaves the service short
 
