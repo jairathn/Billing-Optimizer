@@ -13430,6 +13430,19 @@ index 0000000000000000000000000000000000000000..3cd63084d2d654db6c198e2abd8db6fd
 +        time.sleep(1.1)
 +        out = _cloud(state, client, trigger="press")
 +        assert (out["plan"]["level"], json.loads(state.get(cloud.STATUS))["regulate"]["killed_seen"]) == (1, [rid]), (press, out["plan"])
+diff --git a/tests/test_left_on_table.py b/tests/test_left_on_table.py
+index d6b663cb57acf1255a001be60c6415e73161d717..87b5b40df081d62fd69a480d88be031804106355 100644
+--- a/tests/test_left_on_table.py
++++ b/tests/test_left_on_table.py
+@@ -139,7 +139,7 @@
+         assert "Paid on a later remittance" in got[0]["state_basis"] and "mark it Paid" in got[0]["state_basis"]
+     else:
+         logged = s.query("SELECT rule FROM item_decisions WHERE finding_id=? ORDER BY id", (first[0]["finding_id"],))
+-        assert got == [] and logged[-1]["rule"] == "detect:no_longer_raised"
++        assert got == [] and logged[-1]["rule"] == "detect:duplicate_of_a_payment"
+     s.close()
+     (tmp_path / "paid_before").mkdir()
+     s = _visit(tmp_path / "paid_before", kind, "20260914", billed=2, second_paid=True)
 diff --git a/tests/test_longer_window.py b/tests/test_longer_window.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..57af97870b91748f6364013b4ba4aaf4905cd4e3
