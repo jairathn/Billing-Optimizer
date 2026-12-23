@@ -58,6 +58,39 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 23 Dec, 13:35 UTC (the map is live; two releases in work: A, Ask; B, the rest of the list; session on `claude/epic-davinci-imb6tj`)
+
+**The owner, 23 Dec, about 13:08 UTC:** "Fix it all. Finish your to do list. How long will it take". Answered: about 7 hours for everything, in
+two releases, A by about 17:00 UTC and B by about 20:00 UTC. Offered: the last tests on GitHub's runners (free here, saves about 3 hours). No
+answer yet: do not use them without a yes. Two things wait on the owner: the contract fee schedules, and the word that the Vercel site is off.
+
+**The insurer map is live** since 05:40 UTC as 4e372682 (HANDOFF's newest block on main says all of it). The letters A and B below are new:
+the section under this one called the map release A.
+
+**Release A, Ask and the saving during an analysis: `nx-locks` at 30e317e6** (saved as `wip/r2/nx-locks/`), one signed commit on 4e372682 when
+every check has passed. No list, amount, state or page changes; the map's tables and VERSION stay.
+- Its four environments run one after another since 13:17 UTC on a snapshot (`chain_nx.sh`, 28 to 34 minutes each).
+- 121 breaks of its new code run beside them (`mut_a.json`); the tests for those that went through are on `a-tests` (tests only), to be
+  merged into nx-locks and run in all four environments on their own.
+- A whole analysis on the private copy is compared with the map release's (`once_nx2.sh`).
+- Then: HANDOFF's block (`nx/handoff_block.md`, `nx/put_handoff_a.py`), the scans (`release_scan.sh`), `make_release_a.sh` with
+  `release_msg_a.txt`, the push, `plans/tools/poll_health.py`, a short report.
+
+**Release B, everything else on the list: `rel-b`, made from 30e317e6.** Four builders since 13:30 UTC (the workflow `release-b-builders`; its
+script, with each part's exact rules, is saved with the runs), each in a worktree of its own, and a second reader after each:
+- `b-rates`: second insurers' answers back no usual rate; payments of several units short of the price; a physician's visit paid the PA's and
+  NP's price by an insurer that never names the clinician (on the private copy: none today).
+- `b-second`: bills left wholly to the deductible with Medicaid second are listed (11, $688.12: the owner's "fix it all" is the yes);
+  payments taken back in part whose rest is short of the price (16, about $1,340; most of the 57 are second insurers' shares or were paid
+  again); what a run that dies in the middle leaves of `ledger_taken`.
+- `b-windows`: expired items a longer window may still cover are marked, never moved (Aetna 71, $3,314; Humana Medicaid 9; WellCare 1); nothing
+  that asks for less than $1; the missing test of part_cut's `retired.pop`.
+- `b-pages`: expired money apart from open money on Who & what and Payers & rates, Ask with it; the Insurers page on a phone and its focus
+  after the password; the self-regulation after a killed run the web process found first.
+Then: merge into rel-b, raise DETECT_RULES, measure on the private copy before and after, four environments, node checks, scans, HANDOFF, one
+signed commit on A's, push, health, the final report. After it: the independent check script (`im-7`) learns the newer rules and moves to
+`plans/tools/insurer_map/` on this branch.
+
 ## Resume here, 23 Dec, 04:20 UTC (two releases: the insurer map in its last checks, then a small one; session on `claude/epic-davinci-imb6tj`)
 
 **Release A, the insurer map with a wider Ask: `im-6` at b6bca086, frozen.** Its four environments run one after another on a snapshot
