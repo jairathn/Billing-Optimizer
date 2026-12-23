@@ -1,3 +1,9 @@
+70aa6343fab6190b2927f48dcf932e239a89b331 5460477ec4713a98a6753316003712ac3b25aa18
+Handoff: the insurer map's own pages and a wider Ask are live [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 5460477ec4713a98a6753316003712ac3b25aa18 b6bca086faf267dfd2d25d360e48829c474a6884
 Ask's money test: the API's own beta header is no payment's day [skip ci]
 

@@ -1,3 +1,20 @@
+63bc6137314ec0ee82b083873c2ae62af8722696 a3fd031d951e6cf8a0f7cfa7edbf32ed37004063 70aa6343fab6190b2927f48dcf932e239a89b331
+Merge commit '70aa6343fab6190b2927f48dcf932e239a89b331' into nx-locks
+
+a3fd031d951e6cf8a0f7cfa7edbf32ed37004063 a9bfe18216790253f064160b7a18519c1f7ad02c
+Ask's insurers tool, answers to the third trial: a gain with its two parts, whose year and whose payments, and every price in one view [skip ci]
+
+- Every gain is given with what the insurer and what patients would pay of it, also over several plans and in documents.
+- A price read from a price list says how many payments of the plan's own stand behind it, year by year, and a change since last year says
+  when it is the price list's. A questions' sum says of which years its services are.
+- "Changes" says which years it compares, how many prices of how many it could compare, and what had no year before.
+- New view "prices": the prices of every plan in one ranking (by percent, gain, change or money), with what is left out counted.
+- The table of all prices says what its units and dollars are of; what it lacks is told apart by reason (too few payments, no one price,
+  no clinician named).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a9bfe18216790253f064160b7a18519c1f7ad02c 5a30bb5a336b95bc3a94db512cdaa8a534cf116b
 The operating guide says what Ask says beside a figure now [skip ci]
 
