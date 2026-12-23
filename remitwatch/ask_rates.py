@@ -87,7 +87,12 @@ FEES_NONE = "No code is capped by your charge."
 CAUSES_BASIS = ("Denial causes in the last 90 days of payments against the 90 days before. Appealing them one by one never "
                 "ends; fixing the cause stops the next ones.")
 BREAKDOWN_BASIS = ("Every count sits next to the number of lines billed, so a busy provider or payer is not mistaken for a "
-                   "targeted one. Per 100 is findings per 100 lines billed of the kind named.")
+                   "targeted one. Per 100 is findings per 100 lines billed of the kind named. Dollars are how much each finding is "
+                   "short: what the insurer usually allows for the service less what it allowed, the patient's part in both, never "
+                   "the charge.")
+EXPIRED_OF_THEM = ("What is open here holds what expired, since nobody closed it: expired_of_them is that part of the figure beside it, and "
+                   "nothing of it can be recovered. Take it off before you call a figure money to chase. The Worklist (count, group) "
+                   "holds what can be worked.")
 LOCKED_WORDS = ("Lines billed and rates are left out wherever they would show how busy one clinician is. They are kept for the "
                 "owner and show here once the Providers tab has been opened with the owner's password.")
 TABLE_LOCKED = ("A payer's line counts are left out where they are one clinician's volume. They show with the owner's "
@@ -534,6 +539,11 @@ def _key(dim: str, k: Any, label: Any, who: dict) -> str:
     return "(none)" if k is None or k == "" else str(k)[:80]
 
 
+def _expired(r: dict) -> dict:
+    """The part of a row's open findings whose last day has passed, where there is one: Ask called the whole of it money still open."""
+    return {"expired_of_them": {"findings": r["expired_n"], "dollars": _dollars(r.get("expired_cents"))}} if r.get("expired_n") else {}
+
+
 def _cell(r: dict, dims: list[str], who: dict) -> dict:
     from .insights import STATUS_LABELS
     out: dict = {}
@@ -546,7 +556,7 @@ def _cell(r: dict, dims: list[str], who: dict) -> dict:
             out["status_words"] = STATUS_LABELS.get(str(k or ""))
     rate = r.get("rate")
     out.update({"findings": r["n"], "dollars": _dollars(r["cents"]),
-                "open": {"findings": r.get("open_n") or 0, "dollars": _dollars(r.get("open_cents"))},
+                "open": {"findings": r.get("open_n") or 0, "dollars": _dollars(r.get("open_cents")), **_expired(r)},
                 "still_appealable": {"findings": r.get("live_n") or 0, "dollars": _dollars(r.get("live_cents"))},
                 "paid_back": {"findings": r.get("resolved_n") or 0, "dollars": _dollars(r.get("recovered_cents"))},
                 "lost": r.get("lost_n") or 0, "lines_billed": r.get("lines"),
@@ -588,8 +598,10 @@ def _who_and_what(args: dict, ctx: dict) -> dict:
            "lines_billed_by": {None: "neither: lines billed are not kept for this dimension", 1: "the first dimension",
                                2: "both dimensions"}.get(level, "the first dimension"),
            "rows": [_cell(r, dims, labels) for r in shown],
-           "total": {"findings": total.get("n") or 0, "dollars": _dollars(total.get("cents"))},
+           "total": {"findings": total.get("n") or 0, "dollars": _dollars(total.get("cents")), **_expired(total)},
            "total_lines_billed": res.get("total_lines"), "rates_locked": bool(res.get("rates_locked"))}
+    if total.get("expired_n"):
+        out["expired_words"] = EXPIRED_OF_THEM
     if res.get("rates_locked"):
         out["locked"] = LOCKED_WORDS
     if len(rows) > len(shown):
@@ -687,10 +699,14 @@ def _payers(args: dict, ctx: dict) -> dict:
     named = {r["npi"]: labels.get(r["npi"]) or _tell_apart({r["npi"]: r["name"]})[r["npi"]] for r in pv}
     out = {"view": "payers", "page": "Payers & rates", "basis": PAYERS_BASIS,
            "by_payer": [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"],
-                         "open_dollars": _dollars(r["open_cents"]), "for_the_owner_dollars": _dollars(r["owner_cents"]),
+                         "open_dollars": _dollars(r["open_cents"]),
+                         **({"expired_of_them_dollars": _dollars(r["expired_cents"])} if r.get("expired_cents") else {}),
+                         "for_the_owner_dollars": _dollars(r["owner_cents"]),
                          "all_dollars": _dollars(r["shortfall_cents"])} for r in ps[:top]],
            "by_rendering_provider": [{"provider": named[r["npi"]], "type": r["tier"], "findings": r["findings"],
                                       "dollars": _dollars(r["shortfall_cents"])} for r in pv[:top]]}
+    if any(r.get("expired_cents") for r in ps[:top]):
+        out["expired_words"] = EXPIRED_OF_THEM
     for key, rows in (("payers_left_out", ps), ("providers_left_out", pv)):
         rest = _left(rows, top, "findings", "shortfall_cents")
         if rest:

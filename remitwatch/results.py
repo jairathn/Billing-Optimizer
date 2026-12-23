@@ -2799,6 +2799,9 @@ def _denials(conn: sqlite3.Connection, today: str, errors: list) -> tuple[dict, 
     month_rows = [dict(month=m, **rates(totals[m])) for m in months]
     by_group = _rate_table(base["group"])
     by_family = _rate_table(base["family"])
+    shown = {r["key"] for r in by_group}
+    small = [r for r in base["group"] if r[1] not in shown]        # the payers the table's length leaves out, counted together
+    rest = dict(n=len({r[1] for r in small}), **rates([sum(r[2 + i] for r in small) for i in range(4)]))
     markers = []
     for mk in fix_rows:
         m0 = str(mk["date"])[:7]
@@ -2807,7 +2810,7 @@ def _denials(conn: sqlite3.Connection, today: str, errors: list) -> tuple[dict, 
         bsum = [sum(r[2 + i] for r in before) for i in range(4)]
         asum = [sum(r[2 + i] for r in after) for i in range(4)]
         markers.append(dict(mk, before=rates(bsum), after=rates(asum)))
-    out = {"months": month_rows[-24:], "by_group": by_group, "by_family": by_family, "markers": markers,
+    out = {"months": month_rows[-24:], "by_group": by_group, "by_group_rest": rest, "by_family": by_family, "markers": markers,
            "reasons": base.get("reasons") or {}, "newest_835": base.get("newest"),
            "definition": ("A line is answered when the payer processed its claim, and denied when the payer allowed and paid "
                           "nothing on it. Months are payment months.")}

@@ -1604,6 +1604,56 @@ def test_the_835_balance_counts_every_standing_payment_of_the_line(store):
     assert b["patient_owes_cents"] == 0 and b["open_cents"] == 0
 
 
+def _short(store, **over):
+    """A visit the payer allowed $130.00 for, $80.00 of it paid and $50.00 the patient's, where it allows $150.00 as a rule."""
+    tk = remit(store, trace="T1", paid_on="2026-03-11", claims=[{"pcn": F.claim_id(1), "received": "2026-03-05",
+        "lines": [ln("99214", 200, 80, [("CO", "45", 70), ("PR", "2", 50)], lcn="1", allowed=130)]}])
+    item(store, **{"signal": "UNDERPAID_VS_OWN_RATE", "category": "underpayment", "carc": None, "procedure_code": "99214", "billed_code": "99214",
+                   "charge_cents": 20000, "paid_cents": 8000, "allowed_cents": 13000, "expected_cents": 15000, "shortfall_cents": 2000,
+                   "line_key": line_key(store, tk), "claim_key": f"{tk}-0", "transaction_key": tk, **over})
+    return story.explain(store.conn, "F1", today="2026-04-15")["next_step"]
+
+
+def test_a_short_payments_figure_is_the_usual_rate_less_what_was_allowed(store):
+    """$150.00 less the $130.00 allowed is $20.00; "less what it paid" would be $70.00, and an answer said "paid $20.00 under"."""
+    n = _short(store)
+    assert (n["route"], n["expected_cents"]) == ("rate", 2000)
+    assert n["expected_basis"] == "RemitWatch's estimate: the payer's usual rate for 99214 less what it allowed (the patient's part included)"
+    # one request lists every claim, and each claim it lists is marked: marking one alone left the others in Work now
+    assert "one request can list every claim for the code" in n["action"]
+    assert any(s.startswith("Once it is sent, mark every claim it lists as sent: tick them in the Worklist") for s in n["steps"]), n["steps"]
+
+
+@pytest.mark.parametrize("over, words", [
+    ({"paid_cents": 13000}, "less what it allowed"),                                       # nothing of it the patient's
+    ({"allowed_cents": 0, "paid_cents": 0, "shortfall_cents": 15000}, "less what it paid"),        # nothing allowed: nothing paid
+    ({"allowed_cents": None, "shortfall_cents": 7000}, "less what it paid"),               # no allowed amount given: worked out from the payment
+])
+def test_the_figures_words_follow_what_it_was_worked_out_from(store, over, words):
+    n = _short(store, **over)
+    assert n["expected_basis"] == f"RemitWatch's estimate: the payer's usual rate for 99214 {words}"
+
+
+@pytest.mark.parametrize("signal", ["CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE"])
+def test_a_contract_questions_figure_is_the_gap_to_medicare_over_its_payments(store, signal):
+    """71 payments $17.52 under Medicare's fee: $1,243.92, which "the payer's usual rate less what it paid" does not explain."""
+    item(store, signal=signal, category="contract", actionable="renegotiate", carc=None, procedure_code="99213", billed_code=None,
+         charge_cents=None, paid_cents=None, allowed_cents=None, expected_cents=8952, shortfall_cents=124392, claim_key=None, line_key=None,
+         transaction_key=None, patient_control_number=None, evidence={"payer_rate_cents": 7200, "medicare_cents": 8952, "lines": 1071})
+    n = story.explain(store.conn, "F1", today=TODAY)["next_step"]
+    assert n["expected_cents"] == 124392
+    assert n["expected_basis"] == ("what Medicare allows for 99213 ($89.52) less what the payer usually allows ($72.00, the patient's part "
+                                   "included), times the 1,071 payments that rate was read on")
+
+
+def test_a_contract_question_with_no_amounts_on_file_names_none(store):
+    item(store, signal="CONTRACT_RATE_GAP", category="contract", actionable="renegotiate", carc=None, procedure_code="99213", billed_code=None,
+         charge_cents=None, paid_cents=None, allowed_cents=None, expected_cents=8952, shortfall_cents=124392, claim_key=None, line_key=None,
+         transaction_key=None, patient_control_number=None, evidence={"lines": 71})
+    n = story.explain(store.conn, "F1", today=TODAY)["next_step"]
+    assert n["expected_basis"] == ("what Medicare allows for 99213 less what the payer usually allows, times the 71 payments that rate was read on")
+
+
 def test_the_ar_check_adds_every_ar_row_of_the_line(store, ledger, tmp_path):
     """Money review 9: the line's A/R has a primary row ($40) and a secondary row ($20) in one pull; together they are the
     $60 EMA shows open, so the balance reconciles."""

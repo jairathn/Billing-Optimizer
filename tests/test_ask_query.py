@@ -7,6 +7,7 @@ a document's query block writes every row into the file while the model sees the
 import base64
 import io
 import json
+import re
 import sqlite3
 import types
 
@@ -169,7 +170,7 @@ def test_a_documents_query_block_writes_every_row_and_the_model_sees_the_count(s
     assert not err and made["rows_written"] == n
     (f,) = r.json()["files"]
     rows = list(openpyxl.load_workbook(io.BytesIO(base64.b64decode(f["b64"]))).active.iter_rows(values_only=True))
-    assert len(rows) == n + 1 and rows[0] == ("line_key", "procedure_code", "paid_cents")
+    assert len(rows) == n + 1 and rows[0] == ("line key", "procedure code", "paid cents")
     assert "procedure_code" not in json.dumps(fake.sent[-1]["messages"][-1])          # the rows never went to the model
 
 
@@ -264,17 +265,20 @@ TAX_ID = "998877665"            # an invented tax id for the practice
 MBI = "1QX4TE5MK73"             # an invented Medicare number, as a Medicare recoupment's reference carries one
 
 
-def _remitted(tmp_path, monkeypatch, kind: str, body: str):
-    """One invented remittance read and analysed, served by a server from its store or by a serverless host from the
+def _remitted(tmp_path, monkeypatch, kind: str, *bodies: str):
+    """Invented remittances read and analysed, served by a server from its store or by a serverless host from the
     dashboard's copy of it."""
     from remitwatch import api_chat
     from remitwatch.detect import Detector
     from remitwatch.store import Store
-    p = tmp_path / "r0001.RMT"
-    p.write_bytes(body.encode())
+    paths = []
+    for n, body in enumerate(bodies, 1):
+        paths.append(tmp_path / f"r{n:04d}.RMT")
+        paths[-1].write_bytes(body.encode())
     db = str(tmp_path / "s.sqlite")
     store = Store(db)
-    store.ingest_835_paths([str(p)])
+    store.ingest_835_paths(list(map(str, paths)))
+    store.mark_superseded()             # as every cycle does once it has read new files
     Detector(store, run_id="t").run()
     store.close()
     import remitwatch.api as api_mod
@@ -803,3 +807,80 @@ def test_a_documents_query_block_takes_no_such_join_either(site):
         ctx = {"files": []}
         out, err = site.chat.run_tool("make_document", {"format": "csv", "title": "Joined", "blocks": [{"query": {"sql": sql}}]}, ctx)
         assert err is True and not ctx["files"] and "ORCHARD" not in json.dumps(out), (sql, out)
+
+
+# ------------------------------------------------------------------- a remittance on file twice (the trial of 23 Dec 2026)
+def _twice(tmp_path, monkeypatch, kind: str):
+    """A remittance of 25 visits paid $100.00 each; the version of it sent before, with 24 of them; and one of 2 visits, another payment."""
+    from tests.test_features import clean_visits
+    from tests.test_remitwatch import remit
+
+    def paid(start: int, n: int, **more) -> str:
+        return remit("".join(clean_visits(start, n, "99214", "223.65", "117.60")).replace("*117.60**1~", "*100.00**1~"), f"{100 * n}.00", seg_count=99,
+                     pay_date="20260415", **more).decode()
+    return _remitted(tmp_path, monkeypatch, kind, paid(1, 25).replace("*0909*^", "*1010*^"), paid(1, 24), paid(101, 2, isa_ctrl="000000002"))
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_a_total_that_counts_a_remittance_twice_says_so(kind, tmp_path, monkeypatch):
+    """A payer can send one remittance twice, and the pages count it once (transactions.superseded). A query sums what it is told to: a
+    question about all that insurers paid was answered $64.00 too high, and nothing the model read said that copies exist."""
+    twice = _twice(tmp_path, monkeypatch, kind)
+
+    def query(sql):
+        out, err = twice.chat.run_tool("query", {"sql": sql}, {"files": []})
+        assert not err, out
+        return out
+    # (the serverless site's copy holds the claims behind the items only, and there are none here: its payments are all there)
+    paid = "(SELECT paid_cents FROM lines l2 WHERE l2.line_key = l.line_key)"
+    for sql, cents in (("SELECT SUM(payment_amount_cents) FROM transactions", 510000), ("SELECT SUM(paid_cents) FROM lines", 510000),
+                       ("SELECT SUM(paid_cents) FROM claims", 510000), ("SELECT COUNT(*) FROM Lines", 51),
+                       (f"WITH p AS (SELECT {paid} AS c FROM LINES l) SELECT SUM(c) FROM p", 510000),
+                       ("SELECT SUM(amount_cents) FROM adjustments", 51 * (22365 - 11760))):
+        out, part = query(sql), "transactions" not in sql
+        assert kind == "serverless" and part or out["rows"] == [[cents]], (sql, out)
+        assert out["copies"].startswith("Copies or older versions of a payment also on file: 1, of $2,400.00 in all. "), out
+        assert "superseded = 0" in out["copies"] and ("part_of_the_store" in out) is (part and kind == "serverless"), out
+    # what leaves them out, or reads no remittance, is told nothing
+    for sql, rows in (("SELECT SUM(l.paid_cents) FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key AND t.superseded = 0",
+                       [[270000 if kind == "server" else None]]),
+                      ("SELECT COUNT(*) FROM transactions WHERE superseded = 0", [[2]]), ("SELECT COUNT(*) FROM findings WHERE 1 = 0", [[0]]),
+                      ("SELECT 'lines'", [["lines"]])):
+        out = query(sql)
+        assert out["rows"] == rows and "copies" not in out, (sql, out)
+    # the same of a document's query block, whose rows the model never sees
+    for sql, told in (("SELECT payer_name, SUM(payment_amount_cents) FROM transactions GROUP BY 1", True), ("SELECT COUNT(*) FROM transactions WHERE superseded = 0", False)):
+        out, err = twice.chat.run_tool("make_document", {"format": "csv", "title": "Paid", "blocks": [{"query": {"sql": sql}}]}, {"files": []})
+        assert not err and out["rows_written"] == 1 and ("$2,400.00" in out.get("copies", "")) is told, out
+
+
+def test_a_store_with_no_copies_says_nothing_of_them(site):
+    out, err = run(site, "SELECT SUM(paid_cents) FROM lines")
+    assert not err and "copies" not in out, out
+
+
+def test_the_model_is_told_of_copies_before_it_writes_a_total(site):
+    words = site.q.TABLES
+    assert "superseded" in words["transactions"] and all("superseded = 0" in words[t] for t in ("claims", "lines", "transactions"))
+    assert "superseded = 0" in next(t["description"] for t in site.q.TOOLS if t["name"] == "query")
+
+
+def test_every_name_the_schemas_words_give_can_be_read(every_table, tmp_path):
+    """The words of a table name its columns, and a query is written from them: `units` for lines.paid_units cost a trial's question a failed
+    query. Each name with an underscore is a column of that table, another table, or one of the values listed here."""
+    from remitwatch import ask_query, cloud
+    values = {"findings": {"work_now", "cant_check"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"}}
+    served, have = str(tmp_path / "served.sqlite"), {}
+    cloud.empty_serving(served)
+    for path in (every_table, served):          # (between them, every table there is)
+        conn = sqlite3.connect(path)
+        for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+            have.setdefault(t, set()).update(r[1] for r in conn.execute(f"PRAGMA table_info({t})"))
+        conn.close()
+    assert not set(ask_query.TABLES) - set(have)
+    for table, words in ask_query.TABLES.items():
+        named = set(re.findall(r"(?<![\w.])[a-z]+(?:_[a-z0-9]+)+", words))
+        assert named - have[table] - set(ask_query.TABLES) == values.get(table, set()), table
+        joined = re.findall(r"\b([a-z_0-9]+)\.([a-z_0-9]+)", words)
+        assert all(col in have[t] for t, col in joined if t in have), (table, joined)
+    assert "paid_units" in ask_query.TABLES["lines"]

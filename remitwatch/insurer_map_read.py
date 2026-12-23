@@ -274,13 +274,21 @@ class _Map:
         q = self.held_to(c, base)[0]
         return im.rounded(_today(c) * (q - c["price_cents"]), c["price_cents"]) if q else None
 
-    def _measured(self, cells: list[dict], base: tuple) -> tuple[int, int, float | None, list[int]]:
+    def _measured(self, cells: list[dict], base: tuple) -> tuple[int, int, float | None, list[int], list[dict]]:
         """Of the rows that could be compared: what they allowed, what of it the insurer paid, the percent of the comparison their
-        prices come to, and each one's gain."""
+        prices come to, each one's gain, and the rows."""
         got = [(c, g) for c in cells if (g := self.gain(c, base)) is not None]
         allowed, paid, today, gains = *(sum(c[k] for c, _g in got) for k in ("year_allowed_cents", "year_paid_cents")), \
             sum(_today(c) for c, _g in got), [g for _c, g in got]
-        return allowed, paid, _share(today, today + sum(gains)), gains
+        return allowed, paid, _share(today, today + sum(gains)), gains, [c for c, _g in got]
+
+    @staticmethod
+    def _rests_on(cells: list[dict] | None) -> dict:
+        """What a percent is of: how many codes its rows are, the code where that is one, and the months' payments on them. A plan paid for
+        one code alone can read 98% as well as one paid for a hundred."""
+        of = {c["code"] for c in cells or ()}
+        return {"compared_codes": len(of), "compared_code": next(iter(of)) if len(of) == 1 else None,
+                "compared_lines": sum(c["year_lines"] for c in cells or ())}
 
     @staticmethod
     def _moved(cells: list[dict]) -> dict:
@@ -303,8 +311,8 @@ class _Map:
         no_allowed = self.uses[p["plan_id"]].get("no_allowed", {}).get("year_paid_cents", 0)
         cells = self.services(p["plan_id"])
         services = sum(c["year_allowed_cents"] for c in cells)
-        compared, its_part, pct, gains = self._measured(cells, base)
-        by_others, _, others_pct, _ = self._measured(cells, OTHERS)
+        compared, its_part, pct, gains, on = self._measured(cells, base)
+        by_others, _, others_pct, *_ = self._measured(cells, OTHERS)
         # a percent needs half of its services' money, and a gain needs a price the practice can ask for
         enough, enough_others = (bool(services) and got >= im.HALF * services for got in (compared, by_others))
         to_ask = enough and p["negotiable"] == "yes"
@@ -318,7 +326,7 @@ class _Map:
                                  "fold", "folded", "patients")},
             "year_allowed_cents": allowed, "year_paid_cents": paid, "no_allowed_cents": no_allowed,
             "share": _share(allowed, self.all_allowed) or 0.0,
-            "compared_cents": compared, "compared_share": _share(compared, services),
+            "compared_cents": compared, "compared_share": _share(compared, services), **self._rests_on(on if enough else None),
             "pct": pct if enough else None, "others_pct": others_pct if enough_others else None,
             "others_n": max(self.others(c)[1] for c in cells if self.held_to(c, OTHERS)[0]) if enough_others else None,
             **self._moved(cells),
@@ -335,13 +343,13 @@ class _Map:
             return [c for r in rows for c in self.services(r["plan_id"])]
         services, allowed = sum(c["year_allowed_cents"] for c in cells(plans)), sum(r["year_allowed_cents"] for r in plans)
         some, by_others = ([r for r in plans if r[k] is not None] for k in ("pct", "others_pct"))
-        compared, _, pct, _ = self._measured(cells(some), base)
-        o_compared, _, others_pct, _ = self._measured(cells(by_others), OTHERS)
+        compared, _, pct, _, on = self._measured(cells(some), base)
+        o_compared, _, others_pct, *_ = self._measured(cells(by_others), OTHERS)
         enough, enough_others = (bool(services) and got >= im.HALF * services for got in (compared, o_compared))
         notes = {r["note"] for r in plans if _paid(r)}
         return {"insurer_id": plans[0]["insurer_id"], "name": plans[0]["insurer"], "plans": plans, "year_allowed_cents": allowed,
                 **_total(plans, "year_paid_cents", "no_allowed_cents"), "share": _share(allowed, self.all_allowed) or 0.0,
-                "compared_cents": compared, "compared_share": _share(compared, services),
+                "compared_cents": compared, "compared_share": _share(compared, services), **self._rests_on(on if enough else None),
                 "pct": pct if enough else None, "others_pct": others_pct if enough_others else None,
                 "others_n": max(r["others_n"] for r in by_others) if enough_others else None, **self._moved(cells(plans)),
                 **_total(plans, "gain_cents", "below_cents", "above_cents", "insurer_part_cents"),
@@ -544,7 +552,7 @@ def levers(conn: sqlite3.Connection) -> dict | None:
         if row["pct"] is None:
             continue
         visits = [c for r in plans if r["pct"] is not None for c in m.services(r["plan_id"]) if c["code"] in activity.EM_ALL]
-        compared, _part_of, pct, _gains = m._measured(visits, MEDICARE)
+        compared, _part_of, pct, *_ = m._measured(visits, MEDICARE)
         enough = compared and compared >= im.HALF * sum(c["year_allowed_cents"] for c in visits)
         payers.append({"payer_group": row["name"], "payer_kind": kind, "lines": sum(m.year(r["plan_id"], "year_lines") for r in plans),
                        "pct_of_medicare": row["pct"], "visit_pct_of_medicare": pct if enough else None,
@@ -740,8 +748,10 @@ def lines_answer(conn, plan: str, code: str, part: str = "", place: str = "offic
     p, cells, year, _years = _read_on(conn, plan, code, part, place, clinician, year)
     ids, names, people = [c["cell_id"] for c in cells], _offices(conn), _people(conn)
     rows = _rows(conn, f"""SELECT i.per_cents, i.npi, i.office_id, i.line_key, l.line_key AS here, l.patient_control_number,
-                                  l.service_date, l.paid_units, l.charge_cents, l.allowed_cents, l.paid_cents
+                                  l.service_date, COALESCE(l.payment_date, t.payment_date) AS payment_date,
+                                  l.paid_units, l.charge_cents, l.allowed_cents, l.paid_cents
                            FROM imap_lines i LEFT JOIN lines l ON l.line_key = i.line_key
+                                             LEFT JOIN transactions t ON t.transaction_key = l.transaction_key
                            WHERE i.cell_id IN ({_marks(ids)}) AND i.year = ? AND i.priced = 1""", (*ids, year))
     if office not in (None, *names.values()) or not (who in (None, NOBODY) or who in people or any(r["npi"] == who for r in rows)):
         raise NoChoice
@@ -768,7 +778,7 @@ def _line_row(r: dict, taken: Counter, clinician: str, office: str) -> dict:
     if 2 * abs(allowed - per * units) > units:          # (more than the half cent a price is rounded by, either way)
         # a payer that gives what it paid as allowed: detection read the price on the charge less the payer's own reductions (Detector.load)
         allowed = r["charge_cents"] - taken["CO"] - taken["OA"] - taken["PI"]
-    return {"bill": r["bill"], "service_date": r["service_date"], "clinician": clinician, "office": office, "units": units,
+    return {"bill": r["bill"], "service_date": r["service_date"], "payment_date": r["payment_date"], "clinician": clinician, "office": office, "units": units,
             "charge_cents": r["charge_cents"], "allowed_cents": allowed, "paid_cents": r["paid_cents"], "patient_cents": taken["PR"],
             "per_cents": per}
 
@@ -821,7 +831,7 @@ def _part(m: _Map, on: list[dict]) -> dict | None:
     def at(pct: int) -> dict:
         """What a percent of Medicare's fee would bring on the codes listed, whether or not their plan has a percent of its own."""
         base = ("medicare", pct, None)
-        *_of_them, gains = m._measured(asked, base)
+        gains = m._measured(asked, base)[3]
         return {"pct": pct / 100, "gain_cents": sum(gains) if gains else None, "at_charge_n": sum(1 for c in asked if m.held_to(c, base)[1])}
     return {
         "list_name": _plain(on[0]["list_name"], on[0]["base"]) if on[0]["list_name"] else on[0]["short_name"],

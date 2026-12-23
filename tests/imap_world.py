@@ -577,7 +577,7 @@ USE_WORDS = {
 NO_ALLOWED, FEW = "Its remittances give no allowed amount, so its prices cannot be read", "Too few payments to tell its prices"
 HALF = "Less than half of its services could be compared"
 BY_LAW = {"no": "Set by the government", "rarely": "Its contract seldom goes above the state's list"}
-OWN_CHARGE = "This is your own charge: raise your fee first"
+OWN_CHARGE = "Compared with your own charge, which is lower: raise your fee first"
 NOT_BUILT = "The insurer map is made by the next analysis. Press Sync and analyse now on the Data tab."
 ON_SERVER = "The insurer map is on the practice's server site."
 BEHIND = "Figures of Dec 11. The newer analysis of Dec 12 is not in them: the last build stopped (ValueError)."
@@ -731,7 +731,8 @@ def _plan_row(p: dict, base: tuple) -> dict:
         "list_name": _list_name(p["list_id"]),
         **{k: p[k] for k in ("fold", "folded", "patients")},
         "year_allowed_cents": allowed, "year_paid_cents": paid, "no_allowed_cents": no_allowed, "share": round(allowed / _all_allowed(), 4),
-        "compared_cents": compared, "compared_share": _share(compared, services), "pct": _share(today, today + sum(gains)) if enough else None,
+        "compared_cents": compared, "compared_share": _share(compared, services), **_on(those if enough else []),
+        "pct": _share(today, today + sum(gains)) if enough else None,
         "others_pct": _share(o_today, o_today + sum(o_gains)) if o_enough else None,
         "others_n": max(_others(c)[1] for c in cells if _held_to(c, ("others", 100, None))[0]) if o_enough else None,
         "change": change, "medicare_change": medicare if change is not None else None,
@@ -740,7 +741,13 @@ def _plan_row(p: dict, base: tuple) -> dict:
         "insurer_part_cents": _cents(sum(gains) * sum(c["year_paid_cents"] for c in those), compared) if shown else None,
         "at_charge_n": sum(_held_to(c, base)[1] for c in those) if enough else 0,
         "open_n": len(now), "open_cents": sum(i["cents"] for i in now), "waiting_n": len(waiting), "note": note,
-        "_services": services, "_today": (today, sum(gains)), "_others": (o_today, sum(o_gains), o_compared)}
+        "_services": services, "_those": those, "_today": (today, sum(gains)), "_others": (o_today, sum(o_gains), o_compared)}
+
+
+def _on(cells: list[dict]) -> dict:
+    """What a percent rests on: the codes of its rows, the code where they are all of one, and the months' payments."""
+    of = sorted({c["code"] for c in cells})
+    return {"compared_codes": len(of), "compared_code": of[0] if len(of) == 1 else None, "compared_lines": sum(c["year_lines"] for c in cells)}
 
 
 def _total(rows: list[dict], *fields: str) -> dict:
@@ -759,6 +766,7 @@ def _insurer_row(rows: list[dict]) -> dict:
     return {"insurer_id": rows[0]["insurer_id"], "name": rows[0]["insurer"], "plans": rows, "year_allowed_cents": allowed,
             **_total(rows, "year_paid_cents", "no_allowed_cents"), "share": round(allowed / _all_allowed(), 4),
             "compared_cents": compared, "compared_share": _share(compared, services),
+            **_on([c for r in pct for c in r["_those"]] if services and 2 * compared >= services else []),
             "pct": _share(today, today + gain) if services and 2 * compared >= services else None,
             "others_pct": _share(o_today, o_today + o_gain) if services and 2 * o_compared >= services else None,
             "others_n": max(r["others_n"] for r in o_pct) if services and 2 * o_compared >= services else None,
@@ -1034,7 +1042,7 @@ def _line_list(ask: dict, _base: tuple) -> dict:
             "per_cents": int(ask["amount"]) if "amount" in ask else None, "who": ask.get("who"),
             "who_name": _name(ask["who"]) if "who" in ask else None, "office": ask.get("office"), "lines": len(ls), "archived": 0, "page": page,
             "pages": max(1, -(-len(ls) // 100)), "rows": [
-                {"bill": bill(l.claim), "service_date": l.served, "clinician": _name(_npi(l)) if l.who else "", "office": _office(l),
+                {"bill": bill(l.claim), "service_date": l.served, "payment_date": l.paid_on, "clinician": _name(_npi(l)) if l.who else "", "office": _office(l),
                  "units": l.units, "charge_cents": l.charge, "allowed_cents": l.allowed, "paid_cents": l.paid, "patient_cents": l.patient,
                  "per_cents": l.per} for l in ls[100 * page - 100:100 * page]]}
 

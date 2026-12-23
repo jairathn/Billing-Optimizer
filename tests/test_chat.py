@@ -24,9 +24,8 @@ from tests.test_features import PATIENT_SECRETS, patient_store
 
 H = {"X-Requested-With": "remitwatch"}
 ASK = "/api/chat"
-ROW_KEYS = {"id", "type", "category", "payer", "code", "dollars", "state", "service", "days_left", "last_day_days", "due_days",
-            "late_window_days", "late_window_kind", "follow_up_in_days", "due", "flags",
-            "likelihood"}
+ROW_KEYS = {"id", "type", "type_words", "category", "payer", "code", "clinician", "dollars", "state", "service", "days_left",
+            "last_day_days", "due_days", "late_window_days", "late_window_kind", "follow_up_in_days", "due", "flags", "likelihood"}
 
 
 def tool_use(name, args, i="tu1"):
@@ -52,6 +51,11 @@ class FakeClient:
         usage = types.SimpleNamespace(input_tokens=1200, output_tokens=150, cache_read_input_tokens=900,
                                       cache_creation_input_tokens=0)
         return types.SimpleNamespace(content=content, stop_reason=stop, usage=usage)
+
+    def seen(self) -> str:
+        """All the model was sent, as one text to look for a patient's data in: but for the API's own switches ("betas"), whose names end in
+        a day that is an invented payment's day too on some days of the year."""
+        return json.dumps([{k: v for k, v in sent.items() if k != "betas"} for sent in self.sent])
 
 
 def tool_results(sent):
@@ -296,7 +300,7 @@ def test_nothing_patient_level_reaches_the_model(site):
     item = results[3][1]
     assert item["id"] == fid and {"type", "category", "payer", "code", "dollars", "state", "days_left", "last_day_days",
                                    "verdict", "next_step", "history"} <= set(item)
-    seen = json.dumps(fake.sent).upper()
+    seen = fake.seen().upper()
     for secret in PATIENT_SECRETS:
         assert secret not in seen, secret
     assert "CB0000" not in seen                      # the claim ids of the invented store
@@ -407,7 +411,7 @@ def test_a_word_document_of_the_figures(site):
     out, results = _document(site, "docx", BLOCKS)
     (f,) = out["files"]
     assert f["name"] == "Work_now_by_payer.docx" and f["mime"].endswith("wordprocessingml.document")
-    assert results[-1] == (False, {"made": f["name"], "format": "docx", "bytes": len(base64.b64decode(f["b64"]))})
+    assert results[-1] == (False, {"made": f["name"], "format": "docx", "bytes": len(base64.b64decode(f["b64"])), "rows_written": 3})
     doc = Document(io.BytesIO(base64.b64decode(f["b64"])))
     words = [p.text for p in doc.paragraphs]
     assert "Work now by payer" in words and "Six items, $705.60." in words and "One" in words
@@ -427,6 +431,37 @@ def test_a_workbook_keeps_figures_as_numbers_and_never_runs_a_formula(site):
     assert rows[2][0].startswith("'=") and rows[2][2].startswith("'@") and rows[3][0] == "'-5 is text" and rows[3][2] == -12.5
 
 
+def test_dollars_in_a_workbook_look_like_dollars_and_stay_numbers(site):
+    """$1,234.50 in a report's own table stood in its workbook as 1234.5, and nobody could say of what."""
+    import openpyxl
+    rows = [["$1,234.50", "-$12.00", "$3", "45.00", "12"], ["$0.05", "about $40", "'$5", "$1,2x", ""]]
+    out, _results = _document(site, "xlsx", [{"heading": "What is open"}, {"table": {"columns": list("abcde"), "rows": rows}}])
+    ws = openpyxl.load_workbook(io.BytesIO(base64.b64decode(out["files"][0]["b64"])))["What is open"]
+    cells = [[(c.value, c.number_format) for c in r] for r in ws.iter_rows(min_row=2)]
+    cents, whole = '"$"#,##0.00', '"$"#,##0'
+    assert cells[0] == [(1234.5, cents), (-12.0, cents), (3.0, whole), (45.0, "General"), (12.0, "General")]
+    assert cells[1] == [(0.05, cents), ("about $40", "General"), ("'$5", "General"), ("$1,2x", "General"), (None, "General")]
+
+
+def test_a_workbooks_words_are_on_a_sheet_of_notes_after_its_tables(site):
+    """A workbook was its tables alone: the months they are of, what was left out and the caution beside a figure were lost with
+    the paragraphs, and it is the file that gets passed around."""
+    import openpyxl
+    out, _results = _document(site, "xlsx", [*BLOCKS, {"heading": "=1+1"}, {"paragraph": "=cmd|' /C calc'!A0"}, {"paragraph": "x" * 4000}])
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(out["files"][0]["b64"])))
+    assert wb.sheetnames == ["Work now", "Notes"]
+    notes = [[c.value for c in r] for r in wb["Notes"].iter_rows()]
+    assert notes == [["About", "Note"], ["Work now", "Six items, $705.60."], ["Work now", "One"], ["Work now", "Two"],
+                     ["'=1+1", "'=cmd|' /C calc'!A0"], ["'=1+1", "x" * 4000]]
+    assert all(c.data_type != "f" and c.alignment.wrap_text for r in wb["Notes"].iter_rows() for c in r)
+    # a workbook of tables alone has no such sheet, and a table headed Notes keeps its own
+    out, _results = _document(site, "xlsx", [{"heading": "Notes"}, TABLE])
+    assert openpyxl.load_workbook(io.BytesIO(base64.b64decode(out["files"][0]["b64"]))).sheetnames == ["Notes"]
+    out, _results = _document(site, "xlsx", [{"heading": "Notes"}, TABLE, {"paragraph": "Of November."}])
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(out["files"][0]["b64"])))
+    assert len(wb.sheetnames) == 2 and [c.value for c in wb[wb.sheetnames[1]][2]] == ["Notes", "Of November."]
+
+
 def test_a_csv_of_the_tables(site):
     out, _results = _document(site, "csv", BLOCKS)
     (f,) = out["files"]
@@ -436,9 +471,18 @@ def test_a_csv_of_the_tables(site):
 
 
 def test_a_pdf_of_the_figures(site):
-    out, _results = _document(site, "pdf", BLOCKS)
+    out, results = _document(site, "pdf", BLOCKS)
     (f,) = out["files"]
     assert f["mime"] == "application/pdf" and base64.b64decode(f["b64"]).startswith(b"%PDF")
+    # a person who asked for one page is told when it came out longer: the tool counts them, for a PDF alone
+    assert results[-1][1]["pages"] == 1
+    long = {"table": {"columns": ["Payer", "Dollars"], "rows": [["Testcare Health", 12.5]] * 100}}
+    _out, results = _document(site, "pdf", [*BLOCKS, long])
+    assert results[-1][1]["pages"] == 3
+    _out, results = _document(site, "docx", BLOCKS)
+    assert "pages" not in results[-1][1]
+    said = site.chat.system_prompt()
+    assert "for one page make a PDF, whose pages the tool counts" in said and "make it again under the same title if it came out longer" in said
 
 
 @pytest.mark.parametrize("fmt,blocks", [("docx", []), ("xlsx", [{"paragraph": "no table"}]), ("csv", [{"heading": "x"}]),
@@ -735,7 +779,7 @@ def test_a_clinicians_collections_are_the_providers_tabs_own_figures(clinic):
     assert "patient payments are not in it" in got["basis"]
     # the instructions say what the data holds, so a person's name is looked up before anything is refused
     assert "every clinician's production and collections" in fake.sent[0]["system"]
-    seen = json.dumps(fake.sent).upper()
+    seen = fake.seen().upper()
     assert "PATIENT0" not in seen and "TWICE" not in seen          # the invented patients of that store
 
 
@@ -848,7 +892,7 @@ def test_a_document_of_a_whole_list_is_filled_by_the_server_and_the_rows_never_r
     wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(f["b64"])))
     rows = list(wb[wb.sheetnames[0]].iter_rows(values_only=True))
     assert rows[0][:4] == ("Finding type", "Category", "Payer", "Code") and len(rows) - 1 == want["n"]
-    seen = json.dumps(fake.sent)
+    seen = fake.seen()
     assert "CB0000" not in seen                     # the claim ids are in the file, never in what the model saw
 
 
@@ -1439,6 +1483,182 @@ def test_a_note_with_a_form_feed_makes_a_file_with_names_shown(site, fmt):
     assert "Spoke with ZYXBOURNE paid in EMA" in xml
 
 
+@pytest.fixture
+def three_states(tmp_path, monkeypatch, world):
+    """The invented items with one expired and one a question of the owner's: three lists, on the server's own store."""
+    db = str(tmp_path / "three.sqlite")
+    shutil.copy(world.db, db)
+    conn = sqlite3.connect(db)
+    ids = [r[0] for r in conn.execute("SELECT finding_id FROM findings ORDER BY finding_id")]
+    with conn:
+        conn.execute("UPDATE findings SET work_state='expired', state_rule='expired', location='EAST CLINIC' WHERE finding_id=?", (ids[0],))
+        conn.execute("UPDATE findings SET signal='CONTRACT_RATE_GAP', category='contract', service_family=NULL WHERE finding_id=?", (ids[1],))
+    conn.close()
+    site = serve(monkeypatch, tmp_path, "server", db, None)
+    return types.SimpleNamespace(**vars(site), ids=ids)
+
+
+def save(site, sql: str, *values) -> None:
+    """A change to the store a site reads, as another program would save it."""
+    conn = sqlite3.connect(site.db)
+    with conn:
+        conn.execute(sql, values)
+    conn.close()
+
+
+def test_a_file_made_again_takes_the_first_ones_place(site):
+    """One page asked for, three made, so it was made again: both files stood under the answer, by one name."""
+    ctx: dict = {"files": []}
+
+    def make(title, words, fmt="pdf"):
+        return site.chat.run_tool("make_document", {"format": fmt, "title": title, "blocks": [{"paragraph": words}, TABLE]}, ctx)
+    first, again = make("Five things", "Long. " * 900)[0], make("Five things", "Short.")[0]
+    assert first["pages"] > 1 and again["pages"] == 1 and "takes_the_place_of" not in first
+    assert again["takes_the_place_of"] == again["made"] and [f["name"] for f in ctx["files"]] == ["Five_things.pdf"]
+    assert len(base64.b64decode(ctx["files"][0]["b64"])) == again["bytes"]
+    # another title or another format is another file, up to the most a question makes; one more is refused, one made again is not
+    assert not make("Five things", "Short.", "docx")[1] and not make("Another", "Short.")[1]
+    out, err = make("A fourth", "Short.")
+    assert err and "At most 3 files" in out["error"] and len(ctx["files"]) == site.chat.MAX_FILES
+    assert not make("Another", "Shorter.")[1] and [f["name"] for f in ctx["files"]] == ["Five_things.pdf", "Five_things.docx", "Another.pdf"]
+
+
+def _words_and_tables(data: bytes) -> tuple[list[str], list[list[list[str]]]]:
+    from docx import Document
+    doc = Document(io.BytesIO(data))
+    return [p.text for p in doc.paragraphs if p.text], [[[c.text for c in row.cells] for row in t.rows] for t in doc.tables]
+
+
+def test_a_list_in_a_file_is_named_and_reads_in_plain_words(three_states):
+    """Its table printed the program's words (CONTRACT_RATE_GAP, work_now) under no title, and the owner's own question as Work now."""
+    ctx: dict = {"files": []}
+    out, err = three_states.chat.run_tool("make_document", {"format": "docx", "title": "Open work", "blocks": [
+        {"list": {"list": "work_now", "category": "denial", "service": "other", "code": "99214"}}, {"heading": "For you"},
+        {"list": {"list": "owner_line"}}, {"list": {"list": "expired", "deadline": "any", "payer": "Anthem / BCBS"}}]}, ctx)
+    assert not err, out
+    said, (work, owner, expired) = _words_and_tables(base64.b64decode(ctx["files"][0]["b64"]))
+    # each table has a name, the model's own heading or the list's, with what it was narrowed to and what it comes to
+    assert said[1:] == ["Work now: 99214, Denials, Other", "4 items, $470.40.", "For you", "For the owner. 1 item, $117.60.",
+                        "Expired: Anthem / BCBS", "1 item, $117.60."]
+    assert work[0] == list(three_states.chat.LIST_COLUMNS)
+    assert {tuple(r[:5]) + (r[7],) for r in work[1:]} == {("Medical necessity", "Denials", "Anthem / BCBS", "99214", "Other", "Work now")}
+    (one,), (gone,) = owner[1:], expired[1:]
+    assert (one[0], one[1], one[4], one[7]) == ("Far below Medicare", "Contract rates", "Not labeled yet", "For the owner")
+    assert gone[7] == "Expired"
+    program = re.compile(r"[A-Z]{3,}_[A-Z]|work_now|cant_check|skin_substitute")
+    assert not [c for t in (work, owner, expired) for r in t for c in r if program.search(c)]
+
+
+def test_lists_of_two_states_are_never_one_figure(three_states):
+    """A report of what is open and what has expired was told to the model as "6 items", so six were announced as open."""
+    def made(*lists):
+        out, err = three_states.chat.run_tool("make_document", {"format": "xlsx", "title": "x", "blocks": [{"list": x} for x in lists]}, {"files": []})
+        assert not err, out
+        return out["listed"]
+    got = made({"list": "work_now"}, {"list": "expired"})
+    assert got == {"each_list": [{"list": "Work now", "items": 4, "dollars": 470.4, "the_list_holds": 4, "capped_at": None},
+                                 {"list": "Expired", "items": 1, "dollars": 117.6, "the_list_holds": 1, "capped_at": None}],
+                   "words": three_states.chat.EACH_LIST}
+    assert made({"list": "work_now", "code": "99214"}) == {"list": "Work now: 99214", "items": 4, "dollars": 470.4, "the_list_holds": 4, "capped_at": None}
+
+
+def test_the_rows_of_a_file_are_all_of_them(three_states):
+    """A report of 60 table rows was announced as one of 53: its list and the table the model wrote were left out of the count."""
+    def rows_of(fmt, *blocks):
+        ctx: dict = {"files": []}
+        out, err = three_states.chat.run_tool("make_document", {"format": fmt, "title": "x", "blocks": list(blocks)}, ctx)
+        assert not err, out
+        return out.get("rows_written"), base64.b64decode(ctx["files"][0]["b64"])
+    own = {"table": {"columns": ["A", "B"], "rows": [["a", 1], ["b", 2], ["c", 3]]}}
+    asked = {"query": {"sql": "SELECT 1 AS a UNION ALL SELECT 2"}}
+    n, data = rows_of("docx", {"paragraph": "Words."}, {"list": {"list": "work_now"}}, own, asked)
+    _said, tables = _words_and_tables(data)
+    assert n == 4 + 3 + 2 == sum(len(t) - 1 for t in tables)
+    assert rows_of("docx", own)[0] == 3 and rows_of("docx", {"paragraph": "Words."})[0] is None
+    assert rows_of("csv", {"query": {"sql": "SELECT 1 AS a WHERE 0"}})[0] == 0
+
+
+def test_a_querys_heads_read_as_words_in_a_file(three_states):
+    """A report's table stood under Of_Medicare and total_dollars, the names its query gave them."""
+    ctx: dict = {"files": []}
+    out, err = three_states.chat.run_tool("make_document", {"format": "docx", "title": "x", "blocks": [
+        {"query": {"sql": "SELECT 'x' AS Of_Medicare, 2 AS total_dollars, 3 AS Plain"}}]}, ctx)
+    assert not err, out
+    _said, (table,) = _words_and_tables(base64.b64decode(ctx["files"][0]["b64"]))
+    assert table[0] == ["Of Medicare", "total dollars", "Plain"]
+
+
+def test_what_expired_is_said_beside_what_is_left_to_work(three_states):
+    """Asked what matters about its insurers, Ask said how little was left to chase, and not that the rest had expired unworked."""
+    run = lambda name, **args: three_states.chat.run_tool(name, args, {"files": []})      # noqa: E731
+    gone = {"items": 1, "dollars": 117.6, "words": three_states.chat.EXPIRED_WORDS}
+    alone, err = run("count", list="expired")
+    assert not err and (alone["items"], alone["dollars"]) == (1, 117.6) and "expired" not in alone
+    for call in (("count", {}), ("group", {"by": "payer"}), ("group", {"by": "service"})):
+        for held in ({"list": "work_now"}, {"list": "all_listed"}, {"list": "work_now", "payer": "Anthem / BCBS", "code": "99214"}):
+            got, err = run(call[0], **call[1], **held)
+            assert not err and got["items"] == 4 and got["expired"] == gone, (call, held, got)
+    # under the same filters: nothing of another code's, and none where the question is of days or of a list that is not worked
+    for held in ({"list": "work_now", "category": "bundling"}, {"list": "work_now", "deadline": "missed"}, {"list": "waiting"}, {"list": "owner_line"}):
+        got, err = run("count", **held)
+        assert not err and "expired" not in got, held
+    assert "nothing can be recovered" in three_states.chat.EXPIRED_WORDS
+    # (it passed its day long ago: a question of what is past its day finds it, and the figure beside another list is still not said)
+    save(three_states, "UPDATE findings SET appeal_deadline='2026-01-05', legal_deadline=NULL, closes_on=NULL WHERE finding_id=?", three_states.ids[0])
+    assert run("count", list="expired", deadline="expired")[0]["items"] == 1
+    got, err = run("count", list="work_now", deadline="expired")
+    assert not err and "expired" not in got
+
+
+def test_an_owners_question_is_never_called_work_now(three_states):
+    got, err = three_states.chat.run_tool("list_items", {"list": "owner_line"}, {"files": []})
+    assert not err and [r["state"] for r in got["items"]] == ["owner_line"]
+    got, err = three_states.chat.run_tool("list_items", {"list": "work_now"}, {"files": []})
+    assert not err and {r["state"] for r in got["items"]} == {"work_now"}
+    # one that waits on an answer says so: it is in the same list, and nothing is to be done with it today
+    save(three_states, "UPDATE findings SET work_state='waiting', state_rule='waiting' WHERE finding_id=?", three_states.ids[1])
+    got, err = three_states.chat.run_tool("list_items", {"list": "owner_line"}, {"files": []})
+    assert not err and [r["state"] for r in got["items"]] == ["waiting"]
+
+
+def test_the_instructions_answer_what_the_trials_got_wrong(site):
+    said = " ".join(site.chat.system_prompt().split())
+    # an allowed amount was told as what the insurer paid, though the patient owed a fifth of it
+    assert "never that it paid it" in said and "the patient's part is in it" in said and "what was paid instead" not in said
+    # "its worst prices are 75% to 80%", beside a price at 73% in the same report
+    assert "Before you write lowest, worst, most, all or every, check it against each row the tool gave" in said
+    # ten months of payments called "at most $900 in all" of a year
+    assert "say beside the total how many months it covers, and never call it a year's figure" in said
+    # a report's prices from a query over the map counted a whole price list's payments as one plan's
+    assert "prices always as insurers blocks" in said and "never as a query over imap_cells" in said
+    assert "where you say how much is left to chase, say beside it what expired" in said
+    # (the sentences first are a report's; a workbook opened with a sheet of words nobody asked for)
+    assert "A Word document or a PDF starts with 3 to 5 sentences" in said and "a workbook is its tables" in said
+
+
+def test_a_list_longer_than_a_file_says_so(three_states, monkeypatch):
+    monkeypatch.setattr(three_states.chat, "MAX_ROWS", 3)
+    ctx: dict = {"files": []}
+    out, err = three_states.chat.run_tool("make_document", {"format": "docx", "title": "x", "blocks": [{"list": {"list": "work_now"}}]}, ctx)
+    assert not err and out["listed"] == {"list": "Work now", "items": 3, "dollars": 352.8, "the_list_holds": 4, "capped_at": 3}
+    said, (rows,) = _words_and_tables(base64.b64decode(ctx["files"][0]["b64"]))
+    assert "The first 3 of 4 items, $352.80." in said and len(rows) == 4
+
+
+def test_the_items_of_a_list_can_be_told_apart(three_states):
+    """Asked which claims to work, Ask gave five rows of one payer, code and amount: nothing told one from another."""
+    got, err = three_states.chat.run_tool("list_items", {"list": "expired"}, {"files": []})
+    (row,) = got["items"]
+    assert not err and (row["clinician"], row["office"], row["type_words"]) == ("TEST PROVIDER", "EAST CLINIC", "Medical necessity")
+    got, err = three_states.chat.run_tool("list_items", {"list": "work_now"}, {"files": []})
+    assert not err and got["items"] and all("office" not in r and r["clinician"] == "TEST PROVIDER" for r in got["items"])
+    tool = next(t for t in three_states.chat.TOOLS if t["name"] == "list_items")["description"]
+    assert "clinician, office and visit day" in tool and "service_date" in tool
+    # the day is one query away, by the ids the rows give
+    got, err = three_states.chat.run_tool("query", {"sql": f"SELECT service_date FROM findings WHERE finding_id = '{row['id']}'"}, {"files": []})
+    assert not err and got["rows"] == [["2026-04-01"]]
+
+
 @pytest.mark.parametrize("kind", HOSTS)
 def test_the_documents_listed_items_are_the_worklists_own_count(kind, world, monkeypatch, tmp_path):
     """The model was told a list block's items with a query block's rows added (6 + 2 = 8 against the Worklist's 6), and
@@ -1451,7 +1671,7 @@ def test_the_documents_listed_items_are_the_worklists_own_count(kind, world, mon
         {"list": {"list": "work_now"}}, {"query": {"sql": "SELECT 1 AS a UNION ALL SELECT 2"}}]}, {"files": []})
     assert not err, out
     assert (out["listed"]["items"], out["listed"]["dollars"], out["listed"]["capped_at"]) == (counted["items"], counted["dollars"], None)
-    assert out["rows_written"] == 2
+    assert out["rows_written"] == counted["items"] + 2          # (the file's own rows, whoever wrote them)
     many = (f"WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < {site.chat.MAX_ROWS - counted['items']}) "
             "SELECT i FROM r")
     out2, err2 = site.chat.run_tool("make_document", {"format": "csv", "title": "Work now", "blocks": [
@@ -1850,8 +2070,118 @@ def test_the_results_tool_carries_the_panels_the_tab_draws(site):
     assert [(m["month"], m["answered_lines"], m["denied_lines"], m["line_rate"], m["dollar_rate"]) for m in months] == \
         [(m["month"], m["answered"], m["denied"], m["line_rate"], m["dollar_rate"]) for m in want]
     assert got["denials"]["definition"] == page["denials"]["definition"]
+    # a payer's own counts are of the months it answered in, and each row says which: a report of the last 12 months printed them as its own
+    payers = got["denials"]["by_payer_group"]
+    assert payers and [(p["payer"], p["months_of_payments"]) for p in payers] == \
+        [(g["key"], {"from": g["months"][0]["month"], "to": g["months"][-1]["month"]}) for g in page["denials"]["by_group"]]
+    assert "give the months with them" in got["denials"]["by_payer_group_words"] and "smaller_payers_left_out" not in got["denials"]
     assert got["roi"].get("basis") == page["roi"].get("basis") and "rows" in got["hours"]
     assert [r["key"] for r in got["hours"]["rows"]] == [r["key"] for r in page["hours"]["rows"]]
+
+
+def _page_of(first: int, months: int, newest: str) -> dict:
+    """The Results tab's denials for one invented payer: 10 lines answered every month and as many refused as the month's number, from the
+    month `first` of 2024 (12 is December 2024, 13 January 2025) on."""
+    every = [(f"{2024 + (first + i - 1) // 12}-{(first + i - 1) % 12 + 1:02d}", (first + i - 1) % 12 + 1) for i in range(months)]
+    rows = [{"month": m, "answered": 100, "denied": d} for m, d in every]
+    return {"months": rows[-24:], "newest_835": newest, "by_group": [
+        {"key": "Testcare Health", "answered": 100 * months, "denied": sum(d for _m, d in every), "months": rows[-24:]}]}
+
+
+def test_the_months_a_payers_denials_cover_are_all_that_were_read(site):
+    """results.denials reads two years back to the first of that month, 25 months, and lists the newest 24 of them; a payer's
+    counts are of all 25."""
+    def covers(*page) -> tuple:
+        (row,) = site.chat._denials(_page_of(*page))["by_payer_group"]
+        return row["months_of_payments"]["from"], row["months_of_payments"]["to"]
+    assert covers(12, 25, "2026-12-20") == ("2024-12", "2026-12")
+    assert covers(5, 8, "2024-12-20") == ("2024-05", "2024-12") and covers(12, 1, "2024-12-20") == ("2024-12", "2024-12")
+    assert covers(3, 25, "2026-03-01") == ("2024-03", "2026-03")          # (two years back over a leap day)
+    none = site.chat._denials({"months": [], "newest_835": None})
+    assert "by_payer_group" not in none and "by_payer_group_words" not in none and site.chat._denials(None)
+
+
+def test_each_payers_months_are_its_own_and_every_payer_of_the_table_is_given(site):
+    """One payer's year stood as the file's two years, and the payers after the tenth were left out without a word: a supplement plan that
+    pays second, asked about by name, was one of them."""
+    page = _page_of(12, 25, "2026-12-20")
+    late = _page_of(27, 7, "2026-12-20")["by_group"][0]                                   # March to September 2026 alone
+    page["by_group"] += [dict(late, key=f"Sampleline {i:02d}") for i in range(11)]
+    page["by_group_rest"] = {"n": 3, "answered": 40, "denied": 4, "line_rate": 0.1, "dollar_rate": 0.2, "billed_cents": 100000, "denied_cents": 20000}
+    got = site.chat._denials(page)
+    rows = got["by_payer_group"]
+    assert [r["payer"] for r in rows] == ["Testcare Health"] + [f"Sampleline {i:02d}" for i in range(11)]
+    assert rows[0]["months_of_payments"] == {"from": "2024-12", "to": "2026-12"}
+    assert all(r["months_of_payments"] == {"from": "2026-03", "to": "2026-09"} for r in rows[1:])
+    assert ["last_six_months" in r for r in rows] == [True] * site.chat.SIX_MONTHS_OF + [False] * 2       # (as many as the page shows)
+    assert got["smaller_payers_left_out"] == {"payers": 3, "answered_lines": 40, "denied_lines": 4, "line_rate": 0.1}
+    assert "as first or as second insurer" in got["by_payer_group_words"] and "with query" in got["by_payer_group_words"]
+    # a payer with a row but no month (a record of another version) has no months to name; a table with nothing left out says nothing
+    (bare,) = site.chat._denials(dict(page, by_group=[{"key": "Testcare Health", "answered": 5, "denied": 1}],
+                                      by_group_rest={"n": 0, "answered": 0}))["by_payer_group"]
+    assert bare["months_of_payments"] is None and bare["answered_lines"] == 5
+    assert "smaller_payers_left_out" not in site.chat._denials(dict(page, by_group_rest={"n": 0, "answered": 0}))
+
+
+def test_a_payers_refusals_of_the_last_12_full_months_stand_beside_those_of_all_months(site):
+    """A report of the last 12 months printed the refusals of all 23 months on file under its heading."""
+    def year(*page) -> dict | None:
+        (row,) = site.chat._denials(_page_of(*page))["by_payer_group"]
+        return row.get("last_12_full_months")
+    # December 2026 is still being paid: December 2025 to November 2026, 12 refused and then 1 to 11
+    assert year(12, 25, "2026-12-20") == {"from": "2025-12", "to": "2026-11", "answered_lines": 1200, "denied_lines": 78, "line_rate": 0.065}
+    # five months on file and the last of them not full: four are counted, and the months say what was asked for
+    assert year(8, 5, "2024-12-05") == {"from": "2023-12", "to": "2024-11", "answered_lines": 400, "denied_lines": 38, "line_rate": 0.095}
+    assert year(12, 1, "2024-12-20") is None                                                    # no full month yet
+    assert year(12, 3, "") is None and year(12, 3, "2026-13-01") is None                         # (a day no calendar holds,
+    assert year(12, 3, "20261220") is None and year(12, 3, "not a day") is None                  # nor one that is no day at all)
+    from remitwatch.insights import fee_months
+    assert fee_months("2026-12-20") == ("2025-12", "2026-11")                                    # the Insurers page's own months
+
+
+def test_what_was_lost_says_what_it_counts(site):
+    """$39.10 was given as all that was lost to a deadline: the tab counts only what expired while it was in Work now."""
+    got, err = site.chat.run_tool("results", {"part": "lost"}, {"files": []})
+    assert not err and "while they were in Work now" in got["lost"]["words"] and "part='scoreboard' (lost_dollars)" in got["lost"]["words"]
+    board, err = site.chat.run_tool("results", {"part": "scoreboard"}, {"files": []})
+    assert not err and "lost_dollars" in board["scoreboard"]                                    # (the field the words send to)
+
+
+def test_the_lists_say_what_their_dollars_are(site):
+    """An item's dollars are the payer's usual allowed amount, the patient's part in it: a count and a list gave them with no word of it."""
+    from remitwatch.api_ema import BASIS
+    assert "the patient's part included" in BASIS["shortfall"]
+    for tool, args in (("count", {"list": "work_now"}), ("list_items", {"list": "work_now", "limit": 2}), ("count", {"list": "expired"})):
+        got, err = site.chat.run_tool(tool, args, {"files": []})
+        assert not err and got["dollars_basis"] == BASIS["shortfall"], (tool, args)
+
+
+def test_the_instructions_name_both_parts_of_a_gain_and_what_is_still_open(site):
+    words = site.chat.system_prompt()
+    assert "how much of it the insurer would pay and how much patients would" in words and "use insurers with view prices" in words
+    assert "unless its deadline_basis names a longer window for some plans" in words and "say beside it what still can" in words
+    tool = next(t for t in site.chat.TOOLS if t["name"] == "make_document")
+    assert "it writes its own heading and its own notes on how to read it, so put none before it" in tool["description"]
+
+
+def test_one_part_of_the_results_tab_is_given_alone(site):
+    """The whole is tens of thousands of characters, and a question on one payer's refusals read it three times."""
+    whole, err = site.chat.run_tool("results", {}, {"files": []})
+    assert not err
+    tool = next(t for t in site.chat.TOOLS if t["name"] == "results")
+    assert tool["input_schema"]["properties"]["part"]["enum"] == list(site.chat.RESULT_PARTS) and "part='denials'" in tool["description"]
+    own = {"ready", "message", "as_of", "updating", "part", "blind_spot"}
+    assert set(site.chat.RESULT_PARTS.values()) >= set(whole) - own                             # every part of the tab can be asked for
+    for part, key in site.chat.RESULT_PARTS.items():
+        got, err = site.chat.run_tool("results", {"part": part}, {"files": []})
+        assert not err and got["part"] == part and set(got) - own == {key} and got[key] == whole.get(key, "Nothing there yet."), part
+    got, err = site.chat.run_tool("results", {"part": "refusals"}, {"files": []})
+    assert err and "Name one part: money" in got["error"]
+    # a store with none of it says so: an empty answer reads as "nothing was refused"
+    three = {k: v for k, v in site.chat._results().items() if k != "denials"}
+    site.monkeypatch.setattr(site.chat, "_results", lambda: three)
+    got, err = site.chat.run_tool("results", {"part": "denials"}, {"files": []})
+    assert not err and got["denials"] == "Nothing there yet."
 
 
 def test_the_results_tool_says_what_it_leaves_out_and_what_no_page_draws(site, monkeypatch):

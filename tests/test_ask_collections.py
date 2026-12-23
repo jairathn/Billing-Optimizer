@@ -22,7 +22,7 @@ import subprocess
 
 import pytest
 
-from remitwatch import cloud, ema_checks as ec, ema_ledger as el, ema_reports as er, runtime
+from remitwatch import ask_collections, cloud, ema_checks as ec, ema_ledger as el, ema_reports as er, runtime
 from remitwatch.state import LocalState
 from remitwatch.store import Store
 from tests import ema_fixtures as F
@@ -495,7 +495,8 @@ def test_a_site_that_does_not_read_production_says_so_and_shows_no_zero(tmp_path
     ins = {r["party"]: r for r in c["ar"]["by_party"]}["insurance"]
     assert ins["total_cents"] == 20000 and ins["bands"]["d0_30"] == 11000 and ins["bands"]["d121_plus"] == 9000
     (err, got), = ask(cloud_site, [("collections", {})])[0]
-    assert not err and got["production"] == {"available": False, "why": c["production"]["why"]}
+    assert not err and got["production"] == {"available": False, "why": c["production"]["why"], "instead": ask_collections.INSTEAD}
+    assert "view=payments_by_month" in ask_collections.INSTEAD        # (told only that it is not here, Ask went looking through the tables)
     assert "totals" not in got and "months" not in got and got["ar"]["by_party"][0]["total"] == 200.0
     assert got["ar"]["window_words"] == c["ar"]["window_words"]
 
@@ -643,7 +644,7 @@ def test_nothing_patient_level_reaches_the_model(world, monkeypatch):
     calls = [("collections", {}), ("collections", {"by": "payer"}), ("collections", {"from": "2026-09", "to": "2026-11"})]
     results, fake = ask(site, calls)
     assert all(not err for err, _got in results)
-    seen = json.dumps(fake.sent)
+    seen = fake.seen()
     for s in SECRETS:
         assert s not in seen, s
     for _err, got in results:

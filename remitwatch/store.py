@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -225,10 +226,43 @@ def _ema_schema(conn: sqlite3.Connection) -> None:
     ensure_schema(conn)
 
 
+_WRITES = re.compile(r"\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(temp\s*\.\s*)?[\"`\[]?(\w+)", re.I)
+
+
+class Connection(sqlite3.Connection):
+    """The store's connection. A write that puts nothing in the store leaves no transaction behind: one into a temporary table, which
+    is this connection's own, and one of many rows that had none.
+
+    Python opens a transaction before every INSERT, UPDATE and DELETE all the same. From its next read on, the connection would then
+    see the store as it was at that moment, and its own next write would be refused at once ("database is locked", whatever its
+    timeout) if anybody had saved something meanwhile. A transaction that was open before stays open."""
+
+    def _own_table(self, sql: str) -> bool:
+        if self.in_transaction:
+            return False
+        m = _WRITES.match(sql)
+        return bool(m) and (bool(m.group(1)) or super().execute(
+            "SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (m.group(2),)).fetchone() is not None)
+
+    def execute(self, sql, *args):
+        own = self._own_table(sql)
+        out = super().execute(sql, *args)
+        if own:
+            self.commit()
+        return out
+
+    def executemany(self, sql, *args):
+        was, own, changed = self.in_transaction, self._own_table(sql), self.total_changes
+        out = super().executemany(sql, *args)
+        if own or not was and self.total_changes == changed:
+            self.commit()
+        return out
+
+
 def connect(db_path: str, compact: bool = False) -> sqlite3.Connection:
     if db_path != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(db_path)) or ".", exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
+    conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False, factory=Connection)
     conn.row_factory = sqlite3.Row
     conn.executescript(ddl(compact))
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))

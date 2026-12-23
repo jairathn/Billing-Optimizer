@@ -234,10 +234,10 @@ async function layout(){
   const code = (re, h) => text(rowsOf(h || s.html).find(r => re.test(r)) || '').replace(/^\S+ .*? (?=(Established|Excisions|Destruction|Pathology|Drugs)[^$]*? Office (Physician|PA or NP|Any|Clinician not named) \d)/, '');
   has('plan_row', code(/data-code="99214"/), 'Established patient visits Office Physician 35 $100.00 $127.97 78% $112.00 +5% +$979');
   has('plan_row_pa', code(/data-code="99213"[^>]*data-clinician="pa_np"/), 'Established patient visits Office PA or NP 21 $61.20 $76.09 80% $68.00 – +$313');
-  has('plan_row_own_charge', code(/data-code="17000"/), 'This is your own charge: raise your fee first', '75% of your own charge, $60.00');
+  has('plan_row_own_charge', code(/data-code="17000"/), 'Compared with your own charge, which is lower: raise your fee first', '75% of your own charge, $60.00');
   // on a phone's card as in the table: held to the practice's own charge, the percent is of that charge and not of Medicare's fee
   const card = re => text((rowsOf(s.html).find(r => re.test(r)) || '').split('<div class="im-card">')[1].split('</td>')[0]);
-  ok('card_own_charge', card(/data-code="17000"/) === "Destruction, premalignant Office, Physician This is your own charge: raise your fee first $45.00, Medicare $61.33 75% of your own charge, $60.00 20 units +$300 a year at Medicare's fee", card(/data-code="17000"/));
+  ok('card_own_charge', card(/data-code="17000"/) === "Destruction, premalignant Office, Physician Compared with your own charge, which is lower: raise your fee first $45.00, Medicare $61.33 75% of your own charge, $60.00 20 units +$300 a year at Medicare's fee", card(/data-code="17000"/));
   has('plan_row_pays_more', code(/data-code="17110"/), '106%', '-$132');
   has('plan_row_no_one_price', code(/data-code="11305"/), 'no one price: $70.00 on 12 lines, $80.00 on 10');
   hasNot('plan_most_money_only', s.html, 'data-code="11200"');

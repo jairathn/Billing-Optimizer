@@ -25,6 +25,8 @@ PAYERS = 25
 MAX_MONTHS = 60
 BY = ("month", "payer")
 TAKES = ("from", "to", "by")
+INSTEAD = ("What insurers paid by month, from the remittances, is on file all the same: ask payments with view=payments_by_month. Patient "
+           "payments and write-offs are not in it.")
 PARTY_WORDS = ("The A/R by payer group is insurance's only, as the Results tab's Collections panel draws it; patients' A/R is "
                "one row of by_party, by age.")
 
@@ -129,6 +131,7 @@ def tool_collections(args: dict, ctx: dict) -> dict:
                 prod[k] = p[k]
     else:
         prod["why"] = p["why"]
+        prod["instead"] = INSTEAD
     out: dict = {"from": d["from"], "to": d["to"], "basis": d["basis"], "production": prod,
                  "clinicians": d["clinicians"], "ar": _ar(d["ar"])}
     if p["available"] and d["totals"] is not None:

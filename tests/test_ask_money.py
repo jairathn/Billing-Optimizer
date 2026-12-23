@@ -380,9 +380,41 @@ def test_insurer_payments_by_month_and_by_payer_and_year_are_the_volume_routes(p
     # one payer: its years only; the months are every payer's together on the route, so they are not given under its name
     anthem = pay_site.run("payments", {"view": "payments_by_month", "payer": "anthem"})
     assert "months" not in anthem and "never one payer" in anthem["payer_note"]
+    # and how to have one payer's months: the query the note gives runs as it stands, and adds up to the payer's years
+    by_month = pay_site.run("query", {"sql": anthem["payer_note"].split("is a query: ")[1].replace("the payer", "anthem")})
+    assert by_month["columns"] == ["month", "cents"] and len(by_month["rows"]) > 1
+    assert sum(cents for _month, cents in by_month["rows"]) == pay_site.api.rows(
+        "SELECT SUM(payment_amount_cents) AS cents FROM transactions WHERE superseded = 0 AND payer_name = 'ANTHEM'")[0]["cents"]
     assert [r["payer"] for r in anthem["by_payer_and_year"]] == [r["payer_name"] for r in vol["by_payer_year"] if r["payer_name"] == "ANTHEM"]
     nobody = pay_site.run("payments", {"view": "payments_by_month", "payer": "nobody here"})
     assert nobody["by_payer_and_year"] == [] and "No payer-year" in nobody["payer_note"]
+
+
+def test_one_payers_months_leave_out_an_older_version_of_a_payment(pay_world, monkeypatch, tmp_path):
+    """The query the note gives, on a store that holds an older version of one of the payer's payments: its money once."""
+    db = str(tmp_path / "again.sqlite")
+    shutil.copyfile(pay_world.db, db)
+    with sqlite3.connect(db) as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(transactions)")]
+        old = dict(zip(cols, conn.execute("SELECT * FROM transactions WHERE payer_name='ANTHEM' ORDER BY payment_date DESC LIMIT 1").fetchone()))
+        before = conn.execute("SELECT SUM(payment_amount_cents) FROM transactions WHERE payer_name='ANTHEM'").fetchone()[0]
+        old.update(transaction_key="an-older-version", superseded=1)
+        conn.execute(f"INSERT INTO transactions ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", tuple(old[c] for c in cols))
+    conn.close()
+    site = _serve(monkeypatch, types.SimpleNamespace(db=db, state=pay_world.state), "server", tmp_path)
+    note = site.run("payments", {"view": "payments_by_month", "payer": "anthem"})["payer_note"]
+    got = site.run("query", {"sql": note.split("is a query: ")[1].replace("the payer", "anthem")})
+    assert sum(cents for _month, cents in got["rows"]) == before
+
+
+def test_a_payer_that_has_no_fee_or_takeback_is_an_answer(pay_site):
+    """Asked for one payer's takebacks where it has none, the tool said it failed, and the answer said it could not be looked up."""
+    fees = pay_site.run("payments", {"view": "fees", "payer": "no payer by this name"})
+    assert fees["payers"] == [] and "No payment fee is on file from a payer of that name" in fees["none"] and "ANTHEM" in fees["none"]
+    assert "what_vendors_took" not in fees                          # (every payer's totals would read as this one's)
+    back = pay_site.run("payments", {"view": "takebacks", "payer": "nobody at all"})
+    assert back["rows"] == [] and "No open takeback is from a payer of that name" in back["none"] and "Anthem / BCBS" in back["none"]
+    assert "to_check" not in back and "all" not in back
 
 
 def test_money_held_back_is_the_details_chart_by_month_and_reason(pay_site):
@@ -708,7 +740,7 @@ def test_nothing_patient_level_reaches_the_model(world, calls, request, monkeypa
         results = tool_results(fake.sent)
         assert len(results) == len(calls) and not any(err for err, _out in results), results
         # all that was sent but the API's own beta header: its name holds a day, which on 23 Dec 2026 was the day of a payment here too
-        seen = json.dumps([{k: v for k, v in sent.items() if k != "betas"} for sent in fake.sent])
+        seen = fake.seen()
         leaked = [s for s in w.secrets if s in seen]
         assert leaked == [], (host, leaked)
         # each answer is built from the module's own fields: no item id, claim id, takeback reference, note or date key,
@@ -741,9 +773,9 @@ def test_the_pages_ask_no_owners_password_and_neither_do_the_tools(world, calls,
 BAD = [("payments", {"view": "nope"}), ("payments", {"view": "held_back", "from": "March"}),
        ("payments", {"view": "payments_by_month", "to": "2026-13"}), ("payments", {"view": "fees", "payer": "x" * 300}),
        ("payments", {"view": "fees", "payer": 7}), ("payments", {"view": "fees", "payer": "a\x00b"}),
-       ("payments", {"view": "fees", "payer": "no payer by this name"}), ("payments", {"view": "takebacks", "takebacks": "week"}),
+       ("payments", {"view": "takebacks", "takebacks": "week"}),
        ("payments", {"view": "takebacks", "limit": "ten"}), ("payments", {"view": "takebacks", "limit": True}),
-       ("payments", {"view": "takebacks", "payer": "nobody at all"}), ("payments", {"view": "fees", "limit": [3]}),
+       ("payments", {"view": "fees", "limit": [3]}),
        ("policy", {"view": "nope"}), ("policy", {"view": "given_up", "month": "2026-13"}), ("policy", {"view": "given_up", "month": 202603}),
        ("policy", {"view": "patterns", "reason": "CO-197; DROP TABLE"}), ("policy", {"view": "patterns", "code": "99213'--"}),
        ("policy", {"view": "hidden", "limit": 2.5}), ("policy", {"view": "staff", "payer": ["Anthem"]}),

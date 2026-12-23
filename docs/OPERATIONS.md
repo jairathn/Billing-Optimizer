@@ -1214,10 +1214,12 @@ dashboard's own figures, so its figures match the pages. Each page has its own l
 - What payers pay: the Rates tab, the Contracts table, and Bigger wins (rates below Medicare, fees below what a payer
   allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
 - The Insurers page (on the server's site): what each insurer and plan pays, as a percent of Medicare's fee, code by code,
-  who pays what for one code, which plans changed their prices, what each clinician is paid for a code at each office, and
-  the payments behind a price. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
+  who pays what for one code, which codes are paid worst, which plans changed their prices, what each clinician is paid for
+  a code at each office, and the payments behind a price. What a better price would bring is told in its parts: the
+  insurer's and the patients'. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
   price comes with the number of payments it rests on, and Ask says so where they are few or do not agree. What a contract
-  says is not on file: Ask says that, and gives what was paid. "The Insurers tab" says how the prices are read.
+  says is not on file: Ask says that, and gives what the insurer allowed, which is its own payment and the patient's part
+  together. "The Insurers tab" says how the prices are read.
 - Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
   decision.
 - The Results tab: what RemitWatch's work brought back, the lift, cost and return, hours saved, denials month by month
@@ -1233,7 +1235,8 @@ the Worklist's (a later window it is still open under, a waiting item's follow-u
 the whole list holds, a payer can be named in any case or by part of its name, and shares of Medicare are whole percents
 as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
 months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
-every page's banner says it.
+every page's banner says it. Asked how much is left to work, Ask says beside it what has expired under the same filters:
+nobody closed those items, and nothing of them can be recovered.
 
 A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
 payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
@@ -1246,9 +1249,13 @@ so and names the page to look on. It knows the screen you are on, so "this scree
 open. Ask for a report, a summary or any other document ("Make a Word document of the ten largest items due this week",
 "an Excel sheet of Work now by payer", "a report on what our commercial plans pay against Medicare", a CSV or a PDF) and
 a download link appears under the answer. It is a Word document unless you name another format: what matters most first,
-then the tables. The server itself writes the tables of items, of insurers' prices and of queries, from the same
-figures, and the file is kept nowhere. A table cut at its limit says so in the file. "The meeting sheet for Aetna" makes
-the paper to hand to that insurer, with the page's own rows: read it before you send it. A list of items gives each
+then the tables. Say how long it may be ("on one page") and Ask makes a PDF, whose pages it can count. The server itself
+writes the tables of items, of insurers' prices and of queries, from the same
+figures, and the file is kept nowhere. A table cut at its limit says so in the file. An Excel workbook keeps the words
+around its tables on a last sheet, Notes; a CSV holds the tables alone. "Every price every plan pays, in Excel" is one table to
+sort and filter, a row for each price, and under it the payments that tell no price, by plan and reason. "The meeting sheet for Aetna" makes
+the paper to hand to that insurer, with the page's own rows: read it before you send it. A list of items is headed with
+its name, what it was narrowed to and what it comes to; lists are never added up together, since an item can be in more than one. It gives each
 item's day to act by, as the Worklist's export does, and its last day. Once our target has passed, both name the day
 something can still go: the payer's own limit, then a later window (a corrected claim after the window to appeal closed).
 The panel follows you from screen to screen: the conversation and whether the panel is

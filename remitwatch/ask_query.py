@@ -37,15 +37,20 @@ VALUE_BYTES = 5_000_000
 # what each readable table holds (main: the store; ledger: EMA's Production ledger, on the server only). A table not here
 # cannot be read, whatever a query names.
 TABLES = {
-    "claims": "One row per claim answer in an 835 (a payer's answer to one claim): claim_key, transaction_key, payer, "
-              "status, dates, amounts in cents, the patient (name columns only where the site shows names) and the "
-              "rendering clinician.",
-    "lines": "One row per service line a payer answered in an 835: line_key, claim_key, procedure_code, modifiers, units, "
-             "charge_cents, allowed_cents, paid_cents, service_date, payment_date, payer.",
+    "claims": "One row per claim answer in an 835 (a payer's answer to one claim): claim_key, transaction_key, payer_name, "
+              "claim_status_code (1, 2, 3: answered as the first, second or third insurer; 19, 20, 21: the same, and sent on to "
+              "the next one; 4: denied; 22: a reversal), charge_cents, paid_cents, patient_responsibility_cents, payment_date, "
+              "the patient (name columns only where the site shows names) and the rendering clinician "
+              "(rendering_provider_name). Copies are among them: in a total, join transactions and keep superseded = 0.",
+    "lines": "One row per service line a payer answered in an 835: line_key, claim_key, transaction_key, procedure_code, "
+             "modifiers, paid_units, charge_cents, allowed_cents (empty where the payer gives none), paid_cents, service_date, "
+             "payment_date, payer_name. Copies are among them: in a total, join transactions and keep superseded = 0.",
     "adjustments": "The payer's adjustments (CAS) per claim or line: group_code (CO, PR, OA, PI), reason_code (the CARC), "
                    "amount_cents; line_key for a line's, claim_key for a claim's.",
     "remarks": "Remark codes (RARC) per claim or line.",
-    "transactions": "One row per 835 payment (check or EFT): payer, payment date, total.",
+    "transactions": "One row per 835 payment (check or EFT): transaction_key, payer_name, payment_date, payment_amount_cents. "
+                    "superseded 1: a copy or an older version of a payment that is also on file. Keep superseded = 0 in every "
+                    "total over transactions, claims, lines, adjustments, remarks or plb, or that money counts twice.",
     "plb": "Provider-level adjustments per payment: takebacks, fees withheld, interest (reason code and amount).",
     "findings": "One row per worklist item: finding_id, signal (the finding type), category, payer_group, "
                 "procedure_code, shortfall_cents (dollars at stake), expected_value_cents (likely money back), work_state "
@@ -96,9 +101,12 @@ TABLES = {
     "imap_lists": "The price lists plans share: list_id, name, plans (how many are on it).",
     "imap_list_prices": "A price list's own price: list_id, year (of service), code, part, place, price_cents, on share of its lines.",
     "imap_cells": "What each plan pays for each code: plan_id, code, part ('' the whole service, 26, TC), place (office, facility, "
-                  "center), clinician (physician, pa_np, any, unnamed). price_cents is the price for one unit in price_year, read on "
-                  "price_lines payments with price_share of them at it. price_from: plan or list (20 payments or more), few (5 to 19: "
-                  "no one price where price_share is under 0.6), differ and none (no price). last_cents: the year before. "
+                  "center), clinician (physician, pa_np, any, unnamed; a payment that names nobody but was allowed the physicians' or "
+                  "the PA's price stands with them: its lines.rendering_provider_npi is empty). price_cents is the price for one unit in "
+                  "price_year, read on price_lines payments with price_share of them at it. price_from: plan (its own 20 payments or more), "
+                  "list (those of every plan on its price list: the plan's own are its imap_lines with priced = 1, and can be few or "
+                  "none), few (5 to 19: no one price where price_share is under 0.6), differ (several amounts) and none (fewer than 5 "
+                  "payments at full price for one unit; year_lines can still be higher). last_cents: the year before, read the same way. "
                   "medicare_cents: Medicare's fee, or what Medicare paid where medicare_from is 'paid'. few_patients 1: fewer than 11 "
                   "patients. The year_ columns are of the months the page shows; year_older_cents is the part of "
                   "year_allowed_cents allowed for services of a year before price_year.",
@@ -112,7 +120,8 @@ TABLES = {
     "results_items": "The Results tab's per-item figures (money back, how, when).",
     "results_money": "The Results tab's money records.",
     "results_snapshots": "The Results tab's figures as of each run.",
-    "selfcheck_audits": "Each weekly self-audit's summary (two with another audit_version are not counted by the same rules).",
+    "selfcheck_audits": "Each weekly self-audit: at, today, why, summary (JSON; two whose json_extract(summary, '$.audit_version') "
+                       "differ are not counted by the same rules).",
     "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
     "selfcheck_money": "The money checks' results.",
     "selfcheck_track": "The track record of the self-checks.",
@@ -192,6 +201,10 @@ NEVER_COLUMNS = {
     "line_links": {"ema_source"},
     "line_handling": {"ema_source"},
 }
+# the tables a remittance's own rows are in: a payment that came twice is in each of them twice (transactions.superseded)
+REMITTED = frozenset(("claims", "lines", "adjustments", "remarks", "plb", "transactions"))
+# of them, those the dashboard's copy holds of the items' claims alone (cloud.SERVING_TABLES)
+ITEMS_ONLY = frozenset(("claims", "lines", "adjustments", "remarks"))
 DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
 
 
@@ -200,6 +213,7 @@ class _Policy:
         self.show_phi, self.ledger = show_phi, ledger
         self.hidden: frozenset[str] = frozenset()       # the real tables that may not be read, in lower case (_connect)
         self.refused: list[str] = []
+        self.read: set[tuple[str, str]] = set()         # each table the query reads, with each column of it it reads
 
     def table_ok(self, db: str | None, table: str) -> bool:
         if db == "ledger":
@@ -216,6 +230,7 @@ class _Policy:
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ:
             table, col = str(a1 or ""), str(a2 or "")
+            self.read.add((table.lower(), col.lower()))
             if db in (None, "", "temp"):
                 # a WITH table of the query's own, or a real table no column is read from, by the name the query writes: SQLite
                 # names the database (main, ledger) with every column it reads
@@ -307,8 +322,30 @@ def _interrupt(conn: sqlite3.Connection) -> None:
         runlog.caught(exc, "ask.query_timer", level="warning")
 
 
+def _beside(conn: sqlite3.Connection, read: set[tuple[str, str]]) -> dict:
+    """What stands beside a query's rows, by the tables it reads: the copies of remittances it leaves in, and on the serverless site that
+    its copy of the store holds only the items' claims. (What a query makes of its rows is not read: a list of one claim's answers is right
+    with the copies in it, and a total is not.)"""
+    out, tables = {}, {table for table, _col in read}
+    if tables & REMITTED and ("transactions", "superseded") not in read:
+        n, cents = conn.execute("SELECT COUNT(*), COALESCE(SUM(payment_amount_cents), 0) FROM transactions WHERE superseded = 1").fetchone()
+        if n:
+            out["copies"] = (f"Copies or older versions of a payment also on file: {n:,}, of ${cents / 100:,.2f} in all. This query does not leave "
+                             "them out, so a total of it can count money twice. For a total, join transactions ON transaction_key and keep "
+                             "transactions.superseded = 0. (Lines reached through imap_lines are never copies.)")
+    if ("imap_cells", "price_lines") in read:
+        out["price_lines"] = ("Where price_from is 'list', price_lines are the payments of every plan on the price list over that whole year of "
+                              "visits, never this plan's own nor these months': do not give them as the plan's. The insurers tool and its "
+                              "blocks say what each price rests on.")
+    from . import runtime
+    if tables & ITEMS_ONLY and runtime.serverless():
+        out["part_of_the_store"] = ("This site holds only the claims behind the items, so a total over claims, lines, adjustments or remarks is not "
+                                    "the practice's. transactions holds every payment. The practice's server site has every line.")
+    return out
+
+
 def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
-    """One read-only query under the policy: {columns, rows, more}. A refusal or an error is a ToolError in words."""
+    """One read-only query under the policy: {columns, rows, more, beside (_beside)}. A refusal or an error is a ToolError in words."""
     text = str(sql or "").strip().rstrip(";").strip()
     if not text or len(text) > 8000:
         raise ToolError("Send one SELECT query, under 8,000 characters.")
@@ -333,6 +370,7 @@ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
         cur = conn.execute(text)
         cols = [d[0] for d in cur.description or []]
         rows = cur.fetchmany(limit + 1)
+        beside = _beside(conn, set(policy.read))
     except (ValueError, UnicodeError):          # text SQLite cannot be handed (a lone surrogate): said, never a failed question
         raise ToolError("The query holds a character that is not text SQLite can read: write it again in plain letters.") from None
     except sqlite3.DatabaseError as exc:
@@ -353,7 +391,7 @@ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
         timer.cancel()
         conn.close()
     more = len(rows) > limit
-    return {"columns": cols, "rows": [[_cell(v) for v in r] for r in rows[:limit]], "more": more}
+    return {"columns": cols, "rows": [[_cell(v) for v in r] for r in rows[:limit]], "more": more, "beside": beside}
 
 
 def tool_schema(args: dict, ctx: dict) -> dict:
@@ -389,6 +427,7 @@ def tool_schema(args: dict, ctx: dict) -> dict:
 
 def tool_query(args: dict, ctx: dict) -> dict:
     res = run_sql(args.get("sql"), ctx)
+    res |= res.pop("beside")
     res["shown"] = len(res["rows"])
     if res["more"]:
         res["note"] = (f"Only the first {QUERY_ROWS} rows came back: aggregate (GROUP BY) or narrow the query, or put the "
@@ -406,9 +445,10 @@ TOOLS = [
                                      "behaviour; anything the data holds). What insurers pay, and on which payments, is in "
                                      "the imap_ tables: imap_lines joins lines by line_key, imap_cells by cell_id, and "
                                      "imap_cells joins imap_plans by plan_id. Money is in cents. At most 200 rows come back, "
-                                     "so aggregate with GROUP BY. Write every join with ON: USING and NATURAL are refused. A figure "
-                                     "from a query is your own arithmetic: say it was worked out from the data, and check it "
-                                     "against a page tool's figure where one exists.",
+                                     "so aggregate with GROUP BY. Write every join with ON: USING and NATURAL are refused. A payer can "
+                                     "send the same remittance again: in a total over claims, lines, adjustments or plb, join "
+                                     "transactions and keep superseded = 0. A figure from a query is your own arithmetic: say it was "
+                                     "worked out from the data, and check it against a page tool's figure where one exists.",
      "input_schema": {"type": "object", "properties": {"sql": {"type": "string"},
                                                        "why": {"type": "string", "description": "One line: what the query works out."}},
                       "required": ["sql"], "additionalProperties": False}},

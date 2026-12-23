@@ -533,7 +533,7 @@ def test_nothing_patient_level_reaches_the_model(site):
     results = tool_results(fake.sent)
     assert len(results) == len(calls) and not any(err for err, _out in results), [o for e, o in results if e]
     shown = json.dumps([out for _err, out in results])
-    seen = json.dumps(fake.sent)
+    seen = fake.seen()
     for secret in _secrets():          # as the store and EMA write them (a lowercase 'example' is a word in a rule's sentence)
         assert secret not in shown, secret
         assert secret not in seen, secret

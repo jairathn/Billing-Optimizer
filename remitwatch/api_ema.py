@@ -88,8 +88,8 @@ MISSING_CAUSES = ("feed_gap", "no_era", "no_era_va")
 # what each dollar figure rests on, said on hover beside it (PLAN decision 5); "estimate" where the figure is priced, not
 # paid or posted
 BASIS = {
-    "shortfall": "Estimate: what the payer kept short, against its usual rate for the code (from the remittances); no "
-                 "contract is on file to price it exactly.",
+    "shortfall": "Estimate: what the payer kept short, against its usual rate for the code (from the remittances), the patient's part "
+                 "included; no contract is on file to price it exactly.",
     "auto_written_off": "EMA's postings: written off the day the payer's answer posted, nobody worked it, and its safe date to "
                         "appeal has not passed (the date bulk appeal uses). Dollars: an estimate against the payer's usual rate.",
     "unworked": "EMA's postings and A/R, and this site's own record: no work on the item in the 21 days to the date shown. "

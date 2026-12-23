@@ -610,6 +610,26 @@ def test_refresh_does_nothing_when_nothing_it_rests_on_changed(store):
     assert results.refresh(store.conn, today=TODAY)["changed"]
 
 
+def test_the_payers_the_denial_table_leaves_out_are_counted(store):
+    """The table holds the 25 payers with the most lines: at a practice with 74, nothing said that 49 were left out."""
+    c = store.conn
+    c.execute("DELETE FROM transactions")
+    c.execute("INSERT INTO transactions(transaction_key, payment_date) VALUES ('t1', '2026-06-10')")
+    group = [["2026-05", f"Payer {i:02d}", 100 - i, 10, 100000, 5000] for i in range(28)] + [["2026-06", "Payer 27", 3, 1, 20000, 1000]]
+
+    def table(rows: list) -> dict:
+        results._set_meta(c, results.DENIALS_KEY, {"rev": f"{results.VERSION}|2026-06-10|1", "clinicians": [],
+                                                  "base": {"newest": "2026-06-10", "group": rows, "family": [], "reasons": {}}})
+        return results._denials(c, "2026-06-11", [])[0]
+    out = table(group)
+    assert [g["key"] for g in out["by_group"]] == [f"Payer {i:02d}" for i in range(25)]
+    assert out["by_group_rest"] == {"n": 3, "answered": 75 + 74 + 73 + 3, "denied": 31, "billed_cents": 320000, "denied_cents": 16000,
+                                    "line_rate": round(31 / 225, 4), "dollar_rate": 0.05}
+    assert sum(g["answered"] for g in out["by_group"]) + out["by_group_rest"]["answered"] == sum(m["answered"] for m in out["months"])
+    few = table(group[:4])["by_group_rest"]
+    assert few["n"] == few["answered"] == 0 and few["line_rate"] is None
+
+
 def test_an_item_that_expires_in_work_now_is_lost_to_its_deadline_with_its_dollars(store):
     fid, _ = denial(store, appeal_deadline="2026-05-01")
     run(store, today="2026-04-20")

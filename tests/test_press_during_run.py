@@ -416,7 +416,6 @@ def test_a_change_saved_as_the_checks_read_for_their_record_does_not_stop_them(i
 
     def reads(conn, *a, **kw):
         out = own(conn, *a, **kw)
-        assert conn.in_transaction
         saved.append(_press(db, fid, status="in_progress"))
         return out
     monkeypatch.setattr(hindsight, "_acted_since", reads)

@@ -262,6 +262,12 @@ rules no longer list is a 'state' row with the rule detect:no_longer_listed (det
 when a person pressed a status on it while the run ran, the row is kind 'stale' and holds the stale mark and the state
 only, never the person's status (never written up as a hide rule or as a payment that no longer stands).
 
+**A step, or a whole run, failed with "database is locked".** Two connections wanted to write to the store at once. The
+site waits up to 30 seconds and a run up to 60, so a person's Save during a run is not the cause: the run looks at the store
+afresh before it writes (store.Connection: a write into a temporary table leaves no transaction open behind it). Look for
+something that holds the store for longer: a program opened on the live file by hand (work on a copy), or a run's own write
+left open while it works on (the manifest's step and `where` name it). The next run does the step again.
+
 **An item a person worked changed state, or left the list.** A Started counts as a person's only when a person set it on
 that item (a status line in its history). A Started the run handed on from a claim's chase (the payer's answer to a
 claim someone was chasing starts Started) keeps its label, but the rules judge it as To do: it expires past its window,

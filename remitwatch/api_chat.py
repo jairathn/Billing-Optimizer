@@ -122,6 +122,11 @@ LIST_WORDS = {
     "skin_policy": "the Worklist's state Skin substitutes, not pursued",
     "traced": "the Worklist's state Waiting: something happened on the claim",
 }
+# a list's name in a file, above its table
+LIST_TITLES = {"work_now": "Work now", "owner_line": "For the owner", "waiting": "Waiting", "follow_ups_due": "Follow-ups due",
+               "all_listed": "Work now and waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
+               "cant_check": "Can't be checked", "skin_policy": "Skin substitutes, not pursued",
+               "traced": "Waiting, with something new on the claim"}
 STATE_LISTS = ("done", "accepted", "expired", "cant_check", "skin_policy", "traced")
 CATEGORIES = ("denial", "bundling", "downcoding", "underpayment", "owner")
 SERVICES = ("skin_substitute", "radiation", "other")
@@ -163,6 +168,10 @@ _FILTERS = {
                             "bill_patient keeps that kind alone."},
 }
 _CELL = {"type": ["string", "number", "null"]}
+# the results tool's parts, each with the name its answer gives it
+RESULT_PARTS = {"money": "money_brought_back", "lost": "lost", "outcomes": "outcomes", "work": "work", "lift": "lift",
+                "cost_and_return": "roi", "hours": "hours", "denials": "denials", "scoreboard": "scoreboard",
+                "states": "items_by_state", "spot_checks": "spot_checks"}
 TOOLS = [
     {"name": "count", "description": "How many items and how many dollars a list holds under the filters, as the dashboard "
                                      "counts them, with the parts by service (skin substitutes, radiation, the rest).",
@@ -174,8 +183,10 @@ TOOLS = [
                       "required": ["list", "by"], "additionalProperties": False}},
     {"name": "list_items", "description": "The items themselves in the pages' order (likely, the default: the likeliest win "
                                           "first, flagged items last; or by expected money back, or by dollars): each with its "
-                                          "id, finding type, category, payer group, code, dollars, state, days left to act, "
-                                          "its flags and its chance in words. No patient details.",
+                                          "id, finding type, category, payer group, code, clinician, office, dollars, state, days "
+                                          "left to act, its flags and its chance in words. No patient details. When someone asks "
+                                          "which claims to work, give each one's code, clinician, office and visit day, so that they "
+                                          "can be told apart: query findings by finding_id for the day (service_date).",
      "input_schema": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": list(SORTS)},
                                                            limit={"type": "integer", "minimum": 1, "maximum": MAX_LIST}),
                       "required": ["list"], "additionalProperties": False}},
@@ -186,22 +197,27 @@ TOOLS = [
                                        "answered, dollars denied, by payer group, rising and falling reasons), the "
                                        "scoreboard (recovered, lost to deadlines, at risk in the next 14 days, given up, week "
                                        "by week), every item by its state right now (Done, Accepted, Expired...), and the "
-                                       "spot checks' agreement rate. Use it for the denial rate.",
-     "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}},
+                                       "spot checks' agreement rate. The whole is long: with part it gives that part alone. "
+                                       "Use part='denials' for the denial rate and how often each payer refuses.",
+     "input_schema": {"type": "object", "properties": {"part": {"type": "string", "enum": list(RESULT_PARTS)}},
+                      "additionalProperties": False}},
     {"name": "make_document", "description": "Make a file the person can download from the chat: a Word document (docx), an "
                                              "Excel workbook (xlsx), a CSV, or a PDF. Use only figures the other tools "
                                              "returned. Give a title, then blocks in order; each block has one of: heading, "
                                              "paragraph, bullets (a list of lines), table (columns and rows), or list (the "
                                              "Worklist's filters, as list_items takes them: the server writes every item that "
-                                             "matches, up to 2,000, as a table; use it whenever the person wants the items "
-                                             "themselves), or query (a read-only SELECT, as the query tool takes it: the "
+                                             "matches, up to 2,000, as a table with its day of service and claim id; use it "
+                                             "whenever the person wants the items themselves), or query (a read-only SELECT, as the query tool takes it: the "
                                              "server writes every row it gives, up to 2,000), or insurers (the insurers tool's "
                                              "own inputs, or view='sheet' with an insurer or a plan: the server writes every row "
                                              "of that view as the page's own table, with its months and what each price rests "
-                                             "on). Use list, query and insurers for figures, so that none is copied by hand. A "
+                                             "on; or view='prices' for one table of every price of every plan, best in a workbook "
+                                             "or a CSV; it writes its own heading and its own notes on how to read it, so put none before it). "
+                                             "Use list, query and insurers for figures, so that none is copied by hand. A "
                                              "sheet is the paper to hand to that insurer: make it a file of its own, with nothing "
-                                             "else in it. A workbook and a CSV take the tables, lists, queries and insurers only. "
-                                             "Say in the answer that the file is ready and how many rows it has.",
+                                             "else in it. A workbook keeps the paragraphs and bullets on a sheet of notes after its "
+                                             "tables; a CSV takes the tables, lists, queries and insurers only. Say in the answer "
+                                             "that the file is ready and how many rows it has, or how many pages where that is given.",
      "input_schema": {"type": "object", "properties": {
          "format": {"type": "string", "enum": ["docx", "xlsx", "csv", "pdf"]},
          "title": {"type": "string"},
@@ -215,7 +231,8 @@ TOOLS = [
                       "required": ["list"]},
              "query": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]},
              "insurers": {"type": "object", "description": "view, insurer, code and the other inputs of the insurers tool; view is "
-                                                           "also sheet, which needs insurer alone."}}}}},
+                                                           "also sheet, which needs insurer alone, or prices, which takes insurer, "
+                                                           "service, against, percent and show, all of them optional."}}}}},
          "required": ["format", "title", "blocks"], "additionalProperties": False}},
 ]
 
@@ -405,6 +422,25 @@ def _dollars(cents: Any) -> float:
     return round((cents or 0) / 100, 2)
 
 
+EXPIRED_WORDS = ("Under the same filters, what is in the list Expired: its last day has passed and nothing can be recovered. Where you say how "
+                 "much is left to chase or that little is, say this beside it.")
+
+
+def _expired_beside(args: dict) -> dict:
+    """What expired beside what is left to work: asked what matters about a payer, Ask said how little was left to chase and not that the
+    rest of it had expired unworked. Nothing under a filing-date filter, which asks for days, and nothing where nothing expired."""
+    if (args.get("list") or "work_now") not in ("work_now", "all_listed") or args.get("deadline"):
+        return {}
+    gone = _ema().count(_go(dict(args, list="expired")))
+    return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS}} if gone.get("n") else {}
+
+
+def _basis() -> str:
+    """What the lists' dollars rest on, in the words the pages show beside them."""
+    from .api_ema import BASIS
+    return BASIS["shortfall"]
+
+
 def tool_count(args: dict, ctx: dict) -> dict:
     ema = _ema()
     _need_analysis()
@@ -412,6 +448,7 @@ def tool_count(args: dict, ctx: dict) -> dict:
     whole = ema.count(dict(go))
     parts = ema.split(dict(go)) if whole.get("n") else []
     out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
+           "dollars_basis": _basis(),
            "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
     if whole.get("n") and not go.get("flag"):
         # its flagged part (the Worklist's counts beside its Flags filter): an item with two flags is in both kinds
@@ -425,7 +462,7 @@ def tool_count(args: dict, ctx: dict) -> dict:
         soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
         out["closing_within_7_days"] = {"items": soon["n"], "dollars": _dollars(soon["cents"]),
                                         "words": "To do and Started items whose filing window closes within 7 days, as Today counts them"}
-    return out
+    return out | _expired_beside(args)
 
 
 PATTERN_WORDS = ("A routine-rate review stands for many claims: under a deadline filter it counts by its claims whose window "
@@ -442,7 +479,7 @@ def tool_group(args: dict, ctx: dict) -> dict:
     if by == "service":
         parts = ema.split(dict(go)) if whole.get("n") else []
         return {"by": "service", "items": whole["n"], "dollars": _dollars(whole["cents"]),
-                "groups": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
+                "groups": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]} | _expired_beside(args)
     col = DIMS[by]
     deadline = go.get("deadline") or None
     with ema._conn() as c:
@@ -469,7 +506,7 @@ def tool_group(args: dict, ctx: dict) -> dict:
                                "dollars": _dollars(sum(cents for _k, (_n, cents) in rest))}
     if pats:
         out["words"] = PATTERN_WORDS
-    return out
+    return out | _expired_beside(args)
 
 
 class _Req:
@@ -557,11 +594,14 @@ def _row(it: dict) -> dict:
     routine-rate review under a deadline filter is its claims in range (window_cents, next_deadline), as the row draws it.
     flags: its red boxes' labels; likelihood: its chance in the pages' words (remitwatch.flags)."""
     from . import flags
-    out = {"id": it.get("finding_id"), "type": it.get("signal"), "category": it.get("category"),
-           "payer": it.get("payer_group"), "code": it.get("procedure_code"),
+    from .insights import SHORT_LABELS
+    out = {"id": it.get("finding_id"), "type": it.get("signal"), "type_words": SHORT_LABELS.get(it.get("signal")),
+           "category": it.get("category"), "payer": it.get("payer_group"), "code": it.get("procedure_code"),
            "dollars": _dollars(it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")),
-           "state": it.get("work_state"), "service": it.get("service_family"), **day_fields(it),
-           "flags": [flags.LABELS[k] for k in flags.keys_of(it)], "likelihood": flags.likelihood(it)["words"]}
+           "state": "owner_line" if it.get("work_state") == "work_now" and it.get("signal") in _owner_signals() else it.get("work_state"),
+           "service": it.get("service_family"), **day_fields(it),
+           "flags": [flags.LABELS[k] for k in flags.keys_of(it)], "likelihood": flags.likelihood(it)["words"],
+           **{k: v for k, v in (("clinician", it.get("rendering_provider_name")), ("office", it.get("location"))) if v}}
     if it.get("window_cents") is not None:
         n = int(it.get("window_lines") or 0)
         out["in_range"] = f"{n:,} line{'s' if n != 1 else ''} in range, of a review worth {_money_words(it.get('shortfall_cents'))} in all"
@@ -593,7 +633,7 @@ def tool_list(args: dict, ctx: dict) -> dict:
     items = res.get("items") or []
     out = [_row(it) for it in items[:limit]]
     total = int(res.get("total") or 0)
-    return {"list": LIST_WORDS[args.get("list") or "work_now"], "items": out, "shown": len(out),
+    return {"list": LIST_WORDS[args.get("list") or "work_now"], "dollars_basis": _basis(), "items": out, "shown": len(out),
             # the Worklist's count line above its rows: the list's own count and dollars, whatever rows are shown
             "in_list": {"items": total, "dollars": _dollars(res.get("shortfall_cents")),
                         "words": (f"The list holds {total:,} items; these are its first {len(out)} by "
@@ -708,12 +748,40 @@ UPDATING_WORDS = ("Updating after the newest analysis: these are the figures sto
 SCOREBOARD_WEEKS = 60           # every week of the scoreboard (since the week of Jan 1, 2026), as the tab lists them
 
 
+GROUP_WORDS = ("Each payer's answered and denied lines, as first or as second insurer, are of its own months_of_payments, the first to the last month it "
+               "answered a claim in: give the months with them. Beside figures of the last 12 full months, such as the Insurers page's, give "
+               "last_12_full_months. A payer's Medicare Advantage plans are a row of their own. A payer that has no row here is one of the "
+               "smaller ones: count its lines with query.")
+SIX_MONTHS_OF = 10          # the payers whose last six months the page shows (results.js rsDenialsHtml)
+
+
 def _denials(x: Any) -> dict:
     """The Results tab's "Denials, month by month" (static/results.js rsDenialsHtml), newest month first: lines denied over
     lines answered and dollars denied over dollars billed, by payer group, the rising and falling reasons, and the fixes
-    people recorded with the rate before and after. Never an item id; a fix's day as days ago."""
+    people recorded with the rate before and after. Never an item id; a fix's day as days ago. A payer's counts say which months they are of,
+    each beside its own: told once for all of them, two years' refusals were written under a heading of 12 months. The payers are all of the
+    page's own table (results._rate_table), and what that table leaves out is counted."""
+    from .insights import fee_months
+    from .results import _add, _pct
     x = x if isinstance(x, dict) else {}
     months = [m for m in (x.get("months") or []) if isinstance(m, dict)][::-1]
+    # (a payer's totals are of every month read, which is one more than the 24 the months' own list holds: results.denials)
+    first = str(_add(x.get("newest_835"), -730) or "")[:7] if len(months) >= 24 else ""
+    year = fee_months(x["newest_835"]) if MONTH.fullmatch(str(x.get("newest_835") or "")[:7]) else None
+
+    def of_the_year(g: dict) -> Optional[dict]:
+        """A payer's lines of the last 12 full months of payments, the months the Insurers page is of."""
+        got = [m for m in g.get("months") or [] if isinstance(m, dict) and year and year[0] <= str(m.get("month")) <= year[1]]
+        n, denied = (sum(int(m.get(k) or 0) for m in got) for k in ("answered", "denied"))
+        return {"from": year[0], "to": year[1], "answered_lines": n, "denied_lines": denied, "line_rate": _pct(denied, n)} if got else None
+
+    def its_own(g: dict) -> Optional[dict]:
+        """The first and the last month a payer answered a line in: Testcare had been a payer for a year, and its counts stood as two years'."""
+        got = [m for m in g.get("months") or [] if isinstance(m, dict)]
+        if not got:
+            return None
+        before = int(g.get("answered") or 0) > sum(int(m.get("answered") or 0) for m in got)     # (a month older than the 24 listed)
+        return {"from": first if before and first else got[0].get("month"), "to": got[-1].get("month")}
 
     def rate(m: dict) -> dict:
         return {"month": m.get("month"), "answered_lines": m.get("answered"), "denied_lines": m.get("denied"),
@@ -723,11 +791,16 @@ def _denials(x: Any) -> dict:
         return [{"reason": z.get("reason"), "meaning": (str(z.get("meaning") or "")[:120] or None), "lines_before": z.get("before"),
                  "lines_recent": z.get("recent")} for z in (rows or []) if isinstance(z, dict)][:10]
     rs = x.get("reasons") if isinstance(x.get("reasons"), dict) else {}
+    rest = x.get("by_group_rest") if isinstance(x.get("by_group_rest"), dict) else {}
     out = {"definition": x.get("definition"), "months_newest_first": [rate(m) for m in months],
-           "by_payer_group": [{"payer": g.get("key"), "answered_lines": g.get("answered"), "denied_lines": g.get("denied"),
-                               "line_rate": g.get("line_rate"), "dollar_rate": g.get("dollar_rate"),
-                               "last_six_months": [rate(m) for m in (g.get("months") or [])[-6:] if isinstance(m, dict)][::-1]}
-                              for g in (x.get("by_group") or [])[:10] if isinstance(g, dict)],
+           "by_payer_group": [{"payer": g.get("key"), "months_of_payments": its_own(g), "answered_lines": g.get("answered"),
+                               "denied_lines": g.get("denied"), "line_rate": g.get("line_rate"), "dollar_rate": g.get("dollar_rate"),
+                               "last_12_full_months": of_the_year(g)}
+                              | ({"last_six_months": [rate(m) for m in (g.get("months") or [])[-6:] if isinstance(m, dict)][::-1]} if i < SIX_MONTHS_OF else {})
+                              for i, g in enumerate(x.get("by_group") or []) if isinstance(g, dict)],
+           "smaller_payers_left_out": {"payers": rest.get("n"), "answered_lines": rest.get("answered"), "denied_lines": rest.get("denied"),
+                                       "line_rate": rest.get("line_rate")} if rest.get("n") else None,
+           "by_payer_group_words": GROUP_WORDS if x.get("by_group") else None,
            "rising_reasons": reasons(rs.get("rising")), "falling_reasons": reasons(rs.get("falling")),
            "fixes_recorded": [{"kind": mk.get("kind"), "payer": mk.get("payer_group"), "days_ago": -(_days_left(mk.get("date")) or 0),
                                "line_rate_before": (mk.get("before") or {}).get("line_rate"),
@@ -737,6 +810,9 @@ def _denials(x: Any) -> dict:
     return {k: v for k, v in out.items() if v not in (None, [], {})}
 
 
+LOST_WORDS = ("Only items whose last day passed while they were in Work now, as the analyses saw it happen. Money that was lost to a deadline "
+              "before RemitWatch listed it is not here: this year's losses to deadlines are in part='scoreboard' (lost_dollars), and "
+              "everything that expired is the list Expired.")
 LIVE_WORDS = ("Every item by its state right now, as the Results tab counts them: the closed states keep every item, the "
               "owner's work and fees included, so a state's figure here is not Today's count of the billers' items.")
 SPOT_WORDS = ("The spot checks: items picked at random each day for a person to check against the claim; the agreement "
@@ -782,6 +858,18 @@ def _spot(x: Any) -> dict:
 
 
 def tool_results(args: dict, ctx: dict) -> dict:
+    """The Results tab's figures, or one part of them (RESULT_PARTS): the whole runs to tens of thousands of characters, and a question on one
+    payer's refusals read it three times."""
+    part = _word(args["part"], RESULT_PARTS, "Name one part: " + ", ".join(RESULT_PARTS) + ".") if args.get("part") else None
+    got = _results()
+    if not part:
+        return got
+    keep = ("ready", "message", "as_of", "updating")
+    key = RESULT_PARTS[part]
+    return {k: v for k, v in got.items() if k in keep} | {"part": part, key: got[key] if key in got else "Nothing there yet."}
+
+
+def _results() -> dict:
     """The Results tab (GET /api/results), the panels it draws: the money brought back, what was lost, the outcomes, the
     work, the lift, cost and return, hours saved, denials month by month and the scoreboard. Worked out as the route works
     them out (api_results._ensure, results.roi, results.hours_saved, results.scoreboard), never the spot checks, which
@@ -814,7 +902,10 @@ def tool_results(args: dict, ctx: dict) -> dict:
     money = _trim(d.get("money"))
     if isinstance(money, dict) and any(k in money for k in MONEY_LISTS):
         money["lists_words"] = MONEY_LISTS_WORDS
-    out = {"ready": True, "as_of": d.get("at"), "money_brought_back": money, "lost": _trim(d.get("lost")),
+    lost = _trim(d.get("lost"))
+    if isinstance(lost, dict):
+        lost["words"] = LOST_WORDS
+    out = {"ready": True, "as_of": d.get("at"), "money_brought_back": money, "lost": lost,
            "outcomes": _trim(d.get("outcomes")), "work": _trim(d.get("work")), "lift": _trim(d.get("lift")),
            "roi": _trim(roi), "hours": _trim(hours), "denials": _denials(d.get("denials")),
            "scoreboard": _trim(board, many=SCOREBOARD_WEEKS), **now}
@@ -843,13 +934,19 @@ def _clean(v: Any, n: int) -> str:
 
 def _cell(v: Any) -> str:
     """A cell as text, cleaned of what a maker cannot hold; a value a spreadsheet would run as a formula is kept as text."""
-    s = "" if v is None else (f"{v:,.2f}" if isinstance(v, float) else str(v))
-    s = _clean(s, 500)
+    return _as_text(_clean("" if v is None else (f"{v:,.2f}" if isinstance(v, float) else str(v)), 500))
+
+
+def _as_text(s: str) -> str:
     return "'" + s if s[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?\$?[\d,]+(\.\d+)?", s) else s
 
 
-def _blocks(args: dict) -> tuple[str, list[dict]]:
-    title = _text(args.get("title") or "RemitWatch", 120, "A document's title") or "RemitWatch"
+def _title(args: dict) -> str:
+    return _text(args.get("title") or "RemitWatch", 120, "A document's title") or "RemitWatch"
+
+
+def _blocks(args: dict, most: int = MAX_ROWS) -> tuple[str, list[dict]]:
+    title = _title(args)
     blocks = args.get("blocks")
     if not isinstance(blocks, list) or not blocks or len(blocks) > MAX_BLOCKS:
         raise ToolError(f"A document needs 1 to {MAX_BLOCKS} blocks, as a list.")
@@ -860,8 +957,8 @@ def _blocks(args: dict) -> tuple[str, list[dict]]:
         if b.get("table") is not None:
             t = b["table"]
             cols, rows = (t.get("columns"), t.get("rows")) if isinstance(t, dict) else (None, None)
-            if not isinstance(cols, list) or not cols or not isinstance(rows, list) or len(rows) > MAX_ROWS:
-                raise ToolError(f"A table has columns and at most {MAX_ROWS} rows.")
+            if not isinstance(cols, list) or not cols or not isinstance(rows, list) or len(rows) > most:
+                raise ToolError(f"A table has columns and at most {most} rows.")
             out.append({"table": ([_cell(c) for c in cols], [[_cell(v) for v in (r if isinstance(r, list) else [r])] for r in rows])})
         elif b.get("bullets") is not None:
             out.append({"bullets": [_cell(x)[:2000] for x in (b["bullets"] if isinstance(b["bullets"], list) else [b["bullets"]])]})
@@ -872,6 +969,8 @@ def _blocks(args: dict) -> tuple[str, list[dict]]:
     return title, out
 
 
+NOTES = "Notes"    # the sheet of a workbook that holds what is no table
+DOLLARS, DOLLARS_CENTS = '"$"#,##0', '"$"#,##0.00'        # how a workbook shows an amount written with a $: the cell stays a number
 WIDE = 7           # columns an upright page holds: a document with a wider table is laid on its side
 LONG_WORD, LONG_CELL = 24, 48       # characters a column makes room for: a longer word is broken, a longer cell takes more lines
 
@@ -946,11 +1045,14 @@ def _docx(title: str, blocks: list[dict]) -> bytes:
 
 
 def _xlsx(title: str, blocks: list[dict]) -> bytes:
+    """A sheet for each table; then, on a sheet of notes, what the paragraphs and bullets say of them (their months, what was left out),
+    each beside the heading it stands under."""
     import openpyxl
+    from openpyxl.styles import Alignment
     from openpyxl.utils import get_column_letter
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
-    heading, n = title, 0
+    heading, n, notes = title, 0, []
     for b in blocks:
         if "heading" in b:
             heading = b["heading"]
@@ -960,14 +1062,29 @@ def _xlsx(title: str, blocks: list[dict]) -> bytes:
             ws = wb.create_sheet(f"{name}" if name not in wb.sheetnames else f"{name[:24]} {n}")
             cols, rows = b["table"]
             ws.append(cols)
-            for r in rows:
+            for at, r in enumerate(rows, 2):
                 ws.append([_num(v) for v in r])
+                for i, v in enumerate(r, 1):
+                    if "$" in v and isinstance(ws.cell(at, i).value, float):      # $1,234.50 stood there as 1234.5
+                        ws.cell(at, i).number_format = DOLLARS_CENTS if "." in v else DOLLARS
             ws.freeze_panes = "A2"
             for i, c in enumerate(cols):
                 longest = max(map(len, (c, *(r[i] for r in rows if i < len(r)))))
                 ws.column_dimensions[get_column_letter(i + 1)].width = 2 + min(LONG_CELL, longest)
+        else:
+            notes += [(heading, words) for words in (b["bullets"] if "bullets" in b else [b["paragraph"]])]
     if not wb.sheetnames:
         raise ToolError("A workbook needs at least one table.")
+    if notes:
+        ws = wb.create_sheet(NOTES)
+        ws.append(["About", "Note"])
+        for about, words in notes:
+            ws.append([_as_text(about), _as_text(words)])
+        ws.freeze_panes = "A2"
+        for letter, width in (("A", 2 + LONG_CELL), ("B", 100)):
+            ws.column_dimensions[letter].width = width
+            for cell in ws[letter]:
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -1050,12 +1167,27 @@ MAKERS = {"docx": _docx, "xlsx": _xlsx, "csv": _csv, "pdf": _pdf}
 
 LIST_COLUMNS = ["Finding type", "Category", "Payer", "Code", "Service", "Flags", "Amount", "State", "Act by", "Last day",
                 "Date of service", "Claim ID"]
+EACH_LIST = "Each list is a figure of its own: say which is which. An item can be in two of them, so do not add them up."
+
+
+def _list_title(flt: dict, go: dict) -> str:
+    """A list's name and what it was narrowed to: a table of one payer's items is never headed as the whole list."""
+    from . import flags
+    from .alerts import SWING_CATEGORY_LABELS
+    from .insights import SHORT_LABELS
+    of = {"payer": go.get("payer"), "code": go.get("code"), "signal": SHORT_LABELS.get(go.get("signal"), go.get("signal")),
+          "category": SWING_CATEGORY_LABELS.get(flt.get("category"), LIST_TITLES["owner_line"]),
+          "service": _api().SERVICE_ROW_WORDS.get(flt.get("service")), "ema": EMA_WORDS.get(flt.get("ema")),
+          "deadline": DEADLINE_WORDS.get(flt.get("deadline")) if flt.get("deadline") != "any" else None,
+          "flag": flags.FILTER_WORDS.get(flt.get("flag"))}
+    narrowed = ", ".join(str(words) for k, words in of.items() if flt.get(k) and words)
+    return LIST_TITLES[flt.get("list") or "work_now"] + (f": {narrowed}" if narrowed else "")
 
 
 def _full_list(flt: Any) -> dict:
-    """Every item a Worklist filter holds, up to MAX_ROWS, as the Worklist's export gives them (its claim id and date of
-    service, never a patient's name), a routine-rate review under a deadline filter by its claims in range as the row draws
-    it: {columns, rows, items, cents, total (the filter's own count), cut (whether the list had more than the file holds)}.
+    """Every item a Worklist filter holds, up to MAX_ROWS, in the Worklist's words (its claim id and date of service, never a
+    patient's name), a routine-rate review under a deadline filter by its claims in range as the row draws it: {title,
+    columns, rows, items, cents, total (the filter's own count), cut (whether the list had more than the file holds)}.
     The rows go into the file only; the model is told how many and their dollars, never the rows."""
     if not isinstance(flt, dict):
         raise ToolError("A list block takes the Worklist's filters, as list_items does.")
@@ -1078,19 +1210,31 @@ def _full_list(flt: Any) -> dict:
         own, legal = str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10], str(it.get("legal_deadline") or "")[:10]
         act = _api().file_by_day(it, today, own=it.get("next_deadline")) or own
         return [act, legal if act == own or legal >= act else act]
-    rows = [[it.get("signal"), it.get("category"), it.get("payer_group"), it.get("procedure_code"), it.get("service_family"),
-             ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), it.get("work_state"), *days(it),
+    from .alerts import SWING_CATEGORY_LABELS
+    from .insights import SHORT_LABELS
+    from .results import STATE_LABELS
+    owners, services = _owner_signals(), _api().SERVICE_ROW_WORDS
+
+    def state(it: dict) -> Any:
+        """The owner's open questions are in no biller's list, so never "Work now"."""
+        mine = it.get("work_state") == "work_now" and it.get("signal") in owners
+        return LIST_TITLES["owner_line"] if mine else STATE_LABELS.get(it.get("work_state"), it.get("work_state"))
+    rows = [[SHORT_LABELS.get(it.get("signal"), it.get("signal")), SWING_CATEGORY_LABELS.get(it.get("category"), it.get("category")),
+             it.get("payer_group"), it.get("procedure_code"), services.get(it.get("service_family") or "unlabeled"),
+             ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), state(it), *days(it),
              str(it.get("service_date") or "")[:10], it.get("patient_control_number")]
             for it in items]
     total = int(res.get("total") or 0)
-    return {"columns": LIST_COLUMNS, "rows": rows, "items": len(rows), "cents": sum(int(amount(it) or 0) for it in items),
-            "total": total, "cut": total > len(rows)}
+    return {"title": _list_title(flt, go), "columns": LIST_COLUMNS, "rows": rows, "items": len(rows),
+            "cents": sum(int(amount(it) or 0) for it in items), "total": total, "cut": total > len(rows)}
 
 
 def tool_document(args: dict, ctx: dict) -> dict:
     files = ctx["files"]
     fmt = _word(args.get("format"), MAKERS, "Make a docx, xlsx, csv or pdf.")
-    if len(files) >= MAX_FILES:
+    name = (re.sub(r"[^A-Za-z0-9 _-]+", "", _title(args)).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
+    before = next((i for i, f in enumerate(files) if f["name"] == name), None)          # (a file made again takes the first one's place)
+    if len(files) >= MAX_FILES and before is None:
         raise ToolError(f"At most {MAX_FILES} files a question.")
     raw = args.get("blocks")
     if not isinstance(raw, list) or not raw or len(raw) > MAX_BLOCKS:
@@ -1105,33 +1249,44 @@ def tool_document(args: dict, ctx: dict) -> dict:
         if size["rows"] > most or size["cells"] > DOC_CELLS:
             raise ToolError(f"A {fmt} file here holds at most {most:,} table rows and {DOC_CELLS:,} cells in all, and this one "
                             "would hold more. Ask for fewer blocks or rows; a CSV or a workbook holds the most.")
-    blocks, lists, insurers, wrote, cut = [], [], [], None, False         # (wrote: the rows of the query and insurers blocks, None with neither)
+    # (wrote: whether the server wrote figures the model never saw; cut: where the longest table that did not fit was cut)
+    blocks, lists, insurers, wrote, cut = [], [], [], False, 0
+    beside: dict = {}           # what a query block's rows need said of them (ask_query._beside)
     for b in raw:
         if isinstance(b, dict) and b.get("list") is not None:
             got = _full_list(b["list"])
             spend(got["columns"], got["rows"])
             lists.append(got)
-            blocks.append({"table": {"columns": got["columns"], "rows": got["rows"]}})
+            # what the table is of, whatever heading the model gave it: a list is never one table among others
+            headed = bool(blocks) and isinstance(blocks[-1], dict) and bool(blocks[-1].get("heading"))
+            many = f"The first {got['items']:,} of {got['total']:,} items" if got["cut"] else f"{got['items']:,} item{'' if got['items'] == 1 else 's'}"
+            blocks += [*([] if headed else [{"heading": got["title"]}]),
+                       {"paragraph": f"{got['title'] + '. ' if headed else ''}{many}, {_money_words(got['cents'])}."},
+                       {"table": {"columns": got["columns"], "rows": got["rows"]}}]
         elif isinstance(b, dict) and b.get("query") is not None:
             from .ask_query import run_sql
             q = b["query"].get("sql") if isinstance(b["query"], dict) else b["query"]
             res = run_sql(q, ctx, limit=MAX_ROWS)
+            beside |= res["beside"]
             spend(res["columns"], res["rows"])
-            wrote, cut = (wrote or 0) + len(res["rows"]), cut or res["more"]
-            blocks.append({"table": {"columns": res["columns"], "rows": res["rows"]}})
+            wrote, cut = wrote or bool(res["rows"]), max(cut, MAX_ROWS if res["more"] else 0)
+            # (a head like Of_Medicare is a query's, not a report's)
+            blocks.append({"table": {"columns": [str(c).replace("_", " ") for c in res["columns"]], "rows": res["rows"]}})
         elif isinstance(b, dict) and b.get("insurers") is not None:
             from .ask_insurers import written
-            made, told = written(b["insurers"])
+            made, told = written(b["insurers"], most if fmt in ("csv", "xlsx") else MAX_ROWS)
             for t in (x["table"] for x in made if "table" in x):
                 spend(t["columns"], t["rows"])
-            wrote, cut = (wrote or 0) + sum(t["rows"] for t in told["tables"]), cut or any("rows_left_out" in t for t in told["tables"])
+            wrote = wrote or any(t["rows"] for t in told["tables"])
+            cut = max(cut, *(t["rows"] for t in told["tables"] if "rows_left_out" in t), 0)
             insurers.append(told)
             blocks += made
         else:
             if isinstance(b, dict) and isinstance(b.get("table"), dict):
                 spend(b["table"].get("columns"), b["table"].get("rows"))
             blocks.append(b)
-    title, blocks = _blocks(dict(args, blocks=blocks))
+    # (a table the model writes holds MAX_ROWS; one the server wrote is as long as `spend` let it be)
+    title, blocks = _blocks(dict(args, blocks=blocks), max(MAX_ROWS, *(t["rows"] for x in insurers for t in x["tables"]), 0))
     try:
         data = MAKERS[fmt](title, blocks)
     except ToolError:
@@ -1144,22 +1299,28 @@ def tool_document(args: dict, ctx: dict) -> dict:
         raise ToolError(f"The {fmt} file could not be made from these blocks: try fewer or shorter ones, or another format.") from None
     if len(data) > MAX_FILE_BYTES:
         raise ToolError("That document is too large; make a shorter one.")
-    name = (re.sub(r"[^A-Za-z0-9 _-]+", "", title).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
-    files.append({"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")})
     out: dict = {"made": name, "format": fmt, "bytes": len(data)}
+    file = {"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")}
+    if before is None:
+        files.append(file)
+    else:
+        files[before], out["takes_the_place_of"] = file, name
+    if fmt == "pdf":            # (a person who asks for one page is told when it is three)
+        from pypdf import PdfReader
+        out["pages"] = len(PdfReader(io.BytesIO(data)).pages)
     if lists:
-        # the Worklist's own items (a list block), apart from a query's rows: the count line the Worklist shows
-        out["listed"] = {"items": sum(x["items"] for x in lists), "dollars": _dollars(sum(x["cents"] for x in lists)),
-                         "capped_at": MAX_ROWS if any(x["cut"] for x in lists) else None}
-        if len(lists) > 1:
-            out["listed"]["each_list"] = [{"items": x["items"], "dollars": _dollars(x["cents"]), "the_list_holds": x["total"],
-                                           "cut": x["cut"]} for x in lists]
+        # the Worklist's own items (a list block), apart from a query's rows: the count line the Worklist shows. Several
+        # lists are never added up: what is open and what has expired is no one figure, and two lists can share an item
+        each = [{"list": x["title"], "items": x["items"], "dollars": _dollars(x["cents"]), "the_list_holds": x["total"],
+                 "capped_at": MAX_ROWS if x["cut"] else None} for x in lists]
+        out["listed"] = each[0] if len(each) == 1 else {"each_list": each, "words": EACH_LIST}
     if insurers:
         out["insurers"] = insurers
-    if wrote is not None:
-        out["rows_written"] = wrote
-        if cut:                     # (a table is never cut in silence)
-            out["cut_at_rows_a_table"] = MAX_ROWS
+    out |= beside
+    if any(isinstance(b, dict) and b.get("table") for b in blocks):
+        out["rows_written"] = size["rows"]          # of every table in the file, the lists' and the model's own too: what a person counts in it
+    if cut:                         # (a table is never cut in silence)
+        out["cut_at_rows_a_table"] = cut
     if lists or wrote:
         # figures the server wrote that the model never saw: the blind spot beside them, as the Worklist's banner says it
         bl = _blind_spot(ctx)
@@ -1308,8 +1469,14 @@ def system_prompt() -> str:
             "worked out from the data. Only when neither can answer, say so in one sentence.\n"
             "Any question on an insurer, a plan, a contract, a price or a payment gets an answer: insurers first, then a "
             "query over the map's tables (imap_plans, imap_cells, imap_lines) and lines, claims and transactions (lines has "
-            "claim_key and transaction_key). What a contract says is not on file: say so in one sentence, and give what was "
-            "paid instead. Give a price that rests on few payments with how many there are.\n"
+            "claim_key and transaction_key). What a contract says is not on file: say so in one sentence, and give the prices the "
+            "insurer allowed instead, with one_flat_pct_of_medicares_fee where insurers gives it: what it allowed looks like a contract "
+            "at that percent, which is no proof of one. An allowed amount is the insurer's own payment and the patient's part together: "
+            "write that an insurer allows $45.00, never that it paid it, and say once that the patient's part is in it. With what a "
+            "better price would bring, say how much of it the insurer would pay and how much patients would, and that it is worked out on "
+            "the last 12 full months' payments. For which codes a plan or an insurer pays worst, use insurers with view prices. Give a "
+            "price that rests on few payments with how many there are. Where a payer's payments on file start after the time asked "
+            "about does, say beside the total how many months it covers, and never call it a year's figure or the most it can be.\n"
             "What the tools hold: the claims with money to recover (count, group, list_items: the Worklist); one item in "
             "full, or what a reason code means (item); Today, the Data tab and the Alerts page (today, health, alerts); a "
             "payer's rules and the Faxes page (payer_rules); every clinician's production and collections by month of "
@@ -1334,11 +1501,21 @@ def system_prompt() -> str:
             "paid on their services (insurer_paid); say that patient payments are not in it.\n"
             "A question may start with the screen the person is on, in brackets; 'this screen' or 'this item' means it.\n"
             "When the person asks for a report, a summary, a document, a spreadsheet or a file, gather the figures with "
-            "the tools, then call make_document once: Word unless they ask for another format, with 3 to 5 sentences on what "
-            "matters most first, then the tables as insurers, list or query blocks, which the server writes. Then answer "
-            "with its main point and what is in it, in one or two sentences.\n"
+            "the tools, then call make_document once: Word unless they ask for another format. A Word document or a PDF starts with 3 to 5 "
+            "sentences on what matters most; a workbook is its tables. Give the tables as insurers, list or query blocks, which the "
+            "server writes, and prices always as insurers blocks (view code for one code at every insurer, prices for all of them), never "
+            "as a query over imap_cells, whose price_lines are every plan's on a shared price list. A length they set "
+            "comes first: for one page make a PDF, whose pages the tool counts, with a short table of the rows that matter in "
+            "place of the full ones, and make it again under the same title if it came out longer: it takes the first one's "
+            "place. Then answer with its main point and what is in it, in one or two sentences.\n"
             "When a tool's answer carries blind_spot, a feed is behind: say so beside the figure, in one sentence with the "
             "dollars the site cannot check, as every page's banner does.\n"
+            "Say the same things of every item, code or insurer you name, or look them up first: what is said of one alone reads as "
+            "if it were not so of the others. Before you write lowest, worst, most, all or every, check it against each row the tool gave. "
+            "Where you name only the largest, say so and give what the rest come to. Of an expired item, say plainly that nothing can be "
+            "recovered, unless its deadline_basis names a longer window for some plans: then say to check the patient's plan first; and "
+            "where you say how much is left to chase, say beside it what expired. Where you say that something can no longer be asked for, "
+            "say beside it what still can.\n"
             "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
             "Patients: give their details only where the question needs them; where this site hides names, the store's "
             "name columns cannot be read and a typed name reaches you masked.")

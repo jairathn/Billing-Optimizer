@@ -111,7 +111,7 @@ def ask(site, calls, headers=None, question="Tell me about it."):
     site.mp.setattr(site.chat, "_client", lambda: fake)
     r = site.c.post("/api/chat", json={"messages": [{"role": "user", "text": question}]}, headers=dict(H, **(headers or {})))
     assert r.status_code == 200, r.text
-    return tool_results(fake.sent), json.dumps(fake.sent)
+    return tool_results(fake.sent), fake.seen()
 
 
 def one(site, name, args, headers=None):
@@ -210,6 +210,17 @@ def test_a_sentence_keeps_its_codes_and_dollars_and_loses_its_dates_ids_and_tail
     assert not leaks(got, ("ORCHARD", "LEE", "CB0000301", "4821", "2026", "(ROW 2)")), got
 
 
+def test_an_owners_question_is_called_the_owners(site):
+    """A contract question is on the owner's list, and the item tool labelled it Work now, the billers' list."""
+    fid = fids(site)[0]
+    assert (one(site, "item", {"id": fid})["state"], one(site, "item", {"id": fid})["state_label"]) == ("work_now", "Work now")
+    run_sql(site, "UPDATE findings SET signal='CONTRACT_RATE_GAP', category='contract', actionable='renegotiate' WHERE finding_id=?", (fid,))
+    got = one(site, "item", {"id": fid})
+    assert (got["state"], got["state_label"], got["owner_line"]) == ("owner_line", "For the owner", True)
+    run_sql(site, "UPDATE findings SET work_state='done' WHERE finding_id=?", (fid,))
+    assert (one(site, "item", {"id": fid})["state"], one(site, "item", {"id": fid})["state_label"]) == ("done", "Done")
+
+
 # ------------------------------------------------------------------------------------------------------ one item
 def check_item(site, got, fid):
     """The item tool's figures against the panel's own routes (GET /api/findings/{id}?story=1 and /decisions)."""
@@ -226,6 +237,8 @@ def check_item(site, got, fid):
         (nx["route"], nx["appeal_ok"], dollars(nx["expected_cents"]))
     assert got["next_step"]["buttons"] == [site.mod.page_words("features.js", "XP_BUTTON")[b] for b in nx["buttons"]]
     assert got["next_step"]["days_left"] == days(nx["deadline"]) and len(got["next_step"]["needs"]) == len(nx["needs"])
+    # every step the panel lists, in its words: asked what to do, Ask wrote steps of its own and left out the checks to make first
+    assert nx["steps"] and got["next_step"]["steps"] == [site.mod._said(s) for s in nx["steps"]]
     assert got["kind_of_work"]["label"] == "Appeal with the visit note"
     assert got["why_ranked"]["likely_worth"] == dollars(f["expected_value_cents"]) and got["why_ranked"]["chance"] == f["recovery_rate"]
     assert (got["route"]["request"], got["route"]["time_limit"], got["route"]["best"]["name"], got["route"]["best"]["where"]) == \
@@ -343,7 +356,8 @@ def test_planted_names_claim_ids_and_tails_never_reach_the_model_and_a_date_goes
             for k in ("sentence", "headline", "why", "rule", "action", "who", "basis", "expected_basis", "state_basis"):
                 if k in out[part]:
                     out[part][k] = f"{out[part][k] or ''} {plant}."
-        out["next_step"]["needs"] = list(out["next_step"].get("needs") or []) + [plant]
+        for k in ("needs", "steps"):
+            out["next_step"][k] = [*(out["next_step"].get(k) or []), plant]
         out["why_unpaid"] = [{"code": "99214", "payer_group": "Anthem / BCBS", "title": "Why Anthem / BCBS does not pay 99214", "verdict": None,
                               "verdict_text": plant, "condition": plant, "evidence": {"answered": 25, "paid": 1, "reasons": [[plant, 3]]},
                               "evidence_text": [plant], "as_of": "2026-12-01T00:00:00+00:00", "sources": []}]

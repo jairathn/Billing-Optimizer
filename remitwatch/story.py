@@ -3407,6 +3407,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         else:
             steps.append("Check first that no multiple-procedure reduction (a higher-valued procedure the same day) or facility rate (a "
                          "surgery-center day) explains it.")
+        steps.append("Once it is sent, mark every claim it lists as sent: tick them in the Worklist and press Mark sent. A claim left out stays "
+                     "in Work now and gets asked for again.")
         who = "Biller"
         buttons += ["build_packet", "copy_instructions", "mark_sent"]
     elif route == "decide":
@@ -5707,6 +5709,26 @@ def _era_request(conn: sqlite3.Connection, fx: dict, proof: dict) -> str | None:
     return text
 
 
+def _less_what(f: dict, exp: int) -> str:
+    """What an item's own figure is. A payment short of its price is short of what the payer allowed, the patient's part with it
+    (what it paid is less by that part), and a contract question's is the gap to what Medicare allows over every payment the rate was
+    read on, told with both amounts (without them the usual one was taken for what the payer itself paid): both read "the payer's
+    usual rate less what it paid"."""
+    rate, allowed, ev = f.get("expected_cents") or 0, f.get("allowed_cents") or 0, S._ev(f)
+    code = f.get("procedure_code") or "the code"
+    if not rate:
+        return "the amount the item lists"
+    if f.get("signal") in ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE") and isinstance(ev.get("lines"), int):
+        fee, usual = (f" ({usd(ev[k])}{w})" if isinstance(ev.get(k), int) else ""
+                      for k, w in (("medicare_cents", ""), ("payer_rate_cents", ", the patient's part included")))
+        return (f"what Medicare allows for {code}{fee} less what the payer usually allows{usual}, times the {ev['lines']:,} payments that "
+                "rate was read on")
+    whose = f"RemitWatch's estimate: the payer's usual rate for {code}"
+    if f.get("category") == "underpayment" and 0 < allowed and exp == rate - allowed:
+        return f"{whose} less what it allowed" + (" (the patient's part included)" if allowed > (f.get("paid_cents") or 0) else "")
+    return f"{whose} less what it paid"
+
+
 def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str | None]:
     """What working the item is worth, with the basis of the figure (orchestrator decision 5): its shortfall (a $0 shortfall
     is worth $0), else its expected amount; never more than the charge, never more than the payer's own allowed amount when
@@ -5715,9 +5737,7 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str | 
     payer's denial of the share the first payer left (detect DN7) is worth that share, said in detection's words."""
     sc = f.get("shortfall_cents")
     exp = sc if sc is not None else (f.get("expected_cents") or 0)
-    code = f.get("procedure_code") or "the code"
-    basis = (f"RemitWatch's estimate: the payer's usual rate for {code} less what it paid" if (f.get("expected_cents") or 0) else
-             "the amount the item lists")
+    basis = _less_what(f, exp)
     if isinstance(S._ev(f).get("second_share"), dict):
         # a second payer's denial of the share the first payer left (detect._second_share_denied, DN7): worth that share,
         # never the payer's rate for the service

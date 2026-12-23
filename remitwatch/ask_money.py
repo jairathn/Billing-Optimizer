@@ -267,8 +267,10 @@ def _fees(args: dict) -> dict:
     asked = [p for p in asked_all if _has(want, p.get("payer_name"), p.get("payer_group"))]
     if want and not payers and not asked:
         names = sorted({str(p.get("payer_name") or "") for p in every + asked_all} - {""})
-        raise ToolError("No payer with payment fees matches that name. " + ("Those with fees: " + "; ".join(names[:15]) + "."
-                                                                            if names else "This site has none."))
+        # (an answer, never a failure: that a payer takes no such fee is what was asked)
+        return {"view": "fees", "words": FEE_WORDS, "payers": [],
+                "none": "No payment fee is on file from a payer of that name. " + ("Those with fees: " + "; ".join(names[:15]) + "." if names else
+                                                                                   "No payer has any.")}
     h = fp.get("history") or {}
     shown, left = _cut(payers, lim)
     shown_asked, left_asked = _cut(asked, lim)
@@ -313,21 +315,21 @@ def _takeback_finds(payer: Optional[str]) -> Callable:
     return find
 
 
-def _takeback_payer(args: dict) -> Optional[str]:
+def _takeback_payer(args: dict) -> tuple[Optional[str], Optional[str]]:
     """The payer group a typed payer names, among the payer groups the takebacks hold (the route's own groups:
-    sort=payer_money): the route filters by the group exactly."""
+    sort=payer_money): the route filters by the group exactly. Beside it, in words, that no takeback is from such a payer."""
     want = _words_of(args, "payer")
     if want is None:
-        return None
+        return None, None
     groups = [str(g.get("payer_group") or "") for g in _takeback_finds(None)(sort="payer_money").get("groups") or []]
     groups = [g for g in groups if g]
     exact = [g for g in groups if g.lower() == want]
     hits = exact or [g for g in groups if want in g.lower()]
     if len(hits) == 1:
-        return hits[0]
+        return hits[0], None
     if not hits:
-        raise ToolError("No takeback is from a payer of that name. " + ("The payers with takebacks: " + "; ".join(groups[:15]) + "."
-                                                                        if groups else "There are no open takebacks."))
+        return None, "No open takeback is from a payer of that name. " + ("The payers with takebacks: " + "; ".join(groups[:15]) + "."
+                                                                          if groups else "There are none from any payer.")
     raise ToolError("More than one payer matches: " + "; ".join(hits[:10]) + ".")
 
 
@@ -341,7 +343,9 @@ def _takebacks(args: dict) -> dict:
     if not isinstance(which, str) or which not in TAKEBACK_LISTS:
         raise ToolError("takebacks is to_check or all.")
     lim = _limit(args)
-    payer = _takeback_payer(args)
+    payer, none = _takeback_payer(args)
+    if none:                    # (an answer, never a failure: that a payer took nothing back is what was asked)
+        return {"view": "takebacks", "words": TAKEBACK_WORDS, "rows": [], "none": none}
     find = _takeback_finds(payer)
     a = _api()
     todo = TAKEBACK_LISTS["to_check"]
@@ -373,6 +377,11 @@ def _takebacks(args: dict) -> dict:
     return out
 
 
+# (superseded: an older version of a remittance also on file)
+ONE_PAYER_BY_MONTH = ("SELECT substr(payment_date,1,7) AS month, SUM(payment_amount_cents) AS cents FROM transactions WHERE superseded = 0 AND "
+                      "payer_name LIKE '%the payer%' GROUP BY month ORDER BY month DESC")
+
+
 def _payments_by_month(args: dict) -> dict:
     lo, hi = _span(args)
     want, lim = _words_of(args, "payer"), _limit(args, MAX_LIST)
@@ -399,7 +408,8 @@ def _payments_by_month(args: dict) -> dict:
         del out["months"]
         out.pop("months_left_out", None)
         out["payer_note"] = ("By payment month the route counts every payer together, never one payer: only by payer and year "
-                             "is one payer's." + ("" if payer_years else " No payer-year over $10,000 matches that payer name."))
+                             "is one payer's." + ("" if payer_years else " No payer-year over $10,000 matches that payer name.")
+                             + " One payer by month is a query: " + ONE_PAYER_BY_MONTH)
     return out
 
 

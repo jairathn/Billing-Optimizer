@@ -522,7 +522,8 @@ def db() -> sqlite3.Connection:
             return flags.register(SERVING_COPY.connection())    # the dashboard's copy, fetched from the state folder and kept fresh
         except StorageUnavailable:
             raise HTTPException(status_code=503, detail="The site could not reach its storage in Dropbox just now. Reload the page in a minute.")
-    conn = sqlite3.connect(DB_PATH, timeout=30)
+    from . import store
+    conn = sqlite3.connect(DB_PATH, timeout=30, factory=store.Connection)
     conn.row_factory = sqlite3.Row
     return flags.register(conn)
 
@@ -3357,10 +3358,12 @@ def trends(category: Optional[str] = None, signal: Optional[str] = None, by: str
 @app.get("/api/payers")
 def payers(_: str = Depends(require_auth)):
     """Each payer's findings and dollars. Open is the billers' open money; the owner's open work (a contract question, a
-    payment vendor's fees: detect.OWNER_WORK_SIGNALS) is its own column, never added into it."""
-    own = owner_work_sql()
+    payment vendor's fees: detect.OWNER_WORK_SIGNALS) is its own column, never added into it. What expired is still
+    open there, since nobody closed it: expired_cents is that part of the open money."""
+    own, gone = owner_work_sql(), f"{_state_expr(_columns())}='expired'"
     return rows(f"""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
                            SUM(CASE WHEN status='open' AND NOT {own} THEN shortfall_cents ELSE 0 END) open_cents,
+                           SUM(CASE WHEN status='open' AND NOT {own} AND {gone} THEN shortfall_cents ELSE 0 END) expired_cents,
                            SUM(CASE WHEN status='open' AND {own} THEN shortfall_cents ELSE 0 END) owner_cents
                     FROM findings WHERE category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0
                     GROUP BY payer_group, payer_kind ORDER BY shortfall_cents DESC""")
@@ -3907,7 +3910,10 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
     dims = [dim] + ([dim2] if dim2 else [])
     fcols = ", ".join(f"{DIMS[d][0]} k{i+1}" for i, d in enumerate(dims))
     grp = ", ".join(str(i + 1) for i in range(len(dims)))
-    data = rows(f"""SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents,
+    # what expired is open in every figure here, since nobody closed it: its own part, by the state the lists read
+    gone = f"(status IN ('open','in_progress','appealed') AND {_state_expr(_columns())}='expired')"
+    expired = f"COALESCE(SUM({gone}),0) expired_n, COALESCE(SUM(CASE WHEN {gone} THEN shortfall_cents END),0) expired_cents"
+    data = rows(f"""SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {expired},
                            SUM(status IN ('open','in_progress','appealed')) open_n,
                            COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
                            SUM(status='resolved') resolved_n, COALESCE(SUM(CASE WHEN status='resolved' THEN recovered_cents END),0) recovered_cents,
@@ -3935,7 +3941,7 @@ def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "dow
         for i, d in enumerate(dims):
             if d == "provider":
                 r[f"label{i+1}"] = names.get(r[f"k{i+1}"]) or r[f"k{i+1}"] or "(no rendering provider on the remit)"
-    totals = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE {' AND '.join(fwhere)}", tuple(fparams))
+    totals = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {expired} FROM findings WHERE {' AND '.join(fwhere)}", tuple(fparams))
     total_lines = one(f"SELECT SUM(lines) lines FROM exposure WHERE {' AND '.join(ewhere)}", tuple(eparams)) if has_table("exposure") else {"lines": None}
     by_clinician = "provider" in dims or (provider is not None and provider != "")
     locked = False

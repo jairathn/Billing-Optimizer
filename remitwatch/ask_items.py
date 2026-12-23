@@ -49,6 +49,7 @@ PROVIDER_VIEWS = tuple(PROVIDER_TAKES)
 MAX_ROWS = 10               # rows of one list an item's answer carries (newest first), the rest counted
 MAX_MONTHS = 24             # months or quarters a clinician's series carries, newest first
 WORDS_CAP = 600             # characters of one sentence the rules wrote
+STEPS = 12                  # steps of an item's next step
 COLLECTIONS = ("By month of service, from the payers' remittances (835s): insurer_paid is what payers paid on each clinician's "
                "services; patient payments are not in it. A month is incomplete until its claims are answered.")
 PLACES = ("The places are states, read from Medicare's jurisdiction on each clinic day's Medicare claims, not offices: the "
@@ -421,6 +422,7 @@ def _base(f: dict, secrets: tuple) -> dict:
     sig = f.get("signal")
     said = SIGNAL_LABELS.get(sig or "")
     ws = f.get("work_state")
+    owners = ws == "work_now" and sig in _owner_signals()       # on the owner's list, never the billers' (as api_chat._row says it)
     # under a follow-up or a check first, what is due now (the state's own words, as the export says it), never the first
     # step of the item's first problem beside a kind_of_work that names the follow-up; else the step its facts decide, as
     # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
@@ -436,7 +438,8 @@ def _base(f: dict, secrets: tuple) -> dict:
         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),
         "modifiers": f.get("modifiers"), "service": SERVICE_ROW_WORDS.get(f.get("service_family") or "unlabeled"),
         "dollars": _dollars(f.get("shortfall_cents")),
-        "state": ws, "state_label": LABELS.get(ws or "", ws), "rule": f.get("state_rule"),
+        "state": "owner_line" if owners else ws, "state_label": "For the owner" if owners else LABELS.get(ws or "", ws),
+        "rule": f.get("state_rule"),
         "state_basis": _said(f.get("state_basis"), secrets),
         "state_from_a_persons_status": bool(f.get("state_by_status")),
         "status": f.get("status"), "status_label": STATUS_LABELS.get(f.get("status") or "", f.get("status")),
@@ -504,7 +507,8 @@ def _story(f: dict, x: dict, secrets: tuple) -> dict:
                "strength_words": _label("features.js", "XP_STRENGTH", v.get("strength")) if v.get("strength") else None,
                "rule": _said(v.get("rule"), secrets, 120), "headline": _said(said[0], secrets), "more": _said(said[1], secrets)}
     step = {"route": nx.get("route"), "who": _said(nx.get("who"), secrets, 120), "headline": _said(todo[0], secrets),
-            "more": _said(todo[1], secrets), "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
+            "more": _said(todo[1], secrets), "steps": [w for w in (_said(s, secrets) for s in (nx.get("steps") or [])[:STEPS]) if w],
+            "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
             "buttons": _buttons(nx.get("buttons"), nx),
             "expected_dollars": _dollars(nx.get("expected_cents")), "expected_basis": _said(nx.get("expected_basis"), secrets, 300),
             "appeal_ok": nx.get("appeal_ok"), "appeal_block": nx.get("appeal_block"), "payer_rule": nx.get("payer_rule"),

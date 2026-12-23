@@ -464,6 +464,48 @@ CASES = [  # (the tool's input, the page's own request to /api/breakdown)
 ]
 
 
+def gone(row: dict) -> dict:
+    """The part of a page's row that expired, as Ask gives it."""
+    return {"expired_of_them": {"findings": row["expired_n"], "dollars": d(row["expired_cents"])}} if row["expired_n"] else {}
+
+
+@pytest.mark.parametrize("kind", ["server", "serverless"])
+def test_what_expired_is_told_apart_inside_the_open_money(built, tmp_path, monkeypatch, kind):
+    """Who & what counts as open whatever nobody closed, what expired with it, and an answer called the whole of it money still to chase."""
+    db = str(tmp_path / "s.sqlite")
+    shutil.copyfile(built, db)
+    anthem = "payer_group='Anthem / BCBS' AND category='denial' AND status='open'"
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE findings SET work_state='work_now', shortfall_cents=10000 WHERE status='open'")
+        ids = [r[0] for r in conn.execute(f"SELECT finding_id FROM findings WHERE {anthem} ORDER BY finding_id")]
+        assert len(ids) >= 3
+        conn.execute("UPDATE findings SET work_state='expired', shortfall_cents=4000 WHERE finding_id=?", (ids[0],))
+        # one the newest run called expired and a person took up since: the lists hold it in Work now, so nothing of it is gone
+        conn.execute("UPDATE findings SET work_state='expired', status_changed_at='2999-01-01T00:00:00+00:00' WHERE finding_id=?", (ids[1],))
+    conn.close()
+    site = _host(monkeypatch, db, tmp_path, kind)
+    part = {"findings": 1, "dollars": 40.0}
+    for args in ({"by": "payer", "family": "denial"}, {"by": "payer", "family": "denial", "status": "all"}):
+        got = ok(site, "breakdown", args)
+        row = next(r for r in got["rows"] if r["payer"] == "Anthem / BCBS")
+        assert row["open"] == {"findings": len(ids), "dollars": 100.0 * (len(ids) - 1) + 40, "expired_of_them": part}, args
+        assert got["total"]["expired_of_them"] == part and "Take it off before you call a figure money to chase" in got["expired_words"]
+        assert all("expired_of_them" not in r["open"] for r in got["rows"] if r is not row)
+    payers = ok(site, "breakdown", {"view": "payers"})
+    mine = next(r for r in payers["by_payer"] if r["payer"] == "Anthem / BCBS")
+    assert (mine["expired_of_them_dollars"], mine["open_dollars"]) == (40.0, row["open"]["dollars"]) and payers["expired_words"] == got["expired_words"]
+    assert all("expired_of_them_dollars" not in r for r in payers["by_payer"] if r is not mine)
+    # nothing expired: nothing said of it
+    none = ok(site, "breakdown", {"by": "payer", "family": "denial", "payer": "medicare"})
+    assert none["rows"] and "expired_words" not in none and "expired_of_them" not in none["total"]
+
+
+def test_the_dollars_of_who_and_what_say_what_they_are(server):
+    """A denial's dollars were told as what the practice had billed."""
+    words = ok(server, "breakdown", {"by": "payer"})["basis"]
+    assert "what the insurer usually allows for the service less what it allowed, the patient's part in both, never the charge" in words
+
+
 def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_ask(site):
     """Who & what leaves the lines billed by clinician (and the rates that give them back) out unless the owner's password
     came with the request. Ask is everyone's (the owner's decision of 7 Dec 2026): its rows are the page's with the
@@ -479,7 +521,7 @@ def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_
         if params["dim"] in AR.TIME_DIMS:           # a list in time order comes newest first
             rows = sorted(rows, key=lambda r: str(r["k1"]), reverse=True)
         assert len(got["rows"]) == len(rows), args
-        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])}
+        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])} | gone(page["total"])
         assert (got["total_lines_billed"], got["rates_locked"]) == (page["total_lines"], page["rates_locked"]) and not page["rates_locked"], args
         assert "locked" not in got
         dims = [params["dim"]] + ([params["dim2"]] if params.get("dim2") else [])
@@ -488,7 +530,7 @@ def test_who_and_what_is_the_pages_own_with_the_owners_password_for_everyone_in_
                 k = w[f"k{i}"]
                 assert g[dim] == (NAMES[k] if dim == "provider" else (str(k) if k not in (None, "") else "(none)")), (args, dim)
             assert (g["findings"], g["dollars"], g["open"], g["still_appealable"], g["paid_back"], g["lost"]) == \
-                (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])},
+                (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])} | gone(w),
                  {"findings": w["live_n"] or 0, "dollars": d(w["live_cents"])},
                  {"findings": w["resolved_n"] or 0, "dollars": d(w["recovered_cents"])}, w["lost_n"] or 0)
             assert g["lines_billed"] == w["lines"] and g["per_100"] == per100(w["rate"])
@@ -586,6 +628,7 @@ def test_payers_and_rates_trends_and_the_denial_causes_are_the_pages_own(site):
     payers, provs = get(site, "/api/payers"), get(site, "/api/providers")
     got = ok(site, "breakdown", {"view": "payers"})
     assert got["by_payer"] == [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], "open_dollars": d(r["open_cents"]),
+                                **({"expired_of_them_dollars": d(r["expired_cents"])} if r["expired_cents"] else {}),
                                 "for_the_owner_dollars": d(r["owner_cents"]), "all_dollars": d(r["shortfall_cents"])} for r in payers]
     assert got["by_rendering_provider"] == [{"provider": NAMES[r["npi"]], "type": r["tier"], "findings": r["findings"],
                                              "dollars": d(r["shortfall_cents"])} for r in provs]
@@ -644,7 +687,7 @@ def test_nothing_about_a_patient_and_no_npi_reaches_the_model(site):
     assert len(results) == len(ALL_CALLS) and not any(err for err, _ in results), results
     found = WORLD_SECRETS.findall(json.dumps([r for _, r in results]).upper())
     assert not found, found
-    sent = json.dumps(fake.sent).upper()
+    sent = fake.seen().upper()
     for secret in ("PATIENT0", "PATIENT2", "TWICE", "TINA", "CB0000", ANN, BOB, GROUP, "2026-03-02", "2026-03-24", "2026-05-01"):
         assert secret not in sent, secret
 
@@ -666,7 +709,7 @@ def test_nothing_about_a_patient_reaches_the_model_from_the_patient_store(tmp_pa
     assert not any(err for err, _ in results), results
     assert results[0][1]["rows"] and results[-2][1]["answers"][0]["paid_lines"] == 25
     assert not re.search(r"\d{4}-\d\d-\d\d", json.dumps([r for _, r in results]))
-    sent = json.dumps(fake.sent).upper()
+    sent = fake.seen().upper()
     for secret in PATIENT_SECRETS + ("SAMPLE", "CB0000", "M0000", "PC30", NPI, "2026-04-01", "2026-04-15"):
         assert secret not in sent, secret
 

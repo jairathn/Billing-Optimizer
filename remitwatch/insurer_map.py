@@ -124,7 +124,7 @@ NOTES = {
     "half": "Less than half of its services could be compared",
     "government": "Set by the government",
     "rarely": "Its contract seldom goes above the state's list",
-    "charge": "This is your own charge: raise your fee first",
+    "charge": "Compared with your own charge, which is lower: raise your fee first",
     "band": "Not compared: under a quarter of Medicare's fee, or over four times",
     "never": "Not compared: a code you never pursue",
 }
@@ -1199,6 +1199,9 @@ Money: a plan's or an insurer's year
   share               share       of what all the practice's insurers allowed in the months
   compared_cents      cents       of its services: allowed on the rows whose price could be compared (an insurer: of its plans with a pct)
   compared_share      share?      compared_cents of what all its services were allowed; null when it had none
+  compared_codes      count       how many codes the rows behind pct are; 0 with no pct
+  compared_code       text?       the code, where that is one
+  compared_lines      count       the months' payments on those rows; 0 with no pct
   pct                 share?      those rows at their prices now, of the same services at the comparison price; null under HALF compared
   others_pct          share?      the same against the middle of the other insurers of its kind; null under HALF compared that way
   others_n            count?      how many other insurers stand behind it, on the row with the most; null with others_pct
@@ -1468,6 +1471,7 @@ LinesAnswer + Answer: /api/insurers/lines, on screen only: the lines a price is 
 LineRow
   bill                text        what openClaim takes; it goes in the X-Claim header, never in an address
   service_date        day?
+  payment_date        day?        of its remittance
   clinician           text        a name; '' for none
   office              text        '' where it is not known
   units               count

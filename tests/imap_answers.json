@@ -18,39 +18,39 @@
        "plan_id": "8ff98891897e", "insurer_id": "495206831311", "name": "Aetna commercial PPO (MAPLE PPO)", "insurer": "Aetna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
        "patients": 40, "year_allowed_cents": 1473800, "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 1287800,
-       "compared_share": 0.879, "pct": 0.8309, "others_pct": 0.8934, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 262476,
-       "below_cents": 275643, "above_cents": -13167, "insurer_part_cents": 206459, "at_charge_n": 1, "open_n": 2, "open_cents": 2880, "waiting_n": 1,
-       "note": null
+       "compared_share": 0.879, "compared_codes": 6, "compared_code": null, "compared_lines": 172, "pct": 0.8309, "others_pct": 0.8934,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 262476, "below_cents": 275643, "above_cents": -13167,
+       "insurer_part_cents": 206459, "at_charge_n": 1, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
       },
       {
        "plan_id": "3ab5b7e1aa79", "insurer_id": "495206831311", "name": "Aetna commercial PPO (CEDAR PPO)", "insurer": "Aetna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
        "patients": 20, "year_allowed_cents": 330240, "year_paid_cents": 264200, "no_allowed_cents": 0, "share": 0.0592, "compared_cents": 330240,
-       "compared_share": 1.0, "pct": 0.7598, "others_pct": 0.86, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 104400,
-       "below_cents": 104400, "above_cents": 0, "insurer_part_cents": 83523, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 2, "compared_code": null, "compared_lines": 40, "pct": 0.7598, "others_pct": 0.86, "others_n": 5,
+       "change": null, "medicare_change": null, "gain_cents": 104400, "below_cents": 104400, "above_cents": 0, "insurer_part_cents": 83523,
+       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "15250de2b2b5", "insurer_id": "495206831311", "name": "Aetna commercial PPO (BIRCH PPO)", "insurer": "Aetna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
        "patients": 11, "year_allowed_cents": 202700, "year_paid_cents": 162160, "no_allowed_cents": 0, "share": 0.0363, "compared_cents": 202700,
-       "compared_share": 1.0, "pct": 0.7886, "others_pct": 0.8958, "others_n": 5, "change": 0.0299, "medicare_change": 0.0816, "gain_cents": 54352,
-       "below_cents": 54352, "above_cents": 0, "insurer_part_cents": 43482, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 25, "pct": 0.7886, "others_pct": 0.8958, "others_n": 5,
+       "change": 0.0299, "medicare_change": 0.0816, "gain_cents": 54352, "below_cents": 54352, "above_cents": 0, "insurer_part_cents": 43482,
+       "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "06c6c36ea60b", "insurer_id": "495206831311", "name": "Aetna Medicare Advantage", "insurer": "Aetna", "lob": "medicare_advantage",
        "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "0584157dc055", "list_name": "Aetna Medicare Advantage",
        "fold": "", "folded": 0, "patients": 12, "year_allowed_cents": 107424, "year_paid_cents": 85944, "no_allowed_cents": 0, "share": 0.0192,
-       "compared_cents": 107424, "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": 0, "below_cents": 0, "above_cents": 0, "insurer_part_cents": 0, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_cents": 107424, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 12, "pct": 1.0,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": 0, "below_cents": 0, "above_cents": 0,
+       "insurer_part_cents": 0, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 2114164, "year_paid_cents": 1674064, "no_allowed_cents": 0, "share": 0.3787, "compared_cents": 1928164,
-     "compared_share": 0.9158, "pct": 0.8209, "others_pct": 0.8859, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 421228,
-     "below_cents": 434395, "above_cents": -13167, "insurer_part_cents": 333464, "at_charge_n": 2, "open_n": 2, "open_cents": 2880, "waiting_n": 1,
-     "note": null
+     "compared_share": 0.9158, "compared_codes": 6, "compared_code": null, "compared_lines": 249, "pct": 0.8209, "others_pct": 0.8859, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 421228, "below_cents": 434395, "above_cents": -13167, "insurer_part_cents": 333464,
+     "at_charge_n": 2, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
     },
     {
      "insurer_id": "fd8796f1a06f", "name": "Cigna",
@@ -59,31 +59,31 @@
        "plan_id": "8c2278da940d", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial PPO", "insurer": "Cigna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
        "patients": 30, "year_allowed_cents": 752000, "year_paid_cents": 601600, "no_allowed_cents": 0, "share": 0.1347, "compared_cents": 752000,
-       "compared_share": 1.0, "pct": 0.8985, "others_pct": 1.0437, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 84980,
-       "below_cents": 84980, "above_cents": 0, "insurer_part_cents": 67984, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 4, "compared_code": null, "compared_lines": 100, "pct": 0.8985, "others_pct": 1.0437, "others_n": 5,
+       "change": null, "medicare_change": null, "gain_cents": 84980, "below_cents": 84980, "above_cents": 0, "insurer_part_cents": 67984,
+       "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "dbdf05eea7c5", "insurer_id": "fd8796f1a06f", "name": "Small plans of Cigna, commercial", "insurer": "Cigna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": null, "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "list", "folded": 2,
        "patients": 13, "year_allowed_cents": 104000, "year_paid_cents": 83200, "no_allowed_cents": 0, "share": 0.0186, "compared_cents": 104000,
-       "compared_share": 1.0, "pct": 0.8937, "others_pct": 1.0526, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 12376,
-       "below_cents": 12376, "above_cents": 0, "insurer_part_cents": 9901, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 13, "pct": 0.8937, "others_pct": 1.0526,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 12376, "below_cents": 12376, "above_cents": 0,
+       "insurer_part_cents": 9901, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "cd98d9a6e956", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial EPO", "insurer": "Cigna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "EPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
        "patients": 11, "year_allowed_cents": 88000, "year_paid_cents": 70400, "no_allowed_cents": 0, "share": 0.0158, "compared_cents": 88000,
-       "compared_share": 1.0, "pct": 0.8937, "others_pct": 1.0526, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 10472,
-       "below_cents": 10472, "above_cents": 0, "insurer_part_cents": 8378, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 11, "pct": 0.8937, "others_pct": 1.0526,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 10472, "below_cents": 10472, "above_cents": 0,
+       "insurer_part_cents": 8378, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 944000, "year_paid_cents": 755200, "no_allowed_cents": 0, "share": 0.1691, "compared_cents": 944000,
-     "compared_share": 1.0, "pct": 0.8975, "others_pct": 1.0458, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 107828,
-     "below_cents": 107828, "above_cents": 0, "insurer_part_cents": 86263, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 1.0, "compared_codes": 4, "compared_code": null, "compared_lines": 124, "pct": 0.8975, "others_pct": 1.0458, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 107828, "below_cents": 107828, "above_cents": 0, "insurer_part_cents": 86263,
+     "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "ab1c707b5738", "name": "UnitedHealth",
@@ -92,15 +92,15 @@
        "plan_id": "8e1a039f5c91", "insurer_id": "ab1c707b5738", "name": "UnitedHealth commercial PPO", "insurer": "UnitedHealth",
        "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "list_name": "UnitedHealthcare",
        "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594,
-       "compared_cents": 889680, "compared_share": 1.0, "pct": 0.8555, "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null,
-       "gain_cents": 150220, "below_cents": 150220, "above_cents": 0, "insurer_part_cents": 120175, "at_charge_n": 1, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": null
+       "compared_cents": 889680, "compared_share": 1.0, "compared_codes": 5, "compared_code": null, "compared_lines": 120, "pct": 0.8555,
+       "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 150220, "below_cents": 150220, "above_cents": 0,
+       "insurer_part_cents": 120175, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 889680,
-     "compared_share": 1.0, "pct": 0.8555, "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 150220,
-     "below_cents": 150220, "above_cents": 0, "insurer_part_cents": 120175, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 1.0, "compared_codes": 5, "compared_code": null, "compared_lines": 120, "pct": 0.8555, "others_pct": 0.9581, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 150220, "below_cents": 150220, "above_cents": 0, "insurer_part_cents": 120175,
+     "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "520f7251f484", "name": "Anthem",
@@ -109,15 +109,15 @@
        "plan_id": "f9bc16e3a852", "insurer_id": "520f7251f484", "name": "Anthem commercial PPO", "insurer": "Anthem", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "9e1a99061899", "list_name": "Anthem / BCBS", "fold": "", "folded": 0,
        "patients": 30, "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
-       "compared_share": 1.0, "pct": 0.9356, "others_pct": 1.0939, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 46180,
-       "below_cents": 46180, "above_cents": 0, "insurer_part_cents": 36944, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9356, "others_pct": 1.0939, "others_n": 5,
+       "change": null, "medicare_change": null, "gain_cents": 46180, "below_cents": 46180, "above_cents": 0, "insurer_part_cents": 36944,
+       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
-     "compared_share": 1.0, "pct": 0.9356, "others_pct": 1.0939, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 46180,
-     "below_cents": 46180, "above_cents": 0, "insurer_part_cents": 36944, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9356, "others_pct": 1.0939, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 46180, "below_cents": 46180, "above_cents": 0, "insurer_part_cents": 36944,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "914ae5f17c5b", "name": "Humana",
@@ -126,22 +126,24 @@
        "plan_id": "505f58a0d67e", "insurer_id": "914ae5f17c5b", "name": "Humana commercial PPO", "insurer": "Humana", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "19000750da9f", "list_name": "Humana", "fold": "", "folded": 0,
        "patients": 20, "year_allowed_cents": 184800, "year_paid_cents": 147840, "no_allowed_cents": 0, "share": 0.0331, "compared_cents": 184800,
-       "compared_share": 1.0, "pct": 0.983, "others_pct": 1.1579, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 3192,
-       "below_cents": 3192, "above_cents": 0, "insurer_part_cents": 2554, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 21, "pct": 0.983, "others_pct": 1.1579, "others_n": 5,
+       "change": null, "medicare_change": null, "gain_cents": 3192, "below_cents": 3192, "above_cents": 0, "insurer_part_cents": 2554,
+       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "0788dc2e9bf7", "insurer_id": "914ae5f17c5b", "name": "Humana Medicare Advantage", "insurer": "Humana",
        "lob": "medicare_advantage", "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "aaedcfde48b6",
        "list_name": "Humana Medicare Advantage", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 161140, "year_paid_cents": 128920,
-       "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 161140, "compared_share": 1.0, "pct": 0.9, "others_pct": null, "others_n": null,
-       "change": null, "medicare_change": null, "gain_cents": 17900, "below_cents": 17900, "above_cents": 0, "insurer_part_cents": 14321,
-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 161140, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213",
+       "compared_lines": 20, "pct": 0.9, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": 17900,
+       "below_cents": 17900, "above_cents": 0, "insurer_part_cents": 14321, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+       "note": null
       }
      ],
      "year_allowed_cents": 345940, "year_paid_cents": 276760, "no_allowed_cents": 0, "share": 0.062, "compared_cents": 345940, "compared_share": 1.0,
-     "pct": 0.9425, "others_pct": 1.1579, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 21092, "below_cents": 21092,
-     "above_cents": 0, "insurer_part_cents": 16875, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+     "compared_codes": 1, "compared_code": "99213", "compared_lines": 41, "pct": 0.9425, "others_pct": 1.1579, "others_n": 5, "change": null,
+     "medicare_change": null, "gain_cents": 21092, "below_cents": 21092, "above_cents": 0, "insurer_part_cents": 16875, "at_charge_n": 0,
+     "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "20c27ec3bf4e", "name": "UMWA Health & Retirement Funds",
@@ -150,16 +152,16 @@
        "plan_id": "dbfa1f06bc41", "insurer_id": "20c27ec3bf4e", "name": "UMWA Health & Retirement Funds commercial PPO",
        "insurer": "UMWA Health & Retirement Funds", "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO",
        "list_id": "0ed3014a4b4f", "list_name": "UMWA Health & Retirement Funds", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 0,
-       "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "pct": null, "others_pct": null,
-       "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": "Its remittances give no allowed amount, so its prices cannot be read"
+       "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "compared_codes": 0,
+       "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
+       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
+       "waiting_n": 0, "note": "Its remittances give no allowed amount, so its prices cannot be read"
       }
      ],
      "year_allowed_cents": 0, "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null,
-     "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null,
-     "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": "Its remittances give no allowed amount, so its prices cannot be read"
+     "compared_codes": 0, "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null,
+     "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
+     "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Its remittances give no allowed amount, so its prices cannot be read"
     }
    ],
    "together": {
@@ -239,39 +241,40 @@
        "plan_id": "8ff98891897e", "insurer_id": "495206831311", "name": "Aetna commercial PPO (MAPLE PPO)", "insurer": "Aetna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
        "patients": 40, "year_allowed_cents": 1473800, "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 921800,
-       "compared_share": 0.6292, "pct": 0.8934, "others_pct": 0.8934, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 110200,
-       "below_cents": 110200, "above_cents": 0, "insurer_part_cents": 86094, "at_charge_n": 0, "open_n": 2, "open_cents": 2880, "waiting_n": 1,
-       "note": null
+       "compared_share": 0.6292, "compared_codes": 3, "compared_code": null, "compared_lines": 124, "pct": 0.8934, "others_pct": 0.8934,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 110200, "below_cents": 110200, "above_cents": 0,
+       "insurer_part_cents": 86094, "at_charge_n": 0, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
       },
       {
        "plan_id": "3ab5b7e1aa79", "insurer_id": "495206831311", "name": "Aetna commercial PPO (CEDAR PPO)", "insurer": "Aetna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
        "patients": 20, "year_allowed_cents": 330240, "year_paid_cents": 264200, "no_allowed_cents": 0, "share": 0.0592, "compared_cents": 330240,
-       "compared_share": 1.0, "pct": 0.86, "others_pct": 0.86, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 53760,
-       "below_cents": 53760, "above_cents": 0, "insurer_part_cents": 43009, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 2, "compared_code": null, "compared_lines": 40, "pct": 0.86, "others_pct": 0.86, "others_n": 5,
+       "change": null, "medicare_change": null, "gain_cents": 53760, "below_cents": 53760, "above_cents": 0, "insurer_part_cents": 43009,
+       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "15250de2b2b5", "insurer_id": "495206831311", "name": "Aetna commercial PPO (BIRCH PPO)", "insurer": "Aetna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
        "patients": 11, "year_allowed_cents": 202700, "year_paid_cents": 162160, "no_allowed_cents": 0, "share": 0.0363, "compared_cents": 189200,
-       "compared_share": 0.9334, "pct": 0.8958, "others_pct": 0.8958, "others_n": 5, "change": 0.0299, "medicare_change": 0.0816,
-       "gain_cents": 22000, "below_cents": 22000, "above_cents": 0, "insurer_part_cents": 17600, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": null
+       "compared_share": 0.9334, "compared_codes": 2, "compared_code": null, "compared_lines": 22, "pct": 0.8958, "others_pct": 0.8958,
+       "others_n": 5, "change": 0.0299, "medicare_change": 0.0816, "gain_cents": 22000, "below_cents": 22000, "above_cents": 0,
+       "insurer_part_cents": 17600, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "06c6c36ea60b", "insurer_id": "495206831311", "name": "Aetna Medicare Advantage", "insurer": "Aetna", "lob": "medicare_advantage",
        "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "0584157dc055", "list_name": "Aetna Medicare Advantage",
        "fold": "", "folded": 0, "patients": 12, "year_allowed_cents": 107424, "year_paid_cents": 85944, "no_allowed_cents": 0, "share": 0.0192,
-       "compared_cents": 0, "compared_share": 0.0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Less than half of its services could be compared"
+       "compared_cents": 0, "compared_share": 0.0, "compared_codes": 0, "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null,
+       "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+       "note": "Less than half of its services could be compared"
       }
      ],
      "year_allowed_cents": 2114164, "year_paid_cents": 1674064, "no_allowed_cents": 0, "share": 0.3787, "compared_cents": 1441240,
-     "compared_share": 0.6846, "pct": 0.8859, "others_pct": 0.8859, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 185960,
-     "below_cents": 185960, "above_cents": 0, "insurer_part_cents": 146703, "at_charge_n": 0, "open_n": 2, "open_cents": 2880, "waiting_n": 1,
-     "note": null
+     "compared_share": 0.6846, "compared_codes": 3, "compared_code": null, "compared_lines": 186, "pct": 0.8859, "others_pct": 0.8859, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 185960, "below_cents": 185960, "above_cents": 0, "insurer_part_cents": 146703,
+     "at_charge_n": 0, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
     },
     {
      "insurer_id": "fd8796f1a06f", "name": "Cigna",
@@ -280,31 +283,31 @@
        "plan_id": "8c2278da940d", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial PPO", "insurer": "Cigna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
        "patients": 30, "year_allowed_cents": 752000, "year_paid_cents": 601600, "no_allowed_cents": 0, "share": 0.1347, "compared_cents": 640000,
-       "compared_share": 0.8511, "pct": 1.0437, "others_pct": 1.0437, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -26800,
-       "below_cents": 0, "above_cents": -26800, "insurer_part_cents": -21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 0.8511, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 1.0437, "others_pct": 1.0437,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -26800, "below_cents": 0, "above_cents": -26800,
+       "insurer_part_cents": -21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "dbdf05eea7c5", "insurer_id": "fd8796f1a06f", "name": "Small plans of Cigna, commercial", "insurer": "Cigna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": null, "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "list", "folded": 2,
        "patients": 13, "year_allowed_cents": 104000, "year_paid_cents": 83200, "no_allowed_cents": 0, "share": 0.0186, "compared_cents": 104000,
-       "compared_share": 1.0, "pct": 1.0526, "others_pct": 1.0526, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -5200,
-       "below_cents": 0, "above_cents": -5200, "insurer_part_cents": -4160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 13, "pct": 1.0526, "others_pct": 1.0526,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -5200, "below_cents": 0, "above_cents": -5200,
+       "insurer_part_cents": -4160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "cd98d9a6e956", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial EPO", "insurer": "Cigna", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "EPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
        "patients": 11, "year_allowed_cents": 88000, "year_paid_cents": 70400, "no_allowed_cents": 0, "share": 0.0158, "compared_cents": 88000,
-       "compared_share": 1.0, "pct": 1.0526, "others_pct": 1.0526, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -4400,
-       "below_cents": 0, "above_cents": -4400, "insurer_part_cents": -3520, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 11, "pct": 1.0526, "others_pct": 1.0526,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -4400, "below_cents": 0, "above_cents": -4400,
+       "insurer_part_cents": -3520, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 944000, "year_paid_cents": 755200, "no_allowed_cents": 0, "share": 0.1691, "compared_cents": 832000,
-     "compared_share": 0.8814, "pct": 1.0458, "others_pct": 1.0458, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -36400,
-     "below_cents": 0, "above_cents": -36400, "insurer_part_cents": -29120, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 0.8814, "compared_codes": 3, "compared_code": null, "compared_lines": 104, "pct": 1.0458, "others_pct": 1.0458, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": -36400, "below_cents": 0, "above_cents": -36400, "insurer_part_cents": -29120,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "ab1c707b5738", "name": "UnitedHealth",
@@ -313,15 +316,15 @@
        "plan_id": "8e1a039f5c91", "insurer_id": "ab1c707b5738", "name": "UnitedHealth commercial PPO", "insurer": "UnitedHealth",
        "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "list_name": "UnitedHealthcare",
        "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594,
-       "compared_cents": 613200, "compared_share": 0.6892, "pct": 0.9581, "others_pct": 0.9581, "others_n": 5, "change": null,
-       "medicare_change": null, "gain_cents": 26800, "below_cents": 26800, "above_cents": 0, "insurer_part_cents": 21440, "at_charge_n": 0,
-       "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       "compared_cents": 613200, "compared_share": 0.6892, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9581,
+       "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 26800, "below_cents": 26800, "above_cents": 0,
+       "insurer_part_cents": 21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 613200,
-     "compared_share": 0.6892, "pct": 0.9581, "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 26800,
-     "below_cents": 26800, "above_cents": 0, "insurer_part_cents": 21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 0.6892, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9581, "others_pct": 0.9581, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 26800, "below_cents": 26800, "above_cents": 0, "insurer_part_cents": 21440,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "520f7251f484", "name": "Anthem",
@@ -330,15 +333,15 @@
        "plan_id": "f9bc16e3a852", "insurer_id": "520f7251f484", "name": "Anthem commercial PPO", "insurer": "Anthem", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "9e1a99061899", "list_name": "Anthem / BCBS", "fold": "", "folded": 0,
        "patients": 30, "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
-       "compared_share": 1.0, "pct": 1.0939, "others_pct": 1.0939, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -57600,
-       "below_cents": 0, "above_cents": -57600, "insurer_part_cents": -46080, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 1.0939, "others_pct": 1.0939, "others_n": 5,
+       "change": null, "medicare_change": null, "gain_cents": -57600, "below_cents": 0, "above_cents": -57600, "insurer_part_cents": -46080,
+       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       }
      ],
      "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
-     "compared_share": 1.0, "pct": 1.0939, "others_pct": 1.0939, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -57600,
-     "below_cents": 0, "above_cents": -57600, "insurer_part_cents": -46080, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 1.0939, "others_pct": 1.0939, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": -57600, "below_cents": 0, "above_cents": -57600, "insurer_part_cents": -46080,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "914ae5f17c5b", "name": "Humana",
@@ -347,23 +350,24 @@
        "plan_id": "505f58a0d67e", "insurer_id": "914ae5f17c5b", "name": "Humana commercial PPO", "insurer": "Humana", "lob": "commercial",
        "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "19000750da9f", "list_name": "Humana", "fold": "", "folded": 0,
        "patients": 20, "year_allowed_cents": 184800, "year_paid_cents": 147840, "no_allowed_cents": 0, "share": 0.0331, "compared_cents": 184800,
-       "compared_share": 1.0, "pct": 1.1579, "others_pct": 1.1579, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -25200,
-       "below_cents": 0, "above_cents": -25200, "insurer_part_cents": -20160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": null
+       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 21, "pct": 1.1579, "others_pct": 1.1579,
+       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -25200, "below_cents": 0, "above_cents": -25200,
+       "insurer_part_cents": -20160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
       },
       {
        "plan_id": "0788dc2e9bf7", "insurer_id": "914ae5f17c5b", "name": "Humana Medicare Advantage", "insurer": "Humana",
        "lob": "medicare_advantage", "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "aaedcfde48b6",
        "list_name": "Humana Medicare Advantage", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 161140, "year_paid_cents": 128920,
-       "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 0, "compared_share": 0.0, "pct": null, "others_pct": null, "others_n": null,
-       "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Less than half of its services could be compared"
+       "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 0, "compared_share": 0.0, "compared_codes": 0, "compared_code": null,
+       "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null,
+       "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+       "note": "Less than half of its services could be compared"
       }
      ],
      "year_allowed_cents": 345940, "year_paid_cents": 276760, "no_allowed_cents": 0, "share": 0.062, "compared_cents": 184800,
-     "compared_share": 0.5342, "pct": 1.1579, "others_pct": 1.1579, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -25200,
-     "below_cents": 0, "above_cents": -25200, "insurer_part_cents": -20160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": null
+     "compared_share": 0.5342, "compared_codes": 1, "compared_code": "99213", "compared_lines": 21, "pct": 1.1579, "others_pct": 1.1579,
+     "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -25200, "below_cents": 0, "above_cents": -25200,
+     "insurer_part_cents": -20160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
     },
     {
      "insurer_id": "20c27ec3bf4e", "name": "UMWA Health & Retirement Funds",
@@ -372,16 +376,16 @@
        "plan_id": "dbfa1f06bc41", "insurer_id": "20c27ec3bf4e", "name": "UMWA Health & Retirement Funds commercial PPO",
        "insurer": "UMWA Health & Retirement Funds", "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO",
        "list_id": "0ed3014a4b4f", "list_name": "UMWA Health & Retirement Funds", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 0,
-       "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "pct": null, "others_pct": null,
-       "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-       "note": "Its remittances give no allowed amount, so its prices cannot be read"
+       "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "compared_codes": 0,
+       "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
+       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
+       "waiting_n": 0, "note": "Its remittances give no allowed amount, so its prices cannot be read"
       }
      ],
      "year_allowed_cents": 0, "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null,
-     "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null,
-     "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": "Its remittances give no allowed amount, so its prices cannot be read"
+     "compared_codes": 0, "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null,
+     "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
+     "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Its remittances give no allowed amount, so its prices cannot be read"
     }
    ],
    "together": {
@@ -461,23 +465,23 @@
        "plan_id": "c858be08a4ee", "insurer_id": "bea37cd8dd49", "name": "Medicare KY (CGS J15) Part B", "insurer": "Medicare", "lob": "medicare",
        "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "8e510b39698d", "list_name": "Medicare KY (CGS J15)", "fold": "",
        "folded": 0, "patients": 20, "year_allowed_cents": 331220, "year_paid_cents": 264980, "no_allowed_cents": 0, "share": 0.0593,
-       "compared_cents": 331220, "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Set by the government"
+       "compared_cents": 331220, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 40, "pct": 1.0,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
       },
       {
        "plan_id": "959876d8784a", "insurer_id": "bea37cd8dd49", "name": "Medicare IN (WPS J8) Part B", "insurer": "Medicare", "lob": "medicare",
        "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "dab34196004e", "list_name": "Medicare IN (WPS J8)", "fold": "",
        "folded": 0, "patients": 20, "year_allowed_cents": 180180, "year_paid_cents": 144140, "no_allowed_cents": 0, "share": 0.0323,
-       "compared_cents": 180180, "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Set by the government"
+       "compared_cents": 180180, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 1.0,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
       }
      ],
      "year_allowed_cents": 511400, "year_paid_cents": 409120, "no_allowed_cents": 0, "share": 0.0916, "compared_cents": 511400,
-     "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null,
-     "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": "Set by the government"
+     "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 60, "pct": 1.0, "others_pct": null, "others_n": null,
+     "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
     },
     {
      "insurer_id": "f1e2d191a88d", "name": "Centene",
@@ -486,15 +490,16 @@
        "plan_id": "74680a69a6cf", "insurer_id": "f1e2d191a88d", "name": "Centene Medicaid managed care", "insurer": "Centene", "lob": "medicaid_mco",
        "kind": "medicaid", "negotiable": "rarely", "ptype": null, "list_id": "5cbb60b08c08", "list_name": "WellCare / Ambetter (Centene) Medicaid",
        "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161,
-       "compared_cents": 90000, "compared_share": 1.0, "pct": 0.5027, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Its contract seldom goes above the state's list"
+       "compared_cents": 90000, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+       "note": "Its contract seldom goes above the state's list"
       }
      ],
      "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161, "compared_cents": 90000, "compared_share": 1.0,
-     "pct": 0.5027, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null,
-     "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": "Its contract seldom goes above the state's list"
+     "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027, "others_pct": null, "others_n": null, "change": null,
+     "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
+     "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Its contract seldom goes above the state's list"
     }
    ],
    "together": {
@@ -564,9 +569,9 @@
     "plan_id": "8ff98891897e", "insurer_id": "495206831311", "name": "Aetna commercial PPO (MAPLE PPO)", "insurer": "Aetna", "lob": "commercial",
     "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
     "patients": 40, "year_allowed_cents": 1473800, "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 1287800,
-    "compared_share": 0.879, "pct": 0.8309, "others_pct": 0.8934, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 262476,
-    "below_cents": 275643, "above_cents": -13167, "insurer_part_cents": 206459, "at_charge_n": 1, "open_n": 2, "open_cents": 2880, "waiting_n": 1,
-    "note": null
+    "compared_share": 0.879, "compared_codes": 6, "compared_code": null, "compared_lines": 172, "pct": 0.8309, "others_pct": 0.8934, "others_n": 5,
+    "change": null, "medicare_change": null, "gain_cents": 262476, "below_cents": 275643, "above_cents": -13167, "insurer_part_cents": 206459,
+    "at_charge_n": 1, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
    },
    "payer_names": ["AETNA"],
    "shares_with": [
@@ -599,7 +604,7 @@
      "units": 20, "allowed_cents": 90000, "most_money": true, "price_cents": 4500, "price_from": "plan", "price_year": "2026", "price_lines": 22,
      "price_share": 1.0, "list_cents": 4500, "last_cents": null, "change": null, "medicare_cents": 6133, "medicare_next_cents": 5763,
      "medicare_from": "published", "against_cents": 6000, "pct": 0.75, "others_cents": null, "others_n": 2, "gain_cents": 30000, "at_charge": true,
-     "few_patients": false, "amounts": null, "note": "This is your own charge: raise your fee first", "contract_cents": null
+     "few_patients": false, "amounts": null, "note": "Compared with your own charge, which is lower: raise your fee first", "contract_cents": null
     },
     {
      "code": "88305", "family": "Pathology and lab", "part": "", "place": "office", "clinician": "any", "group": "services", "units": 20,
@@ -691,9 +696,9 @@
     "plan_id": "8e1a039f5c91", "insurer_id": "ab1c707b5738", "name": "UnitedHealth commercial PPO", "insurer": "UnitedHealth", "lob": "commercial",
     "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "list_name": "UnitedHealthcare", "fold": "", "folded": 0,
     "patients": 30, "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 717200,
-    "compared_share": 0.8061, "pct": 0.9537, "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 34800,
-    "below_cents": 34800, "above_cents": 0, "insurer_part_cents": 27840, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-    "note": null
+    "compared_share": 0.8061, "compared_codes": 4, "compared_code": null, "compared_lines": 100, "pct": 0.9537, "others_pct": 0.9581, "others_n": 5,
+    "change": null, "medicare_change": null, "gain_cents": 34800, "below_cents": 34800, "above_cents": 0, "insurer_part_cents": 27840,
+    "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
    },
    "payer_names": ["UNITED HEALTHCARE"], "shares_with": [],
    "rows": [
@@ -921,48 +926,48 @@
    "who_name": "One, Doctor", "office": "Office B", "lines": 11, "archived": 0, "page": 1, "pages": 1,
    "rows": [
     {
-     "bill": "CB0000021", "service_date": "2026-10-23", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000021", "service_date": "2026-10-23", "payment_date": "2026-11-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000020", "service_date": "2026-09-22", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000020", "service_date": "2026-09-22", "payment_date": "2026-10-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000019", "service_date": "2026-08-21", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000019", "service_date": "2026-08-21", "payment_date": "2026-09-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000018", "service_date": "2026-07-20", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000018", "service_date": "2026-07-20", "payment_date": "2026-08-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000017", "service_date": "2026-06-19", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000017", "service_date": "2026-06-19", "payment_date": "2026-07-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000016", "service_date": "2026-05-18", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000016", "service_date": "2026-05-18", "payment_date": "2026-06-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000015", "service_date": "2026-04-17", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000015", "service_date": "2026-04-17", "payment_date": "2026-05-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000014", "service_date": "2026-03-16", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000014", "service_date": "2026-03-16", "payment_date": "2026-04-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000013", "service_date": "2026-02-28", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000013", "service_date": "2026-02-28", "payment_date": "2026-03-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000012", "service_date": "2026-01-27", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000012", "service_date": "2026-01-27", "payment_date": "2026-02-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     },
     {
-     "bill": "CB0000022", "service_date": "2026-01-24", "clinician": "One, Doctor", "office": "Office B", "units": 1, "charge_cents": 16000,
-     "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
+     "bill": "CB0000022", "service_date": "2026-01-24", "payment_date": "2026-02-10", "clinician": "One, Doctor", "office": "Office B", "units": 1,
+     "charge_cents": 16000, "allowed_cents": 7200, "paid_cents": 5760, "patient_cents": 1440, "per_cents": 7200
     }
    ]
   }
@@ -1171,23 +1176,23 @@
        "plan_id": "c858be08a4ee", "insurer_id": "bea37cd8dd49", "name": "Medicare KY (CGS J15) Part B", "insurer": "Medicare", "lob": "medicare",
        "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "8e510b39698d", "list_name": "Medicare KY (CGS J15)", "fold": "",
        "folded": 0, "patients": 20, "year_allowed_cents": 331220, "year_paid_cents": 264980, "no_allowed_cents": 0, "share": 0.0593,
-       "compared_cents": 331220, "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Set by the government"
+       "compared_cents": 331220, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 40, "pct": 1.0,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
       },
       {
        "plan_id": "959876d8784a", "insurer_id": "bea37cd8dd49", "name": "Medicare IN (WPS J8) Part B", "insurer": "Medicare", "lob": "medicare",
        "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "dab34196004e", "list_name": "Medicare IN (WPS J8)", "fold": "",
        "folded": 0, "patients": 20, "year_allowed_cents": 180180, "year_paid_cents": 144140, "no_allowed_cents": 0, "share": 0.0323,
-       "compared_cents": 180180, "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Set by the government"
+       "compared_cents": 180180, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 1.0,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
       }
      ],
      "year_allowed_cents": 511400, "year_paid_cents": 409120, "no_allowed_cents": 0, "share": 0.0916, "compared_cents": 511400,
-     "compared_share": 1.0, "pct": 1.0, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null,
-     "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": "Set by the government"
+     "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 60, "pct": 1.0, "others_pct": null, "others_n": null,
+     "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
     },
     {
      "insurer_id": "f1e2d191a88d", "name": "Centene",
@@ -1196,15 +1201,16 @@
        "plan_id": "74680a69a6cf", "insurer_id": "f1e2d191a88d", "name": "Centene Medicaid managed care", "insurer": "Centene", "lob": "medicaid_mco",
        "kind": "medicaid", "negotiable": "rarely", "ptype": null, "list_id": "5cbb60b08c08", "list_name": "WellCare / Ambetter (Centene) Medicaid",
        "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161,
-       "compared_cents": 90000, "compared_share": 1.0, "pct": 0.5027, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
-       "waiting_n": 0, "note": "Its contract seldom goes above the state's list"
+       "compared_cents": 90000, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027,
+       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+       "note": "Its contract seldom goes above the state's list"
       }
      ],
      "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161, "compared_cents": 90000, "compared_share": 1.0,
-     "pct": 0.5027, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null,
-     "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
-     "note": "Its contract seldom goes above the state's list"
+     "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027, "others_pct": null, "others_n": null, "change": null,
+     "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
+     "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Its contract seldom goes above the state's list"
     }
    ],
    "together": {
