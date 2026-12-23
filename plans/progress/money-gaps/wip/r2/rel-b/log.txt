@@ -1,3 +1,17 @@
+d0173c90caada0503c0e556dc7c5362076d54ab6 03a8ae33010423316cba38f6f85ca94093e35128
+What the two readers of the last fixes proved: books compared as sums, and claims filed too late off the policy page [skip ci]
+
+- A payment the payer made again after recouping the first (ema_checks._held_since): what EMA lacks of it is read from the line's balance, what the
+  payer left there against what EMA holds, whatever day or number the takeback was posted under. Recovered over two checks, carried to a later one,
+  posted by hand or on another line: the money to post was on no list. A reversal is counted once, and money a reversed payment asks for is
+  not asked for twice.
+- A takeback is missing from EMA's books only where their sums say so (once._not_taken_back), never by counting takebacks: a payment and its
+  takeback posted as one amount, or both left out, came back as work.
+- The Write-off policy page no longer counts a claim that reached the payer too late as still appealable, and its panel names no filing day.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 03a8ae33010423316cba38f6f85ca94093e35128 3abea45f0ab91ceaa25d09493bc881b0d3455113
 The second lesion's refusal leaves by its own name once every unit billed is paid [skip ci]
 
