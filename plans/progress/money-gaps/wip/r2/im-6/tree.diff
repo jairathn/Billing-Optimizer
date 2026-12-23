@@ -4365,7 +4365,7 @@ index 941fb7be07040bcda8f046144a21283447ca385d..f7e175a0baa0f93c322f3bbdc89ad5ff
      <div class="panel"><h2>By rendering provider</h2><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th><th class="num">Findings</th><th class="num">Dollars</th></tr></thead>
      <tbody>${prov.map(r=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div></div>`;
 diff --git a/remitwatch/static/insurers.js b/remitwatch/static/insurers.js
-index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a4942a9d2 100644
+index d5a0d9c19901c30c7628f7f8eb935651df0124bd..a0617ded4f68ff133165476e78f487d239a61afd 100644
 --- a/remitwatch/static/insurers.js
 +++ b/remitwatch/static/insurers.js
 @@ -17,9 +17,10 @@
@@ -4453,7 +4453,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
  const imOption = (v, words, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(words)}</option>`;
  function imControls(im){
    const now = im.now, d = now.data, cmp = im.cmp, plans = d.insurers.flatMap(i => i.plans).filter(p => !p.fold).map(p => [p.plan_id, p.name]);
-@@ -168,26 +188,32 @@
+@@ -168,26 +188,33 @@
      ${imTable(['What the line is', '#Lines on file', '#Insurer paid', `#Lines, ${t.n}`, `#Allowed, ${t.n}`, 'In the figures'], a.uses.map(u => row(esc(u.words), u, u.in_year ? 'yes' : 'no'))
        .concat(row('<b>Every line</b>', {lines: a.lines, paid_cents: a.paid_cents, year_lines: sum('year_lines'), year_allowed_cents: sum('year_allowed_cents')}, '', ' class="im-all"')))}
      ${a.small_lines ? `<p class="im-text">${plural(a.small_lines, 'of these lines is', 'of these lines are')} in plans too small to name (${money2(a.small_paid_cents)} paid).</p>` : ''}
@@ -4485,12 +4485,14 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
 +const imTold = r => imSplit(r) ? null : r.price_cents;
  // a price, and what a reader has to know about it
  function imPriced(r, d){
-   if(r.price_from === 'differ') return [imDiffer(r.amounts), []];
-+  if(imSplit(r)) return [`no one price: ${money2(r.price_cents)} on ${n0(Math.round(r.price_share * r.price_lines))} of ${plural(r.price_lines, 'payment', 'payments')}`, []];
+-  if(r.price_from === 'differ') return [imDiffer(r.amounts), []];
++  const amounts = r.price_from === 'differ' ? imDiffer(r.amounts)
++    : imSplit(r) && `no one price: ${money2(r.price_cents)} on ${n0(Math.round(r.price_share * r.price_lines))} of ${plural(r.price_lines, 'payment', 'payments')}`;
++  if(amounts) return [`<span class="im-said">${amounts}</span>`, []];
    if(r.price_cents == null) return ['<span class="muted">too few payments</span>', []];
    const under = [], few = r.price_from === 'few', off = r.price_from === 'plan' && r.list_cents ? Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents) : 0;
    if(few) under.push(`on ${plural(r.price_lines, 'payment', 'payments')} only`);
-@@ -198,24 +224,24 @@
+@@ -198,24 +225,24 @@
  }
  const imPrice = (r, d) => { const [price, under] = imPriced(r, d); return price + under.map(x => `<span class="sub">${esc(x)}</span>`).join(''); };
  // the same in one sentence of a phone's card, with what it is held against after it
@@ -4521,7 +4523,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
    if(r.gain_cents != null) lines.push(`<b>${imSigned(r.gain_cents)}</b> ${imTerm(d).per} at ${esc(c.at)}`);
    return `<div class="im-card">${lines.map(x => `<div>${x}</div>`).join('')}</div>`;
  }
-@@ -224,7 +250,8 @@
+@@ -224,7 +251,8 @@
  function imCodeRows(im){
    const now = im.now, d = now.data, cols = imCodeCols(d), sort = now.sort, col = cols.find(c => c.k === sort.k) || cols[cols.length - 1], price = cols.findIndex(c => c.k === 'price');
    const most = d.rows.filter(r => r.most_money), some = most.length > 0 && most.length < d.rows.length;
@@ -4531,7 +4533,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
    const cell = (c, r) => `<td class="${c.text ? '' : 'num '}im-wide">${c.f(r)}</td>`;
    const body = imSorted(some && !now.all ? most : d.rows, col.v, sort.dir).map(r => {
      const open = now.open && now.open.key === imRowKey(r) && !imPhone();
-@@ -241,7 +268,7 @@
+@@ -241,7 +269,7 @@
    // the two parts under the gain add up to it as shown, to the dollar
    const split = p.gain_cents == null ? (p.note ? esc(p.note) : '') : p.above_cents ? `<span class="im-nw">below it ${imSigned(p.below_cents)},</span> <span class="im-nw">above it ${imSigned(dollars(p.gain_cents) - dollars(p.below_cents))}</span>` : '';
    return `<div class="im-figs">${imFig(`Allowed, ${t.n}`, imAllowed(p), `${imPct(p.share)} of your money${p.year_allowed_cents && p.no_allowed_cents ? `; ${money(p.no_allowed_cents)} more was paid with no allowed amount given` : ''}`)}${
@@ -4540,7 +4542,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
      d.against.kind === 'others' ? '' : imFig('Of your other insurers', imPct(p.others_pct), p.others_n ? `the middle of ${n0(p.others_n)}` : '')}${
      imFig('Since last year', imMoved(p.change), p.medicare_change == null ? '' : `Medicare's fee: ${imMoved(p.medicare_change)}`)}${
      imFig('Patients', n0(p.patients))}${imFig(`${t.col} at ${esc(c.at)}`, imSigned(p.gain_cents), split)}</div>`;
-@@ -260,18 +287,20 @@
+@@ -260,18 +288,20 @@
  }
  function imSpread(s, d){
    if(!s) return '';
@@ -4565,7 +4567,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
  function imPlanHtml(im){
    const now = im.now, d = now.data, p = d.plan, names = d.payer_names.map(esc), last = names.pop();
    const paid = p.folded ? `${plural(p.folded, 'small plan', 'small plans')} together: each has too few patients to be shown alone.` : last ? `Paid under the ${names.length ? `names ${names.join(', ')} and ` : 'name '}${last}.` : '';
-@@ -289,7 +318,7 @@
+@@ -289,7 +319,7 @@
  function imAgainst(r, d){
    const p = d.prices, own = r.clinician && p[r.clinician] != null ? p[r.clinician] : p.any, all = v => v != null && r.cells.every(c => !c || c.per_cents === v);
    if(!r.clinician && p.any == null) return all(p.physician) ? 'the physician price' : all(p.pa_np) ? 'the PA and NP price' : imNone;       // nothing tells which of the two it is held to
@@ -4574,7 +4576,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
    if(all(own)) return own === p.pa_np ? 'the PA and NP price' : 'the same';
    return r.cells.map((c, i) => {
      if(!c || c.per_cents === own) return '';
-@@ -328,19 +357,21 @@
+@@ -328,19 +358,21 @@
  /* ------------------------------------------------------------------ one code at every insurer */
  // (a row of several plans is their price list itself: its price is its own)
  const imAtRow = r => r.plans.length > 1 && r.price_from === 'list' ? Object.assign({}, r, {price_from: 'plan'}) : r;
@@ -4599,7 +4601,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
      + (d.rows.length ? `<div class="filters im-ctl${picks ? '' : ' im-ph'}">${picks}${imSortBox(cols, now.sort)}</div><div id="imRows"><div class="im-box"><table class="im-t">${imHeads(cols, now.sort)}<tbody>${imSorted(d.rows, col.v, now.sort.dir).map(row).join('')}</tbody></table></div></div>
        <p class="im-text">Plans on one price list share a row. A plan whose own payments show another price has its own.</p>` : `<p class="im-line">No insurer has paid you for ${esc(d.code)} billed this way.</p>`) + `<div class="im-folds">${imHelp(now)}</div>`;
  }
-@@ -348,24 +379,32 @@
+@@ -348,24 +380,32 @@
  /* ------------------------------------------------------------------ the meeting sheet: two halves, printed one at a time */
  // What may be handed over is drawn from the answer's `hand` alone. A plan is never named by its number (#...): that can be
  // an employer's group, and a price list's name is the software's own word
@@ -4640,7 +4642,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
      ${o.above.length ? `<h3>Codes where it already pays more than Medicare</h3><p>If every price moved to Medicare's fee, these would go down.</p>${table(o.above)}` : ''}
      <h3>Short payments still open</h3><p>${o.open_n ? `${n0(o.open_n)}, worth ${money(o.open_cents)}. These can be appealed now, whatever the contract says.` : 'None.'}</p>`; }).join('');
  }
-@@ -382,10 +421,10 @@
+@@ -382,10 +422,10 @@
  function imCsv(d){
    const text = x => { const s = (/^[=+\-@\t\r]/.test(x) ? "'" : '') + x; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
    const usd = c => c == null ? '' : (c / 100).toFixed(2), share = x => x == null ? '' : (100 * x).toFixed(2) + '%';
@@ -4655,7 +4657,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
  }
  function imSave(d){
    const url = URL.createObjectURL(new Blob([imCsv(d)], {type: 'text/csv'})), a = document.createElement('a');
-@@ -413,13 +452,15 @@
+@@ -413,13 +453,15 @@
    const now = im.now, d = now.data;
    if(now.error) return `${imHead('Insurers')}<div class="notice">${esc(now.error)}</div>${imBtn('again', 'Try again', {}, 'small')}`;
    if(!d) return `${imHead('Insurers')}<div class="loading-line">Reading what your insurers pay</div>`;
@@ -4673,7 +4675,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
    const ask = {list: Object.assign({show: x.show === 'negotiable' ? '' : x.show}, cmp), plan: Object.assign({plan: x.plan}, cmp), code: Object.assign({clinician: x.clinician}, code), sheet: {plan: x.plan, insurer: x.insurer},
      who: Object.assign({year: x.year}, code), lines: Object.assign({year: x.year, amount: x.amount, who: x.who, office: x.office, page: x.page > 1 ? x.page : ''}, code)}[x.view];
    const q = [qs(ask), ask.office === '' ? 'office=' : ''].filter(Boolean).join('&');
-@@ -432,8 +473,20 @@
+@@ -432,8 +474,20 @@
    const im = state.im = state.im || {now: {view: 'list', show: 'negotiable', find: '', sort: {k: 'allowed', dir: -1}}, trail: [], cmp: {kind: 'medicare', pct: 100, with: ''}, seq: 0};
    im.el = v;
    imDraw();                              // what is held already stays on the screen while it is asked again
@@ -4696,7 +4698,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
  // Asks for `x` (the view, or who is paid what under one of its rows) and draws the page with the answer
  async function imLoad(x){
    const im = state.im, seq = im.seq = im.seq + 1, late = () => state.im !== im || seq !== im.seq;       // locked since, or a newer question asked
-@@ -443,9 +496,12 @@
+@@ -443,9 +497,12 @@
    catch(e){
      if(late()) return;
      if(pvLocked() && [403, 429, 503].includes(e.status)){ const v = im.el; pvForget(); pvUnlockForm(v, e.message); return; }
@@ -4709,7 +4711,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
    if(late()) return;
    im.el.classList.remove('busy');
    x.error = failed; if(got) x.data = got;
-@@ -482,9 +538,9 @@
+@@ -482,9 +539,9 @@
  function imBack(depth){
    const im = state.im;
    while(im.trail.length > depth) im.now = im.trail.pop();
@@ -4721,7 +4723,7 @@ index d5a0d9c19901c30c7628f7f8eb935651df0124bd..10b3b0d84b96afab48400b8b92356f5a
  }
  // Pressed in the sidebar the page opens at its list (index.html goTab); the browser's own Back opens it where it was
  function imHome(){
-@@ -516,10 +572,11 @@
+@@ -516,10 +573,11 @@
    back: () => { const n = state.im.trail.length; if(history.state && history.state.im === n) history.back(); else imBack(n - 1); },
    sort: (x, now) => { now.sort = {k: x.k, dir: now.sort.k === x.k ? -now.sort.dir : imFirst(imColsOf(now).find(c => c.k === x.k))}; imDraw(); },
    all: (x, now) => { now.all = !now.all; imDraw(); },
@@ -4750,7 +4752,7 @@ index 237dc5cd79d8ad5ddc633fcdf7751703d8459396..aa292566b89de8d5f254e0a08d2f814e
        <label class="small">Code<br><input id="rbCode" list="rbCodes" value="${esc(rb.code)}" placeholder="99214" autocomplete="off"></label>
        <label class="small">Insurer<br><input id="rbPayer" list="rbPayers" value="${esc(rb.payer)}" placeholder="Humana" autocomplete="off"></label>
 diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
-index d62d8d99ccfc09f07bb7b795beea7dcc177855db..bc954f8391eef527014aab7e56f2561fac142a33 100644
+index d62d8d99ccfc09f07bb7b795beea7dcc177855db..28e9fcb8ae54b7b16b95c178e3cb671aaad0c767 100644
 --- a/remitwatch/static/rw.css
 +++ b/remitwatch/static/rw.css
 @@ -2043,6 +2043,8 @@
@@ -4770,16 +4772,19 @@ index d62d8d99ccfc09f07bb7b795beea7dcc177855db..bc954f8391eef527014aab7e56f2561f
  .im-ctl { gap: var(--sp-2) var(--sp-4); }
  .im-ctl label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
  .im-page .im-ctl { margin: var(--sp-5) 0 var(--sp-3); }
-@@ -2179,7 +2182,7 @@
+@@ -2179,8 +2182,9 @@
  table.im-t th[aria-sort] button.im-h::after { margin-left: 3px; content: "↑"; }
  table.im-t th[aria-sort="descending"] button.im-h::after { content: "↓"; }
  table.im-t td.num .sub { white-space: normal; }
 -table.im-t td.im-name { min-width: 13rem; }
+-table.im-codes td.im-name { min-width: 0; }
++table.im-t td.num .im-said { display: inline-block; max-width: 22rem; white-space: normal; }      /* the amounts of a plan with no one price: a sentence, not a figure */
 +table.im-t td.im-name { min-width: 13rem; overflow-wrap: anywhere; }      /* a name with no space in it breaks, and never widens the list */
- table.im-codes td.im-name { min-width: 0; }
++table.im-codes td.im-name { min-width: 0; overflow-wrap: normal; }        /* a code is never broken in two */
  table.im-t td.im-end { padding-top: 4px; padding-bottom: 4px; text-align: right; }
  tr.im-go { cursor: pointer; }
-@@ -2194,11 +2197,12 @@
+ tr.im-go:hover > td { background: var(--surface-2); }
+@@ -2194,11 +2198,12 @@
  .im-price { font-weight: var(--fw-medium); }
  .im-plans { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; }
  .im-plans button { font-size: var(--fs-xs); font-weight: var(--fw-regular); }
@@ -6234,10 +6239,21 @@ index cf3e259831863a29dfe747aaba8e7764ace8ebd9..23a6d72ac10fe1594d347d5d50af3abd
  
  
 diff --git a/tests/insurers_view_check.js b/tests/insurers_view_check.js
-index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014cab06361df 100644
+index 128ad55a9b2258b9d4d48d82ab39660241217632..679a80765b36443d6ab1fbbecf53f9db10bf2a2d 100644
 --- a/tests/insurers_view_check.js
 +++ b/tests/insurers_view_check.js
-@@ -33,9 +33,9 @@
+@@ -1,7 +1,9 @@
+ // The Insurers page (remitwatch/static/insurers.js) drawn from tests/imap_answers.json, the answers of the invented practice
+ // of tests/imap_world.py: every view, every case with something missing, the sheet's half for the insurer and its file, and
+ // the lock. Run by tests/test_desk.py: node insurers_view_check.js <static dir>. Prints {checks: {name: [ok, detail]}, words}.
+-// Exit 1 when one check is wrong. Everything here is invented.
++// With the word "layout" after the folder it draws the same views in Chromium, as wide as a laptop and a phone show them, and
++// checks that nothing sticks out of the page and that no code is broken in two. Exit 1 when one check is wrong. Everything
++// here is invented.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const dir = process.argv[2], read = f => fs.readFileSync(path.join(dir, f), 'utf8');
+ const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'imap_answers.json'), 'utf8'));
+@@ -33,9 +35,9 @@
        return {ok: a.status === 200, status: a.status, json: async () => copy(a.body)};
      }};
    ctx.window = Object.assign(ctx, {phone: false, matchMedia: q => ({matches: /640/.test(q) && ctx.phone}), addEventListener: (k, f) => { (listeners[k] = listeners[k] || []).push(f); },
@@ -6249,7 +6265,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    for(const src of [helpers, 'const palette = [];', read('providers.js'), read('insurers.js')]) vm.runInContext(src, ctx);
    const form = {'#pvUnlock': focusable(), '#pvKey': focusable()};
    const v = {innerHTML: '', isConnected: true, classList: {add(){}, remove(){}}, addEventListener(){}, contains: () => false, querySelectorAll: () => [],
-@@ -52,7 +52,7 @@
+@@ -52,13 +54,50 @@
    const change = async (im, value, more) => { const b = {dataset: Object.assign({im}, more), value, closest: s => s === '[data-im]' ? b : null}; await v.onchange({target: b}); };
    const type = async (value, enter) => { v.oninput({target: {dataset: {im: 'find'}, value}}); if(enter) await v.onsubmit({preventDefault(){}}); };
    const run = code => vm.runInContext(code, ctx);
@@ -6258,7 +6274,50 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
  }
  const all = Object.fromEntries(Object.values(cases).filter(c => c.state === 'built').map(c => [c.request, {status: c.status, body: c.body}]));
  const only = (name, edit) => { const b = copy(cases[name].body); if(edit) edit(b); return {[cases[name].request]: {status: cases[name].status, body: b}}; };
-@@ -67,37 +67,71 @@
+ const MAPLE = '8ff98891897e', UNITED = '8e1a039f5c91', CIGNA = '8c2278da940d', AETNA = '495206831311';
+ 
++function finish(words){
++  const wrong = Object.entries(out).filter(([, r]) => !r[0]);
++  console.log(JSON.stringify({checks: Object.keys(out).length, wrong: Object.fromEntries(wrong), words}));
++  process.exit(wrong.length ? 1 : 0);
++}
++
++// The views in a browser. A box that scrolls by itself may hold more than fits; anything else has to end where the page does
++async function layout(){
++  const browser = await require('playwright').chromium.launch(), s = site(Object.assign({}, all, only('code', b => {
++    Object.assign(b.rows[1], {price_from: 'few', price_cents: 3000, price_lines: 8, price_share: 0.5});
++    Object.assign(b.rows[2], {price_from: 'differ', price_cents: null, amounts: {n: 5, middle_from_cents: 7000, middle_to_cents: 7500,
++      rows: [[7000, 11], [7500, 5], [7600, 3]].map(([per_cents, lines]) => ({per_cents, lines}))}}); })));
++  const draw = async name => {
++    for(const [screen, wide, tall, room] of [['laptop', 1280, 900, '984px'], ['phone', 390, 844, 'auto']]){
++      const p = await browser.newPage({viewport: {width: wide, height: tall}});
++      await p.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><main id="view" style="margin:0;max-width:none"><div style="width:${room}">${s.html}</div></main></body></html>`);
++      const seen = await p.evaluate(() => {
++        const page = document.querySelector('#view > div').getBoundingClientRect(), scrolls = e => { for(; e.id !== 'view'; e = e.parentElement) if(/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
++        const lines = e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
++        const drawn = [...document.querySelectorAll('#view > div *')].filter(e => e.getClientRects().length && !e.closest('.sr-only'));
++        return {out: drawn.filter(e => e.getBoundingClientRect().right > page.right + 1 && !scrolls(e)).map(e => e.tagName + '.' + e.className + ': ' + e.textContent.slice(0, 80)).slice(0, 5),
++          codes: drawn.filter(e => e.matches('.im-code')).length, broken: drawn.filter(e => e.matches('.im-code') && lines(e) > 1).map(e => e.textContent)};
++      });
++      ok(`${name}_on_a_${screen}`, !seen.out.length && !seen.broken.length, JSON.stringify(seen));
++      if(name === 'plan') ok(`its_codes_are_seen_on_a_${screen}`, seen.codes > 8, seen.codes);
++      await p.close();
++    }
++  };
++  await s.open(); await draw('list');
++  await s.press('data-im="plan"', MAPLE); await s.press('data-im="all"'); await draw('plan');
++  await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
++  await s.press('data-im="code"'); await draw('code');
++  const m = s; await m.ctx.imGo({view: 'sheet', plan: MAPLE}); await draw('sheet');
++  await browser.close();
++}
++
+ (async () => {
++  if(process.argv[3] === 'layout'){ await layout(); return finish(); }
+   // Paper takes the meeting sheet alone: any other view can point at a clinician or at a few patients, and says one sentence
+   const PAPER = 'What is on this screen can point at one clinician or at a few patients, so it does not print. To print prices, open a plan and press Meeting sheet.';
+   const paper = html => text(html.replace(/^<div class="secs im-page no-print">[\s\S]*<\/div>(?=<p class="im-on-paper">)/, ''));
+@@ -67,37 +106,71 @@
    const s = site(all);
    await s.open();
    has('list_head', s.said, 'Insurers What each plan pays you, read from its own remittances. Payments of Dec 2025 to Nov 2026.', 'Figures of Dec 11');
@@ -6337,7 +6396,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    // find: the plans whose name fits, as it is typed; a code opens what every insurer pays for it
    await s.type('birch');
    ok('find_a_plan', JSON.stringify(order()) === JSON.stringify(['Aetna commercial PPO (BIRCH PPO)']), order());
-@@ -107,13 +141,13 @@
+@@ -107,13 +180,13 @@
    has('find_a_code', s.said, '99215 at every insurer', 'No insurer has paid you for 99215 billed this way.', "Medicare's published fee in 2026: $182.08 in IN, $181.60 in KY.");
    has('back_is_named', s.html, /data-im="back">‹ All insurers</);
    await s.press('data-im="back"');
@@ -6353,7 +6412,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    const p2 = site(all);
    await p2.open(); await p2.change('against', 'plan');
    ok('a_plan_to_compare_with_is_picked_first', p2.asked.length === 1 && /Pick a plan/.test(p2.html), p2.asked);
-@@ -122,7 +156,7 @@
+@@ -122,7 +195,7 @@
    has('plan_against_plan', p2.said, 'Of the prices of Cigna commercial PPO 95%', 'A year at the prices of Cigna commercial PPO +$348', '96% of $112.00');
    const at110 = site(a => ({status: 200, body: Object.assign(copy(cases.list.body), {against: {kind: 'medicare', pct: 1.1, plan_id: null, words: "110% of Medicare's fee"}})}));
    await at110.open(); await at110.change('pct', '110');
@@ -6362,7 +6421,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    ok('at_110_percent_asked', at110.asked[1][0] === '/api/insurers?pct=110', at110.asked[1]);
    await at110.change('pct', '9'); await at110.change('pct', '900'); await at110.change('pct', '');
    ok('a_percent_stays_in_its_range', JSON.stringify(at110.asked.slice(2).map(a => a[0])) === JSON.stringify(['/api/insurers?pct=50', '/api/insurers?pct=300', '/api/insurers']), at110.asked);
-@@ -140,13 +174,13 @@
+@@ -140,13 +213,13 @@
    await s.press('data-im="plan"', MAPLE);
    has('plan_head', s.said, 'Aetna commercial PPO (MAPLE PPO) Paid under the name AETNA. Payments of Dec 2025 to Nov 2026. Meeting sheet', 'Its price list is shared with 2 other plans: see them Aetna commercial PPO (CEDAR PPO) Aetna commercial PPO (BIRCH PPO)');
    ok('plan_never_prints', paper(s.html) === PAPER, paper(s.html));
@@ -6378,7 +6437,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    has('plan_row_pa', code(/data-code="99213"[^>]*data-clinician="pa_np"/), 'Established patient visits Office PA or NP 21 $61.20 $76.09 80% $68.00 – +$313');
    has('plan_row_own_charge', code(/data-code="17000"/), 'This is your own charge: raise your fee first', '75% of your own charge, $60.00');
    // on a phone's card as in the table: held to the practice's own charge, the percent is of that charge and not of Medicare's fee
-@@ -172,12 +206,13 @@
+@@ -172,12 +245,13 @@
    ok('many_items_begin_with_the_largest', /item25\./.test(lots.html) && !/item26\./.test(lots.html) && /Show all 39/.test(lots.said), lots.said.slice(0, 300));
    await lots.press('data-im="allitems"');
    has('many_items_all', lots.html, 'item39.');
@@ -6395,7 +6454,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    await near.open(); await near.ctx.imGo({view: 'plan', plan: MAPLE, sort: {k: 'gain', dir: -1}});
    has('plan_price_notes', near.said, '4% under the price list it shares', 'from the price list it shares', 'its 2025 price', 'what Medicare paid you', 'no one price: $61.10 on 9 lines, $74.00 on 8, $70.00 on 7, and 5 other amounts. Half of the lines are between $61.10 and $74.00');
  
-@@ -248,11 +283,11 @@
+@@ -248,11 +322,11 @@
    const halves = h => { const [, hand, own] = h.split('<section '); return [hand, own]; };
    const [hand, own] = halves(m.html);
    has('sheet_hand', text(hand), 'To hand over', 'December 12, 2026 What Aetna commercial PPO pays us', "From Aetna's own remittances, paid December 2025 to November 2026. Patients seen: 40.",
@@ -6412,7 +6471,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    ok('sheet_prints', /^<div class="secs im-page"><div class="no-print">/.test(m.html) && !/im-on-paper/.test(m.html), m.html.slice(0, 200));
    has('sheet_says_what_is_left_out', m.said, 'A price that rests on fewer than 20 payments or 11 patients is left out.');
    ok('sheet_one_filled_button', (m.html.match(/class="[^"]*\bprimary\b/g) || []).length === 1 && /primary/.test(hand), 'not one');
-@@ -276,21 +311,252 @@
+@@ -276,21 +350,252 @@
      has('hand_over_' + name + '_names_the_plans', text(half), 'Aetna commercial PPO (CEDAR PPO)', 'Aetna Medicare Advantage', '76');
    }
    has('hand_over_a_part_a_list', text(theirs), 'Price list 1 of 2: Aetna commercial PPO, Aetna commercial PPO (CEDAR PPO), Aetna commercial PPO (BIRCH PPO)', 'Price list 2 of 2: Aetna Medicare Advantage', 'Aetna commercial PPO (CEDAR PPO) only');
@@ -6667,7 +6726,7 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    const gone = site(Object.assign({}, all, {[`/api/insurers/plan?plan=${MAPLE}`]: {status: 404, body: cases.unknown_plan.body}}));
    await gone.open(); await gone.press('data-im="plan"', MAPLE);
    has('unknown_plan', gone.said, '‹ All insurers', cases.unknown_plan.body.detail);
-@@ -302,11 +568,21 @@
+@@ -302,11 +607,21 @@
    has('no_answer', down.said, 'The site did not answer just now. Try again in a moment.', 'Try again');
    const short = site(only('list', b => { b.months = {from: '2026-06', to: '2026-11', n: 6}; }));
    await short.open();
@@ -6692,15 +6751,16 @@ index 128ad55a9b2258b9d4d48d82ab39660241217632..f27beec4b50c568a7e0612344d6014ca
    const empty = site(only('list', b => { b.lead = null; b.months = null; b.insurers = []; b.quiet = []; b.second = []; }));
    await empty.open();
    has('nothing_yet', empty.said, 'No full month of payments is on file yet.', 'No plan can be compared yet', 'No insurer of this kind paid you in these months.');
-@@ -377,7 +653,7 @@
+@@ -377,8 +692,5 @@
    }
    ok('every_value_is_escaped', !raw.length, raw.slice(0, 4).join('\n'));
  
 -  const words = s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT})');
-+  const words = s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT, agree: IM_AGREE})');
-   const wrong = Object.entries(out).filter(([, r]) => !r[0]);
-   console.log(JSON.stringify({checks: Object.keys(out).length, wrong: Object.fromEntries(wrong), words}));
-   process.exit(wrong.length ? 1 : 0);
+-  const wrong = Object.entries(out).filter(([, r]) => !r[0]);
+-  console.log(JSON.stringify({checks: Object.keys(out).length, wrong: Object.fromEntries(wrong), words}));
+-  process.exit(wrong.length ? 1 : 0);
++  finish(s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT, agree: IM_AGREE})'));
+ })().catch(e => { console.error(e); process.exit(1); });
 diff --git a/tests/medicare_percent_check.js b/tests/medicare_percent_check.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..f4ea8ed8de74981e83fd4f75e210b21a138a8b6a
@@ -8720,10 +8780,10 @@ index cad7d5acaac67fbda418928d75ab8b3a5c71e28b..b4e25b31a419c003b7058fb41318465d
  
  def test_secret_never_follows_a_redirect_off_the_site_and_packets_stay_in_the_practice(site, monkeypatch):
 diff --git a/tests/test_desk.py b/tests/test_desk.py
-index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..1a0dc60acc96c1ed09c21ea98d8803a4d584aba8 100644
+index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..50c303d2f0398de181ae451b36932c06c9521f5d 100644
 --- a/tests/test_desk.py
 +++ b/tests/test_desk.py
-@@ -1003,10 +1003,11 @@
+@@ -1003,10 +1003,27 @@
      assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
      out = json.loads(r.stdout)
      assert out["checks"] > 120 and out["wrong"] == {}
@@ -8734,6 +8794,22 @@ index 01b0b8b4e02d18d2cec4e7661d7ae168efa03101..1a0dc60acc96c1ed09c21ea98d8803a4
      assert out["words"] == {"parts": insurer_map.PARTS, "places": insurer_map.PLACES, "clinicians": insurer_map.CLINICIANS,
 -                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE)}
 +                            "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE), "agree": insurer_map.PRICE_SHARE}
++
++
++def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen():
++    """Every view of the page drawn in Chromium at 1280 and at 390 px (the same file with the word "layout"): nothing ends
++    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps."""
++    import shutil
++    import subprocess
++    node = shutil.which("node")
++    if not node or subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode:
++        pytest.skip("needs node and Playwright for node")
++    here = os.path.dirname(os.path.abspath(__file__))
++    r = subprocess.run([node, os.path.join(here, "insurers_view_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static"), "layout"],
++                       capture_output=True, text=True, timeout=180)
++    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
++    out = json.loads(r.stdout)
++    assert out["checks"] == 12 and out["wrong"] == {}
  
  
  def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
