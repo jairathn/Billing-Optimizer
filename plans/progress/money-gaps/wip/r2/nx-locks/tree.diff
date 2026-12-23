@@ -25,12 +25,18 @@ index 89bdc94f10c8a2a9c1a98839800e06fdb3dc1130..de1f037bd2cf0f0e354cfd11c0b33777
  | Flags and the likeliest wins | Today and the Worklist open on "Most likely to win": money already received first (a payment EMA has not posted, a second payer that paid what was billed), then each item by its payer's record of paying that kind of work, weighed by how many past cases the record rests on (95 paid of 100 ranks above 2 of 2), then the dollars, then the day it is due. Each row says its chance in words ("Paid 9 times in 10", "Money received"), the basis on hover. An item a biller should not open first carries a red box in words: SKIN SUB (skin substitutes are often unpaid and some are under payer audit), 77600 RADIATION (UnitedHealthcare does not pay it) and RADIATION, and BILL THE PATIENT (the bill goes to the patient in EMA). Flagged items come after every other one, stay in Work now and every count, and each carries one button that takes it off the list as a person's decision, with Undo: Let go with the flag's reason, or Billed the patient. Today's "Hide flagged" hides them in one press and says how many and how much (kept in the browser and the link); the Worklist's Flags filter shows them, hides them or shows one kind, with each count, carried on its counts, its export (a Flags column) and Appeal everything appealable. "Most likely money first" (dollars times the rate) stays in the Order menu. The owner's orders of Dec 8, 2026 |
  | Skin substitutes, not pursued (off unless the owner turns it on) | The owner's policy of Nov 28, 2026, off by default since Nov 29, 2026. Turned on by the owner (with the owner's password, on the Write-off policy page; the next analysis applies it), denials, short payments and rate patterns on skin substitute products, and on their application codes billed with a product on the same bill and day, leave Work now and Today's plan: they are a group of their own on the Work page with their count and dollars, and count as let go by the owner's policy, never as given up or lost. Credits, refunds, takebacks and items a person decided or worked, in RemitWatch or in EMA, stay where they are. Off, nothing is set aside and the Write-off policy page says so |
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index 89adbf4eb47f0c6d750acc37bb2b64079e9b632c..cfc9681e18792f7f190b445bd64fc2e68cf2cb07 100644
+index 89adbf4eb47f0c6d750acc37bb2b64079e9b632c..bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1217,7 +1217,8 @@
-   who pays what for one code, which plans changed their prices, what each clinician is paid for a code at each office, and
-   the payments behind a price. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
+@@ -1214,10 +1214,12 @@
+ - What payers pay: the Rates tab, the Contracts table, and Bigger wins (rates below Medicare, fees below what a payer
+   allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
+ - The Insurers page (on the server's site): what each insurer and plan pays, as a percent of Medicare's fee, code by code,
+-  who pays what for one code, which plans changed their prices, what each clinician is paid for a code at each office, and
+-  the payments behind a price. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
++  who pays what for one code, which codes are paid worst, which plans changed their prices, what each clinician is paid for
++  a code at each office, and the payments behind a price. What a better price would bring is told in its parts: the
++  insurer's and the patients'. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
    price comes with the number of payments it rests on, and Ask says so where they are few or do not agree. What a contract
 -  says is not on file: Ask says that, and gives what was paid. "The Insurers tab" says how the prices are read.
 +  says is not on file: Ask says that, and gives what the insurer allowed, which is its own payment and the patient's part
@@ -38,7 +44,7 @@ index 89adbf4eb47f0c6d750acc37bb2b64079e9b632c..cfc9681e18792f7f190b445bd64fc2e6
  - Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
    decision.
  - The Results tab: what RemitWatch's work brought back, the lift, cost and return, hours saved, denials month by month
-@@ -1233,7 +1234,8 @@
+@@ -1233,7 +1235,8 @@
  the whole list holds, a payer can be named in any case or by part of its name, and shares of Medicare are whole percents
  as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
  months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
@@ -48,7 +54,7 @@ index 89adbf4eb47f0c6d750acc37bb2b64079e9b632c..cfc9681e18792f7f190b445bd64fc2e6
  
  A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
  payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
-@@ -1246,9 +1248,13 @@
+@@ -1246,9 +1249,13 @@
  open. Ask for a report, a summary or any other document ("Make a Word document of the ten largest items due this week",
  "an Excel sheet of Work now by payer", "a report on what our commercial plans pay against Medicare", a CSV or a PDF) and
  a download link appears under the answer. It is a Word document unless you name another format: what matters most first,
@@ -133,7 +139,7 @@ index c66049a0439dedaeb7123c6d111b245a313d1e8a..c3fdced85b3dfed6f2e6b69a4fb2a498
      by_clinician = "provider" in dims or (provider is not None and provider != "")
      locked = False
 diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
-index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865e962d162 100644
+index 5af7f653f51cb791d721232e862ffdd807a882b6..e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5 100644
 --- a/remitwatch/api_chat.py
 +++ b/remitwatch/api_chat.py
 @@ -122,6 +122,11 @@
@@ -172,7 +178,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
       "input_schema": {"type": "object", "properties": dict(_FILTERS, sort={"type": "string", "enum": list(SORTS)},
                                                             limit={"type": "integer", "minimum": 1, "maximum": MAX_LIST}),
                        "required": ["list"], "additionalProperties": False}},
-@@ -186,22 +197,26 @@
+@@ -186,22 +197,27 @@
                                         "answered, dollars denied, by payer group, rising and falling reasons), the "
                                         "scoreboard (recovered, lost to deadlines, at risk in the next 14 days, given up, week "
                                         "by week), every item by its state right now (Done, Accepted, Expired...), and the "
@@ -196,7 +202,8 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
                                               "of that view as the page's own table, with its months and what each price rests "
 -                                             "on). Use list, query and insurers for figures, so that none is copied by hand. A "
 +                                             "on; or view='prices' for one table of every price of every plan, best in a workbook "
-+                                             "or a CSV). Use list, query and insurers for figures, so that none is copied by hand. A "
++                                             "or a CSV; it writes its own heading and its own notes on how to read it, so put none before it). "
++                                             "Use list, query and insurers for figures, so that none is copied by hand. A "
                                               "sheet is the paper to hand to that insurer: make it a file of its own, with nothing "
 -                                             "else in it. A workbook and a CSV take the tables, lists, queries and insurers only. "
 -                                             "Say in the answer that the file is ready and how many rows it has.",
@@ -206,7 +213,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
       "input_schema": {"type": "object", "properties": {
           "format": {"type": "string", "enum": ["docx", "xlsx", "csv", "pdf"]},
           "title": {"type": "string"},
-@@ -215,7 +230,8 @@
+@@ -215,7 +231,8 @@
                        "required": ["list"]},
               "query": {"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]},
               "insurers": {"type": "object", "description": "view, insurer, code and the other inputs of the insurers tool; view is "
@@ -216,7 +223,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
           "required": ["format", "title", "blocks"], "additionalProperties": False}},
  ]
  
-@@ -405,6 +421,19 @@
+@@ -405,6 +422,25 @@
      return round((cents or 0) / 100, 2)
  
  
@@ -233,10 +240,24 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
 +    return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS}} if gone.get("n") else {}
 +
 +
++def _basis() -> str:
++    """What the lists' dollars rest on, in the words the pages show beside them."""
++    from .api_ema import BASIS
++    return BASIS["shortfall"]
++
++
  def tool_count(args: dict, ctx: dict) -> dict:
      ema = _ema()
      _need_analysis()
-@@ -425,7 +454,7 @@
+@@ -412,6 +448,7 @@
+     whole = ema.count(dict(go))
+     parts = ema.split(dict(go)) if whole.get("n") else []
+     out = {"list": LIST_WORDS[args.get("list") or "work_now"], "items": whole["n"], "dollars": _dollars(whole["cents"]),
++           "dollars_basis": _basis(),
+            "by_service": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]}
+     if whole.get("n") and not go.get("flag"):
+         # its flagged part (the Worklist's counts beside its Flags filter): an item with two flags is in both kinds
+@@ -425,7 +462,7 @@
          soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
          out["closing_within_7_days"] = {"items": soon["n"], "dollars": _dollars(soon["cents"]),
                                          "words": "To do and Started items whose filing window closes within 7 days, as Today counts them"}
@@ -245,7 +266,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
  
  
  PATTERN_WORDS = ("A routine-rate review stands for many claims: under a deadline filter it counts by its claims whose window "
-@@ -442,7 +471,7 @@
+@@ -442,7 +479,7 @@
      if by == "service":
          parts = ema.split(dict(go)) if whole.get("n") else []
          return {"by": "service", "items": whole["n"], "dollars": _dollars(whole["cents"]),
@@ -254,7 +275,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      col = DIMS[by]
      deadline = go.get("deadline") or None
      with ema._conn() as c:
-@@ -469,7 +498,7 @@
+@@ -469,7 +506,7 @@
                                 "dollars": _dollars(sum(cents for _k, (_n, cents) in rest))}
      if pats:
          out["words"] = PATTERN_WORDS
@@ -263,7 +284,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
  
  
  class _Req:
-@@ -557,11 +586,14 @@
+@@ -557,11 +594,14 @@
      routine-rate review under a deadline filter is its claims in range (window_cents, next_deadline), as the row draws it.
      flags: its red boxes' labels; likelihood: its chance in the pages' words (remitwatch.flags)."""
      from . import flags
@@ -282,12 +303,24 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      if it.get("window_cents") is not None:
          n = int(it.get("window_lines") or 0)
          out["in_range"] = f"{n:,} line{'s' if n != 1 else ''} in range, of a review worth {_money_words(it.get('shortfall_cents'))} in all"
-@@ -708,12 +740,29 @@
+@@ -593,7 +633,7 @@
+     items = res.get("items") or []
+     out = [_row(it) for it in items[:limit]]
+     total = int(res.get("total") or 0)
+-    return {"list": LIST_WORDS[args.get("list") or "work_now"], "items": out, "shown": len(out),
++    return {"list": LIST_WORDS[args.get("list") or "work_now"], "dollars_basis": _basis(), "items": out, "shown": len(out),
+             # the Worklist's count line above its rows: the list's own count and dollars, whatever rows are shown
+             "in_list": {"items": total, "dollars": _dollars(res.get("shortfall_cents")),
+                         "words": (f"The list holds {total:,} items; these are its first {len(out)} by "
+@@ -708,12 +748,40 @@
  SCOREBOARD_WEEKS = 60           # every week of the scoreboard (since the week of Jan 1, 2026), as the tab lists them
  
  
-+GROUP_WORDS = ("Each payer's answered and denied lines are of its months_of_payments: give the months with them. Beside figures of the last 12 full "
-+               "months, such as the Insurers page's, give last_12_full_months. A payer's Medicare Advantage plans are a row of their own.")
++GROUP_WORDS = ("Each payer's answered and denied lines, as first or as second insurer, are of its own months_of_payments, the first to the last month it "
++               "answered a claim in: give the months with them. Beside figures of the last 12 full months, such as the Insurers page's, give "
++               "last_12_full_months. A payer's Medicare Advantage plans are a row of their own. A payer that has no row here is one of the "
++               "smaller ones: count its lines with query.")
++SIX_MONTHS_OF = 10          # the payers whose last six months the page shows (results.js rsDenialsHtml)
 +
 +
  def _denials(x: Any) -> dict:
@@ -295,14 +328,14 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      lines answered and dollars denied over dollars billed, by payer group, the rising and falling reasons, and the fixes
 -    people recorded with the rate before and after. Never an item id; a fix's day as days ago."""
 +    people recorded with the rate before and after. Never an item id; a fix's day as days ago. A payer's counts say which months they are of,
-+    each beside its own: told once for all of them, two years' refusals were written under a heading of 12 months."""
++    each beside its own: told once for all of them, two years' refusals were written under a heading of 12 months. The payers are all of the
++    page's own table (results._rate_table), and what that table leaves out is counted."""
 +    from .insights import fee_months
 +    from .results import _add, _pct
      x = x if isinstance(x, dict) else {}
      months = [m for m in (x.get("months") or []) if isinstance(m, dict)][::-1]
 +    # (a payer's totals are of every month read, which is one more than the 24 the months' own list holds: results.denials)
 +    first = str(_add(x.get("newest_835"), -730) or "")[:7] if len(months) >= 24 else ""
-+    covers = {"from": first or months[-1].get("month"), "to": months[0].get("month")} if months else None
 +    year = fee_months(x["newest_835"]) if MONTH.fullmatch(str(x.get("newest_835") or "")[:7]) else None
 +
 +    def of_the_year(g: dict) -> Optional[dict]:
@@ -310,25 +343,49 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
 +        got = [m for m in g.get("months") or [] if isinstance(m, dict) and year and year[0] <= str(m.get("month")) <= year[1]]
 +        n, denied = (sum(int(m.get(k) or 0) for m in got) for k in ("answered", "denied"))
 +        return {"from": year[0], "to": year[1], "answered_lines": n, "denied_lines": denied, "line_rate": _pct(denied, n)} if got else None
++
++    def its_own(g: dict) -> Optional[dict]:
++        """The first and the last month a payer answered a line in: Testcare had been a payer for a year, and its counts stood as two years'."""
++        got = [m for m in g.get("months") or [] if isinstance(m, dict)]
++        if not got:
++            return None
++        before = int(g.get("answered") or 0) > sum(int(m.get("answered") or 0) for m in got)     # (a month older than the 24 listed)
++        return {"from": first if before and first else got[0].get("month"), "to": got[-1].get("month")}
  
      def rate(m: dict) -> dict:
          return {"month": m.get("month"), "answered_lines": m.get("answered"), "denied_lines": m.get("denied"),
-@@ -724,10 +773,12 @@
+@@ -723,11 +791,16 @@
+         return [{"reason": z.get("reason"), "meaning": (str(z.get("meaning") or "")[:120] or None), "lines_before": z.get("before"),
                   "lines_recent": z.get("recent")} for z in (rows or []) if isinstance(z, dict)][:10]
      rs = x.get("reasons") if isinstance(x.get("reasons"), dict) else {}
++    rest = x.get("by_group_rest") if isinstance(x.get("by_group_rest"), dict) else {}
      out = {"definition": x.get("definition"), "months_newest_first": [rate(m) for m in months],
 -           "by_payer_group": [{"payer": g.get("key"), "answered_lines": g.get("answered"), "denied_lines": g.get("denied"),
 -                               "line_rate": g.get("line_rate"), "dollar_rate": g.get("dollar_rate"),
-+           "by_payer_group": [{"payer": g.get("key"), "months_of_payments": covers, "answered_lines": g.get("answered"),
+-                               "last_six_months": [rate(m) for m in (g.get("months") or [])[-6:] if isinstance(m, dict)][::-1]}
+-                              for g in (x.get("by_group") or [])[:10] if isinstance(g, dict)],
++           "by_payer_group": [{"payer": g.get("key"), "months_of_payments": its_own(g), "answered_lines": g.get("answered"),
 +                               "denied_lines": g.get("denied"), "line_rate": g.get("line_rate"), "dollar_rate": g.get("dollar_rate"),
-+                               "last_12_full_months": of_the_year(g),
-                                "last_six_months": [rate(m) for m in (g.get("months") or [])[-6:] if isinstance(m, dict)][::-1]}
-                               for g in (x.get("by_group") or [])[:10] if isinstance(g, dict)],
++                               "last_12_full_months": of_the_year(g)}
++                              | ({"last_six_months": [rate(m) for m in (g.get("months") or [])[-6:] if isinstance(m, dict)][::-1]} if i < SIX_MONTHS_OF else {})
++                              for i, g in enumerate(x.get("by_group") or []) if isinstance(g, dict)],
++           "smaller_payers_left_out": {"payers": rest.get("n"), "answered_lines": rest.get("answered"), "denied_lines": rest.get("denied"),
++                                       "line_rate": rest.get("line_rate")} if rest.get("n") else None,
 +           "by_payer_group_words": GROUP_WORDS if x.get("by_group") else None,
             "rising_reasons": reasons(rs.get("rising")), "falling_reasons": reasons(rs.get("falling")),
             "fixes_recorded": [{"kind": mk.get("kind"), "payer": mk.get("payer_group"), "days_ago": -(_days_left(mk.get("date")) or 0),
                                 "line_rate_before": (mk.get("before") or {}).get("line_rate"),
-@@ -782,6 +833,18 @@
+@@ -737,6 +810,9 @@
+     return {k: v for k, v in out.items() if v not in (None, [], {})}
+ 
+ 
++LOST_WORDS = ("Only items whose last day passed while they were in Work now, as the analyses saw it happen. Money that was lost to a deadline "
++              "before RemitWatch listed it is not here: this year's losses to deadlines are in part='scoreboard' (lost_dollars), and "
++              "everything that expired is the list Expired.")
+ LIVE_WORDS = ("Every item by its state right now, as the Results tab counts them: the closed states keep every item, the "
+               "owner's work and fees included, so a state's figure here is not Today's count of the billers' items.")
+ SPOT_WORDS = ("The spot checks: items picked at random each day for a person to check against the claim; the agreement "
+@@ -782,6 +858,18 @@
  
  
  def tool_results(args: dict, ctx: dict) -> dict:
@@ -347,7 +404,19 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      """The Results tab (GET /api/results), the panels it draws: the money brought back, what was lost, the outcomes, the
      work, the lift, cost and return, hours saved, denials month by month and the scoreboard. Worked out as the route works
      them out (api_results._ensure, results.roi, results.hours_saved, results.scoreboard), never the spot checks, which
-@@ -843,13 +906,19 @@
+@@ -814,7 +902,10 @@
+     money = _trim(d.get("money"))
+     if isinstance(money, dict) and any(k in money for k in MONEY_LISTS):
+         money["lists_words"] = MONEY_LISTS_WORDS
+-    out = {"ready": True, "as_of": d.get("at"), "money_brought_back": money, "lost": _trim(d.get("lost")),
++    lost = _trim(d.get("lost"))
++    if isinstance(lost, dict):
++        lost["words"] = LOST_WORDS
++    out = {"ready": True, "as_of": d.get("at"), "money_brought_back": money, "lost": lost,
+            "outcomes": _trim(d.get("outcomes")), "work": _trim(d.get("work")), "lift": _trim(d.get("lift")),
+            "roi": _trim(roi), "hours": _trim(hours), "denials": _denials(d.get("denials")),
+            "scoreboard": _trim(board, many=SCOREBOARD_WEEKS), **now}
+@@ -843,13 +934,19 @@
  
  def _cell(v: Any) -> str:
      """A cell as text, cleaned of what a maker cannot hold; a value a spreadsheet would run as a formula is kept as text."""
@@ -371,7 +440,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      blocks = args.get("blocks")
      if not isinstance(blocks, list) or not blocks or len(blocks) > MAX_BLOCKS:
          raise ToolError(f"A document needs 1 to {MAX_BLOCKS} blocks, as a list.")
-@@ -860,8 +929,8 @@
+@@ -860,8 +957,8 @@
          if b.get("table") is not None:
              t = b["table"]
              cols, rows = (t.get("columns"), t.get("rows")) if isinstance(t, dict) else (None, None)
@@ -382,15 +451,16 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
              out.append({"table": ([_cell(c) for c in cols], [[_cell(v) for v in (r if isinstance(r, list) else [r])] for r in rows])})
          elif b.get("bullets") is not None:
              out.append({"bullets": [_cell(x)[:2000] for x in (b["bullets"] if isinstance(b["bullets"], list) else [b["bullets"]])]})
-@@ -872,6 +941,7 @@
+@@ -872,6 +969,8 @@
      return title, out
  
  
 +NOTES = "Notes"    # the sheet of a workbook that holds what is no table
++DOLLARS, DOLLARS_CENTS = '"$"#,##0', '"$"#,##0.00'        # how a workbook shows an amount written with a $: the cell stays a number
  WIDE = 7           # columns an upright page holds: a document with a wider table is laid on its side
  LONG_WORD, LONG_CELL = 24, 48       # characters a column makes room for: a longer word is broken, a longer cell takes more lines
  
-@@ -946,11 +1016,14 @@
+@@ -946,11 +1045,14 @@
  
  
  def _xlsx(title: str, blocks: list[dict]) -> bytes:
@@ -406,7 +476,17 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      for b in blocks:
          if "heading" in b:
              heading = b["heading"]
-@@ -966,8 +1039,20 @@
+@@ -960,14 +1062,29 @@
+             ws = wb.create_sheet(f"{name}" if name not in wb.sheetnames else f"{name[:24]} {n}")
+             cols, rows = b["table"]
+             ws.append(cols)
+-            for r in rows:
++            for at, r in enumerate(rows, 2):
+                 ws.append([_num(v) for v in r])
++                for i, v in enumerate(r, 1):
++                    if "$" in v and isinstance(ws.cell(at, i).value, float):      # $1,234.50 stood there as 1234.5
++                        ws.cell(at, i).number_format = DOLLARS_CENTS if "." in v else DOLLARS
+             ws.freeze_panes = "A2"
              for i, c in enumerate(cols):
                  longest = max(map(len, (c, *(r[i] for r in rows if i < len(r)))))
                  ws.column_dimensions[get_column_letter(i + 1)].width = 2 + min(LONG_CELL, longest)
@@ -427,7 +507,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      buf = io.BytesIO()
      wb.save(buf)
      return buf.getvalue()
-@@ -1050,12 +1135,27 @@
+@@ -1050,12 +1167,27 @@
  
  LIST_COLUMNS = ["Finding type", "Category", "Payer", "Code", "Service", "Flags", "Amount", "State", "Act by", "Last day",
                  "Date of service", "Claim ID"]
@@ -458,7 +538,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      The rows go into the file only; the model is told how many and their dollars, never the rows."""
      if not isinstance(flt, dict):
          raise ToolError("A list block takes the Worklist's filters, as list_items does.")
-@@ -1078,19 +1178,31 @@
+@@ -1078,19 +1210,31 @@
          own, legal = str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10], str(it.get("legal_deadline") or "")[:10]
          act = _api().file_by_day(it, today, own=it.get("next_deadline")) or own
          return [act, legal if act == own or legal >= act else act]
@@ -495,7 +575,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
          raise ToolError(f"At most {MAX_FILES} files a question.")
      raw = args.get("blocks")
      if not isinstance(raw, list) or not raw or len(raw) > MAX_BLOCKS:
-@@ -1105,33 +1217,44 @@
+@@ -1105,33 +1249,44 @@
          if size["rows"] > most or size["cells"] > DOC_CELLS:
              raise ToolError(f"A {fmt} file here holds at most {most:,} table rows and {DOC_CELLS:,} cells in all, and this one "
                              "would hold more. Ask for fewer blocks or rows; a CSV or a workbook holds the most.")
@@ -547,7 +627,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      try:
          data = MAKERS[fmt](title, blocks)
      except ToolError:
-@@ -1144,22 +1267,28 @@
+@@ -1144,22 +1299,28 @@
          raise ToolError(f"The {fmt} file could not be made from these blocks: try fewer or shorter ones, or another format.") from None
      if len(data) > MAX_FILE_BYTES:
          raise ToolError("That document is too large; make a shorter one.")
@@ -588,7 +668,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
      if lists or wrote:
          # figures the server wrote that the model never saw: the blind spot beside them, as the Worklist's banner says it
          bl = _blind_spot(ctx)
-@@ -1308,8 +1437,12 @@
+@@ -1308,8 +1469,14 @@
              "worked out from the data. Only when neither can answer, say so in one sentence.\n"
              "Any question on an insurer, a plan, a contract, a price or a payment gets an answer: insurers first, then a "
              "query over the map's tables (imap_plans, imap_cells, imap_lines) and lines, claims and transactions (lines has "
@@ -597,13 +677,15 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
 +            "claim_key and transaction_key). What a contract says is not on file: say so in one sentence, and give the prices the "
 +            "insurer allowed instead, with one_flat_pct_of_medicares_fee where insurers gives it: what it allowed looks like a contract "
 +            "at that percent, which is no proof of one. An allowed amount is the insurer's own payment and the patient's part together: "
-+            "write that an insurer allows $45.00, never that it paid it, and say once that the patient's part is in it. Give a "
++            "write that an insurer allows $45.00, never that it paid it, and say once that the patient's part is in it. With what a "
++            "better price would bring, say how much of it the insurer would pay and how much patients would, and that it is worked out on "
++            "the last 12 full months' payments. For which codes a plan or an insurer pays worst, use insurers with view prices. Give a "
 +            "price that rests on few payments with how many there are. Where a payer's payments on file start after the time asked "
 +            "about does, say beside the total how many months it covers, and never call it a year's figure or the most it can be.\n"
              "What the tools hold: the claims with money to recover (count, group, list_items: the Worklist); one item in "
              "full, or what a reason code means (item); Today, the Data tab and the Alerts page (today, health, alerts); a "
              "payer's rules and the Faxes page (payer_rules); every clinician's production and collections by month of "
-@@ -1334,11 +1467,19 @@
+@@ -1334,11 +1501,21 @@
              "paid on their services (insurer_paid); say that patient payments are not in it.\n"
              "A question may start with the screen the person is on, in brackets; 'this screen' or 'this item' means it.\n"
              "When the person asks for a report, a summary, a document, a spreadsheet or a file, gather the figures with "
@@ -622,10 +704,27 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..84e116ce0564b9ed6efb8de00dd89865
 +            "Say the same things of every item, code or insurer you name, or look them up first: what is said of one alone reads as "
 +            "if it were not so of the others. Before you write lowest, worst, most, all or every, check it against each row the tool gave. "
 +            "Where you name only the largest, say so and give what the rest come to. Of an expired item, say plainly that nothing can be "
-+            "recovered, and where you say how much is left to chase, say beside it what expired.\n"
++            "recovered, unless its deadline_basis names a longer window for some plans: then say to check the patient's plan first; and "
++            "where you say how much is left to chase, say beside it what expired. Where you say that something can no longer be asked for, "
++            "say beside it what still can.\n"
              "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
              "Patients: give their details only where the question needs them; where this site hides names, the store's "
              "name columns cannot be read and a typed name reaches you masked.")
+diff --git a/remitwatch/api_ema.py b/remitwatch/api_ema.py
+index 45175e057997c22b5e118274111d9005743b96ac..b179d570fd82789546d4479215accfa3b18ffc06 100644
+--- a/remitwatch/api_ema.py
++++ b/remitwatch/api_ema.py
+@@ -88,8 +88,8 @@
+ # what each dollar figure rests on, said on hover beside it (PLAN decision 5); "estimate" where the figure is priced, not
+ # paid or posted
+ BASIS = {
+-    "shortfall": "Estimate: what the payer kept short, against its usual rate for the code (from the remittances); no "
+-                 "contract is on file to price it exactly.",
++    "shortfall": "Estimate: what the payer kept short, against its usual rate for the code (from the remittances), the patient's part "
++                 "included; no contract is on file to price it exactly.",
+     "auto_written_off": "EMA's postings: written off the day the payer's answer posted, nobody worked it, and its safe date to "
+                         "appeal has not passed (the date bulk appeal uses). Dollars: an estimate against the payer's usual rate.",
+     "unworked": "EMA's postings and A/R, and this site's own record: no work on the item in the 21 days to the date shown. "
 diff --git a/remitwatch/ask_collections.py b/remitwatch/ask_collections.py
 index ea257c89fe8dbc11a678dffe05ddeca2e1a6e252..93606818e0ed42ea3767001a36c2a21705cceef9 100644
 --- a/remitwatch/ask_collections.py
@@ -1927,7 +2026,7 @@ index 0e93645b2bd0c64d1b3c253437c03a7d250c85ac..44da31f7420882137eadf5752bf00ba7
  
  
 diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
-index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08ede59b628 100644
+index d21d561e4d67b065072e038c6454dd61d8659383..95b30315854d84556dd8c8c0f00dc6ab4f823a02 100644
 --- a/remitwatch/ask_query.py
 +++ b/remitwatch/ask_query.py
 @@ -37,15 +37,20 @@
@@ -1957,20 +2056,23 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
      "plb": "Provider-level adjustments per payment: takebacks, fees withheld, interest (reason code and amount).",
      "findings": "One row per worklist item: finding_id, signal (the finding type), category, payer_group, "
                  "procedure_code, shortfall_cents (dollars at stake), expected_value_cents (likely money back), work_state "
-@@ -97,8 +102,10 @@
+@@ -96,9 +101,12 @@
+     "imap_lists": "The price lists plans share: list_id, name, plans (how many are on it).",
      "imap_list_prices": "A price list's own price: list_id, year (of service), code, part, place, price_cents, on share of its lines.",
      "imap_cells": "What each plan pays for each code: plan_id, code, part ('' the whole service, 26, TC), place (office, facility, "
-                   "center), clinician (physician, pa_np, any, unnamed). price_cents is the price for one unit in price_year, read on "
+-                  "center), clinician (physician, pa_np, any, unnamed). price_cents is the price for one unit in price_year, read on "
 -                  "price_lines payments with price_share of them at it. price_from: plan or list (20 payments or more), few (5 to 19: "
 -                  "no one price where price_share is under 0.6), differ and none (no price). last_cents: the year before. "
-+                  "price_lines payments with price_share of them at it. price_from: plan (its own 20 payments or more), list (those of "
-+                  "every plan on its price list: the plan's own are its imap_lines with priced = 1, and can be few or none), few (5 to "
-+                  "19: no one price where price_share is under 0.6), differ (several amounts) and none (fewer than 5 payments at full "
-+                  "price for one unit; year_lines can still be higher). last_cents: the year before, read the same way. "
++                  "center), clinician (physician, pa_np, any, unnamed; a payment that names nobody but was allowed the physicians' or "
++                  "the PA's price stands with them: its lines.rendering_provider_npi is empty). price_cents is the price for one unit in "
++                  "price_year, read on price_lines payments with price_share of them at it. price_from: plan (its own 20 payments or more), "
++                  "list (those of every plan on its price list: the plan's own are its imap_lines with priced = 1, and can be few or "
++                  "none), few (5 to 19: no one price where price_share is under 0.6), differ (several amounts) and none (fewer than 5 "
++                  "payments at full price for one unit; year_lines can still be higher). last_cents: the year before, read the same way. "
                    "medicare_cents: Medicare's fee, or what Medicare paid where medicare_from is 'paid'. few_patients 1: fewer than 11 "
                    "patients. The year_ columns are of the months the page shows; year_older_cents is the part of "
                    "year_allowed_cents allowed for services of a year before price_year.",
-@@ -112,7 +119,8 @@
+@@ -112,7 +120,8 @@
      "results_items": "The Results tab's per-item figures (money back, how, when).",
      "results_money": "The Results tab's money records.",
      "results_snapshots": "The Results tab's figures as of each run.",
@@ -1980,7 +2082,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
      "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
      "selfcheck_money": "The money checks' results.",
      "selfcheck_track": "The track record of the self-checks.",
-@@ -192,6 +200,10 @@
+@@ -192,6 +201,10 @@
      "line_links": {"ema_source"},
      "line_handling": {"ema_source"},
  }
@@ -1991,7 +2093,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
  DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
  
  
-@@ -200,6 +212,7 @@
+@@ -200,6 +213,7 @@
          self.show_phi, self.ledger = show_phi, ledger
          self.hidden: frozenset[str] = frozenset()       # the real tables that may not be read, in lower case (_connect)
          self.refused: list[str] = []
@@ -1999,7 +2101,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
  
      def table_ok(self, db: str | None, table: str) -> bool:
          if db == "ledger":
-@@ -216,6 +229,7 @@
+@@ -216,6 +230,7 @@
              return sqlite3.SQLITE_OK
          if action == sqlite3.SQLITE_READ:
              table, col = str(a1 or ""), str(a2 or "")
@@ -2007,7 +2109,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
              if db in (None, "", "temp"):
                  # a WITH table of the query's own, or a real table no column is read from, by the name the query writes: SQLite
                  # names the database (main, ledger) with every column it reads
-@@ -307,8 +321,30 @@
+@@ -307,8 +322,30 @@
          runlog.caught(exc, "ask.query_timer", level="warning")
  
  
@@ -2039,7 +2141,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
      text = str(sql or "").strip().rstrip(";").strip()
      if not text or len(text) > 8000:
          raise ToolError("Send one SELECT query, under 8,000 characters.")
-@@ -333,6 +369,7 @@
+@@ -333,6 +370,7 @@
          cur = conn.execute(text)
          cols = [d[0] for d in cur.description or []]
          rows = cur.fetchmany(limit + 1)
@@ -2047,7 +2149,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
      except (ValueError, UnicodeError):          # text SQLite cannot be handed (a lone surrogate): said, never a failed question
          raise ToolError("The query holds a character that is not text SQLite can read: write it again in plain letters.") from None
      except sqlite3.DatabaseError as exc:
-@@ -353,7 +390,7 @@
+@@ -353,7 +391,7 @@
          timer.cancel()
          conn.close()
      more = len(rows) > limit
@@ -2056,7 +2158,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
  
  
  def tool_schema(args: dict, ctx: dict) -> dict:
-@@ -389,6 +426,7 @@
+@@ -389,6 +427,7 @@
  
  def tool_query(args: dict, ctx: dict) -> dict:
      res = run_sql(args.get("sql"), ctx)
@@ -2064,7 +2166,7 @@ index d21d561e4d67b065072e038c6454dd61d8659383..6d4faaa36077704c303b9251e8abd08e
      res["shown"] = len(res["rows"])
      if res["more"]:
          res["note"] = (f"Only the first {QUERY_ROWS} rows came back: aggregate (GROUP BY) or narrow the query, or put the "
-@@ -406,9 +444,10 @@
+@@ -406,9 +445,10 @@
                                       "behaviour; anything the data holds). What insurers pay, and on which payments, is in "
                                       "the imap_ tables: imap_lines joins lines by line_key, imap_cells by cell_id, and "
                                       "imap_cells joins imap_plans by plan_id. Money is in cents. At most 200 rows come back, "
@@ -2281,6 +2383,29 @@ index 14691ed9f81da84859090daea34639d5a230176c..60d8fb51c79ce057c8785f21e15fb2a4
          return {"pct": pct / 100, "gain_cents": sum(gains) if gains else None, "at_charge_n": sum(1 for c in asked if m.held_to(c, base)[1])}
      return {
          "list_name": _plain(on[0]["list_name"], on[0]["base"]) if on[0]["list_name"] else on[0]["short_name"],
+diff --git a/remitwatch/results.py b/remitwatch/results.py
+index 370c033c455d218e2fc84191bbc63b338f5eee35..c1d5b8c3bfc189cd04bb0a49e28827eb7108833e 100644
+--- a/remitwatch/results.py
++++ b/remitwatch/results.py
+@@ -2799,6 +2799,9 @@
+     month_rows = [dict(month=m, **rates(totals[m])) for m in months]
+     by_group = _rate_table(base["group"])
+     by_family = _rate_table(base["family"])
++    shown = {r["key"] for r in by_group}
++    small = [r for r in base["group"] if r[1] not in shown]        # the payers the table's length leaves out, counted together
++    rest = dict(n=len({r[1] for r in small}), **rates([sum(r[2 + i] for r in small) for i in range(4)]))
+     markers = []
+     for mk in fix_rows:
+         m0 = str(mk["date"])[:7]
+@@ -2807,7 +2810,7 @@
+         bsum = [sum(r[2 + i] for r in before) for i in range(4)]
+         asum = [sum(r[2 + i] for r in after) for i in range(4)]
+         markers.append(dict(mk, before=rates(bsum), after=rates(asum)))
+-    out = {"months": month_rows[-24:], "by_group": by_group, "by_family": by_family, "markers": markers,
++    out = {"months": month_rows[-24:], "by_group": by_group, "by_group_rest": rest, "by_family": by_family, "markers": markers,
+            "reasons": base.get("reasons") or {}, "newest_835": base.get("newest"),
+            "definition": ("A line is answered when the payer processed its claim, and denied when the payer allowed and paid "
+                           "nothing on it. Months are payment months.")}
 diff --git a/remitwatch/store.py b/remitwatch/store.py
 index b83f45a84922312f01085654c83f9b8b326234f3..f8397c02da103d1ff1669dc440c54b1a43d0698b 100644
 --- a/remitwatch/store.py
@@ -3086,7 +3211,7 @@ index dbb3a905a76ae9ad11669c324caf74f5a437ab78..1207684ef399aab5c07fe50a96fec73e
    has('plan_row_no_one_price', code(/data-code="11305"/), 'no one price: $70.00 on 12 lines, $80.00 on 10');
    hasNot('plan_most_money_only', s.html, 'data-code="11200"');
 diff --git a/tests/test_ask_collections.py b/tests/test_ask_collections.py
-index 7a87543b22688f58c57540dda0bdb18b97554c29..5788fbb5f56cc5d5f44cfb12b79e135bdfa8bcfd 100644
+index 7a87543b22688f58c57540dda0bdb18b97554c29..f4f18375100ae4edd6f34536a134142f7d1b7049 100644
 --- a/tests/test_ask_collections.py
 +++ b/tests/test_ask_collections.py
 @@ -22,7 +22,7 @@
@@ -3108,6 +3233,15 @@ index 7a87543b22688f58c57540dda0bdb18b97554c29..5788fbb5f56cc5d5f44cfb12b79e135b
      assert "totals" not in got and "months" not in got and got["ar"]["by_party"][0]["total"] == 200.0
      assert got["ar"]["window_words"] == c["ar"]["window_words"]
  
+@@ -643,7 +644,7 @@
+     calls = [("collections", {}), ("collections", {"by": "payer"}), ("collections", {"from": "2026-09", "to": "2026-11"})]
+     results, fake = ask(site, calls)
+     assert all(not err for err, _got in results)
+-    seen = json.dumps(fake.sent)
++    seen = fake.seen()
+     for s in SECRETS:
+         assert s not in seen, s
+     for _err, got in results:
 diff --git a/tests/test_ask_insurers.py b/tests/test_ask_insurers.py
 index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f1317d3d4 100644
 --- a/tests/test_ask_insurers.py
@@ -4369,9 +4503,18 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
                           ("Aetna", "takes the insurers tool's inputs"), (["Aetna"], "takes the insurers tool's inputs"), (7, "takes the insurers tool's inputs")):
          out, err = api_chat.run_tool("make_document", {"format": "docx", "title": "T", "blocks": [{"insurers": block}]}, {"files": [], "blind": None})
 diff --git a/tests/test_ask_items.py b/tests/test_ask_items.py
-index 361386c44f67059c701370ee591778dabdfd2851..9293dbcc9a424d0a5c27f53c3aa27bef6cc9c5f9 100644
+index 361386c44f67059c701370ee591778dabdfd2851..14caf79b4e0556c4b76d9c19d90caf0fc9b22127 100644
 --- a/tests/test_ask_items.py
 +++ b/tests/test_ask_items.py
+@@ -111,7 +111,7 @@
+     site.mp.setattr(site.chat, "_client", lambda: fake)
+     r = site.c.post("/api/chat", json={"messages": [{"role": "user", "text": question}]}, headers=dict(H, **(headers or {})))
+     assert r.status_code == 200, r.text
+-    return tool_results(fake.sent), json.dumps(fake.sent)
++    return tool_results(fake.sent), fake.seen()
+ 
+ 
+ def one(site, name, args, headers=None):
 @@ -210,6 +210,17 @@
      assert not leaks(got, ("ORCHARD", "LEE", "CB0000301", "4821", "2026", "(ROW 2)")), got
  
@@ -4410,7 +4553,7 @@ index 361386c44f67059c701370ee591778dabdfd2851..9293dbcc9a424d0a5c27f53c3aa27bef
                                "verdict_text": plant, "condition": plant, "evidence": {"answered": 25, "paid": 1, "reasons": [[plant, 3]]},
                                "evidence_text": [plant], "as_of": "2026-12-01T00:00:00+00:00", "sources": []}]
 diff --git a/tests/test_ask_money.py b/tests/test_ask_money.py
-index 58b317c5da2a6a929ca5f9c93da9fe2880adf8c9..79de5647b78b247941edef6513a5cdf6ed27ab35 100644
+index 58b317c5da2a6a929ca5f9c93da9fe2880adf8c9..1667ad34065089d75debed588392aaf1a67f9caf 100644
 --- a/tests/test_ask_money.py
 +++ b/tests/test_ask_money.py
 @@ -380,11 +380,43 @@
@@ -4457,6 +4600,15 @@ index 58b317c5da2a6a929ca5f9c93da9fe2880adf8c9..79de5647b78b247941edef6513a5cdf6
  def test_money_held_back_is_the_details_chart_by_month_and_reason(pay_site):
      vol = pay_site.c.get("/api/volume").json()
      got = pay_site.run("payments", {"view": "held_back", "from": "2000-01", "to": "2099-12"})
+@@ -708,7 +740,7 @@
+         results = tool_results(fake.sent)
+         assert len(results) == len(calls) and not any(err for err, _out in results), results
+         # all that was sent but the API's own beta header: its name holds a day, which on 23 Dec 2026 was the day of a payment here too
+-        seen = json.dumps([{k: v for k, v in sent.items() if k != "betas"} for sent in fake.sent])
++        seen = fake.seen()
+         leaked = [s for s in w.secrets if s in seen]
+         assert leaked == [], (host, leaked)
+         # each answer is built from the module's own fields: no item id, claim id, takeback reference, note or date key,
 @@ -741,9 +773,9 @@
  BAD = [("payments", {"view": "nope"}), ("payments", {"view": "held_back", "from": "March"}),
         ("payments", {"view": "payments_by_month", "to": "2026-13"}), ("payments", {"view": "fees", "payer": "x" * 300}),
@@ -4598,7 +4750,7 @@ index 1897ad65ce7f464a322dfa012b9b36a7946b7224..cd44cd0f65eeafc2c72f7af68d1d7622
 +        assert all(col in have[t] for t, col in joined if t in have), (table, joined)
 +    assert "paid_units" in ask_query.TABLES["lines"]
 diff --git a/tests/test_ask_rates.py b/tests/test_ask_rates.py
-index 104e7cca2c63fe5c4216214a69555d3a1e1e0a33..072a72fe37a22ea50361e51b8648bb69fa12695a 100644
+index 104e7cca2c63fe5c4216214a69555d3a1e1e0a33..c1460a867b0926f6154d45d969e5f6bd491488b4 100644
 --- a/tests/test_ask_rates.py
 +++ b/tests/test_ask_rates.py
 @@ -464,6 +464,48 @@
@@ -4676,8 +4828,39 @@ index 104e7cca2c63fe5c4216214a69555d3a1e1e0a33..072a72fe37a22ea50361e51b8648bb69
                                  "for_the_owner_dollars": d(r["owner_cents"]), "all_dollars": d(r["shortfall_cents"])} for r in payers]
      assert got["by_rendering_provider"] == [{"provider": NAMES[r["npi"]], "type": r["tier"], "findings": r["findings"],
                                               "dollars": d(r["shortfall_cents"])} for r in provs]
+@@ -644,7 +687,7 @@
+     assert len(results) == len(ALL_CALLS) and not any(err for err, _ in results), results
+     found = WORLD_SECRETS.findall(json.dumps([r for _, r in results]).upper())
+     assert not found, found
+-    sent = json.dumps(fake.sent).upper()
++    sent = fake.seen().upper()
+     for secret in ("PATIENT0", "PATIENT2", "TWICE", "TINA", "CB0000", ANN, BOB, GROUP, "2026-03-02", "2026-03-24", "2026-05-01"):
+         assert secret not in sent, secret
+ 
+@@ -666,7 +709,7 @@
+     assert not any(err for err, _ in results), results
+     assert results[0][1]["rows"] and results[-2][1]["answers"][0]["paid_lines"] == 25
+     assert not re.search(r"\d{4}-\d\d-\d\d", json.dumps([r for _, r in results]))
+-    sent = json.dumps(fake.sent).upper()
++    sent = fake.seen().upper()
+     for secret in PATIENT_SECRETS + ("SAMPLE", "CB0000", "M0000", "PC30", NPI, "2026-04-01", "2026-04-15"):
+         assert secret not in sent, secret
+ 
+diff --git a/tests/test_ask_status.py b/tests/test_ask_status.py
+index 9f551def9ce6c20131df86936dd9d9a9d074c78b..de6c4d5702b8731f615e97b5b41117f7ff06f3ec 100644
+--- a/tests/test_ask_status.py
++++ b/tests/test_ask_status.py
+@@ -533,7 +533,7 @@
+     results = tool_results(fake.sent)
+     assert len(results) == len(calls) and not any(err for err, _out in results), [o for e, o in results if e]
+     shown = json.dumps([out for _err, out in results])
+-    seen = json.dumps(fake.sent)
++    seen = fake.seen()
+     for secret in _secrets():          # as the store and EMA write them (a lowercase 'example' is a word in a rule's sentence)
+         assert secret not in shown, secret
+         assert secret not in seen, secret
 diff --git a/tests/test_chat.py b/tests/test_chat.py
-index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce4843def2db 100644
+index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da82f39d9a4 100644
 --- a/tests/test_chat.py
 +++ b/tests/test_chat.py
 @@ -24,9 +24,8 @@
@@ -4692,7 +4875,28 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
  
  
  def tool_use(name, args, i="tu1"):
-@@ -407,7 +406,7 @@
+@@ -53,6 +52,11 @@
+                                       cache_creation_input_tokens=0)
+         return types.SimpleNamespace(content=content, stop_reason=stop, usage=usage)
+ 
++    def seen(self) -> str:
++        """All the model was sent, as one text to look for a patient's data in: but for the API's own switches ("betas"), whose names end in
++        a day that is an invented payment's day too on some days of the year."""
++        return json.dumps([{k: v for k, v in sent.items() if k != "betas"} for sent in self.sent])
++
+ 
+ def tool_results(sent):
+     """Every tool result the model was shown, parsed: [(is_error, result)]."""
+@@ -296,7 +300,7 @@
+     item = results[3][1]
+     assert item["id"] == fid and {"type", "category", "payer", "code", "dollars", "state", "days_left", "last_day_days",
+                                    "verdict", "next_step", "history"} <= set(item)
+-    seen = json.dumps(fake.sent).upper()
++    seen = fake.seen().upper()
+     for secret in PATIENT_SECRETS:
+         assert secret not in seen, secret
+     assert "CB0000" not in seen                      # the claim ids of the invented store
+@@ -407,7 +411,7 @@
      out, results = _document(site, "docx", BLOCKS)
      (f,) = out["files"]
      assert f["name"] == "Work_now_by_payer.docx" and f["mime"].endswith("wordprocessingml.document")
@@ -4701,10 +4905,22 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
      doc = Document(io.BytesIO(base64.b64decode(f["b64"])))
      words = [p.text for p in doc.paragraphs]
      assert "Work now by payer" in words and "Six items, $705.60." in words and "One" in words
-@@ -427,6 +426,25 @@
+@@ -427,6 +431,37 @@
      assert rows[2][0].startswith("'=") and rows[2][2].startswith("'@") and rows[3][0] == "'-5 is text" and rows[3][2] == -12.5
  
  
++def test_dollars_in_a_workbook_look_like_dollars_and_stay_numbers(site):
++    """$1,234.50 in a report's own table stood in its workbook as 1234.5, and nobody could say of what."""
++    import openpyxl
++    rows = [["$1,234.50", "-$12.00", "$3", "45.00", "12"], ["$0.05", "about $40", "'$5", "$1,2x", ""]]
++    out, _results = _document(site, "xlsx", [{"heading": "What is open"}, {"table": {"columns": list("abcde"), "rows": rows}}])
++    ws = openpyxl.load_workbook(io.BytesIO(base64.b64decode(out["files"][0]["b64"])))["What is open"]
++    cells = [[(c.value, c.number_format) for c in r] for r in ws.iter_rows(min_row=2)]
++    cents, whole = '"$"#,##0.00', '"$"#,##0'
++    assert cells[0] == [(1234.5, cents), (-12.0, cents), (3.0, whole), (45.0, "General"), (12.0, "General")]
++    assert cells[1] == [(0.05, cents), ("about $40", "General"), ("'$5", "General"), ("$1,2x", "General"), (None, "General")]
++
++
 +def test_a_workbooks_words_are_on_a_sheet_of_notes_after_its_tables(site):
 +    """A workbook was its tables alone: the months they are of, what was left out and the caution beside a figure were lost with
 +    the paragraphs, and it is the file that gets passed around."""
@@ -4727,7 +4943,7 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
  def test_a_csv_of_the_tables(site):
      out, _results = _document(site, "csv", BLOCKS)
      (f,) = out["files"]
-@@ -436,9 +454,18 @@
+@@ -436,9 +471,18 @@
  
  
  def test_a_pdf_of_the_figures(site):
@@ -4747,7 +4963,25 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
  
  
  @pytest.mark.parametrize("fmt,blocks", [("docx", []), ("xlsx", [{"paragraph": "no table"}]), ("csv", [{"heading": "x"}]),
-@@ -1439,6 +1466,165 @@
+@@ -735,7 +779,7 @@
+     assert "patient payments are not in it" in got["basis"]
+     # the instructions say what the data holds, so a person's name is looked up before anything is refused
+     assert "every clinician's production and collections" in fake.sent[0]["system"]
+-    seen = json.dumps(fake.sent).upper()
++    seen = fake.seen().upper()
+     assert "PATIENT0" not in seen and "TWICE" not in seen          # the invented patients of that store
+ 
+ 
+@@ -848,7 +892,7 @@
+     wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(f["b64"])))
+     rows = list(wb[wb.sheetnames[0]].iter_rows(values_only=True))
+     assert rows[0][:4] == ("Finding type", "Category", "Payer", "Code") and len(rows) - 1 == want["n"]
+-    seen = json.dumps(fake.sent)
++    seen = fake.seen()
+     assert "CB0000" not in seen                     # the claim ids are in the file, never in what the model saw
+ 
+ 
+@@ -1439,6 +1483,165 @@
      assert "Spoke with ZYXBOURNE paid in EMA" in xml
  
  
@@ -4913,7 +5147,7 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
  @pytest.mark.parametrize("kind", HOSTS)
  def test_the_documents_listed_items_are_the_worklists_own_count(kind, world, monkeypatch, tmp_path):
      """The model was told a list block's items with a query block's rows added (6 + 2 = 8 against the Worklist's 6), and
-@@ -1451,7 +1637,7 @@
+@@ -1451,7 +1654,7 @@
          {"list": {"list": "work_now"}}, {"query": {"sql": "SELECT 1 AS a UNION ALL SELECT 2"}}]}, {"files": []})
      assert not err, out
      assert (out["listed"]["items"], out["listed"]["dollars"], out["listed"]["capped_at"]) == (counted["items"], counted["dollars"], None)
@@ -4922,14 +5156,15 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
      many = (f"WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < {site.chat.MAX_ROWS - counted['items']}) "
              "SELECT i FROM r")
      out2, err2 = site.chat.run_tool("make_document", {"format": "csv", "title": "Work now", "blocks": [
-@@ -1850,10 +2036,66 @@
+@@ -1850,10 +2053,114 @@
      assert [(m["month"], m["answered_lines"], m["denied_lines"], m["line_rate"], m["dollar_rate"]) for m in months] == \
          [(m["month"], m["answered"], m["denied"], m["line_rate"], m["dollar_rate"]) for m in want]
      assert got["denials"]["definition"] == page["denials"]["definition"]
-+    # a payer's own counts are of every month read, and each row says which: a report of the last 12 months printed them as its own
++    # a payer's own counts are of the months it answered in, and each row says which: a report of the last 12 months printed them as its own
 +    payers = got["denials"]["by_payer_group"]
-+    assert payers and all(p["months_of_payments"] == {"from": want[-1]["month"], "to": want[0]["month"]} for p in payers)
-+    assert "give the months with them" in got["denials"]["by_payer_group_words"]
++    assert payers and [(p["payer"], p["months_of_payments"]) for p in payers] == \
++        [(g["key"], {"from": g["months"][0]["month"], "to": g["months"][-1]["month"]}) for g in page["denials"]["by_group"]]
++    assert "give the months with them" in got["denials"]["by_payer_group_words"] and "smaller_payers_left_out" not in got["denials"]
      assert got["roi"].get("basis") == page["roi"].get("basis") and "rows" in got["hours"]
      assert [r["key"] for r in got["hours"]["rows"]] == [r["key"] for r in page["hours"]["rows"]]
  
@@ -4956,6 +5191,28 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
 +    assert "by_payer_group" not in none and "by_payer_group_words" not in none and site.chat._denials(None)
 +
 +
++def test_each_payers_months_are_its_own_and_every_payer_of_the_table_is_given(site):
++    """One payer's year stood as the file's two years, and the payers after the tenth were left out without a word: a supplement plan that
++    pays second, asked about by name, was one of them."""
++    page = _page_of(12, 25, "2026-12-20")
++    late = _page_of(27, 7, "2026-12-20")["by_group"][0]                                   # March to September 2026 alone
++    page["by_group"] += [dict(late, key=f"Sampleline {i:02d}") for i in range(11)]
++    page["by_group_rest"] = {"n": 3, "answered": 40, "denied": 4, "line_rate": 0.1, "dollar_rate": 0.2, "billed_cents": 100000, "denied_cents": 20000}
++    got = site.chat._denials(page)
++    rows = got["by_payer_group"]
++    assert [r["payer"] for r in rows] == ["Testcare Health"] + [f"Sampleline {i:02d}" for i in range(11)]
++    assert rows[0]["months_of_payments"] == {"from": "2024-12", "to": "2026-12"}
++    assert all(r["months_of_payments"] == {"from": "2026-03", "to": "2026-09"} for r in rows[1:])
++    assert ["last_six_months" in r for r in rows] == [True] * site.chat.SIX_MONTHS_OF + [False] * 2       # (as many as the page shows)
++    assert got["smaller_payers_left_out"] == {"payers": 3, "answered_lines": 40, "denied_lines": 4, "line_rate": 0.1}
++    assert "as first or as second insurer" in got["by_payer_group_words"] and "with query" in got["by_payer_group_words"]
++    # a payer with a row but no month (a record of another version) has no months to name; a table with nothing left out says nothing
++    (bare,) = site.chat._denials(dict(page, by_group=[{"key": "Testcare Health", "answered": 5, "denied": 1}],
++                                      by_group_rest={"n": 0, "answered": 0}))["by_payer_group"]
++    assert bare["months_of_payments"] is None and bare["answered_lines"] == 5
++    assert "smaller_payers_left_out" not in site.chat._denials(dict(page, by_group_rest={"n": 0, "answered": 0}))
++
++
 +def test_a_payers_refusals_of_the_last_12_full_months_stand_beside_those_of_all_months(site):
 +    """A report of the last 12 months printed the refusals of all 23 months on file under its heading."""
 +    def year(*page) -> dict | None:
@@ -4969,6 +5226,31 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..fa4c9a2537611961d113fce24880ce48
 +    assert year(12, 3, "") is None and year(12, 3, "2026-13-01") is None                         # (a day no calendar holds)
 +    from remitwatch.insights import fee_months
 +    assert fee_months("2026-12-20") == ("2025-12", "2026-11")                                    # the Insurers page's own months
++
++
++def test_what_was_lost_says_what_it_counts(site):
++    """$39.10 was given as all that was lost to a deadline: the tab counts only what expired while it was in Work now."""
++    got, err = site.chat.run_tool("results", {"part": "lost"}, {"files": []})
++    assert not err and "while they were in Work now" in got["lost"]["words"] and "part='scoreboard' (lost_dollars)" in got["lost"]["words"]
++    board, err = site.chat.run_tool("results", {"part": "scoreboard"}, {"files": []})
++    assert not err and "lost_dollars" in board["scoreboard"]                                    # (the field the words send to)
++
++
++def test_the_lists_say_what_their_dollars_are(site):
++    """An item's dollars are the payer's usual allowed amount, the patient's part in it: a count and a list gave them with no word of it."""
++    from remitwatch.api_ema import BASIS
++    assert "the patient's part included" in BASIS["shortfall"]
++    for tool, args in (("count", {"list": "work_now"}), ("list_items", {"list": "work_now", "limit": 2}), ("count", {"list": "expired"})):
++        got, err = site.chat.run_tool(tool, args, {"files": []})
++        assert not err and got["dollars_basis"] == BASIS["shortfall"], (tool, args)
++
++
++def test_the_instructions_name_both_parts_of_a_gain_and_what_is_still_open(site):
++    words = site.chat.system_prompt()
++    assert "how much of it the insurer would pay and how much patients would" in words and "use insurers with view prices" in words
++    assert "unless its deadline_basis names a longer window for some plans" in words and "say beside it what still can" in words
++    tool = next(t for t in site.chat.TOOLS if t["name"] == "make_document")
++    assert "it writes its own heading and its own notes on how to read it, so put none before it" in tool["description"]
 +
 +
 +def test_one_part_of_the_results_tab_is_given_alone(site):
@@ -5161,6 +5443,37 @@ index 552da528f1170209c55f1eb1098fe668eb9f1bb8..eea213997b25a260261d71ecd7ad6844
          saved.append(_press(db, fid, status="in_progress"))
          return out
      monkeypatch.setattr(hindsight, "_acted_since", reads)
+diff --git a/tests/test_results.py b/tests/test_results.py
+index 6cb59e0489c2e1863b2669322e3d016e449cfc0d..0293304f6d5e0888cef64f25da87b231b89a9822 100644
+--- a/tests/test_results.py
++++ b/tests/test_results.py
+@@ -610,6 +610,26 @@
+     assert results.refresh(store.conn, today=TODAY)["changed"]
+ 
+ 
++def test_the_payers_the_denial_table_leaves_out_are_counted(store):
++    """The table holds the 25 payers with the most lines: at a practice with 74, nothing said that 49 were left out."""
++    c = store.conn
++    c.execute("DELETE FROM transactions")
++    c.execute("INSERT INTO transactions(transaction_key, payment_date) VALUES ('t1', '2026-06-10')")
++    group = [["2026-05", f"Payer {i:02d}", 100 - i, 10, 100000, 5000] for i in range(28)] + [["2026-06", "Payer 27", 3, 1, 20000, 1000]]
++
++    def table(rows: list) -> dict:
++        results._set_meta(c, results.DENIALS_KEY, {"rev": f"{results.VERSION}|2026-06-10|1", "clinicians": [],
++                                                  "base": {"newest": "2026-06-10", "group": rows, "family": [], "reasons": {}}})
++        return results._denials(c, "2026-06-11", [])[0]
++    out = table(group)
++    assert [g["key"] for g in out["by_group"]] == [f"Payer {i:02d}" for i in range(25)]
++    assert out["by_group_rest"] == {"n": 3, "answered": 75 + 74 + 73 + 3, "denied": 31, "billed_cents": 320000, "denied_cents": 16000,
++                                    "line_rate": round(31 / 225, 4), "dollar_rate": 0.05}
++    assert sum(g["answered"] for g in out["by_group"]) + out["by_group_rest"]["answered"] == sum(m["answered"] for m in out["months"])
++    few = table(group[:4])["by_group_rest"]
++    assert few["n"] == few["answered"] == 0 and few["line_rate"] is None
++
++
+ def test_an_item_that_expires_in_work_now_is_lost_to_its_deadline_with_its_dollars(store):
+     fid, _ = denial(store, appeal_deadline="2026-05-01")
+     run(store, today="2026-04-20")
 diff --git a/tests/test_story.py b/tests/test_story.py
 index e0580f395529d3869906b0ca0b8c475b56ece02b..a9dcac9efdbb4ba148167e1191427b4153f228bd 100644
 --- a/tests/test_story.py
