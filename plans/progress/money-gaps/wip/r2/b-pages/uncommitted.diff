@@ -1,0 +1,1204 @@
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..ce1bbf48711e2f507cc37bb0c5fdd48a1f420604 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -1347,14 +1347,19 @@
+              patient_of: str | None = None, kind: str | None = None, live: bool = False, paid_days: int = 0, min_dollars: int = 0, *,
+              ema: str | None = None, state: str | None = None, ema_outcome: str | None = None, source: str | None = None,
+              today: str | None = None, owner: str | None = None, pattern: str | None = None, family: str | None = None,
+-             flag: str | None = None):
++             flag: str | None = None, figure: str | None = None):
+     """The WHERE clause every list, count and export shares. `owner`: 'out' leaves the owner's work out (the billers'
+     counts and money), 'only' keeps nothing else (the owner's own line and its list); detect.OWNER_WORK_SIGNALS says which
+     items those are. The category 'owner' stands for every item of the owner's work whatever its own category, so the
+     Worklist and the Contracts page can list them after the claims. `family`: the services (family_names; an unknown
+     name is a 400). `flag`: the flags (remitwatch.flags: 'out' hides every flagged item, 'only' keeps nothing else, a
+-    flag's key keeps that kind alone; an unknown one is a 400)."""
++    flag's key keeps that kind alone; an unknown one is a 400). `figure`: the items one figure of Who & what or Payers &
++    rates counts (_figure_sql)."""
+     where, params = [], []
++    if figure:
++        behind, theirs = _figure_sql(figure)
++        where.append(behind)
++        params += theirs
+     fam = _family_sql(family, _columns()) if family is not None else None
+     if fam is not None:
+         where.append(fam[0])
+@@ -1963,14 +1968,17 @@
+              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
+              owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
+              pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+-             flags_last: int = Query(0, ge=0, le=1), request: Request = None, _: str = Depends(require_auth)):
++             flags_last: int = Query(0, ge=0, le=1), figure: Optional[str] = Query(None, max_length=1500),
++             request: Request = None, _: str = Depends(require_auth)):
+     """A list. sort: likely (the default the pages open on: remitwatch.flags, the likeliest win first, then dollars, then the
+     day due; flagged items last), value, shortfall, deadline, payer_money, payer, date, paid, sent. owner_last: the owner's
+     work after every item a biller works; flags_last: flagged items after every unflagged one in any order (Today's plan
+-    lists). flag: the flags filter (remitwatch.flags). Each item carries its flags, its one press and its chance in words."""
++    lists). flag: the flags filter (remitwatch.flags). figure: the items one figure of Who & what or Payers & rates counts
++    (_figure_sql); the answer's `parts` then split the list's total as those pages do. Each item carries its flags, its one
++    press and its chance in words."""
+     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
+                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
+-                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
++                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag, figure=figure)
+     own = owner_work_sql()
+     delta, each = _pattern_cents(w, params, deadline)
+     # the last day the money can be asked for (_last_day): an item past our target and inside the payer's own limit sorts
+@@ -2028,6 +2036,8 @@
+         r["owner_work"] = r.get("signal") in OWNER_WORK_SIGNALS        # the page draws it under "For the owner"
+     cents = (total["shortfall_cents"] or 0) + delta if total["n"] else total["shortfall_cents"]
+     out = {"total": total["n"], "shortfall_cents": cents, "items": data}
++    if figure:
++        out["parts"] = _figure_split(figure, w, params)
+     billers = f"{w}{' AND' if w else ' WHERE'} NOT {own}"
+     if sort == "payer_money":
+         # each payer's count and dollars in the whole list (not the rows shown), for the group's own line: with the owner's
+@@ -2048,6 +2058,7 @@
+ 
+ SKIN_CSV_COLUMN = "Skin substitute"         # the Skin substitute label's column in both exports: product, application or blank
+ FLAGS_CSV_COLUMN = "Flags"                  # the flags' column in both exports: their labels (remitwatch.flags), or blank
++PART_CSV_COLUMN = "Open or expired"         # in the export of a figure of Who & what or Payers & rates: Open, Expired or blank
+ 
+ 
+ def _csv_cell(v: Any) -> Any:
+@@ -2070,11 +2081,13 @@
+                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
+                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
+                  owner: Optional[str] = Query(None, pattern="^(only|out)?$"), pattern: Optional[str] = Query(None, max_length=1000),
+-                 family: Optional[str] = None, flag: Optional[str] = None, request: Request = None, _: str = Depends(require_auth)):
++                 family: Optional[str] = None, flag: Optional[str] = None, figure: Optional[str] = Query(None, max_length=1500),
++                 request: Request = None, _: str = Depends(require_auth)):
+     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
+                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
+-                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag)
+-    data = _with_skin(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
++                         source=source, owner=owner or None, pattern=pattern, family=family, flag=flag, figure=figure)
++    part = f', {_figure_part_sql(figure)} "{PART_CSV_COLUMN}"' if figure else ""
++    data = _with_skin(rows(f"SELECT {_finding_cols()}{part} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
+     for r in data:
+         # the flags in their labels (remitwatch.flags), never the stored keys
+         r[FLAGS_CSV_COLUMN] = ", ".join(flags.LABELS[k] for k in flags.keys_of(r))
+@@ -3359,22 +3372,22 @@
+ def payers(_: str = Depends(require_auth)):
+     """Each payer's findings and dollars. Open is the billers' open money; the owner's open work (a contract question, a
+     payment vendor's fees: detect.OWNER_WORK_SIGNALS) is its own column, never added into it. What expired is still
+-    open there, since nobody closed it: expired_cents is that part of the open money."""
+-    own, gone = owner_work_sql(), f"{_state_expr(_columns())}='expired'"
+-    return rows(f"""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
+-                           SUM(CASE WHEN status='open' AND NOT {own} THEN shortfall_cents ELSE 0 END) open_cents,
+-                           SUM(CASE WHEN status='open' AND NOT {own} AND {gone} THEN shortfall_cents ELSE 0 END) expired_cents,
+-                           SUM(CASE WHEN status='open' AND {own} THEN shortfall_cents ELSE 0 END) owner_cents
+-                    FROM findings WHERE category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0
+-                    GROUP BY payer_group, payer_kind ORDER BY shortfall_cents DESC""")
++    open there, since nobody closed it: expired_cents is that part of the open money, which the page takes off its Open
++    and draws beside it. The rows go by what is left (Open as the page draws it), then by every dollar."""
++    return rows(f"""SELECT payer_group, payer_kind, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents, {_open_columns('payers')}
++                    FROM findings WHERE {FIGURE_BASE['payers']}
++                    GROUP BY payer_group, payer_kind ORDER BY open_cents - expired_cents DESC, shortfall_cents DESC""")
+ 
+ 
+ @app.get("/api/providers")
+ def providers(_: str = Depends(require_auth)):
+-    return rows("""SELECT f.rendering_provider_npi npi, MAX(COALESCE(p.name, f.rendering_provider_name)) name, MAX(p.tier) tier, COUNT(*) findings, SUM(f.shortfall_cents) shortfall_cents
+-                   FROM findings f LEFT JOIN providers p ON p.npi=f.rendering_provider_npi
+-                   WHERE f.category IN ('downcoding','bundling','denial','underpayment') AND f.rendering_provider_npi IS NOT NULL AND COALESCE(f.stale,0)=0
+-                   GROUP BY f.rendering_provider_npi ORDER BY shortfall_cents DESC""")
++    """Each rendering clinician's findings and dollars, split and ordered as the payers' are."""
++    return rows(f"""SELECT f.npi, COALESCE(p.name, f.name) name, p.tier, f.findings, f.shortfall_cents, f.open_n, f.open_cents,
++                           f.expired_n, f.expired_cents, f.owner_n, f.owner_cents
++                    FROM (SELECT rendering_provider_npi npi, MAX(rendering_provider_name) name, COUNT(*) findings, SUM(shortfall_cents) shortfall_cents,
++                                 {_open_columns('providers')}
++                          FROM findings WHERE {FIGURE_BASE['providers']} GROUP BY rendering_provider_npi) f
++                    LEFT JOIN providers p ON p.npi=f.npi ORDER BY f.open_cents - f.expired_cents DESC, f.shortfall_cents DESC""")
+ 
+ 
+ @app.get("/api/ratebook")
+@@ -3878,16 +3891,10 @@
+     return {r["npi"]: r["name"] for r in rows("SELECT npi, name FROM providers")} if has_table("providers") else {}
+ 
+ 
+-@app.get("/api/breakdown")
+-def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "downcoding", status: str = "active",
+-              payer: Optional[str] = None, provider: Optional[str] = None, plan: Optional[str] = None, code: Optional[str] = None,
+-              year: Optional[str] = None, month_from: Optional[str] = None, month_to: Optional[str] = None, signal: Optional[str] = None,
+-              limit: int = Query(400, le=2000), request: Request = None, _: str = Depends(require_auth)):
+-    """Findings grouped by one or two dimensions, with the number of billed lines behind them where the store has it,
+-    so every count comes with a rate (findings per 100 lines). Lines billed by clinician are how busy each clinician
+-    is, so when an owner's password is set they are left out unless it came with the request."""
+-    if dim not in DIMS or (dim2 and dim2 not in DIMS) or family not in FAMILY or dim == dim2:
+-        raise HTTPException(400, "unknown dimension or family")
++def _who_where(family: str, status: str, payer: Optional[str], provider: Optional[str], plan: Optional[str], code: Optional[str],
++               year: Optional[str], month_from: Optional[str], month_to: Optional[str], signal: Optional[str]) -> tuple[list, list, list, list]:
++    """What Who & what counts for one choice of its filters: the conditions on the findings and their values, then those on
++    the lines billed. Its figures (breakdown) and the lists behind them (_figure_sql) both read these."""
+     fwhere, ewhere = [FAMILY[family][0], "month IS NOT NULL", "COALESCE(stale,0)=0"], [FAMILY[family][1]]
+     fparams: list[Any] = []
+     eparams: list[Any] = []
+@@ -3907,19 +3914,31 @@
+         fwhere.append("month>=?"); fparams.append(month_from); ewhere.append("month>=?"); eparams.append(month_from)
+     if month_to:
+         fwhere.append("month<=?"); fparams.append(month_to); ewhere.append("month<=?"); eparams.append(month_to)
++    return fwhere, fparams, ewhere, eparams
++
++
++@app.get("/api/breakdown")
++def breakdown(dim: str = "payer", dim2: Optional[str] = None, family: str = "downcoding", status: str = "active",
++              payer: Optional[str] = None, provider: Optional[str] = None, plan: Optional[str] = None, code: Optional[str] = None,
++              year: Optional[str] = None, month_from: Optional[str] = None, month_to: Optional[str] = None, signal: Optional[str] = None,
++              limit: int = Query(400, le=2000), request: Request = None, _: str = Depends(require_auth)):
++    """Findings grouped by one or two dimensions, with the number of billed lines behind them where the store has it,
++    so every count comes with a rate (findings per 100 lines). Lines billed by clinician are how busy each clinician
++    is, so when an owner's password is set they are left out unless it came with the request."""
++    if dim not in DIMS or (dim2 and dim2 not in DIMS) or family not in FAMILY or dim == dim2:
++        raise HTTPException(400, "unknown dimension or family")
++    fwhere, fparams, ewhere, eparams = _who_where(family, status, payer, provider, plan, code, year, month_from, month_to, signal)
+     dims = [dim] + ([dim2] if dim2 else [])
+     fcols = ", ".join(f"{DIMS[d][0]} k{i+1}" for i, d in enumerate(dims))
+     grp = ", ".join(str(i + 1) for i in range(len(dims)))
+-    # what expired is open in every figure here, since nobody closed it: its own part, by the state the lists read
+-    gone = f"(status IN ('open','in_progress','appealed') AND {_state_expr(_columns())}='expired')"
+-    expired = f"COALESCE(SUM({gone}),0) expired_n, COALESCE(SUM(CASE WHEN {gone} THEN shortfall_cents END),0) expired_cents"
+-    data = rows(f"""SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {expired},
+-                           SUM(status IN ('open','in_progress','appealed')) open_n,
+-                           COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') THEN shortfall_cents END),0) open_cents,
++    # what expired is open in every figure here, since nobody closed it: its own part, by the state the lists read. The page
++    # takes it off its Open and draws it beside, and the rows go by their money without it
++    split = _open_columns("who")
++    data = rows(f"""SELECT {fcols}, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {split},
+                            SUM(status='resolved') resolved_n, COALESCE(SUM(CASE WHEN status='resolved' THEN recovered_cents END),0) recovered_cents,
+-                           SUM(status='lost') lost_n, SUM(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL}) live_n,
++                           SUM(status='lost') lost_n, COALESCE(SUM(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL}),0) live_n,
+                            COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL} THEN shortfall_cents END),0) live_cents
+-                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents DESC LIMIT ?""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
++                    FROM findings WHERE {' AND '.join(fwhere)} GROUP BY {grp} ORDER BY cents - expired_cents DESC, cents DESC LIMIT ?""", (_day(0), _day(0)) + tuple(fparams) + (limit,))
+     # denominators: for both dimensions when the exposure table carries them, otherwise for the first only
+     exp_dims = [d for d in dims if DIMS[d][1]]
+     exposure: dict[tuple, dict] = {}
+@@ -3941,7 +3960,7 @@
+         for i, d in enumerate(dims):
+             if d == "provider":
+                 r[f"label{i+1}"] = names.get(r[f"k{i+1}"]) or r[f"k{i+1}"] or "(no rendering provider on the remit)"
+-    totals = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {expired} FROM findings WHERE {' AND '.join(fwhere)}", tuple(fparams))
++    totals = one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents, {split} FROM findings WHERE {' AND '.join(fwhere)}", tuple(fparams))
+     total_lines = one(f"SELECT SUM(lines) lines FROM exposure WHERE {' AND '.join(ewhere)}", tuple(eparams)) if has_table("exposure") else {"lines": None}
+     by_clinician = "provider" in dims or (provider is not None and provider != "")
+     locked = False
+@@ -3970,6 +3989,102 @@
+             "denominator_for": exposure_level, "dims": sorted(DIMS)}
+ 
+ 
++# --------------------------------------------------------------------------- the items behind a figure
++# Who & what ('who') and Payers & rates (its payers and its clinicians) draw every figure in parts: what can still be asked
++# for (Open), what is past every date to ask for it (Expired), and the rest. A click on a figure lists its items
++# (GET /api/findings?figure=): both read the conditions here, so the list always holds what the figure counts.
++FIGURE_BASE = {"payers": "category IN ('downcoding','bundling','denial','underpayment','fees','contract') AND COALESCE(stale,0)=0",
++               "providers": "category IN ('downcoding','bundling','denial','underpayment') AND rendering_provider_npi IS NOT NULL AND COALESCE(stale,0)=0"}
++FIGURE_KEYS = {"payer": "payer_group", "kind": "payer_kind", "npi": "rendering_provider_npi"}      # what a row of Payers & rates stands for
++FIGURE_TAKES = {"who": ("family", "status", "payer", "provider", "plan", "code", "year", "month_from", "month_to", "signal", "keys"),
++                "payers": ("payer", "kind"), "providers": ("npi",)}
++FIGURE_UNREAD = "That figure did not read. Reload the page and click it again."
++
++
++def _still_open(page: str) -> str:
++    """What a page counts as open, what expired with it: nobody has closed it. Who & what counts started and sent items too;
++    Payers & rates the billers' items nobody has started (the owner's work is a column of its own there)."""
++    return "status IN ('open','in_progress','appealed')" if page == "who" else f"(status='open' AND NOT {owner_work_sql()})"
++
++
++def _gone() -> str:
++    return f"COALESCE({_state_expr(_columns())},'')='expired'"
++
++
++def _open_columns(page: str) -> str:
++    """The open items and dollars of a page's rows with what expired in them (open_n, open_cents) and that part alone
++    (expired_n, expired_cents): the page draws Open as the first less the second. On Payers & rates the owner's too."""
++    still = _still_open(page)
++    split = [("open", still), ("expired", f"({still} AND {_gone()})")]
++    if page != "who":
++        split.append(("owner", f"(status='open' AND {owner_work_sql()})"))
++    return ", ".join(f"COALESCE(SUM({cond}),0) {name}_n, COALESCE(SUM(CASE WHEN {cond} THEN shortfall_cents END),0) {name}_cents" for name, cond in split)
++
++
++def _figure_parts(page: str) -> dict[str, tuple[str, list]]:
++    """Each part of a page's figures as one condition with its values: what its columns add up."""
++    still = _still_open(page)
++    parts = {"all": ("1", []), "open": (f"({still} AND NOT {_gone()})", []), "expired": (f"({still} AND {_gone()})", [])}
++    if page != "who":
++        return dict(parts, owner=(f"(status='open' AND {owner_work_sql()})", []))
++    return dict(parts, live=(f"(status IN ('open','in_progress') AND appeal_deadline >= ? AND signal NOT IN {OWNER_WORK_SQL})", [_day(0)]),
++                paid=("status='resolved'", []), lost=("status='lost'", []))
++
++
++def _figure(figure: str) -> dict:
++    """`figure=` read and checked: the page, the part, and what the page was narrowed to (Who & what: the choices it asked
++    /api/breakdown with, and the row's own values as keys, [dimension, value] each). One that does not read is refused in
++    words, never answered with every item."""
++    try:
++        f = json.loads(figure)
++        json.dumps(f, ensure_ascii=False).encode("utf-8")
++    except (ValueError, RecursionError):
++        raise HTTPException(400, FIGURE_UNREAD) from None
++    page = f.get("page") if isinstance(f, dict) else None
++    keys = f.get("keys", []) if isinstance(f, dict) else []
++    fine = (isinstance(page, str) and page in FIGURE_TAKES and set(f) <= {"page", "part", *FIGURE_TAKES[page]}
++            and isinstance(f.get("part"), str) and f["part"] in _figure_parts(page)
++            and all(v is None or isinstance(v, str) for k, v in f.items() if k != "keys")
++            and isinstance(keys, list) and len(keys) <= 2
++            and all(isinstance(k, list) and len(k) == 2 and isinstance(k[0], str) and k[0] in DIMS
++                    and (k[1] is None or isinstance(k[1], str) or (type(k[1]) is int and abs(k[1]) < 10**9)) for k in keys)
++            and (page != "who" or (f.get("family") or "downcoding") in FAMILY))
++    if not fine:
++        raise HTTPException(400, FIGURE_UNREAD)
++    return f
++
++
++def _figure_sql(figure: str) -> tuple[str, list]:
++    """The items a figure counts, as one condition with its values."""
++    f = _figure(figure)
++    if f["page"] == "who":
++        where, params, _lines, _line_params = _who_where(f.get("family") or "downcoding", f.get("status") or "active", *(f.get(k) for k in FIGURE_TAKES["who"][2:-1]))
++        keys = [(DIMS[dim][0], value) for dim, value in f.get("keys", [])]
++    else:
++        where, params = [FIGURE_BASE[f["page"]]], []
++        keys = [(FIGURE_KEYS[k], f[k]) for k in FIGURE_TAKES[f["page"]] if k in f]
++    part, values = _figure_parts(f["page"])[f["part"]]
++    where += [f"({expr}) IS ?" for expr, _value in keys] + [part]       # IS: a row with no value finds the items with none
++    return "(" + " AND ".join(where) + ")", params + [value for _expr, value in keys] + values
++
++
++def _figure_split(figure: str, w: str, params: list) -> dict:
++    """A figure's list in the parts its page draws: the items and dollars of each, and for what was paid back what came."""
++    parts = {k: v for k, v in _figure_parts(_figure(figure)["page"]).items() if k in ("open", "expired", "owner")}
++    parts["paid"] = ("status='resolved'", [])
++    cols = ", ".join(f"COALESCE(SUM({cond}),0) {k}_n, COALESCE(SUM(CASE WHEN {cond} THEN {'recovered_cents' if k == 'paid' else 'shortfall_cents'} END),0) {k}_cents"
++                     for k, (cond, _none) in parts.items())
++    got = one(f"SELECT {cols} FROM findings{w}", tuple(params))
++    return {k: {"n": got[f"{k}_n"], "cents": got[f"{k}_cents"]} for k in parts}
++
++
++def _figure_part_sql(figure: str) -> str:
++    """Which of them an item is, in the page's own words, for the export: Open, Expired, For the owner, or blank."""
++    parts = _figure_parts(_figure(figure)["page"])
++    return "CASE " + " ".join(f"WHEN {parts[k][0]} THEN '{word}'" for k, word in (("open", "Open"), ("expired", "Expired"), ("owner", "For the owner"))
++                              if k in parts) + " ELSE '' END"
++
++
+ # --------------------------------------------------------------------------- one clinician must not show through a total
+ SOLO_SHARE = 0.75       # a count that is three quarters one clinician's lines says how busy that clinician is (the usual dominance rule for published tables)
+ 
+@@ -4873,6 +4988,7 @@
+                                       COALESCE(SUM(CASE WHEN {paid} THEN recovered_cents END),0) recovered_cents,
+                                       SUM(status='lost') lost_n, SUM(({working}) AND NOT {own}) working_n,
+                                       COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') AND NOT {own} THEN shortfall_cents END),0) open_cents,
++                                      COALESCE(SUM(CASE WHEN status IN ('open','in_progress','appealed') AND NOT {own} AND {_gone()} THEN shortfall_cents END),0) expired_cents,
+                                       COALESCE(SUM(CASE WHEN status IN ('open','in_progress') AND appeal_deadline >= ? AND NOT {own} THEN shortfall_cents END),0) live_cents,
+                                       ROUND(AVG(CASE WHEN {paid} AND recovered_date IS NOT NULL THEN julianday(recovered_date) - julianday(payment_date) END)) avg_days
+                                FROM findings WHERE {MONEY} AND status != 'dismissed' AND line_key IS NOT NULL
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index d9d579e8bd2a0aec833d4b542e887733211b5fdc..4a8f762bebcd786f610a09e173fa15c787cf530c 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -12,13 +12,30 @@
+ const DIM_FILTER = {provider:'provider', payer:'payer', plan:'plan', billed_code:'billed_code', paid_code:'code', code_pair:'code_pair', signal:'signal', month:'month',
+   quarter:'quarter', year:'year', modifier:'modifier', pos:'pos', tier:'tier', location:'location', diagnosis:'diagnosis', carc:'carc', payer_kind:'payer_kind',
+   code_category:'code_category', level_drop:'level_drop', action:'actionable', handling:'handling', category:'category', status:'status'};
++// the signals and categories each family's list offers to narrow by (which items a family holds, the server decides: api.py FAMILY)
+ const FAMILY_BASE = {downcoding:{signal:'DOWNCODE_SVC06,DOWNCODE_VS_BILLED,DOWNCODE_CHARGE,DOWNCODE_LEVEL_REDUCED,DOWNCODE_RATE,DOWNCODE_LINE_SWAP,DOWNCODE_LEVEL_DENIED'},
+-  code_change:{signal:'CODE_CHANGED'}, bundling:{category:'bundling'}, denial:{category:'denial'}, underpayment:{category:'underpayment'},
++  code_change:{signal:'CODE_CHANGED,DOWNCODE_SVC06,DOWNCODE_VS_BILLED,DOWNCODE_CHARGE,DOWNCODE_LEVEL_REDUCED,DOWNCODE_RATE,DOWNCODE_LINE_SWAP,DOWNCODE_LEVEL_DENIED'},
++  bundling:{category:'bundling'}, denial:{category:'denial'}, underpayment:{category:'underpayment'},
+   all:{category:'downcoding,bundling,denial,underpayment'}};
+ const pct = (x, d=1) => x==null ? '–' : (100*x).toFixed(d)+'%';
+ const per100 = x => x==null ? '–' : (100*x).toFixed(x<0.01?2:1);
+ const blank = (s, alt) => (s===''||s==null) ? `<span class="muted">${alt||'(none)'}</span>` : esc(s);
+ const statusScope = () => state.status==='all' ? 'active' : state.status;
++// Open and Expired, on Who & what, Payers & rates, the Downcoding panels and Progress by payer. The server's open money holds
++// what expired, since nobody closed it: Open here is the rest, and Expired stands beside it, so the two add up to it.
++const openOf = r => ({n:(r.open_n||0) - (r.expired_n||0), cents:(r.open_cents||0) - (r.expired_cents||0)});
++const PART_LABELS = {all:'Findings', open:'Open', expired:'Expired', live:'Still appealable', paid:'Paid back', lost:'Lost', owner:'For the owner'};
++const OPEN_TH = '<th class="num" title="Can still be asked for">Open</th><th class="num" title="Past every date to ask for it">Expired</th>';
++// a figure that opens the list of its own items. The list is asked for by what the figure counts (api.py _figure_sql), so
++// the two hold the same items. `at`: the row it stands in ('' for the whole table); nothing to list, nothing to press
++const figBtn = (text, n, part, at, who) => n ? `<button class="link" data-part="${part}" data-at="${esc(at)}" aria-label="${esc(`${PART_LABELS[part]}${who ? ', ' + who : ''}: ${text}. List them`)}">${esc(text)}</button>` : esc(text);
++// the list behind a figure, under the tables: its heading says which figure, and `o.all` puts the whole list back
++async function figureList(v, panel, o){
++  panel.innerHTML = `<div class="sec-head"><h2 tabindex="-1">${esc(o.title)}</h2>${o.all ? `<button class="small" data-fig-all>${esc(o.allWords)}</button>` : ''}</div><div></div>`;
++  if(o.all) panel.querySelector('[data-fig-all]').onclick = o.all;
++  if(o.go){ const h = panel.querySelector('h2'); h.focus({preventScroll:true}); h.scrollIntoView({block:'start'}); }
++  await findingsTable(v, panel.lastElementChild, {}, {fixed:{figure:JSON.stringify(o.figure), year:'', status:'all'}, options:o.options});
++}
+ function post(path, body){ return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})}); }
+ 
+ // ---------------------------------------------------------------- header: the health pill and the alert bell
+@@ -80,28 +97,31 @@
+   const ex = state.ex = Object.assign({family:'downcoding', dim:'provider', dim2:'', payer:'', provider:'', plan:'', code:'', from:'', to:'', metric:'n', pick:null}, state.ex||{});
+   const params = {dim:ex.dim, dim2:ex.dim2, family:ex.family, status:statusScope(), year:state.year, payer:ex.payer, provider:ex.provider, plan:ex.plan, code:ex.code, month_from:ex.from, month_to:ex.to};
+   const res = await api('/api/breakdown?'+qs(params));
++  const dims = [ex.dim].concat(ex.dim2 ? [ex.dim2] : []), tot = openOf(res.total);
++  if(dims.includes('provider')) state.provNames = Object.assign({}, state.provNames, Object.fromEntries(res.rows.map(r => { const i = dims.indexOf('provider') + 1; return [r['k'+i], r['label'+i]]; })));
++  if(ex.pick && ex.pick.scope !== state.year + '|' + state.status) ex.pick = null;           // another year or status since: that figure is off the page
+   if(res.rates_locked && state.ownerKey && typeof pvForget === 'function') pvForget();      // the password this page holds is no longer accepted: stop sending it
+   if(state.ownerKey && typeof pvArmIdle === 'function') pvArmIdle();                        // looking at these figures counts as use
+   const dimOpts = sel => Object.keys(DIM_LABELS).map(k=>`<option value="${k}" ${sel===k?'selected':''}>${DIM_LABELS[k]}</option>`).join('');
+   const chips = [['payer','Payer'],['provider','Provider'],['plan','Plan'],['code','Billed code'],['from','From'],['to','To']].filter(([k])=>ex[k])
+     .map(([k,l])=>`<span class="chip">${l}: ${esc(k==='provider'?(state.provNames||{})[ex[k]]||ex[k]:ex[k])} <a data-clear="${k}" style="cursor:pointer">✕</a></span>`).join('');
+   v.innerHTML = `<div class="panel"><h2>Who and what: ${FAMILY_LABELS[ex.family]}</h2>
+-    <div class="note">Every count sits next to the number of lines billed, so a busy provider or payer is not mistaken for a targeted one. "Per 100" is findings per 100 ${esc(res.rate_scope)}. Click a row to narrow everything to it, and the findings behind it are listed underneath.
++    <div class="note">Every count sits next to the number of lines billed, so a busy provider or payer is not mistaken for a targeted one. "Per 100" is findings per 100 ${esc(res.rate_scope)}. Click a row to narrow everything to it, and the findings behind it are listed underneath; click a figure to list its own findings. Open is what can still be asked for, started and sent findings included. Expired is past every date to ask for it.
+       ${res.rates_locked ? '<span class="sev-medium">Lines billed and rates are left out wherever they would show how busy one clinician is. They are kept for the owner and show here once the Providers tab has been opened with the owner\'s password.</span>' : ''}</div>
+     <div class="filters">
+       <label class="small">Show <select id="exFam">${Object.keys(FAMILY_LABELS).map(k=>`<option value="${k}" ${ex.family===k?'selected':''}>${FAMILY_LABELS[k]}</option>`).join('')}</select></label>
+       <label class="small">by <select id="exDim">${dimOpts(ex.dim)}</select></label>
+       <label class="small">and by <select id="exDim2"><option value="">(nothing)</option>${dimOpts(ex.dim2)}</select></label>
+       <label class="small">from <input id="exFrom" type="month" value="${esc(ex.from)}"></label><label class="small">to <input id="exTo" type="month" value="${esc(ex.to)}"></label>
+-      ${ex.dim2?`<label class="small">cells <select id="exMetric"><option value="n" ${ex.metric==='n'?'selected':''}>findings</option><option value="cents" ${ex.metric==='cents'?'selected':''}>dollars</option><option value="rate" ${ex.metric==='rate'?'selected':''}>per 100 lines</option></select></label>`:''}
++      ${ex.dim2?`<label class="small">cells <select id="exMetric">${[['n','findings'],['cents','dollars'],['open','dollars open'],['expired','dollars expired'],['rate','per 100 lines']].map(([k,l])=>`<option value="${k}" ${ex.metric===k?'selected':''}>${l}</option>`).join('')}</select></label>`:''}
+       ${chips}
+-      <span class="muted small">${res.total.n.toLocaleString()} findings · ${money(res.total.cents)}${res.total_lines?` · ${res.total_lines.toLocaleString()} ${esc(res.rate_scope)}`:''}</span>
++      <span class="muted small" id="exTotal">${res.total.n.toLocaleString()} findings · ${money(res.total.cents)}${res.total.open_n?` · Open ${figBtn(money(tot.cents), tot.n, 'open', '', 'the whole table')} · Expired ${figBtn(money(res.total.expired_cents), res.total.expired_n, 'expired', '', 'the whole table')}`:''}${res.total_lines?` · ${res.total_lines.toLocaleString()} ${esc(res.rate_scope)}`:''}</span>
+     </div>
+     <div id="exBody"></div></div>
+-    <div class="panel"><h2>The findings behind it</h2><div id="exTbl"></div></div>`;
++    <div class="panel" id="exBehind"></div>`;
+   const body = v.querySelector('#exBody');
+   body.innerHTML = ex.dim2 ? matrixHtml(res, ex) : listHtml(res, ex);
+-  const set = (k, val) => { state.ex[k]=val; state.page.explorer=0; render(); };
++  const set = (k, val) => { state.ex[k]=val; state.ex.pick=null; state.page.explorer=0; render(); };
+   v.querySelector('#exFam').onchange = e => set('family', e.target.value);
+   v.querySelector('#exDim').onchange = e => { state.ex.dim2 = state.ex.dim2===e.target.value ? '' : state.ex.dim2; set('dim', e.target.value); };
+   v.querySelector('#exDim2').onchange = e => set('dim2', e.target.value===ex.dim ? '' : e.target.value);
+@@ -109,45 +129,59 @@
+   v.querySelector('#exTo').onchange = e => set('to', e.target.value);
+   if(v.querySelector('#exMetric')) v.querySelector('#exMetric').onchange = e => set('metric', e.target.value);
+   v.querySelectorAll('[data-clear]').forEach(a => a.onclick = () => set(a.dataset.clear, ''));
+-  body.querySelectorAll('[data-k1]').forEach(el => el.onclick = () => drill(ex, el.dataset.k1, el.dataset.k2));
+-  // findings list for the current scope
+-  const base = Object.assign({}, FAMILY_BASE[ex.family]);
+-  if(ex.payer) base.payer = ex.payer; if(ex.provider) base.provider = ex.provider; if(ex.plan) base.plan = ex.plan; if(ex.code) base.billed_code = ex.code;
+-  await findingsTable(v, v.querySelector('#exTbl'), base);
++  // the findings behind the table, or behind the one figure picked: the choices the table was asked for with, the part, and
++  // the row's own values, so the list holds what the figure counts
++  const list = go => { const k = state.ex.pick, {dim, dim2, ...scope} = params;
++    return figureList(v, v.querySelector('#exBehind'), {go, options:FAMILY_BASE[ex.family], title: k ? `${PART_LABELS[k.part]}: ${k.label}` : 'The findings behind it',
++      figure: Object.assign({page:'who', part: k ? k.part : 'all', keys: k ? k.keys : []}, scope),
++      allWords:'List every finding of the table', all: k ? () => { state.ex.pick = null; state.page.explorer = 0; list(true); } : null}); };
++  const pick = (part, at) => { const r = res.rows[at];         // the list starts whole: what its own boxes narrowed before would leave items of the figure out
++    state.ex.pick = {part, keys: r ? dims.map((d, i) => [d, r['k'+(i+1)]]) : [], scope: state.year + '|' + state.status,
++      label: r ? dims.map((d, i) => `${DIM_LABELS[d]} ${keyLabel(r, i+1)}`).join(', ') : 'the whole table'};
++    state.filt.explorer = {}; state.page.explorer = 0; return list(true); };
++  v.querySelectorAll('[data-part]').forEach(el => el.onclick = e => { e.stopPropagation(); pick(el.dataset.part, el.dataset.at); });
++  body.querySelectorAll('[data-row]').forEach(el => el.onclick = () => { const r = res.rows[el.dataset.row], m = ex.dim2 ? ex.metric : '';
++    if(m==='open' || m==='expired') return pick(m, el.dataset.row);
++    if(!drill(ex, dims, r)) return pick('all', el.dataset.row); });
++  await list();
+ }
+ function keyLabel(r, i){ const k = r['k'+i]; return r['label'+i] || (k===''||k==null ? '(none)' : String(k)); }
+-function drill(ex, k1, k2){
+-  const apply = (dim, k) => {
++// Narrow the page to a row, or to a cell of two dimensions. False where the page has nothing to narrow it by (a finding type,
++// a reason code, a row with no value): narrowing to a part of it would list more than was clicked, so the row is listed instead
++function drill(ex, dims, r){
++  const keys = dims.map((d, i) => r['k'+(i+1)]);
++  if(!dims.every((d, i) => ['payer','provider','plan','billed_code','month'].includes(d) && keys[i]!=='' && keys[i]!=null)) return false;
++  dims.forEach((dim, i) => { const k = keys[i];
+     if(dim==='payer') state.ex.payer=k; else if(dim==='provider') state.ex.provider=k; else if(dim==='plan') state.ex.plan=k; else if(dim==='billed_code') state.ex.code=k;
+-    else if(dim==='month'){ state.ex.from=k; state.ex.to=k; }
+-    else { state.filt.explorer = Object.assign({}, state.filt.explorer||{}, {}); }
+-  };
+-  apply(ex.dim, k1); if(k2!==undefined && ex.dim2) apply(ex.dim2, k2);
++    else { state.ex.from=k; state.ex.to=k; } });
+   const next = ['provider','payer','plan','billed_code','code_pair','modifier','month'].find(d => d!==ex.dim && d!==ex.dim2 && !({payer:state.ex.payer, provider:state.ex.provider, plan:state.ex.plan, billed_code:state.ex.code}[d]));
+-  if(['payer','provider','plan','billed_code','month'].includes(ex.dim)) state.ex.dim = next || 'code_pair';
+-  state.ex.dim2 = ''; state.page.explorer = 0; render();
++  state.ex.dim = next || 'code_pair';
++  state.ex.dim2 = ''; state.ex.pick = null; state.filt.explorer = {}; state.page.explorer = 0; render();
++  return true;
+ }
+ function listHtml(res, ex){
+   const max = Math.max(1, ...res.rows.map(r=>r.cents));
+   const hasRate = res.denominator_for >= 1;
+-  return `<table><thead><tr><th>${DIM_LABELS[ex.dim]}</th><th class="num">Findings</th>${hasRate?'<th class="num">Lines billed</th><th class="num">Per 100</th>':''}<th class="num">Dollars</th><th style="width:16%"></th><th class="num">Open</th><th class="num">Still appealable</th><th class="num">Paid back</th><th class="num">Lost</th></tr></thead>
+-    <tbody>${res.rows.map(r=>`<tr class="row" data-k1="${esc(r.k1==null?'':r.k1)}"><td>${blank(keyLabel(r,1))}${ex.dim==='provider'&&r.k1?` <span class="muted small">${esc(r.k1)}</span>`:''}</td><td class="num">${r.n.toLocaleString()}</td>
++  return `<table><thead><tr><th>${DIM_LABELS[ex.dim]}</th><th class="num">Findings</th>${hasRate?'<th class="num">Lines billed</th><th class="num">Per 100</th>':''}<th class="num">Dollars</th><th style="width:14%"></th>${OPEN_TH}<th class="num">Still appealable</th><th class="num">Paid back</th><th class="num">Lost</th></tr></thead>
++    <tbody>${res.rows.map((r,i)=>{ const o = openOf(r), of = keyLabel(r,1), fig = (text, n, part) => figBtn(text, n, part, i, of), wide = x => (100*x/max).toFixed(1); return `<tr class="row" data-row="${i}"><td>${blank(of)}${ex.dim==='provider'&&r.k1?` <span class="muted small">${esc(r.k1)}</span>`:''}</td><td class="num">${fig(r.n.toLocaleString(), r.n, 'all')}</td>
+       ${hasRate?`<td class="num">${r.lines==null?'–':r.lines.toLocaleString()}</td><td class="num"><b>${per100(r.rate)}</b></td>`:''}
+-      <td class="num">${money(r.cents)}</td><td><div class="bar"><i style="width:${Math.round(100*r.cents/max)}%"></i></div></td>
+-      <td class="num">${money(r.open_cents)}</td><td class="num">${money(r.live_cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${r.lost_n||0}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No findings in this view.</td></tr>'}</tbody></table>`;
++      <td class="num">${money(r.cents)}</td><td><div class="bar two" title="${esc(`${money(r.cents)}, ${money(r.expired_cents)} of it expired`)}"><i style="width:${wide(r.cents-(r.expired_cents||0))}%"></i><i class="gone" style="width:${wide(r.expired_cents||0)}%"></i></div></td>
++      <td class="num">${fig(money(o.cents), o.n, 'open')}</td><td class="num">${fig(money(r.expired_cents), r.expired_n, 'expired')}</td><td class="num">${fig(money(r.live_cents), r.live_n, 'live')}</td><td class="num">${fig(money(r.recovered_cents), r.resolved_n, 'paid')}</td><td class="num">${fig((r.lost_n||0).toLocaleString(), r.lost_n, 'lost')}</td></tr>`; }).join('') || '<tr><td colspan="11" class="muted">No findings in this view.</td></tr>'}</tbody></table>`;
+ }
+ function matrixHtml(res, ex){
+   const rowTot = {}, colTot = {}, cell = {}, lab1 = {}, lab2 = {};
+-  res.rows.forEach(r => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2); rowTot[a]=(rowTot[a]||0)+r.cents; colTot[b]=(colTot[b]||0)+r.cents; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
++  // the largest first by their money without what expired, as the list goes
++  res.rows.forEach((r, i) => { const a=String(r.k1==null?'':r.k1), b=String(r.k2==null?'':r.k2), left=r.cents-(r.expired_cents||0); r.at=i; rowTot[a]=(rowTot[a]||0)+left; colTot[b]=(colTot[b]||0)+left; cell[a+'\u0001'+b]=r; lab1[a]=keyLabel(r,1); lab2[b]=keyLabel(r,2); });
+   const timeDims = ['month','quarter','year'];
+   const order = (tot, dim, n) => timeDims.includes(dim) ? Object.keys(tot).sort().slice(-n) : Object.keys(tot).sort((x,y)=>tot[y]-tot[x]).slice(0,n);
+   const rowsK = order(rowTot, ex.dim, 25), colsK = order(colTot, ex.dim2, 12);
+-  const val = r => !r ? null : (ex.metric==='cents' ? r.cents : (ex.metric==='rate' ? r.rate : r.n));
++  const dollars = {cents:r=>r.cents, open:r=>openOf(r).cents, expired:r=>r.expired_cents||0}[ex.metric];
++  const val = r => !r ? null : (dollars ? dollars(r) : (ex.metric==='rate' ? r.rate : r.n));
+   const all = rowsK.flatMap(a=>colsK.map(b=>val(cell[a+'\u0001'+b]))).filter(x=>x!=null); const max = Math.max(1e-9, ...all);
+-  const show = x => x==null ? '' : (ex.metric==='cents' ? money(x) : (ex.metric==='rate' ? per100(x) : x.toLocaleString()));
++  const show = x => x==null ? '' : (dollars ? money(x) : (ex.metric==='rate' ? per100(x) : x.toLocaleString()));
+   return `<div style="overflow:auto"><table class="heat"><thead><tr><th>${DIM_LABELS[ex.dim]} \\ ${DIM_LABELS[ex.dim2]}</th>${colsK.map(b=>`<th class="num">${esc(lab2[b])}</th>`).join('')}</tr></thead>
+     <tbody>${rowsK.map(a=>`<tr><td style="text-align:left">${esc(lab1[a])}</td>${colsK.map(b=>{ const r=cell[a+'\u0001'+b], x=val(r); if(x==null) return '<td class="muted">·</td>';
+-      return `<td class="row" data-k1="${esc(a)}" data-k2="${esc(b)}" title="${r.n} findings, ${money(r.cents)}${r.lines?', '+r.lines.toLocaleString()+' lines':''}" style="cursor:pointer;background:color-mix(in srgb, var(--accent) ${Math.round(8+50*x/max)}%, transparent)">${show(x)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
++      return `<td class="row" data-row="${r.at}" title="${esc(`${r.n} findings, ${money(r.cents)} (open ${money(openOf(r).cents)}, expired ${money(r.expired_cents)})${r.lines?', '+r.lines.toLocaleString()+' lines':''}`)}" style="cursor:pointer;background:color-mix(in srgb, var(--accent) ${Math.round(8+50*x/max)}%, transparent)">${show(x)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+     ${ex.metric==='rate'&&res.denominator_for<2?'<div class="note">Lines billed are not tracked for this pair of dimensions, so a rate cannot be shown; switch cells to findings or dollars.</div>':''}`;
+ }
+ 
+@@ -158,7 +192,7 @@
+   const [prov, plan, pair, q, mx] = await Promise.all(['provider','plan','code_pair','quarter'].map(d=>api('/api/breakdown?'+qs(Object.assign({dim:d}, p)))).concat([api('/api/breakdown?'+qs(Object.assign({dim:'provider', dim2:'payer'}, p)))]));
+   state.provNames = Object.fromEntries(prov.rows.map(r=>[r.k1, r.label1]));
+   const tbl = (res, label, n=8) => { const rate = res.denominator_for >= 1;
+-    return `<table><thead><tr><th>${label}</th><th class="num">Lines</th>${rate?'<th class="num">Per 100 visits</th>':''}<th class="num">Dollars</th></tr></thead><tbody>${res.rows.slice(0,n).map(r=>`<tr><td>${blank(keyLabel(r,1))}</td><td class="num">${r.n}</td>${rate?`<td class="num">${per100(r.rate)}</td>`:''}<td class="num">${money(r.cents)}</td></tr>`).join('')}</tbody></table>`; };
++    return `<table><thead><tr><th>${label}</th><th class="num">Lines</th>${rate?'<th class="num">Per 100 visits</th>':''}${OPEN_TH}</tr></thead><tbody>${res.rows.slice(0,n).map(r=>`<tr><td>${blank(keyLabel(r,1))}</td><td class="num">${r.n}</td>${rate?`<td class="num">${per100(r.rate)}</td>`:''}<td class="num">${money(openOf(r).cents)}</td><td class="num">${money(r.expired_cents)}</td></tr>`).join('')}</tbody></table>`; };
+   const qr = q.rows.slice().sort((a,b)=>String(a.k1).localeCompare(String(b.k1)));
+   el.innerHTML = `<div class="grid two">
+     <div class="panel"><h2>Who is being downcoded</h2>${tbl(prov,'Provider')}</div>
+@@ -192,8 +226,8 @@
+       <div class="panel"><h2>Share paid back, by month of the first payment</h2><div class="note">Of what went wrong in each month, how much has been paid back so far, worked or not. Recent months are still in play.</div><canvas id="cCoh"></canvas></div>
+     </div>
+     <div class="panel"><h2>Downcoded visits per 100, by payer</h2><div class="note">The fight in one chart. A payer's line going to zero means it stopped; a line coming back is what the alerts watch for.</div><canvas id="cDcRate"></canvas></div>
+-    <div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th class="num">Findings</th><th class="num">Identified</th><th class="num">Paid back</th><th class="num">Paid later</th><th class="num">Avg days to payment</th><th class="num">Being worked</th><th class="num">Lost</th><th class="num">Open</th><th class="num">Still appealable</th></tr></thead>
+-      <tbody>${p.by_payer.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="num">${r.n.toLocaleString()}</td><td class="num">${money(r.cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${pct(r.resolved_n/r.n,0)}</td><td class="num">${r.avg_days==null?'–':r.avg_days}</td><td class="num">${r.working_n}</td><td class="num">${r.lost_n}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.live_cents)}</td></tr>`).join('')}</tbody></table></div>
++    <div class="panel"><h2>By payer</h2><table><thead><tr><th>Payer</th><th class="num">Findings</th><th class="num">Identified</th><th class="num">Paid back</th><th class="num">Paid later</th><th class="num">Avg days to payment</th><th class="num">Being worked</th><th class="num">Lost</th>${OPEN_TH}<th class="num">Still appealable</th></tr></thead>
++      <tbody>${p.by_payer.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="num">${r.n.toLocaleString()}</td><td class="num">${money(r.cents)}</td><td class="num">${money(r.recovered_cents)}</td><td class="num">${pct(r.resolved_n/r.n,0)}</td><td class="num">${r.avg_days==null?'–':r.avg_days}</td><td class="num">${r.working_n}</td><td class="num">${r.lost_n}</td><td class="num">${money(openOf(r).cents)}</td><td class="num">${money(r.expired_cents)}</td><td class="num">${money(r.live_cents)}</td></tr>`).join('')}</tbody></table></div>
+     <div class="panel"><h2>Activity</h2><table class="small"><thead><tr><th>When</th><th>What</th><th>Payer</th><th>Finding</th><th class="num">Amount</th><th>By</th></tr></thead>
+       <tbody>${p.events.map(e=>`<tr class="row" data-id="${esc(e.finding_id)}"><td>${esc(atTime(e.at))}</td><td>${eventWhat(e)}${e.kind==='paid_on_later_remit'?' (paid on a later remit)':''}</td><td>${esc(e.payer_group||'')}</td><td>${esc(e.signal||'')} ${esc(e.procedure_code||'')}</td><td class="num">${money2(e.amount_cents)}</td><td>${esc(e.actor||'')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No status changes yet. Mark findings appealed, resolved or lost from their detail panel and they show up here.</td></tr>'}</tbody></table></div>`;
+   // each card opens the Worklist list of its own number
+diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
+index f7e175a0baa0f93c322f3bbdc89ad5ff47df32ac..88da48ffc1f71c081e42babf7049def6ff40721e 100644
+--- a/remitwatch/static/index.html
++++ b/remitwatch/static/index.html
+@@ -245,7 +245,8 @@
+   scBar();                                       // safe mode, above everything on every page (the self-check's banner)
+   blindBar();                                    // the blind-spot banner on every page; Today and Data draw their own
+   // the year and status pickers belong to the analysis pages; the daily screens carry their own filters
+-  ['#yearSel','#statusSel'].forEach(q=>{ $(q).parentElement.hidden = !NEEDS_SUMMARY.has(state.tab); });
++  // (Payers & rates counts every year and status, so a box to choose one would say what its tables do not do)
++  ['#yearSel','#statusSel'].forEach(q=>{ $(q).parentElement.hidden = !NEEDS_SUMMARY.has(state.tab) || state.tab === 'payers'; });
+   if(!own(DESKS, state.tab) && state.tab !== 'fees'){ state.worklist = null; state.wlNext = null; state.wlTotal = null; state.wlKey = null; }   // "item 3 of 50" means something on a list page only
+   if(NEEDS_SUMMARY.has(state.tab)) await loadSummary();
+   if(run !== state.run) return;
+@@ -346,9 +347,14 @@
+   const typed = String(f.q||'').slice(0,200);
+   let sent = ''; try { sent = encodeURIComponent(typed); } catch(e){ sent = encodeURIComponent(typed.replace(/[\uD800-\uDFFF]/g,'')); }
+   const find = Object.assign({cache:'no-store'}, sent ? {headers:{'X-Search':sent}} : {});
+-  const params = Object.assign({}, base, chosen, {year:state.year, status:state.status, limit, offset:page*limit, sort: opts.sort||'shortfall'});
++  // the items of one figure (features.js figureList) are asked for by the figure itself, whatever the year and status boxes say
++  const scope = Object.assign({}, base, chosen, {year:state.year, status:state.status}, opts.fixed), offer = opts.options||base;
++  const params = Object.assign({}, scope, {limit, offset:page*limit, sort: opts.sort||'shortfall'});
+   const res = await api('/api/findings?'+qs(params), find);
+-  const sigs = base.signal ? base.signal.split(',') : state.summary.by_signal.filter(r=>!base.category||base.category.split(',').includes(r.category)).map(r=>r.signal);
++  const sigs = offer.signal ? offer.signal.split(',') : state.summary.by_signal.filter(r=>!offer.category||offer.category.split(',').includes(r.category)).map(r=>r.signal);
++  // the total in the parts the figure's page draws, where it holds more than one; what came back is another amount, so always
++  const split = Object.entries(res.parts||{}).filter(([k,x])=>x.n && (k==='paid' || x.n!==res.total)).map(([k,x])=>` · ${esc(PART_LABELS[k])} ${money(x.cents)}`).join('');
++  const gone = r => r.work_state==='expired' && ['open','in_progress','appealed'].includes(r.status||'open');
+   const payers = state.summary.by_payer.map(r=>r.payer_group);
+   // the newest remittance's age in days to the practice's day (today.js daysUntil, from the brief), as the server counts
+   // days behind: never the browser's clock against midnight UTC, a day ahead of a US practice each evening
+@@ -359,11 +365,11 @@
+       <select data-f="payer"><option value="">All payers</option>${payers.map(x=>`<option ${f.payer===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
+       <select data-f="severity"><option value="">Any severity</option>${['high','medium','low'].map(x=>`<option ${f.severity===x?'selected':''}>${x}</option>`).join('')}</select>
+       <select data-f="actionable"><option value="">Any action</option>${['appeal','correct_and_resubmit','review','opt_out','renegotiate','raise_fee'].map(x=>`<option ${f.actionable===x?'selected':''}>${x}</option>`).join('')}</select>
+-      <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Expired</option></select>
++      <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Date passed</option></select>
+       <select data-f="handling"><option value="">Any EMA handling</option>${Object.keys(HANDLING).map(x=>`<option value="${x}" ${f.handling===x?'selected':''}>${HANDLING[x]}</option>`).join('')}</select>
+       <input data-f="q" maxlength="200" placeholder="${showPhi()?'patient name, member ID, claim ID, code…':'claim ID, code, CARC…'}" value="${esc(f.q)}" ${showPhi()?'style="min-width:20rem"':''}>
+       ${f.patient_of?`<span class="chip">Only ${esc(f.patient_label||'this patient')} <button class="small ptClear" title="Show all patients" aria-label="Show all patients" style="padding:0 6px;margin-left:4px">✕</button></span>`:''}
+-      <span class="muted small">${res.total.toLocaleString()} findings · ${money(res.shortfall_cents)}</span>
++      <span class="muted small listTotal">${res.total.toLocaleString()} findings · ${money(res.shortfall_cents)}${split}</span>
+       <button class="small csvBtn">Export CSV</button>
+       ${opts.bulk?'<button id="bulkAppealed" class="small">Mark selected appealed</button>':''}
+     </div>
+@@ -375,7 +381,7 @@
+       <td>${esc(r.original_procedure_code?r.original_procedure_code+'→':'')}${esc(r.procedure_code||'')}${r.modifiers?'-'+esc(r.modifiers):''}</td>
+       <td><span class="sev-${esc(r.severity)}">●</span> ${esc(r.title)}<div class="small muted">${r.stale?'<span class="chip">stale</span>':''} ${r.hint?'<span class="chip hint">'+esc(r.hint)+'</span>':''} ${r.ema_handling?'<span class="chip">'+esc(HANDLING[r.ema_handling]||r.ema_handling)+'</span>':''}</div></td>
+       <td class="num">${money2(r.charge_cents)}</td><td class="num">${money2(r.allowed_cents)}</td><td class="num">${money2(r.expected_cents)}</td><td class="num"><b>${money2(r.shortfall_cents)}</b></td>
+-      <td class="small">${esc(r.carc||'')}${r.rarc?'<br>'+esc(r.rarc):''}</td><td class="small day ${r.appeal_deadline&&r.appeal_deadline<(typeof siteDay==='function'?siteDay():new Date().toISOString().slice(0,10))?'sev-high':''}">${esc(r.appeal_deadline)}</td><td><span class="chip">${esc(r.status)}</span></td></tr>`).join('')}</tbody></table>
++      <td class="small">${esc(r.carc||'')}${r.rarc?'<br>'+esc(r.rarc):''}</td><td class="small day ${r.appeal_deadline&&r.appeal_deadline<(typeof siteDay==='function'?siteDay():new Date().toISOString().slice(0,10))?'sev-high':''}">${esc(r.appeal_deadline)}</td><td><span class="chip">${esc(gone(r)?'expired':r.status)}</span></td></tr>`).join('')}</tbody></table>
+     <div class="pager"><button class="prev" ${page===0?'disabled':''}>‹ prev</button><span>page ${page+1} of ${Math.max(1,Math.ceil(res.total/limit))}</span><button class="next" ${(page+1)*limit>=res.total?'disabled':''}>next ›</button></div>`;
+   container.querySelectorAll('[data-f]').forEach(el=>el.onchange=()=>{ state.filt[key]=Object.assign({}, f, {[el.dataset.f]:el.value}); state.page[key]=0; render(); });
+   container.querySelector('.prev').onclick=()=>{state.page[key]=page-1; render();};
+@@ -390,7 +396,7 @@
+   state.focusPt=false; state.focusQ=false;
+   container.querySelector('.csvBtn').onclick=async()=>{      // fetched, not linked, for the same reason the search text is not in the address
+     let r;
+-    try { r = await fetch('/api/findings.csv?'+qs(Object.assign({},base,chosen,{year:state.year,status:state.status})), find); }
++    try { r = await fetch('/api/findings.csv?'+qs(scope), find); }
+     catch(e){ RWShell.say('The export did not come back (no connection). Try again in a moment.', {error: true}); return; }
+     if(!r.ok){ RWShell.say('The export did not come back ('+r.status+'). Try again in a moment.', {error: true}); return; }
+     const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
+@@ -410,13 +416,26 @@
+     options:{plugins:{legend:{position:'bottom'},title:{display:true,text:label}},scales:{y:{beginAtZero:true,title:{display:true,text:'lines per month of service'}}}}});
+ }
+ async function payers(v){
+-  const ps = await api('/api/payers');
+-  const prov = await api('/api/providers');
+-  v.innerHTML = `<div class="grid two"><div class="panel"><h2>By payer</h2><div class="small">What each plan pays for each code is on <a href="#insurers">Insurers</a>.</div><table><thead><tr><th>Payer</th><th>Kind</th><th class="num">Findings</th><th class="num">Open $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th></tr></thead>
+-    <tbody>${ps.map(r=>`<tr class="row" data-p="${esc(r.payer_group)}"><td>${esc(r.payer_group)}</td><td class="small muted">${esc(r.payer_kind)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.open_cents)}</td><td class="num">${money(r.owner_cents)}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div>
+-    <div class="panel"><h2>By rendering provider</h2><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th><th class="num">Findings</th><th class="num">Dollars</th></tr></thead>
+-    <tbody>${prov.map(r=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td><td class="num">${r.findings.toLocaleString()}</td><td class="num">${money(r.shortfall_cents)}</td></tr>`).join('')}</tbody></table></div></div>`;
+-  v.querySelectorAll('tr.row').forEach(tr=>tr.onclick=()=>goWork({payer:tr.dataset.p}));
++  const [ps, prov] = await Promise.all([api('/api/payers'), api('/api/providers')]);
++  // both tables split their money the same way, and each figure lists its own items under them
++  const heads = '<th class="num">Findings</th><th class="num" title="Can still be asked for">Open $</th><th class="num" title="Past every date to ask for it">Expired $</th><th class="num" title="Contract questions for the owner, open: in none of the open dollars beside them">For the owner $</th><th class="num">All $</th>';
++  const figs = (r, i, who) => { const o = openOf(r), f = (text, n, part) => `<td class="num">${figBtn(text, n, part, i, who)}</td>`;
++    return f(r.findings.toLocaleString(), r.findings, 'all') + f(money(o.cents), o.n, 'open') + f(money(r.expired_cents), r.expired_n, 'expired') + f(money(r.owner_cents), r.owner_n, 'owner') + f(money(r.shortfall_cents), r.findings, 'all'); };
++  v.innerHTML = `<div class="panel" id="byPayer"><h2>By payer</h2><div class="note">Open is what can still be asked for. Expired is past every date to ask for it. All $ also holds what was started, sent, paid, lost or let go. Click a figure to list its findings, or a payer to open its Worklist. What each plan pays for each code is on <a href="#insurers">Insurers</a>.</div><div class="scroll"><table><thead><tr><th>Payer</th><th>Kind</th>${heads}</tr></thead>
++    <tbody>${ps.map((r,i)=>`<tr><td><button class="link" data-p="${esc(r.payer_group)}">${esc(r.payer_group)}</button></td><td class="small muted">${esc(r.payer_kind)}</td>${figs(r, i, r.payer_group)}</tr>`).join('')}</tbody></table></div></div>
++    <div class="panel" id="byProvider"><h2>By rendering provider</h2><div class="scroll"><table><thead><tr><th>Provider</th><th>NPI</th><th>Type</th>${heads}</tr></thead>
++    <tbody>${prov.map((r,i)=>`<tr><td>${esc(r.name||'')}</td><td class="small muted">${esc(r.npi)}</td><td class="small">${esc(r.tier)}</td>${figs(r, i, r.name||r.npi)}</tr>`).join('')}</tbody></table></div></div>
++    <div class="panel" id="payBehind" hidden></div>`;
++  v.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>goWork({payer:b.dataset.p}));
++  const panel = v.querySelector('#payBehind');
++  const list = go => { const k = state.payPick; panel.hidden = !k; if(!k) return;
++    return figureList(v, panel, {go, options:{}, figure:k.figure, title:`${PART_LABELS[k.figure.part]}: ${k.label}`, allWords:'Close this list',
++      all: () => { state.payPick = null; state.page.payers = 0; list(); }}); };
++  const picks = (sel, rows, page, key, label) => v.querySelectorAll(`${sel} [data-part]`).forEach(b=>b.onclick=()=>{ const r = rows[b.dataset.at];
++    state.payPick = {figure: Object.assign({page, part:b.dataset.part}, key(r)), label: label(r)}; state.filt.payers = {}; state.page.payers = 0; list(true); });
++  picks('#byPayer', ps, 'payers', r=>({payer:r.payer_group, kind:r.payer_kind}), r=>r.payer_group);
++  picks('#byProvider', prov, 'providers', r=>({npi:r.npi}), r=>r.name||r.npi);
++  await list();
+ }
+ async function data(v){
+   const m = state.meta;
+diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
+index 72ba9b848c694f2c2ed47389d77141ceb53d142f..66b4cf8c5d92098a103739d388d6b1edc617a164 100644
+--- a/remitwatch/static/rw.css
++++ b/remitwatch/static/rw.css
+@@ -1418,6 +1418,9 @@
+ .chartbox { position: relative; height: 320px; }
+ .meter, .bar:not(rect) { height: 8px; border-radius: var(--r-full); background: var(--surface-3); overflow: hidden; }
+ .meter > i, .bar:not(rect) > i, .bar:not(rect) > div { display: block; height: 100%; border-radius: var(--r-full); background: var(--accent); }
++.bar.two { display: flex; }                                /* what expired stands apart at the end of its row's bar */
++.bar.two > i { border-radius: 0; }
++.bar.two > i.gone { background: var(--viz-context); }
+ .key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; }
+ .rng { position: relative; height: 10px; min-width: 140px; background: var(--surface-2); border-radius: var(--r-full); }
+ .rng i { position: absolute; top: 0; height: 100%; border-radius: var(--r-full); background: var(--pv1, var(--accent)); opacity: .55; }
+diff --git a/tests/test_ask_rates.py b/tests/test_ask_rates.py
+index c1460a867b0926f6154d45d969e5f6bd491488b4..844251122bd27d881f26045627a6bf395ab3f717 100644
+--- a/tests/test_ask_rates.py
++++ b/tests/test_ask_rates.py
+@@ -264,6 +264,11 @@
+     assert _js_object(features, "DIM_LABELS") == AR.DIM_WORDS and set(AR.DIM_WORDS) == set(api.DIMS)
+     assert _js_object(features, "FAMILY_LABELS") == AR.FAMILY_WORDS and set(AR.FAMILY_WORDS) == set(api.FAMILY)
+     assert "statusScope = () => state.status==='all' ? 'active' : state.status" in features
++    # Open and Expired as Who & what and Payers & rates draw them (AR._split copies the arithmetic), and the line each page says
++    # of the two, which Ask's own words repeat
++    assert "openOf = r => ({n:(r.open_n||0) - (r.expired_n||0), cents:(r.open_cents||0) - (r.expired_cents||0)})" in features
++    for line in ("Open is what can still be asked for", "Expired is past every date to ask for it"):
++        assert all(line in words for words in (_flat(features), _flat(index), AR.BREAKDOWN_BASIS, AR.PAYERS_BASIS, AR.OPEN_AND_EXPIRED)), line
+     picker = re.search(r'<select id="statusSel">(.*?)</select>', index, re.S).group(1)
+     assert dict(re.findall(r'<option value="(\w+)">([^<]+)</option>', picker)) == AR.STATUS_WORDS
+     assert _js_object(today, "OWNER_OF") == AR.WHO_FIXES and "OWNER_OF[x.work]||'Billing'" in today
+@@ -464,14 +469,17 @@
+ ]
+ 
+ 
+-def gone(row: dict) -> dict:
+-    """The part of a page's row that expired, as Ask gives it."""
+-    return {"expired_of_them": {"findings": row["expired_n"], "dollars": d(row["expired_cents"])}} if row["expired_n"] else {}
++def split(row: dict) -> dict:
++    """Open and Expired of a page's row, as the page draws them (features.js openOf) and Ask gives them. The two stood as one
++    figure with "expired_of_them" beside it until the page drew them apart."""
++    return {"open": {"findings": row["open_n"] - row["expired_n"], "dollars": d(row["open_cents"] - row["expired_cents"])},
++            "expired": {"findings": row["expired_n"], "dollars": d(row["expired_cents"])}}
+ 
+ 
+ @pytest.mark.parametrize("kind", ["server", "serverless"])
+-def test_what_expired_is_told_apart_inside_the_open_money(built, tmp_path, monkeypatch, kind):
+-    """Who & what counts as open whatever nobody closed, what expired with it, and an answer called the whole of it money still to chase."""
++def test_what_expired_stands_apart_from_the_open_money(built, tmp_path, monkeypatch, kind):
++    """An answer called money past its last day money still to chase. The pages and Ask gave one open figure that held it, and Ask
++    a note of how much of it had expired. Now both pages draw Open without it and Expired beside it, and Ask says the same two."""
+     db = str(tmp_path / "s.sqlite")
+     shutil.copyfile(built, db)
+     anthem = "payer_group='Anthem / BCBS' AND category='denial' AND status='open'"
+@@ -484,20 +492,24 @@
+         conn.execute("UPDATE findings SET work_state='expired', status_changed_at='2999-01-01T00:00:00+00:00' WHERE finding_id=?", (ids[1],))
+     conn.close()
+     site = _host(monkeypatch, db, tmp_path, kind)
+-    part = {"findings": 1, "dollars": 40.0}
++    part, nothing = {"findings": 1, "dollars": 40.0}, {"findings": 0, "dollars": 0.0}
+     for args in ({"by": "payer", "family": "denial"}, {"by": "payer", "family": "denial", "status": "all"}):
+         got = ok(site, "breakdown", args)
+         row = next(r for r in got["rows"] if r["payer"] == "Anthem / BCBS")
+-        assert row["open"] == {"findings": len(ids), "dollars": 100.0 * (len(ids) - 1) + 40, "expired_of_them": part}, args
+-        assert got["total"]["expired_of_them"] == part and "Take it off before you call a figure money to chase" in got["expired_words"]
+-        assert all("expired_of_them" not in r["open"] for r in got["rows"] if r is not row)
++        assert (row["open"], row["expired"]) == ({"findings": len(ids) - 1, "dollars": 100.0 * (len(ids) - 1)}, part), args
++        assert got["total"]["expired"] == part and "for money to chase give open" in got["expired_words"]
++        assert got["total"]["open"] == {"findings": sum(r["open"]["findings"] for r in got["rows"]), "dollars": sum(r["open"]["dollars"] for r in got["rows"])}
++        assert all(r["expired"] == nothing for r in got["rows"] if r is not row)
++        assert "Expired is past every date to ask for it" in got["basis"]
+     payers = ok(site, "breakdown", {"view": "payers"})
+     mine = next(r for r in payers["by_payer"] if r["payer"] == "Anthem / BCBS")
+-    assert (mine["expired_of_them_dollars"], mine["open_dollars"]) == (40.0, row["open"]["dollars"]) and payers["expired_words"] == got["expired_words"]
+-    assert all("expired_of_them_dollars" not in r for r in payers["by_payer"] if r is not mine)
+-    # nothing expired: nothing said of it
++    assert (mine["expired_dollars"], mine["open_dollars"]) == (40.0, row["open"]["dollars"]) and payers["expired_words"] == got["expired_words"]
++    assert all(r["expired_dollars"] == 0 for r in payers["by_payer"] if r is not mine)
++    assert sum(r["expired_dollars"] for r in payers["by_rendering_provider"]) == 40 and "past every date to ask for it" in payers["basis"]
++    # nothing expired: the figure is 0, as on the page, and nothing more is said of it
+     none = ok(site, "breakdown", {"by": "payer", "family": "denial", "payer": "medicare"})
+-    assert none["rows"] and "expired_words" not in none and "expired_of_them" not in none["total"]
++    assert none["rows"] and "expired_words" not in none and none["total"]["expired"] == nothing
++    assert "expired_of_them" not in json.dumps([got, payers, none])
+ 
+ 
+ def test_the_dollars_of_who_and_what_say_what_they_are(server):
+@@ -521,7 +533,7 @@
+         if params["dim"] in AR.TIME_DIMS:           # a list in time order comes newest first
+             rows = sorted(rows, key=lambda r: str(r["k1"]), reverse=True)
+         assert len(got["rows"]) == len(rows), args
+-        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])} | gone(page["total"])
++        assert got["total"] == {"findings": page["total"]["n"], "dollars": d(page["total"]["cents"])} | split(page["total"])
+         assert (got["total_lines_billed"], got["rates_locked"]) == (page["total_lines"], page["rates_locked"]) and not page["rates_locked"], args
+         assert "locked" not in got
+         dims = [params["dim"]] + ([params["dim2"]] if params.get("dim2") else [])
+@@ -529,8 +541,9 @@
+             for i, dim in enumerate(dims, 1):
+                 k = w[f"k{i}"]
+                 assert g[dim] == (NAMES[k] if dim == "provider" else (str(k) if k not in (None, "") else "(none)")), (args, dim)
+-            assert (g["findings"], g["dollars"], g["open"], g["still_appealable"], g["paid_back"], g["lost"]) == \
+-                (w["n"], d(w["cents"]), {"findings": w["open_n"], "dollars": d(w["open_cents"])} | gone(w),
++            assert {k: g[k] for k in ("open", "expired")} == split(w), (args, w)
++            assert (g["findings"], g["dollars"], g["still_appealable"], g["paid_back"], g["lost"]) == \
++                (w["n"], d(w["cents"]),
+                  {"findings": w["live_n"] or 0, "dollars": d(w["live_cents"])},
+                  {"findings": w["resolved_n"] or 0, "dollars": d(w["recovered_cents"])}, w["lost_n"] or 0)
+             assert g["lines_billed"] == w["lines"] and g["per_100"] == per100(w["rate"])
+@@ -627,11 +640,11 @@
+ def test_payers_and_rates_trends_and_the_denial_causes_are_the_pages_own(site):
+     payers, provs = get(site, "/api/payers"), get(site, "/api/providers")
+     got = ok(site, "breakdown", {"view": "payers"})
+-    assert got["by_payer"] == [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], "open_dollars": d(r["open_cents"]),
+-                                **({"expired_of_them_dollars": d(r["expired_cents"])} if r["expired_cents"] else {}),
+-                                "for_the_owner_dollars": d(r["owner_cents"]), "all_dollars": d(r["shortfall_cents"])} for r in payers]
+-    assert got["by_rendering_provider"] == [{"provider": NAMES[r["npi"]], "type": r["tier"], "findings": r["findings"],
+-                                             "dollars": d(r["shortfall_cents"])} for r in provs]
++    def money(r):       # the four dollar columns of both tables
++        return {"open_dollars": d(r["open_cents"] - r["expired_cents"]), "expired_dollars": d(r["expired_cents"]),
++                "for_the_owner_dollars": d(r["owner_cents"]), "all_dollars": d(r["shortfall_cents"])}
++    assert got["by_payer"] == [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], **money(r)} for r in payers]
++    assert got["by_rendering_provider"] == [{"provider": NAMES[r["npi"]], "type": r["tier"], "findings": r["findings"], **money(r)} for r in provs]
+     one = ok(site, "breakdown", {"view": "payers", "top": 1})
+     assert len(one["by_payer"]) == 1 and one["payers_left_out"]["rows"] == len(payers) - 1
+     assert one["payers_left_out"]["findings"] == sum(r["findings"] for r in payers[1:])
+diff --git a/tests/open_expired_browser.js b/tests/open_expired_browser.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..d980dce32779a277cedd7a84412be2e324da3a36
+--- /dev/null
++++ b/tests/open_expired_browser.js
+@@ -0,0 +1,158 @@
++// Who & what and Payers & rates in a browser (Playwright, Chromium), on the invented store of tests/test_open_and_expired.py,
++// which starts it. Usage: node open_expired_browser.js <port> <user> <password> [<folder for screenshots>]. It presses the
++// figures as a person does and reads the list each opens: the list's own count line must say what the figure says. Prints
++// one JSON line {checks: {name: how many figures pressed}, fails: [...]}; exit 1 when one fails. Screenshots, when a folder
++// is given, are for a person's own look: never committed. Every payer, clinician and amount is invented.
++//   who_open       the page as it opens (findings with status Open): Open, Expired and the rest of each row, and the totals
++//   who_all        every status: Still appealable, Paid back and Lost too
++//   who_adds_up    on each row and in the totals Open and Expired add up to the dollars of what nobody closed
++//   who_row        a click on a row lists the row's findings, whether the page can be narrowed to it or not
++//   who_cells      two dimensions: a cell lists its findings, and an expired cell the expired ones alone
++//   who_clear      the whole list comes back, and another status takes the picked figure away
++//   who_export     the export of a figure's list holds as many findings as the list
++//   pay_figures    Payers & rates, both tables: every figure of every row, the owner's work too
++//   pay_worklist   a payer's name opens its Worklist
++//   focus          a press moves the focus to the heading of the list it opened, which names the figure
++//   sideways       neither page scrolls sideways, at a desk or on a phone
++const { chromium } = require('playwright');
++const fs = require('fs');
++const [port, user, pass, shots] = process.argv.slice(2);
++const base = `http://127.0.0.1:${port}/`;
++
++(async () => {
++  const browser = await chromium.launch();
++  const fails = [], checks = {};
++  const say = (name, ok, why) => { checks[name] = (checks[name] || 0) + 1; if (!ok) fails.push(`${name}: ${why}`); };
++  const open = async (width, height) => {
++    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, acceptDownloads: true, httpCredentials: { username: user, password: pass } });
++    await ctx.addInitScript(() => { try { localStorage.setItem('rw:guide:v1', '1'); localStorage.setItem('rw:person', 'Quorvalda Tisbenwick'); } catch (e) {} });
++    const page = await ctx.newPage();
++    page.on('pageerror', e => fails.push('pageerror: ' + e.message));
++    return page;
++  };
++  const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
++  // a page drawn: the app's own render() has ended (a box chosen or a row pressed starts it at once)
++  const go = async (page, tab) => {
++    await page.goto(base + '#' + tab); await page.waitForFunction(() => typeof render === 'function' && typeof state === 'object');
++    await page.evaluate(() => { if (window.drawing !== undefined) return; const draw = render; window.drawing = 0;
++      window.render = async (...a) => { window.drawing++; try { return await draw(...a); } finally { window.drawing--; } }; });
++    await page.evaluate(() => window.render()); await settled(page); };
++  const settled = page => page.waitForFunction(() => window.drawing === 0);
++  const num = s => Number(String(s).replace(/[$,]/g, ''));
++  // the list's count line: "12 findings · $4,000 · Expired $1,000 · Paid back $300"
++  const list = async page => { await settled(page); await page.waitForSelector('.listTotal'); return page.$eval('.listTotal', e => { const t = e.textContent, one = w => (t.match(new RegExp(w + ' \\$([\\d,]+)')) || [])[1];
++    return { n: t.match(/^([\d,]+) findings/)[1], cents: (t.match(/· \$([\d,]+)/) || [])[1] || '0', open: one('Open'), expired: one('Expired'), paid: one('Paid back'),
++             title: e.closest('.panel').querySelector('h2').textContent, chips: [...e.closest('.panel').querySelectorAll('tbody .chip')].map(c => c.textContent) }; }); };
++  // press every figure in `sel`, one at a time, and hold its list against it. `redo` puts the page back as it was where a press changed it
++  const press = async (page, sel, name, only) => {
++    const n = await page.locator(sel).count();
++    for (let i = 0; i < n; i++) {
++      const b = page.locator(sel).nth(i), part = await b.getAttribute('data-part'), text = await b.textContent(), said = await b.getAttribute('aria-label');
++      if (only && !only.includes(part)) continue;
++      await b.click();
++      const got = await list(page), want = num(text);
++      // Findings and Lost are counts; what was paid back is what came, beside what was asked for; the rest are dollars
++      const same = /^\$/.test(text) ? (part === 'paid' ? num(got.paid) === want : num(got.cents) === want) : num(got.n) === want;
++      say(name, same && num(got.n) > 0, `${said} opened ${JSON.stringify({ ...got, chips: undefined })}`);
++      if (part === 'expired') say(name, got.chips.length && got.chips.every(c => c === 'expired'), `${said}: the list calls them ${[...new Set(got.chips)]}`);
++      if (part === 'open') say(name, got.chips.length && !got.chips.includes('expired'), `${said}: an expired item in it`);
++      const on = await page.evaluate(() => document.activeElement && document.activeElement.textContent);
++      say('focus', on === got.title && got.title.startsWith(said.split(/[,:]/)[0]), `${said}: the focus is on "${on}", the list is headed "${got.title}"`);
++    }
++    return n;
++  };
++  const choose = async (page, sel, value) => { await page.selectOption(sel, value); await settled(page); };
++  const sideways = async (page, name) => say('sideways', await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, name);
++  // the table's rows as shown: {findings, dollars, open, expired}
++  const rows = page => page.$$eval('#exBody table', ([t]) => { const heads = [...t.querySelectorAll('thead th')].map(h => h.textContent.trim());
++    const n = c => Number(c.textContent.replace(/[$,]/g, ''));
++    return [...t.querySelectorAll('tbody tr.row')].map(tr => { const c = tr.children; return { n: n(c[heads.indexOf('Findings')]), cents: n(c[heads.indexOf('Dollars')]),
++      open: n(c[heads.indexOf('Open')]), expired: n(c[heads.indexOf('Expired')]) }; }); });
++  try {
++    const page = await open(1280, 900);
++    // ------------------------------------------------------------------------------------------------ Who & what
++    await go(page, 'explorer');
++    await choose(page, '#exFam', 'all'); await choose(page, '#exDim', 'payer');
++    await shot(page, 'who-open');
++    let rs = await rows(page);
++    const head = await page.textContent('#exTotal'), of = w => num((head.match(new RegExp(w + ' (\\$[\\d,]+)')) || [])[1]);
++    // with the status Open every finding is one nobody closed: a whole dollar's rounding on each side
++    for (const r of rs) say('who_adds_up', r.expired > 0 && r.open > 0 && Math.abs(r.open + r.expired - r.cents) <= 1, JSON.stringify(r));
++    say('who_adds_up', Math.abs(of('Open') - rs.reduce((a, r) => a + r.open, 0)) <= rs.length && Math.abs(of('Expired') - rs.reduce((a, r) => a + r.expired, 0)) <= rs.length, head);
++    say('who_adds_up', rs.every((r, i) => !i || rs[i - 1].open >= r.open), 'the rows do not go by Open: ' + JSON.stringify(rs));
++    say('who_open', await press(page, '#exTotal [data-part]', 'who_open') === 2, 'the totals are no figures to press');
++    await press(page, '#exBody [data-part]', 'who_open');
++    await shot(page, 'who-expired-list');
++    // the whole list again, then a figure picked and another status: the figure is gone
++    await page.click('[data-fig-all]');
++    let got = await list(page);
++    say('who_clear', got.title === 'The findings behind it' && num(got.n) === rs.reduce((a, r) => a + r.n, 0) && !await page.$('[data-fig-all]'), JSON.stringify(got));
++    await page.locator('#exBody [data-part="expired"]').first().click(); await list(page);
++    await choose(page, '#statusSel', 'all');
++    got = await list(page); rs = await rows(page);
++    say('who_clear', got.title === 'The findings behind it' && num(got.n) === rs.reduce((a, r) => a + r.n, 0), 'every status: ' + JSON.stringify(got));
++    await shot(page, 'who-all');
++    await press(page, '#exBody tr:first-child [data-part]', 'who_all');
++    // the export of the list a figure opened
++    await page.locator('#exBody [data-part="expired"]').first().click(); got = await list(page);
++    const [file] = await Promise.all([page.waitForEvent('download'), page.click('.csvBtn')]);
++    const csv = fs.readFileSync(await file.path(), 'utf8').trim().split(/\r?\n/);
++    say('who_export', csv.length - 1 === num(got.n) && /"?Open or expired"?/.test(csv[0]) && csv.slice(1).every(l => /,Expired(,|$)/.test(l)), `${csv.length - 1} lines for ${got.n} findings: ${csv[0].slice(-80)}`);
++    // a list narrowed by hand, then a figure pressed: the list starts whole
++    await choose(page, '[data-f="severity"]', 'high');
++    say('who_clear', num((await list(page)).n) === 0, 'the severity box narrows nothing');
++    await page.locator('#exBody [data-part="open"]').first().click(); got = await list(page);
++    say('who_open', num(got.cents) === num(await page.locator('#exBody [data-part="open"]').first().textContent()), 'after a filter: ' + JSON.stringify(got));
++    // a row of a dimension nothing can be narrowed by, then one the page can be narrowed to
++    for (const [dim, narrows] of [['signal', false], ['carc', false], ['month', true], ['payer', true]]) {
++      await choose(page, '#exDim', dim);
++      for (const at of [0, 1]) {
++        const r = (await rows(page))[at];
++        await page.locator('#exBody tbody tr.row').nth(at).locator('td').first().click();
++        got = await list(page);
++        say('who_row', num(got.n) === r.n && num(got.cents) === r.cents, `${dim} row ${at} ${JSON.stringify(r)} listed ${JSON.stringify({ ...got, chips: undefined })}`);
++        const chips = page.locator('#view [data-clear]');
++        say('who_row', (await chips.count() > 0) === narrows, `${dim}: narrowed ${await chips.count()}`);
++        while (await chips.count()) { await chips.first().click(); await settled(page); }
++        await choose(page, '#exDim', dim === 'payer' ? 'signal' : 'payer'); await choose(page, '#exDim', dim);
++      }
++    }
++    // two dimensions
++    await choose(page, '#exDim', 'payer'); await choose(page, '#exDim2', 'signal');
++    for (const metric of ['expired', 'open', 'cents', 'n']) {
++      await choose(page, '#exMetric', metric);
++      const cells = page.locator('#exBody td.row');
++      for (const at of [0, 1, 2]) {
++        const text = await cells.nth(at).textContent(), title = await cells.nth(at).getAttribute('title');
++        await cells.nth(at).click(); got = await list(page);
++        say('who_cells', metric === 'n' ? num(got.n) === num(text) : num(text) ? num(got.cents) === num(text) : num(got.n) === 0 || num(got.cents) === 0, `${metric} ${text} (${title}) listed ${JSON.stringify({ ...got, chips: undefined })}`);
++        say('who_cells', /\(open \$[\d,]+, expired \$[\d,]+\)/.test(title), title);
++      }
++    }
++    await shot(page, 'who-cells');
++    await sideways(page, 'who, desk');
++    // -------------------------------------------------------------------------------------------- Payers & rates
++    await page.evaluate(() => { location.hash = 'payers'; }); await page.waitForSelector('#byPayer'); await settled(page);
++    await shot(page, 'payers');
++    say('pay_figures', await page.locator('#payBehind').isHidden(), 'a list is open before anything is pressed');
++    const n = await press(page, '#byPayer [data-part]', 'pay_figures') + await press(page, '#byProvider [data-part]', 'pay_figures');
++    say('pay_figures', n >= 15, n + ' figures');
++    await shot(page, 'payers-list');
++    await sideways(page, 'payers, desk');
++    await page.click('[data-fig-all]');
++    say('pay_figures', await page.locator('#payBehind').isHidden(), 'the list does not close');
++    const name = await page.locator('#byPayer [data-p]').first().textContent();
++    await page.locator('#byPayer [data-p]').first().click(); await page.waitForFunction(() => location.hash === '#worklist');
++    say('pay_worklist', (await page.evaluate(() => state.filt.worklist.payer)) === name, name);
++    // ----------------------------------------------------------------------------------------------------- a phone
++    const phone = await open(390, 844);
++    for (const tab of ['explorer', 'payers']) {
++      await go(phone, tab); if (tab === 'payers') { await phone.evaluate(() => { location.hash = 'payers'; }); await phone.waitForSelector('#byPayer'); await settled(phone); }
++      await phone.locator('[data-part="expired"], [data-part="open"]').first().click(); await list(phone);
++      await sideways(phone, tab + ', phone'); await shot(phone, tab + '-phone');
++    }
++  } catch (e) { fails.push('stopped: ' + (e.stack || e.message)); }
++  await browser.close();
++  console.log(JSON.stringify({ checks, fails }));
++  process.exit(fails.length ? 1 : 0);
++})();
+diff --git a/tests/test_open_and_expired.py b/tests/test_open_and_expired.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c424adf8850af309a4a88ccb31eacbc2eba651fd
+--- /dev/null
++++ b/tests/test_open_and_expired.py
+@@ -0,0 +1,342 @@
++"""Open and Expired on Who & what and Payers & rates (GET /api/breakdown, /api/payers, /api/providers), and on Progress by
++payer: what can still be asked for, and beside it what is past every date to ask for it. "Open" on these pages held both,
++so money that nobody can get back read as money to chase. What each test holds, on the server's store and on the
++serverless host's copy:
++- Open less Expired and Expired add up to every open dollar, on each row and in the totals, and nothing is in both;
++- a click on a figure lists the very items the figure counts, whatever the page is narrowed to and whatever the row is
++  (a row with no value too), and the export of that list holds the same items and says which of them expired;
++- the rows go by what is left without the expired money, so no payer or clinician leads on money that is gone;
++- a figure that does not read is refused in words, and never answered with every item.
++
++The rows are invented and written in by hand, the way the analysis writes them."""
++from __future__ import annotations
++
++import csv
++import hashlib
++import io
++import json
++import os
++import shutil
++import socket
++import sqlite3
++import subprocess
++import sys
++import time
++import types
++import urllib.request
++
++import pytest
++
++from tests.test_ask_rates import _host, built, get     # noqa: F401  (built: a store the analysis has run on)
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++NPI_A, NPI_B = "1777777772", "1999999999"
++ACORN, BIRCH, CEDAR = "Acorn Health", "Birch Mutual", "Cedar Plan"
++KIND = {ACORN: "commercial", BIRCH: "medicare_advantage", CEDAR: "commercial"}
++STILL = ("open", "in_progress", "appealed")
++CLAIMS = ("downcoding", "bundling", "denial", "underpayment")
++# (signal, category, code billed): the owner's work among them (DENIED_ENROLLMENT, SECOND_RATE, CONTRACT_RATE_GAP)
++KINDS = (("DENIED_OTHER", "denial", "99213"), ("DENIED_ENROLLMENT", "denial", "99214"), ("DOWNCODE_SVC06", "downcoding", "99214"),
++         ("DOWNCODE_SVC06", "downcoding", "11102"), ("CODE_CHANGED", "downcoding", "17000"), ("BUNDLED_EM", "bundling", "99213"),
++         ("UNDERPAID_VS_OWN_RATE", "underpayment", "17000"), ("SECOND_RATE", "underpayment", "99213"),
++         ("CONTRACT_RATE_GAP", "contract", None), ("PAYMENT_FEE", "fees", None))
++STATUSES = ("open", "open", "open", "open", "in_progress", "appealed", "resolved", "lost", "dismissed")
++
++
++def rows_of() -> list[dict]:
++    """180 findings: every kind at every status, a third of what nobody closed expired, over three payers, two clinicians and
++    none, two years paid, a plan on some, every mix the same on each run; then one the rules no longer find and one with no
++    payment date, which no figure on Who & what counts."""
++    out = []
++    for i in range(180):
++        def pick(what: str, of: tuple):
++            return of[int(hashlib.sha256(f"{what}-{i}".encode()).hexdigest(), 16) % len(of)]
++        signal, category, code = KINDS[i % len(KINDS)]
++        status, payer, month = pick("status", STATUSES), pick("payer", (ACORN, BIRCH, CEDAR)), pick("month", ("2025-11", "2026-02", "2026-03"))
++        state = {"resolved": "done", "lost": "accepted", "dismissed": "accepted"}.get(status) or \
++            pick("state", ("expired", "waiting" if status == "appealed" else "work_now", "cant_check"))
++        out.append({"finding_id": f"{0xE0000 + i:024x}", "signal": signal, "category": category, "severity": "medium", "actionable": "appeal",
++                    "title": f"Invented {signal.lower()}", "payer_group": payer, "payer_kind": KIND[payer], "status": status, "work_state": state,
++                    "rendering_provider_npi": None if category in ("contract", "fees") else pick("who", (NPI_A, NPI_B, None)),
++                    "rendering_provider_name": None, "provider_tier": "physician", "procedure_code": code, "billed_code": code,
++                    "original_procedure_code": None, "plan": pick("plan", (None, "PPO", "")), "month": month, "year": month[:4], "service_month": month,
++                    "service_date": month + "-05", "payment_date": month + "-20", "shortfall_cents": 1000 + 100 * i, "charge_cents": 90000,
++                    "appeal_deadline": "2025-01-01" if state == "expired" else pick("until", (None, "2099-01-01", "2025-06-01")),
++                    "recovered_cents": 700 + i if status == "resolved" else None, "stale": 0, "line_key": f"line-{i:03d}",
++                    "modifier_class": pick("modifier", ("25", None)), "pos_class": "office", "code_category": "visit" if code and code[0] == "9" else None,
++                    "carc": pick("carc", ("50", "97", None)), "level_drop": 1 if signal == "DOWNCODE_SVC06" and code == "99214" else None,
++                    "code_pair": "99214>99213" if signal == "DOWNCODE_SVC06" and code == "99214" else None, "location": None, "diagnosis": None})
++    out.append(dict(out[0], finding_id=f"{0xF0001:024x}", stale=1, status="open", work_state="expired", shortfall_cents=50000))
++    out.append(dict(out[0], finding_id=f"{0xF0002:024x}", month=None, status="open", work_state="expired", shortfall_cents=60000))
++    return out
++
++
++def fill(db: str, items: list[dict]) -> None:
++    with sqlite3.connect(db) as conn:
++        cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
++        conn.execute("DELETE FROM findings")
++        for r in items:
++            r = {k: v for k, v in r.items() if k in cols}
++            conn.execute(f"INSERT INTO findings ({','.join(r)}) VALUES ({','.join('?' * len(r))})", tuple(r.values()))
++    conn.close()
++
++
++@pytest.fixture(params=["server", "serverless"])
++def site(request, built, tmp_path, monkeypatch):      # noqa: F811
++    db = str(tmp_path / "s.sqlite")
++    shutil.copyfile(built, db)
++    items = rows_of()
++    fill(db, items)
++    host = _host(monkeypatch, db, tmp_path, request.param)
++    return types.SimpleNamespace(**vars(host), items=items, db=db)
++
++
++def fig(page: str, part: str = "all", **kw) -> str:
++    return json.dumps(dict({"page": page, "part": part}, **kw))
++
++
++def listed(site, figure: str, **kw) -> tuple[int, int]:
++    got = get(site, "/api/findings", figure=figure, status="all", limit=1, **kw)
++    return got["total"], got["shortfall_cents"] or 0
++
++
++def held(site, figure: str) -> tuple[int, int]:
++    """The same list without the rest of the answer (the filter every list, count and export shares), for the long rounds."""
++    w, params = site.api._filters(None, None, None, None, "all", None, None, None, None, None, None, figure=figure)
++    got = site.api.one(f"SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}", tuple(params))
++    return got["n"], got["cents"]
++
++
++def owners(r: dict) -> bool:
++    return r["signal"] in ("DENIED_ENROLLMENT", "SECOND_RATE", "CONTRACT_RATE_GAP")
++
++
++def add(items) -> tuple[int, int]:
++    items = list(items)
++    return len(items), sum(r["shortfall_cents"] for r in items)
++
++
++def who_parts(r: dict) -> dict:
++    """The figures of a row of Who & what, as the page draws them: (items, dollars) of each part."""
++    return {"all": (r["n"], r["cents"]), "open": (r["open_n"] - r["expired_n"], r["open_cents"] - r["expired_cents"]),
++            "expired": (r["expired_n"], r["expired_cents"]), "live": (r["live_n"], r["live_cents"])}
++
++
++# ---------------------------------------------------------------------------------------------------------- Who & what
++def test_open_and_expired_add_up_to_every_open_dollar_on_who_and_what(site):
++    base = [r for r in site.items if r["category"] in CLAIMS and r["month"] and not r["stale"]]
++    for status, want in (("open", [r for r in base if r["status"] == "open"]), ("active", [r for r in base if r["status"] != "dismissed"])):
++        page = get(site, "/api/breakdown", dim="payer", family="all", status=status)
++        still = [r for r in want if r["status"] in STILL]
++        gone = [r for r in still if r["work_state"] == "expired"]
++        assert gone and len(gone) < len(still)
++        t = page["total"]
++        assert (t["n"], t["cents"]) == add(want) and (t["open_n"], t["open_cents"]) == add(still)
++        assert (t["expired_n"], t["expired_cents"]) == add(gone)
++        for k in ("n", "cents", "open_n", "open_cents", "expired_n", "expired_cents"):
++            assert sum(r[k] for r in page["rows"]) == t[k], k
++        for r in page["rows"]:
++            mine = [x for x in still if x["payer_group"] == r["k1"]]
++            assert who_parts(r)["open"] == add(x for x in mine if x["work_state"] != "expired") and who_parts(r)["expired"] == \
++                add(x for x in mine if x["work_state"] == "expired")
++
++
++DIMS = ("provider", "payer", "payer_kind", "plan", "billed_code", "paid_code", "code_pair", "level_drop", "signal", "category", "month", "quarter",
++        "year", "modifier", "pos", "tier", "location", "diagnosis", "carc", "status", "code_category", "action", "handling")
++
++
++def test_a_click_on_a_figure_of_who_and_what_lists_the_items_it_counts(site):
++    """Every way to cut the table, every row of it, the ones with no value too: the list behind each figure is as long and
++    as large as the figure."""
++    assert set(DIMS) == set(get(site, "/api/breakdown", dim="payer")["dims"])
++    for dim in DIMS:
++        page = get(site, "/api/breakdown", dim=dim, family="all", status="active")
++        assert page["rows"], dim
++        for r in page["rows"]:
++            row = dict(family="all", status="active", keys=[[dim, r["k1"]]])
++            want = who_parts(r)
++            for part in ("all", "open", "expired"):
++                assert held(site, fig("who", part, **row)) == want[part], (dim, r["k1"], part)
++            if dim == "payer":              # every part, through the list as the page asks for it
++                assert all(listed(site, fig("who", part, **row)) == want[part] != (0, 0) for part in want), (r, want)
++                assert listed(site, fig("who", "lost", **row))[0] == r["lost_n"] > 0
++                paid = get(site, "/api/findings", status="all", figure=fig("who", "paid", **row))       # what came back, beside what was asked for
++                assert (paid["total"], paid["parts"]["paid"]) == (r["resolved_n"], {"n": r["resolved_n"], "cents": r["recovered_cents"]}) and paid["total"]
++
++
++NARROWED = [dict(family="denial", status="open"), dict(family="downcoding", status="active"), dict(family="code_change", status="active"),
++            dict(family="bundling", status="open", year="2026"), dict(family="all", status="open", payer=ACORN, year="2025"),
++            dict(family="all", status="active", provider=NPI_A, month_from="2026-02", month_to="2026-02"),
++            dict(family="all", status="open", plan="PPO"), dict(family="underpayment", status="open", code="17000"),
++            dict(family="all", status="resolved"), dict(family="all", status="dismissed"), dict(family="all", status="open", signal="DENIED_OTHER")]
++
++
++def test_the_list_behind_a_figure_follows_what_the_page_is_narrowed_to(site):
++    """The list under the table left out the months, took another year (the service's, not the payment's), held every status
++    and what the rules no longer find, and read another set of downcoding than the table's."""
++    seen = set()
++    for filters in NARROWED:
++        page = get(site, "/api/breakdown", dim="payer", dim2="signal", **filters)
++        assert page["rows"], filters
++        for part, want in who_parts(dict(page["total"], live_n=None, live_cents=None)).items():
++            if part != "live":
++                assert held(site, fig("who", part, **filters)) == want, (filters, part)
++        for r in page["rows"]:
++            for part, want in who_parts(r).items():
++                assert held(site, fig("who", part, keys=[["payer", r["k1"]], ["signal", r["k2"]]], **filters)) == want, (filters, r["k1"], r["k2"], part)
++                seen.add((part, bool(want[0])))
++    assert {(p, True) for p in ("all", "open", "expired", "live")} <= seen
++
++
++def test_the_rows_go_by_their_money_without_what_expired(site):
++    """Acorn has the most open dollars and nearly all of them expired: it comes last, on Who & what and on Payers & rates."""
++    row = dict(rows_of()[0], signal="DENIED_OTHER", category="denial", status="open", month="2026-03", year="2026")
++    fill_live(site, [dict(row, finding_id=f"{0xAA0 + i:024x}", payer_group=p, payer_kind=KIND[p], rendering_provider_npi=npi,
++                          work_state=state, shortfall_cents=cents)
++                     for i, (p, npi, state, cents) in enumerate(((ACORN, NPI_A, "expired", 900000), (ACORN, NPI_A, "work_now", 1000),
++                                                                 (BIRCH, NPI_B, "work_now", 50000), (CEDAR, None, "waiting", 30000)))])
++    assert [r["k1"] for r in get(site, "/api/breakdown", dim="payer", family="denial", status="open")["rows"]] == [BIRCH, CEDAR, ACORN]
++    assert [r["payer_group"] for r in get(site, "/api/payers")] == [BIRCH, CEDAR, ACORN]
++    assert [r["npi"] for r in get(site, "/api/providers")] == [NPI_B, NPI_A]
++
++
++def fill_live(site, items: list[dict]) -> None:
++    """Other rows on the site at hand: the server reads them at once, the serverless host from a new dashboard copy."""
++    fill(site.db, items)
++    if site.kind == "serverless":
++        import os
++        from remitwatch import cloud
++        from remitwatch.state import LocalState
++        conn = sqlite3.connect(site.db)
++        try:
++            cloud.save_serving(LocalState(os.environ["REMITWATCH_STATE_DIR"]), conn)
++        finally:
++            conn.close()
++        site.mp.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
++
++
++# ------------------------------------------------------------------------------------------------------ Payers & rates
++def test_payers_and_rates_splits_every_open_dollar_and_lists_the_items_of_each_figure(site):
++    base = [r for r in site.items if not r["stale"]]
++    pages = (("payers", "/api/payers", base, lambda r: {"payer": r["payer_group"], "kind": r["payer_kind"]}, lambda r: r["payer_group"]),
++             ("providers", "/api/providers", [r for r in base if r["category"] in CLAIMS and r["rendering_provider_npi"]],
++              lambda r: {"npi": r["npi"]}, lambda r: r.get("npi") or r["rendering_provider_npi"]))
++    for page, path, counted, key, who in pages:
++        rows = get(site, path)
++        assert {who(r) for r in rows} == {who(r) for r in counted}, page
++        for r in rows:
++            mine = [x for x in counted if who(x) == who(r)]
++            still = [x for x in mine if x["status"] == "open"]
++            want = {"all": mine, "open": [x for x in still if not owners(x) and x["work_state"] != "expired"],
++                    "expired": [x for x in still if not owners(x) and x["work_state"] == "expired"], "owner": [x for x in still if owners(x)]}
++            assert all(want.values()), (page, who(r))
++            shown = {"all": r["shortfall_cents"], "open": r["open_cents"] - r["expired_cents"], "expired": r["expired_cents"], "owner": r["owner_cents"]}
++            assert shown == {k: add(v)[1] for k, v in want.items()} and r["findings"] == len(mine), (page, who(r))
++            assert (r["open_n"] - r["expired_n"], r["expired_n"], r["owner_n"]) == tuple(len(want[k]) for k in ("open", "expired", "owner"))
++            for part, items in want.items():
++                assert listed(site, fig(page, part, **key(r))) == add(items), (page, who(r), part)
++
++
++# ----------------------------------------------------------------------------------------------- the list and its export
++def test_the_export_of_a_figure_holds_its_items_and_says_which_of_them_expired(site):
++    figure = fig("who", "all", family="denial", status="active", keys=[["payer", BIRCH]])
++    r = site.c.get("/api/findings.csv", params={"figure": figure, "status": "all"})
++    assert r.status_code == 200, r.text
++    got = {x["finding_id"]: x["Open or expired"] for x in csv.DictReader(io.StringIO(r.text))}
++    want = {x["finding_id"]: "" if x["status"] not in STILL else "Expired" if x["work_state"] == "expired" else "Open"
++            for x in site.items if x["category"] == "denial" and x["status"] != "dismissed" and x["payer_group"] == BIRCH and not x["stale"] and x["month"]}
++    assert got == want and {"", "Expired", "Open"} == set(got.values())
++    page = get(site, "/api/findings", figure=figure, status="all")
++    for part, word in (("open", "Open"), ("expired", "Expired")):
++        assert (page["parts"][part]["n"], page["parts"][part]["cents"]) == add(x for x in site.items if got.get(x["finding_id"]) == word), part
++    # a list that no figure opened is as it was
++    assert "parts" not in get(site, "/api/findings")
++    assert "Open or expired" not in site.c.get("/api/findings.csv").text.splitlines()[0]
++
++
++def test_the_lists_own_filters_still_narrow_the_items_of_a_figure(site):
++    figure = fig("who", "expired", family="all", status="open")
++    want = [r for r in site.items if r["status"] == "open" and r["work_state"] == "expired" and r["category"] in CLAIMS and r["month"] and not r["stale"]]
++    assert listed(site, figure) == add(want)
++    assert listed(site, figure, signal="DENIED_OTHER") == add(r for r in want if r["signal"] == "DENIED_OTHER") != (0, 0)
++
++
++def test_an_item_a_person_took_up_since_the_run_is_open_again(site):
++    """The newest run called it expired; a person set it to Started since. The lists hold it in Work now, so nothing of it
++    is gone, on the figure and in the list behind it alike."""
++    items = rows_of()
++    mine = next(r for r in items if r["status"] == "in_progress" and r["work_state"] == "expired" and r["category"] == "denial")
++    before = get(site, "/api/breakdown", dim="payer", family="denial", status="active")["total"]
++    mine["status_changed_at"] = "2999-01-01T00:00:00+00:00"
++    fill_live(site, items)
++    after = get(site, "/api/breakdown", dim="payer", family="denial", status="active")["total"]
++    assert (before["expired_n"] - after["expired_n"], before["expired_cents"] - after["expired_cents"]) == (1, mine["shortfall_cents"])
++    assert (after["open_n"], after["open_cents"]) == (before["open_n"], before["open_cents"])
++    assert listed(site, fig("who", "expired", family="denial", status="active")) == (after["expired_n"], after["expired_cents"])
++
++
++@pytest.mark.parametrize("bad", ["", "not json", "[]", "{}", '{"page":"who"}', '{"page":"who","part":"secret"}', '{"page":"elsewhere","part":"open"}',
++                                 '{"page":"who","part":"open","family":"nothing"}', '{"page":"who","part":"open","keys":[["finding_id","1"]]}',
++                                 '{"page":"who","part":"open","keys":[["payer","A"],["payer","A"],["signal","B"]]}',
++                                 '{"page":"who","part":"open","keys":[["payer",["A"]]]}', '{"page":"who","part":"open","payer":{"a":1}}',
++                                 '{"page":"who","part":"open","keys":"payer"}', '{"page":"payers","part":"live","payer":"A","kind":"B"}',
++                                 '{"page":"who","part":"open","payr":"A"}'])
++def test_a_figure_that_does_not_read_is_refused_and_never_answered_with_every_item(site, bad):
++    for path in ("/api/findings", "/api/findings.csv"):
++        r = site.c.get(path, params={"figure": bad, "status": "all"})
++        if bad == "":
++            assert r.status_code == 200         # no figure asked
++            continue
++        assert r.status_code == 400, (path, bad, r.text[:200])
++        assert r.json()["detail"] == "That figure did not read. Reload the page and click it again."
++
++
++# ------------------------------------------------------------------------------------------------------------ Progress
++def test_progress_by_payer_draws_what_expired_apart_too(site):
++    rows = get(site, "/api/progress")["by_payer"]
++    assert rows
++    for r in rows:
++        mine = [x for x in site.items if x["payer_group"] == r["payer_group"] and x["category"] in CLAIMS and not x["stale"]
++                and x["status"] in STILL and not owners(x)]
++        gone = [x for x in mine if x["work_state"] == "expired"]
++        assert gone and (r["open_cents"], r["expired_cents"]) == (add(mine)[1], add(gone)[1])
++
++
++# ---------------------------------------------------------------------------------------------------- in a browser
++@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
++def test_in_a_browser_every_figure_opens_the_list_of_its_own_items(built, tmp_path):     # noqa: F811
++    """Who & what and Payers & rates in Chromium (tests/open_expired_browser.js), on a server over the invented rows: every
++    figure is pressed as a person does, and the list it opens says the same count or dollars as the figure."""
++    if subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode:
++        pytest.skip("needs Playwright for node")
++    db = str(tmp_path / "s.sqlite")
++    shutil.copyfile(built, db)
++    fill(db, rows_of())
++    s = socket.socket()
++    s.bind(("127.0.0.1", 0))
++    port = s.getsockname()[1]
++    s.close()
++    env = {k: v for k, v in os.environ.items() if not k.startswith(("SRFAX_", "DROPBOX_", "TRIZETTO_", "ANTHROPIC_", "MODMED_", "SMTP_", "VERCEL"))
++           and k not in ("REMITWATCH_STATE_DIR", "REMITWATCH_SHOW_PHI", "REMITWATCH_SYNC_INTERVAL_MINUTES", "REPORT_TO", "ALERT_WEBHOOK_URL")}
++    env.update(REMITWATCH_MODE="server", REMITWATCH_DB=db, REMITWATCH_PASSWORD="pw-invented-7", REMITWATCH_USER="staff",
++               REMITWATCH_TMP=str(tmp_path / "scratch"), PYTHONDONTWRITEBYTECODE="1")
++    srv = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "remitwatch.api:app", "--host", "127.0.0.1", "--port", str(port),
++                            "--log-level", "warning"], cwd=os.path.dirname(HERE), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
++    try:
++        for _ in range(200):
++            try:
++                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1)
++                break
++            except OSError:
++                time.sleep(0.1)
++        args = ["node", os.path.join(HERE, "open_expired_browser.js"), str(port), "staff", "pw-invented-7"]
++        if os.environ.get("RW_SHOTS"):                  # a folder for a person's own look at the pages: never committed
++            args.append(os.environ["RW_SHOTS"])
++        run = subprocess.run(args, capture_output=True, text=True, timeout=600)
++        out = json.loads((run.stdout.strip().splitlines() or ["{}"])[-1])
++    finally:
++        srv.terminate()
++        srv.wait(timeout=10)
++    assert run.returncode == 0 and out.get("fails") == [], (out, run.stderr[-2000:])
++    assert set(out["checks"]) == {"who_open", "who_all", "who_adds_up", "who_row", "who_cells", "who_clear", "who_export", "pay_figures",
++                                  "pay_worklist", "focus", "sideways"}, out["checks"]

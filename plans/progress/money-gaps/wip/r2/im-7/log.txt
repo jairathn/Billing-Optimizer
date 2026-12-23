@@ -1,3 +1,17 @@
+a59ccd982ac9c253a410b73f64c89f6ef934b5fa c25a9c0e0b8bf3ae545847877ee97dc331836686
+The insurer map's check follows the rules the map has learned since [skip ci]
+
+Its own version of each: the first answer left to the patient stands until the
+insurer answers again, a payment listed again counts once, a second insurer's
+payment and one taken back are no price, a price said by known physicians
+alone, the clinician of the claim's latest 837, a list's price for a PA by one
+rule a year, last year's price of a plan paid less than its list, a payer group
+of many companies has no list, one person once, money at claims themselves, and
+what a row was allowed at an earlier year's price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 c25a9c0e0b8bf3ae545847877ee97dc331836686 498ff775e90b715e1dafb86af35d937caf8faf83 30e317e6c79fb70f78c4891c112862b81a0c0b6c
 Merge branch 'nx-locks' into im-7: the insurer map as it is live [skip ci]
 

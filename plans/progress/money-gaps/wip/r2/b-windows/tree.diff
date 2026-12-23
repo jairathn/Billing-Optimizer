@@ -1,0 +1,611 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..bb89890fb1d50cc40dae1d6fa9443d282b4c3fc4 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1618,6 +1618,8 @@
+     remark N770) is no answer of its own while another answer of that payer stands: that answer is read instead.
+   - Billed at a dollar or less. A denied or written off line whose charge is a token is nothing to recover, and a denied
+     one is no unit of a real service of its code that day. A claim never answered owes nothing on a line under a dollar.
++  - Worth less than a dollar. A line to collect that no item holds and that is worth less than $1 is rounding, which no list
++    shows. It is counted apart in its row with its cents, never a gap.
+   - Withdrawn by the practice. The practice voided the claim (a claim file with frequency 8, and nothing sent since), or
+     EMA voided the charge or moved it to another claim: there is nothing to recover on it. It is counted apart in its row
+     while its window is open, with its usual payment (its charge when none sizes it), never a gap. A charge a person
+@@ -2398,6 +2400,8 @@
+ 
+ A short payment asks only for what nobody has paid. RemitWatch adds up everybody's money on the service: what this payer paid, what the next insurers paid, the copay the last of them left to the patient, and in EMA what insurance and the patient paid once the line is closed. A second plan with the same payer, as a couple can have, counts as a next insurer. When all of it comes to the usual amount, or within 3 percent or $1 of it, the finding closes and says who paid. When a part is still missing, the finding asks for that part and its words say who paid the rest. Two lines of one code on a claim (two specimens, say) are counted together, because no remittance says which of the two another insurer's payment is for: together they are held to twice the usual amount, and what is missing is asked for once. A procedure the payer cuts when it is one of several that day has a price of its own on each line, so there only the other insurers' and the patient's money is counted together.
+ 
++Nothing under a dollar is on a list. Every item is held to $1 by what it asks for today, whatever kind it is: a drug charged $1.50 and refused whole is worth the payer's usual 90 cents, so it is no item. The run counts what it left out for this, with the cents (`under_a_dollar` and `under_a_dollar_cents` in meta ema:wiring), and one an earlier run listed leaves the list by that name. An item a person worked stays, whatever it asks for, and so does one whose amount nobody knows.
++
+ A payment 3 to 5 percent under the payer's usual amount, or $1 to $2 under it, is listed only where that amount is certain to be its price. The claim's own plan (its group number or its contract class) can say otherwise: another bill of the plan was allowed the same lower amount, half or more of its bills of the code were not allowed the usual amount, or its other codes are a few percent lower too. Then the plan simply pays a little less, and the payment is not listed. The usual amount must also be the price of the visit's own day: the payer paid it for visits on both sides of that day, or on it, in the same year. A payer that raised or cut its price by a few percent paid the visits before or after the change right. Such a visit is judged again on each run, so it is listed once later payments show the price. The run counts what it leaves out these two ways, with its dollars (`small_short_plan_price` and `small_short_other_day` in the run's counts), and the weekly check names it in its note. A plan that pays 5 percent and $2 less on two codes or more has a price list of its own: its lines are held to its own amounts. Where it shows no price of its own for a code, what falls short of the payer's other plans is counted (`plan_price_unknown`) and not listed.
+ 
+ Medicare, its Advantage plans, supplements, TRICARE and the VA's community care pay by Medicare's fee schedule. Its fees change every January, and each office is paid its own state's fee. A line of these payers that was allowed the published Medicare fee of its own year and state is paid right, whatever the payer's other lines were allowed (the app holds the fees of 2025 to 2027 for Kentucky and Indiana). The same goes for the known cuts of that fee: 85 percent for a PA or NP, the payer's share for a second procedure, and Medicare's same-day 80 percent. So the first visits of a new year are not held to last year's fees. The run counts them with what they fall below the payer's usual amount by (`paid_medicare_fee`).
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 5095a0b500703fca67ca6a9af132a5a87dcc7136..6ace81cda6f22df93d1ba820acf14d60fef872c4 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -156,7 +156,8 @@
+ the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
+ `left_out_in_837_item`, `left_out_in_exports`, `left_out_answered_elsewhere`, `837_left_out_answered_elsewhere` and
+ `837_left_out_under_newer_bill`, a claim whose lines a remittance left out, and the other `left_out_` counts, one whose
+-lines the files can no longer tell about (below); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
++lines the files can no longer tell about (below); `under_a_dollar`, an item that asks for less than $1 now
++(rounding, counted with its cents); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
+ `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
+ paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
+ `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..d8878d3a9ab8b213fc8f9de3feb8e23d373c8e1a 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -1028,6 +1028,9 @@
+ # Under these two (from 3 to 5 percent short, or $1 to $2) a payment is an item only where the price it is held to is certain
+ # (small_short, Detector._price_in_doubt): the practice gains few such payments, and one wrong item is worse than one missed
+ SMALL_SHORT_CENTS, SMALL_SHORT_SHARE = 200, 0.05
++# The least any item asks for, whatever its signal (Detector._let_go_under_a_dollar): a dollar, as above. The rules hold it against
++# what was refused, and an item can ask for less than that: a drug charged $1.50 whose usual payment is 90 cents
++ITEM_MIN_CENTS = SHORT_MIN_CENTS
+ COMPONENTS = ("26", "TC")
+ RATE_COMPONENTS = ("",) + COMPONENTS          # _rate_lines keeps a line's component as its index here
+ RATE_SIGNALS = ("UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "MPPR_EXCESS", "PROVIDER_RATE_GAP",      # items a baseline makes: never new past their window
+@@ -1054,7 +1057,7 @@
+ def small_short(gap: int, rate: int, floor: int | None = None) -> bool:
+     """Whether a short payment (short_enough) is a small one, which is an item only where its price is certain: under
+     SMALL_SHORT_SHARE of the usual amount, or under SMALL_SHORT_CENTS (`floor` where the caller has its own: a line on the
+-    patient has no dollar floor)."""
++    patient has no floor of its own; every item asks for ITEM_MIN_CENTS at least)."""
+     return rate > 0 and (gap / rate < SMALL_SHORT_SHARE or gap < (SMALL_SHORT_CENTS if floor is None else floor))
+ 
+ 
+@@ -4644,7 +4647,7 @@
+         or one that again puts all of it on the patient, however it splits it between deductible, coinsurance and copay (a
+         copy of its answer to a claim sent again). At the same allowed amount the gap is the same, and it is listed on the
+         newer answer only, so a payment is never counted as a recovery of it (the check of 5 Dec, problems 1 and 5); at
+-        another amount still short of the line's rate (short_enough, with no dollar floor, as such a line is listed), the
++        another amount still short of the line's rate (short_enough, with no floor of its own, as such a line is rated), the
+         newer answer's own gap is the one listed, never both. An answer at the rate leaves the line rated, for the archive rules to close its item
+         as reprocessed, with what came in (rule 4). None otherwise: the line is rated."""
+         mine = l.get("payment_date") or ""
+@@ -6750,7 +6753,7 @@
+ 
+     def _second_role_short(self, f: dict, due: dict, grp: str, day: str, primary: bool) -> None:
+         """The payer paid as secondary less than it owes for the service in that role: the item stays listed at what is
+-        left (no dollar floor), its answer as the proof (evidence second_role), never closed by it."""
++        left (from a dollar: ITEM_MIN_CENTS), its answer as the proof (evidence second_role), never closed by it."""
+         from .archive_rules import second_role_words
+         text = second_role_words(due, grp, "as secondary", day)
+         ev = json.loads(f["evidence"]) if f.get("evidence") else {}
+@@ -8986,7 +8989,8 @@
+             # ---- underpayment on paid lines, and on lines the payer put wholly on the patient. The owner, 5 Dec 2026: a line
+             # allowed below the payer's rate with all of the allowed amount on the patient's deductible, coinsurance or copay
+             # (paid $0) is short by the same gap, the patient's to pay or the payer's once the deductible is met. It is rated
+-            # like a paid line, with every check below, and listed with no dollar floor (the 3 percent test stays). `to_pt` was
++            # like a paid line, with every check below, and has no floor of its own (the 3 percent test stays, and what an
++            # item asks for is held to a dollar at the save: _let_go_under_a_dollar). `to_pt` was
+             # read above (_rate_on_patient: an answer the payer reversed or answered again since is not rated; a person's
+             # item keeps its line)
+             if carried:
+@@ -21769,6 +21773,7 @@
+         from . import once
+         self.ema_counts["listed_under"] += self._ema_step("listed_once", once.listed_once, items, got, today=self.today,
+                                                          conn=self.conn) or 0
++        self._waits_under = {fid: st["listed_under"] for fid, st in got.items() if st.get("listed_under")}
+         for r in items:
+             # every item's Skin substitute label and service family, whatever its category and state (labels only: nothing
+             # below reads them)
+@@ -21930,7 +21935,7 @@
+     def _taken_back_items(self) -> set[tuple]:
+         """A service whose payment the payer's recoupment (PLB WO, FB or J1 naming the claim, as the ledger applied it) took
+         back in full, and that no other payment still pays (a primary payment, or a secondary one covering half the expected
+-        amount, for every unit the payment taken back paid), is listed whatever the amount (the owner's rule: no dollar floor): paid,
++        amount, for every unit the payment taken back paid), is listed from a dollar up (the owner's rule: every dollar): paid,
+         then taken back by the payer on that day; find out why, then dispute or bill the right payer, inside the payer's
+         window to dispute counted from the remittance that took the money back. One item per paying line (signal TAKEBACK
+         on the line). Not listed:
+@@ -22846,6 +22851,27 @@
+         if any(f in as_read and moved.get(f, f) not in kept for f in faxed):
+             self._dropped_meanwhile()
+ 
++    def _let_go_under_a_dollar(self, rows: list[dict], own: set[str]) -> set[str]:
++        """The items of this run that ask for less than a dollar (ITEM_MIN_CENTS), whatever their signal: rounding, on no list. Judged
++        once each item's state and size are settled, on what it asks for now. Counted with their cents (under_a_dollar), and one an
++        earlier run listed leaves by that name (Detector.retired), with the older items folded into it. What stays: a person's own
++        item (`own`), one that is settled or accepted (it asks for nothing any more), one kept on file off the lists, one whose
++        amount nobody knows, and one that carries the dollars of another item, which waits under it."""
++        tiny = {r["finding_id"]: r for r in rows if 0 < int(r.get("shortfall_cents") or 0) < ITEM_MIN_CENTS and not r.get("stale")
++                and r.get("work_state") not in ("done", "accepted") and r["finding_id"] not in own}
++        for fid, keep in (self.__dict__.get("_waits_under") or {}).items():
++            if fid not in tiny:
++                tiny.pop(keep, None)
++        for fid, r in tiny.items():
++            self.ema_counts["under_a_dollar"] += 1
++            self.ema_counts["under_a_dollar_cents"] += int(r["shortfall_cents"])
++            self.ema_counts[f"state_{r.get('work_state')}"] -= 1
++            self.findings.pop(fid, None)
++            folded = json.loads(r.get("evidence") or "{}").get("folded") or []
++            for gone in [fid] + [x["finding_id"] for x in folded if isinstance(x, dict) and x.get("finding_id")]:
++                self._retire(gone, "under_a_dollar")
++        return set(tiny)
++
+     def _dropped_meanwhile(self) -> None:
+         self.conn.rollback()
+         raise ChangedMeanwhile("a person changed an item this analysis no longer lists while it was being saved: the next one reads it")
+@@ -23287,6 +23313,13 @@
+         # (review r1 of replay-fix-2a). The states read them under the old id; carry_to_heirs moves them below, with the save
+         # of the items: a run that ends before it leaves the item it still lists its history, its faxes and what a person decided
+         self._set_states(out_rows, dict(moved))
++        # nothing under a dollar is listed. A person's own stays: worked, or faxed or pressed on under this id or the one it had before
++        # (one they set back to To do is theirs still; one a run closed and opened again is not)
++        heirs = dict(moved)
++        pressed = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM finding_events WHERE kind = 'manual'")}
++        gone = self._let_go_under_a_dollar(out_rows, {r["finding_id"] for r in out_rows if worked(r)}
++                                           | {heirs.get(x, x) for x in faxed | pressed})
++        out_rows = [r for r in out_rows if r["finding_id"] not in gone]
+         c.commit()
+         c.execute("BEGIN IMMEDIATE")    # from here to the commit nobody else writes: a change made now waits, and lands on the new rows
+         self._changed_meanwhile(out_rows, as_read, dict(moved), being_faxed() - faxed)
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 0923e86b8f25fd234fafa262c9d7e0fa3313ba17..44c649e0a587e29abb1c4981a8654e9170885579 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -43,7 +43,7 @@
+    precision of the WORK NOW list). A line counts as covered only when it is listed or a person (or the owner's policy)
+    decided it; one RemitWatch closed, expired or set aside by itself is a gap the audit names with its item. It lists
+    coverage gaps (with dollars) and possible wasted work (with the reason), keeps the confusion matrix week by week, and
+-   raises an alert when any new gap appears (no dollar floor: the owner's decision 9) or more than 10 new wasted items.
++   raises an alert when any new gap appears (from a dollar up: the owner's decision 9) or more than 10 new wasted items.
+ 
+ 4. The track record (updated by after_detection from what changed; track_record). Automatic closures later reopened (a
+    payment taken back) as an error rate by rule; waiting items the payer then paid or denied, and how long it took (each
+@@ -5695,7 +5695,7 @@
+     (b) precision: every Work now item with evidence it is settled (paid
+     after or before, the patient's share, worked and waiting, a duplicate listing, a facility twin, past every window) is
+     possible wasted work; (c) the confusion matrix by count and dollars, kept week by week; (d) the alert when any new gap
+-    (no dollar floor) or more than 10 new wasted items appear. Its rules are its own (the answer keys' rules, simplified),
++    (from a dollar up) or more than 10 new wasted items appear. Its rules are its own (the answer keys' rules, simplified),
+     never the detection code. It reads the 835 archive and the store's own EMA lines (the summary keeps every line the
+     ledger holds), the same on both hosts, so it takes no ledger. Returns the summary."""
+     ensure_tables(conn)
+@@ -5725,6 +5725,11 @@
+             else:
+                 kept_lines.append(x)
+         uniq = kept_lines
++    # money to collect that comes to less than a dollar on a line no item holds: rounding, on no list (detect.ITEM_MIN_CENTS; the
++    # owner's decision of 22 Dec 2026), so it is counted apart with its cents, never as a miss of the lists
++    small = lambda x: x["held"] is None and _kind_of(x) == "collect" and 0 < _sized_cents(x) < SHORT_PAY_MIN_CENTS      # noqa: E731
++    counted += [{"category": x["category"], "under_a_dollar_n": 1, "under_a_dollar_cents": _sized_cents(x)} for x in uniq if small(x)]
++    uniq = [x for x in uniq if not small(x)]
+     # how many of a row's lines, and how much of its money, a first payer put wholly on the patient (_on_patient_lines)
+     counted += [{"category": x["category"], "on_patient_n": 1, "on_patient_cents": _sized_cents(x)} for x in uniq if x.get("on_patient")]
+     past_rows, past_totals, past_recent = _past_window(cov["past"], found, idx, t)
+@@ -6097,7 +6102,8 @@
+ # second payer step failed, or data came after it; SB21), a payment its payer cut in part as bundled with
+ # another service (part_cut: how many since SERVICE_FROM and what was cut in all, whatever became of them; part_cut_low: the
+ # ones it left below what the payer usually pays, by how much; part_cut_unpriced: the ones nothing of the payer's says the
+-# price of; the owner's decision of 22 Dec 2026, question 3). One figure
++# price of; the owner's decision of 22 Dec 2026, question 3), a line no item holds that is worth less than a dollar
++# (under_a_dollar: rounding, which no list shows). One figure
+ # says what kind of line a row holds, never beside it: the shares of its lines the first payer put wholly on the patient
+ # (on_patient: since version 6 they are lines; an audit before it counted them apart; question 7)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+@@ -6113,7 +6119,7 @@
+                 "answered_n", "answered_cents", "answered_charge_cents", "second_zero_n", "second_zero_cents",
+                 "second_zero_held_n", "second_zero_held_cents", "second_zero_past_n", "second_zero_past_cents", "rule_blind_n",
+                 "rule_blind_cents", "on_patient_n", "on_patient_cents", "part_cut_n", "part_cut_cents", "part_cut_low_n",
+-                "part_cut_low_cents", "part_cut_unpriced_n", "part_cut_unpriced_cents")
++                "part_cut_low_cents", "part_cut_unpriced_n", "part_cut_unpriced_cents", "under_a_dollar_n", "under_a_dollar_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -14406,6 +14412,9 @@
+         out.append(f"{_dollars(r['on_patient_cents'])} of this row is {_n(r['on_patient_n'], 'service')} the first payer paid nothing on: it "
+                    "put the whole allowed amount on the patient (a deductible, a coinsurance or a copay). The second payer may cover "
+                    "it, or leave it to the patient too: each item says how often it does, and is ranked by that.")
++    if r.get("under_a_dollar_n"):
++        out.append(f"{_lines_word(r['under_a_dollar_n'])} worth less than $1 ({usd(r['under_a_dollar_cents'])} in all): rounding, on no list. "
++                   "Not counted.")
+     if r.get("rule_blind_n"):
+         out.append(f"{_dollars(r['rule_blind_cents'])} on {_lines_word(r['rule_blind_n'])} no item holds that the last analysis "
+                    f"could not check: {_rule_blind_words(r.get('rule_blind_why'))}. Not counted as gaps; the next good analysis "
+diff --git a/remitwatch/stakes.py b/remitwatch/stakes.py
+index 070fca05a53c591d5ace4c84e6d0dbbbcbd4933d..3077a2d143478b82dfafcf135174024822934a6e 100644
+--- a/remitwatch/stakes.py
++++ b/remitwatch/stakes.py
+@@ -101,8 +101,8 @@
+         from . import runlog
+         runlog.caught(exc, "stakes:floor_view", level="warning")       # the page shows the floor without its count
+     if not rec["cents"]:
+-        words = ("There is no floor (the owner's decision of 2 Dec 2026): every line with money charged is listed, whatever its "
+-                 "size. Only a line charged $0.00 that no payer's rate gives an amount (a $0 post-op visit) is accepted as "
++        words = ("There is no floor (the owner's decision of 2 Dec 2026): every line with money charged is listed, from $1 of what it "
++                 "asks for. Only a line charged $0.00 that no payer's rate gives an amount (a $0 post-op visit) is accepted as "
+                  "nothing at stake, with that reason on the item and in its decision log, and counted with every accepted "
+                  "item. Set a floor below to accept small token charges as well.")
+     else:
+diff --git a/tests/test_bundled_in_part.py b/tests/test_bundled_in_part.py
+index b102a4764cf0fb743613971815e33c6af59d0e17..9d6ade1fc7fff392d5fdd5f1772be6f8c1c9beb0 100644
+--- a/tests/test_bundled_in_part.py
++++ b/tests/test_bundled_in_part.py
+@@ -193,6 +193,41 @@
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("others,since,rule", [(3, DOS, "small_short_plan_price"), (0, "20260410", "small_short_other_day")],
++                         ids=["the plan's own price", "before a raise"])
++def test_an_item_the_cut_lists_is_not_on_record_as_let_go_for_its_price(tmp_path, kind, monkeypatch, others, since, rule):  # noqa: F811
++    """A visit is priced $90.50 where the payer usually allows $94.00, and $90.50 is its right price (its plan's own, or the price before
++    a raise): the rule for short payments lets it go and names its item as let go on purpose. $28.00 of that price was then cut as
++    bundled, so the line has an item after all, under the same id. If a mistake in a later step loses that item, the self-check has to
++    miss it and put it back. With the item still on record as let go for its price, the self-check read its going as meant, and the
++    $28.00 left the billers' list with no word to anyone."""
++    from tests.test_plan_rates import claim, many
++    w = World(tmp_path, kind)
++    own = dict(group="TESTGRP77")
++    line = sv("99213", "156.00", "62.50", "62.50", "1", "CAS*CO*45*65.50~CAS*CO*97*28.00~", DOS)
++    w.remit(many(1000, 40, "99213", "156.00", "94.00", dos=since) + many(2000, others, "99213", "156.00", "90.50", **own)
++            + [claim(1, line, "156.00", "62.50", **own)], "20260415")
++    let_go = []
++    asked = detect.Detector._retire
++    monkeypatch.setattr(detect.Detector, "_retire", lambda self, fid, why: (let_go.append((fid, why)), asked(self, fid, why))[1])
++    det = w.run(TODAY)
++    (f,) = items(w)
++    fid = f["finding_id"]
++    assert (f["signal"], f["shortfall_cents"], f["work_state"]) == (SIG, 2800, "work_now")
++    assert (fid, rule) in let_go, "the price's own rule did not let the line go: this test would show nothing"
++    assert fid not in det.retired, det.retired[fid]
++
++    def loses_it(self):
++        assert self.findings.pop(fid)["signal"] == SIG
++    monkeypatch.setattr(detect.Detector, "hook_fold", loses_it)
++    det = w.run(TODAY)
++    van = next(c for c in det.selfcheck["checks"] if c["id"] == "vanished")
++    assert (van["status"], van["n"], van["cents"], det.selfcheck["kept"]) == ("fail", 1, 2800, 1), van
++    (kept,) = items(w)
++    assert (kept["finding_id"], kept["shortfall_cents"], kept["work_state"]) == (fid, 2800, "work_now")
++    w.store.close()
++
++
+ def test_a_unit_refused_as_bundled_is_a_cut(tmp_path, kind):  # noqa: F811
+     """Three readings billed, two paid at the usual $65.00 and the third refused as not paid together with another service: that
+     $65.00 is asked for. The line was held to two readings, the ones paid, and nothing was short."""
+diff --git a/tests/test_nothing_under_a_dollar.py b/tests/test_nothing_under_a_dollar.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f03387338a31
+--- /dev/null
++++ b/tests/test_nothing_under_a_dollar.py
+@@ -0,0 +1,287 @@
++"""Nothing under a dollar is on a list, whatever the item (the owner's decision of 22 Dec 2026: every dollar is listed, "chasing even $1
++is worth it"; less than a dollar is rounding).
++
++The rules held a dollar against what the payer refused, and an item asks for less than that at times: a drug charged $1.50 and refused
++whole is worth the payer's usual 90 cents, and a biller was handed 90 cents to appeal. Every item is held to the dollar by what it asks
++for now, once its state and its size are settled. What is held here:
++
++- each kind of item, on both kinds of store: from $1.00 it is listed, under it it is counted with its cents (under_a_dollar);
++- one an earlier release listed leaves by that name: the self-check does not put it back, and the decision log says why;
++- a person's own item stays, theirs by a note, a status, a fax or a status set back to To do, whichever id its line has now;
++- one that is settled, one whose amount nobody knows and one that carries another item's dollars stay as they are;
++- the weekly check does not ask for the cents the lists leave out.
++
++Everything here is invented: payers' amounts, claim ids, patients, member numbers."""
++from __future__ import annotations
++
++import json
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import detect  # noqa: E402
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests.test_sizes_and_rates import World, clean, clm, denied, kind, sv  # noqa: E402,F401
++
++TODAY = "2026-05-20"
++
++
++def usual_drug(w, usual="0.90"):
++    """The payer allows this drug `usual` a unit (thirty lines)."""
++    w.remit(clean(100, 30, "J1100", "1.50", usual), "20260301")
++
++
++def small_drug(w, usual="0.90"):
++    """The payer allows a drug `usual`; one claim of it, charged $1.50, is refused whole."""
++    usual_drug(w, usual)
++    w.remit([denied(901, "J1100", "1.50")], "20260415")
++
++
++def counts(det) -> tuple:
++    return det.ema_counts["under_a_dollar"], det.ema_counts["under_a_dollar_cents"]
++
++
++@pytest.mark.parametrize("usual,cents", [("0.90", 90), ("0.99", 99), ("1.00", 100), ("1.10", 110)])
++def test_an_item_is_listed_from_a_dollar_of_what_it_asks_for(tmp_path, kind, usual, cents):  # noqa: F811
++    """Charged $1.50 and refused whole. It is worth the payer's usual payment: at 90 cents it was on Work now."""
++    w = World(tmp_path, kind)
++    small_drug(w, usual)
++    det = w.run(TODAY)
++    listed = cents >= 100
++    assert [(f["signal"], f["shortfall_cents"], f["work_state"]) for f in w.rows()] == \
++        ([("DENIED_MISSING_INFO", cents, "work_now")] if listed else [])
++    assert counts(det) == ((0, 0) if listed else (1, cents))
++    # the run's own figures say the same: how many items it made, and of which kind
++    (n, made), = [tuple(r) for r in w.store.conn.execute("SELECT findings, summary FROM detection_runs")]
++    assert (n, json.loads(made)) == ((1, {"DENIED_MISSING_INFO": 1}) if listed else (0, {}))
++    assert det.ema_counts["state_work_now"] == (1 if listed else 0)
++    kept = json.loads(w.store.conn.execute("SELECT value FROM meta WHERE key = 'ema:wiring'").fetchone()[0])["counts"]
++    assert (kept.get("under_a_dollar", 0), kept.get("under_a_dollar_cents", 0)) == counts(det)      # on record with the run
++    w.store.close()
++
++
++def as_item(monkeypatch, signal, category, cents):
++    """The run's one item becomes one of another kind that asks for `cents`, as a rule of that kind would have made it."""
++    def remade(self):
++        for f in self.findings.values():
++            f.update(signal=signal, category=category, shortfall_cents=cents, expected_cents=cents)
++    monkeypatch.setattr(detect.Detector, "hook_fold", remade)
++
++
++@pytest.mark.parametrize("signal,category", [
++    ("DENIED_AUTH", "denial"), ("CLAIM_DENIED_UNPAID", "denial"), ("EMA_DENIED", "denial"), ("BUNDLED_CHECK", "bundling"),
++    ("CODE_CHANGED", "downcoding"), ("UNDERPAID_VS_OWN_RATE", "underpayment"), ("MPPR_EXCESS", "underpayment"),
++    ("BUNDLED_IN_PART", "underpayment"), ("SECOND_RATE", "underpayment"), ("REJECTED_PRE_PAYER", "denial"), ("NOT_SENT", "denial"),
++    ("SECONDARY_NOT_BILLED", "denial"), ("TAKEBACK", "takeback"), ("FEE_SKIM", "fee"), ("CREDIT_BALANCE", "credit"),
++    ("REMIT_NOT_POSTED", "posting"), ("OLD_FEE_SCHEDULE", "underpayment")])
++def test_the_dollar_holds_for_every_kind_of_item(tmp_path, kind, monkeypatch, signal, category):  # noqa: F811
++    """A rule that finds 99 cents to ask for lists nothing, whichever rule it is; at a dollar its item is listed."""
++    w = World(tmp_path, kind)
++    small_drug(w, "1.10")
++    as_item(monkeypatch, signal, category, 100)
++    det = w.run(TODAY)
++    (f,) = w.rows()
++    assert (f["signal"], f["shortfall_cents"], f["work_state"] in ("work_now", "waiting"), counts(det)) == (signal, 100, True, (0, 0)), f
++    as_item(monkeypatch, signal, category, 99)
++    det = w.run(TODAY)
++    assert (w.rows(), counts(det)) == ([], (1, 99))
++    w.store.close()
++
++
++def listed_before(w, monkeypatch, usual="0.90"):
++    """The 90 cents as an earlier release listed them, before anything was held to the dollar by what it asks for."""
++    with monkeypatch.context() as m:
++        m.setattr(detect, "ITEM_MIN_CENTS", 1)
++        small_drug(w, usual)
++        w.run(TODAY)
++    (f,) = w.rows()
++    assert (f["shortfall_cents"], f["work_state"]) == (90, "work_now")
++    return f["finding_id"]
++
++
++def test_one_an_earlier_release_listed_leaves_by_name(tmp_path, kind, monkeypatch):  # noqa: F811
++    """Nobody touched it: it leaves the list, the self-check reads why and puts nothing back, and the decision log names the rule."""
++    w = World(tmp_path, kind)
++    fid = listed_before(w, monkeypatch)
++    det = w.run(TODAY)
++    assert (w.rows(), counts(det), det.retired.get(fid)) == ([], (1, 90), "under_a_dollar")
++    van = next(c for c in det.selfcheck["checks"] if c["id"] == "vanished")
++    assert (van["status"], det.selfcheck["kept"]) == ("ok", 0), van
++    logged = [tuple(r) for r in w.store.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id = ? ORDER BY rowid", (fid,))]
++    assert logged[-1] == ("gone", "detect:under_a_dollar"), logged
++    w.store.close()
++
++
++def test_the_older_ids_it_stands_for_leave_with_it(tmp_path, kind, monkeypatch):  # noqa: F811
++    """The item an earlier run listed is folded into another of this run, which asks for 90 cents and is not listed: both left by that
++    name, so the self-check does not put the older one back as lost."""
++    w = World(tmp_path, kind)
++    old = listed_before(w, monkeypatch)
++
++    def folded(self):
++        f = self.findings.pop(old)
++        new = dict(f, finding_id="f" * 24, line_key=None, claim_key=None, patient_control_number=None)
++        self.findings[new["finding_id"]] = new
++        self._fold_into(new["finding_id"], old, "review_replaced", "invented: listed under a newer id", signal=f["signal"], gone_item=f)
++    monkeypatch.setattr(detect.Detector, "hook_fold", folded)
++    det = w.run(TODAY)
++    assert (w.rows(), counts(det), det.retired.get(old), det.selfcheck["kept"]) == ([], (1, 90), "under_a_dollar", 0)
++    w.store.close()
++
++
++@pytest.mark.parametrize("did", ["note", "note_of_an_older_release", "started", "sent", "back_to_do", "let_go", "faxed"])
++def test_a_persons_own_item_stays(tmp_path, kind, monkeypatch, did):  # noqa: F811
++    """A biller is on it, or decided it: it stays with their word on it, whatever it asks for (a note kept with no line in the item's
++    history too, as an older release kept it)."""
++    w = World(tmp_path, kind)
++    fid = listed_before(w, monkeypatch)
++    person_does(w, fid, did)
++    det = w.run(TODAY)
++    (f,) = w.rows()
++    want = {"started": "in_progress", "sent": "appealed", "let_go": "dismissed"}.get(did, "open")
++    assert (f["finding_id"], f["status"], f["shortfall_cents"], counts(det)) == (fid, want, 90, (0, 0))
++    assert f["notes"] == ("called, waiting" if did.startswith("note") else None)
++    w.store.close()
++
++
++def person_does(w, fid, did):
++    from remitwatch import actions
++    at = "2026-05-20T15:00:00+00:00"
++    if did == "faxed":
++        actions.ensure_fax_tables(w.store.conn)
++        w.store.conn.execute("INSERT INTO faxes (fax_key, direction, status, finding_id, created_at) VALUES ('fx-1', 'out', 'sent', ?, ?)", (fid, at))
++    if did == "note_of_an_older_release":
++        w.store.conn.execute("UPDATE findings SET notes = 'called, waiting' WHERE finding_id = ?", (fid,))
++    for status in {"note": ["open"], "started": ["in_progress"], "sent": ["appealed"], "back_to_do": ["in_progress", "open"],
++                   "let_go": ["dismissed"]}.get(did, []):
++        assert actions.apply(w.store.conn, {"kind": "status", "finding_id": fid, "status": status, "actor": "A biller", "at": at,
++                                            "notes": "called, waiting" if did == "note" else None})
++    w.store.conn.commit()
++
++
++@pytest.mark.parametrize("did", ["note", "sent", "faxed"])
++def test_a_persons_work_keeps_the_item_its_line_has_now(tmp_path, kind, monkeypatch, did):  # noqa: F811
++    """The line's signal changed since (and so its item's id): the work moves to the new one, which stays for it."""
++    w = World(tmp_path, kind)
++    old = listed_before(w, monkeypatch)
++    person_does(w, old, did)
++
++    def renamed(self):
++        f = self.findings.pop(old)
++        f.update(finding_id=detect._fid("DENIED_CODING", f["line_key"]), signal="DENIED_CODING")
++        self.findings[f["finding_id"]] = f
++    monkeypatch.setattr(detect.Detector, "hook_fold", renamed)
++    det = w.run(TODAY)
++    (f,) = w.rows()
++    assert (f["signal"], f["shortfall_cents"], f["status"], counts(det)) == \
++        ("DENIED_CODING", 90, "appealed" if did == "sent" else "open", (0, 0))
++    w.store.close()
++
++
++def test_one_the_payer_paid_since_keeps_its_record(tmp_path, kind, monkeypatch):  # noqa: F811
++    """It asks for nothing any more: its 90 cents stay with the money recovered."""
++    w = World(tmp_path, kind)
++    fid = listed_before(w, monkeypatch)
++    w.remit([clm("CB0000901C017", "1", "1.50", "0.90", sv("J1100", "1.50", "0.90", "0.90", cas="CAS*CO*45*0.60~"), i=901)], "20260505")
++    det = w.run(TODAY)
++    (f,) = w.rows()
++    assert (f["finding_id"], f["status"], f["work_state"], f["recovered_cents"], counts(det)) == (fid, "resolved", "done", 90, (0, 0))
++    w.store.close()
++
++
++def test_an_item_nobody_can_size_stays(tmp_path, kind):  # noqa: F811
++    """The payer never paid this code: what the item asks for is not known, and it is work to find out."""
++    w = World(tmp_path, kind)
++    w.remit([denied(901, "J1100", "1.50")], "20260415")
++    det = w.run(TODAY)
++    (f,) = w.rows()
++    assert (f["signal"], f["shortfall_cents"] or 0, counts(det)) == ("DENIED_MISSING_INFO", 0, (0, 0)), f
++    w.store.close()
++
++
++def test_one_a_run_closed_and_opened_again_is_nobodys_work(tmp_path, kind, monkeypatch):  # noqa: F811
++    """The payer paid the 90 cents, then its remittance was replaced by one without them. The runs moved the item, no person did."""
++    w = World(tmp_path, kind)
++    fid = listed_before(w, monkeypatch)
++    w.remit([clm("CB0000901C017", "1", "1.50", "0.90", sv("J1100", "1.50", "0.90", "0.90", cas="CAS*CO*45*0.60~"), i=901)], "20260505")
++    w.run(TODAY)
++    assert w.rows()[0]["status"] == "resolved"
++    w.store.conn.execute("UPDATE transactions SET superseded = 1 WHERE transaction_key IN (SELECT transaction_key FROM lines WHERE paid_cents = 90 "
++                         "AND patient_control_number = 'CB0000901C017')")
++    w.store.conn.commit()
++    det = w.run(TODAY)
++    said = [r[0] for r in w.store.conn.execute("SELECT kind FROM finding_events WHERE finding_id = ? ORDER BY id", (fid,))]
++    assert (said, w.rows(), counts(det)) == (["paid_on_later_remit", "reopened"], [], (1, 90))
++    w.store.close()
++
++
++@pytest.mark.parametrize("other,left,let_go", [(5000, ["lead", "other"], 0), (80, [], 170)])
++def test_one_that_carries_another_items_dollars_stays(tmp_path, kind, other, left, let_go):  # noqa: F811
++    """An item can be listed under another that holds the same money. Without the one of 90 cents, $50.00 would wait under nothing."""
++    w = World(tmp_path, kind)
++    det = detect.Detector(w.store, run_id="r", today=TODAY)
++    rows = [{"finding_id": x, "status": "open", "work_state": st, "shortfall_cents": c, "evidence": "{}"}
++            for x, st, c in (("lead", "work_now", 90), ("other", "waiting", other))]
++    det._waits_under = {"other": "lead"}
++    gone = det._let_go_under_a_dollar(rows, set())
++    assert ([r["finding_id"] for r in rows if r["finding_id"] not in gone], det.ema_counts["under_a_dollar_cents"]) == (left, let_go)
++    w.store.close()
++
++
++def test_the_save_knows_which_item_carries_anothers_money(tmp_path, kind):  # noqa: F811
++    """The takeback of a payment waits under the short payment a person was working on the same line."""
++    from tests import test_taken_back_listed_once as other
++    w, who = other.World(tmp_path, kind), other.ANTHEM
++    other.usual(w, who)
++    w.remit([other.paid(other.PCN, "100.00", who, "CTLA")], "20260520", **who)
++    (short,) = other.items(w, "2026-05-30")
++    other.start(w, short["finding_id"], "2026-05-31")
++    w.remit([other.back(other.PCN, "100.00", who, "CTLA")], "20260610", **who)
++    det = detect.Detector(w.store, run_id="r", today="2026-06-20")
++    det.run()
++    (tb,) = w.rows("signal = 'TAKEBACK'")
++    assert det._waits_under == {tb["finding_id"]: short["finding_id"]}
++    w.store.close()
++
++
++def test_one_kept_on_file_off_the_lists_stays_there(tmp_path, kind):  # noqa: F811
++    """An older review stays on file while a listed one names it: it is on no list already, and work recorded for it lands on it."""
++    w = World(tmp_path, kind)
++    det = detect.Detector(w.store, run_id="r", today=TODAY)
++    row = {"finding_id": "old", "status": "open", "work_state": "work_now", "shortfall_cents": 90, "evidence": "{}", "stale": 1}
++    assert (det._let_go_under_a_dollar([row], set()), counts(det)) == (set(), (0, 0))
++    w.store.close()
++
++
++def _checked(w):
++    a = sc.self_audit(w.store.conn, today=TODAY, force=True, why="weekly")
++    lines = {lst: [x["cents"] for x in sc.audit_lists(w.store.conn, lst, limit=100)] for lst in ("gap", "listed")}
++    said = next(x for x in sc.money_table(w.store.conn, TODAY)["latest"]["rows"] if x["key"] == "denials")["notes"]
++    return a, lines, " ".join(said)
++
++
++@pytest.mark.parametrize("usual,gap,listed", [("0.90", [], []), ("1.00", [], [100])])
++def test_the_weekly_check_leaves_out_what_the_lists_leave_out(tmp_path, kind, usual, gap, listed):  # noqa: F811
++    """The check called the 90 cents money no list holds, a miss of the lists every week. It counts them apart, with their cents."""
++    w = World(tmp_path, kind)
++    small_drug(w, usual)
++    w.run(TODAY)
++    a, lines, said = _checked(w)
++    assert lines == {"gap": gap, "listed": listed}, lines
++    row = a["rows"]["denials"]
++    small = usual == "0.90"
++    assert (row["under_a_dollar_n"], row["under_a_dollar_cents"]) == ((1, 90) if small else (0, 0))
++    assert ("less than $1" in said) is small, said
++    w.store.close()
++
++
++def test_the_weekly_check_keeps_a_small_line_a_person_works(tmp_path, kind, monkeypatch):  # noqa: F811
++    w = World(tmp_path, kind)
++    person_does(w, listed_before(w, monkeypatch), "started")
++    w.run(TODAY)
++    a, lines, _said = _checked(w)
++    assert (lines, a["rows"]["denials"]["under_a_dollar_n"]) == ({"gap": [], "listed": [90]}, 0)
++    w.store.close()
+diff --git a/tests/test_rate_to_patient.py b/tests/test_rate_to_patient.py
+index 7c81d6c3db69ec36cd3bce47203576dd2b82c60b..9bfbb406eb5bc428d340088a04a637755a7e37b1 100644
+--- a/tests/test_rate_to_patient.py
++++ b/tests/test_rate_to_patient.py
+@@ -3,9 +3,9 @@
+ The payer allowed $76.00 for a 99213 it usually allows at $94.00 and put all $76.00 on the patient's deductible: it paid
+ $0. The rate gate used to need a payment, so the line was never rated. The $18.00 is the practice's all the same (from
+ the patient, or from the payer once the deductible is met), so the line is listed at the gap like a paid line below the
+-rate, with every check the gate makes, and its next step asks the payer to reprocess at its usual rate. The owner set no
+-dollar floor for these lines; the 5 percent test stays. A later answer of the payer at the rate, reversed and answered
+-again or answered again alone, takes the item off the list.
++rate, with every check the gate makes, and its next step asks the payer to reprocess at its usual rate. Such a line is
++listed from a dollar up, as every item is; the 5 percent test stays. A later answer of the payer at the rate, reversed and
++answered again or answered again alone, takes the item off the list.
+ 
+ Invented data only; both store kinds (the server's file store and the compact in-memory image)."""
+ from __future__ import annotations
+@@ -119,19 +119,23 @@
+ 
+ 
+ @pytest.mark.parametrize("kind", KINDS)
+-def test_no_dollar_floor_for_a_line_on_the_patient_and_the_floor_stays_for_a_paid_line(tmp_path, kind):
+-    """The owner set no dollar floor for these lines: $0.50 below a $3.00 rate (17 percent) is listed. A paid line $0.50
+-    short keeps the $1.00 floor of a one-off appeal (under a dollar is rounding: the owner's decision of 22 Dec 2026)."""
++def test_a_line_on_the_patient_is_listed_from_a_dollar_as_a_paid_line_is(tmp_path, kind):
++    """The rule changed: this line was listed at $0.50 below a $3.00 rate, for the owner had set no dollar floor for it. The owner's
++    decision of 22 Dec 2026 holds for every item since: from $1 up everything is listed, and less is rounding (detect.ITEM_MIN_CENTS).
++    So $1.00 below the rate is listed, on the patient or paid, and $0.50 is not; the patient's is counted with its cents."""
+     s = _store(tmp_path, kind)
+     _remits(s, tmp_path, _visits(300, 25, "36415", "10.00", "3.00"), "20260415")
+     _remits(s, tmp_path, [
+         bill(420, svc("36415", "10.00", "0.00", "2.50", "CAS*PR*1*2.50~CAS*CO*45*7.50~"), charge="10.00", pr="2.50"),
+         bill(421, svc("36415", "10.00", "2.50", "2.50", "CAS*CO*45*7.50~"), charge="10.00", paid="2.50"),
++        bill(422, svc("36415", "10.00", "0.00", "2.00", "CAS*PR*1*2.00~CAS*CO*45*8.00~"), charge="10.00", pr="2.00"),
++        bill(423, svc("36415", "10.00", "2.00", "2.00", "CAS*CO*45*8.00~"), charge="10.00", paid="2.00"),
+     ], "20260515")
+-    rows = run(s, today=TODAY)
+-    it = one(rows, 420)
+-    assert len(it) == 1 and it[0]["shortfall_cents"] == 50, it
+-    assert not one(rows, 421)
++    det = detect.Detector(s, run_id="r1", today=TODAY)
++    det.run()
++    rows = {r["finding_id"]: r for r in map(dict, s.query("SELECT * FROM findings"))}
++    assert [[r["shortfall_cents"] for r in one(rows, n)] for n in (420, 421, 422, 423)] == [[], [], [100], [100]]
++    assert (det.ema_counts["under_a_dollar"], det.ema_counts["under_a_dollar_cents"]) == (1, 50)
+     s.close()
+ 
+ 

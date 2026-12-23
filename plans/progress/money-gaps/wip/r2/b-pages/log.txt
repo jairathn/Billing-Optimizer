@@ -1,0 +1,14 @@
+a8e33dd073ffc0e397b4d06b1a2b99cd76521875 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+The self-regulation learns of every killed cycle, whoever found it
+
+On a server the web process records a killed cycle as soon as its child
+ends and takes the open marker away, so the next cycle saw no killed run,
+never stepped its batches and budgets back, and could die the same way.
+The next cycle now reads the run index too: every run killed since the
+last cycle that finished, each counted once. A cycle the server ended
+itself because it stopped is not counted. The serverless cycle reads its
+index the same way, for two kills in a row.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

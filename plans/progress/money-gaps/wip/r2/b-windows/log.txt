@@ -1,0 +1,26 @@
+e4493f86cabdd5a099834eb2c11212f343c45fec 1f43f12e1dc59dfedbd419d38ed80495b4063654
+Hold every item to a dollar by what it asks for
+
+The $1 floor was held against what the payer refused, so a drug charged
+$1.50 and refused whole, whose usual payment is 90 cents, came up as 90
+cents to appeal. Every item is now held to the dollar once its state and
+its size are settled, whatever rule made it. What is left out is counted
+with its cents (under_a_dollar), and an item an earlier run listed leaves
+by that name. A person's own item stays, and so does one that is settled,
+one whose amount nobody knows and one that carries another item's dollars.
+The weekly check counts such lines apart instead of calling them missed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1f43f12e1dc59dfedbd419d38ed80495b4063654 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+A test for a line its price lets go and a bundled cut lists again
+
+The rule for short payments lets a visit at its right price go, and names its item as let go on purpose. Where part of that price
+was cut as bundled, the same line has an item after all, under the same id. If the item stayed on record as let go, the self-check
+would take its loss in a later step as meant, and the money would leave the list with no word. Taking that line out of part_cut.py
+made no test fail; it does now, on both kinds of store.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

@@ -1,0 +1,51 @@
+48d49a39ae2628aa918d638a435b125606457807 779191ad7d6ff64a3a055c25d1c6594e5f181837
+A physician's line paid the PAs' price is an item, by the claim as sent
+
+Some insurers' remittances never name the clinician. Where most of such an
+insurer's lines of a code are PAs' and NPs', its usual amount for the code is
+their lower price, and a physician's line allowed that amount was on no list.
+The price for physicians is now read on the unnamed lines whose claim as sent
+names one, and a line allowed the lower price against it is an item. An
+insurer that pays physicians so as a rule is counted, not listed claim by
+claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+779191ad7d6ff64a3a055c25d1c6594e5f181837 4b2f06e83878c08a18800cffdc1bc209066a9d51
+Tests for every guard of the reading of several units
+
+Who the price is of (a PA's level, a clinician's own amount, a product, a
+plan with no price for the code), what does not prove that a payer pays
+several units, an answer delivered twice, a claim on a lower schedule, an
+authorization denial, and a payment taken back under a person's item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4b2f06e83878c08a18800cffdc1bc209066a9d51 ab2b51ae1a9823fe71d51e4e58bbe6a915b749fd
+A line of several units is held to the payer's price a unit
+
+The rule for short payments read lines of one unit only. A line of two units
+or more paid short was on no list. It is now held to the payer's own usual
+amount a unit, with the checks a one-unit line has, and only where the payer
+has paid several units of the code in full on file. What is not listed is
+counted with its dollars. The drawer, the letter and the portal's request
+speak of units.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ab2b51ae1a9823fe71d51e4e58bbe6a915b749fd 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+A second insurer's answer backs no price
+
+A line a payer answered after another payer (claim status 1 or 19, with CARC 22
+or 23 and the other payer's answer of the service on file) is what was left of
+the other payer's bill, not the payer's price. The usual rates, the yardsticks,
+the multiple-procedure shares, the market medians and a plan product's own
+amounts no longer read it. How many were left out, with their dollars, is
+counted as second_answers_not_rates.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

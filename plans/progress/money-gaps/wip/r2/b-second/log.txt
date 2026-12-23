@@ -1,0 +1,12 @@
+c05dc8ff5ecf958c6a1b4be0b91c6d0206e384ec 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+Keep the last good run's takebacks until a run is saved whole
+
+Detection made ledger_taken and ledger_reversed again long before it saved
+the items, and marked the listed ones later still. A run that failed or was
+killed in between left the tables without their marks, or empty, and the
+pages read takebacks wrongly until the next good run. The run now builds
+them as tables of its own and puts them in place with the items' own save.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

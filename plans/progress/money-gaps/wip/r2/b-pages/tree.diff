@@ -1,0 +1,522 @@
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 5095a0b500703fca67ca6a9af132a5a87dcc7136..c0c0e6a504abe980b6b793b9857456104497e0bd 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -39,9 +39,10 @@
+    cause; later errors are often consequences.
+ 2. Its `where` and `stack` point at the line. The `step` says which part of the cycle it was in; the step's
+    `inputs` name what it was working on (by id or hash).
+-3. A run whose outcome is "killed" was stopped by the platform and wrote nothing at its end. The next run found its open
+-   marker and wrote its record: runs/<run_id>.json (the step it was in, `last_step`, its memory then and the steps it
+-   finished) and events/<run_id>.jsonl (its last 20 events). The next run also logged `previous_run_killed`.
++3. A run whose outcome is "killed" was stopped by the platform and wrote nothing at its end. Whoever found its open marker
++   first wrote its record (on a server mostly the web process, as soon as the run ended; else the next run, which then also
++   logged `previous_run_killed`): runs/<run_id>.json (the step it was in, `last_step`, its memory then and the steps it
++   finished) and events/<run_id>.jsonl (its last 20 events).
+ 4. A run that failed before its run log started (a store that could not be opened) has a record with the error's stack
+    and its `step` (open_store). A scheduled cycle that ended with an error code before its run log could say why is a
+    run with an `exit_code`.
+@@ -76,12 +77,14 @@
+ 
+ **A run was stopped** (Vercel's 2 GB memory or 300 second limit; a server container restarted). The run's open marker
+ (logs/open/) is written whenever a step starts (on Vercel also every 20 seconds within a long step), with the run's
+-memory and its last 20 events. The next run finds it, records the run as killed in the step it was in, and writes its
+-record (the bundle's runs/ and events/ have it). The cycle's own repair paths run (cloud.repair_ledger when the ledger
+-was saved and the store was not; a Production file whose read was started three times is held). To do: look at the
+-killed run's last step, its memory and its last events, and the steps before it in earlier runs; the self-regulation
+-(remitwatch/selfcheck.py) spreads the work over more runs when a run passes 80% of its budget. Two kills at the same
+-step in a row raise an alert; a later run that finishes and passes that step clears the count by itself.
++memory and its last 20 events. The web process of a server finds it as soon as the run ends, or else the next run does:
++the run is recorded as killed in the step it was in, with its record (the bundle's runs/ and events/ have it). The
++cycle's own repair paths run (cloud.repair_ledger when the ledger was saved and the store was not; a Production file whose
++read was started three times is held). To do: look at the killed run's last step, its memory and its last events, and the
++steps before it in earlier runs; the self-regulation (remitwatch/selfcheck.py) spreads the work over more runs when a run
++passes 80% of its budget, and for every run killed since the last one that finished, whoever found it, once each. A run
++the server ended itself because it stopped is not counted (index.json says `stopped_by`). Two kills at the same step in a
++row raise an alert; a later run that finishes and passes that step clears the count by itself.
+ 
+ **A cycle died before its run log started** (a store that cannot be opened or brought up to date, a full disk, a
+ damaged file). The cycle writes a failed run with the error's stack to the logs folder, which needs no store, and the
+diff --git a/remitwatch/cloud.py b/remitwatch/cloud.py
+index 2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79..76f6c4144c02886c75de3d68ef9beb86a1d07fb8 100644
+--- a/remitwatch/cloud.py
++++ b/remitwatch/cloud.py
+@@ -2523,7 +2523,9 @@
+         if takeover:
+             repair.note_stale_lock(reg, ["lock.json"], "cloud.acquire")
+         # (G) self-regulation: the last run's status (and a run the platform killed) decide what this one spreads or sheds
+-        killed = list(rl.manifest["sections"].get("killed_runs") or [])      # their open markers
++        # every run killed since the last one that finished: one that found the marker of the run before it and was then
++        # killed too saved nothing, so what it found counts here
++        killed = runlog.killed_since(rl.sink, prev_status, rl.manifest["sections"].get("killed_runs"))
+         held = _takeover_kill(takeover, prev_status, killed, rl)               # the run whose lock this run took over
+         if held:
+             killed.append(held)
+diff --git a/remitwatch/pipeline.py b/remitwatch/pipeline.py
+index 5904b52a388fd67b8fa7756e144bd9261086908b..e83615c3cb920efab76ca6679c31d7fd37968bd3 100644
+--- a/remitwatch/pipeline.py
++++ b/remitwatch/pipeline.py
+@@ -689,6 +689,20 @@
+     return n
+ 
+ 
++def _killed_since(rl, last: dict | None, held: dict) -> list[dict]:
++    """The cycles killed since the last one that finished (`last`), for the self-regulation: the ones on record, whoever
++    found them (runlog.killed_since), and the one whose lock this cycle took over (`held`) when no record of it is among
++    them. A lock the last finished cycle could not remove is no killed cycle."""
++    from . import runlog
++    killed = runlog.killed_since(rl.sink, last, rl.manifest["sections"].get("killed_runs"))
++    took = _when(held, "started")
++    if took is not None:
++        at = datetime.fromtimestamp(took, timezone.utc)
++        if not any(runlog.started_near(k.get("started") or k.get("started_at"), at) for k in [last or {}, *killed]):
++            killed.append({"started_at": held["started"], "last_step": None})
++    return killed
++
++
+ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str | None = None, force_detect: bool = False,
+               report: bool | None = None, email: bool = True, report_dir: str = "data/reports", log=print) -> dict:
+     """Run one cycle. `report=None` sends the summary report when it is due (report.report_due: the first cycle of each ISO
+@@ -734,18 +748,16 @@
+     rl = runlog.start_run("cycle", trigger=out["trigger"], db_path=db_path, conn=store.conn, host="server")
+     out["run_id"] = rl.run_id           # the self-regulation knows each cycle by it (selfcheck.plan_next)
+     reg = repair.registry_for(rl, conn=store.conn)
+-    if rl.manifest["sections"].get("killed_runs"):
+-        repair.note_killed_runs(reg, rl.manifest["sections"]["killed_runs"])
+     log = rl.echo_to(log).log
+     # the cycle's own day where the practice is, taken once: the weekly self-audit's check, its week, the Results figures and
+     # the weekly summary all read it, so a cycle that crosses midnight never checks one week and says another
+     day = sc.today_of()
+-    # (G) self-regulation: the last cycle's figures (and a cycle the platform killed) decide what this one spreads or sheds
++    # (G) self-regulation: the last cycle's figures (and every cycle killed since) decide what this one spreads or sheds
+     t_cycle = time.time()
+-    killed = rl.manifest["sections"].get("killed_runs") or None     # their open markers; else a lock this cycle took over
+-    if not killed and held.get("started") and held.get("token") != token:
+-        killed = [{"started_at": held["started"], "last_step": None}]
+-    plan = sc.plan_next(store.conn, _meta_json_or_none(store.conn, LAST_KEY), mode="server", killed=killed)
++    last = _meta_json_or_none(store.conn, LAST_KEY)
++    plan = sc.plan_next(store.conn, last, mode="server", killed=_killed_since(rl, last, held))
++    if plan.get("killed"):              # (H) the ones no cycle had counted yet: runs that keep stopping at one step raise an alert
++        repair.note_killed_runs(reg, plan["killed"])
+     out["plan"] = {k: plan[k] for k in ("level", "name", "skip", "overdue")}
+     rl.set("self_regulation", plan)
+     if plan["actions"]:
+@@ -1243,7 +1255,7 @@
+             # stop) left them behind: the cycle's, and the fax run's or the backup's when it was in one
+             _release_child(db_path, proc.pid, started)
+         if rc:
+-            runlog.note_child_exit(db_path, rc, trigger=trigger, started=started)     # never raises; noted once
++            runlog.note_child_exit(db_path, rc, trigger=trigger, started=started, stopped=self._stop.is_set())     # never raises; noted once
+         return rc
+ 
+ 
+diff --git a/remitwatch/runlog.py b/remitwatch/runlog.py
+index 9c694dbf1e5a947e2512bf2dfc5165bbd21a711c..273a3ffad4c181b93fb10d5685aeb6b810213db7 100644
+--- a/remitwatch/runlog.py
++++ b/remitwatch/runlog.py
+@@ -1637,6 +1637,22 @@
+     return entry
+ 
+ 
++def killed_since(sink, last: dict | None, found: Iterable[dict] | None = None) -> list[dict]:
++    """The runs that were killed since the last cycle that finished (`last`: its summary, with its run id and its start; None
++    when none ever did), oldest first, whoever found them. On a server the web process is mostly first (note_child_exit, as
++    soon as its child ends), and it takes the open marker away: the index has every one of them. `found`: what the run
++    that starts now found itself, which counts when the index cannot be read too. Never a cycle that finished, nor one the
++    server ended because it stopped (`stopped_by`): nothing ran short there."""
++    since, done = str((last or {}).get("started") or ""), (last or {}).get("run_id")
++    runs = {k.get("run_id"): k for k in found or ()}
++    try:
++        runs.update((r.get("run_id"), r) for r in read_index(sink) if r.get("outcome") == "killed")
++    except Exception as exc:        # noqa: BLE001
++        _note_internal("killed_since", exc)
++    return sorted((r for rid, r in runs.items() if (rid is None or rid != done) and not r.get("stopped_by")
++                   and str(r.get("started_at") or "") >= since), key=lambda r: str(r.get("started_at") or ""))
++
++
+ TAKEOVER_MATCH_SECONDS = 120        # a run's marker starts this soon after it took its lock (the lock names no run id)
+ 
+ 
+@@ -2573,11 +2589,13 @@
+ 
+ 
+ def note_child_exit(db_path: str, returncode: int | None, *, trigger: str = "schedule", started: float | None = None,
+-                    now: datetime | None = None, kind: str = "cycle") -> dict | None:
++                    now: datetime | None = None, kind: str = "cycle", stopped: bool = False) -> dict | None:
+     """The scheduler's child process (a cycle) ended with an error code (a negative one: a signal killed it). If the
+     child's run log said so already, nothing more. If it left an open marker, that run is recorded as killed now.
+     Otherwise a run is added from the exit code, so the panel and the bundle show it: a cycle that died before its run
+-    log started is never silent. started: when the child started (seconds since the epoch). Never raises."""
++    log started is never silent. started: when the child started (seconds since the epoch). stopped: the server itself
++    ended the child because it stops, which the record says (`stopped_by`): it is no sign that a cycle takes too much
++    (killed_since). Never raises."""
+     if not returncode:
+         return None
+     try:
+@@ -2585,8 +2603,12 @@
+         t = now or utcnow()
+         began = datetime.fromtimestamp(started, timezone.utc) if started else t - timedelta(hours=12)
+         since = _iso(began)
++        by = {"stopped_by": "server"} if stopped else {}
+         for k in find_killed_runs(sink, now=t, host="server"):
+             if str(k.get("started_at") or "") >= since:
++                if by:
++                    k.update(by)
++                    update_index(sink, k)
+                 return k
+         if any(str(r.get("started_at") or "") >= since for r in read_index(sink)):
+             return None
+@@ -2596,7 +2618,7 @@
+                 "could not be opened, or the process was stopped. Run the cycle by hand on a copy to see the error.")
+         entry = {"run_id": rid, "kind": kind, "host_mode": "server", "trigger": scrub(trigger, "trigger"), "started_at": since,
+                  "finished_at": _iso(t), "seconds": round((t - began).total_seconds(), 1), "outcome": outcome,
+-                 "exit_code": int(returncode), "errors": 0, "repairs": 0, "note": note}
++                 "exit_code": int(returncode), "errors": 0, "repairs": 0, "note": note, **by}
+         m = dict(entry, schema=SCHEMA, errors=[], repairs=[], steps=[], inputs=[], sections={})
+         update_index(sink, entry)
+         sink.write_run(rid, since[:10], m, [])
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 0923e86b8f25fd234fafa262c9d7e0fa3313ba17..a343c16690f8e6b6d6bca9e3a0695a1a599668e6 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -12,9 +12,10 @@
+    status (cloud.py already keeps memory per step; mark() adds /tmp and seconds beside it). The next run reads that status:
+    past 80% of a budget (serverless: a 2,188 MB memory budget, whose 80% mark is release gate 3's 1.75 GB of the 2,278 MB
+    function, so Vercel's normal runs of 1.3-1.5 GB are calm; its time budget; 512 MB of /tmp; server: the configured
+-   budgets), or killed by the platform before it wrote any status (runlog's open marker, found when the next run's log
+-   starts), it steps up one level, in this order, each step logged: 1 spread the work across runs (one report file per
+-   run, detection in a fresh invocation), 2 run the archive at the tighter end of its allowed horizon (unit E's bounds),
++   budgets), or killed by the platform before it wrote any status (runlog.killed_since: each run killed since the last one
++   that finished, whoever found it), it steps up one level, in this order, each step logged: 1 spread the work across
++   runs (one report file per run, detection in a fresh invocation), 2 run the archive at the tighter end of its allowed
++   horizon (unit E's bounds),
+    3 leave the optional steps (provider tables, report email, export-time backfill, the weekly audit) for a calm run, but
+    never one of them for more than MAX_DEFER_DAYS (then it runs, in a run that does no detection, before it may be left
+    again), and 4, when nothing more can be shed, one alert ("near its memory limit ... nothing was lost ... this is what
+@@ -669,13 +670,28 @@
+     return [k for k in (killed or []) if isinstance(k, dict)]
+ 
+ 
++def _counted_by_its_lock(k: dict, seen: list) -> bool:
++    """Whether a killed run was counted before, by the lock it left behind (known by the time it was taken), and its own
++    record came to light only now."""
++    from .runlog import started_near
++    for s in seen:
++        try:
++            took = datetime.fromisoformat(str(s))
++        except ValueError:                      # a run's id
++            continue
++        if started_near(k.get("started_at"), took if took.tzinfo else took.replace(tzinfo=timezone.utc)):
++            return True
++    return False
++
++
+ def plan_next(conn: sqlite3.Connection, prev: dict | None, *, mode: str, budget_s: Any = None, now: Any = None,
+               killed: Any = None) -> dict:
+     """At the start of a run: read the previous run's status (cloud: status.json; server: meta pipeline:last) and the runs
+     the platform killed since (`killed`, else the run log in progress: their open markers), record their figures
+     (selfcheck_cycles), step the regulation level up (a run passed 80% of a budget, stopped before finishing, or was
+     killed) or, after three calm runs, down, and return this run's plan ({'level', 'name', 'spread', 'archive_tight',
+-    'skip', 'overdue', 'alert', 'actions', 'pressure'}). A status or a killed run already counted changes nothing. An
++    'skip', 'overdue', 'alert', 'actions', 'pressure'}, and 'killed' when it counted a killed run: those runs). A status
++    or a killed run already counted changes nothing. An
+     optional step left for a calm run for MAX_DEFER_DAYS is not left again until it has run (record_did's 'ran', and the
+     self-audit's own record)."""
+     ensure_tables(conn)
+@@ -720,12 +736,13 @@
+         reg.update(last_started=prev.get("started"), last_run_key=key,
+                    last_run={k: prev.get(k) for k in ("started", "finished", "seconds", "budget_seconds", "trigger", "more",
+                                                       "error", "deferred")})
+-    seen = list(reg.get("killed_seen") or [])
++    seen, counted_now = list(reg.get("killed_seen") or []), []
+     for k in _killed_runs(killed):
+         key = str(k.get("run_id") or k.get("started_at") or "")
+-        if not key or key in seen:
++        if not key or key in seen or _counted_by_its_lock(k, seen):
+             continue
+         seen.append(key)
++        counted_now.append({f: k.get(f) for f in ("run_id", "started_at", "last_step", "last_at", "peak_mb")})
+         where = f" in its step {k['last_step']}" if k.get("last_step") else ""
+         st = {"started": k.get("started_at") or k.get("last_at") or now_of(now), "finished": None, "mode": mode,
+               "error": f"Killed by the platform{where} before it finished (no status written)",
+@@ -735,6 +752,8 @@
+     reg["killed_seen"] = seen[-50:]
+     reg.update(level=level, calm=calm, last_pressure=pressure)
+     plan = plan_for(level, pressure)
++    if counted_now:
++        plan["killed"] = counted_now
+     _defer(conn, reg, plan, t)
+     reg["plan"] = {k: plan[k] for k in ("level", "name", "spread", "archive_tight", "skip", "overdue", "alert", "actions")}
+     reg["mode"] = mode
+diff --git a/tests/test_killed_cycles.py b/tests/test_killed_cycles.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c07d806759a70a8b44101248bf7125997cf5582
+--- /dev/null
++++ b/tests/test_killed_cycles.py
+@@ -0,0 +1,266 @@
++"""
++A cycle the system killed (the memory limit, the time limit) makes the cycles after it take less at once, whoever finds it
++first.
++
++The regulation (selfcheck.plan_next) steps back by one level for each run that was killed. On a server two processes look
++for such runs: the web process as soon as its child ends (pipeline.Scheduler.run_child, runlog.note_child_exit) and the
++next cycle as it starts (runlog.start_run). The one that finds the run records it and takes its open marker away. When the
++web process was first, the next cycle found nothing, took as much as before, and could be killed the same way every time.
++
++Every run here is invented, and so is the store: it holds no patient at all.
++"""
++from __future__ import annotations
++
++import json
++import os
++import signal
++import sys
++import time
++from datetime import datetime, timedelta, timezone
++
++import pytest
++
++from remitwatch import cloud, pipeline, repair, runlog, selfcheck as sc
++from remitwatch.store import Store
++from tests.test_cloud import DATA, box, visits_with_downcodes, write_remits  # noqa: F401
++from tests.test_hooks import _cloud
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++GONE = 2 ** 22 + 4321                       # no process has this number here
++NO_FEED = ("DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN", "TRIZETTO_SFTP_USER", "SRFAX_ACCESS_ID",
++           "SMTP_HOST", "REPORT_TO", "ALERT_WEBHOOK_URL", "ANTHROPIC_API_KEY", "REMITWATCH_MEMORY_BUDGET_MB",
++           "REMITWATCH_CYCLE_BUDGET_SECONDS", "VERCEL", "VERCEL_ENV")
++
++# A real cycle in a process of its own, as the scheduler starts it, killed by the system in its analysis: no block of code
++# ends it, so it writes no summary, keeps its lock and leaves its open marker
++KILLED_CYCLE = r'''
++import os, signal, sys
++sys.path.insert(0, sys.argv[1])
++from remitwatch import detect, pipeline
++def killed(*_a, **_k):
++    os.kill(os.getpid(), signal.SIGKILL)
++detect.run_detection = killed
++pipeline.run_cycle(sys.argv[2], sync=False, force_detect=True, email=False, report=False, log=lambda *a: None)
++'''
++
++
++@pytest.fixture()
++def db(tmp_path, monkeypatch) -> str:
++    for k in NO_FEED:
++        monkeypatch.delenv(k, raising=False)
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    monkeypatch.setenv("REMITWATCH_TMP", str(tmp_path / "scratch"))
++    path = str(tmp_path / "data" / "remitwatch.sqlite")
++    os.makedirs(os.path.dirname(path))
++    Store(path).close()
++    return path
++
++
++def cycle(db: str) -> dict:
++    return pipeline.run_cycle(db, sync=False, email=False, report=False, log=lambda *a: None)
++
++
++def killed_cycle(db: str, monkeypatch, *, stopping: bool = False) -> str:
++    """A cycle under the scheduler that the system kills in its analysis: the scheduler sees its child end, frees its lock
++    and records the run. `stopping`: the server's own shutdown has begun. Returns the run's id."""
++    s = pipeline.Scheduler()
++    s.db_path = db
++    monkeypatch.setattr(s, "argv", lambda path: [sys.executable, "-B", "-c", KILLED_CYCLE, ROOT, path])
++    if stopping:
++        s._stop.set()
++    assert s.run_child("schedule") == -signal.SIGKILL
++    last = index(db)[-1]
++    assert last["outcome"] == "killed" and sink(db).list("open") == []      # found by the web process: its marker is gone
++    return last["run_id"]
++
++
++def sink(db: str):
++    return runlog.sink_for(db_path=db)
++
++
++def index(db: str) -> list[dict]:
++    return runlog.read_index(sink(db))
++
++
++def marker(db: str, run_id: str, started: datetime, *, step: str = "detect", kind: str = "cycle") -> None:
++    """The open marker a killed run left on this machine."""
++    sink(db).write_json(f"open/{run_id}.json", {
++        "run_id": run_id, "kind": kind, "host_mode": "server", "trigger": "schedule", "started_at": runlog._iso(started),
++        "last_step": step, "last_at": runlog._iso(started + timedelta(seconds=40)), "pid": GONE, "host": runlog._host_tag(),
++        "peak_mb": 2900})
++
++
++def regulation(db: str) -> dict:
++    s = Store(db)
++    try:
++        return sc.regulation_state(s.conn)
++    finally:
++        s.close()
++
++
++def kills_noted(db: str) -> dict:
++    """The self-repair's count of killed runs, by the step they were in."""
++    s = Store(db)
++    try:
++        reg = repair.Registry(conn=s.conn, sink=sink(db))
++        return {e["target"]: e["failed_runs"] for e in reg.state["entries"].values() if e.get("remedy") == "killed_run"}
++    finally:
++        s.close()
++
++
++def test_a_cycle_the_web_process_found_killed_steps_the_next_cycle_back(db, monkeypatch):
++    """The cycle runs in a child of the web process and is killed. The web process sees it end first and records it, so
++    the next cycle finds no open marker: it must take less at once all the same, once."""
++    assert cycle(db)["plan"]["level"] == 0
++    rid = killed_cycle(db, monkeypatch)
++    after = cycle(db)
++    reg = regulation(db)
++    assert after["plan"]["level"] == 1, (after["plan"], reg.get("last_pressure"))
++    assert reg["killed_seen"] == [rid]
++    assert "in its step detect" in reg["changes"][-1]["why"]                 # and says in which step it was killed
++    again = cycle(db)                                                        # the same run is not counted a second time
++    assert again["plan"]["level"] == 1 and regulation(db)["killed_seen"] == [rid]
++
++
++def test_cycles_killed_in_a_row_each_step_back_once_and_raise_the_alert(db, monkeypatch):
++    """Two cycles in a row are killed in the same step. The second counted the first before it was killed too; the third
++    counts the second alone, and the self-repair says that runs keep stopping at one step (two of them, not three)."""
++    assert cycle(db)["plan"]["level"] == 0
++    first = killed_cycle(db, monkeypatch)
++    second = killed_cycle(db, monkeypatch)
++    assert regulation(db)["level"] == 1 and regulation(db)["killed_seen"] == [first]
++    noted = []
++    real = repair.note_killed_runs
++    monkeypatch.setattr(repair, "note_killed_runs", lambda reg, killed, **k: (noted.append([x["run_id"] for x in killed]),
++                                                                             real(reg, killed, **k), noted.append(kills(reg)))[1])
++
++    def kills(reg):
++        return {e["target"]: (e["failed_runs"], bool(e.get("alert"))) for e in reg.state["entries"].values() if e.get("remedy") == "killed_run"}
++    assert cycle(db)["plan"]["level"] == 2
++    assert regulation(db)["killed_seen"] == [first, second]
++    assert noted == [[second], {"step:detect": (2, True)}], noted
++    assert kills_noted(db) == {}                                             # this cycle passed the step: the count is over
++
++
++def test_a_cycle_killed_before_its_run_log_started_counts_too(db):
++    """Killed while it opened the store: no marker and no log. The scheduler records it from its exit code."""
++    assert cycle(db)["plan"]["level"] == 0
++    soon = time.time() + 1                                                   # (a second after the cycle above, which was quick)
++    got = runlog.note_child_exit(db, -signal.SIGKILL, trigger="schedule", started=soon, now=datetime.fromtimestamp(soon + 1, timezone.utc))
++    assert got["outcome"] == "killed" and got["exit_code"] == -signal.SIGKILL
++    assert cycle(db)["plan"]["level"] == 1 and regulation(db)["killed_seen"] == [got["run_id"]]
++
++
++@pytest.mark.parametrize("found_by", ["the web process", "the next cycle"])
++def test_a_killed_run_from_before_the_last_cycle_that_finished_is_over(db, found_by):
++    """A run killed weeks ago, which no cycle ever counted: cycles have finished since, so nothing steps back for it. The
++    same where its marker comes to light only now."""
++    long_ago = datetime.now(timezone.utc) - timedelta(days=20)
++    marker(db, "run-20261103T101700Z-0a0a", long_ago)
++    if found_by == "the web process":
++        assert runlog.note_child_exit(db, -9, started=long_ago.timestamp() - 5)["outcome"] == "killed"
++    s = Store(db)
++    pipeline._meta_set(s.conn, pipeline.LAST_KEY, {"started": runlog._iso(long_ago + timedelta(days=1)), "run_id": "run-20261104T101700Z-0b0b",
++                                                   "finished": runlog._iso(long_ago + timedelta(days=1, minutes=2))})
++    s.conn.commit()
++    s.close()
++    assert cycle(db)["plan"]["level"] == 0 and not regulation(db)["killed_seen"]
++
++
++def test_a_killed_run_no_cycle_followed_yet_counts_when_none_ever_finished(db):
++    """A new server whose very first cycle was killed: there is no cycle that finished to count from."""
++    marker(db, "run-20261203T101700Z-0c0c", datetime.now(timezone.utc) - timedelta(minutes=30))
++    assert runlog.note_child_exit(db, -9, started=time.time() - 3600)["run_id"] == "run-20261203T101700Z-0c0c"
++    assert cycle(db)["plan"]["level"] == 1
++
++
++def test_a_killed_run_counts_when_the_index_of_runs_cannot_be_read(db, monkeypatch):
++    """The next cycle found the killed run itself. It counts, whatever becomes of the list of runs after that."""
++    assert cycle(db)["plan"]["level"] == 0
++    marker(db, "run-20261203T101700Z-0e0e", datetime.now(timezone.utc))
++    real, calls = runlog.read_index, []
++
++    def broken(where):
++        calls.append(sys._getframe(1).f_code.co_name)
++        if calls[-1] == "killed_since":
++            raise OSError("the disk did not answer")
++        return real(where)
++    monkeypatch.setattr(runlog, "read_index", broken)
++    assert cycle(db)["plan"]["level"] == 1 and "killed_since" in calls
++
++
++def test_a_cycle_that_finished_is_never_counted_as_killed(db):
++    """The cycle wrote its summary and freed its lock, then was killed while it closed its log: its marker stayed, so it is
++    recorded as killed. It finished: it is no sign that a cycle takes too much."""
++    out = cycle(db)
++    started = datetime.fromisoformat(out["started"])
++    marker(db, out["run_id"], started)
++    assert runlog.note_child_exit(db, -9, started=started.timestamp() - 1)["run_id"] == out["run_id"]
++    assert cycle(db)["plan"]["level"] == 0
++
++
++def test_a_cycle_the_server_ended_as_it_stopped_is_no_sign_of_too_much_work(db, monkeypatch):
++    """docker compose stop, or up -d after a change to .env: the web process ends its own cycle. Nothing ran short, so the
++    next start's cycles take as much as before. The run is still on record as killed."""
++    assert cycle(db)["plan"]["level"] == 0
++    rid = killed_cycle(db, monkeypatch, stopping=True)
++    assert {r["run_id"]: r["outcome"] for r in index(db)}[rid] == "killed"
++    assert cycle(db)["plan"]["level"] == 0
++
++
++def test_a_lock_the_last_finished_cycle_could_not_remove_is_no_killed_cycle(db):
++    """It finished hours ago and wrote its summary; only its lock stayed. The next cycle takes the lock over: nothing died."""
++    out = cycle(db)
++    s = Store(db)
++    ago = datetime.now(timezone.utc) - timedelta(hours=4)
++    pipeline._meta_set(s.conn, pipeline.LAST_KEY, dict(out, started=runlog._iso(ago), finished=runlog._iso(ago + timedelta(minutes=1))))
++    pipeline._meta_set(s.conn, pipeline.LOCK_KEY, {"started": runlog._iso(ago), "heartbeat": runlog._iso(ago), "pid": GONE, "token": "feedfacefeedface"})
++    s.conn.commit()
++    s.close()
++    assert cycle(db)["plan"]["level"] == 0
++
++
++@pytest.mark.parametrize("recorded", [True, False])
++def test_a_lock_left_by_a_killed_cycle_and_its_record_count_once(db, recorded):
++    """The whole container was killed hours ago: its cycle's lock is taken over now. Its record may be found as well, now
++    or by a later cycle: one run, counted once."""
++    assert cycle(db)["plan"]["level"] == 0
++    s = Store(db)
++    # hours have passed since that last cycle finished
++    last = pipeline._meta_json_or_none(s.conn, pipeline.LAST_KEY)
++    ago = datetime.now(timezone.utc) - timedelta(hours=9)
++    pipeline._meta_set(s.conn, pipeline.LAST_KEY, dict(last, started=runlog._iso(ago), finished=runlog._iso(ago + timedelta(minutes=1))))
++    took = datetime.now(timezone.utc) - timedelta(hours=4)
++    pipeline._meta_set(s.conn, pipeline.LOCK_KEY, {"started": runlog._iso(took), "heartbeat": runlog._iso(took), "pid": GONE, "token": "feedfacefeedface"})
++    s.conn.commit()
++    s.close()
++    rid = "run-20261203T081700Z-0d0d"
++    if recorded:
++        marker(db, rid, took + timedelta(seconds=2))
++    assert cycle(db)["plan"]["level"] == 1
++    if not recorded:                                                         # its marker comes to light only now
++        marker(db, rid, took + timedelta(seconds=2))
++    assert cycle(db)["plan"]["level"] == 1, regulation(db)["changes"]
++
++
++def test_serverless_runs_killed_in_a_row_each_step_back_once(box, monkeypatch):
++    """On the serverless host no web process looks for killed runs, but a run that found the marker of the run before it and
++    was then killed too saved nothing of it. The press after them counts both, once each."""
++    root, client, state = box
++    write_remits(root / DATA, visits_with_downcodes())
++    assert _cloud(state, client)["plan"]["level"] == 0
++    monkeypatch.setattr(cloud, "lock_stale_seconds", lambda: 0)
++    monkeypatch.setattr(runlog, "SERVERLESS_STALE_SECONDS", 0)
++    killed = []
++    for _ in range(2):
++        time.sleep(1.1)                                                      # a later second: each run is older than the next
++        rid = runlog.new_run_id()
++        assert cloud.acquire(state, run_id=rid)
++        rl = runlog.start_run("cycle", trigger="press", state=state, host="serverless", run_id=rid)
++        rl.step("detect").__enter__()                                        # the step never ends: no finish, no release, no status
++        killed.append(rid)
++    time.sleep(1.1)
++    for press in range(2):
++        out = _cloud(state, client, trigger="press", force_detect=True)
++        reg = json.loads(state.get(cloud.STATUS))["regulate"]
++        assert out["plan"]["level"] == 2 and reg["killed_seen"] == killed, (press, out["plan"], reg["killed_seen"], killed)

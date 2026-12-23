@@ -1,0 +1,87 @@
+diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
+index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..5c5aaab75af48708e7f8c14d8125556b52aa511d 100644
+--- a/remitwatch/api_chat.py
++++ b/remitwatch/api_chat.py
+@@ -426,10 +426,15 @@
+                  "much is left to chase or that little is, say this beside it.")
+ 
+ 
++def _of_days(args: dict) -> bool:
++    """Whether a list is asked for under a range of filing dates: 'any' is the filter's own word for none (the Worklist's default)."""
++    return bool(DEADLINES.get(args.get("deadline") or "any"))
++
++
+ def _expired_beside(args: dict) -> dict:
+     """What expired beside what is left to work: asked what matters about a payer, Ask said how little was left to chase and not that the
+     rest of it had expired unworked. Nothing under a filing-date filter, which asks for days, and nothing where nothing expired."""
+-    if (args.get("list") or "work_now") not in ("work_now", "all_listed") or args.get("deadline"):
++    if (args.get("list") or "work_now") not in ("work_now", "all_listed") or _of_days(args):
+         return {}
+     gone = _ema().count(_go(dict(args, list="expired")))
+     return {"expired": {"items": gone["n"], "dollars": _dollars(gone["cents"]), "words": EXPIRED_WORDS}} if gone.get("n") else {}
+@@ -457,7 +462,7 @@
+         out["flagged"] = {"items": part["n"], "dollars": _dollars(part["cents"]),
+                           "by_flag": [{"flag": f["label"], "items": k["n"], "dollars": _dollars(k["cents"])}
+                                       for f in flags.FLAGS for k in [ema.count(dict(go, flag=f["key"]))] if k["n"]]}
+-    if (args.get("list") or "work_now") == "work_now" and not args.get("deadline"):
++    if (args.get("list") or "work_now") == "work_now" and not _of_days(args):
+         # Today's "closes in 7 days": To do and Started only (api_ema.today's due7), the figure Today and the red count show
+         soon = ema.count(dict(go, status=ema.TODO, deadline="week"))
+         out["closing_within_7_days"] = {"items": soon["n"], "dollars": _dollars(soon["cents"]),
+@@ -478,7 +483,7 @@
+     whole = ema.count(dict(go))
+     if by == "service":
+         parts = ema.split(dict(go)) if whole.get("n") else []
+-        return {"by": "service", "items": whole["n"], "dollars": _dollars(whole["cents"]),
++        return {"by": "service", "items": whole["n"], "dollars": _dollars(whole["cents"]), "dollars_basis": _basis(),
+                 "groups": [{"service": p["family"], "items": p["n"], "dollars": _dollars(p["cents"])} for p in parts]} | _expired_beside(args)
+     col = DIMS[by]
+     deadline = go.get("deadline") or None
+@@ -498,7 +503,7 @@
+             if fid in each:
+                 groups[k][1] += int(each[fid][0] or 0) - int(stored or 0)
+     ordered = sorted(groups.items(), key=lambda kv: (-kv[1][1], -kv[1][0], kv[0]))
+-    out = {"by": by, "items": whole["n"], "dollars": _dollars(whole["cents"]),
++    out = {"by": by, "items": whole["n"], "dollars": _dollars(whole["cents"]), "dollars_basis": _basis(),
+            "groups": [{by: k or "(none)", "items": n, "dollars": _dollars(cents)} for k, (n, cents) in ordered[:top]]}
+     rest = ordered[top:]
+     if rest:
+diff --git a/tests/test_chat.py b/tests/test_chat.py
+index a38c6777af7c8bb62f6966f7ec2ca858850faaa9..4174f775d713253b176a6c02871cef87f315348e 100644
+--- a/tests/test_chat.py
++++ b/tests/test_chat.py
+@@ -876,6 +876,10 @@
+     due7 = api_ema.count({"state": "todo", "status": api_ema.TODO, "deadline": "week", "sort": "deadline"})
+     assert not err and got["closing_within_7_days"]["items"] == due7["n"]
+     assert got["closing_within_7_days"]["dollars"] == round(due7["cents"] / 100, 2)
++    # asked with the filing-date filter at any date, its word for no filter, the figure is there too; under a range it is not
++    any_date, err = site.chat.run_tool("count", {"list": "work_now", "deadline": "any"}, {"files": []})
++    assert not err and any_date == got
++    assert "closing_within_7_days" not in site.chat.run_tool("count", {"list": "work_now", "deadline": "month"}, {"files": []})[0]
+ 
+ 
+ def test_a_document_of_a_whole_list_is_filled_by_the_server_and_the_rows_never_reach_the_model(site):
+@@ -1595,7 +1599,8 @@
+     alone, err = run("count", list="expired")
+     assert not err and (alone["items"], alone["dollars"]) == (1, 117.6) and "expired" not in alone
+     for call in (("count", {}), ("group", {"by": "payer"}), ("group", {"by": "service"})):
+-        for held in ({"list": "work_now"}, {"list": "all_listed"}, {"list": "work_now", "payer": "Anthem / BCBS", "code": "99214"}):
++        for held in ({"list": "work_now"}, {"list": "all_listed"}, {"list": "work_now", "payer": "Anthem / BCBS", "code": "99214"},
++                     {"list": "work_now", "deadline": "any"}):       # (any date is the filter's own word for none)
+             got, err = run(call[0], **call[1], **held)
+             assert not err and got["items"] == 4 and got["expired"] == gone, (call, held, got)
+     # under the same filters: nothing of another code's, and none where the question is of days or of a list that is not worked
+@@ -2148,10 +2153,11 @@
+ 
+ 
+ def test_the_lists_say_what_their_dollars_are(site):
+-    """An item's dollars are the payer's usual allowed amount, the patient's part in it: a count and a list gave them with no word of it."""
++    """An item's dollars are the payer's usual allowed amount, the patient's part in it: a count, a list and the lists' groups gave them with no word of it."""
+     from remitwatch.api_ema import BASIS
+     assert "the patient's part included" in BASIS["shortfall"]
+-    for tool, args in (("count", {"list": "work_now"}), ("list_items", {"list": "work_now", "limit": 2}), ("count", {"list": "expired"})):
++    for tool, args in (("count", {"list": "work_now"}), ("list_items", {"list": "work_now", "limit": 2}), ("count", {"list": "expired"}),
++                       ("group", {"list": "work_now", "by": "payer"}), ("group", {"list": "work_now", "by": "service"})):
+         got, err = site.chat.run_tool(tool, args, {"files": []})
+         assert not err and got["dollars_basis"] == BASIS["shortfall"], (tool, args)
+ 

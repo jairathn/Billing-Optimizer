@@ -1,0 +1,349 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..afe5c42d0ebf101a356d68c34f74e40a39902682 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -96,6 +96,7 @@
+ from collections import Counter, defaultdict
+ from contextlib import contextmanager, nullcontext
+ from datetime import date, datetime, timedelta, timezone
++from functools import wraps
+ 
+ from .actions import UNDO_FIELDS, UNDO_STATE
+ from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_LEVEL, GLOBAL_DAYS, MEDICARE_SAME_DAY_EM, MPPR_CODES,
+@@ -662,6 +663,13 @@
+ # "cents"} (review B-1; whether such a repricing is work is the owner's question). Each analysis saves it; the Data tab's
+ # checks name it (insights.data_health), and the dashboard's copy carries it.
+ TAKEN_IN_PART_META = "ledger:taken_in_part"
++# What the recoupments and the reversals took of each payment, by line (Detector._save_taken): the tables' own columns. The
++# analysis works on tables of its own with these names (temp tables, which its reads find before the store's), and puts them
++# in the store together with the items (_put_taken): a run that fails or is killed before that leaves the last good run's.
++TAKEN_TABLES = {
++    "ledger_taken": "line_key TEXT PRIMARY KEY, taken_cents INTEGER, taken_on TEXT, standing_cents INTEGER, listed INTEGER NOT NULL DEFAULT 0",
++    "ledger_reversed": "line_key TEXT PRIMARY KEY, reversed_cents INTEGER, reversed_on TEXT",
++}
+ # The rate items (RATE_SIGNALS) an analysis does not make because our target date for them had passed before they were
+ # found (detect.save, trace finding T-N4): their dollars are counted, never dropped (the owner's rule 1). {"items", "cents",
+ # "open_items", "open_cents" (the payer's own last day still ahead), "by": [{"signal", "payer_group", "items", "cents",
+@@ -1810,6 +1818,25 @@
+     change asks for, reads it."""
+ 
+ 
++def _takebacks_of_its_own(run):
++    """Detector.run: a run that fails takes the ledger tables it made for itself with it (Detector._save_taken), so that the next
++    reader on the same connection finds the store's. What the failed step left open is taken back first: a drop inside it
++    would come back with it."""
++    @wraps(run)
++    def whole(self):
++        try:
++            return run(self)
++        except BaseException:
++            try:
++                self.conn.rollback()
++                self._drop_taken()
++            except sqlite3.Error as exc:            # the connection itself is gone: its temp tables with it
++                from . import runlog
++                runlog.caught(exc, "takebacks_of_its_own", level="warning")
++            raise
++    return whole
++
++
+ class Detector:
+     def __init__(self, store: Store, run_id: str | None = None, today: str | None = None):
+         self.store = store
+@@ -5079,17 +5106,19 @@
+         service (the same money never worked twice); an unlisted one is on no item but the service's own answer, which the
+         payment then no longer pays. ledger_reversed holds, the same way, what the payer's reversals took from each payment
+         (rev_took), so the states read a payment's standing as paid_cover does. Both are rebuilt on every run, on either kind
+-        of store; the dashboard's copy carries their rows of its own lines (cloud.SERVING_TABLES)."""
++        of store; the dashboard's copy carries their rows of its own lines (cloud.SERVING_TABLES).
++        They are the run's own until it saves its items (TAKEN_TABLES): the marks come long after this, and other work commits in
++        between, so a run that stopped there used to leave the pages a ledger with no marks beside the last run's items."""
+         per: dict[str, list] = {}
+         for p, day, cents, _entry in getattr(self, "plb_took", None) or []:
+             r = per.setdefault(p["line_key"], [0, ""])
+             r[0] += cents
+             r[1] = max(r[1], day or "")
+         c = self.conn
+-        c.execute("DROP TABLE IF EXISTS ledger_taken")
+-        c.execute("CREATE TABLE ledger_taken (line_key TEXT PRIMARY KEY, taken_cents INTEGER, taken_on TEXT, standing_cents INTEGER, "
+-                  "listed INTEGER NOT NULL DEFAULT 0)")
+-        c.executemany("INSERT INTO ledger_taken (line_key, taken_cents, taken_on, standing_cents) VALUES (?,?,?,?)",
++        self._drop_taken()              # (a run that failed on this connection may have left its own)
++        for name, columns in TAKEN_TABLES.items():
++            c.execute(f"CREATE TEMP TABLE {name} ({columns})")
++        c.executemany("INSERT INTO temp.ledger_taken (line_key, taken_cents, taken_on, standing_cents) VALUES (?,?,?,?)",
+                       [(lk, v[0], v[1] or None, max(0, left.get(lk, 0))) for lk, v in sorted(per.items())])
+         # what the payer's reversals took from each payment (self.rev_took: a line reversal, or one sent without service
+         # lines), as this ledger paired them: by the payer's ids and names seen together on the claim, of the reversal's own
+@@ -5101,24 +5130,33 @@
+             r = rev.setdefault(p["line_key"], [0, ""])
+             r[0] += cents
+             r[1] = max(r[1], day or "")
+-        c.execute("DROP TABLE IF EXISTS ledger_reversed")
+-        c.execute("CREATE TABLE ledger_reversed (line_key TEXT PRIMARY KEY, reversed_cents INTEGER, reversed_on TEXT)")
+-        c.executemany("INSERT INTO ledger_reversed (line_key, reversed_cents, reversed_on) VALUES (?,?,?)",
++        c.executemany("INSERT INTO temp.ledger_reversed (line_key, reversed_cents, reversed_on) VALUES (?,?,?)",
+                       [(lk, v[0], v[1] or None) for lk, v in sorted(rev.items())])
+ 
++    def _put_taken(self) -> None:
++        """The run's own ledger_taken and ledger_reversed (_save_taken) take the place of the last run's, in the transaction that
++        saves the items: a page reads the takebacks and the items of one and the same run."""
++        c = self.conn
++        for name, columns in TAKEN_TABLES.items():
++            c.execute(f"DROP TABLE IF EXISTS main.{name}")
++            c.execute(f"CREATE TABLE main.{name} ({columns})")
++            c.execute(f"INSERT INTO main.{name} SELECT * FROM temp.{name}")
++
++    def _drop_taken(self) -> None:
++        """Drop the run's own ledger tables, if it has any: from here on the store's are read again."""
++        for name in TAKEN_TABLES:
++            self.conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
++
+     def _mark_taken_listed(self) -> None:
+         """ledger_taken's 'listed' mark (_save_taken) for the payments whose takeback is now on an item: 1, an item of its own
+         (a TAKEBACK item of the line, or the recoupment's own listing); 2, the payer's own denial of the service, which the
+         payment had answered (_taken_back_items' 'mine')."""
+         own = set(getattr(self, "taken_listed", None) or ())
+         marks = [(1, sorted(own)), (2, sorted(set(getattr(self, "taken_on_denial", None) or ()) - own))]
+-        if not any(keys for _v, keys in marks) or not self.conn.execute(
+-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_taken'").fetchone():
+-            return
+         for value, keys in marks:
+             for i in range(0, len(keys), 500):
+                 part = keys[i:i + 500]
+-                self.conn.execute(f"UPDATE ledger_taken SET listed = {value} WHERE line_key IN ({','.join('?' * len(part))})", part)
++                self.conn.execute(f"UPDATE temp.ledger_taken SET listed = {value} WHERE line_key IN ({','.join('?' * len(part))})", part)
+ 
+     def _plb_names(self, rows: list) -> tuple[list[str], set[str]]:
+         """The claim each PLB entry (rows of reference, amount, date, payer, ...) names, for netting and taking back,
+@@ -23302,12 +23340,14 @@
+                      SELECT ?, ?, category, status, COUNT(*), COALESCE(SUM(shortfall_cents),0) FROM findings
+                      WHERE COALESCE(stale,0)=0 GROUP BY category, status""", (self.run_id, self.now))
+         self._save_exposure()
++        self._put_taken()
+         summary = Counter(f["signal"] for f in self.findings.values())
+         c.execute("INSERT OR REPLACE INTO detection_runs (run_id, started_at, finished_at, version, lines, findings, summary) VALUES (?,?,?,?,?,?,?)",
+                   (self.run_id, self.now, datetime.now(timezone.utc).isoformat(timespec="seconds"), DETECT_VERSION, len(self.lines), len(rows), json.dumps(summary)))
+         if getattr(self, "events_seen", None) is not None:
+             c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (EVENTS_SEEN_META, json.dumps(self.events_seen)))
+         c.commit()
++        self._drop_taken()
+         return dict(summary)
+ 
+     def _save_exposure(self) -> None:
+@@ -23349,6 +23389,7 @@
+         self.conn.execute("DELETE FROM rate_points")
+         self.conn.executemany("INSERT OR REPLACE INTO rate_points VALUES (?,?,?,?,?,?,?,?)", [k + (v,) for k, v in points.items()])
+ 
++    @_takebacks_of_its_own
+     def run(self) -> dict:
+         # the newest person's event this run can see (finding_events ids only grow): one written after this moment, while
+         # the run goes on or later, asks for another run (pipeline.people_changed_since_detection); a timestamp to the
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index ed619af10f756a70becee8ee1c432e4d2a8d8d33..0d9eb556dae54f14e7f95e0f3406a134ce850c00 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -436,7 +436,9 @@
+ 
+ 
+ def _table(conn: sqlite3.Connection, name: str) -> bool:
+-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
++    # (a table the analysis works on before the store has it counts too: detect.TAKEN_TABLES on a first run)
++    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? UNION ALL "
++                        "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name=?", (name, name)).fetchone() is not None
+ 
+ 
+ def _cols(conn: sqlite3.Connection, table: str) -> set[str]:
+diff --git a/tests/test_a_run_that_fails_keeps_the_takebacks.py b/tests/test_a_run_that_fails_keeps_the_takebacks.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e1c8a282cf00770b2b2d90c524aff2855b0e7fc
+--- /dev/null
++++ b/tests/test_a_run_that_fails_keeps_the_takebacks.py
+@@ -0,0 +1,187 @@
++"""An analysis that fails, or is killed, before it saves its items leaves the takebacks as the last good run left them.
++
++The run's ledger says what each recoupment took of each payment, and whether an item carries it (ledger_taken's 'listed'). The
++pages read it beside the items. It is worked out when the run loads the remittances and marked once the takeback items are
++made, long before the items are saved. It used to be written to the store at once, so a run that stopped in between left a
++ledger with no marks beside the last run's items: a payment whose takeback has an item of its own then read as unpaid on the
++service's other items too, until the next good run.
++
++Every name, claim id, payer claim number, trace, payer id and amount here is invented. Each test runs on both kinds of
++store: the server's file and the serverless image held in memory (compact)."""
++from __future__ import annotations
++
++import os
++import sqlite3
++import subprocess
++import sys
++
++import pytest
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++sys.path.insert(0, ROOT)
++
++from remitwatch import cloud, detect, once  # noqa: E402
++from remitwatch.detect import Detector  # noqa: E402
++from tests.review3.r3helpers import clm, sv, visit_paid  # noqa: E402
++from tests.test_features import clean_visits  # noqa: E402
++from tests.test_fx_ledger import BILL, KY, OTHER, World  # noqa: E402
++
++TABLES = ("ledger_taken", "ledger_reversed")
++
++
++@pytest.fixture(params=["file", "compact"])
++def kind(request):
++    return request.param
++
++
++def _world(tmp_path, kind) -> World:
++    """C017's one payment, $117.60, withheld again in full on a later check: one TAKEBACK item of its own."""
++    w = World(tmp_path, kind)
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301")
++    w.remit([visit_paid(f"{BILL}C017", payer_ctl="PC300")], "20260415")
++    w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260803", plb=f"PLB*1777777772*20261231*WO:{BILL}C017*117.60~")
++    return w
++
++
++def _kept(conn: sqlite3.Connection) -> dict:
++    """What the store itself holds of each table (never a table of the run's own)."""
++    have = {r[0] for r in conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'")}
++    return {t: [tuple(r) for r in conn.execute(f"SELECT * FROM main.{t} ORDER BY line_key")] for t in TABLES if t in have}
++
++
++def _as_a_page_reads(w: World, tmp_path) -> dict:
++    """The tables as the next reader finds them: another connection to the server's file, the same one for the image in memory."""
++    path = tmp_path / "s.sqlite"
++    if not path.exists():
++        return {t: [tuple(r) for r in w.store.conn.execute(f"SELECT * FROM {t} ORDER BY line_key")] for t in TABLES}
++    c = sqlite3.connect(str(path))
++    try:
++        return _kept(c)
++    finally:
++        c.close()
++
++
++class Stopped(Exception):
++    """The fault the test puts in a run."""
++
++
++STEPS = ["build_baselines", "run_line_rules", "run_aggregate_rules", "resolve_elsewhere", "_set_states", "carry_to_heirs"]
++
++
++def _stop_at(monkeypatch, step: str) -> None:
++    def stop(*_a, **_k):
++        raise Stopped(step)
++    if step == "carry_to_heirs":            # inside the transaction that saves the items
++        monkeypatch.setattr(detect, step, stop)
++    else:
++        monkeypatch.setattr(Detector, step, stop)
++
++
++@pytest.mark.parametrize("step", STEPS)
++def test_a_run_that_stops_before_its_items_are_saved_leaves_the_last_runs_takebacks(tmp_path, kind, monkeypatch, step):
++    """The last good run listed the takeback (listed 1). A new recoupment, of another claim's payment, arrives; the run that
++    reads it stops at `step`. The pages read the takebacks of the last good run, with their mark; the next good run brings
++    the new one."""
++    w = _world(tmp_path, kind)
++    w.run("r1", today="2026-09-20")
++    good, items = _kept(w.store.conn), w.rows()
++    assert [(r[1], r[4]) for r in good["ledger_taken"]] == [(11760, 1)], good
++    lk = good["ledger_taken"][0][0]
++    assert once._taken_of(w.store.conn, [lk]) == {}, "an item of its own carries the takeback"
++    w.remit([visit_paid("CB0000901C017", who="ELM*IV****MI*W55500305", payer_ctl="PC901")], "20260810",
++            plb="PLB*1777777772*20261231*WO:CB0000900C017*117.60~")
++    with monkeypatch.context() as m:
++        _stop_at(m, step)
++        with pytest.raises(Stopped):
++            w.run("r2", today="2026-09-21")
++    assert _as_a_page_reads(w, tmp_path) == good and w.rows() == items
++    assert once._taken_of(w.store.conn, [lk]) == {}, "the payment still answers the service's other items"
++    if kind == "compact":                   # and what the failed run's cycle saves and shows: the dashboard's copy
++        path = str(tmp_path / "copy.sqlite")
++        cloud.build_serving(w.store.conn, path)
++        c = sqlite3.connect(path)
++        assert [tuple(r) for r in c.execute("SELECT * FROM ledger_taken")] == good["ledger_taken"]
++        c.close()
++    w.run("r3", today="2026-09-21")
++    now = _kept(w.store.conn)["ledger_taken"]
++    assert len(now) == 2 and {(r[1], r[4]) for r in now} == {(11760, 1)}, now
++    assert _as_a_page_reads(w, tmp_path)["ledger_taken"] == now
++    w.store.close()
++
++
++def test_the_pages_read_the_last_runs_takebacks_while_a_run_goes_on(tmp_path, monkeypatch):
++    """The server: the pages read the file through connections of their own while the analysis works. Until the run saves its
++    items they see the last run's takebacks, with their marks."""
++    w = _world(tmp_path, "file")
++    w.run("r1", today="2026-09-20")
++    good, seen = _kept(w.store.conn), {}
++    for step in ("build_baselines", "resolve_elsewhere", "_set_states"):
++        was = getattr(Detector, step)
++
++        def look(self, *a, _was=was, _step=step, **k):
++            seen[_step] = _as_a_page_reads(w, tmp_path)
++            return _was(self, *a, **k)
++        monkeypatch.setattr(Detector, step, look)
++    w.run("r2", today="2026-09-21")
++    assert seen == {"build_baselines": good, "resolve_elsewhere": good, "_set_states": good}, seen
++    assert _kept(w.store.conn) == good
++    w.store.close()
++
++
++def test_a_first_run_that_stops_leaves_no_takebacks_and_the_next_one_makes_them(tmp_path, kind, monkeypatch):
++    """No good run yet: the store holds neither items nor takebacks, and the next run makes both. The run reads its own while
++    it works (the store has no such table yet)."""
++    w = _world(tmp_path, kind)
++    with monkeypatch.context() as m:
++        _stop_at(m, "_set_states")
++        with pytest.raises(Stopped):
++            w.run("r1", today="2026-09-20")
++    assert _kept(w.store.conn) == {} and w.rows() == []
++    assert once._taken_of(w.store.conn, ["x"]) == {}
++    w.run("r2", today="2026-09-20")
++    assert [(r[1], r[4]) for r in _kept(w.store.conn)["ledger_taken"]] == [(11760, 1)]
++    assert [r["signal"] for r in w.rows("signal = 'TAKEBACK'")] == ["TAKEBACK"]
++    assert not w.store.conn.execute("SELECT COUNT(*) FROM sqlite_temp_master WHERE name IN ('ledger_taken', 'ledger_reversed')").fetchone()[0]
++    w.store.close()
++
++
++def test_a_first_run_reads_its_own_takebacks_as_the_next_one_does(tmp_path, kind):
++    """Medicaid denied the claim, Medicare paid it, then withheld the payment again: the takeback is an item of its own, so
++    Medicaid's denial still rests on Medicare's answer and is done. The store has no ledger of takebacks until the first run
++    saves its items, and that run decides the states with it all the same."""
++    w = World(tmp_path, kind)
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **KY)
++    w.remit([clm(f"{BILL}C017", "4", "223.65", "0.00", sv("99214", "223.65", "0.00", 1, "CAS*CO*22*223.65~"), payer_ctl="PC300D")],
++            "20260415", payer="KENTUCKY MEDICAID", payer_id="MCDKY")
++    w.remit([visit_paid(f"{BILL}C017", payer_ctl="PC300M")], "20260520", **KY)
++    w.remit([visit_paid("CB0000900C017", who=OTHER, payer_ctl="PC900")], "20260615",
++            plb=f"PLB*1777777772*20261231*WO:87654321 {BILL}C017*117.60~", **KY)
++    said = []
++    for run in ("r1", "r2"):
++        w.run(run, today="2026-09-20")
++        said.append(sorted((r["signal"], r["work_state"], r["state_rule"], r["state_basis"]) for r in w.rows("stale = 0")))
++    assert [x[:2] for x in said[0]] == [("CLAIM_DENIED_UNPAID", "done"), ("TAKEBACK", "work_now")], said[0]
++    assert "took" in said[0][0][3] and "back" in said[0][0][3], "the denial's proof names the takeback, on the first run too"
++    assert said[0] == said[1]
++    w.store.close()
++
++
++KILLED = """
++import os, sys
++from remitwatch.detect import Detector, run_detection
++Detector.resolve_elsewhere = lambda self: os._exit(9)
++run_detection(sys.argv[1], "r2")
++"""
++
++
++def test_a_run_killed_in_between_leaves_the_last_runs_takebacks(tmp_path):
++    """The server's process killed in the middle: nothing after the kill runs, and the next process opens the file as it is."""
++    w = _world(tmp_path, "file")
++    w.run("r1", today="2026-09-20")
++    good, path = _kept(w.store.conn), str(tmp_path / "s.sqlite")
++    w.store.close()
++    got = subprocess.run([sys.executable, "-c", KILLED, path], cwd=ROOT, capture_output=True, text=True, timeout=100)
++    assert got.returncode == 9, got.stderr[-2000:]
++    c = sqlite3.connect(path)
++    assert _kept(c) == good
++    c.close()
