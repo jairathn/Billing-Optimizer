@@ -1,3 +1,40 @@
+b6bca086faf267dfd2d25d360e48829c474a6884 1a7832de5a65136f618d73dc7f3e41fa135753ce
+Pressing Paid, Lost or Let go while an analysis saves neither holds the run nor loses anything [skip ci]
+
+Three fresh readers tried to break the last changes; one found these in the save, by running it:
+- A person's Paid, Lost or Let go saved while the run decided the states read as "both open and closed" to the self-check, which held the
+  whole run and put the older list back for everyone. The item's state is decided once more after the save, and the check leaves out what a
+  person changed after the run read the items: the next run judges it.
+- An item's history, faxes and reports moved to its new id before the items were saved. A run stopped or killed in between left the item it
+  still listed with none of them, and the next run could close again what a person had put back to work. They move with the save now; the
+  states read them under the old id.
+- A fax begun while the save worked, for an item whose id changed in that run, ended on no item, so the same appeal could go out twice. The
+  run saves nothing then, and the next one knows of the fax.
+- A press with no note no longer wipes the note of the review it lands on.
+- Two more writes from an old view of the store were refused as "database is locked" once anybody had saved something: the checks' record of
+  what left the list, and the state decided again.
+Another reader found the Calculator's surgery-center view failing in a new practice's first weeks: its months now end where they begin.
+
+Each with a test that failed first.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1a7832de5a65136f618d73dc7f3e41fa135753ce 3aa1d3ba7d056d63d9523323776c2016c1799317
+Ask: no join gets past its guard glued to a number, and no copy of a typed note goes to the model [skip ci]
+
+The servers' SQLite reads 0x1NATURAL as a number and the join's word, where the guard read one word: such a join compares
+and gives columns Ask withholds, and SQLite reports none of it. A query that holds either word, alone or inside a name, is
+now refused. Newer versions of SQLite refuse the text themselves, so the test reads it on the store first.
+
+Three smaller ones, all older than the insurer map: a note people type is withheld where names are hidden, but the store says
+it again in the sentence of an item let go, lost, done or sent, in the decision log, a report's record, a spot check and what
+an Undo puts back; an 837's plan group was readable where the remittance's is not; and an export's file name was readable in
+the tables that link lines. The item tool now quotes no note either: a person can type a name the store does not hold.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 3aa1d3ba7d056d63d9523323776c2016c1799317 1e7e66716351dac512cd877991b077763ed95caa
 Ask: the first questions are whole inside their buttons [skip ci]
 

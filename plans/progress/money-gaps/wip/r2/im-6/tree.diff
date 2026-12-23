@@ -28,7 +28,7 @@ index 155acb4004f012eb565fbc8346aeda60c769e6c5..67fb067d046301e18d7c0872552af370
  REMITWATCH_CHAT_MODEL=claude-sonnet-5-5
  REMITWATCH_CHAT_EFFORT=medium
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..751b2ae6c1bbe75b9b72e6a5ada45f3673b97e89 100644
+index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..5ea03f4430ce36019fb3ecf30a92cd2addac8728 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -52,6 +52,26 @@
@@ -62,7 +62,7 @@ index b0ff0d4c20ac1fbe212ccd167a9cecadcfcb398c..751b2ae6c1bbe75b9b72e6a5ada45f36
  
  An automatic closure applies only to findings that are open, in progress or appealed, and never again to a finding a person moved away from "resolved" after the analysis closed it; that decision follows the line when its signal changes. Lost, dismissed and findings a person marked recovered keep their status and amount; a later payment shows on them as a hint. A person's status change clears the automatic note. If the payment behind an automatic closure is later withdrawn, the finding returns to exactly the status it had; a recovery a person recorded on such a payment reopens with a hint when no payment for its service stands any more. A reopening by the analysis ends a person's earlier override or confirmation, so a later payment can close the finding again and a recovery recorded after the reopening stands on its own. Rows from the earlier release, whose status action left the automatic note in place, are read as the person's when a person acted after the closure. On a serverless host the journal records the status the person was looking at, so a change made on a copy older than the analysis does not count as overriding a closure they never saw.
  
-+People go on working while an analysis runs. The save (`Detector.save`) reads every item, decides the states (more than a minute on a large store) and writes every item again. So right before it writes, it takes the store and looks once more at what people write on an item (`detect.PEOPLES`: the status with its note and amounts, the state a report puts the item in, the work days). What they changed in between stands, on the item or on the one its line's money moved to (`Detector._changed_meanwhile`), and the next run judges it. The store is taken for those few seconds only, and a person's Save waits for them. Where the run would drop the very item a person just changed, it saves nothing (`ChangedMeanwhile`), and the next run reads the change.
++People go on working while an analysis runs. The save (`Detector.save`) reads every item, decides the states (more than a minute on a large store) and writes every item again. So right before it writes, it takes the store and looks once more at what people write on an item (`detect.PEOPLES`: the status with its note and amounts, the state a report puts the item in, the work days). What they changed in between stands, on the item or on the one its line's money moved to (`Detector._changed_meanwhile`), and the next run judges it. The store is taken for those few seconds only, and a person's Save waits for them. Where the run would drop the very item a person just changed, or began a fax for, it saves nothing (`ChangedMeanwhile`), and the next run reads the change. An item's history, faxes and reports move to its new id with that same write, never before it: the states read them under the old id, so a run that ends early leaves every item with its own. An item a person closed in that time gets its state decided once more (`_restate_closed`), and the self-check reads their change as theirs (`selfcheck._changed_since`): it never holds the run.
 +
  A paid line whose payer took a part of it off under a bundling reason (CARC 97, B10, 234, 236) is one item for all that is missing on it (`BUNDLED_IN_PART`, under the id an `UNDERPAID_VS_OWN_RATE` item of the line has, so every rule that closes a short payment closes it). `part_cut.read` hands the rule for short payments the line at its price before the cut, so every check of that rule reads it; what the rule finds the price short of joins the cut (`part_cut.join`, evidence `under_usual`), and `part_cut.settle` makes the item once the day's procedures are ranked. A cut under the short payments' 3 percent and $1 leaves the line to that rule as it stands. The cut is worth what the payer allowed before it, never more than its usual amount for the units billed, a later procedure's at the payer's share of that usual amount (taken once: a price already at the half is what the line was owed). The day's order goes by the prices before any cut (`part_cut.priced`), the same from every line of the day, so its missing half is asked for once, and a first procedure cut below the later ones is still the first (`part_cut.came_first`: a claim's own order, `surg_rank`, goes by what was allowed); and a second lesion's cut is never closed by the payment of the first one under the same code (`archive_rules.units_split`). An amount the payer allows the code on most of its own answers, the cut ones counted, is its price, and nothing is short; where nothing of the payer's own shows a price, the cut is counted (`part_cut_no_price`), never sized by another payer's amount. A visit with modifier 25 cut to half joins the owner's question about that payer's halved visits (`part_cut.hold`, `stakes.em25_hold`). Evidence `part_cut` keeps the cut, the service of that patient's day the payer allowed exactly the cut (each bill as the payer had it when it made the cut; `gone` where it took that payment back since), the modifier the pair lacked then (`done` where an answer since carries it: the cut line's own claim is what is left to put right), a biopsy a pathology reading may belong to, and any other line the same amount was taken out of. A missing modifier opens the later window (Medicare's reopening, a corrected claim); a pair billed right is a dispute. The weekly check judges the same lines by a rule of its own (`selfcheck._part_cut_due` and `_part_cut_lines`) and counts every such cut in its short payments row, the ones whose price nothing shows apart (`part_cut_unpriced`).
  
@@ -156,7 +156,7 @@ index 61284a3051eb53b4776c64b4cb0cec0d431265f9..89bdc94f10c8a2a9c1a98839800e06fd
    static/         dashboard (index.html, today.js, desk.js, features.js, claim.js, faxes.js, providers.js, chat.js for Ask, rates.js for the Rates tab, insurers.js for the Insurers page, results.js for the Results tab, data.js for the Data tab, ops.js for its panels of what runs by itself, policy.js for the owner's write-off policy page, calc*.js, lab*.js, asc*.js), the setup checklist (setup.html), the Upload page (upload.html, upload.js), the shell all three share (shell.js: the places, the health pill, the theme, Search and go to) and the big-change banner all three show (swing.js); one stylesheet (rw.css), the Inter font (fonts/), the icon sprite (icons.svg) and the brand mark (brand/), all described in docs/DESIGN.md; no build step
    cli.py          cycle | weekly | sync | ingest-835 | ingest-ema | link | detect | activity | alerts | ema-reports | stats | serve | oauth | modmed-key | modmed-check | prepare-appeals | send-appeals | fax-cycle | import-cloud | compare-cloud | accept-store | backup | diagnose | self-audit | archive | archive-restore
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index e4b627c311794e7baff1702a6ff389a7a9fdedab..43290402150eb831239bb34db28298794a928270 100644
+index e4b627c311794e7baff1702a6ff389a7a9fdedab..89adbf4eb47f0c6d750acc37bb2b64079e9b632c 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
 @@ -1213,6 +1213,11 @@
@@ -200,7 +200,19 @@ index e4b627c311794e7baff1702a6ff389a7a9fdedab..43290402150eb831239bb34db2829879
  was worked out from the data, since only the page figures are tested. A query can only read: SQLite itself refuses
  anything but a SELECT of the analysis tables (never the site's settings, file names, uploads or documents), stops it
  after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file). A query stops sooner
-@@ -1282,8 +1292,11 @@
+@@ -1256,8 +1266,9 @@
+ all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
+ 
+ What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
+-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers and an item's
+-evidence included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
++(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers, its plan's group, the
++notes people typed on an item (wherever the store keeps one again) and an item's evidence included, which can copy a Medicare
++takeback's reference, and a typed name or id is masked before the model sees it:
+ a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
+ of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
+ beside a name the store holds, which goes with the name), anything shaped like a claim or member id (typed in groups
+@@ -1282,8 +1293,11 @@
  associate agreement with Anthropic covers it), behind the site's sign-in. `REMITWATCH_CHAT=0` turns it off and hides the
  button. `REMITWATCH_CHAT_MODEL` names the model (`claude-sonnet-5-5`, the owner's choice: about 1 to 5 cents a
  question, 5 to 10 cents with a document) and `REMITWATCH_CHAT_EFFORT` how hard it thinks (`medium` by default; `low` is
@@ -214,7 +226,7 @@ index e4b627c311794e7baff1702a6ff389a7a9fdedab..43290402150eb831239bb34db2829879
  what it has) and three files, inside its own time: 4 minutes on Vercel, whose function is stopped at 5, and 7 on a
  server; ask a narrower one for the rest. An answer longer than one answer can be says it was cut off, and how to ask for a long file.
  A lookup that fails, or an input it cannot take, is told to the model in words and never fails the whole question; an
-@@ -2094,8 +2107,8 @@
+@@ -2094,8 +2108,8 @@
  
  **Who can see it.** The tab compares named clinicians. By default everyone with the dashboard login sees it. To keep it for the owner, set `REMITWATCH_OWNER_PASSWORD` (12 or more plain letters and digits, different from the dashboard password). After that:
  
@@ -225,7 +237,7 @@ index e4b627c311794e7baff1702a6ff389a7a9fdedab..43290402150eb831239bb34db2829879
  - Everyone keeps the same login, so nobody is signed out or switched, and every other tab works as before.
  - On Who and what and on Contracts, the number of lines billed (and the rate worked out from it) is left out wherever it would show how busy one clinician is: by provider, and in any other row that is three quarters or more one clinician's lines, such as a provider type or a code only one clinician bills. They show once the Providers tab has been opened on that page.
  - Still visible to everyone, because it is the billers' work: findings and dollars at stake by provider; the dates of service on those findings, which show on which days a clinician worked; and the alert that says a payer is singling out one provider, which names how many of that provider's level 4 and 5 visits to that payer were downcoded.
-@@ -2103,6 +2116,54 @@
+@@ -2103,6 +2117,54 @@
  - What it is not: encryption. It keeps the figures off the dashboard for people who have only the dashboard login. Anyone who can open the site's state folder in Dropbox, the remittance files themselves, or the host's settings is outside it. Keep the state folder where staff cannot open it, and have the owner enter the password in the host's settings personally.
  - A weak owner password is not ignored: the figures stay closed to everyone until it is fixed, and `/setup` says why.
  
@@ -281,9 +293,20 @@ index e4b627c311794e7baff1702a6ff389a7a9fdedab..43290402150eb831239bb34db2829879
  
  Opens with the owner's password, like Providers. Pick the Mohs surgeon, general dermatologist or APP average, or one clinician. "Plan 2027" is the default: the waterfall shows the collections now at the current year's rates, what Medicare's 2027 amounts and rules take from the same schedule, what your schedule changes, and what corrected contracts add. Move the levers under "The schedule"; the clinical outcomes (stages, closures, visit levels, lesions per patient) are under "How cases go" and are not targets. Under Contracts, choose how a contract is corrected and tick payers to see them renegotiated. "What a target takes" turns a yearly figure into what a clinic day has to bring in and how much more of each volume lever closes the gap.
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
-index e25cd5d96809dd23d7c548351c7f8bb29cbbb21e..b0a2234add6ff3b31294815e1082ac87b0295887 100644
+index e25cd5d96809dd23d7c548351c7f8bb29cbbb21e..1e85f179390e29d148ea8ee81f92af92d12e2012 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
+@@ -267,8 +267,8 @@
+ claim someone was chasing starts Started) keeps its label, but the rules judge it as To do: it expires past its window,
+ waits on EMA's follow-up, is done when paid, and its basis says where the Started came from (states.person_started). A
+ person's own Started (or Sent, with its faxes) carried to a line's new id (a new signal on the same line, or the same
+-claim under its other key) moves to the new id before the states are decided, so it decides the item in the very run that
+-carries it (Detector.save). A second payer's bill a person sent (Mark billed sets Sent; their own Started counts too) is never dropped when the second
++claim under its other key) moves to the new id with the save, and the states read it before that, so it decides the item in the very
++run that carries it (Detector.save). A second payer's bill a person sent (Mark billed sets Sent; their own Started counts too) is never dropped when the second
+ payer answers. Paid what it owes, to $1, the run closes it as Paid with that payment as its proof (the payer's 835
+ lines, else EMA's posting), recovered at what arrived, and the decision log says paid_later:paid_as_second_payer
+ (paid_later:settled_by_the_patient when the patient paid the share). Paid less, or nothing, it stays listed at what is
 @@ -423,6 +423,25 @@
  Sunday midnight sends the week it started in; the next run of the new week sends that week's. Two in one week means
  `REMITWATCH_REPORT_EVERY_DAYS` is set to another number than 7 (it then spaces the email that many days).
@@ -1921,8 +1944,112 @@ index 0000000000000000000000000000000000000000..0607f406cb8f40bfc3681c0fe14ada43
 +
 +
 +RUN = {"insurers": tool_insurers}
+diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
+index 306113e9ef22ec7938400ae328a2fea80b89abf6..33f1af6ff658114d4e6a357c3aee796f929aac9f 100644
+--- a/remitwatch/ask_items.py
++++ b/remitwatch/ask_items.py
+@@ -294,12 +294,13 @@
+ def _said(text: Any, secrets: tuple = (), cap: int = WORDS_CAP) -> Optional[str]:
+     """A sentence the rules wrote, as the model may read it: dates as days from today, the item's own claim numbers, check
+     and trace tails and row numbers out, then Ask's masker (names the store holds, ids, long numbers)."""
+-    t = str(text or "").strip()
++    t = _untyped(str(text or "").strip(), secrets)
+     if not t:
+         return None
+     t = _dated(t)
+     for s in secrets:
+-        t = re.sub(re.escape(s), "[an id]", t, flags=re.I)
++        if not isinstance(s, _Typed):
++            t = re.sub(re.escape(s), "[an id]", t, flags=re.I)
+     t = _TAIL.sub(r"\1 [kept out]", t)
+     t = _ROWS.sub("", t)
+     t, _n = mask_question(t)
+@@ -307,6 +308,57 @@
+     return t if len(t) <= cap else t[:cap].rsplit(" ", 1)[0] + "..."
+ 
+ 
++class _Typed(str):
++    """What a person typed on the item, held among its identifiers (_typed): no sentence about the item repeats it."""
++
++
++def _typed(f: dict, page: dict) -> tuple:
++    """The item's note and the notes of its history, longest first: Ask never gives a note, and the state's sentence of an item
++    let go, lost, done or sent quotes one (a person can type a name the store does not hold, which no masker knows). Each
++    also without its first words ("Done: ...", "Billed: ..."), as the sentence quotes it."""
++    out: set[str] = set()
++    for note in [f.get("notes")] + [e.get("note") for e in page.get("events") or [] if isinstance(e, dict)]:
++        words = " ".join(str(note or "").split())
++        out |= {words, words.partition(":")[2].strip()}
++    return tuple(_Typed(w) for w in sorted(out - {""}, key=lambda w: (-len(w), w)))
++
++
++# what a state's sentence says just before it quotes a person's note
++_QUOTES = re.compile(r"\b(?:marked \w+|let go|patient billed|hidden|started) by [^;:]*$", re.I)
++
++
++def _untyped(text: str, secrets: tuple) -> str:
++    """The sentence without a note it quotes. A state's sentence quotes one after a colon ("Let go by A person on Mar 3, 2026:
++    the note"), whole or as far as it goes before it is cut (300 characters). A note of a word or two goes only where a
++    person's act stands before the colon: "no answer by Jun 4: follow up" is the rules' own, whoever typed "follow up"."""
++    from os.path import commonprefix
++    notes = [s for s in secrets if isinstance(s, _Typed)]
++    if not notes:
++        return text
++    t, at = " ".join(text.split()), 0
++    while (at := t.find(": ", at)) >= 0:
++        rest, act = t[at + 2:], bool(_QUOTES.search(t[:at]))
++        held = 0
++        for n in notes:
++            k = len(commonprefix([rest, n]))
++            if k >= 12 or (act and k and (k == len(n) or not re.search(r"\w", rest[k:]))):
++                held = max(held, k)
++        t = t[:at] + (" (with a note, kept out here)" if held else ": ") + rest[held:].lstrip(" " if held else "")
++        at += 2
++    return t
++
++
++def _told(part: dict, key: str, secrets: tuple) -> tuple[Any, Any]:
++    """A verdict's or a step's (headline, the rest) as the panel shows them. Where its sentence quotes a note, both are cut from
++    the sentence without it: the panel's own cut falls at a colon or a full stop, so inside the note."""
++    whole = " ".join(str(part.get(key) or "").split())
++    clean = _untyped(whole, secrets)
++    if clean == whole:
++        return part.get("headline"), part.get("why")
++    from .story import _headline
++    return _headline(clean)
++
++
+ def _secrets(*values: Any) -> tuple:
+     """An item's own identifiers (claim ids, the bill, payer claim and trace numbers, EMA's claim numbers, file names),
+     five characters or more, longest first: taken out of every sentence about it."""
+@@ -447,12 +499,12 @@
+                             "headline": f"{STATUS_LABELS.get(f.get('status') or '', f.get('status'))} by {who}" + (f" {when}" if when else "") + ".",
+                             "from": "a person's status set since the last analysis; the next analysis works the item out again"},
+                 "next_step": {"route": "status", "headline": action, "buttons": _buttons(buttons)}}
++    said, todo = _told(v, "sentence", secrets), _told(nx, "action", secrets)
+     verdict = {"state": v.get("state"), "label": v.get("label"), "strength": v.get("strength"),
+                "strength_words": _label("features.js", "XP_STRENGTH", v.get("strength")) if v.get("strength") else None,
+-               "rule": _said(v.get("rule"), secrets, 120), "headline": _said(v.get("headline"), secrets),
+-               "more": _said(v.get("why"), secrets)}
+-    step = {"route": nx.get("route"), "who": _said(nx.get("who"), secrets, 120), "headline": _said(nx.get("headline"), secrets),
+-            "more": _said(nx.get("why"), secrets), "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
++               "rule": _said(v.get("rule"), secrets, 120), "headline": _said(said[0], secrets), "more": _said(said[1], secrets)}
++    step = {"route": nx.get("route"), "who": _said(nx.get("who"), secrets, 120), "headline": _said(todo[0], secrets),
++            "more": _said(todo[1], secrets), "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
+             "buttons": _buttons(nx.get("buttons"), nx),
+             "expected_dollars": _dollars(nx.get("expected_cents")), "expected_basis": _said(nx.get("expected_basis"), secrets, 300),
+             "appeal_ok": nx.get("appeal_ok"), "appeal_block": nx.get("appeal_block"), "payer_rule": nx.get("payer_rule"),
+@@ -709,7 +761,7 @@
+                        claim.get("payer_claim_control_number"), claim.get("trace_number"), remit.get("trace_number"),
+                        remit.get("source_name"), [h.get("trace_number") for h in page.get("history") or []],
+                        [h.get("source_name") for h in page.get("ema") or []], [ln.get("line_control_number") for ln in page.get("lines") or []],
+-                       f.get("ema_link"), ema_block.get("links") or [], [r.get("claim_id") for r in ema_block.get("ar") or []])
++                       f.get("ema_link"), ema_block.get("links") or [], [r.get("claim_id") for r in ema_block.get("ar") or []]) + _typed(f, page)
+     out = _base(f, secrets)
+     nx = ((page.get("explain") or {}).get("next_step") or {}) if isinstance(page.get("explain"), dict) else {}
+     want = (lambda p: part in ("all", p))
 diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
-index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140e1bd0fa6 100644
+index cff66348ead602acbd008e1b2a520c9041a4f072..d21d561e4d67b065072e038c6454dd61d8659383 100644
 --- a/remitwatch/ask_query.py
 +++ b/remitwatch/ask_query.py
 @@ -4,11 +4,15 @@
@@ -1938,8 +2065,8 @@ index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140
  - the clinicians' columns and the Providers tab's tables for everyone signed in: Ask is not locked to the owner (the
    owner's decision of 7 Dec 2026), though the Providers tab itself still opens with the owner's password.
 +Joins are written with ON: SQLite builds the columns of a join with USING or NATURAL without a word to the authorizer, so a
-+query that holds either word is refused before it runs (_UNSEEN_JOIN). And it names no database for a table no column is read
-+from (SELECT count(*) FROM meta), as for a WITH table of the query's own: those two are told apart by name (_hidden_tables).
++query that holds either word, alone or as part of another, is refused before it runs (_UNSEEN_JOIN). And it names no database
++for a table no column is read from (SELECT count(*) FROM meta), as for a WITH table of the query's own: those two are told apart by name (_hidden_tables).
  A query runs at most QUERY_SECONDS; at most QUERY_ROWS rows go back to the model (a document's query block writes up to
  api_chat.MAX_ROWS into the file, and the model sees only the count). Nothing a query returns is logged: the event log keeps
  counts and time. A figure worked out here is the model's own arithmetic, not a dashboard figure: the instructions have it
@@ -1974,7 +2101,45 @@ index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140
      "progress_snapshots": "Items and dollars by category and status after each analysis run.",
      "results_items": "The Results tab's per-item figures (money back, how, when).",
      "results_money": "The Results tab's money records.",
-@@ -164,6 +192,7 @@
+@@ -128,17 +156,21 @@
+                "authorization_number", "prior_authorization", "group_number"},
+     "ema_rows": {"patient_id", "policy_number", "auth_number", "group_number", "batch_name"},
+     # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under, the
+-    # claim's authorization number (REF*G1) and its referral number (REF*9F, kept since the 837 reader's version 7), and
+-    # the A/R's initials
+-    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth", "referral"},
++    # claim's authorization number (REF*G1) and its referral number (REF*9F, kept since the 837 reader's version 7), its
++    # group's number and name (SBR03, SBR04), and the A/R's initials
++    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth", "referral", "sbr_group_number",
++                   "sbr_group_name"},
+     "ema_ar": {"patient_name", "initials"},
+     "plb": {"reference"},
+     # an item's evidence: a takeback's (TAKEBACK) and a vendor fee's (FEE_SKIM) copy the provider-level adjustment's
+     # reference whole, and a Medicare one can carry the patient's Medicare number and name (plb.reference above)
+-    "findings": {"notes", "evidence"},
+-    "finding_events": {"note"},
+-    "item_reports": {"note"},
+-    "spot_checks": {"note"},
++    # (and what a person typed is kept more than once: an item let go, done or sent says it again in its state's sentence,
++    # the decision log, a report's record and a spot check keep that sentence, and a change's Undo the note before it)
++    "findings": {"notes", "evidence", "state_basis"},
++    "item_decisions": {"evidence"},
++    "finding_events": {"note", "undo"},
++    "item_reports": {"note", "state_before"},
++    "spot_checks": {"note", "basis"},
+     "hide_rules": {"note"},
+ }
+ # never readable, whatever the site shows: what no page ever shows. A remittance's free-form references (other_refs) can
+@@ -157,6 +189,8 @@
+                      "payer_other_ids", "payee_id", "source_name", "isa_receiver", "gs_receiver", "receiver_id"},
+     "ema_rows": {"source_name"},
+     "claims_837": {"source_name"},
++    "line_links": {"ema_source"},
++    "line_handling": {"ema_source"},
+ }
+ DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
+ 
+@@ -164,6 +198,7 @@
  class _Policy:
      def __init__(self, show_phi: bool, ledger: bool):
          self.show_phi, self.ledger = show_phi, ledger
@@ -1982,7 +2147,7 @@ index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140
          self.refused: list[str] = []
  
      def table_ok(self, db: str | None, table: str) -> bool:
-@@ -182,7 +211,11 @@
+@@ -182,7 +217,11 @@
          if action == sqlite3.SQLITE_READ:
              table, col = str(a1 or ""), str(a2 or "")
              if db in (None, "", "temp"):
@@ -1995,7 +2160,7 @@ index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140
                  return sqlite3.SQLITE_OK
              if not self.table_ok(db, table):
                  self.refused.append(f"table {table}")
-@@ -206,6 +239,15 @@
+@@ -206,6 +245,15 @@
      return _Policy(show_phi=bool(getattr(_api(), "SHOW_PHI", False)), ledger=False)
  
  
@@ -2011,7 +2176,7 @@ index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140
  def _connect(policy: _Policy) -> sqlite3.Connection:
      """The store, read-only, with the ledger attached where this host keeps one, and the policy installed."""
      a = _api()
-@@ -229,6 +271,7 @@
+@@ -229,6 +277,7 @@
      except (AttributeError, sqlite3.Error) as exc:       # a Python without setlimit (before 3.11): the clock still holds
          from . import runlog
          runlog.caught(exc, "ask.value_limit", level="warning")
@@ -2019,27 +2184,29 @@ index cff66348ead602acbd008e1b2a520c9041a4f072..233031b90f5a2974908cf43f66caa140
      conn.set_authorizer(policy.authorizer)
      return conn
  
-@@ -242,6 +285,10 @@
+@@ -242,6 +291,11 @@
  
  
  _ONE_SELECT = re.compile(r"^\s*(WITH|SELECT)\b", re.I)
 +# what is no SQL word in a query: strings, quoted names and comments, as SQLite reads them (a doubled quote closes one and opens the next, which
 +# comes to the same; a comment that is never closed runs to the end)
 +_QUOTED = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.S)
-+_UNSEEN_JOIN = re.compile(r"(?<![\w$])(?:USING|NATURAL)(?![\w$])", re.I)
++# (the letters, whatever stands beside them: the servers' SQLite reads 0x1NATURAL as a number and the word)
++_UNSEEN_JOIN = re.compile(r"USING|NATURAL", re.I)
  
  
  def _interrupt(conn: sqlite3.Connection) -> None:
-@@ -260,6 +307,8 @@
+@@ -260,6 +314,9 @@
          raise ToolError("Send one SELECT query, under 8,000 characters.")
      if not _ONE_SELECT.match(text):
          raise ToolError("Only a SELECT (or WITH ... SELECT) query can run: Ask reads, it never changes anything.")
 +    if _UNSEEN_JOIN.search(_QUOTED.sub(" ", text)):
-+        raise ToolError("USING and NATURAL are not taken here. Write the join with ON: JOIN lines ON lines.claim_key = claims.claim_key.")
++        raise ToolError("USING and NATURAL are not taken here, nor a name that holds either word. Write the join with ON: "
++                        "JOIN lines ON lines.claim_key = claims.claim_key.")
      policy = _policy(ctx)
      conn = _connect(policy)
      # the query's time: QUERY_SECONDS, or what the question has left (api_chat.answer's deadline). A timer interrupts SQLite
-@@ -346,9 +395,12 @@
+@@ -346,9 +403,12 @@
       "input_schema": {"type": "object", "properties": {"table": {"type": "string"}}, "additionalProperties": False}},
      {"name": "query", "description": "Run one read-only SQLite SELECT over the store, for any question the page tools do "
                                       "not answer (production by clinician, office or code; collections over time; payer "
@@ -2151,8 +2318,21 @@ index d0772010257661c1a8ec353e7ad56d57d8490a56..5289691047184b1d9b193a3cfe7dd5a1
           "plan": {"type": "string", "description": "code_rates: a plan type, or part of it (PPO, HMO, Medicare Advantage, "
                                                     "Medicaid, Medicare Part B)."},
           "tier": {"type": "string", "enum": list(TIER_WORDS), "description": "contracts_table: physician (default), or "
+diff --git a/remitwatch/calculator.py b/remitwatch/calculator.py
+index 19b7cc48aa5ca1920b2070844dbc54c1752f2afd..876b8354fb596d44d3fd027adaa39d6a8a9be6ae 100644
+--- a/remitwatch/calculator.py
++++ b/remitwatch/calculator.py
+@@ -341,7 +341,7 @@
+         if b:
+             a = _month_plus(b, -(max(1, months) - 1))
+             if cov.get("first_month") and a < cov["first_month"]:
+-                a = cov["first_month"]
++                a = min(b, cov["first_month"])      # (a new practice's one month on file may not be complete yet)
+             return cov, a, b
+         a, b = "0000-01", "9999-12"
+     if a == "0000-01" or b == "9999-12":
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 5d6ac6a51dee24ff834f8d16d09803353ea22712..572bf86e5b1f65aad52c374c059ff136d9abadf4 100644
+index 5d6ac6a51dee24ff834f8d16d09803353ea22712..97aee3c100120fd154abedb8ab59fe0d6e80ed91 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -97,6 +97,7 @@
@@ -2418,7 +2598,30 @@ index 5d6ac6a51dee24ff834f8d16d09803353ea22712..572bf86e5b1f65aad52c374c059ff136
          adj = [x for x in self.adj.get(l["line_key"], []) if x[0] == "PR" or x[1] not in part_cut.CARCS]
          share = self._on_patient(adj, l.get("paid_cents") or 0, l.get("allowed_cents") or 0)
          return share if share and not self._after_other_payer(l) else None
-@@ -22544,7 +22580,7 @@
+@@ -21700,10 +21736,11 @@
+                               (POLICY_SUMMARY_KEY, json.dumps({"at": self.now, "patterns": pol[:500]}, default=str)))
+             self.conn.commit()
+ 
+-    def _set_states(self, rows: list[dict]) -> None:
++    def _set_states(self, rows: list[dict], moved: dict[str, str] | None = None) -> None:
+         """Each item's state (remitwatch.states, the one place it is decided: work now, waiting with its follow-up day,
+         done, accepted, expired, can't be checked), with the fact that decided it and why a bulk appeal must leave it out.
+-        Worked out on the status the save just settled; a store without the states module leaves the columns empty."""
++        Worked out on the status the save just settled; a store without the states module leaves the columns empty.
++        moved: the ids under which the store still holds what was recorded on an item ({old id: the item's new one})."""
+         try:
+             from . import flags, states
+         except ImportError:
+@@ -21725,7 +21762,7 @@
+                 outcomes[r["finding_id"]] = dict(o, outcome="open", outcome_on=None, person_reopened=True,
+                                                  rejected_payment=o.get("first_paid_after"), paid_after_same=0, paid_after_other=0)
+                 self.ema_counts["state_person_reopened"] += 1
+-        got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today) or {}
++        got = self._ema_step("states", states.states_of, self.conn, items, outcomes=outcomes, today=self.today, moved=moved) or {}
+         # each dollar once (remitwatch.once, C10, F and Q): an item beside another listed item carrying the same money on the
+         # same service (or on one EMA line past what the line can still be owed) waits under it, named, at $0, until that item
+         # leaves the lists
+@@ -22544,7 +22581,7 @@
          """The practice's fee now: the commonest one-unit charge on lines with a date of service in the newest 90 days of
          the archive, for each (payer group, code, provider type, place of service) and for each code. Returns the first
          day of those 90 days and the fees."""
@@ -2427,14 +2630,15 @@ index 5d6ac6a51dee24ff834f8d16d09803353ea22712..572bf86e5b1f65aad52c374c059ff136
          if not days:
              return None, {}
          since = _add_days(max(days), -90)
-@@ -22784,10 +22820,33 @@
+@@ -22784,10 +22821,43 @@
          return out
  
      # ------------------------------------------------------------------ persistence
-+    def _changed_meanwhile(self, rows: list[dict], as_read: dict[str, dict], moved: dict[str, str]) -> None:
++    def _changed_meanwhile(self, rows: list[dict], as_read: dict[str, dict], moved: dict[str, str], faxed: set[str] = frozenset()) -> None:
 +        """What people saved on an item after this save read it stands on the row about to be written, or on the one its line's
-+        money moved to, as if they had saved it a moment later. The run their change asks for (pipeline.
-+        people_changed_since_detection) judges the item on it."""
++        money moved to, as if they had saved it a moment later (one pressed with no note leaves that row's own). The run their
++        change asks for (pipeline.people_changed_since_detection) judges the item on it. faxed: the items a fax was begun for
++        in that time."""
 +        have = {r[1] for r in self.conn.execute("PRAGMA table_info(findings)")}
 +        by_id: dict[str, dict] = {}
 +        for r in self.conn.execute(f"SELECT finding_id, {', '.join(k for k in PEOPLES if k in have)} FROM findings").fetchall():
@@ -2444,11 +2648,20 @@ index 5d6ac6a51dee24ff834f8d16d09803353ea22712..572bf86e5b1f65aad52c374c059ff136
 +            by_id = by_id or {x["finding_id"]: x for x in rows}
 +            row = by_id.get(moved.get(now["finding_id"], now["finding_id"]))
 +            if was is None or row is None:
-+                self.conn.rollback()
-+                raise ChangedMeanwhile("a person changed an item this analysis no longer lists while it was being saved: the next one reads it")
++                self._dropped_meanwhile()
 +            for part in PEOPLES_PARTS:
 +                if any(was[k] != now.get(k) for k in part):
++                    own = row.get("notes")
 +                    row.update({k: now.get(k) for k in part})
++                    if "notes" in part and now.get("notes") == was["notes"]:
++                        row["notes"] = own
++        kept = {x["finding_id"] for x in rows} if faxed else set()
++        if any(f in as_read and moved.get(f, f) not in kept for f in faxed):
++            self._dropped_meanwhile()
++
++    def _dropped_meanwhile(self) -> None:
++        self.conn.rollback()
++        raise ChangedMeanwhile("a person changed an item this analysis no longer lists while it was being saved: the next one reads it")
 +
      def save(self) -> dict:
 +        """Writes every item again, each with what people recorded on it. They may do so while this works: what they changed since it
@@ -2461,19 +2674,89 @@ index 5d6ac6a51dee24ff834f8d16d09803353ea22712..572bf86e5b1f65aad52c374c059ff136
          # the open items before this run's save, for swing_moves (record_moves); none on a first analysis, which is a load
          self._open_before = _open_items(existing.values()) if existing else None
          # an item a baseline makes (a short payment, a routine rate, a clinician's discount) that is new to this run while its
-@@ -23214,7 +23273,11 @@
-             for table in ("finding_events", "faxes", "item_reports"):
-                 if table in have_tables:
-                     c.executemany(f"UPDATE {table} SET finding_id=? WHERE finding_id=?", [(n, o) for o, n in moved])
-+        c.commit()                      # (as above; and the lines just moved are the heir's, whatever a step of the states does)
-         self._set_states(out_rows)
+@@ -22849,10 +22919,14 @@
+         # in meta under api.PREP_KEY), is work on it, though the item stays To do until the line takes the fax: when its money
+         # gets a new id meanwhile, the fax follows the heir (carry_to_heirs) and so does the send's Sent (actions.heir_of).
+         have_tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+-        faxed = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM faxes WHERE direction='out' AND finding_id IS NOT NULL")} \
+-            if "faxes" in have_tables else set()
+-        if "meta" in have_tables:
+-            faxed |= {r[0][len("fax:prep:"):] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'fax:prep:%'")}
++
++        def being_faxed() -> set[str]:
++            have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('faxes', 'meta')")}
++            got = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM faxes WHERE direction='out' AND finding_id IS NOT NULL")} \
++                if "faxes" in have else set()
++            return got | ({r[0][len("fax:prep:"):] for r in c.execute("SELECT key FROM meta WHERE key LIKE 'fax:prep:%'")}
++                          if "meta" in have else set())
++        faxed = being_faxed()
+ 
+         def worked(r: dict) -> bool:        # a person recorded something on this finding
+             return bool(r.get("notes") or r.get("appealed_at")) or r["status"] in MANUAL_STATUSES or r["status"] == "dismissed" \
+@@ -23207,14 +23281,15 @@
+         # every item's state, decided in one place (remitwatch.states) on the status just settled; an item a person set
+         # back to work after an automatic closure is judged without the payment that closure rested on (they rejected it)
+         self._overridden = overridden
+-        if moved:
+-            # a person's own lines (their Started or Sent, their notes) and the item's faxes go with the line's money to its
+-            # new id BEFORE the states are decided, so the heir is judged on them in this very run, as the old id was: never
+-            # as To do for one run with a hand-off's words (review r1 of replay-fix-2a). carry_to_heirs moves the rest below
+-            for table in ("finding_events", "faxes", "item_reports"):
+-                if table in have_tables:
+-                    c.executemany(f"UPDATE {table} SET finding_id=? WHERE finding_id=?", [(n, o) for o, n in moved])
+-        self._set_states(out_rows)
++        c.commit()                      # (as above)
++        # a person's own lines (their Started or Sent, their notes) and the item's faxes go with the line's money to its new id:
++        # the heir is judged on them in this very run, as the old id was, never as To do for one run with a hand-off's words
++        # (review r1 of replay-fix-2a). The states read them under the old id; carry_to_heirs moves them below, with the save
++        # of the items: a run that ends before it leaves the item it still lists its history, its faxes and what a person decided
++        self._set_states(out_rows, dict(moved))
 +        c.commit()
 +        c.execute("BEGIN IMMEDIATE")    # from here to the commit nobody else writes: a change made now waits, and lands on the new rows
-+        self._changed_meanwhile(out_rows, as_read, dict(moved))
++        self._changed_meanwhile(out_rows, as_read, dict(moved), being_faxed() - faxed)
          rows = [tuple(r.get(k) for k in cols) for r in out_rows]
          # (the EMA line summary keeps every line, whatever this run lists: no refresh waits on the items saved here)
          c.execute("DELETE FROM findings")
-@@ -23522,23 +23585,33 @@
+@@ -23368,8 +23443,8 @@
+             self.conn.rollback()        # the analysis is saved; the API works the date out from the store, or the newest payment
+         try:        # reasons hidden for a payer (actions.apply_hide_rule) hide the new items they cover
+             from .actions import apply_hide_rules
+-            if apply_hide_rules(self.conn):
+-                self._restate_closed()  # their state follows at once (states.py), as the next analysis would set it
++            hidden = apply_hide_rules(self.conn)
++            if self._restate_closed() or hidden:    # their state follows at once (states.py), as the next analysis would set it
+                 self.conn.commit()
+         except Exception as exc:
+             runlog.caught(exc, "hide_rules")
+@@ -23420,9 +23495,9 @@
+             rl.set("invariants", (self.selfcheck or {}).get("checks"))
+ 
+     def _restate_closed(self) -> int:
+-        """Items a step after the save closed (the hide rules move new items to Let go): their state is decided again
+-        (states.py: Let go by a rule is accepted), so no item reads Let go and Work now together until the next analysis
+-        (the self-check's open_and_closed check would hold the run for it)."""
++        """Items a step after the save closed (the hide rules move new items to Let go), or a person while the save worked:
++        their state is decided again (states.py: Let go by a rule is accepted), so no item reads Let go and Work now together
++        until the next analysis (the self-check's open_and_closed check would hold the run for it)."""
+         from . import states
+         cur = self.conn.execute("SELECT * FROM findings WHERE COALESCE(stale,0)=0 AND status IN ('resolved','lost','dismissed') "
+                                 "AND work_state IN ('work_now','waiting')")
+@@ -23432,10 +23507,12 @@
+             return 0
+         got = self._ema_step("restate", states.states_of, self.conn, rows,
+                              outcomes=dict(self.ema_outcomes) if self.ema_on else {}, today=self.today) or {}
++        was = {r["finding_id"]: r["status"] for r in rows}
+         upd = [(st.get("work_state"), st.get("follow_up_on"), (st.get("state_basis") or "")[:300] or None, st.get("appeal_block"),
+-                st.get("rule"), fid) for fid, st in got.items() if st]
++                st.get("rule"), fid, was[fid]) for fid, st in got.items() if st]
++        self.conn.commit()              # the states were read through tables of the run's own (as in save); one changed again since keeps its own
+         self.conn.executemany("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, appeal_block=?, state_rule=? "
+-                              "WHERE finding_id=?", upd)
++                              "WHERE finding_id=? AND status=?", upd)
+         return len(upd)
+ 
+     def _record_decisions(self) -> None:
+@@ -23522,23 +23599,33 @@
                  c.execute("UPDATE faxes SET doc=? WHERE fax_key=?", (json.dumps(d, default=str), key))
  
  
@@ -2525,6 +2808,19 @@ index 0bf247283723c53372cda293ad97e2666406afd4..01dd30ddb87f353a2505592bfceac971
  
  
  def file_id_of(src: str | bytes | BinaryIO) -> str:
+diff --git a/remitwatch/hindsight.py b/remitwatch/hindsight.py
+index a538ea29c2548863277afaccfcaba1859e146044..3cd6dc030023a427d5a1e5cd8823480e5a263adf 100644
+--- a/remitwatch/hindsight.py
++++ b/remitwatch/hindsight.py
+@@ -836,6 +836,8 @@
+                         row.get("procedure_code") or "", _reason(row.get("carc")), said, int(row.get("shortfall_cents") or 0),
+                         k["kind"] if k else "none_on_file", k["date"] if k else None,
+                         json.dumps(sorted({t["kind"] for t in before})), run_id))
++    conn.commit()       # the facts were read through tables of their own, which keep the store as it was then in view: a write from it
++    #                     is refused once anybody has saved something since
+     conn.executemany("""INSERT OR IGNORE INTO hindsight_misses (finding_id, how, on_day, listed_on, signal, payer_group, code,
+                         reason, said, cents, kind, kind_date, kinds, run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", out)
+     conn.execute("DELETE FROM hindsight_listed")
 diff --git a/remitwatch/insights.py b/remitwatch/insights.py
 index 26f409be93b1c6759a432a2b575f420bba245adf..18380e2a66ad8a148982d0643c4f402cdb8847ef 100644
 --- a/remitwatch/insights.py
@@ -4330,6 +4626,162 @@ index 7908931a3019418548c6fe39d0e3a06ca77b351f..5648fc2d9bcd4954f163c8b8cc3c7208
          if not code:
              bucket = BUCKETS[6]
          elif str(status) not in ("1", "19"):       # processed as primary (19: and forwarded to the next payer)
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index ad3f1a9578bd6d491e3be4233354c7d89df0203f..0923e86b8f25fd234fafa262c9d7e0fa3313ba17 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -1014,6 +1014,19 @@
+     return _result("followup_date", [(f, c, f) for f, c in rows])
+ 
+ 
++def _changed_since(conn: sqlite3.Connection) -> set[str]:
++    """The items a person changed after the last run read them (detect.EVENTS_SEEN_META): their stored state is from before the
++    change, and every page shows them by their status until the run the change asks for (pipeline.people_changed_since_detection).
++    None on a store of before that record."""
++    from .detect import EVENTS_SEEN_META
++    if not _has_table(conn, "finding_events") or not _has_table(conn, "meta"):
++        return set()
++    row = conn.execute("SELECT value FROM meta WHERE key = ?", (EVENTS_SEEN_META,)).fetchone()
++    if not row or not str(row[0]).isdigit():
++        return set()
++    return {r[0] for r in conn.execute("SELECT DISTINCT finding_id FROM finding_events WHERE id > ? AND kind IN ('manual', 'undo')", (int(row[0]),))}
++
++
+ def check_open_and_closed(conn: sqlite3.Connection, today: str) -> dict:
+     cols = _findings_ok(conn)
+     if "work_state" not in cols:
+@@ -1028,6 +1041,8 @@
+                                   (status IN ('resolved','lost','dismissed') AND work_state IN ('work_now','waiting'))
+                                OR (status IN ('open','in_progress','appealed') AND {auto} IS NOT NULL)
+                                OR (status = 'resolved' AND {auto} IS NOT NULL AND COALESCE(work_state, '') <> 'done'))""").fetchall()
++    theirs = _changed_since(conn) if rows else set()
++    rows = [r for r in rows if r[0] not in theirs]
+     kinds = Counter(k for _f, _c, k in rows)
+     return _result("open_and_closed", [(f, c, f) for f, c, _k in rows], info={"by_kind": dict(kinds)})
+ 
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 6ef0e8f0e6a394f11c88a1df62ef722d7556fbf9..ed619af10f756a70becee8ee1c432e4d2a8d8d33 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -1933,33 +1933,48 @@
+     return out
+ 
+ 
+-def _rw(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
++def _rw(conn: sqlite3.Connection, items: list[dict], moved: dict[str, str] | None = None) -> dict[str, dict]:
+     """RemitWatch's own records of each item: its history (statuses, events) and its faxes. A status change a person undid
+     (actions.UNDONE) and the Undo's own line (actions.UNDO) are left out: the item stands as if the change was never made,
+-    so no rule reads either as work, a decision or a step of the item's story (the drawer's history still shows both)."""
++    so no rule reads either as work, a decision or a step of the item's story (the drawer's history still shows both).
++    moved: ids under which a run that is being saved finds them still ({old id: the item's new one}; detect.Detector.save)."""
+     from .actions import UNDO, UNDONE
+     out: dict[str, dict] = {f["finding_id"]: {"events": [], "faxes": []} for f in items}
+     fids = sorted(out)
++    item_of: dict[str, str] = {}
++    olds: dict[str, list[str]] = {}
++    for old in moved or {}:
++        new, seen = moved[old], {old}
++        while new in moved and new not in out and new not in seen:       # an heir that has an heir of its own
++            seen.add(new)
++            new = moved[new]
++        if new in out and old not in out:
++            item_of[old] = new
++            olds.setdefault(new, []).append(old)
++
++    def under(part: list[str]) -> list[tuple]:
++        return [(x,) for fid in part for x in (fid, *olds.get(fid, ()))]
+     if _table(conn, "finding_events"):
+         for part in _chunks(fids):
+-            _temp(conn, "st_fe", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
++            _temp(conn, "st_fe", ["fid TEXT PRIMARY KEY"], under(part))
+             for fid, at, kind, fr, to, cents, actor, note in conn.execute(
+                     """SELECT e.finding_id, e.at, e.kind, e.from_status, e.to_status, e.amount_cents, e.actor, e.note
+                        FROM finding_events e WHERE e.finding_id IN (SELECT fid FROM temp.st_fe) AND COALESCE(e.kind, '') NOT IN (?, ?)
+                        ORDER BY e.at, e.id""", (UNDONE, UNDO)):
+-                out[fid]["events"].append({"at": at, "kind": kind, "from": fr, "to": to, "cents": cents, "actor": actor or "",
+-                                           "note": note})
++                out[item_of.get(fid, fid)]["events"].append({"at": at, "kind": kind, "from": fr, "to": to, "cents": cents,
++                                                             "actor": actor or "", "note": note})
+         _drop(conn, "st_fe")
+     if _table(conn, "faxes"):
+         fcols = _cols(conn, "faxes")
+         sel = [c for c in ("finding_id", "direction", "purpose", "level", "status", "created_at", "sent_at", "number", "payer_group")
+                if c in fcols]
+         for part in _chunks(fids):
+-            _temp(conn, "st_fx", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
++            _temp(conn, "st_fx", ["fid TEXT PRIMARY KEY"], under(part))
+             for r in conn.execute(f"""SELECT {', '.join('x.' + c for c in sel)} FROM faxes x
+                                       WHERE x.finding_id IN (SELECT fid FROM temp.st_fx) ORDER BY x.created_at"""):
+                 d = dict(zip(sel, r))
+                 d["number_tail"] = tail(d.pop("number", None))
++                d["finding_id"] = item_of.get(d["finding_id"], d["finding_id"])
+                 out[d["finding_id"]]["faxes"].append(d)
+         _drop(conn, "st_fx")
+     if _table(conn, "item_reports"):
+@@ -1969,16 +1984,17 @@
+         from .mistakes import is_in_force
+         item = {f["finding_id"]: f for f in items}
+         for part in _chunks(fids):
+-            _temp(conn, "st_rp", ["fid TEXT PRIMARY KEY"], [(x,) for x in part])
++            _temp(conn, "st_rp", ["fid TEXT PRIMARY KEY"], under(part))
+             for fid, rid, at, who, reason, follow in conn.execute(
+                     """SELECT r.finding_id, r.report_id, r.reported_at, r.who, r.reason, r.follow_up_on FROM item_reports r
+                        WHERE r.ended_at IS NULL AND r.finding_id IN (SELECT fid FROM temp.st_rp) ORDER BY r.reported_at, r.rowid"""):
++                fid = item_of.get(fid, fid)
+                 if is_in_force(at, reason, item.get(fid) or {}):
+                     out[fid]["report"] = {"report_id": rid, "at": at, "who": who or "", "reason": reason, "follow_up_on": follow}
+             _drop(conn, "st_rp")
+     for f in items:
+         if f.get("status") == "in_progress" and not person_started(out[f["finding_id"]]["events"]):
+-            out[f["finding_id"]]["handoff"] = _handoff_of(conn, f, out[f["finding_id"]]["events"])
++            out[f["finding_id"]]["handoff"] = _handoff_of(conn, f, out[f["finding_id"]]["events"], moved)
+     return out
+ 
+ 
+@@ -1996,7 +2012,7 @@
+     return bool(manual) and manual[-1].get("to") == "in_progress"
+ 
+ 
+-def _handoff_of(conn: sqlite3.Connection, item: dict, events: list[dict]) -> dict:
++def _handoff_of(conn: sqlite3.Connection, item: dict, events: list[dict], moved: dict[str, str] | None = None) -> dict:
+     """Where a Started no person set on the item came from: {'handed': the run's hand-off is on record, 'status' (the
+     chase's: appealed or in_progress), 'who', 'on'} (who marked the chase, and when, from the chase's own status line). The
+     run's hand-off line names the chase's claim and signal; the run that hands it on decides the item's state before it
+@@ -2030,7 +2046,7 @@
+                WHERE f.patient_control_number LIKE ? AND f.finding_id <> ? AND f.status IN ('appealed', 'in_progress')
+                  AND e.kind = 'manual' AND e.to_status IN ('appealed', 'in_progress') ORDER BY e.at DESC, e.id DESC""",
+             (str(bill) + "%", item.get("finding_id") or "")):
+-        if bill_of(pcn) == bill:
++        if bill_of(pcn) == bill and fid not in (moved or {}):          # (one whose history goes to its heir handed nothing on)
+             got.append((notes == item.get("notes") and bool(notes), actor, at, to))
+     if got:
+         best = next((g for g in got if g[0]), got[0])
+@@ -2422,7 +2438,7 @@
+     arp = _ar_patient(conn, ema)
+     side = _patient_side(conn, items, ema)
+     gone = _ar_gone(conn, items)
+-    rw = _rw(conn, items)
++    rw = _rw(conn, items, ctx.get("moved"))
+     ex = _export_rows(conn, items)
+     s8 = _s837(conn, items)
+     from . import stakes
+@@ -9847,12 +9863,14 @@
+ 
+ # --------------------------------------------------------------------------------------------------------- public API
+ def states_of(conn: sqlite3.Connection, items: Iterable[dict], *, outcomes: dict | None = None, today: str | None = None,
+-              facts: dict | None = None) -> dict[str, dict]:
++              facts: dict | None = None, moved: dict[str, str] | None = None) -> dict[str, dict]:
+     """The state of many items at once: {finding id: state_of's answer}. items: finding rows (dicts); outcomes:
+-    ema_checks.line_outcomes' answer when the caller has it (the detection run passes its own). Gathered 500 at a time."""
++    ema_checks.line_outcomes' answer when the caller has it (the detection run passes its own); moved: _rw's. Gathered 500 at
++    a time."""
+     t = _today(today)
+     items = [dict(f) for f in items if f.get("finding_id")]
+     ctx = _context(conn, t)
++    ctx["moved"] = moved
+     ctx["response"] = response_table(conn)
+     out: dict[str, dict] = {}
+     kept = len(items) > ONE_PASS and _keep_persons(conn)
 diff --git a/remitwatch/static/chat.js b/remitwatch/static/chat.js
 index ef4d969d7001754f45e8a645ac1b45909431fe21..de84f3fcd066c504e629c028f8512c09f2214d8f 100644
 --- a/remitwatch/static/chat.js
@@ -8310,8 +8762,91 @@ index 0000000000000000000000000000000000000000..7c78e4c25d40040e578db0bcc95ba5a9
 +    out, err = api_chat.run_tool("make_document", {"format": "pdf", "title": "T", "blocks": [
 +        {"insurers": {"view": "payments", "insurer": MAPLE, "code": "99213"}}]}, ctx)
 +    assert err is True and "at most 40 table rows" in out["error"] and not ctx["files"]
+diff --git a/tests/test_ask_items.py b/tests/test_ask_items.py
+index c392ff1b7ae294917493466ce4ef92312b942b2b..361386c44f67059c701370ee591778dabdfd2851 100644
+--- a/tests/test_ask_items.py
++++ b/tests/test_ask_items.py
+@@ -421,6 +421,10 @@
+             for col in sorted(withheld[table] & have):
+                 n = len(planted)
+                 word = "Phiplant" + chr(97 + n // 26) + chr(97 + n % 26)       # a plain word: no shape a masker knows
++                if (table, col) == ("findings", "state_basis"):
++                    # the rules' own sentence, which the item gives: what is withheld is the note it quotes (planted above it)
++                    c.execute("UPDATE findings SET state_basis = 'Let go by A person on Mar 3, 2026: ' || notes")
++                    continue
+                 # an item's evidence is JSON the pages read: the word goes where a takeback's reference is copied
+                 c.execute(f"UPDATE {table} SET {col} = ?", (json.dumps({"reference": word}) if (table, col) == ("findings", "evidence")
+                                                             else word,))
+@@ -445,6 +449,67 @@
+         assert not found, (host, found)
+ 
+ 
++@pytest.mark.parametrize("names", [False, True])
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_no_sentence_about_an_item_repeats_the_note_a_person_typed(site, host, names):
++    """The check of 23 Dec 2026: the state's sentence of an item let go, lost or done quotes the person's note, and Ask gave it with only
++    the names the store holds masked: a relative's name went to the model. The rest of each sentence stays, the rules' words too."""
++    from remitwatch import actions, states
++    from remitwatch.detect import Detector
++    from remitwatch.store import Store
++    typed = "Spoke with QUILLFEATHER's mother on 3/5/2026:\nshe has the new card"
++    long = typed + " and will send it" * 40                        # the state's sentence keeps 300 characters
++    ids, store = fids(site), Store(site.db)
++    pressed = (("dismissed", typed), ("resolved", f"{states.DONE_NOTE}: {typed}"), ("lost", long), ("in_progress", typed), ("appealed", typed),
++               ("dismissed", "QUILLFEATHER"))
++    for i, (status, note) in enumerate(pressed):
++        assert actions.apply(store.conn, {"kind": "status", "finding_id": ids[i], "status": status, "notes": note, "actor": "Priya",
++                                          "at": f"2026-04-20T15:0{i}:00+00:00", "change": f"c{i}", **({"recovered_cents": 0} if i == 1 else {})})
++    store.conn.commit()
++    Detector(store, run_id="t2").run()
++    quoted = [r[0] for r in store.conn.execute("SELECT finding_id FROM findings WHERE state_basis LIKE '%QUILLFEATHER%'")]
++    assert {ids[0], ids[1], ids[2], ids[5]} <= set(quoted), quoted
++    # a claim sent whose sentence quotes the note, then says in the rules' words what is due
++    store.conn.execute("UPDATE findings SET state_basis = ? WHERE finding_id = ?",
++                       (f"Marked Sent by Priya on Apr 20, 2026: {typed}; no answer from the payer by Jun 4, 2026: follow up", ids[4]))
++    store.conn.commit()
++    store.close()
++    if host == "serverless":
++        served(site)
++    site.mp.setattr(site.api, "SHOW_PHI", names)
++    results, blob = ask(site, [("item", {"id": f}) for f in ids])
++    assert not any(e for e, _ in results), results
++
++    def told(x, at=""):
++        """Where in an answer the note stands."""
++        if isinstance(x, (dict, list)):
++            return [w for k, v in (x.items() if isinstance(x, dict) else enumerate(x)) for w in told(v, f"{at}.{k}")]
++        return [(at, x)] if leaks(str(x), ("QUILLFEATHER", "MOTHER", "NEW CARD")) else []
++    assert not told([g for _, g in results]) and not leaks(blob, ("QUILLFEATHER", "MOTHER", "NEW CARD")), told([g for _, g in results])
++    got = {g["id"]: g for _, g in results}
++    for i, head in ((0, "Let go by Priya"), (1, "Marked done by Priya"), (2, "Marked Lost by Priya"), (5, "Let go by Priya")):
++        assert got[ids[i]]["state_basis"].startswith(head) and got[ids[i]]["state_basis"].endswith("(with a note, kept out here)"), got[ids[i]]
++    sent = got[ids[4]]
++    assert sent["state_basis"].startswith("Marked Sent by Priya") and sent["state_basis"].endswith("follow up") and "kept out" in sent["state_basis"]
++
++
++def test_a_quoted_note_goes_whole_or_cut_and_the_rules_own_words_stay(register):
++    note = tuple(register._Typed(w) for w in ("Spoke with QUILL: the mother", "follow up", "Mrs Quill"))
++    out = " (with a note, kept out here)"
++    for said, want in (
++            ("Let go by P on Mar 3, 2026: Spoke with QUILL: the mother", "Let go by P on Mar 3, 2026" + out),
++            ("Let go by P on Mar 3, 2026: Spoke with QUI", "Let go by P on Mar 3, 2026" + out),                    # cut at its end
++            ("Let go by P on Mar 3, 2026: Spoke with QUI (row 1).", "Let go by P on Mar 3, 2026" + out + "(row 1)."),
++            ("Let go by P on Mar 3, 2026: Mrs Q.", "Let go by P on Mar 3, 2026" + out + "."),
++            ("Marked done by P on Mar 3, 2026: Spoke  with\nQUILL: the mother; then more", "Marked done by P on Mar 3, 2026" + out + "; then more"),
++            ("The payer answered, and marked billed by P on Mar 3: Mrs Quill", "The payer answered, and marked billed by P on Mar 3" + out),
++            ("Marked Sent by P on Mar 3: follow up; no answer by Jun 4: follow up", "Marked Sent by P on Mar 3" + out + "; no answer by Jun 4: follow up"),
++            ("Hidden by the rule for Anthem: Spoke with QUILL: the mother", "Hidden by the rule for Anthem" + out),
++            ("No answer by Jun 4: follow up", "No answer by Jun 4: follow up"), ("", ""), (": ", ":")):
++        assert register._untyped(said, note + ("CB0000301C017",)) == want, said
++    assert register._untyped("Kept  as it: is", ("CB0000301C017",)) == "Kept  as it: is"
++
++
+ def test_an_items_decision_log_out_of_reach_is_logged_and_the_rest_still_answers(site, monkeypatch):
+     """CLAUDE.md: never catch an exception without logging it. When the decision log cannot be read just now (the route
+     refuses: the store out of reach), the item still answers with the people's history, and the refusal is in the log."""
 diff --git a/tests/test_ask_privacy_sweep.py b/tests/test_ask_privacy_sweep.py
-index f981a10fcd6da05c11f77f07024df985c24b50ce..28fcda2b1e42cbbd6418eedc7baa176874ef3d3a 100644
+index f981a10fcd6da05c11f77f07024df985c24b50ce..c15ae1808d6dc40ae789fd04b659149cc5468b77 100644
 --- a/tests/test_ask_privacy_sweep.py
 +++ b/tests/test_ask_privacy_sweep.py
 @@ -20,7 +20,7 @@
@@ -8332,7 +8867,38 @@ index f981a10fcd6da05c11f77f07024df985c24b50ce..28fcda2b1e42cbbd6418eedc7baa1768
          open(p, "wb").write(body.encode())
      _report_files(feed)
      pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=lambda *a, **k: None)
-@@ -109,6 +111,8 @@
+@@ -75,7 +77,11 @@
+ 
+ @pytest.fixture(params=["server", "serverless"])
+ def site(request, tmp_path, monkeypatch):
+-    db = _world(tmp_path, monkeypatch)
++    return _serve(_world(tmp_path, monkeypatch), request.param, tmp_path, monkeypatch)
++
++
++def _serve(db: str, kind: str, tmp_path, monkeypatch):
++    """The store, served by a server or, as the dashboard's copy, by a serverless host."""
+     import remitwatch.api as api_mod
+     from remitwatch import api_chat
+     monkeypatch.setattr(api_mod, "DB_PATH", db)
+@@ -84,7 +90,7 @@
+     monkeypatch.setattr(api_mod, "SHOW_PHI", False)
+     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+     monkeypatch.setattr(api_chat, "_MASKER", {})
+-    if request.param == "serverless":
++    if kind == "serverless":
+         from remitwatch import cloud
+         from remitwatch.state import LocalState
+         from remitwatch.store import Store
+@@ -97,7 +103,7 @@
+         monkeypatch.setenv("REMITWATCH_STATE_DIR", str(tmp_path / "state"))
+         monkeypatch.setenv("REMITWATCH_ALLOW_OPEN", "1")
+         monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+-    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, mp=monkeypatch, db=db, kind=request.param)
++    return types.SimpleNamespace(c=TestClient(api_mod.app), api=api_mod, chat=api_chat, mp=monkeypatch, db=db, kind=kind)
+ 
+ 
+ def _calls(site) -> list[tuple[str, dict]]:
+@@ -109,6 +115,8 @@
          codes = sorted({r[0] for r in c.execute("SELECT DISTINCT procedure_code FROM findings WHERE procedure_code IS NOT NULL")})
          who = [r[0] for r in c.execute("SELECT name FROM provider_roster")] if c.execute(
              "SELECT 1 FROM sqlite_master WHERE name='provider_roster'").fetchone() else []
@@ -8341,7 +8907,7 @@ index f981a10fcd6da05c11f77f07024df985c24b50ce..28fcda2b1e42cbbd6418eedc7baa1768
      finally:
          c.close()
      calls: list = []
-@@ -138,6 +142,9 @@
+@@ -138,6 +146,9 @@
      calls += [("payments", {"view": "takebacks", "takebacks": "all"})]
      calls += [("policy", {"view": v}) for v in ("given_up", "patterns", "rarely_paid", "contractual", "skin", "codes", "hidden", "staff")]
      calls += [("collections", {"by": "month", "from": "2024-01"}), ("collections", {"by": "payer", "from": "2024-01"})]
@@ -8351,7 +8917,7 @@ index f981a10fcd6da05c11f77f07024df985c24b50ce..28fcda2b1e42cbbd6418eedc7baa1768
      # the query tool: every readable column of every readable table, as the schema tool lists them
      sch, _err = api_chat.run_tool("schema", {}, {"files": []})
      for t in sch.get("tables", []):
-@@ -155,6 +162,10 @@
+@@ -155,6 +166,47 @@
          seen.append((name, args, json.dumps(out, default=str)))
      hits = [(n, a, w) for n, a, s in seen for w in _held(s)]
      assert len(seen) > 100 and not hits, hits[:20]
@@ -8359,10 +8925,47 @@ index f981a10fcd6da05c11f77f07024df985c24b50ce..28fcda2b1e42cbbd6418eedc7baa1768
 +    of_map = {a["sql"].rsplit(" ", 1)[1]: s for n, a, s in seen if n == "query" and " FROM imap_" in a["sql"]}
 +    assert len(of_map) == (8 if site.kind == "server" else 0) and all('"shown": 0' not in of_map[t] for t in of_map if t in (
 +        "imap_plans", "imap_uses", "imap_cells", "imap_lines")), {t: s[-80:] for t, s in of_map.items()}
++
++
++@pytest.mark.parametrize("kind", ["server", "serverless"])
++def test_no_note_a_person_typed_reaches_the_model_with_names_off(tmp_path, monkeypatch, kind):
++    """The check of 23 Dec 2026: a biller's note can name somebody no file names (a patient's mother), whom no masker knows. The store says
++    a note again in the state's sentence of an item let go, lost, done or sent, in the decision log, in a spot check and in what an Undo
++    puts back: every tool and every view, over six invented patients' items with such notes, and no answer holds one."""
++    from remitwatch import actions, results, states
++    from remitwatch.detect import Detector
++    from remitwatch.store import Store
++    from tests.test_features import patient_store
++    patient_store(tmp_path)
++    db = str(tmp_path / "s.sqlite")
++    typed = "Spoke with QUILLFEATHER's mother"
++    store = Store(db)
++    c = store.conn
++    ids = [r[0] for r in c.execute("SELECT finding_id FROM findings WHERE status = 'open' ORDER BY finding_id")]
++    for i, (n, status, note) in enumerate(((0, "dismissed", typed), (1, "lost", typed), (2, "resolved", f"{states.DONE_NOTE}: {typed}"),
++                                           (3, "in_progress", typed), (3, "appealed", f"{typed} again"), (4, "in_progress", typed))):
++        assert actions.apply(c, {"kind": "status", "finding_id": ids[n], "status": status, "notes": note, "actor": "Priya",
++                                 "at": f"2026-04-20T10:0{i}:00+00:00", "change": f"typed{i}"})
++    results.ensure_schema(c)
++    c.commit()
++    Detector(store, run_id="t2").run()
++    said = f"Marked Sent by Priya on Apr 20, 2026: {typed}; waiting for the payer's answer"
++    c.execute("UPDATE findings SET state_basis = ? WHERE finding_id = ?", (said, ids[3]))
++    c.execute("INSERT INTO spot_checks (day, finding_id, stratum, picked_at, state, signal, payer_group, cents, basis) VALUES ('2026-04-21', ?, "
++              "'waiting', '2026-04-21T10:00:00+00:00', 'waiting', 'DENIED_MEDICAL_NECESSITY', 'Anthem / BCBS', 12345, ?)", (ids[3], said))
++    c.commit()
++    # it is in the store wherever the test says it is
++    for t, col in (("findings", "state_basis"), ("item_decisions", "evidence"), ("finding_events", "undo"), ("spot_checks", "basis")):
++        assert c.execute(f"SELECT 1 FROM {t} WHERE {col} LIKE '%Quillfeather%'").fetchone(), (t, col)
++    store.close()
++    site = _serve(db, kind, tmp_path, monkeypatch)
++    seen = [(name, args, json.dumps(site.chat.run_tool(name, args, {"files": []})[0], default=str)) for name, args in _calls(site)]
++    hits = [(name, args) for name, args, out in seen if "quillfeather" in out.lower()]
++    assert len(seen) > 100 and not hits, hits[:20]
  
  
  def test_the_instructions_and_the_tool_definitions_hold_no_data(site):
-@@ -171,9 +182,11 @@
+@@ -171,9 +223,11 @@
  def test_a_documents_files_hold_no_name_with_names_off(site):
      from remitwatch import api_chat
      files: list = []
@@ -8376,13 +8979,74 @@ index f981a10fcd6da05c11f77f07024df985c24b50ce..28fcda2b1e42cbbd6418eedc7baa1768
          assert not err, out
      blob = b""
 diff --git a/tests/test_ask_query.py b/tests/test_ask_query.py
-index e426a6a8adca1887e791c198ddbe3a50c8498f77..7255719d45a13a281bc8c5b874ed7d8d12882815 100644
+index e426a6a8adca1887e791c198ddbe3a50c8498f77..1897ad65ce7f464a322dfa012b9b36a7946b7224 100644
 --- a/tests/test_ask_query.py
 +++ b/tests/test_ask_query.py
-@@ -445,3 +445,261 @@
+@@ -415,12 +415,9 @@
+     assert "refused" in got and "too big" in got["refused"] and got["grew_mb"] < 100, f"{kind}: {got}"
+ 
+ 
+-def test_with_names_off_no_readable_column_holds_a_patients_name_or_number(site):
+-    """Every column the query tool lets the model read, of every table the invented patient store holds, read whole with
+-    names off (a query and a document's query block): none holds a patient's name or number."""
++def _found(site, words) -> dict[str, list[str]]:
++    """{table: the words found} in what the query tool lets the model read of every table of the store, with names off."""
+     import re
+-
+-    from tests.test_features import PATIENT_SECRETS
+     assert site.api.SHOW_PHI is False
+     c = sqlite3.connect(site.db)
+     try:
+@@ -441,7 +438,368 @@
+         assert not err and not err2, (t, out, made)
+         read += 1
+         up = json.dumps(out).upper()
+-        hit = [s for s in PATIENT_SECRETS if (s in up if len(s) >= 5 else re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", up))]
++        hit = [s for s in words if (s in up if len(s) >= 5 else re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", up))]
          if hit:
              found[t] = hit
-     assert read > 10 and not found, found
+-    assert read > 10 and not found, found
++    assert read > 10
++    return found
++
++
++def test_with_names_off_no_readable_column_holds_a_patients_name_or_number(site):
++    """Every column the query tool lets the model read, of every table the invented patient store holds, read whole with
++    names off (a query and a document's query block): none holds a patient's name or number."""
++    from tests.test_features import PATIENT_SECRETS
++    found = _found(site, PATIENT_SECRETS)
++    assert not found, found
++
++
++def test_what_a_person_typed_on_an_item_is_withheld_wherever_the_store_says_it_again(site):
++    """The check of 23 Dec 2026: a note is withheld as free text that can hold a name, but the state's sentence of an item let go, lost or
++    done repeats it, the decision log keeps that sentence, and a change's Undo the note before it: a query read all three."""
++    from remitwatch import actions, states
++    from remitwatch.detect import Detector
++    from remitwatch.store import Store
++    store = Store(site.db)
++    ids = [r[0] for r in store.conn.execute("SELECT finding_id FROM findings WHERE status='open' ORDER BY finding_id")]
++    typed = "Spoke with QUILLFEATHER's mother"
++    for i, (status, note) in enumerate((("dismissed", typed), ("resolved", f"{states.DONE_NOTE}: {typed}"), ("lost", typed),
++                                        ("in_progress", typed), ("appealed", "A second note"))):
++        assert actions.apply(store.conn, {"kind": "status", "finding_id": ids[min(i, 3)], "status": status, "notes": note, "actor": "A person",
++                                          "at": f"2026-04-20T15:0{i}:00+00:00", "change": f"c{i}"})
++    store.conn.commit()
++    Detector(store, run_id="t2").run()
++    held = {f"{t}.{c}": store.conn.execute(f"SELECT COUNT(*) FROM {t} WHERE {c} LIKE '%QUILLFEATHER%'").fetchone()[0]
++            for t, c in (("findings", "notes"), ("findings", "state_basis"), ("finding_events", "note"), ("finding_events", "undo"),
++                         ("item_decisions", "evidence"))}
++    store.close()
++    assert all(held.values()), held
++    found = _found(site, ["QUILLFEATHER"])
++    assert not found, found
++    for sql in ("SELECT state_basis FROM findings", "SELECT undo FROM finding_events", "SELECT evidence FROM item_decisions"):
++        out, err = run(site, sql)
++        assert err is True and "Not readable here" in out["error"], out
++        site.monkeypatch.setattr(site.api, "SHOW_PHI", True)
++        out, err = run(site, sql)
++        assert not err and "QUILLFEATHER" in json.dumps(out)
++        site.monkeypatch.setattr(site.api, "SHOW_PHI", False)
 +
 +
 +# --------------------------------- the review of 22 Dec 2026: the joins SQLite does not report to the guard, and the tables it counts
@@ -8417,6 +9081,12 @@ index e426a6a8adca1887e791c198ddbe3a50c8498f77..7255719d45a13a281bc8c5b874ed7d8d
 +    "SELECT {c} AS \"it's\", 1 AS [--], 2 AS `/*` FROM (SELECT NULL AS {c}) FULL JOIN {t} USING ({c}) WHERE '' = '' -- */",
 +    "SELECT {c} FROM (SELECT NULL AS {c}) FULL JOIN {t} \ufeffUSING ({c}) /* never closed",
 +)
++# a number the word is glued to: SQLite 3.45 and older read the two apart, a newer one reads neither
++GLUED = (
++    "SELECT {c} FROM (SELECT NULL AS {c}) JOIN (SELECT 1 AS one) ON 0x1NATURAL FULL JOIN {t}",
++    "SELECT count(*) FROM (SELECT '{v}' AS {c}) JOIN (SELECT 1 AS one) ON 0X1fnatural JOIN {t}",
++    "SELECT EXISTS (SELECT 1 FROM (SELECT '{v}' AS {c}) JOIN (SELECT 1 AS one) ON NOT 0x0NATURAL JOIN {t})",
++)
 +# every other way to read a column is reported, whatever clause or part of a query names it
 +REPORTED = (
 +    "SELECT {c} FROM {t}", "SELECT * FROM {t}", "SELECT r.* FROM {t} AS r, lines", "SELECT {k} FROM {t} WHERE {c} = '{v}'",
@@ -8449,16 +9119,16 @@ index e426a6a8adca1887e791c198ddbe3a50c8498f77..7255719d45a13a281bc8c5b874ed7d8d
 +    "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 5) SELECT count(*) FROM n",
 +    "SELECT line_key, row_number() OVER (PARTITION BY claim_key ORDER BY paid_cents DESC, line_key) FROM lines ORDER BY 1",
 +    # the two words as anything but a join
-+    "SELECT 'paid using a natural key' AS using_it, count(*) AS \"using\", 1 AS [natural], 2 AS `Using`, 'it''s using' FROM lines",
++    "SELECT 'paid using a natural key' AS \"using_it\", count(*) AS \"using\", 1 AS [natural], 2 AS `Using`, 'it''s using' FROM lines",
 +    "SELECT count(*) /* joined USING (claim_key), it's said */ FROM lines -- a NATURAL JOIN",
-+    "SELECT count(*) AS unnatural, 1 AS using2, 2 AS _natural, 3 AS \"a \"\"using\"\" b\" FROM lines",
++    "SELECT count(*) AS \"unnatural\", 1 AS 'using2', 3 AS \"a \"\"using\"\" b\" FROM lines",
 +)
 +
 +
 +@pytest.fixture(scope="module")
 +def every_table(tmp_path_factory):
 +    """The invented patients' store with every table a run makes, among them all that Ask may not read."""
-+    from remitwatch import (actions, activity, archive, ema_reports, hindsight, insurer_map, mistakes, notes, ratebook, repair, results,
++    from remitwatch import (actions, activity, archive, ema_reports, hindsight, insurer_map, link, mistakes, notes, ratebook, repair, results,
 +                            runlog, selfcheck, uploads, x12_837)
 +    tmp = tmp_path_factory.mktemp("every")
 +    patient_store(tmp)
@@ -8467,7 +9137,7 @@ index e426a6a8adca1887e791c198ddbe3a50c8498f77..7255719d45a13a281bc8c5b874ed7d8d
 +    for ensure in (x12_837.ensure_schema, ema_reports.ensure_schema, actions.ensure_hide_rules, actions.ensure_fax_tables, results.ensure_schema,
 +                   insurer_map.ensure_schema, uploads.ensure_schema, notes.ensure_packets, archive.ensure_schema, ratebook.ensure_schema,
 +                   repair.ensure_schema, runlog.ensure_schema, selfcheck.ensure_tables, activity.ensure_schema, hindsight.ensure_schema,
-+                   mistakes.ensure_schema):
++                   mistakes.ensure_schema, lambda c: c.executescript(link.DDL)):
 +        ensure(c)
 +    c.commit()
 +    c.close()
@@ -8548,6 +9218,63 @@ index e426a6a8adca1887e791c198ddbe3a50c8498f77..7255719d45a13a281bc8c5b874ed7d8d
 +                leaked.append((t, c, shape))
 +    straight.close()
 +    assert not leaked, (len(leaked), leaked[:5])
++
++
++def test_a_join_word_glued_to_a_number_is_seen_too(planted):
++    """The check of 23 Dec 2026: 0x1NATURAL is a number and the join's word to the SQLite of both hosts, and was one word to the guard. Run
++    on the store itself first: it gives the value where this SQLite reads the two apart, and is no query at all where it does not."""
++    straight, leaked, read = _open(planted), [], 0
++    for t, c, v, k in planted.withheld:
++        for shape in GLUED:
++            sql = shape.format(t=t, c=c, v=v, k=k)
++            try:
++                rows = straight.execute(sql).fetchall()
++                assert (v in json.dumps(rows)) if v not in sql else rows != straight.execute(sql.replace(v, "NOBODY")).fetchall(), (shape, t, c, rows)
++                read += 1
++            except sqlite3.OperationalError as exc:
++                assert "unrecognized token" in str(exc) and sqlite3.sqlite_version_info >= (3, 46), (sql, exc)
++            out, err = run(planted, sql)
++            if err is not True or "ON" not in out["error"].split():
++                leaked.append((t, c, shape))
++    straight.close()
++    assert not leaked, (len(leaked), leaked[:5])
++    assert read or sqlite3.sqlite_version_info >= (3, 46)
++
++
++def test_each_copy_of_what_is_withheld_is_withheld_too(planted):
++    """The check of 23 Dec 2026: a note, a plan's group and a file's name are withheld where they are written first, and the store keeps
++    each again under another name. Notes and groups where names are off; a file's name, which people choose, always."""
++    again = {"findings": ["state_basis"], "finding_events": ["undo"], "item_decisions": ["evidence"], "item_reports": ["state_before"],
++             "spot_checks": ["basis"], "claims_837": ["sbr_group_number", "sbr_group_name"]}
++    files = {t: [c] for t, c in (("ema_rows", "source_name"), ("transactions", "source_name"), ("claims_837", "source_name"),
++                                 ("line_links", "ema_source"), ("line_handling", "ema_source"))}
++    c = _open(planted)
++    here = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
++    named = {f"{t}.{r[1]}" for t in planted.q.TABLES for r in c.execute(f"PRAGMA table_info({t})") if r[1] in ("source_name", "ema_source", "file_name")}
++    c.close()
++    assert set(again) | set(files) <= here | ({"spot_checks"} if planted.kind == "serverless" else set())     # (the dashboard's copy has none)
++    # no other column that a read table has is named as a file's name is
++    assert named == {f"{t}.{x}" for t, xs in files.items() for x in xs}
++    for show in (False, True):
++        planted.monkeypatch.setattr(planted.api, "SHOW_PHI", show)
++        for cols, refused in ((again, not show), (files, True)):
++            for t, names in cols.items():
++                for c in names if t in here else ():
++                    out, err = run(planted, f"SELECT {c} FROM {t}")
++                    if not err and not refused:
++                        assert "PLANTED" in json.dumps(out), (t, c, show)
++                    else:
++                        assert err is refused and f"Not readable here: column {t}.{c}" in out["error"], (t, c, show, out)
++
++
++def test_no_name_ask_may_read_holds_a_join_word(planted):
++    """A name that holds one of the two words is refused, so nothing that may be read has such a name."""
++    c = _open(planted)
++    names = set(planted.q.TABLES) | set(planted.q.LEDGER_TABLES) | {f"{t}.{r[1]}" for t in planted.q.TABLES for r in c.execute(f"PRAGMA table_info({t})")}
++    c.close()
++    assert len(names) > 300 and not [n for n in names if planted.q._UNSEEN_JOIN.search(n)]
++    out, err = run(planted, "SELECT count(*) AS unnatural FROM lines")
++    assert err is True and "nor a name that holds either word" in out["error"]
 +
 +
 +@pytest.mark.parametrize("show", [False, True])
@@ -8718,6 +9445,28 @@ index 2061193e93ffa3042750e3def21cc3ca4a50e8c7..b102a4764cf0fb743613971815e33c6a
      w = World(tmp_path, kind)
      treatment_and_visit(w)
      if case == "the_payer_paid_the_rest":
+diff --git a/tests/test_calculator.py b/tests/test_calculator.py
+index c9f8b824a743abd0c7970318770dbde6b86da1b3..89574449f5e0de783722271099f0c8429ff32a9a 100644
+--- a/tests/test_calculator.py
++++ b/tests/test_calculator.py
+@@ -637,6 +637,17 @@
+         assert r.status_code == 200 and (r.json()["from"], r.json()["to"]) == ("2026-01", "2026-06"), (who, r.text[:300])
+ 
+ 
++def test_the_first_weeks_of_a_new_practice_have_a_window(db, monkeypatch):
++    """Its first payments came after the 3rd of a month and no later month is on file: the first month counted is the next one, the last
++    complete month the one before. The Calculator's views read that one month instead of failing on a window of no months."""
++    c = sqlite3.connect(db)
++    c.row_factory = sqlite3.Row
++    monkeypatch.setattr(activity, "coverage", lambda conn: {"first_month": "2026-07", "last_month": "2026-06", "default_to": "2026-06"})
++    assert calculator._run_window(c, None, None, 12)[1:] == ("2026-06", "2026-06")
++    assert calculator.asc_rule(c)["months"] == 1
++    c.close()
++
++
+ def test_a_copy_without_the_builds_payer_split_reads_the_exposure_table(db):
+     """This fixture's provider_services carries no payers: the mix and by_kind come from the exposure table, and the visit
+     codes' split by the day they were billed is None (not measured), never an error."""
 diff --git a/tests/test_chat.py b/tests/test_chat.py
 index 72c3997aef2ae67e22e0238371fd1d27f0511ddc..cd89b12359ed2606e9b3cd772556730f6a4e7ab2 100644
 --- a/tests/test_chat.py
@@ -11936,10 +12685,10 @@ index 0000000000000000000000000000000000000000..6b65d5e8d5bde1db971aa5594f5a5217
 +    assert _asked(monkeypatch, conn)["message"] == ask_rates.LEVERS_NONE
 diff --git a/tests/test_press_during_run.py b/tests/test_press_during_run.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d13537def662f09ddad09c7a97b898fe0f32cb1c
+index 0000000000000000000000000000000000000000..552da528f1170209c55f1eb1098fe668eb9f1bb8
 --- /dev/null
 +++ b/tests/test_press_during_run.py
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,462 @@
 +"""What a person records while an analysis runs is kept: the run never writes the older status over it.
 +
 +A run reads the items, works for minutes, and writes them all again as it saves; the site saves a person's change on a connection of
@@ -11951,12 +12700,13 @@ index 0000000000000000000000000000000000000000..d13537def662f09ddad09c7a97b898fe
 +import sqlite3
 +import sys
 +import threading
++from types import SimpleNamespace
 +
 +import pytest
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import actions, detect, mistakes, pipeline, runlog, states  # noqa: E402
++from remitwatch import actions, detect, hindsight, mistakes, pipeline, runlog, states  # noqa: E402
 +from remitwatch.store import Store  # noqa: E402
 +from tests.test_runlog import denial_files, file_store  # noqa: E402
 +
@@ -12060,6 +12810,26 @@ index 0000000000000000000000000000000000000000..d13537def662f09ddad09c7a97b898fe
 +        assert (r["status"], r["notes"], r["work_state"], r["again"]) == ("appealed", NOTE, "waiting", False), "the next run judges it on the change"
 +
 +
++LATE = [("_set_states", "before"), ("_set_states", "after"), ("_after_save_checks", "before")]
++
++
++@pytest.mark.parametrize("step, when", LATE)
++@pytest.mark.parametrize("status, state", [("resolved", "done"), ("lost", "accepted"), ("dismissed", "accepted"), ("in_progress", "work_now")])
++def test_an_item_closed_during_a_run_never_holds_the_run(item, monkeypatch, status, state, step, when):
++    """The run decided the item's state while it was still To do. The self-check that nothing is both open and closed reads a person's
++    later Paid, Lost or Let go as theirs: it does not hold the run, whose new results everybody would then miss until the next."""
++    db, fid = item
++    _at(monkeypatch, step, when, lambda: _press(db, fid, status=status))
++    detect.run_detection(db)
++    r = _row(db, fid)                   # (it looks that no run was held)
++    assert (r["status"], r["notes"], r["again"]) == (status, NOTE, True)
++    assert (step, when) == LATE[-1] or r["work_state"] == state, "its state follows at once"
++    monkeypatch.undo()
++    detect.run_detection(db)
++    r = _row(db, fid)
++    assert (r["status"], r["notes"], r["work_state"], r["again"]) == (status, NOTE, state, False)
++
++
 +def test_the_states_are_decided_on_the_store_as_it_is_now(item, monkeypatch):
 +    """The save fills tables of its own and reads the store beside them, which keeps the store as it was then in view: it lets go of
 +    that before the states, or what they write first would be refused and they would read the item as it was."""
@@ -12138,15 +12908,21 @@ index 0000000000000000000000000000000000000000..d13537def662f09ddad09c7a97b898fe
 +    c.close()
 +
 +
-+def test_a_change_on_an_item_the_run_would_drop_stops_the_run_and_nothing_is_lost(item, monkeypatch):
-+    db, fid = item
++def _another(db: str, fid: str) -> str:
++    """An open item nobody worked, which no rule of a run lists: the next run drops it."""
 +    gone = "b" * 24
-+    c = sqlite3.connect(db)             # an open item nobody worked, which this run's rules do not list
++    c = sqlite3.connect(db)
 +    c.row_factory = sqlite3.Row
 +    r = dict(c.execute("SELECT * FROM findings WHERE finding_id=?", (fid,)).fetchone(), finding_id=gone, line_key=None, patient_control_number="CB0009990")
 +    c.execute(f"INSERT INTO findings ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})", tuple(r.values()))
 +    c.commit()
 +    c.close()
++    return gone
++
++
++def test_a_change_on_an_item_the_run_would_drop_stops_the_run_and_nothing_is_lost(item, monkeypatch):
++    db, fid = item
++    gone = _another(db, fid)
 +    before = _row(db, fid)
 +    _at(monkeypatch, "_set_states", "after", lambda: _press(db, gone))
 +    with pytest.raises(detect.ChangedMeanwhile):
@@ -12155,6 +12931,140 @@ index 0000000000000000000000000000000000000000..d13537def662f09ddad09c7a97b898fe
 +    monkeypatch.undo()
 +    detect.run_detection(db)
 +    assert _now(db, gone) == ("appealed", NOTE, False), "kept with the person's work, as any item no longer listed"
++
++
++@pytest.mark.parametrize("how", ["a fax", "an appeal being prepared"])
++def test_a_fax_begun_for_an_item_the_run_would_drop_stops_the_run_too(item, monkeypatch, how):
++    """The item stays To do until the line takes the fax: nothing on the item itself says that somebody is at work on it."""
++    db, fid = item
++    gone = _another(db, fid)
++
++    def begins():
++        conn = sqlite3.connect(db)
++        if how == "a fax":
++            actions.apply_fax(conn, {"fax_key": "out:x:1", "direction": "out", "finding_id": gone, "purpose": "appeal", "level": 1,
++                                     "status": "sending", "number": "+15555550123", "created_at": AT})
++        else:
++            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", ("fax:prep:" + gone, "{}"))
++        conn.commit()
++        conn.close()
++    _at(monkeypatch, "_set_states", "after", begins)
++    with pytest.raises(detect.ChangedMeanwhile):
++        detect.run_detection(db)
++    monkeypatch.undo()
++    detect.run_detection(db)
++    assert _row(db, gone), "the next run knows of the fax, and keeps the item"
++
++
++def test_a_fax_on_file_before_the_run_never_stops_it(item, monkeypatch):
++    """Only one begun meanwhile does. The rules knew of this one, so a run that stopped on it would stop every time."""
++    db, fid = item
++    gone = _another(db, fid)
++    c = sqlite3.connect(db)
++    actions.apply_fax(c, {"fax_key": "out:x:1", "direction": "out", "finding_id": gone, "purpose": "appeal", "level": 1, "status": "sent",
++                          "number": "+15555550123", "created_at": AT, "sent_at": AT})
++    c.commit()
++    c.close()
++    own = detect.Detector._set_states
++
++    def drops(self, rows, moved=None):
++        assert any(r["finding_id"] == gone for r in rows)
++        rows[:] = [r for r in rows if r["finding_id"] != gone]
++        return own(self, rows, moved)
++    monkeypatch.setattr(detect.Detector, "_set_states", drops)
++    detect.run_detection(db)
++
++
++@pytest.mark.parametrize("ends", ["stopped by a person's change", "killed"])
++def test_a_run_that_ends_before_its_save_leaves_an_items_history_where_it_was(tmp_path, monkeypatch, ends):
++    """The line's money gets a new id in the run. Its history, its fax and the reports on it go there with the save, not before: a run
++    that ends early would leave the item listed with none of them, and the next run would not know what a person had decided on it
++    (here: that the payment the first run closed it on was for another visit)."""
++    store = file_store(tmp_path)
++    store.ingest_835_paths(denial_files(tmp_path / "feed", paid_later=True))
++    store.close()
++    db = str(tmp_path / "data" / "remitwatch.sqlite")
++    detect.run_detection(db)
++    c = sqlite3.connect(db)
++    fid = c.execute("SELECT finding_id FROM findings WHERE signal LIKE 'DENIED%' AND status='resolved' AND auto_note IS NOT NULL").fetchone()[0]
++    c.close()
++    assert _press(db, fid, status="open", notes="That payment was for another visit", at="2099-01-01T00:00:00+00:00")
++    old = "a" * 24
++    c = sqlite3.connect(db)             # the line was listed under another id until now
++    c.execute("UPDATE findings SET finding_id=?, signal='DENIED_OTHER' WHERE finding_id=?", (old, fid))
++    c.execute("UPDATE finding_events SET finding_id=? WHERE finding_id=?", (old, fid))
++    actions.apply_fax(c, {"fax_key": "out:x:1", "direction": "out", "finding_id": old, "purpose": "appeal", "level": 1, "status": "sent",
++                          "number": "+15555550123", "created_at": AT, "sent_at": AT})
++    c.execute("""INSERT INTO item_reports (report_id, finding_id, reported_at, who, reason, note, ended_at, ended_how)
++                 VALUES ('r1', ?, ?, 'A person', ?, 'Called on Monday', ?, 'changed')""", (old, AT, mistakes.WAITING, AT))
++    c.commit()
++    c.close()
++    tables = ("finding_events", "faxes", "item_reports")
++
++    def under(which: str) -> list[int]:
++        c = sqlite3.connect(db)
++        try:
++            return [c.execute(f"SELECT COUNT(*) FROM {t} WHERE finding_id=?", (which,)).fetchone()[0] for t in tables]
++        finally:
++            c.close()
++    had = under(old)
++    assert all(had) and under(fid) == [0, 0, 0]
++
++    def stop():
++        raise detect.ChangedMeanwhile("stopped") if ends.startswith("stopped") else SystemExit(9)
++    _at(monkeypatch, "_changed_meanwhile", "before", stop)
++    with pytest.raises((detect.ChangedMeanwhile, SystemExit)):
++        detect.run_detection(db)
++    assert under(old) == had and under(fid) == [0, 0, 0] and _row(db, old)["status"] == "open"
++    monkeypatch.undo()
++    detect.run_detection(db)
++    assert under(old) == [0, 0, 0] and all(a >= b for a, b in zip(under(fid), had))
++    r = _row(db, fid)
++    assert _row(db, old) is None and (r["status"], r["auto_note"]) == ("open", None), "the person's decision stands"
++
++
++def test_the_states_read_what_was_recorded_on_an_item_under_its_older_ids(item):
++    """Its history in the order of time whatever id a line stands under, its faxes and the report in force; and a claim's chase whose
++    history goes to its heir is not read as the one that handed another item its Started."""
++    db, fid = item
++    old, older = "a" * 24, "c" * 24
++    c = sqlite3.connect(db)
++    c.row_factory = sqlite3.Row
++    c.execute("DELETE FROM finding_events")
++    for day, which, to in ((3, older, "in_progress"), (4, fid, "open"), (5, old, "appealed")):
++        c.execute("INSERT INTO finding_events (finding_id, at, kind, to_status, actor) VALUES (?, ?, 'manual', ?, 'A person')",
++                  (which, f"2026-11-0{day}T15:00:00+00:00", to))
++        actions.apply_fax(c, {"fax_key": f"out:x:{day}", "direction": "out", "finding_id": which, "purpose": "appeal", "level": 1, "status": "sent",
++                              "number": "+15555550123", "created_at": f"2026-11-0{day}T15:00:00+00:00"})
++    c.execute("INSERT INTO item_reports (report_id, finding_id, reported_at, who, reason) VALUES ('r1', ?, ?, 'A person', ?)", (old, AT, mistakes.WAITING))
++    f = dict(c.execute("SELECT * FROM findings WHERE finding_id=?", (fid,)).fetchone(), status="appealed", status_changed_at=AT)
++    got = states._rw(c, [f], {older: old, old: fid})[fid]
++    assert [e["to"] for e in got["events"]] == ["in_progress", "open", "appealed"]
++    assert [x["finding_id"] for x in got["faxes"]] == [fid] * 3 and got["report"]["report_id"] == "r1"
++    alone = states._rw(c, [f])[fid]
++    assert [e["to"] for e in alone["events"]] == ["open"] and len(alone["faxes"]) == 1 and "report" not in alone
++    c.execute("UPDATE findings SET finding_id=?, status='appealed' WHERE finding_id=?", (old, fid))        # the chase, still under its old id
++    started = dict(f, finding_id="d" * 24, status="in_progress")
++    assert states._handoff_of(c, started, [])["handed"] and not states._handoff_of(c, started, [], {old: fid})["handed"]
++    c.close()
++
++
++def test_a_change_with_no_note_leaves_the_note_of_the_item_it_moves_to(tmp_path):
++    """A review folded into one on file: the person marked the old one Sent and typed nothing. The one on file keeps its own note, as it
++    would had they pressed a moment later; a note they did type goes with their change."""
++    db = sqlite3.connect(":memory:")
++    db.row_factory = sqlite3.Row
++    db.execute(f"CREATE TABLE findings (finding_id TEXT, {', '.join(detect.PEOPLES)})")
++    db.execute("INSERT INTO findings (finding_id, status, notes) VALUES ('old', 'appealed', 'An old note')")
++    was = {"old": dict.fromkeys(detect.PEOPLES), "file": dict.fromkeys(detect.PEOPLES)}
++    was["old"].update(status="open", notes="An old note")
++    for typed, note in ((None, "Its own note"), ("Sent today", "Sent today")):
++        row = dict(dict.fromkeys(detect.PEOPLES), finding_id="file", status="in_progress", notes="Its own note")
++        if typed:
++            db.execute("UPDATE findings SET notes=? WHERE finding_id='old'", (typed,))
++        detect.Detector._changed_meanwhile(SimpleNamespace(conn=db), [row], was, {"old": "file"})
++        assert (row["status"], row["notes"]) == ("appealed", note)
++    db.close()
 +
 +
 +def test_a_report_that_an_item_is_already_worked_keeps_where_it_put_the_item(item, monkeypatch):
@@ -12186,6 +13096,45 @@ index 0000000000000000000000000000000000000000..d13537def662f09ddad09c7a97b898fe
 +    _at(monkeypatch, "_set_states", "after", lambda: _press(db, fid))
 +    detect.run_detection(db)
 +    assert _now(db, fid) == KEPT
++
++
++def test_a_change_saved_as_the_checks_read_for_their_record_does_not_stop_them(item, monkeypatch):
++    """The checks' record of what left the list reads each item's facts through tables of its own, then writes: it lets go of the store
++    as it was then in view first. Else its write was refused, and the Data tab said that the checks could not run."""
++    db, fid = item
++    assert _press(db, fid, status="dismissed", notes="Already paid")
++    own, errors, saved = hindsight._acted_since, [], []
++
++    def reads(conn, *a, **kw):
++        out = own(conn, *a, **kw)
++        assert conn.in_transaction
++        saved.append(_press(db, fid, status="in_progress"))
++        return out
++    monkeypatch.setattr(hindsight, "_acted_since", reads)
++    monkeypatch.setattr(runlog, "caught", lambda exc, where, *a, **kw: errors.append((where, str(exc))))
++    detect.run_detection(db)
++    assert saved == [True] and not errors and _now(db, fid) == ("in_progress", NOTE, True)
++
++
++def test_a_change_saved_as_a_closed_items_state_is_decided_again_is_kept(item, monkeypatch):
++    """The item was closed while the save worked, so its state is decided once more after it; the person takes that back in the very
++    moment. No write is refused, and the item is not given the state of the status it had."""
++    db, fid = item
++    _at(monkeypatch, "_set_states", "after", lambda: _press(db, fid, status="resolved", notes="Paid by check"))
++    own, errors, saved = states.states_of, [], []
++
++    def decides(conn, items, **kw):
++        items = list(items)
++        got = own(conn, items, **kw)
++        if [(f["finding_id"], f["status"]) for f in items] == [(fid, "resolved")]:
++            saved.append(_press(db, fid, status="in_progress", notes="Not paid after all"))
++        return got
++    monkeypatch.setattr(states, "states_of", decides)
++    monkeypatch.setattr(runlog, "caught", lambda exc, where, *a, **kw: errors.append((where, str(exc))))
++    detect.run_detection(db)
++    assert saved == [True] and not errors
++    row = _row(db, fid)
++    assert (row["status"], row["notes"]) == ("in_progress", "Not paid after all") and row["work_state"] != "done"
 +
 +
 +def test_what_nobody_changed_is_written_as_the_run_found_it(item, monkeypatch):
@@ -12250,3 +13199,32 @@ index 293072348f8a99d3046babff21fe76f6be910991..e4654cb688a5cbf6b3100e2de91ddf95
  }
  
  
+diff --git a/tests/test_selfcheck.py b/tests/test_selfcheck.py
+index 84e195f64dba0d01eb45cfdda42734f7353b360b..af5f3902523dac4f78a5cf492b0146031e7ed994 100644
+--- a/tests/test_selfcheck.py
++++ b/tests/test_selfcheck.py
+@@ -304,6 +304,24 @@
+     assert r["info"]["by_kind"] == {"closed_but_listed": 2, "open_with_closing_note": 1, "closed_by_analysis_not_done": 1}
+ 
+ 
++def test_an_item_a_person_closed_after_the_run_read_it_is_theirs(store):
++    """Its stored state is the run's, from before; every page shows it by its status until the next run decides. A person's change the
++    run could see, and an item the run itself closed since, are still caught."""
++    c = store.conn
++    c.execute("INSERT INTO meta (key, value) VALUES ('detect:events_seen', '0')")
++    for i, kind in enumerate(("manual", "undo", "paid_on_later_remit", "hidden", "manual"), 1):
++        add_item(c, f"F-{i}", status="resolved", work_state="work_now")
++        c.execute("INSERT INTO finding_events (finding_id, at, kind, to_status) VALUES (?, '2026-05-01T09:00:00+00:00', ?, 'resolved')", (f"F-{i}", kind))
++    c.execute("INSERT INTO finding_events (finding_id, at, kind) VALUES ('F-5', '2026-05-01T09:00:00+00:00', 'manual')")
++    add_item(c, "F-6", status="resolved", work_state="work_now")
++    assert sorted(sc.check_open_and_closed(c, TODAY)["examples"]) == ["F-3", "F-4", "F-6"]
++    last = c.execute("SELECT MIN(id) FROM finding_events WHERE finding_id='F-5'").fetchone()[0]
++    c.execute("UPDATE meta SET value=? WHERE key='detect:events_seen'", (str(last),))
++    assert sorted(sc.check_open_and_closed(c, TODAY)["examples"]) == ["F-1", "F-2", "F-3", "F-4", "F-6"]
++    c.execute("DELETE FROM meta WHERE key='detect:events_seen'")        # a store of before that record: every item is looked at
++    assert len(sc.check_open_and_closed(c, TODAY)["examples"]) == 6
++
++
+ def test_an_automatic_closure_without_its_proof_is_caught(store):
+     c = store.conn
+     add_item(c, "F-proof", status="resolved", work_state="done", auto_note="Paid",
