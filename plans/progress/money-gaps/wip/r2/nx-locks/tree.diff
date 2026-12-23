@@ -42,6 +42,229 @@ index c66049a0439dedaeb7123c6d111b245a313d1e8a..d4fbe48d1dbec6896f0eede591bb47d7
      conn.row_factory = sqlite3.Row
      return flags.register(conn)
  
+diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
+index 5af7f653f51cb791d721232e862ffdd807a882b6..71bac0dae98da7873a0c3b0f54fff1dc2b2e7713 100644
+--- a/remitwatch/api_chat.py
++++ b/remitwatch/api_chat.py
+@@ -1106,6 +1106,7 @@
+             raise ToolError(f"A {fmt} file here holds at most {most:,} table rows and {DOC_CELLS:,} cells in all, and this one "
+                             "would hold more. Ask for fewer blocks or rows; a CSV or a workbook holds the most.")
+     blocks, lists, insurers, wrote, cut = [], [], [], None, False         # (wrote: the rows of the query and insurers blocks, None with neither)
++    beside: dict = {}           # what a query block's rows need said of them (ask_query._beside)
+     for b in raw:
+         if isinstance(b, dict) and b.get("list") is not None:
+             got = _full_list(b["list"])
+@@ -1116,6 +1117,7 @@
+             from .ask_query import run_sql
+             q = b["query"].get("sql") if isinstance(b["query"], dict) else b["query"]
+             res = run_sql(q, ctx, limit=MAX_ROWS)
++            beside |= res["beside"]
+             spend(res["columns"], res["rows"])
+             wrote, cut = (wrote or 0) + len(res["rows"]), cut or res["more"]
+             blocks.append({"table": {"columns": res["columns"], "rows": res["rows"]}})
+@@ -1156,6 +1158,7 @@
+                                            "cut": x["cut"]} for x in lists]
+     if insurers:
+         out["insurers"] = insurers
++    out |= beside
+     if wrote is not None:
+         out["rows_written"] = wrote
+         if cut:                     # (a table is never cut in silence)
+diff --git a/remitwatch/ask_insurers.py b/remitwatch/ask_insurers.py
+index 0607f406cb8f40bfc3681c0fe14ada4303b980fb..b16dc6e3673d080fe9c5ccf6427e44d3077e2cb5 100644
+--- a/remitwatch/ask_insurers.py
++++ b/remitwatch/ask_insurers.py
+@@ -191,6 +191,8 @@
+ KINDS = frozenset("medicare advantage ma medicaid medigap supplement commercial fep federal employee program bluecard tricare va managed care "
+                   "part ppo hmo pos epo indemnity exchange".split())
+ NO_NAME = frozenset("the a an and or of for on plan plans insurance insurer insurers product products".split())
++# how an insurer's own name is written, beside its plans': Anthem Blue Cross is no question about Blue Access
++ITS_NAME = re.compile(r"\b(?:blue\s*cross|blue\s*shield|health\s*care|health|group|company|co|inc|llc|corp(?:oration)?|benefits?|services?)\b", re.I)
+ SHORT_FOR = {"medicare_advantage": "MA", "supplement": "Medigap"}      # as people say a line of business, beside its own words
+ 
+ 
+@@ -223,18 +225,30 @@
+         self.label = {p["plan_id"]: p["label"] for p in self.rows}
+ 
+     def matching(self, typed: str) -> list[str]:
+-        """The plans a name fits: those called exactly that, else an insurer's, else those that hold every word of it. A word counts by its
+-        start (two letters are a whole word: MA is no MAPLE), and a payer's other names stand for its insurer (UHC, BCBS)."""
++        """The plans a name fits: those called exactly that, else an insurer's, else the insurer's by the plan's own words (Aetna Maple), else
++        those that hold every word of it. A word counts by its start (two letters are a whole word: MA is no MAPLE), and a payer's other names
++        stand for its insurer (UHC, BCBS)."""
+         want, words = _fold(typed), [w for w in _split(typed) if w not in NO_NAME]
+         for field in ("label", "name", "short_name", "insurer"):
+             exact = [p["plan_id"] for p in self.rows if want and _fold(p[field]) == want]
+             if exact:
+                 return exact
+-        family = insurer_key.family_of(codes.payer_group_kind(typed, None)[0], typed)
+ 
+-        def fits(p: dict, w: str) -> bool:
+-            return w in p["words"] or len(w) > 2 and any(x.startswith(w) for x in p["words"]) or p["insurer"] == family and w not in KINDS
+-        return [p["plan_id"] for p in self.rows if words and all(fits(p, w) for w in words)]
++        def insurer(text: str) -> str:
++            return insurer_key.family_of(codes.payer_group_kind(text, None)[0], text)
++
++        def holds(p: dict, w: str) -> bool:
++            return w in p["words"] or len(w) > 2 and any(x.startswith(w) for x in p["words"])
++        # the insurer the name says, whole or in some words of it (UHC Choice Plus: the payer names' own rules know UHC alone)
++        parts, on_file = _split(typed)[:12], {p["insurer"] for p in self.rows}
++        runs = (" ".join(parts[i:i + n]) for n in range(len(parts) - 1, 0, -1) for i in range(len(parts) - n + 1))
++        family = next((f for text in (typed, *runs) if (f := insurer(text)) in on_file), None)
++        # what the name says beside the insurer's own: the plan's words, which the plan has to hold. Where none of the insurer's plans holds
++        # them they are passed over, as they were for every one of its plans before ("Aetna Maple" fitted all of Aetna's)
++        said = [w for w in _split(ITS_NAME.sub(" ", typed)) if w not in NO_NAME]
++        kinds, own = [w for w in said if w in KINDS], [w for w in said if w not in KINDS and insurer(w) != family]
++        near = [p["plan_id"] for p in self.rows if own and p["insurer"] == family and all(holds(p, w) for w in kinds + own)]
++        return near or [p["plan_id"] for p in self.rows if words and all(holds(p, w) for w in (kinds if p["insurer"] == family else words))]
+ 
+     def named(self, ids: list[str], most: int = NAMED) -> str:
+         more = f"; and {len(ids) - most:,} more" if len(ids) > most else ""
+diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
+index d21d561e4d67b065072e038c6454dd61d8659383..bc207e96a23cfde4253c634834c5d52d91e5028d 100644
+--- a/remitwatch/ask_query.py
++++ b/remitwatch/ask_query.py
+@@ -37,15 +37,20 @@
+ # what each readable table holds (main: the store; ledger: EMA's Production ledger, on the server only). A table not here
+ # cannot be read, whatever a query names.
+ TABLES = {
+-    "claims": "One row per claim answer in an 835 (a payer's answer to one claim): claim_key, transaction_key, payer, "
+-              "status, dates, amounts in cents, the patient (name columns only where the site shows names) and the "
+-              "rendering clinician.",
+-    "lines": "One row per service line a payer answered in an 835: line_key, claim_key, procedure_code, modifiers, units, "
+-             "charge_cents, allowed_cents, paid_cents, service_date, payment_date, payer.",
++    "claims": "One row per claim answer in an 835 (a payer's answer to one claim): claim_key, transaction_key, payer_name, "
++              "claim_status_code (1, 2, 3: answered as the first, second or third insurer; 19, 20, 21: the same, and sent on to "
++              "the next one; 4: denied; 22: a reversal), charge_cents, paid_cents, patient_responsibility_cents, payment_date, "
++              "the patient (name columns only where the site shows names) and the rendering clinician "
++              "(rendering_provider_name). Copies are among them: in a total, join transactions and keep superseded = 0.",
++    "lines": "One row per service line a payer answered in an 835: line_key, claim_key, transaction_key, procedure_code, "
++             "modifiers, paid_units, charge_cents, allowed_cents (empty where the payer gives none), paid_cents, service_date, "
++             "payment_date, payer_name. Copies are among them: in a total, join transactions and keep superseded = 0.",
+     "adjustments": "The payer's adjustments (CAS) per claim or line: group_code (CO, PR, OA, PI), reason_code (the CARC), "
+                    "amount_cents; line_key for a line's, claim_key for a claim's.",
+     "remarks": "Remark codes (RARC) per claim or line.",
+-    "transactions": "One row per 835 payment (check or EFT): payer, payment date, total.",
++    "transactions": "One row per 835 payment (check or EFT): transaction_key, payer_name, payment_date, payment_amount_cents. "
++                    "superseded 1: a copy or an older version of a payment that is also on file. Keep superseded = 0 in every "
++                    "total over transactions, claims, lines, adjustments, remarks or plb, or that money counts twice.",
+     "plb": "Provider-level adjustments per payment: takebacks, fees withheld, interest (reason code and amount).",
+     "findings": "One row per worklist item: finding_id, signal (the finding type), category, payer_group, "
+                 "procedure_code, shortfall_cents (dollars at stake), expected_value_cents (likely money back), work_state "
+@@ -97,8 +102,10 @@
+     "imap_list_prices": "A price list's own price: list_id, year (of service), code, part, place, price_cents, on share of its lines.",
+     "imap_cells": "What each plan pays for each code: plan_id, code, part ('' the whole service, 26, TC), place (office, facility, "
+                   "center), clinician (physician, pa_np, any, unnamed). price_cents is the price for one unit in price_year, read on "
+-                  "price_lines payments with price_share of them at it. price_from: plan or list (20 payments or more), few (5 to 19: "
+-                  "no one price where price_share is under 0.6), differ and none (no price). last_cents: the year before. "
++                  "price_lines payments with price_share of them at it. price_from: plan (its own 20 payments or more), list (those of "
++                  "every plan on its price list: the plan's own are its imap_lines with priced = 1, and can be few or none), few (5 to "
++                  "19: no one price where price_share is under 0.6), differ (several amounts) and none (fewer than 5 payments at full "
++                  "price for one unit; year_lines can still be higher). last_cents: the year before, read the same way. "
+                   "medicare_cents: Medicare's fee, or what Medicare paid where medicare_from is 'paid'. few_patients 1: fewer than 11 "
+                   "patients. The year_ columns are of the months the page shows; year_older_cents is the part of "
+                   "year_allowed_cents allowed for services of a year before price_year.",
+@@ -112,7 +119,8 @@
+     "results_items": "The Results tab's per-item figures (money back, how, when).",
+     "results_money": "The Results tab's money records.",
+     "results_snapshots": "The Results tab's figures as of each run.",
+-    "selfcheck_audits": "Each weekly self-audit's summary (two with another audit_version are not counted by the same rules).",
++    "selfcheck_audits": "Each weekly self-audit: at, today, why, summary (JSON; two whose json_extract(summary, '$.audit_version') "
++                       "differ are not counted by the same rules).",
+     "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
+     "selfcheck_money": "The money checks' results.",
+     "selfcheck_track": "The track record of the self-checks.",
+@@ -192,6 +200,10 @@
+     "line_links": {"ema_source"},
+     "line_handling": {"ema_source"},
+ }
++# the tables a remittance's own rows are in: a payment that came twice is in each of them twice (transactions.superseded)
++REMITTED = frozenset(("claims", "lines", "adjustments", "remarks", "plb", "transactions"))
++# of them, those the dashboard's copy holds of the items' claims alone (cloud.SERVING_TABLES)
++ITEMS_ONLY = frozenset(("claims", "lines", "adjustments", "remarks"))
+ DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "sqlite_offset"}
+ 
+ 
+@@ -200,6 +212,7 @@
+         self.show_phi, self.ledger = show_phi, ledger
+         self.hidden: frozenset[str] = frozenset()       # the real tables that may not be read, in lower case (_connect)
+         self.refused: list[str] = []
++        self.read: set[tuple[str, str]] = set()         # each table the query reads, with each column of it it reads
+ 
+     def table_ok(self, db: str | None, table: str) -> bool:
+         if db == "ledger":
+@@ -216,6 +229,7 @@
+             return sqlite3.SQLITE_OK
+         if action == sqlite3.SQLITE_READ:
+             table, col = str(a1 or ""), str(a2 or "")
++            self.read.add((table.lower(), col.lower()))
+             if db in (None, "", "temp"):
+                 # a WITH table of the query's own, or a real table no column is read from, by the name the query writes: SQLite
+                 # names the database (main, ledger) with every column it reads
+@@ -307,8 +321,26 @@
+         runlog.caught(exc, "ask.query_timer", level="warning")
+ 
+ 
++def _beside(conn: sqlite3.Connection, read: set[tuple[str, str]]) -> dict:
++    """What stands beside a query's rows, by the tables it reads: the copies of remittances it leaves in, and on the serverless site that
++    its copy of the store holds only the items' claims. (What a query makes of its rows is not read: a list of one claim's answers is right
++    with the copies in it, and a total is not.)"""
++    out, tables = {}, {table for table, _col in read}
++    if tables & REMITTED and ("transactions", "superseded") not in read:
++        n, cents = conn.execute("SELECT COUNT(*), COALESCE(SUM(payment_amount_cents), 0) FROM transactions WHERE superseded = 1").fetchone()
++        if n:
++            out["copies"] = (f"Copies or older versions of a payment also on file: {n:,}, of ${cents / 100:,.2f} in all. This query does not leave "
++                             "them out, so a total of it can count money twice. For a total, join transactions ON transaction_key and keep "
++                             "transactions.superseded = 0. (Lines reached through imap_lines are never copies.)")
++    from . import runtime
++    if tables & ITEMS_ONLY and runtime.serverless():
++        out["part_of_the_store"] = ("This site holds only the claims behind the items, so a total over claims, lines, adjustments or remarks is not "
++                                    "the practice's. transactions holds every payment. The practice's server site has every line.")
++    return out
++
++
+ def run_sql(sql: Any, ctx: dict, limit: int = QUERY_ROWS) -> dict:
+-    """One read-only query under the policy: {columns, rows, more}. A refusal or an error is a ToolError in words."""
++    """One read-only query under the policy: {columns, rows, more, beside (_beside)}. A refusal or an error is a ToolError in words."""
+     text = str(sql or "").strip().rstrip(";").strip()
+     if not text or len(text) > 8000:
+         raise ToolError("Send one SELECT query, under 8,000 characters.")
+@@ -333,6 +365,7 @@
+         cur = conn.execute(text)
+         cols = [d[0] for d in cur.description or []]
+         rows = cur.fetchmany(limit + 1)
++        beside = _beside(conn, set(policy.read))
+     except (ValueError, UnicodeError):          # text SQLite cannot be handed (a lone surrogate): said, never a failed question
+         raise ToolError("The query holds a character that is not text SQLite can read: write it again in plain letters.") from None
+     except sqlite3.DatabaseError as exc:
+@@ -353,7 +386,7 @@
+         timer.cancel()
+         conn.close()
+     more = len(rows) > limit
+-    return {"columns": cols, "rows": [[_cell(v) for v in r] for r in rows[:limit]], "more": more}
++    return {"columns": cols, "rows": [[_cell(v) for v in r] for r in rows[:limit]], "more": more, "beside": beside}
+ 
+ 
+ def tool_schema(args: dict, ctx: dict) -> dict:
+@@ -389,6 +422,7 @@
+ 
+ def tool_query(args: dict, ctx: dict) -> dict:
+     res = run_sql(args.get("sql"), ctx)
++    res |= res.pop("beside")
+     res["shown"] = len(res["rows"])
+     if res["more"]:
+         res["note"] = (f"Only the first {QUERY_ROWS} rows came back: aggregate (GROUP BY) or narrow the query, or put the "
+@@ -406,7 +440,9 @@
+                                      "behaviour; anything the data holds). What insurers pay, and on which payments, is in "
+                                      "the imap_ tables: imap_lines joins lines by line_key, imap_cells by cell_id, and "
+                                      "imap_cells joins imap_plans by plan_id. Money is in cents. At most 200 rows come back, "
+-                                     "so aggregate with GROUP BY. Write every join with ON: USING and NATURAL are refused. A figure "
++                                     "so aggregate with GROUP BY. Write every join with ON: USING and NATURAL are refused. A payer can "
++                                     "send a remittance twice: in a total over claims, lines, adjustments or plb, join transactions and "
++                                     "keep superseded = 0. A figure "
+                                      "from a query is your own arithmetic: say it was worked out from the data, and check it "
+                                      "against a page tool's figure where one exists.",
+      "input_schema": {"type": "object", "properties": {"sql": {"type": "string"},
 diff --git a/remitwatch/store.py b/remitwatch/store.py
 index b83f45a84922312f01085654c83f9b8b326234f3..f8397c02da103d1ff1669dc440c54b1a43d0698b 100644
 --- a/remitwatch/store.py
@@ -99,6 +322,183 @@ index b83f45a84922312f01085654c83f9b8b326234f3..f8397c02da103d1ff1669dc440c54b1a
      conn.row_factory = sqlite3.Row
      conn.executescript(ddl(compact))
      conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+diff --git a/tests/test_ask_insurers.py b/tests/test_ask_insurers.py
+index 7c78e4c25d40040e578db0bcc95ba5a956034739..0039f64842d43a60c35edc823ab615bb3d64af2a 100644
+--- a/tests/test_ask_insurers.py
++++ b/tests/test_ask_insurers.py
+@@ -671,7 +671,10 @@
+                         ("UHC", {"UnitedHealth commercial PPO"}), ("united healthcare", {"UnitedHealth commercial PPO"}),
+                         ("BCBS", {"Anthem commercial PPO"}), ("Blue Cross", {"Anthem commercial PPO"}), ("wellcare", {"Centene Medicaid managed care"}),
+                         ("Medicare", {n for n in of if n.startswith("Medicare ")}), ("Medicare Advantage", {n for n in of if "Advantage" in n}),
+-                        ("medigap", {"Mutual Of Omaha Medicare supplement indemnity"}), ("small plans of cigna", {"Small plans of Cigna, commercial"})):
++                        ("medigap", {"Mutual Of Omaha Medicare supplement indemnity"}), ("small plans of cigna", {"Small plans of Cigna, commercial"}),
++                        # the insurer's name first, as people say it
++                        ("Aetna Maple", {MAPLE}), ("maple aetna", {MAPLE}), ("Aetna's BIRCH PPO", {BIRCH}), ("Aetna commercial Cedar", {CEDAR}),
++                        ("United Health Care", {"UnitedHealth commercial PPO"}), ("Aetna health plan", aetna)):
+         names = AI._Names
+         got = with_store(lambda conn: (lambda n: {n.label[i] for i in n.matching(typed)})(names(conn)))
+         if want is None:        # (two letters are a whole word: MA finds Medicare Advantage, and never MAPLE)
+@@ -680,6 +683,41 @@
+             assert got == want, typed
+ 
+ 
++def test_a_plan_is_found_by_its_insurers_name_and_its_own(bare):
++    """A question names a plan as the practice does: Anthem Blue Access. The insurer's name let every word after it through, so it was answered
++    with all of Anthem's plans, of which only the first ten are named. A plan's own words come first; what no plan is called by names the insurer
++    alone, as before; and an insurer's general names (Blue Cross, health care) never choose among its plans."""
++    def blues(conn) -> None:
++        m = Map(conn)
++        for name in ("BLUE ACCESS PPO", "BLUE PREFERRED HMO", "PATHWAY HMO", "INVENTED COUNTY HEALTH CARE TRUST"):
++            m.cell(m.plan(f"Anthem commercial PPO ({name})", "Anthem", on="Anthem"))
++        for name in ("", " (PREFERRED EXTRA)"):
++            m.cell(m.plan("Anthem Medicare Advantage" + name, "Anthem", on="Anthem MA", lob="medicare_advantage", kind="medicare_advantage"))
++        m.cell(m.plan("United American Medicare supplement", "United American", on="United American"))
++        m.cell(m.plan("UnitedHealth commercial PPO (CHOICE PLUS)", "UnitedHealth", on="UnitedHealthcare"))
++        m.cell(m.plan("UnitedHealth commercial PPO (NAVIGATE)", "UnitedHealth", on="UnitedHealthcare"))
++        conn.execute("UPDATE imap_plans SET payer_names = '[\"ANTHEM BLUE CROSS BLUE SHIELD\"]' WHERE name LIKE '%PATHWAY%'")
++        conn.execute("UPDATE imap_plans SET payer_names = '[\"UNITED HEALTHCARE\"]' WHERE name LIKE '%NAVIGATE%'")
++    with_store(blues)
++    call = {k: f"Anthem commercial PPO ({k})" for k in ("BLUE ACCESS PPO", "BLUE PREFERRED HMO", "PATHWAY HMO", "INVENTED COUNTY HEALTH CARE TRUST")}
++    access, pathway, extra = {call["BLUE ACCESS PPO"]}, {call["PATHWAY HMO"]}, "Anthem Medicare Advantage (PREFERRED EXTRA)"
++    anthem = {*call.values(), "Anthem Medicare Advantage", extra}
++    united = {f"UnitedHealth commercial PPO ({k})" for k in ("CHOICE PLUS", "NAVIGATE")}
++    for typed, want in (("Anthem Blue Access", access), ("BCBS Blue Access", access), ("blue cross blue shield blue access", access), ("Blue Access", access),
++                        ("Anthem Pathway", pathway), ("Anthem's Pathway HMO plan", pathway), ("Anthem Invented County", {call["INVENTED COUNTY HEALTH CARE TRUST"]}),
++                        ("Anthem", anthem), ("Anthem Blue Cross", anthem), ("Anthem Blue Cross and Blue Shield", anthem), ("BCBS", anthem),
++                        ("Anthem health care", anthem), ("Anthem Healthkeepers", anthem), ("Anthem Medicare", {"Anthem Medicare Advantage", extra}),
++                        # two plans of one name: the line of business chooses between them
++                        ("Anthem Preferred", {call["BLUE PREFERRED HMO"], extra}), ("Anthem Medicare Preferred", {extra}),
++                        ("Anthem commercial Preferred", {call["BLUE PREFERRED HMO"]}),
++                        ("UHC Choice Plus", {"UnitedHealth commercial PPO (CHOICE PLUS)"}), ("United Healthcare Navigate", {"UnitedHealth commercial PPO (NAVIGATE)"}),
++                        ("United Health Care", united), ("united healthcare", united), ("United American", {"United American Medicare supplement"}),
++                        ("Anthem Medicaid", set()), ("Pathway Medicare", set())):
++        got = with_store(lambda conn: (lambda n: {n.label[i] for i in n.matching(typed)})(AI._Names(conn)))
++        assert got == want, (typed, got)
++    assert ask("plan", insurer="Anthem Blue Access")["plan"] == call["BLUE ACCESS PPO"]
++
++
+ def test_a_name_that_fits_several_plans_names_them_the_most_money_first(site):
+     words = refused(view="plan", insurer="Aetna")
+     assert [m for m in re.findall(r"Aetna [^;.]+", words) if m] and words.index("MAPLE") < words.index("CEDAR") < words.index("BIRCH")
+diff --git a/tests/test_ask_query.py b/tests/test_ask_query.py
+index 1897ad65ce7f464a322dfa012b9b36a7946b7224..4f24f2960e9b62e78c735e26477dcc05c534f253 100644
+--- a/tests/test_ask_query.py
++++ b/tests/test_ask_query.py
+@@ -7,6 +7,7 @@
+ import base64
+ import io
+ import json
++import re
+ import sqlite3
+ import types
+ 
+@@ -264,17 +265,20 @@
+ MBI = "1QX4TE5MK73"             # an invented Medicare number, as a Medicare recoupment's reference carries one
+ 
+ 
+-def _remitted(tmp_path, monkeypatch, kind: str, body: str):
+-    """One invented remittance read and analysed, served by a server from its store or by a serverless host from the
++def _remitted(tmp_path, monkeypatch, kind: str, *bodies: str):
++    """Invented remittances read and analysed, served by a server from its store or by a serverless host from the
+     dashboard's copy of it."""
+     from remitwatch import api_chat
+     from remitwatch.detect import Detector
+     from remitwatch.store import Store
+-    p = tmp_path / "r0001.RMT"
+-    p.write_bytes(body.encode())
++    paths = []
++    for n, body in enumerate(bodies, 1):
++        paths.append(tmp_path / f"r{n:04d}.RMT")
++        paths[-1].write_bytes(body.encode())
+     db = str(tmp_path / "s.sqlite")
+     store = Store(db)
+-    store.ingest_835_paths([str(p)])
++    store.ingest_835_paths(list(map(str, paths)))
++    store.mark_superseded()             # as every cycle does once it has read new files
+     Detector(store, run_id="t").run()
+     store.close()
+     import remitwatch.api as api_mod
+@@ -803,3 +807,80 @@
+         ctx = {"files": []}
+         out, err = site.chat.run_tool("make_document", {"format": "csv", "title": "Joined", "blocks": [{"query": {"sql": sql}}]}, ctx)
+         assert err is True and not ctx["files"] and "ORCHARD" not in json.dumps(out), (sql, out)
++
++
++# ------------------------------------------------------------------- a remittance on file twice (the trial of 23 Dec 2026)
++def _twice(tmp_path, monkeypatch, kind: str):
++    """A remittance of 25 visits paid $100.00 each; the version of it sent before, with 24 of them; and one of 2 visits, another payment."""
++    from tests.test_features import clean_visits
++    from tests.test_remitwatch import remit
++
++    def paid(start: int, n: int, **more) -> str:
++        return remit("".join(clean_visits(start, n, "99214", "223.65", "117.60")).replace("*117.60**1~", "*100.00**1~"), f"{100 * n}.00", seg_count=99,
++                     pay_date="20260415", **more).decode()
++    return _remitted(tmp_path, monkeypatch, kind, paid(1, 25).replace("*0909*^", "*1010*^"), paid(1, 24), paid(101, 2, isa_ctrl="000000002"))
++
++
++@pytest.mark.parametrize("kind", ["server", "serverless"])
++def test_a_total_that_counts_a_remittance_twice_says_so(kind, tmp_path, monkeypatch):
++    """A payer can send one remittance twice, and the pages count it once (transactions.superseded). A query sums what it is told to: a
++    question about all that insurers paid was answered $64.00 too high, and nothing the model read said that copies exist."""
++    twice = _twice(tmp_path, monkeypatch, kind)
++
++    def query(sql):
++        out, err = twice.chat.run_tool("query", {"sql": sql}, {"files": []})
++        assert not err, out
++        return out
++    # (the serverless site's copy holds the claims behind the items only, and there are none here: its payments are all there)
++    paid = "(SELECT paid_cents FROM lines l2 WHERE l2.line_key = l.line_key)"
++    for sql, cents in (("SELECT SUM(payment_amount_cents) FROM transactions", 510000), ("SELECT SUM(paid_cents) FROM lines", 510000),
++                       ("SELECT SUM(paid_cents) FROM claims", 510000), ("SELECT COUNT(*) FROM Lines", 51),
++                       (f"WITH p AS (SELECT {paid} AS c FROM LINES l) SELECT SUM(c) FROM p", 510000),
++                       ("SELECT SUM(amount_cents) FROM adjustments", 51 * (22365 - 11760))):
++        out, part = query(sql), "transactions" not in sql
++        assert kind == "serverless" and part or out["rows"] == [[cents]], (sql, out)
++        assert out["copies"].startswith("Copies or older versions of a payment also on file: 1, of $2,400.00 in all. "), out
++        assert "superseded = 0" in out["copies"] and ("part_of_the_store" in out) is (part and kind == "serverless"), out
++    # what leaves them out, or reads no remittance, is told nothing
++    for sql, rows in (("SELECT SUM(l.paid_cents) FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key AND t.superseded = 0",
++                       [[270000 if kind == "server" else None]]),
++                      ("SELECT COUNT(*) FROM transactions WHERE superseded = 0", [[2]]), ("SELECT COUNT(*) FROM findings WHERE 1 = 0", [[0]]),
++                      ("SELECT 'lines'", [["lines"]])):
++        out = query(sql)
++        assert out["rows"] == rows and "copies" not in out, (sql, out)
++    # the same of a document's query block, whose rows the model never sees
++    for sql, told in (("SELECT payer_name, SUM(payment_amount_cents) FROM transactions GROUP BY 1", True), ("SELECT COUNT(*) FROM transactions WHERE superseded = 0", False)):
++        out, err = twice.chat.run_tool("make_document", {"format": "csv", "title": "Paid", "blocks": [{"query": {"sql": sql}}]}, {"files": []})
++        assert not err and out["rows_written"] == 1 and ("$2,400.00" in out.get("copies", "")) is told, out
++
++
++def test_a_store_with_no_copies_says_nothing_of_them(site):
++    out, err = run(site, "SELECT SUM(paid_cents) FROM lines")
++    assert not err and "copies" not in out, out
++
++
++def test_the_model_is_told_of_copies_before_it_writes_a_total(site):
++    words = site.q.TABLES
++    assert "superseded" in words["transactions"] and all("superseded = 0" in words[t] for t in ("claims", "lines", "transactions"))
++    assert "superseded = 0" in next(t["description"] for t in site.q.TOOLS if t["name"] == "query")
++
++
++def test_every_name_the_schemas_words_give_can_be_read(every_table, tmp_path):
++    """The words of a table name its columns, and a query is written from them: `units` for lines.paid_units cost a trial's question a failed
++    query. Each name with an underscore is a column of that table, another table, or one of the values listed here."""
++    from remitwatch import ask_query, cloud
++    values = {"findings": {"work_now", "cant_check"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"}}
++    served, have = str(tmp_path / "served.sqlite"), {}
++    cloud.empty_serving(served)
++    for path in (every_table, served):          # (between them, every table there is)
++        conn = sqlite3.connect(path)
++        for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
++            have.setdefault(t, set()).update(r[1] for r in conn.execute(f"PRAGMA table_info({t})"))
++        conn.close()
++    assert not set(ask_query.TABLES) - set(have)
++    for table, words in ask_query.TABLES.items():
++        named = set(re.findall(r"(?<![\w.])[a-z]+(?:_[a-z0-9]+)+", words))
++        assert named - have[table] - set(ask_query.TABLES) == values.get(table, set()), table
++        joined = re.findall(r"\b([a-z_0-9]+)\.([a-z_0-9]+)", words)
++        assert all(col in have[t] for t, col in joined if t in have), (table, joined)
++    assert "paid_units" in ask_query.TABLES["lines"]
 diff --git a/tests/test_own_tables_hold_no_view.py b/tests/test_own_tables_hold_no_view.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..906f04c6e684e2c1f3a87b911ec7f62ee63acc1d

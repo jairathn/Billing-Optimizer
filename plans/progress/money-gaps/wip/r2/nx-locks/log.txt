@@ -1,3 +1,37 @@
+a9d7e355ba9a7c91038d34b554eeed2c3c6c07e2 9553fdb91d7010e3db2e0dd73cd9c5b7c24815a8
+Ask: a total worked out from the remittances never counts a copy in silence [skip ci]
+
+A payer can send one remittance twice, or an older version of it. The pages
+count it once (transactions.superseded); a free query sums what it is told
+to, and nothing Ask read said that copies exist. A trial's question on all
+that insurers paid was answered too high.
+
+A query, or a document's query block, that reads remittances and leaves no
+copy out now carries how many copies are on file and what they come to, and
+how to leave them out. The words of the tables say so first, and name the
+columns there are (paid_units, not units): a test holds every name in them
+to a real column. On the serverless site a query is told that its copy of
+the store holds the claims behind the items only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9553fdb91d7010e3db2e0dd73cd9c5b7c24815a8 92fbb7ce56359c51c57c5c7631d96d176126bb12
+Ask: a plan is found by its insurer's name and its own [skip ci]
+
+People name a plan as the practice does: Aetna Maple, Anthem Blue Access,
+UHC Choice Plus. The insurer's name let every other word through, so such a
+question was answered with every plan of that insurer, of which only the
+first ten are named.
+
+A plan's own words come first now. The insurer is found in any words of the
+question, its line of business chooses between two plans of one name, and an
+insurer's general names (Blue Cross, health care) never choose a plan. Words
+no plan of the insurer has name the insurer alone, as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 92fbb7ce56359c51c57c5c7631d96d176126bb12 b6bca086faf267dfd2d25d360e48829c474a6884
 No step of an analysis is skipped, and none is stopped, because people save while it runs [skip ci]
 
