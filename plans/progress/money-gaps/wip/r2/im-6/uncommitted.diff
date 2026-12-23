@@ -1,5 +1,5 @@
 diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
-index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..938b72c774e138099a2ff76db251dd0f73ad1e43 100644
+index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..2bff035f4317aa78c1e64fb52f92b548e76cb421 100644
 --- a/plans/HANDOFF.md
 +++ b/plans/HANDOFF.md
 @@ -5,8 +5,7 @@
@@ -12,7 +12,7 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..938b72c774e138099a2ff76db251dd0f
  
  ## 00. Two sessions take turns (read this first, every time you resume)
  
-@@ -33,7 +32,114 @@
+@@ -33,7 +32,116 @@
    `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
    for the measure, takes about an hour more (`plans/tools/world3/README.md`).
  
@@ -88,12 +88,14 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..938b72c774e138099a2ff76db251dd0f
 +the two was judged, and one was a mistake of the map's, now fixed. Last, three fresh readers tried to break the newest changes by running
 +them: the home screen's turns held; Ask's guard and the save did not, and what they found is closed, each with a test.
 +
-+**The checks:** the whole suite (26,640 tests) in the four environments on the code of this release: 26,599 passed, 40 skipped and one that is
-+expected to fail on Python 3.13 with a recent SQLite, on 3.13 with the pinned libraries and on 3.12 with SQLite 3.45. On 3.11 with SQLite 3.40.0
-+the 433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. The two node
-+checks, the Insurers page's own check (217 values) and its layout in Chromium (16), and the privacy scans on the release tree: clean. A whole
-+analysis on the private copy gave the same items, amounts, states and events as release 3's code, with no failed step, and the map's own checks
-+of its lines and dollars against the store missed nothing.
++**The checks:** the whole suite (26,640 tests) in the four environments on the code of this release. On 3.13 with the pinned libraries and on
++3.12 with SQLite 3.45: 26,599 passed, 40 skipped and one that is expected to fail. On 3.13 with a recent SQLite the same but for one test, run on
++23 Dec: the day in the name of the API's own beta header (2026-07-01) was the day of an invented payment too, and the test took the header for a
++leak. It now leaves the header out, and its file was run again in all four environments (77 passed in each). On 3.11 with SQLite 3.40.0 the 433
++tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. The two node checks,
++the Insurers page's own check (217 values) and its layout in Chromium (16), and the privacy scans on the release tree: clean. A whole analysis on
++the private copy gave the same items, amounts, states and events as release 3's code, with no failed step, and the map's own checks of its lines
++and dollars against the store missed nothing.
 +
 +**Known, and left:**
 +- An insurer whose remittances never name the clinician: detection still reads its physicians' and its PAs' and NPs' payments as one price, so
@@ -128,7 +130,7 @@ index 3b099ea093ecd6fac9a1b8bc691e0df138959d57..938b72c774e138099a2ff76db251dd0f
  
  **Start here.** The owner answered every question of the block below on 22 Dec, and release 3 builds the answers. It goes to main as one
  commit once every check passed (the owner's rule: "Release when all checks pass"); /api/health says whether the server runs it. The next
-@@ -97,7 +203,7 @@
+@@ -97,7 +205,7 @@
    weekly check); a lump withheld after a reversal that carried nothing forward (two items for the first 35 days); a second lesion $10
    under its half beside a first one paid in full (closed).
  

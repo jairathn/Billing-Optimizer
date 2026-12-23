@@ -1,3 +1,13 @@
+5460477ec4713a98a6753316003712ac3b25aa18 b6bca086faf267dfd2d25d360e48829c474a6884
+Ask's money test: the API's own beta header is no payment's day [skip ci]
+
+test_nothing_patient_level_reaches_the_model searches all that is sent to the model for the days of its invented payments. The
+request carries the API's beta header too, whose name holds a day (2026-07-01). On 23 Dec 2026 that is the day of an invented
+payment as well (today less 175 days), and the test failed with nothing leaked. It now searches all but that header.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b6bca086faf267dfd2d25d360e48829c474a6884 1a7832de5a65136f618d73dc7f3e41fa135753ce
 Pressing Paid, Lost or Let go while an analysis saves neither holds the run nor loses anything [skip ci]
 

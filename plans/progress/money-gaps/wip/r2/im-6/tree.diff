@@ -8845,6 +8845,20 @@ index c392ff1b7ae294917493466ce4ef92312b942b2b..361386c44f67059c701370ee591778da
  def test_an_items_decision_log_out_of_reach_is_logged_and_the_rest_still_answers(site, monkeypatch):
      """CLAUDE.md: never catch an exception without logging it. When the decision log cannot be read just now (the route
      refuses: the store out of reach), the item still answers with the people's history, and the refusal is in the log."""
+diff --git a/tests/test_ask_money.py b/tests/test_ask_money.py
+index bbe44a8e71f44e1f2780fce21c44dbcf9a0c1d55..58b317c5da2a6a929ca5f9c93da9fe2880adf8c9 100644
+--- a/tests/test_ask_money.py
++++ b/tests/test_ask_money.py
+@@ -707,7 +707,8 @@
+         assert r.status_code == 200, r.text
+         results = tool_results(fake.sent)
+         assert len(results) == len(calls) and not any(err for err, _out in results), results
+-        seen = json.dumps(fake.sent)
++        # all that was sent but the API's own beta header: its name holds a day, which on 23 Dec 2026 was the day of a payment here too
++        seen = json.dumps([{k: v for k, v in sent.items() if k != "betas"} for sent in fake.sent])
+         leaked = [s for s in w.secrets if s in seen]
+         assert leaked == [], (host, leaked)
+         # each answer is built from the module's own fields: no item id, claim id, takeback reference, note or date key,
 diff --git a/tests/test_ask_privacy_sweep.py b/tests/test_ask_privacy_sweep.py
 index f981a10fcd6da05c11f77f07024df985c24b50ce..c15ae1808d6dc40ae789fd04b659149cc5468b77 100644
 --- a/tests/test_ask_privacy_sweep.py
