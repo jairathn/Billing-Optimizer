@@ -321,6 +321,191 @@ index 5095a0b500703fca67ca6a9af132a5a87dcc7136..32ab409cac7eb7b26d24a8998027bb68
  the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
  dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
  
+diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
+index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..45a4028be1d2d313ef30c01c6805ad86e189dddd 100644
+--- a/plans/HANDOFF.md
++++ b/plans/HANDOFF.md
+@@ -5,7 +5,7 @@
+ Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
+ plan, briefs and research.
+ 
+-Last updated: 23 Dec 2026, 17:30 UTC (the "Now" block: Ask answers better, and saving costs an analysis no step).
++Last updated: 23 Dec 2026, 23:55 UTC (the "Now" block: the rest of the owner's list).
+ 
+ ## 00. Two sessions take turns (read this first, every time you resume)
+ 
+@@ -32,7 +32,152 @@
+   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
+   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
+ 
+-### Now (23 Dec 2026, 17:30 UTC, session on `claude/epic-davinci-imb6tj`): Ask answers better, and nobody's saving costs an analysis a step
++### Now (23 Dec 2026, 23:55 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the owner's list
++
++**Start here.** The owner, 23 Dec: "Fix it all. Finish your to do list." The first half (the next block) is live since 17:15 UTC, as
++`f2461d21`. This is the second half, one commit on top. It changes the lists: detection's rules are 2.15 and the weekly check's are version 7.
++/api/health says whether the server runs it. The next session reads this block, then `plans/progress/money-gaps.md` on the work branch (its
++newest "Resume here").
++
++**What the lists hold now that they did not:**
++1. *Bills left wholly to the patient's deductible with Medicaid as the second insurer.* The owner's yes of 23 Dec. Listed at most at what
++   Medicaid itself usually pays for the service, where that is on file, and no word tells anyone to bill the patient. When Medicaid refuses
++   such a bill for a reason that can be corrected, the refusal is the item, at the same price.
++2. *A payment for several units short of the insurer's price for them.* One item a line, held to the insurer's own price for one unit times the
++   units, and only where that insurer has paid several units of the code in full before. What it often pays that way (a price for PAs and NPs,
++   a unit limit, a product's own price) is counted and not listed, and so are units past what the code itself holds (17003 holds 13).
++3. *A payment taken back in part that leaves the service short.* One item on the payment, for what is still missing, first insurers only.
++4. *A second insurer's refusal of the share the first one left,* where its remittance does not say that it answered second: a whole claim refused,
++   a "duplicate", a G2211. One refusal is one item: where the refused claim has an item of its own, that one holds the share.
++5. *A physician's visit paid at the price for PAs and NPs by an insurer that names no clinician,* told by the claim as sent. None on the private
++   copy today; the rule waits for the first.
++
++**What changed on what was listed:**
++- An expired item that a longer filing window may still cover says so, with its last day and how to find out, on its row, in its drawer, in a
++  filter, in the export and to Ask. It stays Expired: only a person can know which plan it is. `codes.LONGER_WINDOWS` holds the windows.
++- Nothing under a dollar is asked for. An item a person worked stays.
++- A price is never read from a second insurer's answer: it paid a share, not a price.
++- An item worth nothing whose answer is in is done. (Two stood on Work now, for $0.00.)
++- An expired item says on every page that nothing can be recovered, where the export and Ask still said to appeal. A second insurer's CO-22 after
++  the first one paid says to send the claim as second with the first one's remittance, not to look for the plan that pays first.
++- A claim that reached the payer too late names no day to act by on its row, in its panel, to Ask and in the export (desk.js `lostWhy`,
++  `api_chat.due_words`, `api.file_by_day`), the filing-date filter counts it as closed, and the Write-off policy page no longer counts it as
++  still appealable (`api_ema._expired_sql`; 19 items, $5,751 on the private copy). Its row counted down to an appeal nobody can win.
++- A takeback is settled by EMA's books (`once.correction_net`, kind `ema`) only where no takeback the remittances show of those payments is missing
++  there (`once._not_taken_back`). The books are compared as sums, remittance by remittance, never by counting the takebacks EMA shows: a payment
++  and its takeback posted as one amount, or both left out, are right too. Medicare paid claims again and withheld the same money on that very remittance (a PLB J1, a $0 check). EMA had
++  posted the payment and not the withholding, and 20 items ($1,003 on the private copy) said "EMA posted the takebacks" and were done. They
++  are Expired now: the money was taken seven months before, and Medicare's window to dispute it has closed.
++- A duplicate refusal leaves the list once the payment it repeats stands again.
++- Money given back after a takeback counts as recovered once, in however many payments it came.
++- A refused drug or skin substitute is worth every dose billed. It was worth one.
++- An insurer that paid as if it were first and took that back before the first insurer answered is still to be asked for its share.
++- Who & what and Payers & rates show what can still be asked for (Open) apart from what is past every date (Expired) and what is done or accepted
++  though nobody closed it. Each figure opens the list of its own items. Ask uses the same words, and the Overview's boxes and Progress leave
++  the same items out.
++- Today's plan, its batches, "Work what EMA wrote off", the claims never answered, Due in 30 days and the Calculator's open appeals count what
++  Work now holds, or what can still be asked for, and each button opens exactly the items its line counted (`insights._in_live`). They held
++  items already done, accepted or expired: of the biggest batch's 247 items, 73 needed work. Progress's two cards open the lists of
++  their own numbers too (the states `window_open` and `window_closed`, `api.STATE_FILTERS`), and every item to do is in one of them: one past
++  our own date and inside the insurer's limit was in neither (111 claims, $15,486 on the private copy).
++- A payment made twice of which the insurer has recouped one is no refund to send (`ema_checks._claims_unposted`). One recoupment explains one
++  payment. What EMA still lacks of the other is read from the line's balance (`ema_checks._held_since`): what the insurer left there against what
++  EMA holds, whatever day or number the takeback was posted under. Two independent readers went through this rule and the one above on 23 Dec;
++  what they proved is mended and held by a table of cases for each.
++- The insurer map (version 2): five mistakes that a second calculation of it found are mended. A second insurer's payment sent as if it were the first one's, or an
++  entry that takes another payment back, no longer takes a visit out of the year's money. A drug's doses count where the insurer writes its
++  modifier into the code's own field. A price that only the payments to known clinicians agree on rests on their patients alone. A visit listed
++  again on a claim stored long ago counts once. A second insurer's answer makes no price here either.
++- The Insurers page works on a phone, and the keyboard goes to the page after the password.
++- A run that was killed is counted once, whoever found it, and a run that failed leaves nothing half done for the next one.
++
++**What it measured** (the private world of 11 Dec; what was live, then this release):
++- Lines with money still recoverable that have an item or a person's decision (coverage by lines): 94.26%, then 95.03% (2,415 of 2,562,
++  then 2,410 of 2,536). That is past the owner's first 95, on this practice's data and by the weekly check's own rules. In dollars, where a
++  line has a size, 96.4%, then 96.5%. Still missed: 147 lines, $5,012, then 126, $4,825. (26 lines are no longer counted as recoverable:
++  nothing under a dollar is asked for.)
++- Work now with no sign of being settled (precision): 98.06%, then 98.08% (45 items with a sign, both times).
++- Work now: 2,665 items, then 2,690. New there: 24 payments for several units ($1,412), 11 bills for Medicaid as the second insurer ($680), 24
++  refusals of a second insurer, one payment taken back in part ($200) and three others. 38 left: 36 were worth under a dollar each or
++  nothing, one waits for the insurer, and one was a refund nobody should send. Of what the judges had read as right, everything stays but
++  two items of $0.90 each.
++- The first run of this code on a copy of the store the code before it had left: no failed step, nothing held, every self-check passed, and
++  the open list moved less than the levels of the "Big change after a release" box. 331 more items in all, most of them expired or done.
++  Detection takes about as long as before, with the same memory (1.68 GB at its peak).
++- The last mends came after this measure. On a copy of the live store they changed one item: a payment of $29 that EMA's books already hold is no
++  longer asked to be posted.
++
++**The checks:** the whole suite (28,700 tests) in the four environments on the code of this release. (The counts of the four runs.) On 3.11 with SQLite 3.40.0 the
++433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. Two
++independent readers went through the last fixes: what they proved is mended, each with a table of cases, and what they found and this release
++leaves is named below. The parts of those last two rules were broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a
++test now. 436 small worlds of one service paid two or three times, reversed and recouped, with every way of posting them in EMA, were run
++through this code and through the code before it: nothing that was right before is wrong now, and 39 are right that were wrong. A whole analysis
++on the private copy, started from the store the code before it had left: no failed step, nothing held, every self-check passed. The map worked
++out again by the independent check: no new difference. Every page was opened on that copy, and each of Progress's five cards opened the
++list of its own number. The docs tests and the privacy scans on the release tree: clean.
++
++**Known, and left:**
++- *Refused shares.* A payer that answers "as if first" with OA-23, pays one of two lesions and refuses the other as a duplicate: no item for the
++  second. A refusal of claim status 1 with CO-16 is listed only where EMA's reports are on file. Two next payers that both refuse give two items.
++  One plan that pays under two names of different payer groups reads as two payers. A whole refused claim whose first payer only EMA knows is
++  listed as the claim's own item, without an amount.
++- *Several units and rates.* A line put wholly on the patient is not held to the price (`detect.ON_PATIENT_RATE`, a switch held off: nobody can be
++  asked to pay more there). When a payer's usual amount moves so that a listed line is no longer short, no rule names why the item leaves and
++  the self-check keeps it. Four helpers still read second payers' amounts (`_type_clinicians`, `_sibling_size`, `_own_product_share`,
++  `_plan_amounts`). `_second_payers_answer` calls a payer's own reworked answer with reason 23 a second payer's share when a real second payer
++  answered later. `_own_product_amount` mixes the lines of PAs and physicians whose remittance names nobody. A refusal of a physician's visit by
++  an insurer that names no clinician is still sized at the lower price. A payment short of the price for one unit that its payer takes back
++  because another insurer comes first, and that the other insurer then pays, stays in Work now for its whole price (`archive_rules`, "Replaced
++  by a new answer"; it was so before). A line whose claim names a PA or NP and whose remittance leaves the units out can ask for about 15
++  percent too much. Lines of part of a unit, and units put on the patient (PR-204), are neither listed nor counted. Only 17003 holds a most
++  that one claim can bill (`codes.CODE_MAX_UNITS`).
++- *The weekly check.* It reads short payments of one unit only. It calls a payment missed that was taken back and paid again at half, the price of
++  a second procedure: its rule is wrong there, not the list. A supplement's shares after Medicare's corrected answer are on no list (few lines).
++- *The map.* A line whose claim as sent names nobody we know, paid 15 percent under the price, stands on its own row. Medicare's own payments differ
++  from its published fee by up to half a percent on a few rows (later corrections of cents, and the higher factor of some clinicians).
++- *Takebacks.* A remittance that takes part of a payment back names the claim, not the service: it is put on the payment or the answer that adds up
++  to it, a payment made again first (`Detector._place_takes`). Where none adds up, the part is put on the claim's largest payment (an overpaid
++  service of the claim explains it first), and the item's step says so. A service paid in two parts, one of them taken back whole,
++  can keep the short payment's item on the payment that is gone. Money given back in part makes the item smaller and counts as recovered when
++  the item closes. Results counts no takeback among the money recovered (`results.RETURN_CATEGORIES`), and the weekly check judges no takeback
++  a remittance names under its provider adjustments (PLB). Safe mode puts the items back, not the ledger's two tables. A take of a second
++  insurer's payment is counted on the Data tab, not listed. An item whose takebacks EMA posted, every one, and whose money a person then posted
++  again stays done and names the gap: the remittances say the insurer has the money, the books say it was paid (two services of one claim on the
++  private copy, $889). Whether such a gap should go to the owner's list is a question for the owner. EMA's postings are weighed for all services
++  of a takeback together, so one posted twice could hide another posted never. A payment short of the usual price, then a second payment, then
++  one takeback of both can ask for the first shortfall twice. An item a person worked on a payment the takeback is no longer counted on stays
++  beside the right services' items until the person closes it. `once.person_net` reads slowly where thousands of lines share one code and day.
++- *Medicaid second.* A whole claim Medicaid refuses without naming a service stays an item without an amount. A plan's name that does not say
++  Medicaid ("WellCare of Kentucky", "Molina Healthcare of Kentucky") reads as a commercial plan; this practice's EMA names all of its Medicaid
++  plans so. The list and the weekly check work out Medicaid's usual price each in its own way, and can differ by a little.
++- *Longer windows.* All marks today are Aetna's: its two years for a fully insured plan, commercial plans only (Aetna Medicare Advantage is left
++  out on purpose; the owner can decide). Not marked: an expired item with an A/R note RemitWatch could not read, or whose follow-up day in EMA
++  passed; one another product of the payer answered again; one already in the archive. An item found first after the shorter window closed is
++  never made for a rate question (`detect.RATE_SIGNALS`). Results counts a marked item as lost at the shorter window, and Today's quiet line and
++  the Write-off policy page say only "expired". On the Fees and takebacks tab a marked takeback shows its day only under All takebacks. Several
++  lines of one claim that are each short by less than a dollar are let go one by one.
++- *The figures.* On a phone the tables of Who & what and Payers & rates scroll sideways inside their own box. The Worklist's
++  filter "Window still open" and "Still appealable" on the figure pages go by our own target date, Progress's "Window open" by the last day the
++  money can be asked for. An item sent to the insurer whose last day has passed counts as a closed window. Today's follow-ups do not leave
++  out what the skin substitute policy holds (the policy is off). A duplicate refusal paid on a later remittance leaves the list with no
++  recovery recorded. A run that was killed on another machine is called dead after 3 hours and 10 minutes. The list under a figure shows "open" as the status
++  of an item the Worklist calls Done or Accepted. The type and payer boxes of the list under a figure on Payers & rates offer what the
++  page's own year and status hold. The EMA page's upper bound (`api_ema._upper_bound`) still counts items of any state. The panel counts
++  its place in a list with the owner's items, the line above the list without them.
++- *Payments not in EMA.* Of three equal payments of one line, one reversed by the payer itself and one more recouped, the reversed one is asked to be
++  posted even where the books already hold what the payer left (`ema_checks._final_word_gap` does not count a recoupment; it was so before). A
++  payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
++  earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
++  items for the one service (the first price and the new one).
++- *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
++  closed", and the filing date filter calls it closed, until the next analysis.
++
++**Next:**
++- The practice's contract fee schedules, when the owner has them: until then the app shows what is paid, not what was agreed.
++- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
++
++### Earlier on 23 Dec (17:15 UTC, same session): Ask answers better, and nobody's saving costs an analysis a step
+ 
+ **Start here.** The insurer map (the next block) is live since 05:40 UTC, as `4e372682`. This is the small release after it, one commit on
+ top. It changes no list, no amount and no state, and not the map's tables. /api/health says whether the server runs it. The next session reads
+@@ -195,7 +340,7 @@
+   answers in the tools it was asked 20 more: 15 right (9 of them could be clearer), 4 incomplete or misleading, 1 wrong. The second trial's
+   answers are being written there; then come the four environments, the comparison on the private copy and the scans.
+ - The owner's answer on the 11 bills left wholly to the patient's deductible with Medicaid as the second insurer (asked on 22 Dec; Claude
+-  recommended listing them). They are counted, not listed (`snb_medicaid_second_whole`).
++  recommended listing them). They were counted, not listed (`snb_medicaid_second_whole`; listed since the Now block's release, and the counter is gone).
+ - The practice's contract fee schedules, when the owner has them: until then the page shows what is paid, not what was agreed.
+ - Payments of several units short of the usual amount, and payments a payer took back in part: both counted, on no list (the next block).
+ - Detection for an insurer that never names the clinician (above).
+@@ -253,7 +398,7 @@
+ - *Second payers.* A CO-22 answer with service lines ("another payer pays first") reads as done, and the weekly check shows it. No item
+   where the first payer answered on paper only, where EMA holds the claim under another company's name, or where the claim was entered
+   again (the last two are counted). Medicaid as the second payer of a bill left wholly to the patient is counted, never listed: a
+-  question for the owner (snb_medicaid_second_whole: 11 lines, $688, on the private copy).
++  question for the owner (snb_medicaid_second_whole: 11 lines, $688, on the private copy; the owner's yes came on 23 Dec: the Now block).
+ - *A share the first payer pays itself, on an 835, after a biller billed it:* the item leaves the lists by a named route and does not
+   close as done. A share let go, then refused with its whole claim, comes back as a new item.
+ - *Procedures of one day.* A second procedure 3 to 5 percent under its half is not listed (HALF_BAND; the same before this release). A first
 diff --git a/plans/tools/ui/checks.js b/plans/tools/ui/checks.js
 index 2eaa86b33ba831cb8ba86884bbb443fc137b3c55..3c1728f5cd35237fbc4ff030e13261787be51159 100644
 --- a/plans/tools/ui/checks.js

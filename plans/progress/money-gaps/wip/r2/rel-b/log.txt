@@ -1,3 +1,9 @@
+f793d08c5873f3598cb5a2f6382fca2880ce5ff0 d0173c90caada0503c0e556dc7c5362076d54ab6
+The hand-over for the rest of the list: a draft [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 d0173c90caada0503c0e556dc7c5362076d54ab6 03a8ae33010423316cba38f6f85ca94093e35128
 What the two readers of the last fixes proved: books compared as sums, and claims filed too late off the policy page [skip ci]
 
