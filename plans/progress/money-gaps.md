@@ -58,6 +58,33 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 23 Dec, 16:15 UTC (release A in its last two test runs; release B merged and measured, its second readers at work)
+
+**The owner's newest word** is still "Fix it all. Finish your to do list." (23 Dec, 13:08 UTC). Told since: A about 17:30 UTC, B about 20:00
+UTC; 31 expired claims ($943) may be inside a longer window, not the 80 ($3,900) first estimated. No answer about GitHub's runners: do not use
+them without a yes.
+
+**Release A: `nx-locks` at 965e79ac** (the code of 30e317e6 and two more test files). 3.12 clean (26,684 passed), 3.11 clean but for the 433
+tests that need Connection.serialize; the pinned libraries: 226 of 227 groups clean at 16:15; 3.13 since 16:15 (`chain_nx_py3.sh`). Then, in order:
+`nx/checks.md` against the real figures, `nx/put_handoff_a.py`, commit on nx-locks, `docs5.sh` and `release_scan.sh`, `real_amounts_tree.py`,
+`make_release_a.sh`, the push, `plans/tools/poll_health.py`, a short report.
+
+**Release B: `rel-b`** holds release A's code and six branches: b-rates, b-second, b-windows, b-refused, b-map, b-pages. DETECT_RULES 2.15,
+AUDIT_VERSION 7, insurer_map.VERSION 2, SERVING_BUILD 22. Merge anything the builders or their second readers commit later, and nx-locks'
+last HANDOFF commit.
+- New today beside the plan below: `b-refused` (a next payer's refusal of the share the first payer left, on claims refused whole or sent as if
+  first: 23 more open items, $682), `b-map` (five mends of the insurer map its independent check asked for), a refused drug line sized at every
+  dose it billed (on rel-b itself).
+- The first whole analysis of the merged tree on the private copy (653daf58's parents): 25 payments of several units, $1,430; the 11 Medicaid
+  bills; one payment taken back in part, $199.55; 31 expired items marked; 144 items under a dollar let go ($96.90); no double listing.
+- The insurer map rebuilt with b-map's code: the check (`plans/tools/insurer_map/`, moved here from `im-7`) finds 9,652 rows agreeing and six
+  differences: four of Medicare's own prices within half a percent of its published fee, one price of 2024 read by hand and right, one run
+  record the private copy does not have.
+- Running: `measure.sh` of the merged tree against release 3's copy; 54 joint test files (`b4_py3`); the workflow `release-b-builders`, whose
+  second reader of b-rates has committed.
+- Then: the last merge, `once.sh` on it, four environments (about 2 hours alone), node checks, scans, `rb/handoff_block_b.md`,
+  `rb/release_msg_b.txt`, one signed commit on A's, the push, health, the final report.
+
 ## Resume here, 23 Dec, 13:35 UTC (the map is live; two releases in work: A, Ask; B, the rest of the list; session on `claude/epic-davinci-imb6tj`)
 
 **The owner, 23 Dec, about 13:08 UTC:** "Fix it all. Finish your to do list. How long will it take". Answered: about 7 hours for everything, in

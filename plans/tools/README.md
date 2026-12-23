@@ -49,3 +49,7 @@ Run anything that opens real data with `python3 -I`, in a private folder, and pr
   only; the research file stays outside the repository).
 - `ui/checks.js`: the UI checks of docs/DESIGN.md on a running site with invented data (never a live site).
   `ui/icons.py --write` or `--check`: the icon set in remitwatch/static/rw.css and icons.svg.
+- `insurer_map/check_insurer_map.py <store copy>`: works the insurer map out again from the store with SQL of its own and says where the two
+  differ (exit code 1 where no reason of the design explains it). `RW_TREE=<checkout>` names the code that built the map. Its tests lie beside
+  it: `RW_TREE=<checkout> python3 -m pytest -q plans/tools/insurer_map/test_check_insurer_map.py`. Patient data stays in the copy: it prints
+  ids, codes, counts and dollars only.
