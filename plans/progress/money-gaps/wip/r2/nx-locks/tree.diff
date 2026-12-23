@@ -77,7 +77,7 @@ index c66049a0439dedaeb7123c6d111b245a313d1e8a..d4fbe48d1dbec6896f0eede591bb47d7
      return flags.register(conn)
  
 diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
-index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9f8a0e213 100644
+index 5af7f653f51cb791d721232e862ffdd807a882b6..f64389f7ba99f442d331abbb373b6abfdd87b686 100644
 --- a/remitwatch/api_chat.py
 +++ b/remitwatch/api_chat.py
 @@ -122,6 +122,11 @@
@@ -176,7 +176,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
             "rising_reasons": reasons(rs.get("rising")), "falling_reasons": reasons(rs.get("falling")),
             "fixes_recorded": [{"kind": mk.get("kind"), "payer": mk.get("payer_group"), "days_ago": -(_days_left(mk.get("date")) or 0),
                                 "line_rate_before": (mk.get("before") or {}).get("line_rate"),
-@@ -843,12 +863,14 @@
+@@ -843,13 +863,19 @@
  
  def _cell(v: Any) -> str:
      """A cell as text, cleaned of what a maker cannot hold; a value a spreadsheet would run as a formula is kept as text."""
@@ -190,11 +190,17 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
  
  
 -def _blocks(args: dict) -> tuple[str, list[dict]]:
+-    title = _text(args.get("title") or "RemitWatch", 120, "A document's title") or "RemitWatch"
++def _title(args: dict) -> str:
++    return _text(args.get("title") or "RemitWatch", 120, "A document's title") or "RemitWatch"
++
++
 +def _blocks(args: dict, most: int = MAX_ROWS) -> tuple[str, list[dict]]:
-     title = _text(args.get("title") or "RemitWatch", 120, "A document's title") or "RemitWatch"
++    title = _title(args)
      blocks = args.get("blocks")
      if not isinstance(blocks, list) or not blocks or len(blocks) > MAX_BLOCKS:
-@@ -860,8 +882,8 @@
+         raise ToolError(f"A document needs 1 to {MAX_BLOCKS} blocks, as a list.")
+@@ -860,8 +886,8 @@
          if b.get("table") is not None:
              t = b["table"]
              cols, rows = (t.get("columns"), t.get("rows")) if isinstance(t, dict) else (None, None)
@@ -205,7 +211,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
              out.append({"table": ([_cell(c) for c in cols], [[_cell(v) for v in (r if isinstance(r, list) else [r])] for r in rows])})
          elif b.get("bullets") is not None:
              out.append({"bullets": [_cell(x)[:2000] for x in (b["bullets"] if isinstance(b["bullets"], list) else [b["bullets"]])]})
-@@ -872,6 +894,7 @@
+@@ -872,6 +898,7 @@
      return title, out
  
  
@@ -213,7 +219,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
  WIDE = 7           # columns an upright page holds: a document with a wider table is laid on its side
  LONG_WORD, LONG_CELL = 24, 48       # characters a column makes room for: a longer word is broken, a longer cell takes more lines
  
-@@ -946,11 +969,14 @@
+@@ -946,11 +973,14 @@
  
  
  def _xlsx(title: str, blocks: list[dict]) -> bytes:
@@ -229,7 +235,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
      for b in blocks:
          if "heading" in b:
              heading = b["heading"]
-@@ -966,8 +992,20 @@
+@@ -966,8 +996,20 @@
              for i, c in enumerate(cols):
                  longest = max(map(len, (c, *(r[i] for r in rows if i < len(r)))))
                  ws.column_dimensions[get_column_letter(i + 1)].width = 2 + min(LONG_CELL, longest)
@@ -250,7 +256,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
      buf = io.BytesIO()
      wb.save(buf)
      return buf.getvalue()
-@@ -1050,12 +1088,27 @@
+@@ -1050,12 +1092,27 @@
  
  LIST_COLUMNS = ["Finding type", "Category", "Payer", "Code", "Service", "Flags", "Amount", "State", "Act by", "Last day",
                  "Date of service", "Claim ID"]
@@ -281,7 +287,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
      The rows go into the file only; the model is told how many and their dollars, never the rows."""
      if not isinstance(flt, dict):
          raise ToolError("A list block takes the Worklist's filters, as list_items does.")
-@@ -1078,13 +1131,23 @@
+@@ -1078,19 +1135,31 @@
          own, legal = str(it.get("next_deadline") or it.get("appeal_deadline") or "")[:10], str(it.get("legal_deadline") or "")[:10]
          act = _api().file_by_day(it, today, own=it.get("next_deadline")) or own
          return [act, legal if act == own or legal >= act else act]
@@ -309,7 +315,16 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
  
  
  def tool_document(args: dict, ctx: dict) -> dict:
-@@ -1105,33 +1168,43 @@
+     files = ctx["files"]
+     fmt = _word(args.get("format"), MAKERS, "Make a docx, xlsx, csv or pdf.")
+-    if len(files) >= MAX_FILES:
++    name = (re.sub(r"[^A-Za-z0-9 _-]+", "", _title(args)).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
++    before = next((i for i, f in enumerate(files) if f["name"] == name), None)          # (a file made again takes the first one's place)
++    if len(files) >= MAX_FILES and before is None:
+         raise ToolError(f"At most {MAX_FILES} files a question.")
+     raw = args.get("blocks")
+     if not isinstance(raw, list) or not raw or len(raw) > MAX_BLOCKS:
+@@ -1105,33 +1174,43 @@
          if size["rows"] > most or size["cells"] > DOC_CELLS:
              raise ToolError(f"A {fmt} file here holds at most {most:,} table rows and {DOC_CELLS:,} cells in all, and this one "
                              "would hold more. Ask for fewer blocks or rows; a CSV or a workbook holds the most.")
@@ -359,10 +374,18 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
      try:
          data = MAKERS[fmt](title, blocks)
      except ToolError:
-@@ -1147,19 +1220,22 @@
-     name = (re.sub(r"[^A-Za-z0-9 _-]+", "", title).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
-     files.append({"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")})
+@@ -1144,22 +1223,28 @@
+         raise ToolError(f"The {fmt} file could not be made from these blocks: try fewer or shorter ones, or another format.") from None
+     if len(data) > MAX_FILE_BYTES:
+         raise ToolError("That document is too large; make a shorter one.")
+-    name = (re.sub(r"[^A-Za-z0-9 _-]+", "", title).strip().replace(" ", "_")[:60] or "RemitWatch") + "." + fmt
+-    files.append({"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")})
      out: dict = {"made": name, "format": fmt, "bytes": len(data)}
++    file = {"name": name, "mime": MIMES[fmt], "b64": base64.b64encode(data).decode("ascii")}
++    if before is None:
++        files.append(file)
++    else:
++        files[before], out["takes_the_place_of"] = file, name
 +    if fmt == "pdf":            # (a person who asks for one page is told when it is three)
 +        from pypdf import PdfReader
 +        out["pages"] = len(PdfReader(io.BytesIO(data)).pages)
@@ -389,7 +412,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
      if lists or wrote:
          # figures the server wrote that the model never saw: the blind spot beside them, as the Worklist's banner says it
          bl = _blind_spot(ctx)
-@@ -1309,7 +1385,8 @@
+@@ -1309,7 +1394,8 @@
              "Any question on an insurer, a plan, a contract, a price or a payment gets an answer: insurers first, then a "
              "query over the map's tables (imap_plans, imap_cells, imap_lines) and lines, claims and transactions (lines has "
              "claim_key and transaction_key). What a contract says is not on file: say so in one sentence, and give what was "
@@ -399,7 +422,7 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
              "What the tools hold: the claims with money to recover (count, group, list_items: the Worklist); one item in "
              "full, or what a reason code means (item); Today, the Data tab and the Alerts page (today, health, alerts); a "
              "payer's rules and the Faxes page (payer_rules); every clinician's production and collections by month of "
-@@ -1335,10 +1412,15 @@
+@@ -1335,10 +1421,15 @@
              "A question may start with the screen the person is on, in brackets; 'this screen' or 'this item' means it.\n"
              "When the person asks for a report, a summary, a document, a spreadsheet or a file, gather the figures with "
              "the tools, then call make_document once: Word unless they ask for another format, with 3 to 5 sentences on what "
@@ -407,8 +430,8 @@ index 5af7f653f51cb791d721232e862ffdd807a882b6..c1cea738c5f548afdb7add4136f02ee9
 -            "with its main point and what is in it, in one or two sentences.\n"
 +            "matters most first, then the tables as insurers, list or query blocks, which the server writes. A length they set "
 +            "comes first: for one page make a PDF, whose pages the tool counts, with a short table of the rows that matter in "
-+            "place of the full ones, and make it again if it came out longer. Then answer with its main point and what is in "
-+            "it, in one or two sentences.\n"
++            "place of the full ones, and make it again under the same title if it came out longer: it takes the first one's "
++            "place. Then answer with its main point and what is in it, in one or two sentences.\n"
              "When a tool's answer carries blind_spot, a feed is behind: say so beside the figure, in one sentence with the "
              "dollars the site cannot check, as every page's banner does.\n"
 +            "Say the same things of every item, code or insurer you name, or look them up first: what is said of one alone reads as "
@@ -2874,7 +2897,7 @@ index 1897ad65ce7f464a322dfa012b9b36a7946b7224..4f24f2960e9b62e78c735e26477dcc05
 +        assert all(col in have[t] for t, col in joined if t in have), (table, joined)
 +    assert "paid_units" in ask_query.TABLES["lines"]
 diff --git a/tests/test_chat.py b/tests/test_chat.py
-index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..ab88c48e740e5f7993bdaa65c5287b214e482018 100644
+index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..5c2fb91873580405c6cd8454162803e9dd08ba2a 100644
 --- a/tests/test_chat.py
 +++ b/tests/test_chat.py
 @@ -24,9 +24,8 @@
@@ -2931,11 +2954,11 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..ab88c48e740e5f7993bdaa65c5287b21
 +    _out, results = _document(site, "docx", BLOCKS)
 +    assert "pages" not in results[-1][1]
 +    said = site.chat.system_prompt()
-+    assert "for one page make a PDF, whose pages the tool counts" in said and "make it again if it came out longer" in said
++    assert "for one page make a PDF, whose pages the tool counts" in said and "make it again under the same title if it came out longer" in said
  
  
  @pytest.mark.parametrize("fmt,blocks", [("docx", []), ("xlsx", [{"paragraph": "no table"}]), ("csv", [{"heading": "x"}]),
-@@ -1439,6 +1466,83 @@
+@@ -1439,6 +1466,100 @@
      assert "Spoke with ZYXBOURNE paid in EMA" in xml
  
  
@@ -2952,6 +2975,23 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..ab88c48e740e5f7993bdaa65c5287b21
 +    conn.close()
 +    site = serve(monkeypatch, tmp_path, "server", db, None)
 +    return types.SimpleNamespace(**vars(site), ids=ids)
++
++
++def test_a_file_made_again_takes_the_first_ones_place(site):
++    """One page asked for, three made, so it was made again: both files stood under the answer, by one name."""
++    ctx: dict = {"files": []}
++
++    def make(title, words, fmt="pdf"):
++        return site.chat.run_tool("make_document", {"format": fmt, "title": title, "blocks": [{"paragraph": words}, TABLE]}, ctx)
++    first, again = make("Five things", "Long. " * 900)[0], make("Five things", "Short.")[0]
++    assert first["pages"] > 1 and again["pages"] == 1 and "takes_the_place_of" not in first
++    assert again["takes_the_place_of"] == again["made"] and [f["name"] for f in ctx["files"]] == ["Five_things.pdf"]
++    assert len(base64.b64decode(ctx["files"][0]["b64"])) == again["bytes"]
++    # another title or another format is another file, up to the most a question makes; one more is refused, one made again is not
++    assert not make("Five things", "Short.", "docx")[1] and not make("Another", "Short.")[1]
++    out, err = make("A fourth", "Short.")
++    assert err and "At most 3 files" in out["error"] and len(ctx["files"]) == site.chat.MAX_FILES
++    assert not make("Another", "Shorter.")[1] and [f["name"] for f in ctx["files"]] == ["Five_things.pdf", "Five_things.docx", "Another.pdf"]
 +
 +
 +def _words_and_tables(data: bytes) -> tuple[list[str], list[list[list[str]]]]:
@@ -3019,7 +3059,7 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..ab88c48e740e5f7993bdaa65c5287b21
  @pytest.mark.parametrize("kind", HOSTS)
  def test_the_documents_listed_items_are_the_worklists_own_count(kind, world, monkeypatch, tmp_path):
      """The model was told a list block's items with a query block's rows added (6 + 2 = 8 against the Worklist's 6), and
-@@ -1850,10 +1954,28 @@
+@@ -1850,10 +1971,28 @@
      assert [(m["month"], m["answered_lines"], m["denied_lines"], m["line_rate"], m["dollar_rate"]) for m in months] == \
          [(m["month"], m["answered"], m["denied"], m["line_rate"], m["dollar_rate"]) for m in want]
      assert got["denials"]["definition"] == page["denials"]["definition"]

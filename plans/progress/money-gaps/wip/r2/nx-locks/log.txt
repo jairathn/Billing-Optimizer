@@ -1,3 +1,13 @@
+10294a4dd38951b2c09052ca1b5e86ae55aef1c1 350fd69fa2f88aaebc54efc7ff61fd3d5aac1a4d
+A file made again in one answer takes the first one's place [skip ci]
+
+Asked for one page, Ask makes a PDF, reads how many pages it came to and makes it again with less. The person then had two files of one
+name, and the third try used up the last of an answer's files. A file with the same title and format as one already made now takes its
+place, and the tool says so. The limit on files counts names, not tries.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 350fd69fa2f88aaebc54efc7ff61fd3d5aac1a4d a9d7e355ba9a7c91038d34b554eeed2c3c6c07e2
 Ask: what a trial of 24 questions got wrong is answered by its tools [skip ci]
 
