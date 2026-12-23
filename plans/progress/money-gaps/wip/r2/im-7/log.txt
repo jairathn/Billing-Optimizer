@@ -1,8 +1,675 @@
+c25a9c0e0b8bf3ae545847877ee97dc331836686 498ff775e90b715e1dafb86af35d937caf8faf83 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+Merge branch 'nx-locks' into im-7: the insurer map as it is live [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+30e317e6c79fb70f78c4891c112862b81a0c0b6c 2efe3d136eeadaa64e3eaaf1d7139a71a331db3c
+Ask: a table's words name another table's column with its table [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2efe3d136eeadaa64e3eaaf1d7139a71a331db3c 63bc6137314ec0ee82b083873c2ae62af8722696
+Ask: the rest of what its third trial showed [skip ci]
+
+- Denials by payer: each payer's own months, every payer of the page's table, and the smaller ones left out counted.
+- Dollars in a workbook look like dollars and stay numbers.
+- What "lost" counts is said beside it; the lists say what their dollars are, the patient's part in them.
+- The instructions: a gain in its two parts, what still can be asked for beside what no longer can, a longer window an item names.
+- The tests look for a patient's day in all the model was sent but the API's own switches, whose names end in a day.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+63bc6137314ec0ee82b083873c2ae62af8722696 a3fd031d951e6cf8a0f7cfa7edbf32ed37004063 70aa6343fab6190b2927f48dcf932e239a89b331
+Merge commit '70aa6343fab6190b2927f48dcf932e239a89b331' into nx-locks
+
+70aa6343fab6190b2927f48dcf932e239a89b331 5460477ec4713a98a6753316003712ac3b25aa18
+Handoff: the insurer map's own pages and a wider Ask are live [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a3fd031d951e6cf8a0f7cfa7edbf32ed37004063 a9bfe18216790253f064160b7a18519c1f7ad02c
+Ask's insurers tool, answers to the third trial: a gain with its two parts, whose year and whose payments, and every price in one view [skip ci]
+
+- Every gain is given with what the insurer and what patients would pay of it, also over several plans and in documents.
+- A price read from a price list says how many payments of the plan's own stand behind it, year by year, and a change since last year says
+  when it is the price list's. A questions' sum says of which years its services are.
+- "Changes" says which years it compares, how many prices of how many it could compare, and what had no year before.
+- New view "prices": the prices of every plan in one ranking (by percent, gain, change or money), with what is left out counted.
+- The table of all prices says what its units and dollars are of; what it lacks is told apart by reason (too few payments, no one price,
+  no clinician named).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5460477ec4713a98a6753316003712ac3b25aa18 b6bca086faf267dfd2d25d360e48829c474a6884
+Ask's money test: the API's own beta header is no payment's day [skip ci]
+
+test_nothing_patient_level_reaches_the_model searches all that is sent to the model for the days of its invented payments. The
+request carries the API's beta header too, whose name holds a day (2026-07-01). On 23 Dec 2026 that is the day of an invented
+payment as well (today less 175 days), and the test failed with nothing leaked. It now searches all but that header.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a9bfe18216790253f064160b7a18519c1f7ad02c 5a30bb5a336b95bc3a94db512cdaa8a534cf116b
+The operating guide says what Ask says beside a figure now [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5a30bb5a336b95bc3a94db512cdaa8a534cf116b 9acb941b684c8c954dd7b54158b48d73136a4d87
+Ask: what the second trial got wrong outside the insurers tool, and what expired is said beside what is left [skip ci]
+
+Two trials put questions to Ask's tools and instructions on invented data and on a private copy; every answer was read against the
+rows. What was wrong or read wrong, and is answered here:
+
+- What expired is said beside what is left to work: count and group give it for Work now, and Who & what and Payers & rates give it as
+  a part of their open money (nobody closed it, so it counts as open there). An answer called all of it money still to chase.
+- A payer's refusals come with the months they are of, and with those of the last 12 full months apart: two years' refusals were
+  printed under a heading of 12 months.
+- The Results tab's figures can be asked for one part at a time: the whole is long, and one question read it three times.
+- A file is announced with all its table rows, and a query's heads read as words.
+- An owner's question is called the owner's everywhere, never Work now.
+- A contract question's amount is told with its two prices, so that the insurer's usual price is not taken for what it paid.
+- An allowed amount is told as what the insurer allows, the patient's part in it, never as what it paid.
+- A query over the map's prices says whose payments they rest on; a report's prices come from the server's own tables.
+- That a payer has no fee or no takeback is an answer, not a failure; where EMA's months are not on file, the tool names the one that
+  has the insurers' payments.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9acb941b684c8c954dd7b54158b48d73136a4d87 10294a4dd38951b2c09052ca1b5e86ae55aef1c1
+Ask: what a second trial got wrong about insurers is answered by the insurers tool [skip ci]
+
+A Sonnet-level model answered 20 more questions about an invented practice: 15 right (9 of them could be clearer), 4 incomplete or
+misleading, 1 wrong. What came from the insurers tool:
+- An insurer's name that fits several plans was refused. It gives each plan's own figures now, and with a code or a service what they come
+  to together.
+- How many payments a price rests on is said with its year ("22 of 22 payments for services of 2026"), and for a price list's price that
+  they are every plan's on it. The units and the dollars of the 12 months say so in their names.
+- A percent stands under what it is of: where a price is held to the practice's own charge, the report's column of Medicare's fee gives
+  the percent of that fee, and the note says the rest.
+- A price read in the year before stands beside that year's fee, not this year's.
+- "What changed" says of an insurer with no payments last year whether its prices were one amount all this year, and between which months.
+  Medicare is no longer among those nobody can tell.
+- One code at every insurer names what is paid to insurers too small for a row, and gives the lowest and highest price of the other ways it
+  is billed.
+- A code that was only ever paid as several units at once says so, instead of "0 payments".
+- The one table of every price has a second one: what is not in it, and why.
+- The words for the comparison ("Medicare's fee, or your own charge where that is lower") are in the answer, and so is that an allowed
+  amount includes the patient's part.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+10294a4dd38951b2c09052ca1b5e86ae55aef1c1 350fd69fa2f88aaebc54efc7ff61fd3d5aac1a4d
+A file made again in one answer takes the first one's place [skip ci]
+
+Asked for one page, Ask makes a PDF, reads how many pages it came to and makes it again with less. The person then had two files of one
+name, and the third try used up the last of an answer's files. A file with the same title and format as one already made now takes its
+place, and the tool says so. The limit on files counts names, not tries.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+350fd69fa2f88aaebc54efc7ff61fd3d5aac1a4d a9d7e355ba9a7c91038d34b554eeed2c3c6c07e2
+Ask: what a trial of 24 questions got wrong is answered by its tools [skip ci]
+
+A Sonnet-level model answered 24 questions on an invented practice: 8 right, 13 unclear, incomplete or misleading, 3 wrong. Most of it came
+from what the tools said. Each is answered with a test that failed before:
+
+- An insurer whose remittances give no allowed amount is named as one whose prices nobody can know, never as one that paid nothing.
+- A percent says what it rests on (its codes and payments, thin ones in words), what it is of, and the flat percent a plan's prices sit at.
+  A change since last year says how many of the prices it can be read for, and whose cannot. Too few payments: how many, and where they are.
+- One table of every price of every plan, to sort in a spreadsheet, up to what the file holds. A payment gives its day.
+- A list in a file is headed with its name, what it was narrowed to and what it comes to, in plain words (no CONTRACT_RATE_GAP, no
+  work_now; the owner's questions are never "Work now"). Two lists are never one figure. An item's row names its clinician and office.
+- A workbook keeps the paragraphs and bullets on a sheet of notes. A PDF says how many pages it has.
+- A payer's denial counts say which months they are of. One payer's payments by month: the query is given.
+- An item's steps are all there, as in its panel. A short payment is the usual rate less what the payer allowed (it read "less what it
+  paid"); a contract question's figure is explained as the gap to Medicare's fee. One request that lists every claim of a code says to mark
+  each of them as sent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a9d7e355ba9a7c91038d34b554eeed2c3c6c07e2 9553fdb91d7010e3db2e0dd73cd9c5b7c24815a8
+Ask: a total worked out from the remittances never counts a copy in silence [skip ci]
+
+A payer can send one remittance twice, or an older version of it. The pages
+count it once (transactions.superseded); a free query sums what it is told
+to, and nothing Ask read said that copies exist. A trial's question on all
+that insurers paid was answered too high.
+
+A query, or a document's query block, that reads remittances and leaves no
+copy out now carries how many copies are on file and what they come to, and
+how to leave them out. The words of the tables say so first, and name the
+columns there are (paid_units, not units): a test holds every name in them
+to a real column. On the serverless site a query is told that its copy of
+the store holds the claims behind the items only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9553fdb91d7010e3db2e0dd73cd9c5b7c24815a8 92fbb7ce56359c51c57c5c7631d96d176126bb12
+Ask: a plan is found by its insurer's name and its own [skip ci]
+
+People name a plan as the practice does: Aetna Maple, Anthem Blue Access,
+UHC Choice Plus. The insurer's name let every other word through, so such a
+question was answered with every plan of that insurer, of which only the
+first ten are named.
+
+A plan's own words come first now. The insurer is found in any words of the
+question, its line of business chooses between two plans of one name, and an
+insurer's general names (Blue Cross, health care) never choose a plan. Words
+no plan of the insurer has name the insurer alone, as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+92fbb7ce56359c51c57c5c7631d96d176126bb12 b6bca086faf267dfd2d25d360e48829c474a6884
+No step of an analysis is skipped, and none is stopped, because people save while it runs [skip ci]
+
+An analysis fills small tables of its own (temporary ones) in about a hundred places. Python opens a transaction before each of those
+writes, and before a write of many rows that turns out to have none. From its next read on the analysis then saw the store as it was
+at that moment, and as soon as a person saved anything, its own next write was refused at once ("database is locked"). The steps for
+denials in EMA, payments never posted and payments rarely made were skipped that way (and their items put back, or the whole run held),
+and the Results tab could lose its denials.
+
+store.Connection, the store's connection on a server for the analysis and the site: a write that puts nothing in the store leaves no
+transaction behind. A transaction that was open before stays open.
+
+Tests: somebody saves after every statement of the analysis, the insurer map, the self-audit and the Results figures; they find what they
+find on a quiet day and log no error.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b6bca086faf267dfd2d25d360e48829c474a6884 1a7832de5a65136f618d73dc7f3e41fa135753ce
+Pressing Paid, Lost or Let go while an analysis saves neither holds the run nor loses anything [skip ci]
+
+Three fresh readers tried to break the last changes; one found these in the save, by running it:
+- A person's Paid, Lost or Let go saved while the run decided the states read as "both open and closed" to the self-check, which held the
+  whole run and put the older list back for everyone. The item's state is decided once more after the save, and the check leaves out what a
+  person changed after the run read the items: the next run judges it.
+- An item's history, faxes and reports moved to its new id before the items were saved. A run stopped or killed in between left the item it
+  still listed with none of them, and the next run could close again what a person had put back to work. They move with the save now; the
+  states read them under the old id.
+- A fax begun while the save worked, for an item whose id changed in that run, ended on no item, so the same appeal could go out twice. The
+  run saves nothing then, and the next one knows of the fax.
+- A press with no note no longer wipes the note of the review it lands on.
+- Two more writes from an old view of the store were refused as "database is locked" once anybody had saved something: the checks' record of
+  what left the list, and the state decided again.
+Another reader found the Calculator's surgery-center view failing in a new practice's first weeks: its months now end where they begin.
+
+Each with a test that failed first.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1a7832de5a65136f618d73dc7f3e41fa135753ce 3aa1d3ba7d056d63d9523323776c2016c1799317
+Ask: no join gets past its guard glued to a number, and no copy of a typed note goes to the model [skip ci]
+
+The servers' SQLite reads 0x1NATURAL as a number and the join's word, where the guard read one word: such a join compares
+and gives columns Ask withholds, and SQLite reports none of it. A query that holds either word, alone or inside a name, is
+now refused. Newer versions of SQLite refuse the text themselves, so the test reads it on the store first.
+
+Three smaller ones, all older than the insurer map: a note people type is withheld where names are hidden, but the store says
+it again in the sentence of an item let go, lost, done or sent, in the decision log, a report's record, a spot check and what
+an Undo puts back; an 837's plan group was readable where the remittance's is not; and an export's file name was readable in
+the tables that link lines. The item tool now quotes no note either: a person can type a name the store does not hold.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3aa1d3ba7d056d63d9523323776c2016c1799317 1e7e66716351dac512cd877991b077763ed95caa
+Ask: the first questions are whole inside their buttons [skip ci]
+
+Two of the four questions the box offers ran out of their buttons, on a phone three of them. The browser check now opens the
+box at both widths.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e7e66716351dac512cd877991b077763ed95caa 17e37e9c61759306be70c7f91b4f0478154ad874
+People who open the site in the same second no longer wait for each other [skip ci]
+
+Every request for Today worked the same figures out for itself, all at the same time: on a copy of a real store four at once
+took 17 to 40 seconds, a dozen over 100, one alone 1.2. One is now worked out at a time, and everyone who asked before it
+began takes its answer; an answer begun before the question is never given. The Insurers page's answers take turns too
+(four at once: 11 seconds before, 0.6 now).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+17e37e9c61759306be70c7f91b4f0478154ad874 0e167de840987839671eed6160231bbc14e63270
+The insurers page: a code is never broken in two, and nothing sticks out of a laptop's or a phone's screen [skip ci]
+
+On a laptop the code column of a plan's page broke "99214" into two lines, and the sentence of a plan with no one price
+pushed the table for one code past the edge of the page. Every view is now drawn in Chromium at both widths by a test.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0e167de840987839671eed6160231bbc14e63270 a49a39dc667c2cfff224dda70e318e1658249860
+Seven small rules of the map are each held by a test, and ARCHITECTURE says how the save keeps what people change [skip ci]
+
+A code's patients are the year's; the amounts of a code last paid the year before are that year's; an insurer's change
+counts a plan that has no percent; the lines beside an insurer's figure are the year's. Each was broken on purpose and
+is noticed now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a49a39dc667c2cfff224dda70e318e1658249860 a1b9aa6810283b7d8be0688b78eed33df4a6d19b
+A change a person saves while an analysis runs is kept, whatever the run is doing [skip ci]
+
+The save read every item in the store as it stood when a table of the run's own was last filled, decided the
+states (over a minute on a large store), and wrote every item again: a status and a note saved in between were
+written over, and only the line in the item's history was left. Now the save reads the store as it is, and
+looks at what people write on an item once more right before it writes, with the store taken for those seconds
+only: what they changed stands, on the item or on the one its money moved to, and the next run judges it. Where
+the run would drop the very item a person just changed it saves nothing, and the next run reads the change.
+
+Also: the page and the accounting say what "all the claims were paid" leaves out, the sheet's own half names a
+fee that is not on file, and the Medicare percent's test follows the prices now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a1b9aa6810283b7d8be0688b78eed33df4a6d19b f440ec1a18311ef084cfd484568777fc4787d6f0 5b1642acff2a4b01e243b3e4683d86bc3a3e34d9
+Merge branch 'im-6' into im-ask [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f440ec1a18311ef084cfd484568777fc4787d6f0 c9b2abb5d50ff02d3859f858b3143357942dd994
+Ask's query knows the map's new column, and the privacy sweep reads a map with rows in it [skip ci]
+
+The map's build gained a column (what services of an earlier year were allowed) and no longer keeps a row for small plans that
+no fold can bring to 11 patients. The first is named to the model. The second left the sweep's map empty, so twelve planted
+patients now stand behind its plain visits: their names are looked for in every answer, and the map names their plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5b1642acff2a4b01e243b3e4683d86bc3a3e34d9 edcc79e1a16107338bd91397255bac89c2b78fc2
+The gain after a price change is of the price now; small plans of one kind are of that kind; a killed cycle owes no second analysis [skip ci]
+
+- What another price would bring: services still allowed last year's price in the months shown count at this year's first, so
+  that a cut in January is not shown as a gain that is partly the cut itself. The percent uses the same sums. The page, Ask, the
+  sheet and the documents say it in the same words.
+- An insurer's small plans of several lines of business have the kind they all share, so "Raise the rates" leaves out no money
+  the Insurers page counts.
+- The analysis is marked as done as soon as it is saved, before the map and the provider tables are made from it.
+- "Every line accounted for" names the claims that were paid another amount than their lines add up to.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c9b2abb5d50ff02d3859f858b3143357942dd994 70369ab491d94cd5cd753b7ff64f13c626bf0db7 edcc79e1a16107338bd91397255bac89c2b78fc2
+Merge branch 'im-6' into im-ask [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+70369ab491d94cd5cd753b7ff64f13c626bf0db7 27c29eac38c059bb27579e7f8cf2adb4f9ba24d5
+A document's tables keep their words whole: each column is as wide as what it holds [skip ci]
+
+Every column was as wide as the next, so a Word file broke "commercial", "Physician" and "Established" in the middle, on the
+meeting sheet an insurer is handed too, and a row could run over two pages. A column now holds its longest word and the rest
+of the page goes to the longest cells; a row stays on one page; a table's text is smaller, its heads bold in Word. PDF uses the
+same widths, and a workbook's columns are as wide as their figures, under heads that stay in view. A Word file of 5,000 rows is
+made in 2 seconds instead of 8.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+edcc79e1a16107338bd91397255bac89c2b78fc2 38a2a207333d4a7c66ba053a1b65cc0b10eb5a70 6570e13226f3958a2fd2a9e3d64e4cd560afdf5a
+Merge im-build: the map counts a payment answered twice once, and keeps payer groups of many companies apart [skip ci]
+
+The build's answers to its review (B1 to B8), and how much of a row's money was allowed at an earlier year's price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+38a2a207333d4a7c66ba053a1b65cc0b10eb5a70 5f9883ed0d4c79baaa20e026a1c7ce939c21bffa 27c29eac38c059bb27579e7f8cf2adb4f9ba24d5
+Merge im-ask: Ask answers any question on an insurer, a contract, a price or a payment [skip ci]
+
+With the page's words of the first box: the insurers nothing is known of yet, and the prices held to the practice's own charge, which the
+list's table in a document says as well.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6570e13226f3958a2fd2a9e3d64e4cd560afdf5a 3c9770d9e185cce9cb5d9f220c7c06453ae0cee4
+The map: how much of a row's money was allowed at an earlier year's price
+
+Where an insurer changed a price inside the 12 months, the row's money is allowed at two prices, and today's ratio on
+all of it says too much after a cut and too little after a raise. Each code row now keeps, of what the year allowed,
+the part that services of a year before the price's own were allowed (year_older_cents): $4,000.00 of $6,800.00 for 40
+visits at $100.00 in October and 40 at $70.00 in March. 0 on a row with no price. The pages do not read it yet.
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+27c29eac38c059bb27579e7f8cf2adb4f9ba24d5 83649d0138433fdb0ea48ed1991a7697b24757d9
+The docs say what Ask gives on insurers: every price with what it rests on, and reports the server writes [skip ci]
+
+README, ARCHITECTURE and OPERATIONS no longer say that Ask leaves out a price on few payments or patients. They say how to ask
+for a report or an insurer's meeting sheet, that what a contract says is not on file, and which other models can be named, with
+what one of them asks of the Anthropic account. .env.example's words on what Ask is sent were older than the owner's decision
+of 7 Dec 2026 and now match it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+83649d0138433fdb0ea48ed1991a7697b24757d9 08e4d9f2b3f3fc27794c6e01b2d9451ebf620360
+Ask answers any question on an insurer, a contract, a price or a payment, and makes a report with the server's tables [skip ci]
+
+The instructions send such a question to the insurers tool first, then to a query over the map's tables and the remittances.
+What a contract says is not on file: Ask says so in one sentence and gives what was paid. A report or a summary is a Word
+document unless another format is named, with what matters most first and then tables the server writes.
+
+- Two newer models can be named in REMITWATCH_CHAT_MODEL and are asked as the default is, with the same fallback. The default
+  and its effort stay.
+- A question's instructions and tools are worked out once, not at every call to the model. The instructions name today, so a
+  question asked just before midnight ran its later calls with another day in them, and the newer models refuse that.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3c9770d9e185cce9cb5d9f220c7c06453ae0cee4 c11906f8ca0afcf4d31222412109dfbca1c1ca7c a18c13015b3f622d7577679f9443ad40a6630bbc
+Merge im-6: the map's record of a killed build, the reader's and the pages' answers to their review
+
+Three conflicts: the words of two fields of SHAPES side by side (few_patients as here, amounts as there), the hand
+counting's plan answer (the spread's year from there, no questions where a plan has no price list from here) and the
+imports of the build's tests. The answers were written again: only what this branch changed differs. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5f9883ed0d4c79baaa20e026a1c7ce939c21bffa a18c13015b3f622d7577679f9443ad40a6630bbc
+Ask opens with a few questions to press, on the Insurers page about insurers [skip ci]
+
+The owner's words of 22 Dec ("a chatbot with full data access ... that can quickly generate reports or summaries") stand in CLAUDE.md
+beside the earlier ones.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c11906f8ca0afcf4d31222412109dfbca1c1ca7c 23b054545b9babbe37652d416601167b466ab63f
+The map: visits that name no clinician join a price that a few agreeing payments tell
+
+A visit that names nobody joined the row whose price it was paid only where 20 payments or the price list told that
+price. The page compares a price that 5 to 19 payments tell too, where 60 percent of them agree, so 15 such visits at
+$72.00 stood alone, with neither a percent nor a gain. They are now a physicians' row at 80.43 percent of Medicare's
+fee. Few payments that do not agree still tell nothing. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+08e4d9f2b3f3fc27794c6e01b2d9451ebf620360 1e551c96034fae629f43026a7fec72c0124ae02c
+Ask's free query reads the insurer map's tables, each with what it holds and how it joins [skip ci]
+
+A question the Insurers page has no view for (an insurer's payments by office, a clinician's mix of plans, one code across the
+price lists) is asked of the map's own tables, joined with the lines, claims and payments of the remittances. The eight tables
+are named to the model with what they leave out: the lines behind prices are the last 24 months' only, and a fold is several
+small plans together. The meta table stays unreadable.
+
+Tests hold that a query gives the page's own price and payments, that every column of the eight is listed and none holds a
+patient's name, id or claim, and the privacy sweep reads all of them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a18c13015b3f622d7577679f9443ad40a6630bbc fbab3ca12a44f3b94237b97fe6d2960acc27d35b
+The map: figures that say no more than they rest on, a killed build that leaves its note, and insurers by the names people use [skip ci]
+
+- The insurer's part of a gain goes by what it paid of the services compared. "Since last year" shows only where half of the money has a
+  price in both years. The amounts of a row with no one price are those it was read on. The sheet's three figures are of the codes it lists.
+- Every figure says how many prices are held to the practice's own charge, and the first box how many insurers nothing can be said of.
+- A build puts a note on file before it begins, so one that is killed is not tried again by every cycle. A person's press of Sync and
+  analyse now makes a missing map, whatever the last try came to. A map that was put off stays owed until an analysis makes it.
+- The provider tables are a step of their own in the run's log.
+- Raise the rates, Contracts, Today and Ask say when the map's figures are behind, or that nothing can be compared yet. Ask finds an
+  insurer by the names people use (UHC, Blue Cross) and by its line of business.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+23b054545b9babbe37652d416601167b466ab63f 0414c2437544aebd397ad152c0212155cfdbef85
+The map: money paid or taken at a claim itself, and on none of its lines, is counted beside the lines
+
+The accounting said every line's money and nothing of what an insurer pays or takes off at the claim: interest, a claim
+paid without a line, the first payment taken off when a claim is answered again. The map's record and the page's
+accounting now say how many claims that was and how much (claims_beyond_n, claims_beyond_cents). A build whose lines
+and claims together are not what the claims were paid saves nothing. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e551c96034fae629f43026a7fec72c0124ae02c 97aefb87225cf0489620263162d0009fb30e538e
+A document Ask makes has an insurers block: the server writes every row of a view, and the meeting sheet for the insurer [skip ci]
+
+The model no longer copies a price into a report. A document's insurers block takes the insurers tool's own inputs, and the
+server writes the whole view as a table under the page's column heads, with the months, the comparison and what each price
+rests on. The model is told the tables' names and how many rows each has.
+
+- view sheet, a document's alone: the half of the meeting sheet that is made to be handed over, for one plan or one insurer,
+  with the page's own sentences. It names no other insurer, no clinician and no plan by its number.
+- Every payment behind a price is written, not the newest 25. A table that is cut says so in the file and to the model; a
+  query block now does too.
+- Word and PDF lay a wide table on its side, and Word repeats the heads on every page. A figure under zero in dollars stays
+  a figure, and an id with a zero in front stays as it is in a workbook.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0414c2437544aebd397ad152c0212155cfdbef85 a9c08624dabce3f366a0b7b7ae4ccbfd2ca7502e
+The map: in January a plan paid less than its price list keeps its own price of the year before
+
+A plan with no payment of the new year yet was shown its price list's price as soon as another plan had 20 payments of
+that year: one paid $50.40 while its list paid $72.00 read $75.60 in January, up from $72.00. The list's price is a
+plan's now only where its own payments said the list's price the last time there were any, or there never were any.
+Otherwise the year before goes on showing, with its year. The change since last year follows the same rule. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a9c08624dabce3f366a0b7b7ae4ccbfd2ca7502e 687a993b99c7d11bd2c194a7d8701fcc7761602d
+The map: a physician's price is never the PA's price of visits that name nobody
+
+A physician's price was read on every payment not known to be a PA's or NP's. Where most visits that name nobody were a
+PA's, 85 percent passed for the physicians' price: 25 known physicians' visits at $72.00 and 55 unnamed ones at $61.20
+gave $61.20. Where 5 or more payments to known physicians agree on another amount than all of them together, the price
+is now read on those alone, on a plan and on its price list, and only their patients count as behind it. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+687a993b99c7d11bd2c194a7d8701fcc7761602d 6ec436e9ea45f0364046edcf3236c76d11c9e84a
+The map: a payment the insurer took back no longer decides a price
+
+The price was read on every full payment, those taken back later too: with 60 visits paid $64.80, all taken back, and
+30 of them paid again at $72.00 so far, it said $64.80. Neither a plan's price nor its price list's is read on a
+replaced payment now. In the shared practice the visit that was paid, taken back and paid again stands behind Humana's
+price once: 23 payments, not 24. A price that changes inside a year is named as a known limit. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6ec436e9ea45f0364046edcf3236c76d11c9e84a d09d54e68ee5d78bcf2a5a555dc029d471079310
+The map: a second insurer's payment is no price, whatever claim status it was sent with
+
+Some insurers send what they pay as second insurer with a first insurer's claim status. The map read those as first
+payments at full price: a supplement's $17.90 became the plan's price and its price list's. Reason 22 or 23 on the line
+or at the claim, by the insurer, now makes such a line "Answered as a second insurer", as detection knows it already,
+unless the claim takes off the insurer's own earlier payment by that reason. Neither the plan's price nor its price
+list's is read on it. Detection's own amounts and the lists are untouched. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+97aefb87225cf0489620263162d0009fb30e538e f6edf1a77db12652af4caae4bba8e3848ce9a605
+Ask gives every price the Insurers page shows, with what it rests on, and answers who is paid what and the payments behind a price [skip ci]
+
+The owner asked for a chatbot with full data access, so Ask holds no price back any more.
+
+- Each price says how many payments it rests on, how many of them were that amount, and whether fewer than 11 patients are
+  behind it (for inside use: the meeting sheet leaves it out). Where the payments do not agree there is no one price: the
+  amounts and their payments are given instead. Only a code with too few payments for any price is counted and not described.
+- Two more views: who (one code at one plan, each clinician at each office, against the plan's own price) and payments (the
+  payments behind that price, the newest 25 with the count of all, and no claim's id). An insurer with several plans paid for
+  the code is asked about by name.
+- The sentences Ask shares with the page are the page's newest ones.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d09d54e68ee5d78bcf2a5a555dc029d471079310 2896e8c203becbf1b84198695dff33b9bdd4cd78
+The map: a payment the insurer lists again, and takes off at the claim, counts once
+
+An insurer can answer a claim again with what it paid before still on the line, taken off at the claim (B13 or 23), so
+that the claim pays nothing or only the difference. Detection's ledger keeps both payments, so 30 such visits were 60
+units and twice the gain. The payment before is now "Taken back later, or answered again": each line of the later claim
+takes the place of one earlier payment of its service, as far as the money the claim takes off goes. A claim that pays
+a little less than its lines for another reason replaces nothing. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2896e8c203becbf1b84198695dff33b9bdd4cd78 d60601b764b442c095e2ea86283542a10dc243c2 fbab3ca12a44f3b94237b97fe6d2960acc27d35b
+Merge branch 'im-6' into im-build
+
+# Conflicts:
+#	tests/imap_world.py
+
+f6edf1a77db12652af4caae4bba8e3848ce9a605 0b0968e88282e75fba0dae9c74192d5b0f4b291d fbab3ca12a44f3b94237b97fe6d2960acc27d35b
+Merge branch 'im-6' into im-ask
+
+0b0968e88282e75fba0dae9c74192d5b0f4b291d 563b275683aa4b3e93d52d9256de4be6499e6988
+Ask: a free query can no longer read a withheld column through a join with USING or NATURAL [skip ci]
+
+SQLite builds the columns of a join with USING or NATURAL without telling the authorizer, so a query written that way could
+bring back a patient's name on a site that hides names, or a table Ask may not read (meta). It also names no database for a
+table no column is read from, so SELECT count(*) counted any table.
+
+- A query that holds USING or NATURAL as a SQL word is refused before it runs, with the way to write it (ON). The words
+  inside a string, a quoted name or a comment are left alone. The query tool's description says the same.
+- A read that names no database is refused where the name is a table of the store or the ledger that Ask may not read, or
+  one of SQLite's own (sqlite_, pragma_). A WITH table of the query's own still runs.
+
+Tests plant an invented value in every withheld column and in every table Ask may not read, on both hosts, and try 26 join
+shapes, 25 other shapes and 12 counts; ordinary queries still run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d60601b764b442c095e2ea86283542a10dc243c2 3e4e4e739bdbce166b0a41a74ee1f123b73f7e49
+The map: a price that rests on fewer than 11 people's payments stays on the screen
+
+The flag that keeps a code's price off the meeting sheet, the download and Ask counted everyone with the code on the
+plan. One person can have made all the payments the price was read on, with the others all on their deductible: the
+price was printed. And where that plan's own row was held back, the same price of the same payments was printed for
+another plan on its price list. The people behind the price's own payments now count too: the plan's of that year, or
+those of every plan on the list, for the same type of clinician. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3e4e4e739bdbce166b0a41a74ee1f123b73f7e49 05198d78257640ab7b5f48a0eecb668ee33a1dd1
+The map: one person counts once toward the 11 patients, however the remittances name them
+
+Patients were told apart by the member number and the whole name together, so ten people with one written ANNA and
+ANNA M, or with one new member number, counted as 11: their plan was named, printed and given to Ask. Two claims are
+now one person's where they share the member number and the first letter of the first name, or the last name and the
+first word of the first name, and so is a chain of them. A family that shares one number stays a family. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fbab3ca12a44f3b94237b97fe6d2960acc27d35b 563b275683aa4b3e93d52d9256de4be6499e6988
+The Insurers page answers its review: what is asked again on the way back, no price where few payments agree, and words that say no more than is known
+
+- A plan alone that pays under the comparison leads where its insurer's better plans hide it.
+- Going back asks again, and an answer waits while a button is pressed.
+- 'One plan you pick' with none picked, or with one no longer on file, no longer stops the page.
+- A price that fewer than 60% of a few payments agree on is shown as no one price, and is nobody's lowest.
+- The meeting sheet says where a figure is what Medicare paid us, and gives no number of patients for several plans.
+- The page's check compares every drawn figure with the answer it came from.
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+05198d78257640ab7b5f48a0eecb668ee33a1dd1 563b275683aa4b3e93d52d9256de4be6499e6988
+The map: a company of a payer group that holds many has no price list, and never another company's price
+
+Detection reads the self-funded plans' administrators as one payer group, and the Medicare Supplement carriers as
+another, so each group has one price for all its companies. On the map each company is an insurer of its own. One whose
+patients owed all of its visits was shown the price another company pays, on its page, on its meeting sheet and in Ask.
+Such a plan now has only the price its own payments say. It shares no row and no part of a sheet, small ones put
+together show no price, and a question about the whole group's contract is no single company's. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+563b275683aa4b3e93d52d9256de4be6499e6988 027369da68cd1b2d0a54a744e105bc5ab2e40677
+The map: in a practice's first month of payments the pages that name insurers open as before
+
+A map with no full month yet has no figures of its own; levers() stopped on it, and with it Today, every
+Work list and Bigger wins. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+027369da68cd1b2d0a54a744e105bc5ab2e40677 942d68f84e2f764e4005a6bd547c7e9387db28db
+The map: a drug's code sent with its modifier is a drug, and this year's few payments that agree come before last year's that do not
+
+Some insurers send a code's modifiers in the same field ("J3301 JZ"): the drug counted as a service.
+In January a code whose payments of last year agreed on no price showed "no one price" although the few of the new year agree.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 498ff775e90b715e1dafb86af35d937caf8faf83 f5587e1e6a86a961c1af12986589149c43e2dfdf
 The insurer map's check runs from any folder of the repository, and its test takes only invented ids main has [skip ci]
 
 Also tested now: that only a procedure whose fee covers no later day brings Medicare's 2027 day rule in. Each rule of the script was
 broken once on purpose, and each time a test noticed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+942d68f84e2f764e4005a6bd547c7e9387db28db 1cf4376dd063097204647cad8244942e04c7768b
+Before its first figures the Insurers page links to the Data tab it names [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1cf4376dd063097204647cad8244942e04c7768b 50cd6c68bce2c00c9a8ed2d5be5c23ca197209e0
+The troubleshooting page says what every build of the insurer map checks [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+50cd6c68bce2c00c9a8ed2d5be5c23ca197209e0 d36f60aa95330b52561e2ea690c92006064b3482
+An insurer of fifty plans shows its first five, and long lists of plan names stay short [skip ci]
+
+The list, one code at every insurer and the meeting sheet named every plan of
+a price list, so the next insurer stood several screens further down. Now the
+first five plans show, by the column the list is sorted by, with one press for
+all of them; the sheet's heading counts the plans and names them under it in
+small text, each name once. On a phone the first box's button wraps, and the
+six figures of a plan stand in one row on a computer.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -55,6 +722,24 @@ analysis is named in the exposure months too.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+d36f60aa95330b52561e2ea690c92006064b3482 5af6ba04f22ad579de80d08693cfde9e4401dbed
+A test's dates that no calendar has are written as dates
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5af6ba04f22ad579de80d08693cfde9e4401dbed 7cf3ce1cb12778180d225fac14c04a25fb579cf9
+A figure whose price was last read the year before says of which year it is
+
+A plan's codes, the prices that moved, the services kept apart and the half of the meeting sheet to
+hand over stand under headings of one year. A price last read in 2025 stood unmarked under them, and
+so did Medicare's fee of that year. Each such figure now says its own year, on the page, on a phone's
+card and on paper. The download's headings name no year any more, since each of its rows says when its
+price was read. The guide's section on Ask names the Insurers page.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 848095b137cb33fccbec17d33726fe570f69a719 049e33c969dbd1edc53087e24d33f138cce961e2
 The insurer map's check names the clinician the practice's own claim names [skip ci]
 
@@ -66,10 +751,234 @@ Medicare's that says no source are faults, and an employer group's own price lis
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+7cf3ce1cb12778180d225fac14c04a25fb579cf9 ffee858018792176b5098f50fa5203a6b355532e
+The map reads a price list with the clinicians the practice's own claims name [skip ci]
+
+An insurer whose remittances name nobody had the physicians' and the PAs' payments in one price, so none could be told. Some payers
+send the practice's own number with each clinician's name: that is no person's number either.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ffee858018792176b5098f50fa5203a6b355532e b510369b01c826982e0fe3347ee3b967cc37372e
+The map knows a clinician the practice's own claim names, a physician too [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b510369b01c826982e0fe3347ee3b967cc37372e 71f0da22a4067bd0e8b68f9f42b4973437b38abb 08df9d8ffe21465a20e44040f8dcb4a715075243
+Merge the last test of Ask's insurer tool [skip ci]
+
+08df9d8ffe21465a20e44040f8dcb4a715075243 5483033836206ca9f3e3ac1a325cb3be03965ae0
+A price that moved but may not be given is never called no move [skip ci]
+
+A test only. Two rules of the changes view were held by none: such a price stays out of the compared count, and the
+answer does not say that no price moved.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+71f0da22a4067bd0e8b68f9f42b4973437b38abb ce429e3cbb3ca3106793e60e7fea89e29497afb9
+After a release a browser asks for the pages' scripts again [skip ci]
+
+The pages and scripts carried no word on keeping them, so a browser could run yesterday's scripts in today's page for hours.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ce429e3cbb3ca3106793e60e7fea89e29497afb9 0af09a027cff882f5d1a0cee4443b184883a60be
+Ask names the insurer to start with, as the Insurers page does [skip ci]
+
+The same plans added up, the same percent and dollars, and the plan with the largest part. It says a price is compared on
+5 payments that agree, and still gives a price itself only on 20 payments and 11 patients.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0af09a027cff882f5d1a0cee4443b184883a60be a274d20e45ce586a13213ad857534f96778ec6ad 5483033836206ca9f3e3ac1a325cb3be03965ae0
+Ask's tool joins the insurer map [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a274d20e45ce586a13213ad857534f96778ec6ad 7bfab3a4c5163c96b479ecae9d4ecf001d39f3ae 1e66c1d48afe75b8d750193c99207e09794e339e
+Merge release 3's last commits into the insurer map [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5483033836206ca9f3e3ac1a325cb3be03965ae0 adf0b6e27654f577aa5025ae4e0bf02ce016cd47
+Ask's insurer tests hold more edges [skip ci]
+
+Whole code rows against the page's, names as people type them, twins on one price list, many drugs, many plans for one
+service, an older year's price, and every list that is cut and says so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7bfab3a4c5163c96b479ecae9d4ecf001d39f3ae 03fbeca0d14cf7731528efdb1cbd9fb1d239f0a2
+A newest date of service no calendar has never stops the analysis [skip ci]
+
+The practice's fees are read on the newest 90 days of service, counted from the last real day on file.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+03fbeca0d14cf7731528efdb1cbd9fb1d239f0a2 4075eabf4f419fe6a9d36113d4aa61cf54d89bfd
+The serverless site's copy of the store carries nothing of the insurer map [skip ci]
+
+Its record said there is a map while the copy has no tables, so the home screen's figures failed over such a copy.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 049e33c969dbd1edc53087e24d33f138cce961e2 ade3583a7b3a0c0adbfc4879630a0dff97ca19fe
 A check works the insurer map out again from the store, by its own reading [skip ci]
 
 A first working state: it passes the invented practice and sees a price a cent off. The mistakes to plant come next.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4075eabf4f419fe6a9d36113d4aa61cf54d89bfd e79eb81e47b8889f88633972898671ee8ec7cf48
+The Insurers page starts with the insurer to talk to, and reads a price on five payments that agree [skip ci]
+
+A contract is with an insurer, so the first box adds up an insurer's commercial plans, or its Medicare Advantage ones, as
+Raise the rates does, and names the plan with the largest part. A payer pays one fee for a code, to the cent, so a price
+on 5 to 19 payments of which 60 percent agree now counts in a plan's percent, its gain and the middle of the other
+insurers; the page says on how many payments it rests. What is printed or given to Ask keeps its 20 payments and 11
+patients.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e79eb81e47b8889f88633972898671ee8ec7cf48 854eba04c86c9fa0e0acbc18a07850675eec5c40
+A plan that pays Medicare's fee is never read as paying more than it because of an old charge [skip ci]
+
+The comparison price was held to the practice's average charge a unit even where that average lies under what the plan
+already pays (bills from before the practice raised its fees), so Medicare's own rows read as a little over 100%. The
+plan's own price now stands in the average's place there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+adf0b6e27654f577aa5025ae4e0bf02ce016cd47 c93f3d8e943ef27cb6bddaa589629646a7d1830f
+The README names the insurer map's modules [skip ci]
+
+Its layout leaves out none again: the map, its readers, the Insurers page's routes and Ask's tool for that page.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c93f3d8e943ef27cb6bddaa589629646a7d1830f ade3583a7b3a0c0adbfc4879630a0dff97ca19fe
+Ask answers from the Insurers page's own figures [skip ci]
+
+One tool, insurers, with four views: every plan and the one to start with, one plan's prices, one code at every
+insurer, and what changed since the year before. The page's readers work out every figure. Only prices the meeting
+sheet may print are given (20 payments, 11 patients); the rest are counted.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+854eba04c86c9fa0e0acbc18a07850675eec5c40 3d6e567b215317a8d9d04f332b7ab7aeb89cfdb3 ffe4f589c7059466c23bc67115dbc1165e4aca51
+The insurer map's build joins its readers, page and endpoints [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ffe4f589c7059466c23bc67115dbc1165e4aca51 b3cb51d673bb87b1de9311bdab6ea2fd130ae185
+A price five times Medicare's fee is kept beside the fee, for the pages to say it is not compared [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3d6e567b215317a8d9d04f332b7ab7aeb89cfdb3 1437099c593a74ec8c414bbca5b119a186b6641a
+The insurer map in the documents [skip ci]
+
+README names the page, ARCHITECTURE says how the map is made and read, OPERATIONS how the owner uses it and what its figures mean,
+TROUBLESHOOTING what to do when it has no figures or one looks wrong, and CLAUDE.md where the code is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1437099c593a74ec8c414bbca5b119a186b6641a ade3583a7b3a0c0adbfc4879630a0dff97ca19fe
+One insurer, one percent of Medicare: Bigger wins, Contracts, Today and Ask read the insurer map [skip ci]
+
+"Raise the rates" and the pages beside it compared last calendar year's usual rate times the number of lines with what Medicare
+paid. The Insurers page compares the money of the last twelve months with Medicare's published fee. Both named a percent for the same
+insurer. insights.contract_levers now adds up the map's own plans, by insurer and line of business, and says which months they are
+of. Where there is no map it works as it did and says the year.
+
+The rate book reads the allowed amount as detection does where a payer gives what it paid as that figure (one function for both), so
+the Rates tab, the worklist and the Insurers page read one price. The Rates tab and Payers and rates point to Insurers for each plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b3cb51d673bb87b1de9311bdab6ea2fd130ae185 9e1986b8d9fef3923232f9ea9e7cd2202003c7ba
+Each rule of the insurer map's build was broken on purpose, and a test notices it [skip ci]
+
+A hundred rules, one at a time. Those no test noticed have one now: a fault in the middle of the writing, prices read on fewer
+lines than there are, a day no calendar has, the reading and the technical part as two services, another insurer's later
+answer, a payer that pays PAs by the state of the office, a year the archive took bills of, a PA only the 837 names.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9e1986b8d9fef3923232f9ea9e7cd2202003c7ba 02561fdcedd6fe98113f957781563f18bf5a0134
+The insurer map's edges: exact thresholds, reviews over two plans, locked years [skip ci]
+
+Tests of the last line and the last percent before a price is one, of a price list read on PAs alone, of a clinician not
+named by the year they were paid in, of a review whose claims are on two plans, of a year the archive took bills out of, and
+that a cycle that sheds its optional steps does not analyse for the map.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+02561fdcedd6fe98113f957781563f18bf5a0134 0a743f2451ec6a848a4d3bfa26c0571a4dae31f3
+The insurer map's build is held by tests of every case it can meet [skip ci]
+
+Every use of a line and the store's own totals, each step of a price, money answered more than once, Medicare's fee by state,
+place and year, odd dates and files, what may never be stored, and that a fault, a full disk, a store held by another program
+or the clock each leave a finished run and the last good map.
+
+Three changes to the build on the way: a payment month no calendar has is no month of the year; small plans of two lines of
+business on one price list that a named plan uses show its prices; and an item that asks for nothing any more is not missed
+when it names no line.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0a743f2451ec6a848a4d3bfa26c0571a4dae31f3 cfc66d0f7a556792a59b211c745230b4200d99fc
+A new way of making the insurer map asks for one analysis, and its key stays in the store [skip ci]
+
+The server's cycle analyses once when only the map's own version changed. It never does so again after a build that failed
+under that version, nor in a cycle that put off its optional steps. The copy made of one archived bill leaves the map's key
+out, as it does the salt of the other keyed ids.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cfc66d0f7a556792a59b211c745230b4200d99fc ef6265103558d4cdbde89525f3684f75fd9e67ce
+The insurer map is made from each finished analysis [skip ci]
+
+The step after detection reads the finished run in memory and replaces every imap_ table at once: one use for every line on
+file, the plans with the small ones folded, the price of each code as detection reads it, Medicare's fee beside it, the
+lines behind each row and the short payments on each plan. Its totals have to come out or nothing is saved, it stops itself
+at 60 seconds, and whatever goes wrong the run is unhurt and the last good tables stay. A build of the shared invented
+practice gives its rows one by one, on both kinds of store.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ef6265103558d4cdbde89525f3684f75fd9e67ce f34440ce9788f02a0b0c5302d9f6d6166d283ab6
+Detection hands its finished run to the insurer map, and decides nothing differently [skip ci]
+
+run_detection calls the map's step between the run and the moment the detector's memory is given back, and not in a
+cycle that put off its optional steps. The two arrays that say which lines gave a price are kept for it when asked. Two
+pieces of code became functions, so that the map reads a price and a line left wholly to the patient exactly as
+detection does: read_rate (the body of the loop in _build_yardsticks) and whole_pt_share (_pt_share without its switch).
+The map's module is on the list of modules that are no rule files: it decides nothing the analysis stores.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

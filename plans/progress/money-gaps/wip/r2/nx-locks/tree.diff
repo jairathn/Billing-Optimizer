@@ -3243,7 +3243,7 @@ index 7a87543b22688f58c57540dda0bdb18b97554c29..f4f18375100ae4edd6f34536a134142f
          assert s not in seen, s
      for _err, got in results:
 diff --git a/tests/test_ask_insurers.py b/tests/test_ask_insurers.py
-index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f1317d3d4 100644
+index 7c78e4c25d40040e578db0bcc95ba5a956034739..5faa3b85db62eb040ac16c355990fa80300b82fa 100644
 --- a/tests/test_ask_insurers.py
 +++ b/tests/test_ask_insurers.py
 @@ -15,6 +15,7 @@
@@ -3579,7 +3579,42 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert got["the_plans_price"] == {"Physician": 72.0, "PA or NP": 61.2} and all(r["bill"] and r["bill"] not in json.dumps(got) for r in want["rows"])
      # one type of clinician, and another year
      got = ask("payments", insurer=MAPLE, code="99213", clinician="PA or NP")
-@@ -392,7 +510,8 @@
+@@ -380,6 +498,34 @@
+     assert d["who"] == [] and d["words"] == "No payment at full price is on file for 2024." and d["other_years_on_file"] == ["2026", "2025"]
+ 
+ 
++def test_a_change_is_called_the_price_lists_only_where_the_plan_has_no_payment_of_last_year(bare):
++    def moved(conn) -> None:
++        m = Map(conn)
++        for name, year in (("Aetna PPO (ELM)", "2025"), ("Aetna PPO (ASH)", "2026")):
++            cell = m.cell(m.plan(name, on="Aetna PPO"), "99213", price=8000, last_cents=8800, medicare_last_cents=9900, price_from="list")
++            m.line(cell, name[-4:-1], 8000, year=year)
++    with_store(moved)
++    of = {p["plan"]: p for p in ask("list")["plans"]}
++    assert {name: p["change_since_last_year_pct"] for name, p in of.items()} == {"Aetna PPO (ELM)": -9, "Aetna PPO (ASH)": -9}
++    assert of["Aetna PPO (ASH)"]["change_since_last_year_is"] == ITS_LISTS and "change_since_last_year_is" not in of["Aetna PPO (ELM)"]
++    assert [("change_since_last_year_is" in ask("plan", insurer=name)["the_whole_plan"]) for name in of] == [name.endswith("(ASH)") for name in of]
++
++
++@pytest.mark.parametrize("years,words", [(["2026", "2026"], "Of services of 2026 alone."), (["2025", "2026"], "These add up every year on file."),
++                                         ([None, "2026"], "These add up every year on file."), ([None], "These add up every year on file.")],
++                         ids=["one", "two", "one_unknown", "unknown"])
++def test_contract_questions_of_two_years_are_not_called_one_years(bare, years, words):
++    def questions(conn) -> None:
++        m = Map(conn)
++        plan = m.plan("Aetna PPO")
++        m.cell(plan, "99213")
++        for n, year in enumerate(years):
++            m.item(None, 10000 + n, key=f"q{n}", signal="CONTRACT_RATE_GAP", on=m.of[plan]["list_id"], year=year)
++    with_store(questions)
++    asked = ask("plan", insurer="Aetna PPO")["the_whole_plan"]["contract_questions"]
++    assert (asked["questions"], asked["words"]) == (len(years), words)
++
++
+ def test_a_code_too_rare_for_a_price_is_listed_payment_by_payment(bare):
+     """Three payments tell no price: the plan's view counts the code, and the payments themselves can be asked for. One line is in the
+     archive: counted, not listed."""
+@@ -392,7 +538,8 @@
          m.line(cell, "gone", 7500, here=False)
      with_store(rare)
      d = ask("plan", insurer="Aetna", code="11200")
@@ -3589,7 +3624,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert not re.search(r"\b7[05]\.0\b|\b7[05]00\b", json.dumps(d)) and "no_one_price" not in d
      d = ask("payments", insurer="Aetna", code="11200")
      assert [(r["service_day"], r["allowed"]) for r in d["payments"]] == [("2026-06-09", 75.0), ("2026-04-01", 75.0), ("2026-02-03", 70.0)]
-@@ -452,8 +571,13 @@
+@@ -452,8 +599,13 @@
          m.cell(m.plan("Cigna commercial PPO", "Cigna"), "11102", price=5000, fee=8735)
      with_store(humana)
      d = ask("plan", insurer="Humana", service="Biopsies")
@@ -3605,7 +3640,27 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert d["plans_not_paid_for_it"] == 1 and "plans_left_out" not in d and "the_whole_plan" not in d["plans"][0]
      assert d["months_of_payments"] == {"from": "2025-12", "to": "2026-11", "months": 12} and d["prices_read_in_year"] == "2026"
      assert d["compared_with"] == "Medicare's fee" and "at least 5 payments" in d["how_to_read"] and "fewer than 20 payments with its count" in d["how_to_read"]
-@@ -479,6 +603,8 @@
+@@ -464,6 +616,19 @@
+     assert ask("plan", insurer="Humana commercial PPO", service="biopsy")["prices"] == d["plans"][1]["prices"]
+ 
+ 
++def test_a_sum_of_gains_is_of_the_plans_you_can_negotiate_with(bare):
++    """A state's plan pays what the state sets: its low price is shown, and is no part of what there is to gain."""
++    def two(conn) -> None:
++        m = Map(conn)
++        m.cell(m.plan("Humana PPO", "Humana"), "11102", price=7000, fee=10000, allowed=140000)
++        m.cell(m.plan("Humana state plan", "Humana", lob="medicaid_mco", kind="medicaid", negotiable="no"), "11102", price=4000, fee=10000, allowed=80000)
++    with_store(two)
++    d = ask("plan", insurer="Humana", code="11102")
++    assert {p["plan"]: [(r["price"], r.get("gain")) for r in p["prices"]] for p in d["plans"]} == {
++        "Humana PPO": [(70.0, 600.0)], "Humana state plan": [(40.0, None)]}
++    assert (d["together"]["plans"], d["together"]["gain"], d["together"]["gain_from_the_insurer"]) == (2, 600.0, 480.0)
++
++
+ def test_a_service_at_an_insurer_of_many_plans(bare):
+     """Five plans are answered in one look, the most allowed first, each with a share of the rows; the rest are named."""
+     def seven(conn) -> None:
+@@ -479,6 +644,8 @@
      assert d["plans_left_out"] == {"plans": 2, "names": ["Aetna commercial PPO (INVENTED 5)", "Aetna commercial PPO (INVENTED 6)"]}
      assert all(len(p["prices"]) == 8 and p["prices_left_out"]["prices"] == 1 for p in d["plans"])
      assert {r["code"] for p in d["plans"] for r in p["prices"]} == {"11102", "11104", "11106"}
@@ -3614,7 +3669,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  
  
  def test_which_insurer_should_we_renegotiate_first(site):
-@@ -495,12 +621,19 @@
+@@ -495,12 +662,19 @@
  def test_who_pays_the_least_for_a_code(site):
      d = ask("code", code="99213")
      lowest = d["prices"][0]
@@ -3638,7 +3693,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  
  
  def test_did_any_plan_cut_its_prices_this_year(bare):
-@@ -513,11 +646,13 @@
+@@ -513,11 +687,13 @@
              m.cell(plan, code, price=now, last_cents=last, allowed=allowed, medicare_last_cents=10200)
      with_store(moved)
      d = ask("changes")
@@ -3654,7 +3709,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert [r["code"] for r in ask("changes", insurer="Aetna", code="99213")["cuts"]] == ["99213"]
      d = ask("changes", code="88305")
      assert d["cuts"] == d["raises"] == [] and d["words"] == "No price that can be compared with last year's moved by 1% or more. That takes 20 payments in both years."
-@@ -527,7 +662,14 @@
+@@ -527,10 +703,30 @@
      """A price on 20 payments with none a year ago: "no price moved" would be a guess."""
      with_store(lambda conn: (lambda m: m.cell(m.plan("Aetna PPO")))(Map(conn)))
      d = ask("changes")
@@ -3670,7 +3725,23 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert d["words"] == "No price here can be compared with last year's. That takes 20 payments in both years."
  
  
-@@ -548,15 +690,20 @@
++def test_the_months_of_one_amount_all_year_are_those_of_the_payments_behind_it(bare):
++    """Neither last year's payments nor one that tells no price: "the same from February to September" is said of what was compared."""
++    def rows(conn) -> None:
++        m = Map(conn)
++        cell = m.cell(m.plan("Aetna PPO"))
++        for key, served in (("1", "2026-02-10"), ("2", "2026-09-03"), ("3", "2025-06-05"), ("4", "2026-11-20")):
++            m.line(cell, key, 8000, served, year=served[:4])
++        conn.execute("UPDATE imap_lines SET priced = 0 WHERE line_key = '4'")
++    with_store(rows)
++    assert ask("changes")["nothing_known_of"]["one_amount_all_year"] == {
++        "prices": 1, "of_prices": 1, "services_from": "2026-02", "services_to": "2026-09"}
++
++
+ # ============================================================================================================= what a price rests on
+ def test_every_price_the_page_shows_is_given_with_what_it_rests_on(bare):
+     """20 payments, 7 that agree, 7 that do not, 20 of many amounts, 4: what each row says, on the plan's page and the code's."""
+@@ -548,15 +744,20 @@
      d = ask("plan", insurer="Aetna PPO")
      of = {r["code"]: r for r in d["prices"] + d["no_one_price"]}
      assert [r["code"] for r in d["prices"]] == ["99213", "99214"] and [r["code"] for r in d["no_one_price"]] == ["17000", "11305"]
@@ -3698,7 +3769,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      # the same of each code at every insurer
      for code in ("99213", "99214"):
          (row,) = ask("code", code=code)["prices"]
-@@ -565,7 +712,8 @@
+@@ -565,7 +766,8 @@
          d = ask("code", code=code)
          assert d["prices"] == [] and d["no_one_price"][0]["no_one_price"] == of[code]["no_one_price"] and "words" not in d
      d = ask("code", code="11200")
@@ -3708,7 +3779,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  
  
  def test_a_plans_few_patients_are_said_and_its_price_lists_row_names_it(site):
-@@ -577,6 +725,128 @@
+@@ -577,6 +779,164 @@
      assert ask("code", code="17000", insurer=BIRCH)["prices"] == [got]
  
  
@@ -3818,6 +3889,42 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
 +    assert "its_own_payments has the plan's own in each year" in how["changes"]
 +
 +
++def test_an_amount_far_from_medicares_fee_has_no_percent_of_it(bare):
++    """A tenth of the fee, or five times it, is the amount of another thing: the page compares neither, and "10% of Medicare" would be told as a
++    price nobody pays."""
++    def far(conn) -> None:
++        m = Map(conn)
++        plan = m.plan("Aetna PPO")
++        cell = m.cell(plan, "17000", price=None, price_from="differ", price_lines=21, price_share=None, list_cents=None)
++        for n in range(21):
++            m.line(cell, f"d{n}", 5500 if n < 9 else 1000 if n < 16 else 50000)
++        m.cell(plan, "17110", price=1200, price_lines=9, price_share=0.4445, price_from="few", list_cents=None)
++    with_store(far)
++    rows = {r["code"]: r["no_one_price"] for r in ask("plan", insurer="Aetna PPO")["no_one_price"]}
++    assert rows["17000"]["amounts"] == [{"dollars": 55.0, "payments": 9, "pct_of_medicares_fee": 55}, {"dollars": 10.0, "payments": 7},
++                                        {"dollars": 500.0, "payments": 5}]
++    assert rows["17110"] == {"allowed_most_often": 12.0, "on_payments": 4}
++
++
++def test_a_plans_own_payments_beside_a_price_lists_price(bare):
++    """Three of this plan: two that name a physician and one that names nobody, which counts toward the physicians' price as on the page. One read for
++    no price (part of it was refused) is not among them, and a PA's is of another row."""
++    def shared(conn) -> None:
++        m = Map(conn)
++        ours, other = m.plan("Aetna PPO (ELM)", on="Aetna PPO"), m.plan("Aetna PPO (ASH)", on="Aetna PPO")
++        m.cell(other, "99213", allowed=400000)
++        theirs = m.cell(ours, "99213", price_from="list", price_lines=30, units=4, allowed=32000, last_cents=7000)
++        unnamed, pa = (m.cell(ours, "99213", clinician=who, price=None if who == "unnamed" else 6800, price_from="none" if who == "unnamed" else "list",
++                              price_share=None if who == "unnamed" else 1.0, units=2, allowed=16000) for who in ("unnamed", "pa_np"))
++        for key, cell, year in (("a1", theirs, "2026"), ("a2", theirs, "2026"), ("a3", theirs, "2025"), ("a4", theirs, "2026"), ("b1", unnamed, "2026"),
++                                ("c1", pa, "2026")):
++            m.line(cell, key, 8000, year=year)
++        conn.execute("UPDATE imap_lines SET priced = 0 WHERE line_key = 'a4'")
++    with_store(shared)
++    rows = {r["billed_as"]: r for r in ask("plan", insurer="Aetna PPO (ELM)")["prices"]}
++    assert [r["its_own_payments"] for r in rows.values()] == [{"2025": 1, "2026": 3}, {"2025": 0, "2026": 1}], rows
++
++
 +def test_what_a_plan_pays_all_its_codes_at_is_beside_the_one_asked_about(bare):
 +    """85% of Medicare's fee on six codes: a contract at a percent would pay so. One code of the plan says it too, where the plan is asked for."""
 +    def flat(conn) -> None:
@@ -3837,7 +3944,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  def test_no_claims_id_and_none_of_the_maps_own_reaches_the_model(site):
      """Every question the tool can be asked of this practice, against every id its tables hold. An item's id is given where one is open:
      Ask's item tool takes it, as it takes the lists'."""
-@@ -650,6 +920,23 @@
+@@ -650,6 +1010,23 @@
          assert got and not secret & {str(v) for r in got for v in r}, table
  
  
@@ -3861,7 +3968,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  def test_the_free_query_reads_no_meta_row(site):
      """The map's facts beside its tables are in meta, with the site's keys: no query reads or counts it, nor a join whose columns SQLite does
      not report to the guard (USING, NATURAL)."""
-@@ -671,7 +958,10 @@
+@@ -671,7 +1048,10 @@
                          ("UHC", {"UnitedHealth commercial PPO"}), ("united healthcare", {"UnitedHealth commercial PPO"}),
                          ("BCBS", {"Anthem commercial PPO"}), ("Blue Cross", {"Anthem commercial PPO"}), ("wellcare", {"Centene Medicaid managed care"}),
                          ("Medicare", {n for n in of if n.startswith("Medicare ")}), ("Medicare Advantage", {n for n in of if "Advantage" in n}),
@@ -3873,7 +3980,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
          names = AI._Names
          got = with_store(lambda conn: (lambda n: {n.label[i] for i in n.matching(typed)})(names(conn)))
          if want is None:        # (two letters are a whole word: MA finds Medicare Advantage, and never MAPLE)
-@@ -680,10 +970,50 @@
+@@ -680,10 +1060,50 @@
              assert got == want, typed
  
  
@@ -3928,7 +4035,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      # the other views take all of them, and the insurer's own sum stands only over all of its plans
      d = ask("list", insurer="Aetna")
      assert {r["insurer"] for r in d["plans"]} == {"Aetna"} and d["insurers"] == [i for i in ask("list")["insurers"] if i["insurer"] == "Aetna"]
-@@ -702,7 +1032,9 @@
+@@ -702,7 +1122,9 @@
          for n in range(30):
              m.cell(m.plan(f"Aetna commercial PPO (INVENTED {n:02d})", patients=100 - n))
      with_store(many)
@@ -3939,7 +4046,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert "30 plans" in words and "INVENTED 00" in words and "INVENTED 29" not in words and "20 more" in words and len(words) < 1500
  
  
-@@ -728,7 +1060,8 @@
+@@ -728,7 +1150,8 @@
          m.list_price(next(iter(m.of)), 8000)
      with_store(crowd)
      (row,) = ask("code", code="99213")["prices"]
@@ -3949,7 +4056,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      d = ask("list", insurer="Aetna")
      assert len(d["paid_nothing_in_these_months"]) == 10 and d["paid_nothing_in_these_months_left_out"] == {"plans": 2}
      assert len(d["pay_second"]) == 10 and d["pay_second_left_out"] == {"plans": 2}
-@@ -755,7 +1088,8 @@
+@@ -755,7 +1178,8 @@
      labels = {r["plan"] for r in ask("list", insurer="Aetna")["plans"]}
      assert labels == {"Aetna commercial PPO, price list Aetna list one", "Aetna commercial PPO, price list Aetna list two",
                        "Small plans of Aetna, commercial, price list Aetna list one", "Small plans of Aetna, commercial, on several price lists"}
@@ -3959,7 +4066,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert {label: ask("plan", insurer=label)["prices"][0]["price"] for label in labels} == dict(zip(sorted(labels), (70.0, 90.0, 60.0, 80.0)))
      # not even the price list tells these two apart
      twin = [r["plan"] for r in ask("list", insurer="Cigna")["plans"]]
-@@ -806,7 +1140,8 @@
+@@ -806,7 +1230,8 @@
      with_store(few)
      d = ask("plan", insurer="Aetna Medicare Advantage")
      assert d["prices"] == [] and d["the_whole_plan"]["note"] == "Too few payments to tell its prices" and "gain" not in d["the_whole_plan"]
@@ -3969,7 +4076,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  
  
  def test_a_plans_percent_counts_prices_on_few_payments_and_gives_them(site):
-@@ -815,16 +1150,25 @@
+@@ -815,22 +1240,58 @@
      [plan] = [p for i in page(site)["insurers"] for p in i["plans"] if p["name"] == "Aetna Medicare Advantage"]
      assert (d["the_whole_plan"]["pct_of_comparison"], d["the_whole_plan"]["gain"]) == (share(plan["pct"]), usd(plan["gain_cents"])) == (100, 0.0)
      (row,) = d["prices"]
@@ -3998,7 +4105,50 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert [r["plans"] for r in ask("code", code="17110", insurer="maple", clinician="PA or NP")["prices"]] == [[MAPLE]]
      d = ask("code", code="99213", clinician="pa_np", part="whole", place="office")
      want = [r for r in page(site, "/code", code="99213", clinician="pa_np")["rows"] if told(r)]
-@@ -984,7 +1328,7 @@
+     assert d["billed_as"] == "Office, PA or NP" and [r["price"] for r in d["prices"]] == [usd(r["price_cents"]) for r in want] and len(want) > 2
+ 
+ 
++def test_plans_too_small_to_name_are_counted_by_what_they_paid_as_first_insurer(bare):
++    """What a second insurer paid of a bill stands behind no code's price, so it is not said to be behind one."""
++    def rows(conn) -> None:
++        m = Map(conn)
++        m.cell(m.plan("Aetna PPO"))
++        m.of[im.NO_PLAN] = {}
++        for use, lines, allowed in (("full", 6, 48000), ("patient", 1, 8000), ("second", 30, 270000), ("replaced", 4, 32000), ("reversal", 2, 0)):
++            m.use(im.NO_PLAN, use, lines, allowed)
++    with_store(rows)
++    small = ask("code", code="99213")["too_small_to_name"]
++    assert (small["payments_for_every_code_together"], small["allowed"]) == (7, 560.0)
++
++
++def test_an_amount_nobody_agrees_on_is_no_lowest_price_of_another_way(bare):
++    """Seven payments of a PA's visits at a plan, no more than three of them alike: that amount is no price, so it is not the lowest one either."""
++    def rows(conn) -> None:
++        m = Map(conn)
++        one, two = m.plan("Aetna PPO"), m.plan("Cigna PPO", "Cigna")
++        for plan in (one, two):
++            m.cell(plan)
++        m.cell(one, price=6800, clinician="pa_np")
++        m.cell(two, price=3000, clinician="pa_np", price_from="few", price_lines=7, price_share=0.4)
++    with_store(rows)
++    assert ask("code", code="99213", clinician="physician")["other_ways_billed"] == [
++        {"billed_as": "Office, PA or NP", "allowed_in_these_months": 2000.0, "lowest_price": 68.0, "highest_price": 68.0}]
++
++
+ # ==================================================================================================== no map, an old one, the other site
+ def test_before_a_map_is_made_the_page_s_own_sentence_is_the_answer(bare):
+     want = page(bare)
+@@ -949,6 +1410,9 @@
+     d = ask("plan", insurer=MAPLE, service="excision", code="")
+     assert [r["code"] for r in d["prices"] + d["no_one_price"]] == ["11200", "11305"] and ask("plan", insurer=MAPLE, service="EST_VISIT")["prices"]
+     assert ask("who", insurer=MAPLE, code="99213", year=2025)["who"] == ask("who", insurer=MAPLE, code="99213", year=" 2025 ")["who"]
++    # "of all insurers" is what a view with no such choice asks for anyway; a part of them it cannot show, and says so
++    assert ask("changes", show="all") == ask("changes") and ask("code", code="99213", show="all") == ask("code", code="99213")
++    assert "show" in refused(view="changes", show="negotiable") and "show" in refused(view="code", code="99213", show="negotiable")
+ 
+ 
+ # ================================================================================================ in the question box, and its size
+@@ -984,7 +1448,7 @@
      assert {"insurers", "list", "query"} <= set(blocks)
      (tool,) = AI.TOOLS
      props = tool["input_schema"]["properties"]
@@ -4007,7 +4157,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert set(props) == {"view"} | set().union(*AI.TAKES.values()) and all(p["description"] for p in props.values())
      assert props["service"]["enum"] == list(activity.FAMILY_LABEL.values())
  
-@@ -1033,7 +1377,8 @@
+@@ -1033,7 +1497,8 @@
      assert sum(r["allowed"] for r in d["plans"]) + d["plans_left_out"]["allowed"] == pytest.approx(usd(total))
      d = ask("changes")
      moves = [100 * (now - last) / last for n in range(300) for c in range(60) for now, last in [(5000 + 10 * n + c, 5200 + 9 * n)]]
@@ -4017,7 +4167,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert len(d["cuts"]) + d["cuts_left_out"]["prices"] == sum(x <= -1 for x in moves)
      assert len(d["raises"]) + d["raises_left_out"]["prices"] == sum(x >= 1 for x in moves)
      d = ask("plan", insurer="Insurer 07 commercial PPO (INVENTED GROUP 007)")
-@@ -1067,10 +1412,18 @@
+@@ -1067,10 +1532,18 @@
  
  
  def tables(data: bytes) -> list[list[tuple]]:
@@ -4038,7 +4188,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
  
  
  def words_of(data: bytes) -> list[str]:
-@@ -1092,12 +1445,17 @@
+@@ -1092,12 +1565,17 @@
      out, data = made_of({"insurers": {}})
      insurers, plans = tables(data)
      heads = ("Insurer and plan", "Allowed, 12 months", "Of your money, %", "Of Medicare's fee, %", "Of your other insurers, %", "Since last year, %",
@@ -4058,7 +4208,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert insurers == [heads] + [row(i) for i in d["insurers"]]
      by_money = sorted((p for i in d["insurers"] for p in i["plans"]), key=lambda p: -p["year_allowed_cents"])
      assert plans[0] == heads and sorted(plans[1:], key=str) == sorted(map(row, by_money), key=str) and plans[1][0] == MAPLE
-@@ -1106,20 +1464,47 @@
+@@ -1106,20 +1584,47 @@
      assert "Payments of Dec 2025 to Nov 2026, compared with Medicare's fee." in said_above and "Insurers you can negotiate with." in said_above
      assert "1 plan paid nothing in these months. 1 plan paid as a second insurer only." in said_above
      assert f"No code is compared with more than your own average charge for it. That holds {d['together']['at_charge_n']} prices here." in said_above
@@ -4108,7 +4258,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      if r["price_from"] == "differ":
          (a, b), more = r["amounts"]["rows"][:2], r["amounts"]["n"] - 3
          assert more <= 0
-@@ -1128,26 +1513,336 @@
+@@ -1128,26 +1633,343 @@
      return usd(r["price_cents"]), "; ".join(x for x in (
          f"{same:,} of {of}", "from the price list it shares" if r["price_from"] == "list" and not its_list else "",
          f"{abs(off)}% {'under' if off < 0 else 'over'} the price list it shares" if off else "",
@@ -4342,12 +4492,19 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
 +            m.line(differ, f"d{n}", 5500 if n < 12 else 9000 + n)
 +        m.cell(ppo, "17110", price=6200, price_lines=9, price_share=0.4445, price_from="few", list_cents=None, allowed=50000)
 +        m.cell(ppo, "11200", price=None, price_from="none", price_lines=4, price_share=None, list_cents=None, allowed=40000)
++        # the least money and the lowest percent: first all the same; and two of one percent, the one with more money first
++        for code, allowed in (("17111", 30000), ("17260", 10000), ("17261", 20000)):
++            m.cell(ppo, code, price=4000 if code == "17260" else 6500, price_lines=9, price_share=0.4445, price_from="few", list_cents=None, allowed=allowed)
++        # a drug with no one price is on the page's table of drugs
++        m.cell(ppo, "J1030", price=900, fee=None, price_lines=9, price_share=0.4445, price_from="few", list_cents=None, group_name="drugs", clinician="any",
++               allowed=90000)
 +    with_store(many_prices)
 +    d = ask("prices")
 +    assert [r["pct_of_comparison"] for r in d["prices"]] == [50] + list(range(60, 84)) and d["prices"][0]["plan"] == "Humana Gold"
 +    assert d["prices_left_out"] == {"prices": 6, "allowed": 6000.0} and d["not_in_this_order"]["prices"] == 1 and "a drug" in d["not_in_this_order"]["words"]
 +    # beside them the codes with no one price, by what most of their payments were allowed; the one with the lower amount first
-+    assert [(r["code"], r["no_one_price"].get("amounts", [r["no_one_price"]])[0]["pct_of_medicares_fee"]) for r in d["no_one_price"]] == [("17000", 55), ("17110", 62)]
++    assert [(r["code"], r["no_one_price"].get("amounts", [r["no_one_price"]])[0]["pct_of_medicares_fee"]) for r in d["no_one_price"]] == [
++        ("17260", 40), ("17000", 55), ("17110", 62), ("17111", 65), ("17261", 65)]
 +    assert d["too_few_payments_for_a_price"]["codes"] == 1 and "words" not in d
 +    # of one insurer, one service, or those you can negotiate with
 +    assert {r["plan"] for r in ask("prices", insurer="Humana")["prices"]} == {"Humana Gold"}
@@ -4452,7 +4609,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      # one code at every plan of an insurer, each row with its plan
      _out, data = made_of({"insurers": {"view": "plan", "insurer": "Aetna", "code": "99213"}})
      (rows,) = tables(data)
-@@ -1159,7 +1854,7 @@
+@@ -1159,7 +1981,7 @@
      d = page(site, "/code", code=code)
      out, data = made_of({"insurers": {"view": "code", "code": code}})
      (rows,) = tables(data)
@@ -4461,7 +4618,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert rows[1:] == [cells("; ".join(p["name"] for p in r["plans"]), *rests(r, "2026", len(r["plans"]) > 1), share(r["pct"]), r["units"], usd(r["last_cents"]))
                          for r in d["rows"]]
      assert out["rows_written"] == len(d["rows"]) and out["insurers"][0]["tables"][0].get("words") == (
-@@ -1171,17 +1866,19 @@
+@@ -1171,17 +1993,19 @@
                          {"insurers": {"view": "payments", "insurer": MAPLE, "code": "99213"}})
      changes, who, paid = tables(data)
      assert changes[0] == ("Insurer and plan", "Code", "Service", "Where", "Clinician", "Price 2025", "Price now", "Change, %", "Medicare's fee, %",
@@ -4485,7 +4642,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
          "charge_cents", "allowed_cents", "paid_cents", "patient_cents"))) for r in lines["rows"]]
      assert not re.search(r"CB\d", data.decode("latin-1")) and all(r["bill"] not in str(paid) for r in lines["rows"])
      assert out["rows_written"] == len(changes) + len(who) + len(paid) - 3 and [x["view"] for x in out["insurers"]] == ["changes", "who", "payments"]
-@@ -1253,6 +1950,7 @@
+@@ -1253,6 +2077,7 @@
      assert first[2][3:9] == cells("Any", 20, 30.0, "$36.00, what Medicare paid us", 83, None)
      assert first[3][5:10] == cells("$40.00 in 2025", "$60.00 in 2025", 67, "$61.00 in 2026", "$39.00 in 2024") and len(second) == 2
      said_there = words_of(made_of(block, fmt="docx")[1])
@@ -4493,7 +4650,7 @@ index 7c78e4c25d40040e578db0bcc95ba5a956034739..0e08c2fd6e0315278ac88029de80cb5f
      assert "Invented Skin Clinic, December 12, 2026" in said_there and "Price list 1 of 2: Aetna commercial." in said_there
      assert "Price list 2 of 2: Aetna commercial HMO." in said_there and "#" not in " ".join(said_there) + str(first + second)
      assert any(w.endswith("of Medicare's fee for the same services, or of what Medicare paid us where a row says so.") for w in said_there)
-@@ -1327,7 +2025,7 @@
+@@ -1327,7 +2152,7 @@
      for block, words in (({"view": "sheet"}, "needs insurer"), ({"view": "sheet", "insurer": "PPO"}, "one insurer by its own name"),
                           ({"view": "sheet", "insurer": "Aetna commercial PPO"}, "3 plans"), ({"view": "sheet", "insurer": "Nobody Health"}, "11 patients"),
                           ({"view": "sheet", "insurer": "Aetna", "code": "99213"}, "code"), ({"view": "sheet", "insurer": "UMWA"}, "enough payments to print"),
@@ -4860,7 +5017,7 @@ index 9f551def9ce6c20131df86936dd9d9a9d074c78b..de6c4d5702b8731f615e97b5b41117f7
          assert secret not in shown, secret
          assert secret not in seen, secret
 diff --git a/tests/test_chat.py b/tests/test_chat.py
-index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da82f39d9a4 100644
+index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..a38c6777af7c8bb62f6966f7ec2ca858850faaa9 100644
 --- a/tests/test_chat.py
 +++ b/tests/test_chat.py
 @@ -24,9 +24,8 @@
@@ -4981,7 +5138,7 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
      assert "CB0000" not in seen                     # the claim ids are in the file, never in what the model saw
  
  
-@@ -1439,6 +1483,165 @@
+@@ -1439,6 +1483,182 @@
      assert "Spoke with ZYXBOURNE paid in EMA" in xml
  
  
@@ -4998,6 +5155,14 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
 +    conn.close()
 +    site = serve(monkeypatch, tmp_path, "server", db, None)
 +    return types.SimpleNamespace(**vars(site), ids=ids)
++
++
++def save(site, sql: str, *values) -> None:
++    """A change to the store a site reads, as another program would save it."""
++    conn = sqlite3.connect(site.db)
++    with conn:
++        conn.execute(sql, values)
++    conn.close()
 +
 +
 +def test_a_file_made_again_takes_the_first_ones_place(site):
@@ -5097,6 +5262,11 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
 +        got, err = run("count", **held)
 +        assert not err and "expired" not in got, held
 +    assert "nothing can be recovered" in three_states.chat.EXPIRED_WORDS
++    # (it passed its day long ago: a question of what is past its day finds it, and the figure beside another list is still not said)
++    save(three_states, "UPDATE findings SET appeal_deadline='2026-01-05', legal_deadline=NULL, closes_on=NULL WHERE finding_id=?", three_states.ids[0])
++    assert run("count", list="expired", deadline="expired")[0]["items"] == 1
++    got, err = run("count", list="work_now", deadline="expired")
++    assert not err and "expired" not in got
 +
 +
 +def test_an_owners_question_is_never_called_work_now(three_states):
@@ -5104,6 +5274,10 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
 +    assert not err and [r["state"] for r in got["items"]] == ["owner_line"]
 +    got, err = three_states.chat.run_tool("list_items", {"list": "work_now"}, {"files": []})
 +    assert not err and {r["state"] for r in got["items"]} == {"work_now"}
++    # one that waits on an answer says so: it is in the same list, and nothing is to be done with it today
++    save(three_states, "UPDATE findings SET work_state='waiting', state_rule='waiting' WHERE finding_id=?", three_states.ids[1])
++    got, err = three_states.chat.run_tool("list_items", {"list": "owner_line"}, {"files": []})
++    assert not err and [r["state"] for r in got["items"]] == ["waiting"]
 +
 +
 +def test_the_instructions_answer_what_the_trials_got_wrong(site):
@@ -5147,7 +5321,7 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
  @pytest.mark.parametrize("kind", HOSTS)
  def test_the_documents_listed_items_are_the_worklists_own_count(kind, world, monkeypatch, tmp_path):
      """The model was told a list block's items with a query block's rows added (6 + 2 = 8 against the Worklist's 6), and
-@@ -1451,7 +1654,7 @@
+@@ -1451,7 +1671,7 @@
          {"list": {"list": "work_now"}}, {"query": {"sql": "SELECT 1 AS a UNION ALL SELECT 2"}}]}, {"files": []})
      assert not err, out
      assert (out["listed"]["items"], out["listed"]["dollars"], out["listed"]["capped_at"]) == (counted["items"], counted["dollars"], None)
@@ -5156,7 +5330,7 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
      many = (f"WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < {site.chat.MAX_ROWS - counted['items']}) "
              "SELECT i FROM r")
      out2, err2 = site.chat.run_tool("make_document", {"format": "csv", "title": "Work now", "blocks": [
-@@ -1850,10 +2053,114 @@
+@@ -1850,10 +2070,120 @@
      assert [(m["month"], m["answered_lines"], m["denied_lines"], m["line_rate"], m["dollar_rate"]) for m in months] == \
          [(m["month"], m["answered"], m["denied"], m["line_rate"], m["dollar_rate"]) for m in want]
      assert got["denials"]["definition"] == page["denials"]["definition"]
@@ -5223,7 +5397,8 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
 +    # five months on file and the last of them not full: four are counted, and the months say what was asked for
 +    assert year(8, 5, "2024-12-05") == {"from": "2023-12", "to": "2024-11", "answered_lines": 400, "denied_lines": 38, "line_rate": 0.095}
 +    assert year(12, 1, "2024-12-20") is None                                                    # no full month yet
-+    assert year(12, 3, "") is None and year(12, 3, "2026-13-01") is None                         # (a day no calendar holds)
++    assert year(12, 3, "") is None and year(12, 3, "2026-13-01") is None                         # (a day no calendar holds,
++    assert year(12, 3, "20261220") is None and year(12, 3, "not a day") is None                  # nor one that is no day at all)
 +    from remitwatch.insights import fee_months
 +    assert fee_months("2026-12-20") == ("2025-12", "2026-11")                                    # the Insurers page's own months
 +
@@ -5266,6 +5441,11 @@ index cd89b12359ed2606e9b3cd772556730f6a4e7ab2..8586a67b0482e57942aef38ed9e77da8
 +        assert not err and got["part"] == part and set(got) - own == {key} and got[key] == whole.get(key, "Nothing there yet."), part
 +    got, err = site.chat.run_tool("results", {"part": "refusals"}, {"files": []})
 +    assert err and "Name one part: money" in got["error"]
++    # a store with none of it says so: an empty answer reads as "nothing was refused"
++    three = {k: v for k, v in site.chat._results().items() if k != "denials"}
++    site.monkeypatch.setattr(site.chat, "_results", lambda: three)
++    got, err = site.chat.run_tool("results", {"part": "denials"}, {"files": []})
++    assert not err and got["denials"] == "Nothing there yet."
 +
 +
  def test_the_results_tool_says_what_it_leaves_out_and_what_no_page_draws(site, monkeypatch):

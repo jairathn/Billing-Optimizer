@@ -1,3 +1,27 @@
+965e79ace78cab62b46d42eacf4fc2ce26a94322 aa72e5953891efe5f7a0982b9dbdb4cc2314e0fd
+Ask: tests for four more breaks that went through [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+aa72e5953891efe5f7a0982b9dbdb4cc2314e0fd e59f885650394e3b01746255691bb0c05d0a04e1
+Ask's insurers tool: a test for the months behind a price that did not move [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e59f885650394e3b01746255691bb0c05d0a04e1 62fa7bd4be6c608aa86c9511d29ecfb8bf1e12f2
+Ask's insurers tool: tests for another way of billing with no agreed price, and for the plans too small to name [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+62fa7bd4be6c608aa86c9511d29ecfb8bf1e12f2 30e317e6c79fb70f78c4891c112862b81a0c0b6c
+Ask's insurers tool: stronger tests for nine breaks that went through [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 30e317e6c79fb70f78c4891c112862b81a0c0b6c 2efe3d136eeadaa64e3eaaf1d7139a71a331db3c
 Ask: a table's words name another table's column with its table [skip ci]
 
