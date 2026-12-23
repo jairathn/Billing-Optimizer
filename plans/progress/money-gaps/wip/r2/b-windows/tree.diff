@@ -1272,7 +1272,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
      legal = str(f.get("legal_deadline") or "")[:10]
      later_route = legal_route(f)
 diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
-index 5a201e7194fed27fd864d021397f3d3c5cc8ded4..98bfc1217b68ac5f3d0731a3acd017a51d32981b 100644
+index 5a201e7194fed27fd864d021397f3d3c5cc8ded4..d1eff3a00d18fac6c3648a149942a82e9dfbc73f 100644
 --- a/remitwatch/static/desk.js
 +++ b/remitwatch/static/desk.js
 @@ -71,6 +71,11 @@
@@ -1301,7 +1301,7 @@ index 5a201e7194fed27fd864d021397f3d3c5cc8ded4..98bfc1217b68ac5f3d0731a3acd017a5
    const ownOn = f.owner === 'only';
 -  const closed = ['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state);
 +  const longerOn = f.deadline === 'longer';
-+  const closed = !longerOn && (['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state));
++  const closed = f.deadline !== 'longer' && (['expired','missed'].includes(f.deadline) || ['done','accepted','expired','cant_check',SKIN_STATE].includes(f.state));
    const waiting = f.status === 'appealed' || f.state === 'waiting';
    // the segments: the page's one header row with the view's name (DESIGN P2; CRITIQUE_premium change 3). Each is a count
    // that opens its own list (/api/desk counts through the list's own filter); red only on "Closes in 7 days", only when it

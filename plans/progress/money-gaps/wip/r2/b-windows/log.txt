@@ -1,3 +1,9 @@
+bf84b8f9d39a95c3f4710426788b64bf42b607bf 3b8754dd81d94e382376b7d1d7d34476d13a2280
+The Work page's line that says a list is closed stands on its own, as the skin list's test reads it
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 3b8754dd81d94e382376b7d1d7d34476d13a2280 8d665e790eb38dc576342741187ece14a0ee5ee8
 The page walk holds its port, so a busy machine cannot upset it; the count of marked items is held to expired ones
 

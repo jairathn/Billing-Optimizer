@@ -89,7 +89,7 @@ index 1e85f179390e29d148ea8ee81f92af92d12e2012..5095a0b500703fca67ca6a9af132a5a8
  that item (a status line in its history). A Started the run handed on from a claim's chase (the payer's answer to a
  claim someone was chasing starts Started) keeps its label, but the rules judge it as To do: it expires past its window,
 diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
-index 2bff035f4317aa78c1e64fb52f92b548e76cb421..523e3ac6b0d6885385db494061e12be77d32435e 100644
+index 2bff035f4317aa78c1e64fb52f92b548e76cb421..637d4f21e790c4b4a752a790b313eb74c3f97c6e 100644
 --- a/plans/HANDOFF.md
 +++ b/plans/HANDOFF.md
 @@ -5,7 +5,7 @@
@@ -97,16 +97,16 @@ index 2bff035f4317aa78c1e64fb52f92b548e76cb421..523e3ac6b0d6885385db494061e12be7
  plan, briefs and research.
  
 -Last updated: 23 Dec 2026, 05:40 UTC (the "Now" block: the insurer map's own pages and a wider Ask go live).
-+Last updated: 23 Dec 2026, 17:00 UTC (the "Now" block: Ask answers better, and saving costs an analysis no step).
++Last updated: 23 Dec 2026, 17:30 UTC (the "Now" block: Ask answers better, and saving costs an analysis no step).
  
  ## 00. Two sessions take turns (read this first, every time you resume)
  
-@@ -32,7 +32,65 @@
+@@ -32,7 +32,68 @@
    `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
    for the measure, takes about an hour more (`plans/tools/world3/README.md`).
  
 -### Now (23 Dec 2026, 05:40 UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's own pages, and a wider Ask
-+### Now (23 Dec 2026, 17:00 UTC, session on `claude/epic-davinci-imb6tj`): Ask answers better, and nobody's saving costs an analysis a step
++### Now (23 Dec 2026, 17:30 UTC, session on `claude/epic-davinci-imb6tj`): Ask answers better, and nobody's saving costs an analysis a step
 +
 +**Start here.** The insurer map (the next block) is live since 05:40 UTC, as `4e372682`. This is the small release after it, one commit on
 +top. It changes no list, no amount and no state, and not the map's tables. /api/health says whether the server runs it. The next session reads
@@ -139,13 +139,16 @@ index 2bff035f4317aa78c1e64fb52f92b548e76cb421..523e3ac6b0d6885385db494061e12be7
 +- A copy of a remittance is never counted in silence by a query of its own (the pages always left copies out).
 +- A file made again in the same answer takes the first one's place.
 +
-+**The checks:** the whole suite (26,725 tests) in the four environments on the code of this release. On 3.12 with SQLite 3.45, on 3.13 with the
-+pinned libraries and on 3.13 with a recent SQLite: 26,684 passed, 40 skipped and one that is expected to fail. On 3.11 with SQLite 3.40.0 the
-+433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. (One file of that
-+run, tests/test_list_second_payer.py, lost its temporary folder to the clean-up of another test process beside it. It ran again: 58 passed.) Only two
-+test files changed after those runs, and both ran again in all four environments (446 passed in each). 121 faults were put into the code on purpose,
-+one at a time: the tests missed 17 of them at first, and each of those has a test now. A whole analysis on the private copy gave the same 17,206
-+items, amounts, states and events as the map release's code, with no failed step. The docs tests and the privacy scans on the release tree: clean.
++**The checks:** the whole suite (26,725 tests) in the four environments on the code of this release. On 3.12 with SQLite 3.45 and on 3.13 with a
++recent SQLite: 26,684 passed, 40 skipped and one that is expected to fail. On 3.13 with the pinned libraries one more failed, a walk through the pages
++in a browser (tests/test_hotfix2_pages.py): it reads a notice that stays on the page for nine seconds, and on the crowded machine it read it too
++late. It failed again while the machine was crowded, and all four of its variants passed once its browser had its share of the processor. On 3.11 with
++SQLite 3.40.0 the 433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. (One
++file of that run, tests/test_list_second_payer.py, lost its temporary folder to the clean-up of another test process beside it. It ran again: 58
++passed.) Only two test files changed after those runs, and both ran again in all four environments (446 passed in each). 121 faults were put into the
++code on purpose, one at a time: the tests missed 17 of them at first, and each of those has a test now. A whole analysis on the private copy gave the
++same 17,206 items, amounts, states and events as the map release's code, with no failed step. The docs tests and the privacy scans on the release
++tree: clean.
 +
 +**Known, and left:** what the next block lists, but for its two first points under "Next", which are this release. On the pages Who & what and
 +Payers & rates, "Open" still counts what expired (nobody closed it); only Ask tells the two apart, until the next release.
