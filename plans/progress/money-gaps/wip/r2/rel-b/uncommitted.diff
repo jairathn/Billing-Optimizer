@@ -1,0 +1,320 @@
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index a2737bb7f404ac3e47ca61accfee6ccf9333749e..be3e8a3a604914cbba1b94d725a04a148a0b38d6 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -1496,7 +1496,8 @@
+                      + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
+         params.extend([_day(0), _day(45)] + ids)
+     elif deadline == "expired":
+-        where.append(f"{_last_day()} < ?")
++        # (with an item that is Expired while a day of its own is still ahead, filed too late: its row says "Window closed")
++        where.append(f"({_last_day()} < ? OR COALESCE({_state_expr(_columns())},'') = 'expired')")
+         params.append(_day(0))
+     elif deadline in DEADLINE_RANGES:
+         # a routine-rate finding is in range when one of its claims is, by that claim's own date
+diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
+index 2e6be38b59ab7466f2260a96d1db21d5ce25bfbd..f84cbfa85e446fedafa5687a4f7d1f7e9564d09f 100644
+--- a/remitwatch/api_chat.py
++++ b/remitwatch/api_chat.py
+@@ -580,7 +580,7 @@
+         n = _days_left(d) if d else None
+         return ("No filing date" if n is None else (f"Window open {_when_words(n)}" if open_ else f"Window closed {-n} days ago")) + \
+             ", not pursued (the owner's skin substitute policy)"
+-    if own and f.get("work_state") == "expired" and any((_days_left(d) or 0) >= 0 for d in (own, legal, closes) if d):
++    if _lost_ahead(f):
+         return "Window closed: " + ("filed too late" if f.get("state_rule") == "filed_late" else "its last day has passed")     # (desk.js lostWhy)
+     if f.get("state_rule") == "open_late" and (f.get("late_until") or closes):
+         last = closes or f.get("late_until")
+@@ -633,14 +633,24 @@
+ 
+ def day_fields(f: dict) -> dict:
+     """An item's days, as the lists and the item's panel give them (one helper, so the list and the item cannot drift
+-    apart): days from today to each day the store keeps, and the Due cell in words (due_words)."""
++    apart): days from today to each day the store keeps, and the Due cell in words (due_words). No day of an item that is
++    Expired while one of its own is still ahead (filed too late): nothing sent by that day can win it."""
+     from .states import row_legal
+-    return {"days_left": _days_left(f.get("next_deadline") or f.get("appeal_deadline")),
+-            "last_day_days": _days_left(row_legal(f)), "due_days": _days_left(f.get("closes_on")),
+-            "late_window_days": _days_left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
++    left = _days_left if not _lost_ahead(f) else (lambda _day: None)
++    return {"days_left": left(f.get("next_deadline") or f.get("appeal_deadline")),
++            "last_day_days": left(row_legal(f)), "due_days": left(f.get("closes_on")),
++            "late_window_days": left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
+             "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f), **longer_window(f)}
+ 
+ 
++def _lost_ahead(f: dict) -> bool:
++    """An item that is Expired while a day of its own is still ahead: the claim reached the payer too late, so no appeal sent by that day
++    can win it, or the window that counts was another payer's (static/desk.js lostWhy)."""
++    from .states import row_legal
++    own = f.get("next_deadline") or f.get("appeal_deadline")
++    return bool(own) and f.get("work_state") == "expired" and any((_days_left(d) or 0) >= 0 for d in (own, row_legal(f), f.get("closes_on")) if d)
++
++
+ def _row(it: dict) -> dict:
+     """An item as the model may see it: structured fields only, no free text, no dates (days from today: day_fields). A
+     routine-rate review under a deadline filter is its claims in range (window_cents, next_deadline), as the row draws it.
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 8f91654417e166c369880e3a60be64c5bc66c2ee..e81ce8759c44e5babe7300d9880a5cee19b2a718 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3421,6 +3421,13 @@
+                     taken[lk].append((str(on or "")[:10], int(cents or 0)))
+                 _drop(conn, "ec_jl")
+ 
++    def paid_day(t: str) -> str:
++        """The day of the remittance with this key ('' when it is not on file)."""
++        if t not in day_of:
++            got = conn.execute("SELECT substr(payment_date, 1, 10) FROM transactions WHERE transaction_key = ?", (t,)).fetchone()
++            day_of[t] = str(got[0] or "") if got else ""
++        return day_of[t]
++
+     def taken_after(lk: str, day: str, cents: int) -> int:
+         # only what an event after the payment took: a reversal or recoupment the payment itself carries is in its sum
+         return min(cents, sum(int(c or 0) for d, c in taken.get(lk, ()) if str(d or "")[:10] > day))
+@@ -3741,7 +3748,8 @@
+                 others = [p for p, cents in lacks.items() if cents > 100]
+                 paper -= min(sum(lacks[p] for p in others), _on_others_lines(filed, lines_of, x["items"], others))
+             twice, twice_on, copy = 0, "", 0
+-            since, twins, twin_on = 0, set(), "~"   # what the payer recouped of the other payment of these lines, where EMA holds it, its day
++            # what the payer recouped of the other payment of these lines, where EMA holds it: its checks, the days it was taken, the lines
++            since, twins, taken_on, taken_of = 0, set(), set(), set()
+             used: set = set()
+             undone: dict[str, str] = {}     # the payments of these lines the payer took back since -> the takeback's payment
+             for code, svc, lp, k, pcn, ck in x["lines"]:
+@@ -3766,10 +3774,16 @@
+                         else:
+                             # a recoupment names the claim, never which of two payments it takes: the ledger puts it on the one made
+                             # first, and so much of this one was never paid twice (it was listed as a refund to send, after the
+-                            # payer had taken the money back)
+-                            back = min(k, taken_after(hit, p[1] or "", lp))
++                            # payer had taken the money back). It explains one payment, not each: the last of those EMA lacks first
++                            later = sum(1 for q in procs.get(pcn, ()) if q[0] not in (tk, p[0]) and q[2] not in ("22", "4") and q[5] not in gone
++                                        and _same_835_payer(q[4], who.get(tk) or (None, None)) and (q[1], q[0], q[5]) > (day, tk, ck)
++                                        and any((c2, s2, lp2) == (code, svc, lp) for _lk2, c2, s2, lp2 in lines_of.get(q[5], ()))
++                                        and sum(r[6] for r in rows if (r[2], r[3]) in checks_other.get(q[0], ()) and r[0] == svc and r[1] == code) < lp - 100)
++                            back = min(k, max(0, sum(int(c or 0) for d, c in taken.get(hit, ()) if str(d or "")[:10] > (p[1] or "")) - later * lp))
+                             if back > 0:
+-                                since, twins, twin_on = since + back, twins | theirs, min(twin_on, p[1] or "")
++                                since, twins = since + back, twins | theirs
++                                taken_on |= {str(d)[:10] for d, _c in taken.get(hit, ()) if str(d or "")[:10] > (p[1] or "")}
++                                taken_of.add((svc, code))
+                             if k > back:
+                                 twice += k - back
+                                 twice_on = max(twice_on, p[1] or "")
+@@ -3804,10 +3818,17 @@
+                 leans.append({"tk": tk, "bill": b, "day": day, "held": held, "lean": lean, "by": sorted(by_), "x": x,
+                               "named": None})
+             if since:
+-                # EMA's posting of the other payment holds this one, as far as EMA has not posted that takeback too
++                # EMA's posting of the other payment holds this one, as far as EMA has not posted that takeback too: under the remittance
++                # that took it, or under a number no 835 carries from that day on. An older takeback a person posted late, and the
++                # reversal of another service of the claim, are postings of their own (the money was asked to be posted again)
+                 names_ = {py for _c, py in twins}
+-                since = max(0, since + sum(r[6] for r in rows if r[6] < 0 and r[3] in names_ and (r[2], r[3]) not in twins | mine
+-                                           and str(r[4] or "")[:10] >= twin_on))
++                undid = {(p[0], s2, c2) for pcn in x["pcns"] for p in procs.get(pcn, ()) if p[2] == "22" for _lk2, c2, s2, _p2 in lines_of.get(p[5], ())}
++
++                def that_take(r) -> bool:
++                    if not r[8]:
++                        return str(r[4] or "")[:10] >= min(taken_on)
++                    return paid_day(r[8]) in taken_on and ((r[0], r[1]) in taken_of or (r[8], r[0], r[1]) not in undid)
++                since = max(0, since + sum(r[6] for r in rows if r[6] < 0 and r[3] in names_ and (r[2], r[3]) not in twins | mine and that_take(r)))
+                 since = min(short - el - cp, since)
+                 res["taken_back"] += since
+                 res["kept"] -= since
+diff --git a/remitwatch/once.py b/remitwatch/once.py
+index 3e3b8e2ba9635ecbcb6cbe2f9c83c39a326ea1fc..247fd29e7599200e0584cb81a7c15dfcde9f19e9 100644
+--- a/remitwatch/once.py
++++ b/remitwatch/once.py
+@@ -182,8 +182,10 @@
+     Pooling only the takeback's own services absorbs how the ledger spread one recoupment over the lines it names; another
+     code's payment on the same bill and day is never a payment of the service (a split claim's other payer claim number, a
+     reprocessing that paid something else). Else, where EMA's postings of every service's lines (the bill, the day, its
+-    codes) hold at least its newest full payment from that company with nothing open, and at least one takeback is posted:
+-    EMA's books are the proof ({'kind': 'ema', ...}), the difference with the 835s named. A recoupment naming the bill that
++    codes) hold at least its newest full payment from that company with nothing open, and every takeback the 835s show of
++    these payments is posted there (_to_post): EMA's books are the proof ({'kind': 'ema', ...}), the difference with the 835s
++    named. A takeback nobody posted leaves its payment standing in EMA while the payer has the money (Medicare's J1: the payment
++    and what it withheld of it came on one $0 check, and EMA holds the payment). A recoupment naming the bill that
+     the ledger could not apply (money taken beyond the payments on file) stops it: the payer took more than this netting
+     can see. None otherwise: the takeback is work, or waits under the reprocessing's denial (listed_once)."""
+     if not bill or not comp:
+@@ -217,7 +219,7 @@
+         return None
+     standing = getattr(det, "standing", None) or {}
+     keys: set = set()
+-    net = full = paid = 0
++    net = full = paid = to_post = 0
+     last = ""
+     fulls: list[int] = []
+     again = short_once = bare = False
+@@ -242,6 +244,7 @@
+         short_once = short_once or (s_net < s_full - TOLERANCE_CENTS and len(procs) < 2)
+         keys |= set(procs)
+         full, net, paid = full + s_full, net + s_net, paid + sum(procs.values())
++        to_post += _to_post(det, pays)
+         fulls.append(s_full)
+         last = max(last, when[k])
+     out = {"net_cents": net, "full_cents": full, "processings": len(keys), "newest_on": last or None, "paid_cents": paid,
+@@ -258,11 +261,27 @@
+         if not ema or ema["held_cents"] < s_full - TOLERANCE_CENTS or ema["open_cents"] > 0:
+             return None
+         held, taken = held + ema["held_cents"], taken + ema["taken_cents"]
+-    if taken <= 0:
+-        return None
++    if taken <= 0 or taken < to_post - TOLERANCE_CENTS:
++        return None                              # a takeback EMA has not posted: its books hold money the payer has
+     return dict(out, kind="ema", ema_cents=held, ema_taken_cents=taken, gap_cents=held - net)
+ 
+ 
++def _to_post(det, pays: list) -> int:
++    """What EMA must have posted as taken back before its books show every takeback the 835s have of one service's payments:
++    each recoupment, and each reversal less what the payer paid the service again that same day (EMA posts the two as one
++    amount)."""
++    keys = {l["line_key"] for l in pays}
++    need = sum(int(cents or 0) for p, _day_, cents, _entry in getattr(det, "plb_took", None) or () if p["line_key"] in keys)
++    back: dict[str, int] = defaultdict(int)
++    for p, day, cents, _entry in getattr(det, "rev_took", None) or ():
++        if p["line_key"] in keys:
++            back[str(day or "")[:10]] += int(cents or 0)
++    for l in pays:
++        if _when(l)[:10] in back:
++            back[_when(l)[:10]] -= int(l["paid_cents"] or 0)
++    return need + sum(cents for cents in back.values() if cents > 0)
++
++
+ def _ema_net(det, bill: str, day: str, codes: set, comp: str) -> dict | None:
+     """What EMA's postings of one service's lines (the bill, the day of service, the service's codes) hold from one payer
+     company: {'held_cents' (its insurer money, every posting netted), 'taken_cents' (its negative postings: the takebacks
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index 0256a6f4691df62a0354449fccc2477ade822f71..c834c19007d5fba62267d98583565bf56672c21b 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -1298,10 +1298,10 @@
+   if(['done', 'accepted'].includes(ws)) return {label: 'Due', day: null, words: 'Nothing due', now: false};
+   const day = nx.deadline || f.appeal_deadline;
+   if(!day) return {label: 'Due', day: null, words: 'No date', now: false};
+-  // a longer window of the payer's may still cover it (f.longer, states.longer_mark): the day its last window closed, as its row
+-  // says, and the day the longer one would close beside it
++  // an expired item: the day its last window closed, as its row says (rowDay), never our own earlier target. A longer window of the
++  // payer's may still cover it (f.longer, states.longer_mark): the day that one would close beside it
+   // the state by the item's own rule while a day of its own is still ahead: why, never "closed" on a day to come (desk.js lostWhy)
+-  if(ws === 'expired'){ const lw = f.longer, lost = typeof lostWhy === 'function' ? lostWhy(Object.assign({}, f, {work_state: ws})) : '', shut = lw && typeof rowDay === 'function' ? (rowDay(f) || {}).d : null;
++  if(ws === 'expired'){ const lw = f.longer, lost = typeof lostWhy === 'function' ? lostWhy(Object.assign({}, f, {work_state: ws})) : '', shut = typeof rowDay === 'function' ? (rowDay(f) || {}).d : null;
+     if(lost) return {label: 'Window closed', day: null, words: lost[0].toUpperCase() + lost.slice(1), now: false};
+     return {label: 'Window closed', day: shut || day, words: lw ? `a longer one may be open until ${longDate(lw.until)}` : '', now: false}; }
+   const c = closesText(day);
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index e7cd81216ddcd640606f16a0e838b8500ad390d1..c1692b13d6c99f475ee948c3c8c6931fa00c31cf 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -757,15 +757,16 @@
+     resolved:'Paid. Nothing more to do.', lost:'Lost: the payer upheld its decision.', dismissed:'Let go.'}[f.status];
+   // a closed window: nothing to send, so no send button and no letter; unless a longer window of the payer's may still cover
+   // the item (f.longer, states.longer_mark), which a person checks first
+-  const lw = f.longer, shut = !waiting && !lw && !!due && due < today;
++  // an item that is Expired while a day of its own is still ahead (filed too late: desk.js lostWhy) says why, and no day
++  const lost = !waiting && typeof lostWhy === 'function' ? lostWhy(f) : '', lw = f.longer, shut = !waiting && !lw && (!!lost || !!due && due < today);
+   // an item already sent, paid or let go: its filing date is history, not an alarm
+   const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
+-    : lw ? `<span class="muted">Window closed ${longDate(due)}</span>` : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
++    : lost ? `<span class="muted">Window closed: ${esc(lost)}</span>` : lw ? `<span class="muted">Window closed ${longDate(due)}</span>` : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
+   return `<div class="todo-box"><div class="todo-top">${kindBadge(b, kk)}${head}
+       ${i>=0 ? `<span class="muted small">Item ${i+1} of ${Number(Math.max(state.wlTotal||0, ids.length)).toLocaleString()}</span>` : ''}</div>
+     <div class="todo-what">${stake}</div>
+     ${f.carc_text ? `<div class="small muted">Payer's reason: ${esc(f.carc)} ${esc(f.carc_text)}${f.rarc_text?' · '+esc(f.rarc)+' '+esc(f.rarc_text):''}</div>` : ''}
+-    ${shut ? `<div class="todo-next">The filing window closed on ${longDate(due)}. Nothing to send: keep it for the record, or mark it Lost or Let go.</div>` : waiting ? `<div class="todo-next"><b>Status:</b> ${esc(waiting)}</div>` : `${lw ? `<div class="todo-next">${esc(lw.words)} ${esc(lw.how)}</div>` : ''}<div class="todo-next"><b>What to do${lw ? ' if it covers this item' : ''}:</b> ${esc(next)}</div>
++    ${shut ? `<div class="todo-next">${lost ? 'No day still ahead can win this money' : `The filing window closed on ${longDate(due)}`}. Nothing to send: keep it for the record, or mark it Lost or Let go.</div>` : waiting ? `<div class="todo-next"><b>Status:</b> ${esc(waiting)}</div>` : `${lw ? `<div class="todo-next">${esc(lw.words)} ${esc(lw.how)}</div>` : ''}<div class="todo-next"><b>What to do${lw ? ' if it covers this item' : ''}:</b> ${esc(next)}</div>
+     <div class="small muted">You need: ${esc(f.signal === 'REJECTED_PRE_PAYER' ? ((f.evidence||{}).not_sent ? "EMA's print batch (print and mail the claim, or send it electronically)" : "EMA and the rejection's reason (on the clearinghouse's rejection report)") : (k.needs||''))}</div>`}
+     <div class="todo-err sev-high small" id="todoErr" role="alert"></div>
+     <div class="actions todo-actions">${more && !waiting && !shut ? `<button class="primary" id="sentNext" data-to="appealed">Mark sent and open the next</button>` : ''}
+diff --git a/tests/due_of_check.js b/tests/due_of_check.js
+index 0e5b2b982627ce38834f66589e95195638bbb644..f0d0ff911a2005eb4e185d8c2cc16ab90e789a49 100644
+--- a/tests/due_of_check.js
++++ b/tests/due_of_check.js
+@@ -1,6 +1,6 @@
+ // The Work row's Due cell for given rows, as the page draws it (desk.js dueOf), on a given practice day. Invented rows only.
+-// Usage: node due_of_check.js <static dir> <today> <rows.json>. Prints a JSON list of {l1, l2, cls, closed, title, panel}, the last one the
+-// panel's own date box for the same row (features.js panelDue).
++// Usage: node due_of_check.js <static dir> <today> <rows.json>. Prints a JSON list of {l1, l2, cls, closed, title, panel, box}: the panel's
++// own date box for the same row (features.js panelDue), and the text of the box drawn where its explanation fails (today.js whatToDoHtml).
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
+ const html = read('index.html');
+@@ -12,5 +12,10 @@
+ vm.createContext(ctx);
+ for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
+ const BRIEF = { today, work_types: [], claim_kinds: {}, labels: {} };
++ctx.STATUS_WORDS = { open: 'To do' };
++const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
++// the "What to do" box the page draws where an item's explanation could not be worked out (today.js whatToDoHtml)
++const boxOf = r => { ctx.state.brief = { today, work_types: [], claim_kinds: {}, labels: { [r.signal]: { label: 'Invented', short: 'Invented', next: 'Do it' } } };
++  try { return text(ctx.whatToDoHtml(r)); } catch (e) { return 'not drawn: ' + e.message; } };
+ const rows = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
+-console.log(JSON.stringify(rows.map(r => { const d = ctx.dueOf(BRIEF, r), p = ctx.panelDue(r, null); return {l1: d.l1, l2: d.l2, cls: d.cls, closed: !!d.closed, title: d.title, panel: [p.label, p.day, p.words]}; })));
++console.log(JSON.stringify(rows.map(r => { const d = ctx.dueOf(BRIEF, r), p = ctx.panelDue(r, null); return {l1: d.l1, l2: d.l2, cls: d.cls, closed: !!d.closed, title: d.title, panel: [p.label, p.day, p.words], box: boxOf(r)}; })));
+diff --git a/tests/test_merge_last_day.py b/tests/test_merge_last_day.py
+index d18bdf96e97ada2eb7eb899ff5f9208d26e497ee..4e1b679e6c046cec1499908aa038c2b3b3af47ce 100644
+--- a/tests/test_merge_last_day.py
++++ b/tests/test_merge_last_day.py
+@@ -99,7 +99,8 @@
+ def test_an_expired_item_whose_own_date_is_still_ahead_names_no_day_to_act_by(tmp_path):
+     """A claim that reached the payer too late is refused rightly, and no appeal wins it (stakes, filed_late): it is Expired while the days to send an
+     appeal still run. Its row said "Decide by Jan 12, 20 days left, last chance" beside "Expired", and its panel "Window closed" with a
+-    day still to come. The row, the panel, Ask and the export say why it closed, and no day."""
++    day still to come. The row, the panel, the box drawn where the item's explanation fails, Ask and the export say why it closed, and no
++    day; nor is Ask given a count of days to it."""
+     from remitwatch import api, api_chat, runtime
+     _day, today = runtime.practice_today, runtime.practice_today()      # (Ask counts from the practice's own day)
+     base = {"finding_id": "0" * 24, "status": "open", "signal": "DENIED_TIMELY_FILING", "carc": "29", "actionable": "appealable", "work_state": "expired",
+@@ -112,10 +113,14 @@
+     for r, c, w in zip(told, cells, why):
+         assert (c["l1"], c["l2"], c["cls"], c["closed"]) == ("Window closed", w, "muted", True) and c["title"] == r["state_basis"], c
+         assert c["panel"] == ["Window closed", None, w[0].upper() + w[1:]], c
++        assert f"Window closed: {w} " in c["box"] and "Nothing to send" in c["box"] and "File by" not in c["box"] and " in 3 days" not in c["box"], c["box"]
++        assert [api_chat.day_fields(r)[k] for k in ("days_left", "last_day_days", "due_days", "late_window_days")] == [None] * 4, api_chat.day_fields(r)
+         assert api_chat.due_words(r) == f"Window closed: {w}", api_chat.due_words(r)
+         assert api.file_by_day(r, today) is None and api_chat.act_and_last(r, today) == ["", ""], r
+-    # one whose days all passed names the last of them, and one still to work keeps its day, as before
++    # one whose days all passed names the last of them, in its row, its panel, Ask and the file, and one still to work keeps its day, as before
+     assert cells[3]["l1"].startswith("Window closed ") and not cells[3]["l2"] and api_chat.act_and_last(told[3], today) == [_day(-10)] * 2, cells[3]
++    assert cells[3]["panel"] == ["Window closed", _day(-10), ""] and api_chat.day_fields(told[3])["due_days"] == -10, cells[3]["panel"]
++    assert "File by" in cells[4]["box"] and "(in 3 days)" in cells[4]["box"] and api_chat.day_fields(told[4])["days_left"] == 3, cells[4]["box"]
+     assert " by " in cells[4]["l1"] and cells[4]["l2"] == "in 3 days" and api_chat.act_and_last(told[4], today)[0] == _day(3), cells[4]
+ 
+ 
+diff --git a/tests/test_open_and_expired.py b/tests/test_open_and_expired.py
+index 447a91330e61aa30e95bcf6b8a05d4dc451e3976..ed8f0ddbbf40a3076f54ff47fb95c6d0ab0a2a65 100644
+--- a/tests/test_open_and_expired.py
++++ b/tests/test_open_and_expired.py
+@@ -472,6 +472,29 @@
+         assert (s["settled"]["n"], s["settled"]["cents"]) == add(x for x in base if x["status"] in STILL and x["work_state"] in SETTLED)
+ 
+ 
++@pytest.mark.parametrize("state", ["expired", "window_closed", None])
++def test_a_filing_date_over_a_list_counts_what_was_filed_too_late_as_closed(site, state):
++    """A claim that reached the payer too late is Expired while the days to send an appeal still run, and its row says "Window closed: filed
++    too late". Over the Expired list the filing date "Window closed" left it out, and "Window still open", "Closes in 7 days" and "Due" held
++    it. One still to work with the same day stays under those, and so does one of any other state."""
++    from remitwatch import runtime
++    row = dict(rows_of()[0], signal="DENIED_TIMELY_FILING", category="denial", carc="29", status="open", actionable="appealable", work_state="expired",
++               legal_deadline=None, stale=0)
++    ids = [f"{0xAE1 + i:024x}" for i in range(4)]
++    d = runtime.practice_today
++    with sqlite3.connect(site.db) as conn:
++        conn.execute("DELETE FROM findings")
++    conn.close()
++    fill_live(site, [dict(row, finding_id=ids[0], state_rule="filed_late", appeal_deadline=d(3), closes_on=d(3), shortfall_cents=700),
++                     dict(row, finding_id=ids[1], state_rule="expired", appeal_deadline=d(-40), closes_on=d(-10), shortfall_cents=500),
++                     dict(row, finding_id=ids[2], work_state="work_now", state_rule="open", appeal_deadline=d(3), closes_on=d(3), shortfall_cents=300),
++                     dict(row, finding_id=ids[3], work_state="done", state_rule="paid", appeal_deadline=d(3), closes_on=d(3), shortfall_cents=200)])
++    for deadline in ("expired", "valid", "week", "month", "due"):
++        got = get(site, "/api/findings", status="all", deadline=deadline, limit=10, **({"state": state} if state else {}))
++        want = set(ids[:2]) if deadline == "expired" else set() if state else set(ids[2:])
++        assert {r["finding_id"] for r in got["items"]} == want and got["total"] == len(want), (deadline, [r["finding_id"] for r in got["items"]])
++
++
+ # -------------------------------------------------------------------------------------------------- the weekly summary
+ @pytest.mark.parametrize("kind", ["file", "compact"])
+ def test_the_weekly_summary_gives_what_expired_a_row_of_its_own(kind, tmp_path):
