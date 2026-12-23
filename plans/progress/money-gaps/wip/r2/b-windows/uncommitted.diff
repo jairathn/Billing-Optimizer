@@ -1,0 +1,227 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 78e78c52164e6f67fd1d5e23e067996dd1309f87..4bc45142d7d0f7a585166f8c64445ebdf11ce0da 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -23322,9 +23322,15 @@
+         # of the items: a run that ends before it leaves the item it still lists its history, its faxes and what a person decided
+         self._set_states(out_rows, dict(moved))
+         # nothing under a dollar is listed. A person's own stays: worked, or faxed or pressed on under this id or the one it had before
+-        # (one they set back to To do is theirs still; one a run closed and opened again is not)
++        # (one they set back to To do is theirs still, and so is one with a call, a bill or an answer they wrote in its history, which
++        # changes no status; one a run closed and opened again is not, nor one a hide rule taken away brought back)
++        from .actions import NOT_APPLIED, UNDO, UNDONE
++        from .results import SYSTEM_ACTORS
+         heirs = dict(moved)
+-        pressed = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM finding_events WHERE kind = 'manual'")}
++        pressed = {r[0] for r in c.execute(f"""SELECT DISTINCT finding_id FROM finding_events WHERE kind = 'manual'
++                                               OR (LOWER(COALESCE(actor, '')) NOT IN ('', {','.join('?' * len(SYSTEM_ACTORS))})
++                                                   AND COALESCE(kind, '') NOT IN ('unhidden', ?, ?, ?))""",
++                                           (*sorted(SYSTEM_ACTORS), NOT_APPLIED, UNDO, UNDONE))}
+         gone = self._let_go_under_a_dollar(out_rows, {r["finding_id"] for r in out_rows if worked(r)}
+                                            | {heirs.get(x, x) for x in faxed | pressed})
+         out_rows = [r for r in out_rows if r["finding_id"] not in gone]
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index a4b0f06a2b5553e566fbbfb90ee9859c7843761c..5f7a0aac50fab3335b969f0dedeecc19b00b8581 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3483,8 +3483,9 @@
+     def named(rule: dict, start: Any) -> dict:
+         got = codes.longer_window(rule, start, grp, kind, signal=sig, category=cat, service_date=f.get("service_date"), **facts)
+         return {"longer": got} if got else {}
+-    if deadline and sig in WINDOWED_CONTRACT:
+-        out[0].update(named(codes.appeal_rule(grp, kind, **facts), pay))        # a contract question has no dispute window of its own here
++    if deadline and (sig in WINDOWED_CONTRACT or sig == "TAKEBACK"):
++        # a contract question and a payment taken back have no dispute window of their own here: that rule set the item's day
++        out[0].update(named(codes.appeal_rule(grp, kind, **facts), pay))
+     if pay and money and sig not in CLAIM_SIGNALS and sig not in OWN_RULES and not forwarded:
+         r = codes.appeal_rule(grp, kind, **facts)
+         # a payer that takes no appeal of an ordinary denial (Kentucky Medicaid, 907 KAR 1:671) has no dispute window for it:
+diff --git a/tests/test_longer_window.py b/tests/test_longer_window.py
+index 08af2308e3e7467346f1ba16568c8c4e351bec1c..c3296bb23cfddd958e1851380b766e8fd424fd9e 100644
+--- a/tests/test_longer_window.py
++++ b/tests/test_longer_window.py
+@@ -20,11 +20,11 @@
+ 
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+-from remitwatch import actions, codes, detect, states, story, x12_837  # noqa: E402
++from remitwatch import actions, appeals, codes, detect, states, story, x12_837  # noqa: E402
+ from tests import ema_fixtures as F  # noqa: E402
+ from tests import test_states as T  # noqa: E402
+ from tests.test_scoreboard_year import store  # noqa: E402,F401  (a fixture: the file store and the compact image)
+-from tests.test_sizes_and_rates import World, clean, denied, kind, paid  # noqa: E402,F401  (kind: a fixture)
++from tests.test_sizes_and_rates import World, clean, clm, denied, kind, paid, sv  # noqa: E402,F401  (kind: a fixture)
+ from tests.test_states import ledger  # noqa: E402,F401  (a fixture)
+ from tests.test_sweep_fix2 import _send837, _tables_837  # noqa: E402
+ 
+@@ -309,6 +309,40 @@
+         assert bool(states.longer_mark(got, "2026-11-28")) is (to == "open") and bool(states.longer_worked(got)) is (to != "open"), to
+ 
+ 
++@pytest.mark.parametrize("payer,shut,until,key", [
++    ({"payer": "AETNA", "payer_id": "60054"}, "2026-10-17", "2028-04-20", "aetna_insured"),
++    ({"payer": "HUMANA", "payer_id": "61101"}, None, None, None)])
++def test_a_payment_taken_back_is_marked_by_the_rule_that_dates_it(tmp_path, kind, payer, shut, until, key):
++    """Aetna paid, then took the money back and gave no new answer. Its dispute is dated by Aetna's 180 days, whose words name the 2 years
++    of a fully insured plan, and the drawer said that nothing could be recovered."""
++    w = World(tmp_path, kind)
++    w.remit(clean(100, 30, "17110", "250.00", "120.00"), "20260403", **payer)
++    w.remit([paid(901, "17110", "250.00", "120.00")], "20260410", **payer)
++    w.remit([clm("CB0000901C017", "22", "-250.00", "-120.00", sv("17110", "-250.00", "-120.00", "-120.00", cas="CAS*CO*45*-130.00~"), i=901)],
++            "20260420", **payer)
++    if shut:
++        w.run(shut)
++        got = w.one("signal = 'TAKEBACK'")
++        assert (got["work_state"], got["closes_on"], got["longer_until"]) == ("work_now", shut, None)       # its last day
++    det = w.run(TODAY)
++    got = w.one("signal = 'TAKEBACK'")
++    assert (got["longer_until"], got["longer_kind"]) == (until, key)
++    if not key:
++        return
++    assert (got["work_state"], got["state_rule"], got["closes_on"]) == ("expired", "expired", shut) and states.longer_mark(got, TODAY)
++    assert det.ema_counts["expired_longer_" + key + "_cents"] == got["shortfall_cents"] == 12000
++    step = story.explain(w.store.conn, got["finding_id"], today=TODAY)["next_step"]
++    assert "build_packet" in step["buttons"] and "Nothing can be recovered" not in step["action"]
++    # taken up by a person, it goes by the longer window
++    assert actions.apply(w.store.conn, {"kind": "status", "finding_id": got["finding_id"], "status": "in_progress", "actor": "Biller Test",
++                                        "at": f"{TODAY}T15:00:00+00:00"}) is True
++    w.store.conn.commit()
++    w.run("2026-11-25")
++    got = w.one("signal = 'TAKEBACK'")
++    assert (got["work_state"], got["closes_on"], got["late_until"]) == ("work_now", until, until) and states.longer_worked(got)
++    assert codes.LONGER_WINDOWS[key]["letter"] in appeals._process(got)
++
++
+ def test_an_item_sent_past_the_question_its_send_asks_is_under_the_longer_window(tmp_path, kind):
+     """Started while its window was open, sent once it had closed: api.appeals_send asked about the plan first (the longer window is kept
+     beside it for that)."""
+@@ -550,13 +584,22 @@
+ 
+ @pytest.mark.parametrize("item,letter", [
+     ({}, True),                                                                                              # a denial of its own remittance
++    # past the limit for its corrected claim, what is left is a dispute, which a letter carries
++    (dict(signal="DENIED_MISSING_INFO", carc="16", actionable="correct_and_resubmit"), True),
++    # the send takes no letter of these (api.appeals_send, not_appealable): an authorization to find first, a claim that is another
++    # payer's, one refused as late or as a duplicate, a payment taken back
++    (dict(signal="DENIED_AUTH", carc="197", claim_key="t1-0"), False), (dict(signal="DENIED_NONCOVERED", carc="109", actionable="review", claim_key="t1-0"), False),
++    (dict(signal="DENIED_TIMELY_FILING", carc="29", actionable="review", claim_key="t1-0"), False),
++    (dict(signal="DENIED_DUPLICATE_UNPAID", carc="18", actionable="review", claim_key="t1-0"), False),
++    (dict(signal="TAKEBACK", category="fees", carc=None, actionable="review", claim_key="t1-0"), False),
+     (dict(signal="EMA_DENIED", payment_date="2026-04-10", appeal_deadline="2026-10-07"), False),             # one only EMA's postings show
+     (dict(RATE, signal="SECOND_RATE", evidence=REVIEWED), False), (dict(RATE, signal="PROVIDER_RATE_GAP", evidence=REVIEWED), False),
+     (dict(RATE, signal="OLD_FEE_SCHEDULE", evidence=REPRICED), False)])
+ def test_only_an_item_with_a_letter_is_told_to_build_one(store, item, letter):
+     """A rate question, a repricing request and a denial no remittance carries have no letter on this site (api.appeal answers that there
+-    is none), so their step says to name the window in what is sent, and offers no letter or fax button."""
+-    T.item(store, **dict(AETNA_ITEM, claim_key="t1-0" if letter else None, **item))
++    is none), and a letter for a claim that is another payer's is the wrong work: their step says to name the window in what is sent, and
++    offers no letter or fax button."""
++    T.item(store, **dict(AETNA_ITEM, **dict({"claim_key": "t1-0" if letter else None}, **item)))
+     assert states.longer_mark(analysed(store), TODAY)
+     step = step_of(store)
+     said = " ".join(step["steps"])
+diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
+index 28d46b6465f766b4755f3f243c83735c460b85bf..2bf98e84681ab49ca634fbb31eaa413bf4f48139 100644
+--- a/tests/test_longer_window_pages.py
++++ b/tests/test_longer_window_pages.py
+@@ -81,9 +81,13 @@
+ 
+ @pytest.fixture(params=["server", "serverless"])
+ def site(request, world, tmp_path, monkeypatch):
++    return opened(world, tmp_path, monkeypatch, request.param)
++
++
++def opened(world, tmp_path, monkeypatch, mode):
+     from remitwatch import appeals, insights
+     from tests.test_ema_pages import _site
+-    s = _site(world, tmp_path, monkeypatch, request.param)
++    s = _site(world, tmp_path, monkeypatch, mode)
+     monkeypatch.setattr(s.api, "_day", lambda off=0: (dt.date.fromisoformat(TODAY) + dt.timedelta(days=off)).isoformat())
+     monkeypatch.setattr(insights, "utc_today", lambda *a, **k: TODAY)
+     for k, v in {"name": "Test Dermatology", "address": "1 Main St", "tin": "61-0000000", "npi": "1999999999", "phone": "(270) 555-0100",
+@@ -394,6 +398,32 @@
+     return r.json()
+ 
+ 
++@pytest.mark.parametrize("mode", ["server", "serverless"])
++def test_the_drawer_offers_a_letter_only_where_the_send_takes_it(tmp_path, monkeypatch, mode):
++    """Refused for a reason only a person can settle (another payer's claim, filed late, a duplicate, no authorization), its step said to
++    build the letter and fax it, and the fax was refused whatever the biller had checked."""
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    (tmp_path / "store").mkdir()
++    w = World(tmp_path / "store", "file")
++    old_denials(w, "50", "16", "97", "197", "109", "29", "18")
++    w.run(TODAY)
++    w.store.conn.execute("UPDATE detection_runs SET started_at=?", ((dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).isoformat(timespec="seconds"),))
++    w.store.conn.commit()
++    w.store.close()
++    from remitwatch import ema_ledger as el
++    el.Ledger.open(str(tmp_path / "store" / "ema_ledger.sqlite")).close()
++    site = opened(str(tmp_path / "store" / "s.sqlite"), tmp_path, monkeypatch, mode)
++    filled(site)
++    number(site)
++    got = {}
++    for f in items(site, deadline="longer"):
++        step = panel(site, f["finding_id"])["explain"]["next_step"]
++        assert ("build_packet" in step["buttons"]) == ("fax_payer" in step["buttons"]) == ("build the letter" in " ".join(step["steps"])), f["carc"]
++        got[f["carc"]] = ("fax_payer" in step["buttons"], send(site, f["finding_id"])["code"])
++    letter, person = (True, "check_plan"), (False, "not_appealable")
++    assert got == {"50": letter, "16": letter, "97": letter, "197": person, "109": person, "29": person, "18": person}
++
++
+ def test_the_drawer_says_what_to_check_and_how_to_work_it(site):
+     fid = aetna(site)["open"]["finding_id"]
+     got = panel(site, fid)
+diff --git a/tests/test_nothing_under_a_dollar.py b/tests/test_nothing_under_a_dollar.py
+index ba08010d4a0972a1422437487128f03387338a31..a3cc5c185e3672643a5595bd0dbb98558322fbe1 100644
+--- a/tests/test_nothing_under_a_dollar.py
++++ b/tests/test_nothing_under_a_dollar.py
+@@ -7,7 +7,8 @@
+ 
+ - each kind of item, on both kinds of store: from $1.00 it is listed, under it it is counted with its cents (under_a_dollar);
+ - one an earlier release listed leaves by that name: the self-check does not put it back, and the decision log says why;
+-- a person's own item stays, theirs by a note, a status, a fax or a status set back to To do, whichever id its line has now;
++- a person's own item stays, theirs by a note, a status, a fax, a call or a bill they wrote in its history or a status set back to
++  To do, whichever id its line has now;
+ - one that is settled, one whose amount nobody knows and one that carries another item's dollars stay as they are;
+ - the weekly check does not ask for the cents the lists leave out.
+ 
+@@ -132,7 +133,7 @@
+     w.store.close()
+ 
+ 
+-@pytest.mark.parametrize("did", ["note", "note_of_an_older_release", "started", "sent", "back_to_do", "let_go", "faxed"])
++@pytest.mark.parametrize("did", ["note", "note_of_an_older_release", "started", "sent", "back_to_do", "let_go", "faxed", "asked", "billed", "outcome"])
+ def test_a_persons_own_item_stays(tmp_path, kind, monkeypatch, did):  # noqa: F811
+     """A biller is on it, or decided it: it stays with their word on it, whatever it asks for (a note kept with no line in the item's
+     history too, as an older release kept it)."""
+@@ -153,6 +154,9 @@
+     if did == "faxed":
+         actions.ensure_fax_tables(w.store.conn)
+         w.store.conn.execute("INSERT INTO faxes (fax_key, direction, status, finding_id, created_at) VALUES ('fx-1', 'out', 'sent', ?, ?)", (fid, at))
++    if did in ("asked", "billed", "outcome"):       # work written in its history that changes no status (api.finding_event)
++        assert actions.apply(w.store.conn, {"kind": "event", "finding_id": fid, "event": did, "note": "Asked the payer: in process",
++                                            "actor": "A biller", "at": at})
+     if did == "note_of_an_older_release":
+         w.store.conn.execute("UPDATE findings SET notes = 'called, waiting' WHERE finding_id = ?", (fid,))
+     for status in {"note": ["open"], "started": ["in_progress"], "sent": ["appealed"], "back_to_do": ["in_progress", "open"],
+@@ -202,6 +206,19 @@
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("line", [("unhidden", "A biller", None), ("undone", "A biller", None), ("undo", "A biller", None),
++                                  ("not_applied", "A biller", None), ("signal_changed", "system", None), ("asked", "", None)])
++def test_a_line_that_is_nobodys_work_keeps_nothing(tmp_path, kind, monkeypatch, line):  # noqa: F811
++    """A hide rule somebody took away opened every item it had hidden, a press was undone or came too late, a run moved the item."""
++    w = World(tmp_path, kind)
++    fid = listed_before(w, monkeypatch)
++    w.store.conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor, note) VALUES (?,?,?,'open','open',?,?)",
++                         (fid, "2026-05-10T15:00:00+00:00", *line))
++    w.store.conn.commit()
++    assert (counts(w.run(TODAY)), w.rows()) == ((1, 90), [])
++    w.store.close()
++
++
+ def test_one_a_run_closed_and_opened_again_is_nobodys_work(tmp_path, kind, monkeypatch):  # noqa: F811
+     """The payer paid the 90 cents, then its remittance was replaced by one without them. The runs moved the item, no person did."""
+     w = World(tmp_path, kind)

@@ -1,0 +1,197 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index f73edd2fb85c77e3ccc0bf5a8ea71d5e8d95dc05..7373a825f6615183141ae35ea3992d8d39f971bb 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -654,7 +654,8 @@
+   paper remittance) makes no item and no count. One whose payer EMA files under another company's name is counted
+   (snb_first_payer_differs), and so is one on a claim EMA voided and entered again (snb_ema_voided).
+ - Medicaid as the second payer. A share left beside the first payer's payment makes no item: Medicaid pays such a share only
+-  up to its own price, normally nothing, and it is counted (snb_medicaid_second). A bill the first payer put wholly on the
++  up to its own price, normally nothing, and it is counted (snb_medicaid_second). So is what is left of a bill the first payer
++  put wholly on the patient and then paid a part of itself. A bill the first payer put wholly on the
+   patient is listed like any other (the owner's decision of 23 Dec 2026), at what Medicaid usually allows for the service, never
+   more than the share left. Where none of Medicaid's own remittances price the code, the item asks for the share and says that
+   less may come. A price of $1 or less makes no item (snb_medicaid_pays_nothing). When Medicaid refuses such a bill for a
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 48b8e255277b4b4614682abb080d825aef7b622e..93c762eff759ce45fd4a417266b3955b7b47df25 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5251,6 +5251,9 @@
+             for i in range(0, len(keys), 500):
+                 part = keys[i:i + 500]
+                 self.conn.execute(f"UPDATE temp.ledger_taken SET listed = {value} WHERE line_key IN ({','.join('?' * len(part))})", part)
++        # kept at once: a later check that fails is rolled back and passed over (_ema_step), which took the marks with it, and the
++        # run then saved its items beside a ledger that says no item carries their takebacks
++        self.conn.commit()
+ 
+     def _plb_names(self, rows: list) -> tuple[list[str], set[str]]:
+         """The claim each PLB entry (rows of reference, amount, date, payer, ...) names, for netting and taking back,
+@@ -21154,8 +21157,9 @@
+         paid; the share where EMA's line is not on file), in meta ema:wiring (_snb_left; each with its _cents):
+         snb_no_ema_line (no EMA line and no carrier named), snb_no_second_payer, snb_other_paid_ema,
+         snb_second_answered_ema, snb_second_answered_835, snb_self_pay, snb_same_payer (snb_second_unknown where EMA's
+-        second payer has no group), snb_medicaid_second (Medicaid second: a share beside the first payer's payment, or one
+-        whose whole claim Medicaid refused with no service lines, which that refusal's own item works),
++        second payer has no group), snb_medicaid_second (Medicaid second: a share beside the first payer's payment, one it
++        made since of a service it had put wholly on the patient too, or one whose whole claim Medicaid refused with no
++        service lines, which that refusal's own item works),
+         snb_medicaid_pays_nothing (Medicaid's own price for a service the first payer put wholly on the patient is $1 or
+         less), snb_patient_paid (owed $1 or less), snb_first_payer_differs (the payer
+         that put a service wholly on the patient is not the one EMA bills first), snb_denied_beside (a share beside a denial of
+@@ -21500,6 +21504,12 @@
+                     self._retire(_fid("SECONDARY_NOT_BILLED", l["line_key"]), "snb_answered_since")
+                     continue
+                 owed = left_now
++                if medicaid and row is None:
++                    # it paid a part of the service itself, so what is left is a share beside its payment again: Medicaid takes that
++                    # payment off its own price, and is counted as above (one a person billed stays theirs)
++                    self._snb_left("snb_medicaid_second", owed)
++                    self._retire(_fid("SECONDARY_NOT_BILLED", l["line_key"]), "snb_medicaid_second")
++                    continue
+             if e:
+                 # EMA's balance closed, and not by the first payer's payments (they are off the share by now), nor by the patient or
+                 # a second payer: an adjustment wrote the share off, and nobody billed it
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3d1acdedb67ac9b61e4effdf002a068ef629c9c7..1bf0e4d6f9724b7edad6cf942be5ec14e2b7f024 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -10740,7 +10740,8 @@
+         and its answer is read by the rule it belongs to (_second_denials), never here too;
+       - the first payer denied that same claim since: the denial is the line;
+       - what the first payer paid of it itself since is off it (_paid_by_first_since), on another EMA claim of the patient's
+-        too, where the visit was billed again (_paid_on_another_claim_since);
++        too, where the visit was billed again (_paid_on_another_claim_since). Beside such a payment a Medicaid plan is owed no
++        line: it pays such a share only up to its own price, normally nothing, and detection counts it (snb_medicaid_second);
+       - two lesions on two claims are two shares, as long as EMA billed both (a copy of one claim is one)."""
+     if not found:
+         return []
+@@ -10779,8 +10780,8 @@
+         # what the first payer paid of it itself since, on this claim or on another one the visit was billed again under
+         here, closed = _paid_by_first_since(facts, ans, e, day)
+         there, listed_there = _paid_on_another_claim_since(facts, e, named[0], facts.marks(ans, day), day) if e["persons"] else (0, False)
+-        if closed or listed_there:
+-            continue
++        if closed or listed_there or (caid and here + there > 0):
++            continue                    # (or what is left is a share beside the first payer's payment, which Medicaid takes off its price)
+         left = share - max(0, int(e["pat_paid"] or 0)) - here - there
+         if e["balance"] > 100:
+             left = min(left, int(e["balance"]))
+diff --git a/tests/test_a_run_that_fails_keeps_the_takebacks.py b/tests/test_a_run_that_fails_keeps_the_takebacks.py
+index 6e1c8a282cf00770b2b2d90c524aff2855b0e7fc..a1d011704b193f0d44c69a15c27b35afd762d36a 100644
+--- a/tests/test_a_run_that_fails_keeps_the_takebacks.py
++++ b/tests/test_a_run_that_fails_keeps_the_takebacks.py
+@@ -20,11 +20,12 @@
+ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.insert(0, ROOT)
+ 
+-from remitwatch import cloud, detect, once  # noqa: E402
++from remitwatch import cloud, detect, ema_ledger as el, ema_reports as er, once  # noqa: E402
+ from remitwatch.detect import Detector  # noqa: E402
+ from tests.review3.r3helpers import clm, sv, visit_paid  # noqa: E402
+ from tests.test_features import clean_visits  # noqa: E402
+ from tests.test_fx_ledger import BILL, KY, OTHER, World  # noqa: E402
++from tests.test_states import SALT_HEX, later, load  # noqa: E402
+ 
+ TABLES = ("ledger_taken", "ledger_reversed")
+ 
+@@ -166,6 +167,40 @@
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("after", ["_save_taken", "_mark_taken_listed"])
++def test_a_check_that_fails_and_is_passed_over_undoes_nothing_of_the_ledger(tmp_path, kind, monkeypatch, after):
++    """A check of EMA's reports that fails is noted and passed over: what it had begun to write is undone, and the run goes on and
++    saves its items. The run's ledger came before it, so it keeps what the recoupment took, and the mark of the item that carries it."""
++    w = _world(tmp_path, kind)
++    er.ensure_schema(w.store.conn)
++    detect.ensure_schema(w.store.conn)
++    w.store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++    w.store.conn.commit()
++    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
++    load(w.store, lg, tmp_path, [later()])
++    lg.close()
++    was, step, done, failed = getattr(Detector, after), Detector._ema_step, [], []
++
++    def then(self, *a):
++        was(self, *a)
++        done.append(1)
++
++    def fail_once(self, name, fn, *a, **k):
++        def broken(*_a, **_k):
++            raise Stopped(name)
++        if done and not failed:
++            failed.append(name)
++            fn = broken
++        return step(self, name, fn, *a, **k)
++    monkeypatch.setattr(Detector, after, then)
++    monkeypatch.setattr(Detector, "_ema_step", fail_once)
++    w.run("r1", today="2026-09-20")
++    assert failed, "a check ran after it, and failed"
++    assert [r["signal"] for r in w.rows("signal = 'TAKEBACK'")] == ["TAKEBACK"]
++    assert [(r[1], r[4]) for r in _kept(w.store.conn)["ledger_taken"]] == [(11760, 1)], (failed, _kept(w.store.conn))
++    w.store.close()
++
++
+ KILLED = """
+ import os, sys
+ from remitwatch.detect import Detector, run_detection
+diff --git a/tests/test_deductible_with_medicaid_second.py b/tests/test_deductible_with_medicaid_second.py
+index cad333a21438b5d605a45a22cb8b4f602c000796..f4702fb13413e2da0dea7445649337d2a767c8f8 100644
+--- a/tests/test_deductible_with_medicaid_second.py
++++ b/tests/test_deductible_with_medicaid_second.py
+@@ -29,7 +29,8 @@
+ 
+ from remitwatch import actions, appeals, codes, ema_reports as er, hindsight, insights, once, stakes, states, story
+ from tests import ema_fixtures as F
+-from tests.test_deductible_with_a_second_insurer import TODAY, checked, ema_on_patient, item, on_patient, state, whole_claim_answer
++from tests.test_deductible_with_a_second_insurer import (TODAY, checked, ema_on_patient, item, on_patient, paid_on_paper, state,
++                                                         whole_claim_answer)
+ from tests.test_detect_second_payer_more import _env, w, S, ar, ema_claim, first_payer, late, patient_paid     # noqa: F401
+ from tests.test_ema_wiring import pay, remit
+ 
+@@ -259,6 +260,45 @@
+     assert item(w) is None and (counts.get("snb_medicaid_second"), counts.get("snb_medicaid_second_cents")) == (1, 3000), counts
+ 
+ 
++@pytest.mark.parametrize("price", [70, None])
++@pytest.mark.parametrize("listed_before", [False, True])
++def test_what_is_left_once_the_first_payer_paid_a_part_itself_stays_counted(w, price, listed_before):
++    """Blue Cross put the $120 on the deductible and then paid $60 of it itself. What is left is a share beside its payment, and
++    Medicaid takes that payment off its own price: $10 of its $70 at most, never the $60. It is counted like any share beside a
++    payment; an item listed before the payment leaves by that named rule, and the weekly check has no line for it either."""
++    fid = None
++    if listed_before:
++        f = open_bill(w, price=price)
++        fid = f["finding_id"]
++        assert f["shortfall_cents"] == (price or 120) * 100, f
++        w.load([paid_on_paper(60, posted=D(2026, 5, 21), secondary=KYM)])
++    else:
++        on_patient(w)
++        if price:
++            medicaid_pays(w, price)
++        w.load(ema_on_patient(second=KYM) + [paid_on_paper(60, secondary=KYM), late(D(2026, 5, 18))])
++    w.run("2026-05-28")
++    counts = w.wiring()
++    assert item(w) is None and (counts.get("snb_medicaid_second"), counts.get("snb_medicaid_second_cents")) == (1, 6000), (item(w), counts)
++    assert not counts.get("SECONDARY_NOT_BILLED"), counts
++    lists, notes = checked(w, "2026-05-28")
++    assert lists["listed"] == [] and lists["gap"] == [], (lists, notes)
++    if listed_before:
++        gone = w.conn.execute("SELECT rule FROM item_decisions WHERE kind = 'gone' AND finding_id = ?", (fid,)).fetchall()
++        assert [tuple(r) for r in gone] == [("detect:snb_medicaid_second",)], gone
++
++
++def test_a_bill_a_person_sent_to_medicaid_stays_theirs_when_the_first_payer_pays_a_part(w):
++    """Billed to Medicaid on May 20, and Blue Cross then paid $60 of the $120 itself: the biller's item still waits for Medicaid."""
++    fid = billed(w, price=70)["finding_id"]
++    w.load([paid_on_paper(60, posted=D(2026, 5, 24), secondary=KYM)])
++    w.run("2026-05-28")
++    f = item(w)
++    assert f and (f["finding_id"], f["status"], f["work_state"]) == (fid, "appealed", "waiting"), f
++    assert not w.wiring().get("snb_medicaid_second"), w.wiring()
++    assert not sends_to_the_patient(every_text(w, "2026-05-28")), sends_to_the_patient(every_text(w, "2026-05-28"))
++
++
+ # =========================================================================================== the checks every second payer goes through
+ def test_paid_by_the_patient_makes_no_item(w):
+     on_patient(w)

@@ -75,7 +75,7 @@ index 5095a0b500703fca67ca6a9af132a5a87dcc7136..6ace81cda6f22df93d1ba820acf14d60
  paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
  `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
 diff --git a/remitwatch/api.py b/remitwatch/api.py
-index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..97ac7ea7852376f0fe0b0a9bc5e50dc7b9e221de 100644
+index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..37394154abad117ac1d51116f3cd8882332350eb 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
 @@ -726,6 +726,8 @@
@@ -258,7 +258,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..97ac7ea7852376f0fe0b0a9bc5e50dc7
      if runtime.serverless() or not has_table("uploaded_notes") or meta.get("mode") == "letter":
          return None         # notes are uploaded on a server only; a letter on the payer's own rate rests on no note
      built, sha = meta.get("created_at") or "", meta.get("note_sha256")
-@@ -6611,14 +6660,23 @@
+@@ -6611,14 +6660,26 @@
      item marked Sent. What cannot go comes back held, with why and what to do. A packet built earlier is reused (one
      built without the review is built again when the review can now run, and so is one whose note was taken back since);
      rebuild: build it again anyway. stale_ok: a person checked in EMA that it is still unpaid although the remittances are
@@ -277,14 +277,17 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..97ac7ea7852376f0fe0b0a9bc5e50dc7
 +    # that window once they say they checked the plan (plan_checked, or their Started once the others had closed). Never in bulk:
 +    # BULK_RULE takes no item past its own day
 +    from .states import legal_route, longer_open, longer_taken, under_longer
-+    read, beyond = under_longer(detail["finding"], _day(0)), None
-+    if read is not detail["finding"]:
-+        beyond = None if longer_taken(detail["finding"]) else longer_open(read, _day(0))
++    was = detail["finding"]
++    read, beyond = under_longer(was, _day(0)), None
++    if read is not was:
++        # its state as the lists read it: a status set since the newest run decides it (a Started the run handed on is older)
++        listed = dict(was, work_state=_status_state(was)) if str(was.get("status_changed_at") or "") > (_run_anchor() or "~") else was
++        beyond = None if longer_taken(listed) else longer_open(read, _day(0))
 +        detail["finding"] = read
      f = detail["finding"]
      kind = _letter_kind(f)
      out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
-@@ -6671,11 +6729,26 @@
+@@ -6671,11 +6732,26 @@
                      .get(kind, "This one is not an appeal."))
      if f.get("status") not in ("open", "in_progress") and not again:
          return dict(out, status="skipped", reason=f"It is {STATUS_WORDS.get(f.get('status'), f.get('status'))}.")
@@ -312,7 +315,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..97ac7ea7852376f0fe0b0a9bc5e50dc7
      # remittances that stopped coming: anything could have been paid since, and a paid claim must not be appealed. Only a
      # person's "still unpaid in EMA" passes this: it says nothing about which code went out (the check below). In bulk that
      # answer covers many items at once, so EMA's own sign of a payment after the denial, or of no balance left, still holds
-@@ -6707,17 +6780,6 @@
+@@ -6707,17 +6783,6 @@
          billed = ev.get("billed_code") or ev.get("charge_implies") or "the higher level"
          return held("check_code", f"The remittance does not say the payer changed the code. Check in EMA that {billed} went out on the claim, "
                                    "then press \"It went out as billed: fax it\" in the item.")
@@ -811,7 +814,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
  # Wording checked against the Kentucky Legislative Research Commission statute PDFs and the Indiana Code.
  LEGAL = {
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a2191529456bc19c0fef597f88a0780d0dc8e6c8 100644
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..78e78c52164e6f67fd1d5e23e067996dd1309f87 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -356,6 +356,10 @@
@@ -926,7 +929,16 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..a2191529456bc19c0fef597f88a0780d
      def _dropped_meanwhile(self) -> None:
          self.conn.rollback()
          raise ChangedMeanwhile("a person changed an item this analysis no longer lists while it was being saved: the next one reads it")
-@@ -23287,6 +23319,19 @@
+@@ -23222,6 +23254,8 @@
+                 # the rule and follow-up day of its last state: a wait for activity since its listing (remitwatch.hindsight)
+                 # counts from the run that first saw the activity, never again from each run's day
+                 f["_prev_state_rule"], f["_prev_follow_up_on"] = prev.get("state_rule"), prev.get("follow_up_on")
++                # whether its page named the payer's longer window when a person took it up (states.took_longer)
++                f["_prev_longer_until"], f["_prev_closes_on"] = prev.get("longer_until"), prev.get("closes_on")
+                 # the days a person worked it, seen by earlier runs (an heir's come with it): the states add this run's
+                 f["work_days"] = prev.get("work_days")
+             if (st == "dismissed" and prev is not None and prev.get("finding_id") in held_by_rule
+@@ -23287,6 +23321,19 @@
          # (review r1 of replay-fix-2a). The states read them under the old id; carry_to_heirs moves them below, with the save
          # of the items: a run that ends before it leaves the item it still lists its history, its faxes and what a person decided
          self._set_states(out_rows, dict(moved))
@@ -1046,10 +1058,10 @@ index 070fca05a53c591d5ace4c84e6d0dbbbcbd4933d..3077a2d143478b82dfafcf1351740248
                   "item. Set a floor below to accept small token charges as well.")
      else:
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be21410deb 100644
+index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c7843761c 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3317,6 +3317,83 @@
+@@ -3317,6 +3317,85 @@
      return f"(CASE WHEN {target} < '{today}' AND {later} > {target} THEN {later} ELSE {target} END)"
  
  
@@ -1100,14 +1112,16 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
 +
 +
 +def longer_taken(item: dict) -> bool:
-+    """Whether a person Started or Sent the item once every window its remittance proves had closed, with the mark before them: they
-+    checked the plan, so the send does not ask again, and until the next analysis (took_longer) its row is dated by that window.
-+    One the newest analysis filed as expired and that is Started or Sent now was taken up since (a list's row carries no day
-+    for its status); any other, by the day of its status."""
-+    if item.get("status") not in ("in_progress", "appealed"):
++    """Whether a person Started or Sent, since the newest analysis, an item that analysis had marked (longer_mark): with its words before
++    them they checked the plan, so the send does not ask again, and until the next analysis (took_longer) its row is dated by that window.
++    `item` carries its state as the lists read it: one still filed as expired was taken up by nobody, whatever its status says (a
++    Started the run handed on from a claim's chase). Any other item Sent once its windows had closed went past that question."""
++    if item.get("status") not in ("in_progress", "appealed") or not item.get("longer_until"):
 +        return False
++    if item.get("state_rule") in LONGER_RULES:
++        return item.get("work_state") != "expired"
 +    shut = str(item.get("closes_on") or item.get("appeal_deadline") or "")[:10]
-+    return item.get("state_rule") in LONGER_RULES or (bool(shut) and _pday(item.get("status_changed_at")) > shut)
++    return item["status"] == "appealed" and bool(shut) and _pday(item.get("status_changed_at")) > shut
 +
 +
 +def longer_worked(item: dict) -> dict | None:
@@ -1133,7 +1147,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
  def todo_sql(conn, today: str, alias: str = "") -> str:
      """'On Work now's to-do list' as SQL over the findings table, as the lists read it (api._state_sql's 'todo'), for the
      readers that count work by status: the state the newest run stored is Work now, or Waiting with its follow-up day
-@@ -3359,7 +3436,9 @@
+@@ -3359,7 +3438,9 @@
            modifier, a diagnosis (a medical-necessity denial, C24), a remark naming a missing or invalid code (C59); never a
            medical-necessity decision made on the records or on Medicare's review of a claim it had paid (K6)
        the first-filing limit of a claim no payer answered
@@ -1144,7 +1158,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
      from . import codes
      if deadline is None and dbasis is None:
          deadline, dbasis = _deadline(f)
-@@ -3398,6 +3477,12 @@
+@@ -3398,6 +3479,12 @@
      money = cat in MONEY or sig == "EMA_DENIED"
      forwarded = carc == "B11" or sig == "FORWARDED_TO_CARRIER"
      facts = codes.rule_facts(f)             # which plan of the group (the plan's or payer's name, the reason, paid or not)
@@ -1157,7 +1171,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
      if pay and money and sig not in CLAIM_SIGNALS and sig not in OWN_RULES and not forwarded:
          r = codes.appeal_rule(grp, kind, **facts)
          # a payer that takes no appeal of an ordinary denial (Kentucky Medicaid, 907 KAR 1:671) has no dispute window for it:
-@@ -3412,12 +3497,19 @@
+@@ -3412,12 +3499,19 @@
          rw = ra if again else r
          d = None if no_appeal and rw is r else _later(codes.window_end(start, rw), codes.legal_deadline(start, rw))
          if d:
@@ -1178,7 +1192,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
          cr = None
          unnamed = False
          if sig == "BUNDLED_IN_PART":
-@@ -3439,14 +3531,16 @@
+@@ -3439,14 +3533,16 @@
          if cr:
              d = _later(*codes.corrected_window(cr, f.get("service_date"), pay))
              if d:
@@ -1197,7 +1211,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
      seen, uniq = set(), []
      for w in sorted((w for w in out if w.get("date")), key=lambda w: (w["date"], not w["own"])):
          if (w["what"], w["date"]) not in seen:
-@@ -7301,6 +7395,8 @@
+@@ -7301,6 +7397,8 @@
      res = _decide(fx, today)
      _global_part(fx, res)
      _skin_policy(fx, res)
@@ -1206,16 +1220,24 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
      if (fx["item"].get("status") or "open") in ("open", "in_progress", "appealed"):
          # what the trace checked and found on an open item, whatever rule decided it (remitwatch.hindsight.summary): the
          # run keeps it on the item and the drawer shows it, so a person can hand-check it
-@@ -7604,7 +7700,40 @@
+@@ -7604,7 +7702,48 @@
      return None
  
  
 +def took_longer(fx: dict, closed: str) -> bool:
 +    """Whether a person took the item up after the last window its remittance proves had closed (`closed`): Started or Sent
 +    after that day, once they checked that the payer's longer window covers it (codes.LONGER_WINDOWS). That window is then one of the
-+    item's, so its day to act by, its letter and its figures follow it. A Started from before says nothing about it."""
++    item's, so its day to act by, its letter and its figures follow it. A Started from before says nothing about it, and neither does
++    one on an item whose page never named that window: worked by somebody before, or analysed before the mark was made. Its
++    letter would tell the payer what nobody checked, so it keeps its own days and its send asks (api.appeals_send)."""
 +    f = fx["item"]
 +    if f.get("status") not in ("in_progress", "appealed"):
++        return False
++    # what the newest analysis before their press left on the item (detect's save passes it; a stored row carries it): the mark, or
++    # that window already taken up. An item Sent goes past the question its send asks, wherever that window was beside it
++    was = {k: f["_prev_" + k] if "_prev_" + k in f else f.get(k) for k in ("work_state", "longer_until", "closes_on")}
++    until = str(was["longer_until"] or "")[:10]
++    if not until or not (f["status"] == "appealed" or was["work_state"] == "expired" or str(was["closes_on"] or "")[:10] >= until):
 +        return False
 +    last = next((e for e in reversed(fx["rw"]["events"]) if e["kind"] == "manual"), None)
 +    on = _pday(last["at"]) if last and last.get("to") == f["status"] else _pday(f["appealed_at"]) if f.get("appealed_at") else ""
@@ -1247,7 +1269,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..6e0199daaf40102e1f5f97889ed148be
      f = fx["item"]
      ctx = fx["ctx"]
      sig, cat, st = f.get("signal") or "", f.get("category") or "", f.get("status") or "open"
-@@ -7619,12 +7748,22 @@
+@@ -7619,12 +7758,22 @@
      res: dict = {"work_state": None, "follow_up_on": None, "state_basis": None, "evidence": [], "rule": None, "person": False,
                   "proof": None, "deadline": None, "deadline_basis": None, "work": None, "answered": None, "appeal_block": None,
                   "credit_cents": 0, "closed_on": None, "closed_basis": None, "last_window": None, "late_window": None,
@@ -1497,7 +1519,7 @@ index d72b23bf056f60280a17ea83107fe6c7315aa6cf..e260a6c8e563a0b615af816093a384a5
      <div class="todo-err sev-high small" id="todoErr" role="alert"></div>
      <div class="actions todo-actions">${more && !waiting && !shut ? `<button class="primary" id="sentNext" data-to="appealed">Mark sent and open the next</button>` : ''}
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2bbf55593 100644
+index 3dda56311d0cb151ec1d8c70385a98ff222b7180..19535c0b1e62c6d8a4c5b01f1ef1da8648fe4549 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
 @@ -1371,6 +1371,10 @@
@@ -1538,7 +1560,7 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2
              action = (f"Nothing can be recovered: the last window closed on {day(closed)}" + (f" ({cb})" if cb else "")
                        + ". It left the work list on its own and counts as lost to the deadline.")
 +            if mark:
-+                action, more, offered = _longer_work(mark, grp)
++                action, more, offered = _longer_work(mark, grp, f)
 +                steps += more
 +                buttons += offered
              ob = st.get("owed_back") or {}
@@ -1553,7 +1575,44 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2
      elif route == "wait":
          action, steps, who = _wait_step(f, fx, st)
          buttons += ["log_outcome"]
-@@ -3576,6 +3589,8 @@
+@@ -3236,15 +3249,16 @@
+         ev = S._ev(f)
+         year, prev = ev.get("year") or f.get("year") or "its new", ev.get("previous_year") or "its earlier"
+         n_all = int(ev.get("lines") or 0)
+-        n = int(ev.get("lines_open") if ev.get("lines_open") is not None else n_all)
++        n = int(ev.get("lines_open") if ev.get("lines_open") is not None and not _under_longer(st) else n_all)
+         # the item's amount is every claim's (as a routine-rate review's); what can still be asked for is the claims inside
+         # their windows (gap_live_cents)
+-        live = int(ev.get("gap_live_cents") if ev.get("gap_live_cents") is not None else (f.get("shortfall_cents") or 0))
++        live = int(ev.get("gap_live_cents") if ev.get("gap_live_cents") is not None and not _under_longer(st) else (f.get("shortfall_cents") or 0))
+         action = (f"Ask {grp} to reprocess the {n} claim{'s' if n != 1 else ''} listed at its {year} rates: it paid them on its {prev} "
+                   f"fee schedule after its {year} rates took effect ({usd(live)} in all). One repricing request lists them all.")
+         steps.append("Send the list (claim, date of service, code, amount paid, the rate owed) through the payer's portal or provider "
+                      "line, and ask for one reference number for the whole request.")
+-        steps.append("Each claim keeps its own filing window: send only the claims still inside it"
++        steps.append(_longer_claims_words(_under_longer(st)["date"], grp) if _under_longer(st) else
++                     "Each claim keeps its own filing window: send only the claims still inside it"
+                      + (f" ({n} of the {n_all} listed)." if n_all > n else "."))
+         who = "Biller"
+         buttons += ["copy_instructions", "mark_sent"]
+@@ -3566,6 +3580,16 @@
+         # item's own last day: the step is dated by the window still open, as its row is (desk.js rowDay), never by a day that
+         # passed. What may be sent (appeal_ok) is as it was: a person checks first
+         deadline, basis = lw["date"], lw.get("basis")
++    elif _under_longer(st) and deadline and str(deadline)[:10] < t:
++        # the EOB to get first, a repricing request: the item's own day passed, and a person took it up under the payer's longer window
++        deadline, basis = lw["date"], lw.get("basis")
++    asks = st.get("longer_window") or {}
++    asks = S.longer_open({"longer_until": asks.get("date"), "longer_kind": asks.get("key")}, t)
++    if asks and rule == "person_started" and "build_packet" in buttons and str((st.get("last_window") or {}).get("date") or "~") < t:
++        # Started with nobody asked about the plan, and every window of its own closed since (one taken up under the longer window ends
++        # with it): its letter names that window (states.under_longer) and its fax waits for the answer, so the panel says what to
++        # check before either goes
++        steps.insert(0, f"{asks['words']} {asks['how']} The letter names the longer window.")
+     instructions = _instructions(f, fx, action, steps, needs, deadline, basis)
+     btn = []
+     for b in buttons:
+@@ -3576,6 +3600,8 @@
      stored_ev = f.get("expected_value_cents")
      ranked = (min(int(stored_ev), expected) if stored_ev is not None and expected else
                (int(expected * rec["rate"]) if rec and rec.get("rate") is not None and expected else None))
@@ -1562,24 +1621,80 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2
      out = {"action": _clean(action), "who": who, "deadline": deadline, "basis": basis, "expected_cents": expected,
             "expected_basis": expected_basis, "buttons": btn, "instructions": instructions, "route": route,
             "steps": [_clean(s) for s in steps if s], "needs": needs, "clocks": clocks, "appeal_ok": appeal_ok,
-@@ -3586,6 +3601,17 @@
+@@ -3586,6 +3612,44 @@
      return out
  
  
-+def _longer_work(mark: dict, grp: str) -> tuple[str, list[str], list[str]]:
++def _longer_work(mark: dict, grp: str, f: dict) -> tuple[str, list[str], list[str]]:
 +    """The step of an expired item a longer window of its payer's may still cover (states.longer_mark): what to check and how a
 +    biller finds it out, what to do either way, and the buttons that do it. Nothing goes before a person has checked."""
-+    go = {"appeal": "build the letter, send it and mark it Sent. The letter names the longer window",
++    # a rate question, a repricing request and a denial only EMA's postings show have no letter here (api.appeal, api.appeals_send)
++    letter = mark["process"] == "appeal" and bool(f.get("claim_key") or f.get("signal") in ("TAKEBACK", "FEE_SKIM"))
++    go = {"appeal": "build the letter, send it and mark it Sent. The letter names the longer window" if letter else
++          "work it as its next step then says. Name the longer window in what you send",
 +          "corrected": "correct the claim in EMA, send it again and mark it Sent",
 +          "first_filing": f"send the claim to {grp} and mark it Sent"}[mark["process"]]
-+    steps = [mark["how"], f"If the longer window covers this item, press Started, then {go}.",
++    # a Started the run handed on from a claim's chase is nobody's: the item is still to be checked, and its menu holds no Started
++    press = "" if f.get("status") == "in_progress" else "press Started, then "
++    if not press and mark["process"] == "appeal" and not letter:
++        go = f"work it with {grp} and mark it Sent. Name the longer window in what you send"
++    steps = [mark["how"], f"If the longer window covers this item, {press}{go}.",
 +             "If it does not, leave it: nothing more can go, and it counts as lost to the deadline."]
-+    return S.longer_step(mark), steps, (["build_packet", "fax_payer"] if mark["process"] == "appeal" else []) + ["copy_instructions", "mark_sent"]
++    return S.longer_step(mark), steps, (["build_packet", "fax_payer"] if letter else []) + ["copy_instructions", "mark_sent"]
++
++
++def _under_longer(st: dict) -> dict:
++    """The payer's longer window an item is worked under, once a person took it up (states.took_longer: the only later window with a
++    key, codes.LONGER_WINDOWS); {} for any other item."""
++    late = st.get("late_window") or {}
++    return late if late.get("key") else {}
++
++
++def _longer_filing(f: dict) -> dict:
++    """A never-answered item worked under its payer's longer limit for a first claim: that limit is the day a claim must reach the
++    payer by, so the shorter one its evidence names (_first_filing), and the proof asked for past it, are not said."""
++    return dict(f, evidence={k: v for k, v in S._ev(f).items() if k not in ("file_by", "file_by_early")})
++
++
++def _longer_claims_words(last: str, grp: str) -> str:
++    """The claims of an item that stands for many, worked under its payer's longer window: their rows hold the shorter one's days,
++    which have passed, so none is counted by them (\"0 of its 12 claims are still inside their filing window\")."""
++    return (f"Every claim it lists is past the shorter window. The longer one runs for each claim from its own remittance, and the last "
++            f"closes on {day(last)}: send them to {grp} soon, the oldest first.")
 +
 +
  def _claim_windows_words(f: dict, st: dict, today: str) -> str:
      """Where the claims of a routine-rate review or a clinician's rate gap stand against their filing windows (each claim
      has its own; the item is dated by the last, states.WINDOWED_CONTRACT): how many can still be raised and until when, or
+@@ -3598,6 +3662,8 @@
+     if last and today > last:
+         return (f"Every claim it lists is past its filing window (the last closed on {day(last)}): none of them can be raised "
+                 f"with {grp} any more. What is left is the rate itself, for the claims to come.")
++    if _under_longer(st):
++        return _longer_claims_words(last, grp)
+     claims = [c for c in ev.get("claims") or [] if isinstance(c, list) and len(c) >= 4]
+     if not claims:
+         return f"Each claim has its own filing window; the last closes on {day(last)}." if last else "Each claim has its own filing window."
+@@ -4855,7 +4921,8 @@
+     if sig == "NO_ANSWER":
+         if route == "call" and rule not in S.CALL_RULES:
+             t = S._today(today)
+-            said = _unanswered_says(f, S.last_day(f.get("appeal_deadline"), S.row_legal(f), t, f.get("closes_on")), t)
++            own = _longer_filing(f) if (S.longer_worked(f) or {}).get("process") == "first_filing" else f
++            said = _unanswered_says(own, S.last_day(f.get("appeal_deadline"), S.row_legal(f), t, f.get("closes_on")), t)
+             ip = ev.get("answered_in_part")
+             if said and isinstance(ip, dict) and ip.get("source") == "835" and not ev.get("payer_id_twin") and not ev.get("never_reached"):
+                 from .ema_checks import left_out_check_first
+@@ -5047,6 +5114,9 @@
+                  "If none was ever paid, ask the payer to reprocess this line."]
+         return f"Call {grp} (or use its portal) to find the first payment this denial points to.", steps, "A/R follow-up biller"
+     filing = st.get("deadline")
++    if _under_longer(st).get("process") == "first_filing":
++        filing, f = _under_longer(st)["date"], _longer_filing(f)
++        ev = S._ev(f)
+     # (what a never-answered item's own evidence says to do, in the words the export, Ask and the item's What to do box say)
+     said = _unanswered_says(f, filing, today)
+     twin = ev.get("payer_id_twin") if f.get("signal") == "NO_ANSWER" else None
 diff --git a/tests/longer_window_page.js b/tests/longer_window_page.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..9c6195e1c855e627be303889c099d01799b45974
@@ -1826,10 +1941,10 @@ index 8586a67b0482e57942aef38ed9e77da82f39d9a4..3ca34ce50eeef0e248cef9df7bcd5999
  
 diff --git a/tests/test_longer_window.py b/tests/test_longer_window.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0cb5627c1bd70fdf6f3d94e756de5aec94351d5
+index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e351bec1c
 --- /dev/null
 +++ b/tests/test_longer_window.py
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,643 @@
 +"""An expired item a longer window of its payer's may still cover (codes.LONGER_WINDOWS, states.longer_mark).
 +
 +Some payers have two windows and the remittance does not say which one covers an item: Aetna gives most plans 180 days and a fully
@@ -1852,7 +1967,7 @@ index 0000000000000000000000000000000000000000..d0cb5627c1bd70fdf6f3d94e756de5ae
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import actions, codes, detect, states, x12_837  # noqa: E402
++from remitwatch import actions, codes, detect, states, story, x12_837  # noqa: E402
 +from tests import ema_fixtures as F  # noqa: E402
 +from tests import test_states as T  # noqa: E402
 +from tests.test_scoreboard_year import store  # noqa: E402,F401  (a fixture: the file store and the compact image)
@@ -2108,6 +2223,67 @@ index 0000000000000000000000000000000000000000..d0cb5627c1bd70fdf6f3d94e756de5ae
 +    assert states.longer_mark(got, TODAY) is None and states.longer_worked(got) is None and states.longer_open(got, TODAY) is not None
 +
 +
++def test_a_started_on_an_item_that_carried_no_mark_leaves_the_plan_to_check(tmp_path, kind):
++    """Started after its window closed, on a page that said nothing of a longer one (an analysis from before the mark was made, or an item
++    somebody had worked): nobody was asked about the plan. The letter would tell the payer that the plan is fully insured, so the item
++    keeps its own days and its send asks, now and after every later analysis."""
++    w = World(tmp_path, kind)
++    old_denials(w, "50", "50")
++    w.run("2026-08-03")
++    fid, marked = sorted(r["finding_id"] for r in w.rows("signal LIKE 'DENIED%'"))
++    conn = w.store.conn
++    w.run("2026-10-01")
++    conn.execute("UPDATE findings SET longer_until=NULL, longer_kind=NULL WHERE finding_id=?", (fid,))
++    for one in (fid, marked):
++        assert actions.apply(conn, {"kind": "status", "finding_id": one, "status": "in_progress", "actor": "Biller Test",
++                                    "at": "2026-10-05T15:00:00+00:00"}) is True
++    conn.commit()
++    for today in ("2026-10-06", TODAY, "2026-11-25"):
++        w.run(today)
++        got = w.one(f"finding_id='{fid}'")
++        assert (got["work_state"], got["state_rule"]) == ("work_now", "person_started"), got["state_basis"]
++        assert (got["closes_on"], got["late_until"], got["longer_until"]) == ("2026-09-06", None, "2028-03-10"), today
++        assert states.longer_worked(got) is None and not states.longer_taken(got) and states.longer_open(got, today), today
++        # the one whose page showed the mark is that window's work from the same press on
++        got = w.one(f"finding_id='{marked}'")
++        assert (got["closes_on"], got["late_until"], got["longer_until"]) == ("2028-03-10",) * 3 and states.longer_worked(got), today
++    # back to To do it is filed as expired and marked, and a Started from then on is the answer
++    for to, at in (("open", "2026-11-25T15:00:00+00:00"), ("in_progress", "2026-11-27T15:00:00+00:00")):
++        assert actions.apply(conn, {"kind": "status", "finding_id": fid, "status": to, "actor": "Biller Test", "at": at}) is True
++        conn.commit()
++        w.run(at[:8] + ("26" if to == "open" else "28"))
++        got = w.one(f"finding_id='{fid}'")
++        assert bool(states.longer_mark(got, "2026-11-28")) is (to == "open") and bool(states.longer_worked(got)) is (to != "open"), to
++
++
++def test_an_item_sent_past_the_question_its_send_asks_is_under_the_longer_window(tmp_path, kind):
++    """Started while its window was open, sent once it had closed: api.appeals_send asked about the plan first (the longer window is kept
++    beside it for that)."""
++    w = World(tmp_path, kind)
++    old_denials(w, "50")
++    w.run("2026-08-03")
++    fid = w.one("signal LIKE 'DENIED%'")["finding_id"]
++    conn = w.store.conn
++    for to, at, today in (("in_progress", "2026-08-04", "2026-11-23"), ("appealed", "2026-11-24", "2026-11-25")):
++        assert actions.apply(conn, {"kind": "status", "finding_id": fid, "status": to, "actor": "Biller Test", "at": f"{at}T15:00:00+00:00"}) is True
++        conn.commit()
++        w.run(today)
++        got = w.one(f"finding_id='{fid}'")
++        assert (got["closes_on"] == "2028-03-10", bool(states.longer_worked(got))) == ((to == "appealed"),) * 2, (to, got["closes_on"])
++
++
++def test_a_started_the_run_handed_on_is_no_answer_about_the_plan():
++    """The run starts the payer's answer to a claim somebody was chasing as Started. Filed as expired since, it is still marked: its row
++    was dated by the longer window all the same, and its fax went out with nobody asked."""
++    row = {"status": "in_progress", "state_rule": "expired", "work_state": "expired", "closes_on": "2026-09-06", "longer_until": "2028-03-10",
++           "longer_kind": "aetna_insured"}
++    assert states.longer_mark(row, TODAY) and not states.longer_taken(row)
++    # taken up by a person since that analysis, as the lists read it: Started is Work now, Sent waits
++    assert states.longer_taken(dict(row, work_state="work_now")) and states.longer_taken(dict(row, status="appealed", work_state="waiting"))
++    assert not states.longer_taken(dict(row, work_state="work_now", longer_until=None))
++    assert not states.longer_taken(dict(row, status="open", work_state="work_now"))
++
++
 +# ------------------------------------------------------------------------------- which items take it, one fact at a time
 +AETNA_ITEM = {"payer_name": "AETNA", "payer_group": AETNA, "payer_kind": "commercial", "signal": "DENIED_MEDICAL_NECESSITY", "carc": "50",
 +              "payment_date": "2026-03-10", "appeal_deadline": "2026-09-06"}
@@ -2282,12 +2458,142 @@ index 0000000000000000000000000000000000000000..d0cb5627c1bd70fdf6f3d94e756de5ae
 +    store.conn.commit()
 +    state, longer_, got = judged(store, **dict(facts, payer_name=first[0], line_key=T.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk))
 +    assert (state, longer_) == ("expired", want), (got["rule"], got["state_basis"])
++
++
++# ---------------------------------------------------------------------------- what the drawer says before Started and after it
++def analysed(s, today=TODAY) -> dict:
++    """The one item's row once an analysis stored its state (the columns detect._set_states writes for it)."""
++    def row() -> dict:
++        cur = s.conn.execute("SELECT * FROM findings")
++        return dict(zip([d[0] for d in cur.description], cur.fetchone()))
++    st = states.states_of(s.conn, [row()], outcomes={}, today=today)["F1"]
++    late, more = st.get("late_window") or {}, st.get("longer_window") or {}
++    s.conn.execute("UPDATE findings SET work_state=?, state_rule=?, state_basis=?, closes_on=?, late_until=?, late_kind=?, longer_until=?, longer_kind=?",
++                   (st["work_state"], st["rule"], st["state_basis"], states.saved_last_day(st), late.get("date"), late.get("process"),
++                    more.get("date"), more.get("key")))
++    s.conn.commit()
++    return row()
++
++
++def press(s, to: str, at: str) -> None:
++    assert actions.apply(s.conn, {"kind": "status", "finding_id": "F1", "status": to, "actor": "Biller Test", "at": f"{at}T15:00:00+00:00"}) is True
++    s.conn.commit()
++
++
++def step_of(s, today=TODAY) -> dict:
++    return story.explain(s.conn, "F1", today=today)["next_step"]
++
++
++CLAIM = {"payer_name": "ANTHEM MEDICAID", "payer_group": ANTHEM_MCD, "payer_kind": "medicaid", "signal": "NO_ANSWER", "carc": None,
++         "payment_date": None, "service_date": "2026-03-02", "appeal_deadline": "2026-05-31"}
++SENT = {"sent": "2026-03-03", "answer_due": "2026-04-02", "lines": [["99213", "2026-03-02"]]}
++RATE = {"payer_name": "HUMANA", "payer_group": HUMANA_MCD, "payer_kind": "medicaid", "category": "underpayment", "carc": None, "paid_cents": 4000,
++        "appeal_deadline": "2026-07-08"}
++# [claim, date of service, allowed, due]; the repricing request's rows name the code and the rate too
++REVIEWED = {"claims": [[F.claim_id(i), "2026-02-02", 4000, "2026-07-08"] for i in range(1, 13)]}
++REPRICED = {"year": "2026", "previous_year": "2025", "lines": 12, "lines_open": 0, "gap_all_cents": 9000, "gap_live_cents": 0,
++            "claims": [[F.claim_id(i), "2026-02-02", "99213", 4000, 4750, "2026-07-08"] for i in range(1, 13)]}
++
++
++@pytest.mark.parametrize("item,letter", [
++    ({}, True),                                                                                              # a denial of its own remittance
++    (dict(signal="EMA_DENIED", payment_date="2026-04-10", appeal_deadline="2026-10-07"), False),             # one only EMA's postings show
++    (dict(RATE, signal="SECOND_RATE", evidence=REVIEWED), False), (dict(RATE, signal="PROVIDER_RATE_GAP", evidence=REVIEWED), False),
++    (dict(RATE, signal="OLD_FEE_SCHEDULE", evidence=REPRICED), False)])
++def test_only_an_item_with_a_letter_is_told_to_build_one(store, item, letter):
++    """A rate question, a repricing request and a denial no remittance carries have no letter on this site (api.appeal answers that there
++    is none), so their step says to name the window in what is sent, and offers no letter or fax button."""
++    T.item(store, **dict(AETNA_ITEM, claim_key="t1-0" if letter else None, **item))
++    assert states.longer_mark(analysed(store), TODAY)
++    step = step_of(store)
++    said = " ".join(step["steps"])
++    assert ("build_packet" in step["buttons"], "fax_payer" in step["buttons"], "letter" in said) == (letter, letter, letter), (step["buttons"], said)
++    assert "press Started" in said and "lost to the deadline" in said
++    if not letter:
++        assert "Name the longer window in what you send." in said, said
++
++
++@pytest.mark.parametrize("item,does", [
++    ({"claim_key": "t1-0"}, "build the letter, send it and mark it Sent."),
++    ({"signal": "EMA_DENIED", "payment_date": "2026-04-10", "appeal_deadline": "2026-10-07"}, "work it with Aetna and mark it Sent.")])
++def test_a_started_nobody_pressed_is_never_told_to_press_it(store, item, does):
++    """The run hands a Started on from a claim's chase: that item's status menu holds no Started to press."""
++    T.item(store, **dict(AETNA_ITEM, status="in_progress", status_changed_at="2026-06-01T10:00:00+00:00", **item))
++    row = analysed(store)
++    assert row["work_state"] == "expired" and states.longer_mark(row, TODAY)
++    said = " ".join(step_of(store)["steps"])
++    assert "Started" not in said and f"If the longer window covers this item, {does}" in said, said
++
++
++def test_a_started_from_before_the_window_closed_is_told_to_check_the_plan(store):
++    """Its letter names the longer window and its fax waits for the plan to be checked: a biller who files it on the payer's portal
++    was told nothing of either."""
++    T.item(store, **dict(AETNA_ITEM, claim_key="t1-0"))
++    press(store, "in_progress", "2026-08-04")
++    row = analysed(store)
++    assert row["work_state"] == "work_now" and row["longer_until"] == "2028-03-10" and not states.longer_worked(row)
++    step = step_of(store)
++    assert step["route"] == "appeal" and "build_packet" in step["buttons"]
++    assert step["steps"][0] == (states.longer_words("aetna_insured", "2028-03-10") + " " + codes.LONGER_WINDOWS["aetna_insured"]["how"]
++                                + " The letter names the longer window."), step["steps"]
++    assert "Check the plan first." in step["instructions"]           # (what Copy the steps copies)
++    # the day before its window closed, and once a person took it up under the longer one, there is nothing to check
++    assert "fully insured" not in " ".join(step_of(store, "2026-09-06")["steps"])
++    press(store, "open", "2026-11-20")
++    analysed(store)
++    press(store, "in_progress", "2026-11-23")
++    assert "Check the plan first." not in " ".join(step_of(store)["steps"])
++
++
++@pytest.mark.parametrize("item,until", [
++    (dict(CLAIM, evidence=SENT), "2027-03-02"),
++    # sent on time: its item was dated past the shorter plan's first-filing limit, which its evidence names
++    (dict(CLAIM, evidence=dict(SENT, file_by="2026-05-31"), appeal_deadline="2026-07-30"), "2027-03-02"),
++    # the same, and EMA last called it rejected: the words the export and Ask share with the drawer
++    (dict(CLAIM, evidence=dict(SENT, file_by="2026-05-31", never_reached=True, ema_status="Rejected", status_as_of="2026-04-01"),
++          appeal_deadline="2026-07-30"), "2027-03-02"),
++    (dict(CLAIM, signal="REJECTED_PRE_PAYER"), "2027-03-02"), (dict(CLAIM, signal="NOT_SENT"), "2027-03-02"),
++    (dict(signal="EMA_DENIED", payment_date="2026-04-10", appeal_deadline="2026-10-07"), "2028-04-10"),
++    (dict(RATE, signal="OLD_FEE_SCHEDULE", evidence=REPRICED), "2028-03-10")])
++def test_the_step_after_started_gives_no_day_that_has_passed(store, item, until):
++    """Its own day passed long ago: the step of an item a person took up under the longer window is dated by that window, at once and
++    after the next analysis."""
++    T.item(store, **dict(AETNA_ITEM, **item))
++    assert states.longer_mark(analysed(store), TODAY)
++    press(store, "in_progress", "2026-11-23")
++    for when in ("at once", "after the next analysis"):
++        step = step_of(store)
++        assert step["deadline"] == until, (when, step["deadline"], step["action"])
++        gone = [states.day(d) for d in ("2026-05-31", "2026-07-30", "2026-10-07", "2026-07-08")]
++        assert not [d for d in gone if d in step["action"] or d in " ".join(step["steps"])], (when, step["action"], step["steps"])
++        assert "proof it was first sent on time" not in step["action"], (when, step["action"])
++        row = analysed(store)
++        if item.get("signal") == "NO_ANSWER":
++            assert f"t must reach the payer by {states.day(until)}" in step["action"], (when, step["action"])
++            if row["evidence"] and "never_reached" in row["evidence"]:
++                assert story.short_step(row, TODAY) == step["action"]
++
++
++@pytest.mark.parametrize("signal,evidence", [("SECOND_RATE", REVIEWED), ("PROVIDER_RATE_GAP", REVIEWED), ("OLD_FEE_SCHEDULE", REPRICED)])
++def test_a_rate_question_started_under_the_longer_window_asks_for_every_claim(store, signal, evidence):
++    """Each claim's own shorter window closed, so the panel said to raise 0 of its 12 claims, or to have 0 claims worth $0.00 reprocessed."""
++    T.item(store, **dict(AETNA_ITEM, **RATE, signal=signal, evidence=evidence))
++    analysed(store)
++    press(store, "in_progress", "2026-11-23")
++    for when in ("at once", "after the next analysis"):
++        step = step_of(store)
++        said = step["action"] + " " + " ".join(step["steps"])
++        assert not re.search(r"\b0 (claims|of)\b|\$0\.00", said), (when, said)
++        assert "Mar 10, 2028" in said and "its own remittance" in said, (when, said)
++        if signal == "OLD_FEE_SCHEDULE":
++            assert "reprocess the 12 claims listed" in said and "$90.00 in all" in said, (when, said)
++        analysed(store)
 diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fedd460302816b64c7f3ec6aed3713481f3e03e
+index 0000000000000000000000000000000000000000..28d46b6465f766b4755f3f243c83735c460b85bf
 --- /dev/null
 +++ b/tests/test_longer_window_pages.py
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,615 @@
 +"""An expired item a longer window of its payer's may still cover, on the pages, in the export, in its letter and in Ask.
 +
 +The mark is one reading (states.longer_mark): the item's row, its drawer, the list's filter "Expired, a longer window may be open", the
@@ -2342,9 +2648,10 @@ index 0000000000000000000000000000000000000000..3fedd460302816b64c7f3ec6aed37134
 +                                      "AND payment_date='2026-03-10' ORDER BY patient_control_number")]
 +    assert len(ids) == 3
 +    for fid, at in ((ids[1], "2026-08-05T15:00:00+00:00"), (ids[2], "2026-10-05T15:00:00+00:00")):
++        # (an analysis between the two: the second was Started on a page that carried the mark, so its plan was checked)
 +        assert actions.apply(conn, {"kind": "status", "finding_id": fid, "status": "in_progress", "actor": "Biller Test", "at": at}) is True
-+    conn.commit()
-+    w.run(TODAY)
++        conn.commit()
++        w.run("2026-10-01" if at < "2026-10" else TODAY)
 +    # as long ago as the analysis the page reads: a person's change on the page is newer than it
 +    ago = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).isoformat(timespec="seconds")
 +    conn.execute("UPDATE detection_runs SET started_at=?", (ago,))
@@ -2549,6 +2856,39 @@ index 0000000000000000000000000000000000000000..3fedd460302816b64c7f3ec6aed37134
 +    built = packet(site, fid)
 +    got = send(site, fid, note_checked=True, packet_id=built["packet_id"])
 +    assert got["status"] == "sent", got
++
++
++@pytest.mark.parametrize("row", [
++    # Started by the run itself, on the payer's answer to a claim somebody was chasing: nobody took the item up
++    {"status": "in_progress", "status_changed_at": "2026-04-01T15:00:00+00:00"},
++    # Started by a person after its window closed, on a page that said nothing of the longer one (took_longer keeps it apart)
++    {"status": "in_progress", "status_changed_at": "2026-10-05T15:00:00+00:00", "work_state": "work_now", "state_rule": "person_started"}])
++def test_a_started_that_answers_nothing_about_the_plan_is_asked_at_the_send(site, row):
++    """The letter says that the plan is fully insured, and the fax went out with it although nobody had been asked to check."""
++    filled(site)
++    number(site)
++    fid = aetna(site)["open"]["finding_id"]
++    dated(site, fid, **row)
++    built = packet(site, fid)
++    yes = {"note_checked": True, "packet_id": built["packet_id"]}
++    got = send(site, fid, **yes)
++    assert (got["status"], got["code"]) == ("held", "check_plan") and site.line.sent == {}, got
++    assert send(site, fid, plan_checked=True, **yes)["status"] == "sent"
++
++
++def test_a_marked_item_the_run_started_keeps_its_mark_and_its_own_day(site):
++    """Its row said Work it by Mar 10, 2028 beside the mark that says to check the plan first."""
++    if site.mode != "server":
++        pytest.skip("the row is written on the store; the copy reads the same columns the same way")
++    import sqlite3
++    fid = aetna(site)["open"]["finding_id"]
++    conn = sqlite3.connect(site.db)
++    conn.execute("UPDATE findings SET status='in_progress', status_changed_at='2026-04-01T15:00:00+00:00' WHERE finding_id=?", (fid,))
++    conn.commit()
++    conn.close()
++    for f in (site.c.get(f"/api/findings/{fid}").json()["finding"], next(x for x in items(site) if x["finding_id"] == fid)):
++        assert (f["work_state"], f["late_until"], f["closes_on"], (f["longer"] or {}).get("until")) == ("expired", None, CLOSED, UNTIL)
++    assert fid in {r["finding_id"] for r in items(site, deadline="longer")}
 +
 +
 +@pytest.mark.parametrize("which,then", [

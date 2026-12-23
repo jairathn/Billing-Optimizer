@@ -42,7 +42,8 @@ open(sys.argv[2], "w", encoding="utf-8").write(t)' "$JOURNALS/$r/journal.jsonl" 
     python3 -I -B $PW/words_scan.py "$RW_MAIN" --vocab "$RW_MAIN" --json "$RW_PRIV/main.json" > /dev/null && echo "$key" > "$RW_PRIV/main.json.key" || bad="$bad scan-main"
   fi
   python3 -I -B $PW/words_scan.py . --vocab "$RW_MAIN" --json "$RW_PRIV/branch.json" > /dev/null || bad="$bad scan-branch"
-  python3 -I -B $PW/words_compare.py "$RW_PRIV/main.json" "$RW_PRIV/branch.json" | grep -i 'new hits' | grep -q -v 'new hits: 0' && bad="$bad new-hits"
+  # (SOFT_OK: the lines of the list of soft words that main's own tests use as made-up codes, 99999 for one)
+  [ "$(python3 -I -B $PW/words_compare.py "$RW_PRIV/main.json" "$RW_PRIV/branch.json" | grep '^  ' | grep -v -c -E "^  soft: .*\(list line (${SOFT_OK:-none})\)$")" = 0 ] || bad="$bad new-hits"
   add=$(git diff --cached | grep '^+' | grep -v '^+++')
   # (a line main holds word for word is public already: the saved diffs carry such lines around a change)
   new=$(printf '%s\n' "$add" | grep -i -w -F -f "$RW_PRIV/words/core_scan.txt" | while IFS= read -r l; do

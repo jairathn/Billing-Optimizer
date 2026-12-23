@@ -1685,10 +1685,10 @@ index 1aa4ed05f128b7171cc7f4195b87b1fe38f582f6..148a077fe22a952827fb00038a41c864
  def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
 diff --git a/tests/test_killed_cycles.py b/tests/test_killed_cycles.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c07d806759a70a8b44101248bf7125997cf5582
+index 0000000000000000000000000000000000000000..89a5f4f6961bf05f538673a3aaaf2aa850a05166
 --- /dev/null
 +++ b/tests/test_killed_cycles.py
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,286 @@
 +"""
 +A cycle the system killed (the memory limit, the time limit) makes the cycles after it take less at once, whoever finds it
 +first.
@@ -1932,6 +1932,26 @@ index 0000000000000000000000000000000000000000..9c07d806759a70a8b44101248bf71259
 +    if not recorded:                                                         # its marker comes to light only now
 +        marker(db, rid, took + timedelta(seconds=2))
 +    assert cycle(db)["plan"]["level"] == 1, regulation(db)["changes"]
++
++
++def test_a_run_counted_by_its_lock_is_not_counted_again_by_its_record(db, monkeypatch):
++    """The whole container was killed in a cycle, hours ago. The next cycle took its lock over, counted it by that lock and
++    was killed too, so no cycle has finished since. The first one's record comes to light only now: the third cycle counts
++    the second one alone."""
++    assert cycle(db)["plan"]["level"] == 0
++    s = Store(db)
++    last = pipeline._meta_json_or_none(s.conn, pipeline.LAST_KEY)
++    ago = datetime.now(timezone.utc) - timedelta(hours=9)
++    pipeline._meta_set(s.conn, pipeline.LAST_KEY, dict(last, started=runlog._iso(ago), finished=runlog._iso(ago + timedelta(minutes=1))))
++    took = datetime.now(timezone.utc) - timedelta(hours=4)
++    pipeline._meta_set(s.conn, pipeline.LOCK_KEY, {"started": runlog._iso(took), "heartbeat": runlog._iso(took), "pid": GONE, "token": "feedfacefeedface"})
++    s.conn.commit()
++    s.close()
++    second = killed_cycle(db, monkeypatch)
++    assert regulation(db)["level"] == 1 and regulation(db)["killed_seen"] == [runlog._iso(took)]
++    marker(db, "run-20261203T081700Z-0f0f", took + timedelta(seconds=2))
++    assert cycle(db)["plan"]["level"] == 2, regulation(db)["changes"]
++    assert regulation(db)["killed_seen"] == [runlog._iso(took), second]
 +
 +
 +def test_serverless_runs_killed_in_a_row_each_step_back_once(box, monkeypatch):

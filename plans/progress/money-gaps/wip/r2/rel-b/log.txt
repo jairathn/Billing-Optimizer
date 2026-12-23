@@ -1,3 +1,123 @@
+8021b9e7580dcb74ad02036642ad3f9b1ac982bc ec5292918cd7f80381f5848a9dda5288aa5d138e d903abbd6c4797445ed2054b7531c635d0739d49
+b-rates' last commit joined: three older tests get a price of the supplement's own [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ec5292918cd7f80381f5848a9dda5288aa5d138e cbc10129ad16ccdaf1ef92f0beb1a60b5405916d
+The money a takeback's later payment was asked for is found under the claim's own id [skip ci]
+
+Joining the takeback reader's commit left one place that looked up what the claim's other services held above their amounts
+under the remittance's key: a payment that came back since the takeback stopped the run. Held by the test of the money given back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d903abbd6c4797445ed2054b7531c635d0739d49 765351d4e05d99a5a194d9f63caa3d1e726dd001
+Three older tests get a price of the supplement's own, and the notes say what a takeback does
+
+What an insurer allows after another one backs no price any more, and the tests
+of the supplement's share had only such answers on file. One failed. The two
+others still passed, but could no longer fail when the rule they guard was
+undone. The supplement now has visits it pays first, at the same $90.00.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cbc10129ad16ccdaf1ef92f0beb1a60b5405916d ccbd495fc9ba5f9d97ab1c77d20905c1313f3bbc 91d0f77551547f6c27f96bab7b6ce005f48503d1
+b-second's second reader's first commit joined: a claim paid twice and recovered leaves no service unpaid [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ccbd495fc9ba5f9d97ab1c77d20905c1313f3bbc 6a7fe5a18f00b47f12928107d1882db0e2972131 9457c2e16536d84c3bf7d0d1dd0f0667d679df9b
+b-windows' second reader's first two commits joined [skip ci]
+
+The drawer of an item under a longer window says what can be done, with days still ahead; and the letter says the plan was
+checked only where somebody was asked to check it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6a7fe5a18f00b47f12928107d1882db0e2972131 cbb8dcc4749e1852e3313bccec1e611f25aef1dc
+The Overview's boxes of one kind of money say how much of it is past every date to ask for it [skip ci]
+
+Identified leakage named what expired in it, and Appealable and Correctable billing errors stood without it, but Contract gap,
+Bundled away, Denied never paid, Downcoded and Fees and takebacks still held expired money and did not say so. The summary now
+gives each kind's and each reason's expired part, each box names its own, and Ask's copy of the page says the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+91d0f77551547f6c27f96bab7b6ce005f48503d1 001cd3fcb21927fd4bf603605e853c04788d7a71
+A claim paid twice and recovered leaves no service unpaid
+
+A recoupment names the claim, and the ledger took it from the largest payments of all its answers: a claim of several services
+paid twice, or paid again at more, and one of the two payments recovered, lost one service whole and kept another paid twice.
+That made a takeback item for money nobody is owed. The recoupment now takes back the answer whose payments add up to it, or
+to one of its entries, then what the claim paid again at the same amount, then the largest payment as before. What the payer
+still pays twice on the claim's other services explains a part taken as well as what it paid above their usual amounts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9457c2e16536d84c3bf7d0d1dd0f0667d679df9b 2f789f00e3cd5b56c6aaeda3ec6a7684de813d75
+The letter says the plan was checked only where somebody was asked to check it
+
+Started or Sent after an item's windows had closed counted as the plan checked, whatever its page had said.
+An item analysed before the mark was made, or one somebody had worked, carries no mark: its Started went
+under the longer window at the next analysis, and its fax told the payer that the plan is fully insured with
+nobody asked. It now keeps its own days and its send asks, now and after every later analysis.
+
+A Started the run itself hands on, from a claim somebody was chasing to the payer's answer, is nobody's: filed
+as expired since and marked, its row was dated by the longer window beside the mark, and its fax went without
+the question.
+
+An item Started before its window closed has a letter that names the longer window and a fax that waits for
+the answer, and its drawer said nothing of either. Its first step now says what to check.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cbb8dcc4749e1852e3313bccec1e611f25aef1dc efe0e9bb492f49059e4eed073c9432fc7a19faa1
+Beside the open panel a list's rows end where the lines under them end, and the panel's two facts are not cut [skip ci]
+
+From 1280 to 1535 pixels the docked list hides its Payer column. The column was taken away whole, so a row had one cell
+fewer than the lines under it span: every row of a list with such lines (a longer window, a similar report, a flag) stopped
+short of the card's edge. The column now stays with no width. And the panel's date of an expired item a longer window may
+still cover says until when, on as many lines as it needs; it read "a longer o...".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2f789f00e3cd5b56c6aaeda3ec6a7684de813d75 bf84b8f9d39a95c3f4710426788b64bf42b607bf
+The drawer of an item under a longer window says what can be done, with days still ahead
+
+A marked item with no letter on this site (a rate question, a repricing request, a denial only EMA's
+postings show) was told to build one and offered the letter and fax buttons: the site answers that there is
+none. Its step now says to work it as its own step says and to name the longer window in what is sent.
+
+Once Started under the longer window, a claim no payer answered said it must reach the payer by the day that
+had passed, or asked for proof of an earlier send past the shorter plan's limit; an EOB to get and a
+repricing request were dated by the closed day; and a rate question said 0 of its claims could still be
+raised, or asked for 0 claims worth $0.00. They now give the longer window's day and every claim.
+
+An item the run itself handed on as Started is not told to press Started: its menu holds none.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+efe0e9bb492f49059e4eed073c9432fc7a19faa1 61f9cdaeafb0456cc859db5d3b2d028405fb8930
+One way to an appeal in the item's panel: the rows the page hides are off the screen
+
+The panel hides its letter button and its fax button where the next step offers the appeal itself, and on an item
+that is over. Their row's style drew them all the same, so an expired item still offered its appeal.
+
+[skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 61f9cdaeafb0456cc859db5d3b2d028405fb8930 77405e3008d1d5d2b40a32a77aa4ef792ab55b23
 The runbook: Medicaid's refusal of a bill left on the deductible is listed at its own price
 

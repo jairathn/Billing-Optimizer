@@ -1,3 +1,13 @@
+629fe59e82b729f3b5cb7440613f902f33efe708 8bd2b3febe584ef9099af2482411f2d8975ab0d0
+A run counted by its lock is not counted again by its record: held by a test
+
+The guard was there, and since the last change to what counts as "since the last cycle that finished" no test noticed
+when it was taken out. The case it is for: a cycle takes a dead cycle's lock over, counts it, and is killed too, and the
+first one's record comes to light only after that.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 8bd2b3febe584ef9099af2482411f2d8975ab0d0 7bd4747d456d77f024d82d7b5b4461122c9bebe8
 The weekly email's test expects the item past its window under Expired
 

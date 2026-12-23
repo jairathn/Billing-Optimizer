@@ -1,3 +1,38 @@
+9457c2e16536d84c3bf7d0d1dd0f0667d679df9b 2f789f00e3cd5b56c6aaeda3ec6a7684de813d75
+The letter says the plan was checked only where somebody was asked to check it
+
+Started or Sent after an item's windows had closed counted as the plan checked, whatever its page had said.
+An item analysed before the mark was made, or one somebody had worked, carries no mark: its Started went
+under the longer window at the next analysis, and its fax told the payer that the plan is fully insured with
+nobody asked. It now keeps its own days and its send asks, now and after every later analysis.
+
+A Started the run itself hands on, from a claim somebody was chasing to the payer's answer, is nobody's: filed
+as expired since and marked, its row was dated by the longer window beside the mark, and its fax went without
+the question.
+
+An item Started before its window closed has a letter that names the longer window and a fax that waits for
+the answer, and its drawer said nothing of either. Its first step now says what to check.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2f789f00e3cd5b56c6aaeda3ec6a7684de813d75 bf84b8f9d39a95c3f4710426788b64bf42b607bf
+The drawer of an item under a longer window says what can be done, with days still ahead
+
+A marked item with no letter on this site (a rate question, a repricing request, a denial only EMA's
+postings show) was told to build one and offered the letter and fax buttons: the site answers that there is
+none. Its step now says to work it as its own step says and to name the longer window in what is sent.
+
+Once Started under the longer window, a claim no payer answered said it must reach the payer by the day that
+had passed, or asked for proof of an earlier send past the shorter plan's limit; an EOB to get and a
+repricing request were dated by the closed day; and a rate question said 0 of its claims could still be
+raised, or asked for 0 claims worth $0.00. They now give the longer window's day and every claim.
+
+An item the run itself handed on as Started is not told to press Started: its menu holds none.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 bf84b8f9d39a95c3f4710426788b64bf42b607bf 3b8754dd81d94e382376b7d1d7d34476d13a2280
 The Work page's line that says a list is closed stands on its own, as the skin list's test reads it
 

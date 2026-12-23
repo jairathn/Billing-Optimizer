@@ -1,3 +1,36 @@
+3982372ba701fb2e78e25efbe71256a135480fd7 aa43fee4fbf3f0bf92d8357ac774916f0c7ace76
+Medicaid is not asked for what is left beside a payment the first payer made since
+
+A bill the first payer put wholly on the patient and then paid a part of itself still asked Medicaid for the rest of the share, up to
+Medicaid's own price. Medicaid takes the first payer's payment off that price, so such a share is counted like any share beside a
+payment (snb_medicaid_second), an item listed before leaves by that rule, and the weekly check has no line for it. A bill a person
+sent to Medicaid stays theirs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+aa43fee4fbf3f0bf92d8357ac774916f0c7ace76 91d0f77551547f6c27f96bab7b6ce005f48503d1
+A check that fails and is passed over keeps the run's takeback marks
+
+A check of EMA's reports that fails is rolled back, noted and passed over, and the run goes on to save its items. The marks that say
+which takebacks have an item of their own were still uncommitted then, so the rollback took them too, and the run saved a ledger that
+says no item carries any of them. They are committed as soon as they are made.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+91d0f77551547f6c27f96bab7b6ce005f48503d1 001cd3fcb21927fd4bf603605e853c04788d7a71
+A claim paid twice and recovered leaves no service unpaid
+
+A recoupment names the claim, and the ledger took it from the largest payments of all its answers: a claim of several services
+paid twice, or paid again at more, and one of the two payments recovered, lost one service whole and kept another paid twice.
+That made a takeback item for money nobody is owed. The recoupment now takes back the answer whose payments add up to it, or
+to one of its entries, then what the claim paid again at the same amount, then the largest payment as before. What the payer
+still pays twice on the claim's other services explains a part taken as well as what it paid above their usual amounts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 001cd3fcb21927fd4bf603605e853c04788d7a71 d90c974c776b89840250b1681eea56eff635f6b9
 Four older tests say what a payment taken back in part now does
 
