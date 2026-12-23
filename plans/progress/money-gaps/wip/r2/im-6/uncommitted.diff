@@ -1,0 +1,128 @@
+diff --git a/remitwatch/static/insurers.js b/remitwatch/static/insurers.js
+index 10b3b0d84b96afab48400b8b92356f5a4942a9d2..a0617ded4f68ff133165476e78f487d239a61afd 100644
+--- a/remitwatch/static/insurers.js
++++ b/remitwatch/static/insurers.js
+@@ -212,8 +212,9 @@
+ const imTold = r => imSplit(r) ? null : r.price_cents;
+ // a price, and what a reader has to know about it
+ function imPriced(r, d){
+-  if(r.price_from === 'differ') return [imDiffer(r.amounts), []];
+-  if(imSplit(r)) return [`no one price: ${money2(r.price_cents)} on ${n0(Math.round(r.price_share * r.price_lines))} of ${plural(r.price_lines, 'payment', 'payments')}`, []];
++  const amounts = r.price_from === 'differ' ? imDiffer(r.amounts)
++    : imSplit(r) && `no one price: ${money2(r.price_cents)} on ${n0(Math.round(r.price_share * r.price_lines))} of ${plural(r.price_lines, 'payment', 'payments')}`;
++  if(amounts) return [`<span class="im-said">${amounts}</span>`, []];
+   if(r.price_cents == null) return ['<span class="muted">too few payments</span>', []];
+   const under = [], few = r.price_from === 'few', off = r.price_from === 'plan' && r.list_cents ? Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents) : 0;
+   if(few) under.push(`on ${plural(r.price_lines, 'payment', 'payments')} only`);
+diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
+index bc954f8391eef527014aab7e56f2561fac142a33..28e9fcb8ae54b7b16b95c178e3cb671aaad0c767 100644
+--- a/remitwatch/static/rw.css
++++ b/remitwatch/static/rw.css
+@@ -2182,8 +2182,9 @@
+ table.im-t th[aria-sort] button.im-h::after { margin-left: 3px; content: "↑"; }
+ table.im-t th[aria-sort="descending"] button.im-h::after { content: "↓"; }
+ table.im-t td.num .sub { white-space: normal; }
++table.im-t td.num .im-said { display: inline-block; max-width: 22rem; white-space: normal; }      /* the amounts of a plan with no one price: a sentence, not a figure */
+ table.im-t td.im-name { min-width: 13rem; overflow-wrap: anywhere; }      /* a name with no space in it breaks, and never widens the list */
+-table.im-codes td.im-name { min-width: 0; }
++table.im-codes td.im-name { min-width: 0; overflow-wrap: normal; }        /* a code is never broken in two */
+ table.im-t td.im-end { padding-top: 4px; padding-bottom: 4px; text-align: right; }
+ tr.im-go { cursor: pointer; }
+ tr.im-go:hover > td { background: var(--surface-2); }
+diff --git a/tests/insurers_view_check.js b/tests/insurers_view_check.js
+index f27beec4b50c568a7e0612344d6014cab06361df..679a80765b36443d6ab1fbbecf53f9db10bf2a2d 100644
+--- a/tests/insurers_view_check.js
++++ b/tests/insurers_view_check.js
+@@ -1,7 +1,9 @@
+ // The Insurers page (remitwatch/static/insurers.js) drawn from tests/imap_answers.json, the answers of the invented practice
+ // of tests/imap_world.py: every view, every case with something missing, the sheet's half for the insurer and its file, and
+ // the lock. Run by tests/test_desk.py: node insurers_view_check.js <static dir>. Prints {checks: {name: [ok, detail]}, words}.
+-// Exit 1 when one check is wrong. Everything here is invented.
++// With the word "layout" after the folder it draws the same views in Chromium, as wide as a laptop and a phone show them, and
++// checks that nothing sticks out of the page and that no code is broken in two. Exit 1 when one check is wrong. Everything
++// here is invented.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const dir = process.argv[2], read = f => fs.readFileSync(path.join(dir, f), 'utf8');
+ const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'imap_answers.json'), 'utf8'));
+@@ -58,7 +60,44 @@
+ const only = (name, edit) => { const b = copy(cases[name].body); if(edit) edit(b); return {[cases[name].request]: {status: cases[name].status, body: b}}; };
+ const MAPLE = '8ff98891897e', UNITED = '8e1a039f5c91', CIGNA = '8c2278da940d', AETNA = '495206831311';
+ 
++function finish(words){
++  const wrong = Object.entries(out).filter(([, r]) => !r[0]);
++  console.log(JSON.stringify({checks: Object.keys(out).length, wrong: Object.fromEntries(wrong), words}));
++  process.exit(wrong.length ? 1 : 0);
++}
++
++// The views in a browser. A box that scrolls by itself may hold more than fits; anything else has to end where the page does
++async function layout(){
++  const browser = await require('playwright').chromium.launch(), s = site(Object.assign({}, all, only('code', b => {
++    Object.assign(b.rows[1], {price_from: 'few', price_cents: 3000, price_lines: 8, price_share: 0.5});
++    Object.assign(b.rows[2], {price_from: 'differ', price_cents: null, amounts: {n: 5, middle_from_cents: 7000, middle_to_cents: 7500,
++      rows: [[7000, 11], [7500, 5], [7600, 3]].map(([per_cents, lines]) => ({per_cents, lines}))}}); })));
++  const draw = async name => {
++    for(const [screen, wide, tall, room] of [['laptop', 1280, 900, '984px'], ['phone', 390, 844, 'auto']]){
++      const p = await browser.newPage({viewport: {width: wide, height: tall}});
++      await p.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><main id="view" style="margin:0;max-width:none"><div style="width:${room}">${s.html}</div></main></body></html>`);
++      const seen = await p.evaluate(() => {
++        const page = document.querySelector('#view > div').getBoundingClientRect(), scrolls = e => { for(; e.id !== 'view'; e = e.parentElement) if(/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
++        const lines = e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
++        const drawn = [...document.querySelectorAll('#view > div *')].filter(e => e.getClientRects().length && !e.closest('.sr-only'));
++        return {out: drawn.filter(e => e.getBoundingClientRect().right > page.right + 1 && !scrolls(e)).map(e => e.tagName + '.' + e.className + ': ' + e.textContent.slice(0, 80)).slice(0, 5),
++          codes: drawn.filter(e => e.matches('.im-code')).length, broken: drawn.filter(e => e.matches('.im-code') && lines(e) > 1).map(e => e.textContent)};
++      });
++      ok(`${name}_on_a_${screen}`, !seen.out.length && !seen.broken.length, JSON.stringify(seen));
++      if(name === 'plan') ok(`its_codes_are_seen_on_a_${screen}`, seen.codes > 8, seen.codes);
++      await p.close();
++    }
++  };
++  await s.open(); await draw('list');
++  await s.press('data-im="plan"', MAPLE); await s.press('data-im="all"'); await draw('plan');
++  await s.press('data-im="who"', 'data-code="99213"'); await draw('who_is_paid_what');
++  await s.press('data-im="code"'); await draw('code');
++  const m = s; await m.ctx.imGo({view: 'sheet', plan: MAPLE}); await draw('sheet');
++  await browser.close();
++}
++
+ (async () => {
++  if(process.argv[3] === 'layout'){ await layout(); return finish(); }
+   // Paper takes the meeting sheet alone: any other view can point at a clinician or at a few patients, and says one sentence
+   const PAPER = 'What is on this screen can point at one clinician or at a few patients, so it does not print. To print prices, open a plan and press Meeting sheet.';
+   const paper = html => text(html.replace(/^<div class="secs im-page no-print">[\s\S]*<\/div>(?=<p class="im-on-paper">)/, ''));
+@@ -653,8 +692,5 @@
+   }
+   ok('every_value_is_escaped', !raw.length, raw.slice(0, 4).join('\n'));
+ 
+-  const words = s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT, agree: IM_AGREE})');
+-  const wrong = Object.entries(out).filter(([, r]) => !r[0]);
+-  console.log(JSON.stringify({checks: Object.keys(out).length, wrong: Object.fromEntries(wrong), words}));
+-  process.exit(wrong.length ? 1 : 0);
++  finish(s.run('({parts: IM_PARTS, places: IM_PLACES, clinicians: IM_CLINICIANS, show: IM_SHOW, pct: IM_PCT, agree: IM_AGREE})'));
+ })().catch(e => { console.error(e); process.exit(1); });
+diff --git a/tests/test_desk.py b/tests/test_desk.py
+index 1a0dc60acc96c1ed09c21ea98d8803a4d584aba8..50c303d2f0398de181ae451b36932c06c9521f5d 100644
+--- a/tests/test_desk.py
++++ b/tests/test_desk.py
+@@ -1010,6 +1010,22 @@
+                             "show": insurer_map.SHOW, "pct": list(insurer_map.PCT_RANGE), "agree": insurer_map.PRICE_SHARE}
+ 
+ 
++def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen():
++    """Every view of the page drawn in Chromium at 1280 and at 390 px (the same file with the word "layout"): nothing ends
++    outside the page, and a code is never broken in two. A plan with no one price says so in a sentence that wraps."""
++    import shutil
++    import subprocess
++    node = shutil.which("node")
++    if not node or subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode:
++        pytest.skip("needs node and Playwright for node")
++    here = os.path.dirname(os.path.abspath(__file__))
++    r = subprocess.run([node, os.path.join(here, "insurers_view_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static"), "layout"],
++                       capture_output=True, text=True, timeout=180)
++    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
++    out = json.loads(r.stdout)
++    assert out["checks"] == 12 and out["wrong"] == {}
++
++
+ def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():
+     """The route, the script, the function that draws it, and the Overview's tile: its figure is every year on file, and the
+     Insurers page has one year, so the two never look like two answers to one question (design section 7)."""
