@@ -1,8 +1,136 @@
+ad9f8d3897dc9fd823c0925b34c917eb6b6db6f6 653daf58dc48cc3d1ddbc0438204276e03deeb47 9afb5d42287ce6d0950fc3ce93c960eb361db561
+Merge branch 'b-refused' into rel-b
+
+9afb5d42287ce6d0950fc3ce93c960eb361db561 f7cb5b49e415accd30cdfb56a46e1842dd5752aa
+An item with money still owed stays on the list whatever the settled answer says: a test holds it [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+653daf58dc48cc3d1ddbc0438204276e03deeb47 b68fc6ee3d2ec5b2134085d190bfc689def12db6 8bd2b3febe584ef9099af2482411f2d8975ab0d0
+Merge branch 'b-pages' into rel-b
+
+b68fc6ee3d2ec5b2134085d190bfc689def12db6 b8882dca18d1269dddde7b6f37ba88e4fcb41cd6 3b8754dd81d94e382376b7d1d7d34476d13a2280
+Merge branch 'b-windows' into rel-b
+
+b8882dca18d1269dddde7b6f37ba88e4fcb41cd6 13bf086592be792362af11175f82af403b07de4c a85555a5a9bd1c917ca84b4557e40b1d1b806e98
+Merge branch 'b-second' into rel-b
+
+13bf086592be792362af11175f82af403b07de4c a08659cb1d790bef34c671c170ddacb55fa58b62 6692244a02e1a784638e7fce4b4b13e8168eae90
+Merge branch 'b-rates' into rel-b
+
+# Conflicts:
+#	remitwatch/detect.py
+
+8bd2b3febe584ef9099af2482411f2d8975ab0d0 7bd4747d456d77f024d82d7b5b4461122c9bebe8
+The weekly email's test expects the item past its window under Expired
+
+To do counted it until such items were given a row of their own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7bd4747d456d77f024d82d7b5b4461122c9bebe8 c9eedf3d4a84649ae83a81ff489979d17228093b
+Ask's lists read the findings route again
+
+The new `figure` filter was declared with Query(...), and Ask calls the
+route's own function, where that declaration stood in for a figure: every
+list it read was refused. The figure has a plain default now, and its length
+is checked where it is read, so one that is too long is refused in the same
+words as any other that does not read.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a08659cb1d790bef34c671c170ddacb55fa58b62 66d2e4f2ce6af3fb32a6dad170423bf47586cd69 f7cb5b49e415accd30cdfb56a46e1842dd5752aa
+Merge branch 'b-refused' into rel-b
+
+66d2e4f2ce6af3fb32a6dad170423bf47586cd69 b199fffad058c172de2ee0865c677600cd467222
+A refused drug line is worth every dose it billed, not one
+
+The payer's rate for a drug is read on its payments of one dose, and a refused line of five doses was sized at one of them. Since nothing
+under a dollar is listed, the five doses of a cheap drug were on no list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f7cb5b49e415accd30cdfb56a46e1842dd5752aa f79186331cdfdd8c5b9d9c719ba81ff502775ab8
+A test: a share the claim's own item has no amount for keeps its own item [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a85555a5a9bd1c917ca84b4557e40b1d1b806e98 620dfa0ce71f1c5c241e5b523ed2443799b6a6a0
+What a payer took back in part is asked for once beside a payment made in parts
+
+A service paid in two parts and then cut was asked for twice: the short payment's item
+read the money taken back as an earlier payment taken off the second answer, and called
+the two short by it. The short payment rules now read each answer as it was paid (the
+ledger's own table says what a recoupment took since), so that item asks only for what
+the payments had left missing before, and its words name what was paid and what was
+taken.
+
+An answer that only lists an earlier payment again, taken off at its claim, now counts
+for what its claim paid. It read as a second full payment: a part taken back after it was
+on no item, and one that came after the takeback closed the item with most of the money
+still missing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6692244a02e1a784638e7fce4b4b13e8168eae90 549d0ba3c6bca06643beb65efc8bd61fba3ee850
+Several units: another payment of part of the difference is read and said right
+
+- a second insurer that pays for the units left out closes the item, also where
+  the claim has another line of the code: each line is weighed by the units it
+  billed, not by the units the payer says it paid.
+- once another payment covered part of the difference, the drawer, the letter
+  and the payer's form ask for the money still due. They no longer ask for the
+  units first left out at an amount that is not their price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+549d0ba3c6bca06643beb65efc8bd61fba3ee850 517d979be38b40dfea6870536f8294b6d068b33b
+A line paid for one of several units: judged, kept in its request, and counted
+
+What the second reading proved wrong on invented remittances, each with a test
+that failed first, on both kinds of store:
+- one of several units paid, and that one short: an item again (or a line of the
+  payer's routine-rate review), as before lines of several units were read. The
+  units the payer never paid several of are counted, never dropped.
+- a claim of a routine-rate review or a repricing request someone sent stays in
+  it, and so does the line of a multiple-procedure item someone sent: no second
+  item asks for the same line (several_units_on_worked_line).
+- an item someone sent for one unit keeps its amount while nothing shows the
+  payer pays several.
+- another line of the code billed on its own, or with no charge, answers none of
+  the units left out. Only the other half of a line the payer split does.
+- the payer's own count of units paid (SVC05) in full proves it pays several.
+- an amount a unit that five lines show is routine for each of them, also where
+  one line's total happens to make a whole number of units; what was allowed
+  for one unit is no routine amount for two.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3b8754dd81d94e382376b7d1d7d34476d13a2280 8d665e790eb38dc576342741187ece14a0ee5ee8
+The page walk holds its port, so a busy machine cannot upset it; the count of marked items is held to expired ones
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b199fffad058c172de2ee0865c677600cd467222 db57c3323e7c49702d8a5b012a2b242071507eba f79186331cdfdd8c5b9d9c719ba81ff502775ab8
 Merge branch 'b-refused' into rel-b
 
 f79186331cdfdd8c5b9d9c719ba81ff502775ab8 aa4939b413a7020c0384ae3c4e467126f50a0eef
 A test: a share left after the claim was refused is an item of its own [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8d665e790eb38dc576342741187ece14a0ee5ee8 b2b17711c917594c8cb917e23bc07dfa5c180cd8
+The page walk holds the notes batch, the choice of closed windows and the box's heading for a marked item
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

@@ -1,3 +1,23 @@
+8bd2b3febe584ef9099af2482411f2d8975ab0d0 7bd4747d456d77f024d82d7b5b4461122c9bebe8
+The weekly email's test expects the item past its window under Expired
+
+To do counted it until such items were given a row of their own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7bd4747d456d77f024d82d7b5b4461122c9bebe8 c9eedf3d4a84649ae83a81ff489979d17228093b
+Ask's lists read the findings route again
+
+The new `figure` filter was declared with Query(...), and Ask calls the
+route's own function, where that declaration stood in for a figure: every
+list it read was refused. The figure has a plain default now, and its length
+is checked where it is read, so one that is too long is refused in the same
+words as any other that does not read.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 c9eedf3d4a84649ae83a81ff489979d17228093b f23d077d0c57aef113f6883f734ee970068d0b94
 The Overview's tiles and the weekly summary say what expired apart
 

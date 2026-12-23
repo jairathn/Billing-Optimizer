@@ -1,3 +1,9 @@
+8f418a3b70d781f7dd44695f13d4fa834f110d8e 965e79ace78cab62b46d42eacf4fc2ce26a94322
+HANDOFF: the release after the insurer map [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 965e79ace78cab62b46d42eacf4fc2ce26a94322 aa72e5953891efe5f7a0982b9dbdb4cc2314e0fd
 Ask: tests for four more breaks that went through [skip ci]
 

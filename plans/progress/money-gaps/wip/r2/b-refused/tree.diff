@@ -513,10 +513,10 @@ index a38c6777af7c8bb62f6966f7ec2ca858850faaa9..4174f775d713253b176a6c02871cef87
  
 diff --git a/tests/test_next_payer_refuses_the_share.py b/tests/test_next_payer_refuses_the_share.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1320bbd057115b6520592c05cdac3a717ae5269
+index 0000000000000000000000000000000000000000..5d80d2f8efe404ac1a0520ae9a951f971b8fd9a4
 --- /dev/null
 +++ b/tests/test_next_payer_refuses_the_share.py
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,635 @@
 +"""
 +A next payer that refused the share the first payer left, on an answer whose claim status does not say it answered as second payer
 +(detect._refused_after_first, 23 Dec 2026). Nobody worked that money: it was on no list, and the weekly self-check counted it as missed.
@@ -541,7 +541,7 @@ index 0000000000000000000000000000000000000000..b1320bbd057115b6520592c05cdac3a7
 +
 +import pytest
 +
-+from remitwatch import actions
++from remitwatch import actions, states
 +from tests import ema_fixtures as F
 +from tests import test_second_payer_denies_the_share as T
 +from tests.test_detect_second_payer_more import (ME, W, _env, ar, ema_claim, failing_checks, first_payer, late, remit, w)  # noqa: F401
@@ -786,6 +786,11 @@ index 0000000000000000000000000000000000000000..b1320bbd057115b6520592c05cdac3a7
 +    w.conn.commit()
 +    w.run(TODAY)
 +    assert live(w) == [("DENIED_TIMELY_FILING", "99213", "Cigna", "done", 0)], live(w)
++    (item,) = w.items("COALESCE(stale, 0) = 0 AND payer_group = 'Cigna'")
++    assert states.state_of(w.conn, dict(item), today=TODAY)["work_state"] == "done"
++    # with money still owed on it, the same answer is one to work: only an item worth nothing is let go
++    owed = states.state_of(w.conn, dict(item, shortfall_cents=1200), today=TODAY)
++    assert (owed["work_state"], owed["rule"]) == ("work_now", "work_answered"), owed["state_basis"]
 +
 +
 +TAKEN = {"posted_and_taken_back_after": ([(3000, 21), (-3000, 23)], 3000), "a_part_kept": ([(3000, 21), (-2000, 23)], 2000),
@@ -1096,6 +1101,18 @@ index 0000000000000000000000000000000000000000..b1320bbd057115b6520592c05cdac3a7
 +    answers(w, [wart], check=209)
 +    w.run(TODAY)
 +    assert sorted(cigna(w)) == [("CLAIM_DENIED_UNPAID", "work_now", 3000), ("DENIED_MISSING_INFO", "work_now", 2000)], live(w)
++
++
++@pytest.mark.parametrize("status", ["2", "4"])
++def test_a_share_the_claims_item_does_not_hold_keeps_its_own_item(w, status):
++    """The first payer put the visit on the deductible and never answered the biopsy: the claim's own item has no amount, so the $120 of the
++    visit, refused again on May 20, stays on an item that says it."""
++    first_payer(w, 8, lines=[(S, "99213", 150, 0, [("CO", "45", 30), ("PR", "1", 120)], {"allowed_cents": 12000}),
++                             (S, "17110", 180, 100, [("CO", "45", 80)], {"allowed_cents": 10000})])
++    answers(w, [refused(left=120), BIOPSY], on="2026-05-01")
++    answers(w, [refused(left=120)], status=status, check=209)
++    w.run(TODAY)
++    assert sorted(cigna(w), key=str) == [("CLAIM_DENIED_UNPAID", "work_now", None), ("DENIED_MISSING_INFO", "work_now", 12000)], live(w)
 +
 +
 +def test_a_refusal_with_no_service_lines_and_one_with_them_are_one_item(w):

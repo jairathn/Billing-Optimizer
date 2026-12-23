@@ -1,3 +1,24 @@
+7b758ebd27414fb90e372e106945a4ce1a5989bd ae21fbe4957bd98aa62536c20b5c2e4c07fdf2b8
+A second insurer's answer for one of several units is held out by a test
+
+Undoing that check in the rule for a line paid for one of its units was noticed
+by no test. What a second insurer allowed for one of two units is its share of
+what the first one left: it is neither listed nor counted as units left out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ae21fbe4957bd98aa62536c20b5c2e4c07fdf2b8 6692244a02e1a784638e7fce4b4b13e8168eae90
+More units of 17003 than the code holds are counted, never asked for
+
+17003 is each lesion from the second to the 14th: thirteen units at most, and
+fifteen lesions are billed as 17004. A payer that paid thirteen of fifteen units
+was asked for two more. Such a line is counted with its dollars
+(several_units_past_count), as one of more than 20 units is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 6692244a02e1a784638e7fce4b4b13e8168eae90 549d0ba3c6bca06643beb65efc8bd61fba3ee850
 Several units: another payment of part of the difference is read and said right
 

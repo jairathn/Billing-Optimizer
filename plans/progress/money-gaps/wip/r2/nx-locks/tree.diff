@@ -88,6 +88,86 @@ index 1e85f179390e29d148ea8ee81f92af92d12e2012..5095a0b500703fca67ca6a9af132a5a8
  **An item a person worked changed state, or left the list.** A Started counts as a person's only when a person set it on
  that item (a status line in its history). A Started the run handed on from a claim's chase (the payer's answer to a
  claim someone was chasing starts Started) keeps its label, but the rules judge it as To do: it expires past its window,
+diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
+index 2bff035f4317aa78c1e64fb52f92b548e76cb421..523e3ac6b0d6885385db494061e12be77d32435e 100644
+--- a/plans/HANDOFF.md
++++ b/plans/HANDOFF.md
+@@ -5,7 +5,7 @@
+ Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
+ plan, briefs and research.
+ 
+-Last updated: 23 Dec 2026, 05:40 UTC (the "Now" block: the insurer map's own pages and a wider Ask go live).
++Last updated: 23 Dec 2026, 17:00 UTC (the "Now" block: Ask answers better, and saving costs an analysis no step).
+ 
+ ## 00. Two sessions take turns (read this first, every time you resume)
+ 
+@@ -32,7 +32,65 @@
+   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
+   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
+ 
+-### Now (23 Dec 2026, 05:40 UTC, session on `claude/epic-davinci-imb6tj`): the insurer map's own pages, and a wider Ask
++### Now (23 Dec 2026, 17:00 UTC, session on `claude/epic-davinci-imb6tj`): Ask answers better, and nobody's saving costs an analysis a step
++
++**Start here.** The insurer map (the next block) is live since 05:40 UTC, as `4e372682`. This is the small release after it, one commit on
++top. It changes no list, no amount and no state, and not the map's tables. /api/health says whether the server runs it. The next session reads
++this block, then `plans/progress/money-gaps.md` on the work branch (its newest "Resume here").
++
++**1. No step of an analysis is skipped because people save while it runs.** An analysis writes to small tables of its own in about a hundred
++places, and Python opened a transaction before each of them. From then on the run saw the store as it was at that moment, and the first thing
++a person saved made its next write fail ("database is locked"): the steps for denials in EMA, for payments never posted and for payments rarely
++made were left out of that run. `store.Connection` ends such a transaction at once, in one place for all of them. The test saves something
++after every single statement of an analysis (`tests/test_own_tables_hold_no_view.py`).
++
++**2. Ask.** There is no API key in the session's container, so Ask was tried with a Sonnet-level model over an invented practice, with the real
++tools and instructions, and a second reader worked every figure out again from the rows. Most of what was wrong came from what a tool told the
++model, so that is where it is answered, each with a test:
++
++| Trial | Questions | Right | Right, but could be clearer | Incomplete | Misleading | Wrong |
++|---|---|---|---|---|---|---|
++| First, on the map's release | 24 | 8 | 5 | 5 | 3 | 3 |
++| Second, with the first one's answers in | 20 | 6 | 9 | 2 | 2 | 1 |
++| Third, shorter, half of it questions that went wrong before | 12 | 3 | 2 | 3 | 4 | 0 |
++
++What it does now that it did not:
++- A plan is found by the name the practice uses ("Aetna Maple"), and an insurer's name gives each of its plans' figures and what they come to.
++- Every price says what it rests on: how many payments, of which year, how many at that price, and whether they are the plan's own or those of
++  every plan on its price list. An allowed amount is told as what the insurer allows, with the patient's part in it, never as what it paid.
++- A percent stands under what it is of. Where a price is compared with the practice's own charge, the percent of Medicare's fee is given too.
++- "What changed" says of an insurer with no payments last year whether its prices moved inside this year.
++- A workbook of every price has a second table: what is not in it, and why. A list in a file is headed with its name, its filters and its sum.
++- What expired is said beside what is left to work. Refusals come with the months they are of.
++- A copy of a remittance is never counted in silence by a query of its own (the pages always left copies out).
++- A file made again in the same answer takes the first one's place.
++
++**The checks:** the whole suite (26,725 tests) in the four environments on the code of this release. On 3.12 with SQLite 3.45, on 3.13 with the
++pinned libraries and on 3.13 with a recent SQLite: 26,684 passed, 40 skipped and one that is expected to fail. On 3.11 with SQLite 3.40.0 the
++433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. (One file of that
++run, tests/test_list_second_payer.py, lost its temporary folder to the clean-up of another test process beside it. It ran again: 58 passed.) Only two
++test files changed after those runs, and both ran again in all four environments (446 passed in each). 121 faults were put into the code on purpose,
++one at a time: the tests missed 17 of them at first, and each of those has a test now. A whole analysis on the private copy gave the same 17,206
++items, amounts, states and events as the map release's code, with no failed step. The docs tests and the privacy scans on the release tree: clean.
++
++**Known, and left:** what the next block lists, but for its two first points under "Next", which are this release. On the pages Who & what and
++Payers & rates, "Open" still counts what expired (nobody closed it); only Ask tells the two apart, until the next release.
++
++**Next, the last release of the list (the owner, 23 Dec: "Fix it all. Finish your to do list"),** built on the branches `b-rates`, `b-second`,
++`b-windows`, `b-pages`, `b-refused` and `b-map` and merged on `rel-b`; `plans/progress/money-gaps.md` says how far it is. It changes the lists, so it needs its own
++measure on the private copy:
++- bills left wholly to the patient's deductible with Medicaid as the second insurer are listed (the owner's yes of 23 Dec);
++- a payment for several units that is short of the price, a payment taken back in part, and a physician's visit paid at the lower price for
++  PAs and NPs by an insurer that names no clinician;
++- expired items that a longer filing window may still cover are marked;
++- expired money stands apart from open money on Who & what and Payers & rates;
++- a second insurer's refusal of its share whose remittance does not say that it answered second (`b-refused`), and five small mistakes of the
++  insurer map that a second calculation of it found (`b-map`);
++- the small ones of the next block's list.
++
++**Waiting on the owner:** the insurers' contract fee schedules, and the word that the Vercel site is off (its parts of the code go then).
++
++### Earlier on 23 Dec (05:40 UTC, same session): the insurer map's own pages, and a wider Ask
+ 
+ **Start here.** Release 3 (the next block) is live since 22 Dec, 22:55 UTC, as `c44a32c5`. This release adds the Insurers page and lets Ask
+ answer any question about insurers. It goes to main as one commit on `c44a32c5` once every check passed; /api/health says whether the server
 diff --git a/remitwatch/api.py b/remitwatch/api.py
 index c66049a0439dedaeb7123c6d111b245a313d1e8a..c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b 100644
 --- a/remitwatch/api.py

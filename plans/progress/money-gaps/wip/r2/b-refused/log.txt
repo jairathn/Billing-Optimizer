@@ -1,3 +1,15 @@
+9afb5d42287ce6d0950fc3ce93c960eb361db561 f7cb5b49e415accd30cdfb56a46e1842dd5752aa
+An item with money still owed stays on the list whatever the settled answer says: a test holds it [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f7cb5b49e415accd30cdfb56a46e1842dd5752aa f79186331cdfdd8c5b9d9c719ba81ff502775ab8
+A test: a share the claim's own item has no amount for keeps its own item [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 f79186331cdfdd8c5b9d9c719ba81ff502775ab8 aa4939b413a7020c0384ae3c4e467126f50a0eef
 A test: a share left after the claim was refused is an item of its own [skip ci]
 
