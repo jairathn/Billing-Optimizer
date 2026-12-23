@@ -58,7 +58,29 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 23 Dec, 03:05 UTC (the insurer map and a wider Ask are in their last checks; session on `claude/epic-davinci-imb6tj`)
+## Resume here, 23 Dec, 04:20 UTC (two releases: the insurer map in its last checks, then a small one; session on `claude/epic-davinci-imb6tj`)
+
+**Release A, the insurer map with a wider Ask: `im-6` at b6bca086, frozen.** Its four environments run one after another on a snapshot
+(`chain_map3.sh`): 3.12 clean (26,599 passed), 3.11 clean (433 tests need Connection.serialize, which that build lacks: each failure's own
+section was read), the pinned libraries since 04:08, 3.13 from 05:01. Then the order of the section below. Aimed at 06:15 to 06:30 UTC.
+
+**Release B, right after it: `nx-locks`, made from b6bca086** (saved as `wip/r2/nx-locks/`), four commits so far:
+- 92fbb7ce: no step of an analysis is skipped, and none is stopped, because people save while it runs (`store.Connection` ends a transaction
+  that wrote only to a temporary table, so no later write starts from an old view: the "database is locked" of the list below).
+- 9553fdb9: Ask finds a plan by its insurer's name and its own ("Aetna Maple").
+- a9d7e355: a total Ask works out from the remittances says when it counted a copy of one (74 payments of the real store have an older version
+  on file, $45,633 of $31.4 million, mostly of 2024).
+- 350fd69f: what the trial of Ask showed. A Sonnet-level model answered 24 questions on an invented practice (the tools of the release, no
+  key and no real data): 8 right, 13 unclear, incomplete or misleading, 3 wrong; 13 of the 16 came from what a tool said. A second trial of 20
+  questions on the corrected tools runs since 04:17.
+Left for release B: the breaks of its newest tests (`mut_lists.json`), the second trial's lessons, its four environments (about 05:31 to
+07:30), one more analysis on a private copy compared with release A's, HANDOFF's block, one signed commit on the map's.
+
+**Decided against, with the reason:** payments of several units short of the price (most are 85%, a PA's price; about $800 over two years is
+really short) and payments taken back in part ($1,340 on 16 payments; may be offered to the owner later). The map's tables and its VERSION do
+not change in release B (another VERSION empties the Insurers page until the next build).
+
+## Earlier today, 03:05 UTC (what release A holds, and the order of its last steps)
 
 **The owner, 22 Dec, about 23:52 UTC:** "I'd like the AI "ask" feature also to be able to ask questions of any insurer contract/payment
 questions to make it easy for people to understand it and ask questions of this complex data. It basically should be a chatbot with full
