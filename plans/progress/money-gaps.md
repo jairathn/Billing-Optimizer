@@ -58,7 +58,29 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 23 Dec, 16:15 UTC (release A in its last two test runs; release B merged and measured, its second readers at work)
+## Resume here, 23 Dec, 17:25 UTC (release A is live; release B in its last reviews, an early full run under way)
+
+**The owner's newest word** is still "Fix it all. Finish your to do list." (23 Dec, 13:08 UTC). Told since: A live at 17:16 UTC; B about 21:00
+UTC (4 pm Eastern). No answer about GitHub's runners: do not use them without a yes.
+
+**Release A is live** since 17:15 UTC as f2461d21 (HANDOFF's newest block on main). `make_release_a.sh` holds the parent it was made for:
+release B's commit has f2461d21 as its parent.
+
+**Release B: the worktree `rel-b`, at c4d33d35.** Three fresh readers looked where its parts meet ("Between the parts"): fifteen findings, all
+answered in 2b05eb5a with their tests (`tests/test_between_the_parts_first.py`, `_pages.py`, `_once.py`). What was decided there:
+- Medicaid refusing, as second payer, a bill the first insurer put wholly on the deductible is listed at Medicaid's own price whatever claim
+  status it carries. Beside a payment of the first insurer nothing is listed, as before.
+- Aetna's two years for a fully insured plan are for a payment or a denial: an expired takeback is not marked (docs/OPERATIONS.md says so).
+- An item that recovered nothing leaves a payment's units to the item the money came back to (`Detector._recover`).
+The first live run was rehearsed on a private copy of release A's store with rel-b as of d0c93d7f: no failed step, no self-check failing,
+nothing held.
+- Running since 17:23: the whole suite on 3.13 on a snapshot (`b7_py3`), and each of the fifteen answers undone in turn (`brk_b/`).
+- Still to come: b-rates' second reader (at work), then the second readers of b-second, b-windows and b-pages. Merge what they commit.
+- Then on the final tree: `once_from.sh` from release A's private copy, `measure.sh` against release 3's figures, the map check, alerts,
+  four environments (about 2 hours alone), node checks, scans, `rb/handoff_block_b.md`, `rb/release_msg_b.txt`, one signed commit on f2461d21,
+  the push, health, the final report.
+
+## Earlier: 23 Dec, 16:15 UTC (release A in its last two test runs; release B merged and measured, its second readers at work)
 
 **The owner's newest word** is still "Fix it all. Finish your to do list." (23 Dec, 13:08 UTC). Told since: A about 17:30 UTC, B about 20:00
 UTC; 31 expired claims ($943) may be inside a longer window, not the 80 ($3,900) first estimated. No answer about GitHub's runners: do not use
