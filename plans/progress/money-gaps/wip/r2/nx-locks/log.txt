@@ -1,3 +1,24 @@
+350fd69fa2f88aaebc54efc7ff61fd3d5aac1a4d a9d7e355ba9a7c91038d34b554eeed2c3c6c07e2
+Ask: what a trial of 24 questions got wrong is answered by its tools [skip ci]
+
+A Sonnet-level model answered 24 questions on an invented practice: 8 right, 13 unclear, incomplete or misleading, 3 wrong. Most of it came
+from what the tools said. Each is answered with a test that failed before:
+
+- An insurer whose remittances give no allowed amount is named as one whose prices nobody can know, never as one that paid nothing.
+- A percent says what it rests on (its codes and payments, thin ones in words), what it is of, and the flat percent a plan's prices sit at.
+  A change since last year says how many of the prices it can be read for, and whose cannot. Too few payments: how many, and where they are.
+- One table of every price of every plan, to sort in a spreadsheet, up to what the file holds. A payment gives its day.
+- A list in a file is headed with its name, what it was narrowed to and what it comes to, in plain words (no CONTRACT_RATE_GAP, no
+  work_now; the owner's questions are never "Work now"). Two lists are never one figure. An item's row names its clinician and office.
+- A workbook keeps the paragraphs and bullets on a sheet of notes. A PDF says how many pages it has.
+- A payer's denial counts say which months they are of. One payer's payments by month: the query is given.
+- An item's steps are all there, as in its panel. A short payment is the usual rate less what the payer allowed (it read "less what it
+  paid"); a contract question's figure is explained as the gap to Medicare's fee. One request that lists every claim of a code says to mark
+  each of them as sent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 a9d7e355ba9a7c91038d34b554eeed2c3c6c07e2 9553fdb91d7010e3db2e0dd73cd9c5b7c24815a8
 Ask: a total worked out from the remittances never counts a copy in silence [skip ci]
 
