@@ -58,7 +58,7 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 23 Dec, 02:00 UTC (the insurer map and a wider Ask are in their last checks; session on `claude/epic-davinci-imb6tj`)
+## Resume here, 23 Dec, 03:05 UTC (the insurer map and a wider Ask are in their last checks; session on `claude/epic-davinci-imb6tj`)
 
 **The owner, 22 Dec, about 23:52 UTC:** "I'd like the AI "ask" feature also to be able to ask questions of any insurer contract/payment
 questions to make it easy for people to understand it and ask questions of this complex data. It basically should be a chatbot with full
@@ -66,7 +66,7 @@ data access (the same access you have right now) that can quickly generate repor
 like a Sonnet 5.5 or 5.6 level intelligence." Built, in the same release as the map (`remitwatch/ask_insurers.py`, `ask_query.py`; HANDOFF's
 new block says what it can do and what it cannot: no contract is on file, so it says what is paid, never what was agreed).
 
-**The release tree is the branch `im-6`** (saved as a bundle in `wip/r2/im-6/`), at 3aa1d3ba; what it adds to release 3 is `git diff 1e66c1d4
+**The release tree is the branch `im-6`** (saved as a bundle in `wip/r2/im-6/`), at b6bca086; what it adds to release 3 is `git diff 1e66c1d4
 im-6`. `im-ask` and `im-build` are in it whole. Code is written, reviewed and answered:
 - The review of the map (eight agents, `wip/scratch/imap/review.js`): every finding is answered with a test that failed before, or named in
   HANDOFF's block as known (a price an insurer changes inside a year).
@@ -76,12 +76,20 @@ im-6`. `im-ask` and `im-build` are in it whole. Code is written, reviewed and an
 - Found after the review and fixed, all three live in main until this release: Ask's free queries could read hidden columns through a join
   written with USING or NATURAL (0b0968e8); a change a person saved in the last third of a run was undone (a49a39dc,
   tests/test_press_during_run.py); people who opened the site in the same second held each other up (1e7e6671, `api._Together`).
+- Three fresh readers then tried to break those three by running them. The home screen's turns held. The guard had a gap (a join's word glued
+  to a number, and the copies of notes people typed: 1a7832de). The save had five (b6bca086): Paid, Lost or Let go pressed while it decided the
+  states made the self-check hold the whole run; an item's history moved to its new id before the save, so a run that was stopped or killed
+  left the item without it; a fax begun for an item whose id changed in that run ended on no item; a press with no note wiped the note of the
+  review it landed on; and two more writes came from an old view of the store. The whole suite had passed at 3aa1d3ba (26,561 tests, Python
+  3.13) before these; it runs again on the new code.
 - The page and the Ask box are drawn in Chromium at laptop and phone width by a test (`node tests/insurers_view_check.js remitwatch/static
   layout`): codes broken in two, a table off the screen and questions running out of their buttons were found by looking at pictures.
 
-**Running since 01:54 UTC:** `wip/scratch/imap/chain_map.sh` in the container: the four environments one after another on a snapshot of
-3aa1d3ba, 45 to 50 minutes each, none started between 04:08 and 05:01 UTC (a run must not cross midnight at the practice). The last ends at
-about 05:50. If the container is lost: `apply_r2.sh`, then the same script on a new snapshot.
+**Running since 02:58 UTC:** `wip/scratch/imap/chain_map.sh` in the container: the four environments one after another on a snapshot of
+b6bca086, 28 minutes each (3.12, 3.11, the pinned libraries, 3.13), none started between 04:28 and 05:01 UTC (a run must not cross midnight at
+the practice). If the container is lost: `apply_r2.sh`, then the same script on a new snapshot. Beside it: one more whole analysis on the
+private copy, to be compared with the last one (same items, amounts, states and events), because the states read a moved item's history
+another way now.
 
 **Then, in this order:** HANDOFF's block (`wip/scratch/imap/handoff_block.md`: fill in @@TIME@@ and @@CHECKS@@) above release 3's in im-6's
 plans/HANDOFF.md; tests/test_docs.py again in each environment; the privacy scans (`release_scan.sh`) and the two amount checks;
