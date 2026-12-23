@@ -843,7 +843,7 @@ index c3fdced85b3dfed6f2e6b69a4fb2a49851a2d67b..dd548c8086542248407e0562b976e421
          which = "the payer's own limit" if last != (f.get("appeal_deadline") or "")[:10] else "its filing window"
          return held("expired", f"Not sent: {which} closed on {last}.")
 diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
-index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..c9353f2007435c603ae922552ac4ffecaca28fec 100644
+index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..b67faa98b8513eb59cf49e7765df23c87b2c327d 100644
 --- a/remitwatch/api_chat.py
 +++ b/remitwatch/api_chat.py
 @@ -134,7 +134,8 @@
@@ -990,6 +990,15 @@ index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..c9353f2007435c603ae922552ac4ffec
  
  
  def _row(it: dict) -> dict:
+@@ -620,7 +657,7 @@
+                      code=go.get("code"), deadline=go.get("deadline") or None, handling=None, patient_of=None, sort=sort,
+                      limit=limit, offset=0, kind=None, live=1, paid=0, min=0, ema=None, state=go.get("state"),
+                      work_state=None, ema_outcome=None, source=None, owner_last=0, owner=go.get("owner") or "out",
+-                     pattern=None, family=go.get("family"), flag=go.get("flag"), flags_last=0, request=_Req(), _="ask")
++                     pattern=None, family=go.get("family"), flag=go.get("flag"), flags_last=0, figure=None, request=_Req(), _="ask")
+     return res if isinstance(res, dict) else {}
+ 
+ 
 @@ -633,7 +670,7 @@
      items = res.get("items") or []
      out = [_row(it) for it in items[:limit]]
@@ -9881,10 +9890,10 @@ index 1144477c22707a0fbccbba637cd319187adebb30..edf5f3953eb5fb99e7fe1b5e8c1e463c
      assert a["covered_by_category"]["short_vs_payer_rate"] == {"lines": 1, "listed": 0, "reason": 0, "gap": 1}
 diff --git a/tests/test_next_payer_refuses_the_share.py b/tests/test_next_payer_refuses_the_share.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a476103fa143f51e478a3c9648ea569a5f354d87
+index 0000000000000000000000000000000000000000..b1320bbd057115b6520592c05cdac3a717ae5269
 --- /dev/null
 +++ b/tests/test_next_payer_refuses_the_share.py
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,618 @@
 +"""
 +A next payer that refused the share the first payer left, on an answer whose claim status does not say it answered as second payer
 +(detect._refused_after_first, 23 Dec 2026). Nobody worked that money: it was on no list, and the weekly self-check counted it as missed.
@@ -10452,6 +10461,18 @@ index 0000000000000000000000000000000000000000..a476103fa143f51e478a3c9648ea569a
 +    answers(w, [refused()], check=209)
 +    w.run(TODAY)
 +    assert ("DENIED_MISSING_INFO", "work_now", 3000) in cigna(w) and len(cigna(w)) == 2, live(w)
++
++
++def test_a_share_left_after_the_claim_was_refused_is_not_in_its_item(w):
++    """Blue Cross paid the visit on April 1 and the wart only on May 10, and never answered the biopsy. Cigna refused all three on May 1, and
++    the wart alone on May 20. The claim's item holds the $30 left of the visit, and the wart's own item the $20 left after it."""
++    wart = refused("17110", 100, 20)
++    first_payer(w, 8)
++    answers(w, [refused(), BIOPSY, wart], on="2026-05-01")
++    blue(w, [dict(lines=[(S, "17110", 100, 60, [("CO", "45", 20), ("PR", "2", 20)], {"allowed_cents": 8000})])], on="2026-05-10", check=310)
++    answers(w, [wart], check=209)
++    w.run(TODAY)
++    assert sorted(cigna(w)) == [("CLAIM_DENIED_UNPAID", "work_now", 3000), ("DENIED_MISSING_INFO", "work_now", 2000)], live(w)
 +
 +
 +def test_a_refusal_with_no_service_lines_and_one_with_them_are_one_item(w):

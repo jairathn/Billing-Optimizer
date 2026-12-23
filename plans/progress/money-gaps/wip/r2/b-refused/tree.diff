@@ -513,10 +513,10 @@ index a38c6777af7c8bb62f6966f7ec2ca858850faaa9..4174f775d713253b176a6c02871cef87
  
 diff --git a/tests/test_next_payer_refuses_the_share.py b/tests/test_next_payer_refuses_the_share.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a476103fa143f51e478a3c9648ea569a5f354d87
+index 0000000000000000000000000000000000000000..b1320bbd057115b6520592c05cdac3a717ae5269
 --- /dev/null
 +++ b/tests/test_next_payer_refuses_the_share.py
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,618 @@
 +"""
 +A next payer that refused the share the first payer left, on an answer whose claim status does not say it answered as second payer
 +(detect._refused_after_first, 23 Dec 2026). Nobody worked that money: it was on no list, and the weekly self-check counted it as missed.
@@ -1084,6 +1084,18 @@ index 0000000000000000000000000000000000000000..a476103fa143f51e478a3c9648ea569a
 +    answers(w, [refused()], check=209)
 +    w.run(TODAY)
 +    assert ("DENIED_MISSING_INFO", "work_now", 3000) in cigna(w) and len(cigna(w)) == 2, live(w)
++
++
++def test_a_share_left_after_the_claim_was_refused_is_not_in_its_item(w):
++    """Blue Cross paid the visit on April 1 and the wart only on May 10, and never answered the biopsy. Cigna refused all three on May 1, and
++    the wart alone on May 20. The claim's item holds the $30 left of the visit, and the wart's own item the $20 left after it."""
++    wart = refused("17110", 100, 20)
++    first_payer(w, 8)
++    answers(w, [refused(), BIOPSY, wart], on="2026-05-01")
++    blue(w, [dict(lines=[(S, "17110", 100, 60, [("CO", "45", 20), ("PR", "2", 20)], {"allowed_cents": 8000})])], on="2026-05-10", check=310)
++    answers(w, [wart], check=209)
++    w.run(TODAY)
++    assert sorted(cigna(w)) == [("CLAIM_DENIED_UNPAID", "work_now", 3000), ("DENIED_MISSING_INFO", "work_now", 2000)], live(w)
 +
 +
 +def test_a_refusal_with_no_service_lines_and_one_with_them_are_one_item(w):

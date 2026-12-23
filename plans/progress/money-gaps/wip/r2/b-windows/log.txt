@@ -1,3 +1,15 @@
+3b8754dd81d94e382376b7d1d7d34476d13a2280 8d665e790eb38dc576342741187ece14a0ee5ee8
+The page walk holds its port, so a busy machine cannot upset it; the count of marked items is held to expired ones
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8d665e790eb38dc576342741187ece14a0ee5ee8 b2b17711c917594c8cb917e23bc07dfa5c180cd8
+The page walk holds the notes batch, the choice of closed windows and the box's heading for a marked item
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b2b17711c917594c8cb917e23bc07dfa5c180cd8 053266acc09e811e672a7b9a66d2e5e637255454
 The page walk covers a payer with no longer window; the guide says exactly which items need a remittance date
 

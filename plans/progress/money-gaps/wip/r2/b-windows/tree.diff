@@ -1453,7 +1453,7 @@ index 72ba9b848c694f2c2ed47389d77141ceb53d142f..c87f1ac9670f5f8b90c36aaca9834075
  .rep-choices { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0; }
  .rep-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
-index d72b23bf056f60280a17ea83107fe6c7315aa6cf..415efa830ddb0601a9036aefe4d32de70413c95c 100644
+index d72b23bf056f60280a17ea83107fe6c7315aa6cf..e260a6c8e563a0b615af816093a384a542b6ed24 100644
 --- a/remitwatch/static/today.js
 +++ b/remitwatch/static/today.js
 @@ -720,7 +720,7 @@
@@ -1482,7 +1482,7 @@ index d72b23bf056f60280a17ea83107fe6c7315aa6cf..415efa830ddb0601a9036aefe4d32de7
 -  const shut = !waiting && !!due && due < today;        // a closed window: nothing to send, so no send button and no letter
 +  // a closed window: nothing to send, so no send button and no letter; unless a longer window of the payer's may still cover
 +  // the item (f.longer, states.longer_mark), which a person checks first
-+  const lw = waiting ? null : f.longer, shut = !waiting && !lw && !!due && due < today;
++  const lw = f.longer, shut = !waiting && !lw && !!due && due < today;
    // an item already sent, paid or let go: its filing date is history, not an alarm
    const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
 -    : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
@@ -1582,10 +1582,10 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..f9ccb0934ef37e0d925b95b2007f59d2
      has its own; the item is dated by the last, states.WINDOWED_CONTRACT): how many can still be raised and until when, or
 diff --git a/tests/longer_window_page.js b/tests/longer_window_page.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..15e19c7489d0aa06de8c0b5283086bacec2f61ba
+index 0000000000000000000000000000000000000000..9c6195e1c855e627be303889c099d01799b45974
 --- /dev/null
 +++ b/tests/longer_window_page.js
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,117 @@
 +// The pages' own drawing of an expired item a longer window of its payer's may still cover (tests/test_longer_window_pages.py):
 +// the page's scripts run here and ask the site itself, on a port of this machine, so the row, the count beside Expired, the list
 +// it opens, the panel and the fax are what a person sees. Prints one JSON line.
@@ -1657,7 +1657,7 @@ index 0000000000000000000000000000000000000000..15e19c7489d0aa06de8c0b5283086bac
 +  const pick = async (f, value) => { const x = await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall' });
 +    const s = x.v.querySelector(`select[data-f="${f}"]`); s.value = value; s.onchange(); const n = ctx.state.filt.worklist; return { state: n.state, status: n.status, deadline: n.deadline }; };
 +  out.options = l.v.querySelector('select[data-f="deadline"]').querySelectorAll('option').map(o => [o.attrs.value, o.text, 'selected' in o.attrs]);
-+  out.to = { week: await pick('deadline', 'week'), any: await pick('deadline', ''), waiting: await pick('state', 'waiting'), expired: await pick('state', 'expired') };
++  out.to = { week: await pick('deadline', 'week'), any: await pick('deadline', ''), closed: await pick('deadline', 'expired'), waiting: await pick('state', 'waiting'), expired: await pick('state', 'expired') };
 +  const w = await list({}), s = w.v.querySelector('select[data-f="deadline"]');
 +  s.value = 'longer'; s.onchange(); const n = ctx.state.filt.worklist; out.to.longer = { state: n.state, status: n.status, deadline: n.deadline };
 +  // the chosen kind of work says what to do
@@ -1674,6 +1674,11 @@ index 0000000000000000000000000000000000000000..15e19c7489d0aa06de8c0b5283086bac
 +  // a payer whose expired items have no longer window: its Expired list, and the filter's own
 +  out.none = { expired: said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall', payer: 'Cigna' })),
 +    longer: said(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', payer: 'Cigna' })) };
++  // the visit notes' batch, on a site joined to EMA: offered over Work now's appeals, never over these
++  const joined = ctx.state.meta.modmed, batch = async f => !!(await list(f)).v.querySelector('#emaBatch');
++  ctx.state.meta.modmed = true;
++  out.batch = { work: await batch({ kind: 'note' }), longer: await batch({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', kind: 'note' }) };
++  ctx.state.meta.modmed = joined;
 +  // the panel of one marked item: the due date beside its name, the next step's box, and the box shown when the story cannot be told
 +  const r = await got('/api/findings/' + fid), x = await got('/api/findings/' + fid + '/explain'), f = r.finding;
 +  out.due = plain(ctx.panelDue(f, x));
@@ -1821,10 +1826,10 @@ index 8586a67b0482e57942aef38ed9e77da82f39d9a4..3ca34ce50eeef0e248cef9df7bcd5999
  
 diff --git a/tests/test_longer_window.py b/tests/test_longer_window.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..04524d180db41c9dc3a94ceaf2697875efc5511f
+index 0000000000000000000000000000000000000000..d0cb5627c1bd70fdf6f3d94e756de5aec94351d5
 --- /dev/null
 +++ b/tests/test_longer_window.py
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,452 @@
 +"""An expired item a longer window of its payer's may still cover (codes.LONGER_WINDOWS, states.longer_mark).
 +
 +Some payers have two windows and the remittance does not say which one covers an item: Aetna gives most plans 180 days and a fully
@@ -2095,9 +2100,10 @@ index 0000000000000000000000000000000000000000..04524d180db41c9dc3a94ceaf2697875
 +    assert actions.apply(w.store.conn, {"kind": "status", "finding_id": row["finding_id"], "status": "in_progress", "actor": "Biller Test",
 +                                        "at": "2026-08-04T15:00:00+00:00"}) is True
 +    w.store.conn.commit()
-+    w.run(TODAY)
++    det = w.run(TODAY)
 +    got = w.rows("signal LIKE 'DENIED%'")[0]
 +    assert (got["work_state"], got["state_rule"]) == ("work_now", "person_started"), got["state_basis"]
++    assert not det.ema_counts["expired_longer"]             # (it is work, not an expired item)
 +    assert (got["closes_on"], got["late_until"], got["longer_until"]) == ("2026-09-06", None, "2028-03-10")
 +    assert states.longer_mark(got, TODAY) is None and states.longer_worked(got) is None and states.longer_open(got, TODAY) is not None
 +
@@ -2278,10 +2284,10 @@ index 0000000000000000000000000000000000000000..04524d180db41c9dc3a94ceaf2697875
 +    assert (state, longer_) == ("expired", want), (got["rule"], got["state_basis"])
 diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f6d201b69
+index 0000000000000000000000000000000000000000..3fedd460302816b64c7f3ec6aed3713481f3e03e
 --- /dev/null
 +++ b/tests/test_longer_window_pages.py
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,581 @@
 +"""An expired item a longer window of its payer's may still cover, on the pages, in the export, in its letter and in Ask.
 +
 +The mark is one reading (states.longer_mark): the item's row, its drawer, the list's filter "Expired, a longer window may be open", the
@@ -2302,7 +2308,6 @@ index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f
 +import subprocess
 +import sys
 +import threading
-+import time
 +
 +import pytest
 +
@@ -2703,22 +2708,20 @@ index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f
 +    number(site)
 +    fid = aetna(site)["open"]["finding_id"]
 +    packet(site, fid)
-+    with socket.socket() as s:
-+        s.bind(("127.0.0.1", 0))
-+        port = s.getsockname()[1]
-+    srv = uvicorn.Server(uvicorn.Config(site.api.app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
-+    th = threading.Thread(target=srv.run, daemon=True)
++    # the port is held from here on, so no other run on this machine takes it, and a page that asks before the site is up waits
++    sock = socket.socket()
++    sock.bind(("127.0.0.1", 0))
++    sock.listen(64)
++    srv = uvicorn.Server(uvicorn.Config(site.api.app, log_level="warning", lifespan="off"))
++    th = threading.Thread(target=srv.run, kwargs={"sockets": [sock]}, daemon=True)
 +    th.start()
 +    try:
-+        for _ in range(200):
-+            if srv.started:
-+                break
-+            time.sleep(0.05)
 +        res = subprocess.run(["node", os.path.join(HERE, "longer_window_page.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"),
-+                              str(port), fid], capture_output=True, text=True, timeout=120)
++                              str(sock.getsockname()[1]), fid], capture_output=True, text=True, timeout=300)
 +    finally:
 +        srv.should_exit = True
 +        th.join(timeout=20)
++        sock.close()
 +    assert res.returncode == 0, res.stderr[-3000:]
 +    return fid, json.loads(res.stdout.strip().splitlines()[-1])
 +
@@ -2748,6 +2751,7 @@ index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f
 +    # its rows are work: Start, and Started or Sent for the ticked ones, never a fax for all of them at once
 +    assert got["start"] == "Start" and got["bulk"] == ["in_progress", "appealed", "dismissed", "open"]
 +    assert out["work"]["bulk_fax"] and out["work"]["everything"] and not got["bulk_fax"] and not got["everything"]
++    assert out["batch"] == {"work": True, "longer": False}              # nor all their visit notes at once
 +    assert got["kinds"] and all(k.startswith("Check first whether the longer window covers it") for k in got["kinds"])
 +    assert out["kind_line"] and out["kind_line"][0].startswith("What to do: Check first whether the longer window covers it")
 +    assert out["start_longer"] == {"asked": [], "ids": sorted(ids)}
@@ -2764,6 +2768,7 @@ index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f
 +    assert not out["none"]["longer"]["rows"] and out["none"]["longer"]["link"]["text"] == "0 of them may still be inside a longer window", out["none"]
 +    # the choice carries its state with it, and leaving either leaves both
 +    assert out["to"] == {"week": {"state": "todo", "status": "all", "deadline": "week"}, "any": {"state": "expired", "status": "all", "deadline": ""},
++                         "closed": {"state": "expired", "status": "all", "deadline": "expired"},
 +                         "waiting": {"state": "waiting", "status": "all", "deadline": ""}, "expired": {"state": "expired", "status": "all", "deadline": "longer"},
 +                         "longer": {"state": "expired", "status": "all", "deadline": "longer"}}
 +    # the panel: closed on the day the row says, a longer one maybe open; the step is the check, its buttons do the work
@@ -2773,7 +2778,7 @@ index 0000000000000000000000000000000000000000..cff9091bb67309ff5642aef8f1c4d99f
 +    assert "expected back" not in out["box"]["text"] and "At stake $120.00" in out["box"]["text"]
 +    own = out["plain_box"]["text"]
 +    assert own.count(AETNA_WORDS) == 1 and out["plain_box"]["letter"] and "Nothing to send" not in own
-+    assert "What to do if it covers this item: Appeal with the visit note" in own
++    assert "What to do if it covers this item: Appeal with the visit note" in own and "Window closed Sep 6, 2026" in own and "File by" not in own, own
 +
 +
 +# ----------------------------------------------------------------------------------------------------------------------- Ask

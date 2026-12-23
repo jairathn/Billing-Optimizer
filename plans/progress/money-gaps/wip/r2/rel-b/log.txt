@@ -1,3 +1,18 @@
+b199fffad058c172de2ee0865c677600cd467222 db57c3323e7c49702d8a5b012a2b242071507eba f79186331cdfdd8c5b9d9c719ba81ff502775ab8
+Merge branch 'b-refused' into rel-b
+
+f79186331cdfdd8c5b9d9c719ba81ff502775ab8 aa4939b413a7020c0384ae3c4e467126f50a0eef
+A test: a share left after the claim was refused is an item of its own [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+db57c3323e7c49702d8a5b012a2b242071507eba 8cddcd9ed3df4003dcfcf3a22b00a75159b38d3a
+Ask names the list's new filter, so its list tool answers again [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 8cddcd9ed3df4003dcfcf3a22b00a75159b38d3a fcd72f4d577601b40bc55f44b5a26cfd2e6c80fb
 Both rule versions rise for the rest of the owner's list [skip ci]
 

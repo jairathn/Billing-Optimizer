@@ -1,0 +1,94 @@
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index c9dcb7278445a609c737156484288d8001344c69..4b2515952520914f69abb51a742b0305444fa8be 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -1972,7 +1972,7 @@
+              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
+              owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
+              pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
+-             flags_last: int = Query(0, ge=0, le=1), figure: Optional[str] = Query(None, max_length=1500),
++             flags_last: int = Query(0, ge=0, le=1), figure: Optional[str] = None,
+              request: Request = None, _: str = Depends(require_auth)):
+     """A list. sort: likely (the default the pages open on: remitwatch.flags, the likeliest win first, then dollars, then the
+     day due; flagged items last), value, shortfall, deadline, payer_money, payer, date, paid, sent. owner_last: the owner's
+@@ -2085,7 +2085,7 @@
+                  state: Optional[str] = Query(None, max_length=120), work_state: Optional[str] = Query(None, max_length=120),
+                  ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
+                  owner: Optional[str] = Query(None, pattern="^(only|out)?$"), pattern: Optional[str] = Query(None, max_length=1000),
+-                 family: Optional[str] = None, flag: Optional[str] = None, figure: Optional[str] = Query(None, max_length=1500),
++                 family: Optional[str] = None, flag: Optional[str] = None, figure: Optional[str] = None,
+                  request: Request = None, _: str = Depends(require_auth)):
+     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
+                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
+@@ -4003,6 +4003,7 @@
+ FIGURE_TAKES = {"who": ("family", "status", "payer", "provider", "plan", "code", "year", "month_from", "month_to", "signal", "keys"),
+                 "payers": ("payer", "kind"), "providers": ("npi",)}
+ FIGURE_UNREAD = "That figure did not read. Reload the page and click it again."
++FIGURE_LONGEST = 1500               # characters: its length is checked where it is read, since Ask calls the list's route from Python
+ 
+ 
+ def _still_open(page: str) -> str:
+@@ -4039,6 +4040,8 @@
+     """`figure=` read and checked: the page, the part, and what the page was narrowed to (Who & what: the choices it asked
+     /api/breakdown with, and the row's own values as keys, [dimension, value] each). One that does not read is refused in
+     words, never answered with every item."""
++    if len(figure) > FIGURE_LONGEST:
++        raise HTTPException(400, FIGURE_UNREAD)
+     try:
+         f = json.loads(figure)
+         json.dumps(f, ensure_ascii=False).encode("utf-8")
+diff --git a/tests/test_open_and_expired.py b/tests/test_open_and_expired.py
+index 27a2566d4f331e54e644fc1437d8d256f677ae02..125cbb56886a1a042aa9a7587ba58fa9d0189409 100644
+--- a/tests/test_open_and_expired.py
++++ b/tests/test_open_and_expired.py
+@@ -13,6 +13,7 @@
+ 
+ import csv
+ import hashlib
++import inspect
+ import io
+ import json
+ import os
+@@ -291,7 +292,7 @@
+                                  '{"page":"who","part":"open","keys":[["payer","A"],["payer","A"],["signal","B"]]}',
+                                  '{"page":"who","part":"open","keys":[["payer",["A"]]]}', '{"page":"who","part":"open","payer":{"a":1}}',
+                                  '{"page":"who","part":"open","keys":"payer"}', '{"page":"payers","part":"live","payer":"A","kind":"B"}',
+-                                 '{"page":"who","part":"open","payr":"A"}'])
++                                 '{"page":"who","part":"open","payr":"A"}', '{"page":"who","part":"open","payer":"%s"}' % ("A" * 1500)])
+ def test_a_figure_that_does_not_read_is_refused_and_never_answered_with_every_item(site, bad):
+     for path in ("/api/findings", "/api/findings.csv"):
+         r = site.c.get(path, params={"figure": bad, "status": "all"})
+@@ -302,6 +303,17 @@
+         assert r.json()["detail"] == "That figure did not read. Reload the page and click it again."
+ 
+ 
++def test_a_list_that_ask_reads_asks_for_no_figure(site):
++    """Ask reads the Worklist by calling the route's own function (api_chat._findings; ask_money for the takebacks), where a
++    parameter it does not name keeps its default. The figure's default there was the route's declaration, which read as a
++    figure, so every such list was refused."""
++    from remitwatch import api_chat
++    want = [r for r in site.items if r["status"] == "open" and not r["stale"] and not owners(r)]
++    got = api_chat._findings({"status": "open", "category": ",".join(sorted({r["category"] for r in want}))}, "value", 5)
++    assert (got["total"], got["shortfall_cents"]) == add(want) and "parts" not in got
++    assert all(inspect.signature(f).parameters["figure"].default is None for f in (site.api.findings, site.api.findings_csv))
++
++
+ # ------------------------------------------------------------------------------------------------------------ Progress
+ def test_progress_by_payer_draws_what_expired_apart_too(site):
+     rows = get(site, "/api/progress")["by_payer"]
+diff --git a/tests/test_owner_work.py b/tests/test_owner_work.py
+index 6621bbb763480efc087ad01b14d75fa44b21292b..d926f2783e06ec2d6afbc4bb87cf8f4f69185ac3 100644
+--- a/tests/test_owner_work.py
++++ b/tests/test_owner_work.py
+@@ -363,7 +363,10 @@
+             store.close()
+         lines = text.splitlines()
+         todo = [x for x in lines if x.startswith("| To do |")]
+-        assert todo == ["| To do | 5 | $1,480 |"], (kind, todo)          # two world denials, b_under, b_due, b_lost
++        assert todo == ["| To do | 4 | $1,425 |"], (kind, todo)          # two world denials, b_under, b_due
++        # b_lost is past every date to ask for it: To do held it until such items were given a row of their own
++        gone = [x for x in lines if x.startswith("| Expired ")]
++        assert gone == ["| Expired (past every date to ask for it) | 1 | $55 |"], (kind, gone)
+         sent = [x for x in lines if x.startswith("| Sent |")]
+         assert sent == [], (kind, sent)                                   # o_ma waits on the payer: the owner's, not here
+         assert "2 items are due; open Work in RemitWatch for the list." in lines, (kind, [x for x in lines if "due" in x])

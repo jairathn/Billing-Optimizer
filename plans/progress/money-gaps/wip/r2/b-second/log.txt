@@ -1,3 +1,21 @@
+a85555a5a9bd1c917ca84b4557e40b1d1b806e98 620dfa0ce71f1c5c241e5b523ed2443799b6a6a0
+What a payer took back in part is asked for once beside a payment made in parts
+
+A service paid in two parts and then cut was asked for twice: the short payment's item
+read the money taken back as an earlier payment taken off the second answer, and called
+the two short by it. The short payment rules now read each answer as it was paid (the
+ledger's own table says what a recoupment took since), so that item asks only for what
+the payments had left missing before, and its words name what was paid and what was
+taken.
+
+An answer that only lists an earlier payment again, taken off at its claim, now counts
+for what its claim paid. It read as a second full payment: a part taken back after it was
+on no item, and one that came after the takeback closed the item with most of the money
+still missing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 620dfa0ce71f1c5c241e5b523ed2443799b6a6a0 374091b82deb4fd50b226ecdd32176770f911609
 A part taken back asks once for a service billed on two bills
 

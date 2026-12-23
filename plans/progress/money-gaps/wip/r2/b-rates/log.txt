@@ -1,3 +1,39 @@
+6692244a02e1a784638e7fce4b4b13e8168eae90 549d0ba3c6bca06643beb65efc8bd61fba3ee850
+Several units: another payment of part of the difference is read and said right
+
+- a second insurer that pays for the units left out closes the item, also where
+  the claim has another line of the code: each line is weighed by the units it
+  billed, not by the units the payer says it paid.
+- once another payment covered part of the difference, the drawer, the letter
+  and the payer's form ask for the money still due. They no longer ask for the
+  units first left out at an amount that is not their price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+549d0ba3c6bca06643beb65efc8bd61fba3ee850 517d979be38b40dfea6870536f8294b6d068b33b
+A line paid for one of several units: judged, kept in its request, and counted
+
+What the second reading proved wrong on invented remittances, each with a test
+that failed first, on both kinds of store:
+- one of several units paid, and that one short: an item again (or a line of the
+  payer's routine-rate review), as before lines of several units were read. The
+  units the payer never paid several of are counted, never dropped.
+- a claim of a routine-rate review or a repricing request someone sent stays in
+  it, and so does the line of a multiple-procedure item someone sent: no second
+  item asks for the same line (several_units_on_worked_line).
+- an item someone sent for one unit keeps its amount while nothing shows the
+  payer pays several.
+- another line of the code billed on its own, or with no charge, answers none of
+  the units left out. Only the other half of a line the payer split does.
+- the payer's own count of units paid (SVC05) in full proves it pays several.
+- an amount a unit that five lines show is routine for each of them, also where
+  one line's total happens to make a whole number of units; what was allowed
+  for one unit is no routine amount for two.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 517d979be38b40dfea6870536f8294b6d068b33b 8c3d1912b971ddd25417b71984bca7a1c227d195
 The insurer map's paragraph says which lines detection prices
 
