@@ -1,3 +1,31 @@
+a9bfe18216790253f064160b7a18519c1f7ad02c 5a30bb5a336b95bc3a94db512cdaa8a534cf116b
+The operating guide says what Ask says beside a figure now [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5a30bb5a336b95bc3a94db512cdaa8a534cf116b 9acb941b684c8c954dd7b54158b48d73136a4d87
+Ask: what the second trial got wrong outside the insurers tool, and what expired is said beside what is left [skip ci]
+
+Two trials put questions to Ask's tools and instructions on invented data and on a private copy; every answer was read against the
+rows. What was wrong or read wrong, and is answered here:
+
+- What expired is said beside what is left to work: count and group give it for Work now, and Who & what and Payers & rates give it as
+  a part of their open money (nobody closed it, so it counts as open there). An answer called all of it money still to chase.
+- A payer's refusals come with the months they are of, and with those of the last 12 full months apart: two years' refusals were
+  printed under a heading of 12 months.
+- The Results tab's figures can be asked for one part at a time: the whole is long, and one question read it three times.
+- A file is announced with all its table rows, and a query's heads read as words.
+- An owner's question is called the owner's everywhere, never Work now.
+- A contract question's amount is told with its two prices, so that the insurer's usual price is not taken for what it paid.
+- An allowed amount is told as what the insurer allows, the patient's part in it, never as what it paid.
+- A query over the map's prices says whose payments they rest on; a report's prices come from the server's own tables.
+- That a payer has no fee or no takeback is an answer, not a failure; where EMA's months are not on file, the tool names the one that
+  has the insurers' payments.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 9acb941b684c8c954dd7b54158b48d73136a4d87 10294a4dd38951b2c09052ca1b5e86ae55aef1c1
 Ask: what a second trial got wrong about insurers is answered by the insurers tool [skip ci]
 
