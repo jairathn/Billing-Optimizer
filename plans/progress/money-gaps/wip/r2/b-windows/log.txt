@@ -1,3 +1,44 @@
+d23baee1f10262ab151950bef5821e5ed6a64cb3 d3e3b44d613af9ac74733624b93f7d2bc600675a
+A denied drug of many units is not dropped as rounding for the price of one
+
+A denied drug is sized at the payer's price for one unit, whatever the line billed. Ten units of a drug paid
+60 cents each are $6.00 the payer owes; the item asked for 60 cents, and it left the lists as less than a
+dollar. The dollar is now held against every unit the line or the claim billed, never above its charge, for
+a denial nothing was paid on. A short payment is its whole line's already.
+
+The runbook says which marked items have a letter to fax and how the others are worked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d3e3b44d613af9ac74733624b93f7d2bc600675a 3a39705a51d465391f79bfabc797f1a8c89fde12
+A payment taken back carries the longer window, and a letter is offered only where one can go
+
+A takeback is dated by the payer's window to dispute, whose own words name Aetna's 2 years for a fully
+insured plan, and its drawer said that nothing could be recovered. It is marked like the other items that
+rule dates.
+
+The drawer told a biller to build and fax the letter for every marked denial, also for another payer's
+claim, one filed late, a duplicate and a missing authorization. The send takes no letter for these whatever
+the biller checked. Their step now says to work the item as its next step says, and to name the window.
+
+The letter that says the plan is fully insured no longer asks, further down, for the papers of a
+self-funded plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3a39705a51d465391f79bfabc797f1a8c89fde12 9457c2e16536d84c3bf7d0d1dd0f0667d679df9b
+A small item keeps its place when a person wrote a call or a bill in its history
+
+An item that asks for less than a dollar leaves the lists unless it is a person's own, and only a status
+or a fax made it theirs. "I asked the payer", Mark billed, an outcome logged or an ERA asked for change no
+status, so the item left with the work written on it. Those lines keep it now, as they count as a person's
+work everywhere else. A hide rule taken away, a press undone and a press that came too late keep nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 9457c2e16536d84c3bf7d0d1dd0f0667d679df9b 2f789f00e3cd5b56c6aaeda3ec6a7684de813d75
 The letter says the plan was checked only where somebody was asked to check it
 

@@ -1,3 +1,91 @@
+065a956f8d8a977d6e8699247f75d67712baa9f4 5200f26dbce27b9e99972e459078a91e120abf36 d3e3b44d613af9ac74733624b93f7d2bc600675a
+b-windows' amended commit joined: each longer window's rule says whether its letter speaks of a fully insured plan [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d3e3b44d613af9ac74733624b93f7d2bc600675a 3a39705a51d465391f79bfabc797f1a8c89fde12
+A payment taken back carries the longer window, and a letter is offered only where one can go
+
+A takeback is dated by the payer's window to dispute, whose own words name Aetna's 2 years for a fully
+insured plan, and its drawer said that nothing could be recovered. It is marked like the other items that
+rule dates.
+
+The drawer told a biller to build and fax the letter for every marked denial, also for another payer's
+claim, one filed late, a duplicate and a missing authorization. The send takes no letter for these whatever
+the biller checked. Their step now says to work the item as its next step says, and to name the window.
+
+The letter that says the plan is fully insured no longer asks, further down, for the papers of a
+self-funded plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5200f26dbce27b9e99972e459078a91e120abf36 7fdfae97c92c0c9dde88bef492226edfb8bc0821 ce5c22d545bf799def3eed70746c465de4db4886
+b-windows' second reader's next two commits joined [skip ci]
+
+A small item keeps its place when a person wrote a call or a bill in its history; a payment taken back carries the longer window,
+and a letter is offered only where one can go. The letter of a fully insured plan was mended on both sides: the rule's own fact
+decides it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7fdfae97c92c0c9dde88bef492226edfb8bc0821 fd08ac83b4bc11d557962f9ca2d419eb9c8ff681
+The export's longer window stands in for its stored day and kind [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ce5c22d545bf799def3eed70746c465de4db4886 3a39705a51d465391f79bfabc797f1a8c89fde12
+A payment taken back carries the longer window, and a letter is offered only where one can go
+
+A takeback is dated by the payer's window to dispute, whose own words name Aetna's 2 years for a fully
+insured plan, and its drawer said that nothing could be recovered. It is marked like the other items that
+rule dates.
+
+The drawer told a biller to build and fax the letter for every marked denial, also for another payer's
+claim, one filed late, a duplicate and a missing authorization. The send takes no letter for these whatever
+the biller checked. Their step now says to work the item as its next step says, and to name the window.
+
+The letter that says the plan is fully insured no longer asks, further down, for the papers of a
+self-funded plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3a39705a51d465391f79bfabc797f1a8c89fde12 9457c2e16536d84c3bf7d0d1dd0f0667d679df9b
+A small item keeps its place when a person wrote a call or a bill in its history
+
+An item that asks for less than a dollar leaves the lists unless it is a person's own, and only a status
+or a fax made it theirs. "I asked the payer", Mark billed, an outcome logged or an ERA asked for change no
+status, so the item left with the work written on it. Those lines keep it now, as they count as a person's
+work everywhere else. A hide rule taken away, a press undone and a press that came too late keep nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fd08ac83b4bc11d557962f9ca2d419eb9c8ff681 586699f6e444f812ccaf0a03c3c760b8141a75b4 629fe59e82b729f3b5cb7440613f902f33efe708
+b-pages' last commit joined: a run counted by its lock is not counted again by its record [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+586699f6e444f812ccaf0a03c3c760b8141a75b4 8d6a3aabcc97d2c4eff5a43e240c6ce447087b7d
+A row's longer window is one of the fields a list may show, and is held to say nothing of the patient [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8d6a3aabcc97d2c4eff5a43e240c6ce447087b7d 8021b9e7580dcb74ad02036642ad3f9b1ac982bc 3982372ba701fb2e78e25efbe71256a135480fd7
+b-second's second reader's next two commits joined [skip ci]
+
+A check that fails and is passed over keeps the run's takeback marks; and Medicaid is not asked for what is left beside a payment
+the first payer made since.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 8021b9e7580dcb74ad02036642ad3f9b1ac982bc ec5292918cd7f80381f5848a9dda5288aa5d138e d903abbd6c4797445ed2054b7531c635d0739d49
 b-rates' last commit joined: three older tests get a price of the supplement's own [skip ci]
 
@@ -9,6 +97,37 @@ The money a takeback's later payment was asked for is found under the claim's ow
 
 Joining the takeback reader's commit left one place that looked up what the claim's other services held above their amounts
 under the remittance's key: a payment that came back since the takeback stopped the run. Held by the test of the money given back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3982372ba701fb2e78e25efbe71256a135480fd7 aa43fee4fbf3f0bf92d8357ac774916f0c7ace76
+Medicaid is not asked for what is left beside a payment the first payer made since
+
+A bill the first payer put wholly on the patient and then paid a part of itself still asked Medicaid for the rest of the share, up to
+Medicaid's own price. Medicaid takes the first payer's payment off that price, so such a share is counted like any share beside a
+payment (snb_medicaid_second), an item listed before leaves by that rule, and the weekly check has no line for it. A bill a person
+sent to Medicaid stays theirs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+629fe59e82b729f3b5cb7440613f902f33efe708 8bd2b3febe584ef9099af2482411f2d8975ab0d0
+A run counted by its lock is not counted again by its record: held by a test
+
+The guard was there, and since the last change to what counts as "since the last cycle that finished" no test noticed
+when it was taken out. The case it is for: a cycle takes a dead cycle's lock over, counts it, and is killed too, and the
+first one's record comes to light only after that.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+aa43fee4fbf3f0bf92d8357ac774916f0c7ace76 91d0f77551547f6c27f96bab7b6ce005f48503d1
+A check that fails and is passed over keeps the run's takeback marks
+
+A check of EMA's reports that fails is rolled back, noted and passed over, and the run goes on to save its items. The marks that say
+which takebacks have an item of their own were still uncommitted then, so the rollback took them too, and the run saved a ledger that
+says no item carries any of them. They are committed as soon as they are made.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

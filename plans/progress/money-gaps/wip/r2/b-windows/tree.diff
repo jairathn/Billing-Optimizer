@@ -1,8 +1,8 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..4654a4135796824257251b2c75cbb89f1cfd8b8a 100644
+index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..5dd006c96340ae3864771b4ed4cd044dbfa55971 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1064,6 +1064,29 @@
+@@ -1064,6 +1064,33 @@
  recovered. The Data tab and Ask say it too. Before, an appeal whose window had closed was counted as still appealable until
  the corrected-claim limit, and a Medicare reopening still open was in no count.
  
@@ -12,7 +12,8 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..4654a4135796824257251b2c75cbb89f
 +If this plan is fully insured, Aetna gives 2 years: until Mar 3, 2027. Check the plan first." These are the rules:
 +
 +- Aetna, commercial plans: 2 years from the remittance where the plan is fully insured (Kentucky's participating providers,
-+  and Indiana). The back of the member's card tells: a self-funded plan says it is administered by Aetna.
++  and Indiana). The back of the member's card tells: a self-funded plan says it is administered by Aetna. For a payment
++  Aetna took back, the 2 years run from the remittance that took it back.
 +- Humana Medicaid: 24 months for a dispute about the contracted rate, in the Kentucky plan. Not for a denial. The patient's
 +  address in EMA tells the plan, or the member's card.
 +- WellCare of Kentucky, Medicaid: 24 months for some reasons (late filing, bundling, an unlisted or a non-covered code),
@@ -24,15 +25,18 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..4654a4135796824257251b2c75cbb89f
 +To find them, open a list's "Expired": the line under the list says how many of the expired items these are and their
 +dollars, and a click there lists them. The filing date choice "Expired, a longer window may be open" lists the same items.
 +The exports have a column for it, "Longer window", and Ask counts and names them from the same reading. Check one item at
-+a time. If the longer window covers it, press Started: the item goes back to Work now, dated by that window. Or fax it: the
-+page asks once, and the letter says which window it goes under. If it does not cover the item, let it go. A batch of faxes
-+never takes these items. An item somebody already worked, let go or closed is not marked, nor is a denial with no remittance
-+date to count from.
++a time. If the longer window covers it, press Started: the item goes back to Work now, dated by that window. Or, where the
++panel offers the letter (a denial to appeal, a short payment), fax it: the page asks once, and the letter says which window
++it goes under. The others have no letter here: a question about a rate, a denial only EMA shows, another payer's claim, one
++refused as late or as a duplicate, a missing authorization, a payment taken back. Work those as their own next step says,
++and name the window in what you send. If it does not cover the item, let it go. A batch of faxes never takes these items. An
++item somebody already worked, let go or closed is not marked, nor is a denial with no remittance date to count from. One
++Started while its page said nothing of a longer window keeps its own days, and its fax asks about the plan first.
 +
  ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
  
  A biller with ten minutes a day should spend them on the work most likely to be paid, and never open an item that will not
-@@ -1236,7 +1259,8 @@
+@@ -1236,7 +1263,8 @@
  as the pages draw them. With no months named, the Providers figures are the tab's own default: the last 12 complete
  months. While a feed is behind, every Worklist and analysis figure comes with what the site cannot check, in dollars, as
  every page's banner says it. Asked how much is left to work, Ask says beside it what has expired under the same filters:
@@ -42,7 +46,7 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..4654a4135796824257251b2c75cbb89f
  
  A clinician's collections are what insurers paid on their services, by month of service, from the remittances (patient
  payments are not in them); the practice's collections on the Results tab include what patients paid. Ask answers
-@@ -1618,6 +1642,8 @@
+@@ -1618,6 +1646,8 @@
      remark N770) is no answer of its own while another answer of that payer stands: that answer is read instead.
    - Billed at a dollar or less. A denied or written off line whose charge is a token is nothing to recover, and a denied
      one is no unit of a real service of its code that day. A claim never answered owes nothing on a line under a dollar.
@@ -51,11 +55,11 @@ index bd5e5e85b7fb0e4782f27cdd26eb647b74b31ee3..4654a4135796824257251b2c75cbb89f
    - Withdrawn by the practice. The practice voided the claim (a claim file with frequency 8, and nothing sent since), or
      EMA voided the charge or moved it to another claim: there is nothing to recover on it. It is counted apart in its row
      while its window is open, with its usual payment (its charge when none sizes it), never a gap. A charge a person
-@@ -2398,6 +2424,8 @@
+@@ -2398,6 +2428,8 @@
  
  A short payment asks only for what nobody has paid. RemitWatch adds up everybody's money on the service: what this payer paid, what the next insurers paid, the copay the last of them left to the patient, and in EMA what insurance and the patient paid once the line is closed. A second plan with the same payer, as a couple can have, counts as a next insurer. When all of it comes to the usual amount, or within 3 percent or $1 of it, the finding closes and says who paid. When a part is still missing, the finding asks for that part and its words say who paid the rest. Two lines of one code on a claim (two specimens, say) are counted together, because no remittance says which of the two another insurer's payment is for: together they are held to twice the usual amount, and what is missing is asked for once. A procedure the payer cuts when it is one of several that day has a price of its own on each line, so there only the other insurers' and the patient's money is counted together.
  
-+Nothing under a dollar is on a list. Every item is held to $1 by what it asks for today, whatever kind it is: a drug charged $1.50 and refused whole is worth the payer's usual 90 cents, so it is no item. The run counts what it left out for this, with the cents (`under_a_dollar` and `under_a_dollar_cents` in meta ema:wiring), and one an earlier run listed leaves the list by that name. An item a person worked stays, whatever it asks for, and so does one whose amount nobody knows.
++Nothing under a dollar is on a list. Every item is held to $1 by what it asks for today, whatever kind it is: a drug charged $1.50 and refused whole is worth the payer's usual 90 cents, so it is no item. The run counts what it left out for this, with the cents (`under_a_dollar` and `under_a_dollar_cents` in meta ema:wiring), and one an earlier run listed leaves the list by that name. An item a person worked stays, whatever it asks for, and so does one whose amount nobody knows. A denied drug is shown at the payer's price for one unit, so one that billed several units stays too where all of them together come to $1.
 +
  A payment 3 to 5 percent under the payer's usual amount, or $1 to $2 under it, is listed only where that amount is certain to be its price. The claim's own plan (its group number or its contract class) can say otherwise: another bill of the plan was allowed the same lower amount, half or more of its bills of the code were not allowed the usual amount, or its other codes are a few percent lower too. Then the plan simply pays a little less, and the payment is not listed. The usual amount must also be the price of the visit's own day: the payer paid it for visits on both sides of that day, or on it, in the same year. A payer that raised or cut its price by a few percent paid the visits before or after the change right. Such a visit is judged again on each run, so it is listed once later payments show the price. The run counts what it leaves out these two ways, with its dollars (`small_short_plan_price` and `small_short_other_day` in the run's counts), and the weekly check names it in its note. A plan that pays 5 percent and $2 less on two codes or more has a price list of its own: its lines are held to its own amounts. Where it shows no price of its own for a code, what falls short of the payer's other plans is counted (`plan_price_unknown`) and not listed.
  
@@ -502,7 +506,7 @@ index e6b99a75cb8c19b4c760c186a0f2bd32f4d30cd5..bc7f2526627720fca8c4c1b6e14226ab
              "say beside it what still can.\n"
              "Answer in plain English, in a few short sentences or a short list. Dollars like $1,234.56, counts like 1,234. "
 diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
-index a196f9838f705c0464ee51db9916e8f227862d56..0a0ef01a28571d761bc3002a238dd903b66105f7 100644
+index a196f9838f705c0464ee51db9916e8f227862d56..111853f22aeba563cff6403493a5311e3edc74bb 100644
 --- a/remitwatch/appeals.py
 +++ b/remitwatch/appeals.py
 @@ -352,7 +352,14 @@
@@ -521,7 +525,25 @@ index a196f9838f705c0464ee51db9916e8f227862d56..0a0ef01a28571d761bc3002a238dd903
      grp, kind = f.get("payer_group") or "", f.get("payer_kind")
      from .codes import rule_facts
      # a rule that names its route (Anthem's clinical appeal, or the clinical appeal or payment dispute a BlueCard or
-@@ -1084,6 +1091,8 @@
+@@ -426,6 +433,7 @@
+ 
+ 
+ def _closing(d: dict, ask: str) -> str:
++    from .states import longer_worked
+     f = d["finding"]
+     kind, sig = f.get("payer_kind"), f.get("signal") or ""
+     legal: list[str] = []
+@@ -439,7 +447,8 @@
+         if sig in DOWNCODE_LETTER_SIGNALS or sig == "CODE_CHANGED":
+             legal.append("If the member's coverage is issued in Indiana: " + LEGAL["IC_6_5"] + " The remittance shows no request for, and no "
+                          "review of, the medical record before the code or payment level was changed.")
+-        legal.append(LEGAL["ERISA"])
++        if not (longer_worked(f) or {}).get("insured"):         # (its first lines say that the plan is fully insured)
++            legal.append(LEGAL["ERISA"])
+     elif kind == "medicare_advantage":
+         legal.append(LEGAL["MA"])
+     elif kind == "medicare" and _medicare_route(f) == "redetermination":
+@@ -1084,6 +1093,8 @@
      subject = _medicare_subject(f, subject)
      letter = _header(d, subject, show_phi) + body + _closing(d, ask)
      rule = appeal_rule(f.get("payer_group"), f.get("payer_kind"), f.get("plan"))
@@ -530,7 +552,7 @@ index a196f9838f705c0464ee51db9916e8f227862d56..0a0ef01a28571d761bc3002a238dd903
      if (f.get("payer_group") or "").startswith("Anthem") and f.get("payer_kind") in ("commercial", "supplement", "other"):
          attachments.append("Anthem asks every dispute to include: a position statement (this letter), the provider name, address, phone, email and NPI or TIN, "
                             "the member's name and Anthem ID, the Anthem claim number and date of service, and all supporting documentation")
-@@ -1096,10 +1105,10 @@
+@@ -1096,10 +1107,10 @@
      attachments += [a for a in rarely_paid.enclosures(f, d.get("lines"), rules_at_hand) if a not in attachments]
      return {
          "finding_id": f.get("finding_id"), "signal": sig, "subject": subject, "letter": letter,
@@ -629,10 +651,10 @@ index 2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79..69e4b2ab7d9577c1e47d2ad12b9f702f
  PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                      # fingerprint), so a second press before the run has taken its lock starts nothing
 diff --git a/remitwatch/codes.py b/remitwatch/codes.py
-index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb89d89ece3 100644
+index fcfa0f388ec1510c6424eafa714f95d163b02179..715feaeecbefe55092862326fe94eeb5412c664f 100644
 --- a/remitwatch/codes.py
 +++ b/remitwatch/codes.py
-@@ -707,19 +707,82 @@
+@@ -707,19 +707,83 @@
      (a window that applies from an effective date, and the one before it), no_appeal (and no_appeal_step, the words of the
      work a no-appeal payer takes instead; takeback_step, what it still takes for a payment it took back once its window to
      dispute that has closed), cob (how the payer counts a claim it gets as the second payer:
@@ -666,6 +688,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
 +#     is not known (NO_REASON_CARCS). Any item the rule dates, without it
 +#   process: what goes to the payer, as states.windows names it ('appeal', a dispute; 'corrected'; 'first_filing', the claim itself)
 +#   name, letter: the window in a few words and the sentence of the payer's letter, once a person has checked that it covers the item
++#   insured: that check says the plan is fully insured, so its letter asks for nothing as a self-funded plan's would (appeals._closing)
 +RATE_DISPUTES = frozenset({"UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "MPPR_EXCESS", "PROVIDER_RATE_GAP", "OLD_FEE_SCHEDULE"})
 +NO_REASON_CARCS = frozenset({"", "A1"})        # A1 says only that the claim or service was denied: its reason is in a remark, if anywhere
 +_BY_ADDRESS = "Medicaid goes by the state the patient lives in: look at the address in EMA, or at the member's card."
@@ -679,7 +702,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
 +        "how": "Look at the back of the member's card: a self-funded plan says it is administered by Aetna. Or call the number on it. "
 +               "The 2 years are for Kentucky (participating providers) and Indiana.",
 +        "letter": "The member's plan is fully insured, and Aetna takes a dispute under such a plan within 2 years in Kentucky (participating "
-+                  "providers) and Indiana, its state exceptions to the 180-day filing standard."},
++                  "providers) and Indiana, its state exceptions to the 180-day filing standard.", "insured": True},
 +    "humana_ky_rate": {
 +        "name": "Humana's 24 months for a contracted-rate dispute in Kentucky",
 +        "window": {"months": 24}, "kinds": ("medicaid",), "states": (None, "KY"), "about": "rate", "process": "appeal",
@@ -717,7 +740,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
  # --------------------------------------------------------------------------- appeal windows
  # Days from the remittance (EOP) date to file the first-level dispute, per the payer's published provider manual, the
  # regulation or the statute. `verified` is True only where the wording was read in the primary source (docs/RESEARCH_SUMMARY.md
-@@ -948,7 +1011,8 @@
+@@ -948,7 +1012,8 @@
       "label": "Anthem Medicaid: the remittance does not say whether this is Anthem's Kentucky or its Indiana Medicaid plan, so the "
                "shorter window is used: Indiana's claim dispute within 60 calendar days from the date on the EOB (Kentucky: a payment "
                "appeal within 90 days, and at least 120 days from receipt since April 14, 2026)",
@@ -727,7 +750,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
      {"match": r"^(UnitedHealthcare|UHC)(?! Integrated)", "kinds": None, "days": 365, "months": 12, "verified": True, "legal": {"months": 12},
       "label": "UnitedHealthcare: reconsideration and appeal together within 12 months of the original EOB or PRA (one window for both steps). "
                "On a Medicare Advantage plan, a provider not contracted with it has 60 days from receipt of the notice instead (42 CFR 422.582(b))",
-@@ -968,7 +1032,8 @@
+@@ -968,7 +1033,8 @@
      {"match": r"^Humana", "kinds": {"medicaid"}, "days": 120, "verified": False,
       "label": "Humana Medicaid: 120 days used. Humana Healthy Horizons in Kentucky takes an appeal of a denial or reduction within 120 days "
                "(KRS 205.534) and a contracted-rate dispute within 24 months; the Indiana plan allows 60 days. The remittance does not say which plan",
@@ -737,7 +760,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
      {"match": r"^Humana", "kinds": {"medicare_advantage"}, "days": 540, "months": 18, "verified": True, "legal": {"months": 18},
       "label": "Humana: claim dispute within 18 months of receiving the original claim determination (counted here from the remittance date). "
                + NONCONTRACTED_MA,
-@@ -990,6 +1055,7 @@
+@@ -990,6 +1056,7 @@
                "the shorter window is used",
       "source": "WellCare of Kentucky 2026 Medicaid Quick Reference Guide, Clinical Appeals; 2025-2026 Kentucky Medicaid Provider Manual, "
                 "Provider Appeals Process; " + KRS_SOURCE,
@@ -745,7 +768,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
       "before": {"days": 60, "verified": True, "source": "WellCare of Kentucky 2025-2026 Kentucky Medicaid Provider Manual, Provider Appeals Process",
                  "label": "WellCare of Kentucky Medicaid: an appeal within 60 calendar days of the denial (a denial before April 14, 2026, "
                           "when KRS 205.534's 120 days began)"}},
-@@ -1020,7 +1086,8 @@
+@@ -1020,7 +1087,8 @@
                "reconsideration decision. For a fully insured plan Aetna allows 2 years in Kentucky (participating providers) and Indiana; "
                "the remittance does not say whether the plan is fully insured, so the shorter window is used",
       "source": "Aetna, Health care professionals: Disputes and appeals overview; Dispute & appeal process: state exceptions to filing "
@@ -755,7 +778,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
      {"match": r"^Aetna", "kinds": {"medicaid"}, "days": 90, "verified": False, "legal": {"days": 180},
       "label": "Aetna Medicaid (Aetna Better Health): the remittance does not say the plan's state and the plan's own window is not checked; "
                "90 days, the Medicaid default, is the safe date, and Aetna's 180 days for its other plans the last day used",
-@@ -1170,7 +1237,8 @@
+@@ -1170,7 +1238,8 @@
                "the claim's disposition' (the date on the RA); a denied claim corrected is a new claim within 180 days of the service. The "
                "remittance does not say which this line is, so the earlier of the two dates is used",
       "source": "IHCP Provider Reference Module, Claim Administrative Review and Appeals (March 24, 2026), Steps Taken Prior to the "
@@ -765,7 +788,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
      {"match": r"^Tricare", "kinds": {"tricare"}, "days": 365, "months": 12, "clock": "dos", "verified": True,
       "label": "TRICARE: a claim returned for more information goes back 'no later than the later of' one year after the service or 90 days "
                "from the date it was returned (32 CFR 199.7(d)(1))",
-@@ -1438,7 +1506,8 @@
+@@ -1438,7 +1507,8 @@
       "label": "Anthem Medicaid: the remittance does not say whether this is Anthem's Kentucky or its Indiana Medicaid plan, so the shorter "
                "limit is used: Indiana's 90 calendar days from the date of service (Kentucky's: 365 days); as the second payer, both count "
                "from the other payer's answer",
@@ -775,7 +798,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
      # the second payer's alternative is the later of the two dates (second_claim_window's 'later'; fx-windows)
      {"match": r"^WellCare", "kinds": {"medicaid"}, "state": "KY", "days": 365, "months": 12, "verified": True, "cob": {"later": {"months": 6}},
       "label": "WellCare of Kentucky Medicaid: 'Providers must submit claims (initialed, corrected and voided) within 12 months (or six months "
-@@ -1624,6 +1693,37 @@
+@@ -1624,6 +1694,37 @@
      return safe, (last if last and safe and last > safe else None), how
  
  
@@ -814,7 +837,7 @@ index fcfa0f388ec1510c6424eafa714f95d163b02179..1cc137345d705edef1dca4c4d4721cb8
  # Wording checked against the Kentucky Legislative Research Commission statute PDFs and the Indiana Code.
  LEGAL = {
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..78e78c52164e6f67fd1d5e23e067996dd1309f87 100644
+index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..e37767591195922ebe5188bb98135d1c0db0c6f8 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -356,6 +356,10 @@
@@ -901,7 +924,7 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..78e78c52164e6f67fd1d5e23e067996d
          then taken back by the payer on that day; find out why, then dispute or bill the right payer, inside the payer's
          window to dispute counted from the remittance that took the money back. One item per paying line (signal TAKEBACK
          on the line). Not listed:
-@@ -22846,6 +22857,27 @@
+@@ -22846,6 +22857,47 @@
          if any(f in as_read and moved.get(f, f) not in kept for f in faxed):
              self._dropped_meanwhile()
  
@@ -910,9 +933,12 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..78e78c52164e6f67fd1d5e23e067996d
 +        once each item's state and size are settled, on what it asks for now. Counted with their cents (under_a_dollar), and one an
 +        earlier run listed leaves by that name (Detector.retired), with the older items folded into it. What stays: a person's own
 +        item (`own`), one that is settled or accepted (it asks for nothing any more), one kept on file off the lists, one whose
-+        amount nobody knows, and one that carries the dollars of another item, which waits under it."""
++        amount nobody knows, a denial that comes to a dollar with every unit it billed (_with_every_unit), and one that carries the
++        dollars of another item, which waits under it."""
 +        tiny = {r["finding_id"]: r for r in rows if 0 < int(r.get("shortfall_cents") or 0) < ITEM_MIN_CENTS and not r.get("stale")
 +                and r.get("work_state") not in ("done", "accepted") and r["finding_id"] not in own}
++        for fid in [fid for fid, cents in self._with_every_unit(tiny).items() if cents >= ITEM_MIN_CENTS]:
++            del tiny[fid]
 +        for fid, keep in (self.__dict__.get("_waits_under") or {}).items():
 +            if fid not in tiny:
 +                tiny.pop(keep, None)
@@ -926,10 +952,27 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..78e78c52164e6f67fd1d5e23e067996d
 +                self._retire(gone, "under_a_dollar")
 +        return set(tiny)
 +
++    def _with_every_unit(self, rows: dict[str, dict]) -> dict[str, int]:
++        """What these denials (id -> item) are worth with every unit of their lines, where nothing of them was paid. A drug, a skin
++        substitute and a count past MAX_UNITS are sized at one unit's price (billed_units), so ten units of a drug the payer pays 60
++        cents each read as 60 cents. Never more than the lines' charge."""
++        denied = {fid: r for fid, r in rows.items() if r.get("category") in ("denial", "bundling") and int(r.get("paid_cents") or 0) <= 0}
++        keys = {r.get("line_key") or r.get("claim_key") for r in denied.values()} - {None}
++        lines: dict[str, list] = defaultdict(list)
++        for l in self.lines if keys else ():
++            for k in {l["line_key"], l["claim_key"]} & keys:
++                lines[k].append(l)
++        out = {}
++        for fid, r in denied.items():
++            mine = lines.get(r.get("line_key") or r.get("claim_key")) or []
++            times = max((self.billed_units_of(l) / self.billed_units(l) for l in mine), default=1)
++            out[fid] = min(int(int(r["shortfall_cents"]) * times), sum(max(int(l.get("charge_cents") or 0), 0) for l in mine))
++        return out
++
      def _dropped_meanwhile(self) -> None:
          self.conn.rollback()
          raise ChangedMeanwhile("a person changed an item this analysis no longer lists while it was being saved: the next one reads it")
-@@ -23222,6 +23254,8 @@
+@@ -23222,6 +23274,8 @@
                  # the rule and follow-up day of its last state: a wait for activity since its listing (remitwatch.hindsight)
                  # counts from the run that first saw the activity, never again from each run's day
                  f["_prev_state_rule"], f["_prev_follow_up_on"] = prev.get("state_rule"), prev.get("follow_up_on")
@@ -938,14 +981,20 @@ index 97aee3c100120fd154abedb8ab59fe0d6e80ed91..78e78c52164e6f67fd1d5e23e067996d
                  # the days a person worked it, seen by earlier runs (an heir's come with it): the states add this run's
                  f["work_days"] = prev.get("work_days")
              if (st == "dismissed" and prev is not None and prev.get("finding_id") in held_by_rule
-@@ -23287,6 +23321,19 @@
+@@ -23287,6 +23341,25 @@
          # (review r1 of replay-fix-2a). The states read them under the old id; carry_to_heirs moves them below, with the save
          # of the items: a run that ends before it leaves the item it still lists its history, its faxes and what a person decided
          self._set_states(out_rows, dict(moved))
 +        # nothing under a dollar is listed. A person's own stays: worked, or faxed or pressed on under this id or the one it had before
-+        # (one they set back to To do is theirs still; one a run closed and opened again is not)
++        # (one they set back to To do is theirs still, and so is one with a call, a bill or an answer they wrote in its history, which
++        # changes no status; one a run closed and opened again is not, nor one a hide rule taken away brought back)
++        from .actions import NOT_APPLIED, UNDO, UNDONE
++        from .results import SYSTEM_ACTORS
 +        heirs = dict(moved)
-+        pressed = {r[0] for r in c.execute("SELECT DISTINCT finding_id FROM finding_events WHERE kind = 'manual'")}
++        pressed = {r[0] for r in c.execute(f"""SELECT DISTINCT finding_id FROM finding_events WHERE kind = 'manual'
++                                               OR (LOWER(COALESCE(actor, '')) NOT IN ('', {','.join('?' * len(SYSTEM_ACTORS))})
++                                                   AND COALESCE(kind, '') NOT IN ('unhidden', ?, ?, ?))""",
++                                           (*sorted(SYSTEM_ACTORS), NOT_APPLIED, UNDO, UNDONE))}
 +        gone = self._let_go_under_a_dollar(out_rows, {r["finding_id"] for r in out_rows if worked(r)}
 +                                           | {heirs.get(x, x) for x in faxed | pressed})
 +        out_rows = [r for r in out_rows if r["finding_id"] not in gone]
@@ -1058,7 +1107,7 @@ index 070fca05a53c591d5ace4c84e6d0dbbbcbd4933d..3077a2d143478b82dfafcf1351740248
                   "item. Set a floor below to accept small token charges as well.")
      else:
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c7843761c 100644
+index ed619af10f756a70becee8ee1c432e4d2a8d8d33..5f7a0aac50fab3335b969f0dedeecc19b00b8581 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -3317,6 +3317,85 @@
@@ -1158,7 +1207,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c
      from . import codes
      if deadline is None and dbasis is None:
          deadline, dbasis = _deadline(f)
-@@ -3398,6 +3479,12 @@
+@@ -3398,6 +3479,13 @@
      money = cat in MONEY or sig == "EMA_DENIED"
      forwarded = carc == "B11" or sig == "FORWARDED_TO_CARRIER"
      facts = codes.rule_facts(f)             # which plan of the group (the plan's or payer's name, the reason, paid or not)
@@ -1166,12 +1215,13 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c
 +    def named(rule: dict, start: Any) -> dict:
 +        got = codes.longer_window(rule, start, grp, kind, signal=sig, category=cat, service_date=f.get("service_date"), **facts)
 +        return {"longer": got} if got else {}
-+    if deadline and sig in WINDOWED_CONTRACT:
-+        out[0].update(named(codes.appeal_rule(grp, kind, **facts), pay))        # a contract question has no dispute window of its own here
++    if deadline and (sig in WINDOWED_CONTRACT or sig == "TAKEBACK"):
++        # a contract question and a payment taken back have no dispute window of their own here: that rule set the item's day
++        out[0].update(named(codes.appeal_rule(grp, kind, **facts), pay))
      if pay and money and sig not in CLAIM_SIGNALS and sig not in OWN_RULES and not forwarded:
          r = codes.appeal_rule(grp, kind, **facts)
          # a payer that takes no appeal of an ordinary denial (Kentucky Medicaid, 907 KAR 1:671) has no dispute window for it:
-@@ -3412,12 +3499,19 @@
+@@ -3412,12 +3500,19 @@
          rw = ra if again else r
          d = None if no_appeal and rw is r else _later(codes.window_end(start, rw), codes.legal_deadline(start, rw))
          if d:
@@ -1192,7 +1242,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c
          cr = None
          unnamed = False
          if sig == "BUNDLED_IN_PART":
-@@ -3439,14 +3533,16 @@
+@@ -3439,14 +3534,16 @@
          if cr:
              d = _later(*codes.corrected_window(cr, f.get("service_date"), pay))
              if d:
@@ -1211,7 +1261,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c
      seen, uniq = set(), []
      for w in sorted((w for w in out if w.get("date")), key=lambda w: (w["date"], not w["own"])):
          if (w["what"], w["date"]) not in seen:
-@@ -7301,6 +7397,8 @@
+@@ -7301,6 +7398,8 @@
      res = _decide(fx, today)
      _global_part(fx, res)
      _skin_policy(fx, res)
@@ -1220,7 +1270,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c
      if (fx["item"].get("status") or "open") in ("open", "in_progress", "appealed"):
          # what the trace checked and found on an open item, whatever rule decided it (remitwatch.hindsight.summary): the
          # run keeps it on the item and the drawer shows it, so a person can hand-check it
-@@ -7604,7 +7702,48 @@
+@@ -7604,7 +7703,48 @@
      return None
  
  
@@ -1269,7 +1319,7 @@ index ed619af10f756a70becee8ee1c432e4d2a8d8d33..a4b0f06a2b5553e566fbbfb90ee9859c
      f = fx["item"]
      ctx = fx["ctx"]
      sig, cat, st = f.get("signal") or "", f.get("category") or "", f.get("status") or "open"
-@@ -7619,12 +7758,22 @@
+@@ -7619,12 +7759,22 @@
      res: dict = {"work_state": None, "follow_up_on": None, "state_basis": None, "evidence": [], "rule": None, "person": False,
                   "proof": None, "deadline": None, "deadline_basis": None, "work": None, "answered": None, "appeal_block": None,
                   "credit_cents": 0, "closed_on": None, "closed_basis": None, "last_window": None, "late_window": None,
@@ -1519,7 +1569,7 @@ index d72b23bf056f60280a17ea83107fe6c7315aa6cf..e260a6c8e563a0b615af816093a384a5
      <div class="todo-err sev-high small" id="todoErr" role="alert"></div>
      <div class="actions todo-actions">${more && !waiting && !shut ? `<button class="primary" id="sentNext" data-to="appealed">Mark sent and open the next</button>` : ''}
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 3dda56311d0cb151ec1d8c70385a98ff222b7180..19535c0b1e62c6d8a4c5b01f1ef1da8648fe4549 100644
+index 3dda56311d0cb151ec1d8c70385a98ff222b7180..181211108aa6b53ea6aaff998dc7a31deb64eb35 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
 @@ -1371,6 +1371,10 @@
@@ -1621,15 +1671,20 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..19535c0b1e62c6d8a4c5b01f1ef1da86
      out = {"action": _clean(action), "who": who, "deadline": deadline, "basis": basis, "expected_cents": expected,
             "expected_basis": expected_basis, "buttons": btn, "instructions": instructions, "route": route,
             "steps": [_clean(s) for s in steps if s], "needs": needs, "clocks": clocks, "appeal_ok": appeal_ok,
-@@ -3586,6 +3612,44 @@
+@@ -3586,6 +3612,49 @@
      return out
  
  
 +def _longer_work(mark: dict, grp: str, f: dict) -> tuple[str, list[str], list[str]]:
 +    """The step of an expired item a longer window of its payer's may still cover (states.longer_mark): what to check and how a
 +    biller finds it out, what to do either way, and the buttons that do it. Nothing goes before a person has checked."""
-+    # a rate question, a repricing request and a denial only EMA's postings show have no letter here (api.appeal, api.appeals_send)
-+    letter = mark["process"] == "appeal" and bool(f.get("claim_key") or f.get("signal") in ("TAKEBACK", "FEE_SKIM"))
++    # a rate question, a repricing request and a denial only EMA's postings show have no letter here (api.appeal), and the send takes none
++    # for work a person settles first: another payer's claim, a claim filed late, an authorization to find, a payment taken back
++    # (api.appeals_send, by the kind of work the item is once it is open under this window)
++    from . import fax
++    from .insights import work_type
++    letter = mark["process"] == "appeal" and bool(f.get("claim_key")) and work_type(
++        f.get("signal"), f.get("actionable"), f.get("carc"), "open_late", mark["process"]) in fax.APPEALABLE
 +    go = {"appeal": "build the letter, send it and mark it Sent. The letter names the longer window" if letter else
 +          "work it as its next step then says. Name the longer window in what you send",
 +          "corrected": "correct the claim in EMA, send it again and mark it Sent",
@@ -1666,7 +1721,7 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..19535c0b1e62c6d8a4c5b01f1ef1da86
  def _claim_windows_words(f: dict, st: dict, today: str) -> str:
      """Where the claims of a routine-rate review or a clinician's rate gap stand against their filing windows (each claim
      has its own; the item is dated by the last, states.WINDOWED_CONTRACT): how many can still be raised and until when, or
-@@ -3598,6 +3662,8 @@
+@@ -3598,6 +3667,8 @@
      if last and today > last:
          return (f"Every claim it lists is past its filing window (the last closed on {day(last)}): none of them can be raised "
                  f"with {grp} any more. What is left is the rate itself, for the claims to come.")
@@ -1675,7 +1730,7 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..19535c0b1e62c6d8a4c5b01f1ef1da86
      claims = [c for c in ev.get("claims") or [] if isinstance(c, list) and len(c) >= 4]
      if not claims:
          return f"Each claim has its own filing window; the last closes on {day(last)}." if last else "Each claim has its own filing window."
-@@ -4855,7 +4921,8 @@
+@@ -4855,7 +4926,8 @@
      if sig == "NO_ANSWER":
          if route == "call" and rule not in S.CALL_RULES:
              t = S._today(today)
@@ -1685,7 +1740,7 @@ index 3dda56311d0cb151ec1d8c70385a98ff222b7180..19535c0b1e62c6d8a4c5b01f1ef1da86
              ip = ev.get("answered_in_part")
              if said and isinstance(ip, dict) and ip.get("source") == "835" and not ev.get("payer_id_twin") and not ev.get("never_reached"):
                  from .ema_checks import left_out_check_first
-@@ -5047,6 +5114,9 @@
+@@ -5047,6 +5119,9 @@
                   "If none was ever paid, ask the payer to reprocess this line."]
          return f"Call {grp} (or use its portal) to find the first payment this denial points to.", steps, "A/R follow-up biller"
      filing = st.get("deadline")
@@ -1941,10 +1996,10 @@ index 8586a67b0482e57942aef38ed9e77da82f39d9a4..3ca34ce50eeef0e248cef9df7bcd5999
  
 diff --git a/tests/test_longer_window.py b/tests/test_longer_window.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e351bec1c
+index 0000000000000000000000000000000000000000..57af97870b91748f6364013b4ba4aaf4905cd4e3
 --- /dev/null
 +++ b/tests/test_longer_window.py
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,688 @@
 +"""An expired item a longer window of its payer's may still cover (codes.LONGER_WINDOWS, states.longer_mark).
 +
 +Some payers have two windows and the remittance does not say which one covers an item: Aetna gives most plans 180 days and a fully
@@ -1967,11 +2022,11 @@ index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import actions, codes, detect, states, story, x12_837  # noqa: E402
++from remitwatch import actions, appeals, codes, detect, states, story, x12_837  # noqa: E402
 +from tests import ema_fixtures as F  # noqa: E402
 +from tests import test_states as T  # noqa: E402
 +from tests.test_scoreboard_year import store  # noqa: E402,F401  (a fixture: the file store and the compact image)
-+from tests.test_sizes_and_rates import World, clean, denied, kind, paid  # noqa: E402,F401  (kind: a fixture)
++from tests.test_sizes_and_rates import World, clean, clm, denied, kind, paid, sv  # noqa: E402,F401  (kind: a fixture)
 +from tests.test_states import ledger  # noqa: E402,F401  (a fixture)
 +from tests.test_sweep_fix2 import _send837, _tables_837  # noqa: E402
 +
@@ -2083,7 +2138,9 @@ index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e
 +    # the one left out: it uses the longer limit already, and the other plan's is not known
 +    assert told == ["Humana Medicaid: corrected claim within 365 days of the date"], told
 +    for key, w in codes.LONGER_WINDOWS.items():
-+        assert set(w) <= {"name", "window", "kinds", "states", "about", "process", "past", "if", "gives", "check", "how", "letter"}, key
++        assert set(w) <= {"name", "window", "kinds", "states", "about", "process", "past", "if", "gives", "check", "how", "letter", "insured"}, key
++        # (insured: where the letter says that the plan is fully insured, it asks for nothing as for a self-funded one)
++        assert bool(w.get("insured")) == ("fully insured" in (w.get("letter") or "")), key
 +        assert bool(w.get("letter")) == (w["process"] == "appeal"), key         # a claim sent again carries no letter
 +        assert w["process"] in ("appeal", "corrected", "first_filing") and w["how"].endswith((".", "?")), key
 +        words = states.longer_words(key, "2027-03-03") + " " + w["how"]
@@ -2254,6 +2311,40 @@ index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e
 +        w.run(at[:8] + ("26" if to == "open" else "28"))
 +        got = w.one(f"finding_id='{fid}'")
 +        assert bool(states.longer_mark(got, "2026-11-28")) is (to == "open") and bool(states.longer_worked(got)) is (to != "open"), to
++
++
++@pytest.mark.parametrize("payer,shut,until,key", [
++    ({"payer": "AETNA", "payer_id": "60054"}, "2026-10-17", "2028-04-20", "aetna_insured"),
++    ({"payer": "HUMANA", "payer_id": "61101"}, None, None, None)])
++def test_a_payment_taken_back_is_marked_by_the_rule_that_dates_it(tmp_path, kind, payer, shut, until, key):
++    """Aetna paid, then took the money back and gave no new answer. Its dispute is dated by Aetna's 180 days, whose words name the 2 years
++    of a fully insured plan, and the drawer said that nothing could be recovered."""
++    w = World(tmp_path, kind)
++    w.remit(clean(100, 30, "17110", "250.00", "120.00"), "20260403", **payer)
++    w.remit([paid(901, "17110", "250.00", "120.00")], "20260410", **payer)
++    w.remit([clm("CB0000901C017", "22", "-250.00", "-120.00", sv("17110", "-250.00", "-120.00", "-120.00", cas="CAS*CO*45*-130.00~"), i=901)],
++            "20260420", **payer)
++    if shut:
++        w.run(shut)
++        got = w.one("signal = 'TAKEBACK'")
++        assert (got["work_state"], got["closes_on"], got["longer_until"]) == ("work_now", shut, None)       # its last day
++    det = w.run(TODAY)
++    got = w.one("signal = 'TAKEBACK'")
++    assert (got["longer_until"], got["longer_kind"]) == (until, key)
++    if not key:
++        return
++    assert (got["work_state"], got["state_rule"], got["closes_on"]) == ("expired", "expired", shut) and states.longer_mark(got, TODAY)
++    assert det.ema_counts["expired_longer_" + key + "_cents"] == got["shortfall_cents"] == 12000
++    step = story.explain(w.store.conn, got["finding_id"], today=TODAY)["next_step"]
++    assert "Name the longer window in what you send." in step["steps"][1] and "Nothing can be recovered" not in step["action"]
++    # taken up by a person, it goes by the longer window
++    assert actions.apply(w.store.conn, {"kind": "status", "finding_id": got["finding_id"], "status": "in_progress", "actor": "Biller Test",
++                                        "at": f"{TODAY}T15:00:00+00:00"}) is True
++    w.store.conn.commit()
++    w.run("2026-11-25")
++    got = w.one("signal = 'TAKEBACK'")
++    assert (got["work_state"], got["closes_on"], got["late_until"]) == ("work_now", until, until) and states.longer_worked(got)
++    assert codes.LONGER_WINDOWS[key]["letter"] in appeals._process(got)
 +
 +
 +def test_an_item_sent_past_the_question_its_send_asks_is_under_the_longer_window(tmp_path, kind):
@@ -2497,13 +2588,22 @@ index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e
 +
 +@pytest.mark.parametrize("item,letter", [
 +    ({}, True),                                                                                              # a denial of its own remittance
++    # past the limit for its corrected claim, what is left is a dispute, which a letter carries
++    (dict(signal="DENIED_MISSING_INFO", carc="16", actionable="correct_and_resubmit"), True),
++    # the send takes no letter of these (api.appeals_send, not_appealable): an authorization to find first, a claim that is another
++    # payer's, one refused as late or as a duplicate, a payment taken back
++    (dict(signal="DENIED_AUTH", carc="197", claim_key="t1-0"), False), (dict(signal="DENIED_NONCOVERED", carc="109", actionable="review", claim_key="t1-0"), False),
++    (dict(signal="DENIED_TIMELY_FILING", carc="29", actionable="review", claim_key="t1-0"), False),
++    (dict(signal="DENIED_DUPLICATE_UNPAID", carc="18", actionable="review", claim_key="t1-0"), False),
++    (dict(signal="TAKEBACK", category="fees", carc=None, actionable="review", claim_key="t1-0"), False),
 +    (dict(signal="EMA_DENIED", payment_date="2026-04-10", appeal_deadline="2026-10-07"), False),             # one only EMA's postings show
 +    (dict(RATE, signal="SECOND_RATE", evidence=REVIEWED), False), (dict(RATE, signal="PROVIDER_RATE_GAP", evidence=REVIEWED), False),
 +    (dict(RATE, signal="OLD_FEE_SCHEDULE", evidence=REPRICED), False)])
 +def test_only_an_item_with_a_letter_is_told_to_build_one(store, item, letter):
 +    """A rate question, a repricing request and a denial no remittance carries have no letter on this site (api.appeal answers that there
-+    is none), so their step says to name the window in what is sent, and offers no letter or fax button."""
-+    T.item(store, **dict(AETNA_ITEM, claim_key="t1-0" if letter else None, **item))
++    is none), and a letter for a claim that is another payer's is the wrong work: their step says to name the window in what is sent, and
++    offers no letter or fax button."""
++    T.item(store, **dict(AETNA_ITEM, **dict({"claim_key": "t1-0" if letter else None}, **item)))
 +    assert states.longer_mark(analysed(store), TODAY)
 +    step = step_of(store)
 +    said = " ".join(step["steps"])
@@ -2590,10 +2690,10 @@ index 0000000000000000000000000000000000000000..08af2308e3e7467346f1ba16568c8c4e
 +        analysed(store)
 diff --git a/tests/test_longer_window_pages.py b/tests/test_longer_window_pages.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..28d46b6465f766b4755f3f243c83735c460b85bf
+index 0000000000000000000000000000000000000000..a5ae8255dd30244d170fd4c0ab1cecb9a876e184
 --- /dev/null
 +++ b/tests/test_longer_window_pages.py
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,648 @@
 +"""An expired item a longer window of its payer's may still cover, on the pages, in the export, in its letter and in Ask.
 +
 +The mark is one reading (states.longer_mark): the item's row, its drawer, the list's filter "Expired, a longer window may be open", the
@@ -2677,9 +2777,13 @@ index 0000000000000000000000000000000000000000..28d46b6465f766b4755f3f243c83735c
 +
 +@pytest.fixture(params=["server", "serverless"])
 +def site(request, world, tmp_path, monkeypatch):
++    return opened(world, tmp_path, monkeypatch, request.param)
++
++
++def opened(world, tmp_path, monkeypatch, mode):
 +    from remitwatch import appeals, insights
 +    from tests.test_ema_pages import _site
-+    s = _site(world, tmp_path, monkeypatch, request.param)
++    s = _site(world, tmp_path, monkeypatch, mode)
 +    monkeypatch.setattr(s.api, "_day", lambda off=0: (dt.date.fromisoformat(TODAY) + dt.timedelta(days=off)).isoformat())
 +    monkeypatch.setattr(insights, "utc_today", lambda *a, **k: TODAY)
 +    for k, v in {"name": "Test Dermatology", "address": "1 Main St", "tin": "61-0000000", "npi": "1999999999", "phone": "(270) 555-0100",
@@ -2805,11 +2909,14 @@ index 0000000000000000000000000000000000000000..28d46b6465f766b4755f3f243c83735c
 +        letter = site.c.get(f"/api/appeal/{r[which]['finding_id']}").json()
 +        assert INSURED in " ".join(letter["letter"].split()), which
 +        assert letter["deadline"] == UNTIL and letter["deadline_basis"] == codes.LONGER_WINDOWS["aetna_insured"]["name"], which
++        # and it asks nothing as for a self-funded plan, which would take the payer's reader back to the shorter window
++        assert "self-funded" not in letter["letter"] and "KRS 304.17A-702" in letter["letter"], which
 +    # an item with one window, and one still inside its own, say nothing of it
 +    for other in items(site):
 +        if other["signal"].startswith("DENIED") and (other["payer_group"] == "Cigna" or other["payment_date"] == "2026-11-10"):
 +            letter = site.c.get(f"/api/appeal/{other['finding_id']}").json()
 +            assert "fully insured" not in letter["letter"] and letter["deadline"] == other["appeal_deadline"]
++            assert "If this plan is an employer self-funded plan" in letter["letter"]
 +
 +
 +def test_a_marked_item_is_faxed_once_a_person_says_they_checked_the_plan(site):
@@ -2988,6 +3095,32 @@ index 0000000000000000000000000000000000000000..28d46b6465f766b4755f3f243c83735c
 +    r = site.c.get(f"/api/findings/{fid}", params={"story": 1})
 +    assert r.status_code == 200, r.text
 +    return r.json()
++
++
++@pytest.mark.parametrize("mode", ["server", "serverless"])
++def test_the_drawer_offers_a_letter_only_where_the_send_takes_it(tmp_path, monkeypatch, mode):
++    """Refused for a reason only a person can settle (another payer's claim, filed late, a duplicate, no authorization), its step said to
++    build the letter and fax it, and the fax was refused whatever the biller had checked."""
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    (tmp_path / "store").mkdir()
++    w = World(tmp_path / "store", "file")
++    old_denials(w, "50", "16", "97", "197", "109", "29", "18")
++    w.run(TODAY)
++    w.store.conn.execute("UPDATE detection_runs SET started_at=?", ((dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).isoformat(timespec="seconds"),))
++    w.store.conn.commit()
++    w.store.close()
++    from remitwatch import ema_ledger as el
++    el.Ledger.open(str(tmp_path / "store" / "ema_ledger.sqlite")).close()
++    site = opened(str(tmp_path / "store" / "s.sqlite"), tmp_path, monkeypatch, mode)
++    filled(site)
++    number(site)
++    got = {}
++    for f in items(site, deadline="longer"):
++        step = panel(site, f["finding_id"])["explain"]["next_step"]
++        assert ("build_packet" in step["buttons"]) == ("fax_payer" in step["buttons"]) == ("build the letter" in " ".join(step["steps"])), f["carc"]
++        got[f["carc"]] = ("fax_payer" in step["buttons"], send(site, f["finding_id"])["code"])
++    letter, person = (True, "check_plan"), (False, "not_appealable")
++    assert got == {"50": letter, "16": letter, "97": letter, "197": person, "109": person, "29": person, "18": person}
 +
 +
 +def test_the_drawer_says_what_to_check_and_how_to_work_it(site):
@@ -3211,10 +3344,10 @@ index 0000000000000000000000000000000000000000..28d46b6465f766b4755f3f243c83735c
 +    assert f"['longer','{words}']" in texts["today.js"] and texts["index.html"].count(f">{words}</option>") == 1
 diff --git a/tests/test_nothing_under_a_dollar.py b/tests/test_nothing_under_a_dollar.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f03387338a31
+index 0000000000000000000000000000000000000000..cf10e6a9d6d919951aabf4c222398b1763145278
 --- /dev/null
 +++ b/tests/test_nothing_under_a_dollar.py
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,336 @@
 +"""Nothing under a dollar is on a list, whatever the item (the owner's decision of 22 Dec 2026: every dollar is listed, "chasing even $1
 +is worth it"; less than a dollar is rounding).
 +
@@ -3224,7 +3357,8 @@ index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f033
 +
 +- each kind of item, on both kinds of store: from $1.00 it is listed, under it it is counted with its cents (under_a_dollar);
 +- one an earlier release listed leaves by that name: the self-check does not put it back, and the decision log says why;
-+- a person's own item stays, theirs by a note, a status, a fax or a status set back to To do, whichever id its line has now;
++- a person's own item stays, theirs by a note, a status, a fax, a call or a bill they wrote in its history or a status set back to
++  To do, whichever id its line has now;
 +- one that is settled, one whose amount nobody knows and one that carries another item's dollars stay as they are;
 +- the weekly check does not ask for the cents the lists leave out.
 +
@@ -3349,7 +3483,7 @@ index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f033
 +    w.store.close()
 +
 +
-+@pytest.mark.parametrize("did", ["note", "note_of_an_older_release", "started", "sent", "back_to_do", "let_go", "faxed"])
++@pytest.mark.parametrize("did", ["note", "note_of_an_older_release", "started", "sent", "back_to_do", "let_go", "faxed", "asked", "billed", "outcome"])
 +def test_a_persons_own_item_stays(tmp_path, kind, monkeypatch, did):  # noqa: F811
 +    """A biller is on it, or decided it: it stays with their word on it, whatever it asks for (a note kept with no line in the item's
 +    history too, as an older release kept it)."""
@@ -3370,6 +3504,9 @@ index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f033
 +    if did == "faxed":
 +        actions.ensure_fax_tables(w.store.conn)
 +        w.store.conn.execute("INSERT INTO faxes (fax_key, direction, status, finding_id, created_at) VALUES ('fx-1', 'out', 'sent', ?, ?)", (fid, at))
++    if did in ("asked", "billed", "outcome"):       # work written in its history that changes no status (api.finding_event)
++        assert actions.apply(w.store.conn, {"kind": "event", "finding_id": fid, "event": did, "note": "Asked the payer: in process",
++                                            "actor": "A biller", "at": at})
 +    if did == "note_of_an_older_release":
 +        w.store.conn.execute("UPDATE findings SET notes = 'called, waiting' WHERE finding_id = ?", (fid,))
 +    for status in {"note": ["open"], "started": ["in_progress"], "sent": ["appealed"], "back_to_do": ["in_progress", "open"],
@@ -3409,6 +3546,38 @@ index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f033
 +    w.store.close()
 +
 +
++@pytest.mark.parametrize("usual,units,charge,whole_claim,left", [
++    ("0.60", "10", "15.00", False, [60]), ("0.60", "10", "15.00", True, [60]), ("0.50", "2", "3.00", False, [50]),
++    ("0.60", "30", "45.00", False, [60]), ("0.45", "2", "3.00", False, []), ("0.45", "2", "3.00", True, []), ("0.60", "1", "1.50", False, [])])
++def test_a_drug_of_many_units_is_no_rounding_for_the_price_of_one(tmp_path, kind, usual, units, charge, whole_claim, left):  # noqa: F811
++    """A denied drug is sized at the payer's price for one unit whatever the line billed (Detector.billed_units). Ten units paid 60 cents
++    each are $6.00 the payer owes, and the item left the lists as 60 cents of rounding."""
++    w = World(tmp_path, kind)
++    usual_drug(w, usual)
++    w.remit([clm("CB0000901C017", "4", charge, "0.00", sv("J1100", charge, "0.00", None, units), i=901) if whole_claim else
++             denied(901, "J1100", charge, units=units)], "20260415")
++    det = w.run(TODAY)
++    assert [r["shortfall_cents"] for r in w.rows()] == left
++    assert counts(det) == ((0, 0) if left else (1, int(round(float(usual) * 100))))
++    w.store.close()
++
++
++def test_a_short_payment_is_its_whole_line_already(tmp_path, kind):  # noqa: F811
++    """What a payment falls short by is the whole line's, however many units it billed: 80 cents stay 80 cents. So does what the payer put
++    on the patient at less than its price (nothing paid, and no denial), and no line is worth more than it billed."""
++    w = World(tmp_path, kind)
++    det = detect.Detector(w.store, run_id="r", today=TODAY)
++    det.lines = [{"line_key": "l1", "claim_key": "c1", "procedure_code": "J1100", "paid_units": 10, "charge_cents": 1500}]
++    row = {"finding_id": "x", "status": "open", "work_state": "work_now", "shortfall_cents": 80, "evidence": "{}", "line_key": "l1", "claim_key": "c1"}
++    for more, gone in (({"category": "underpayment", "paid_cents": 520}, {"x"}), ({"category": "bundling", "paid_cents": 520}, {"x"}),
++                       ({"category": "underpayment", "paid_cents": 0}, {"x"}),
++                       ({"category": "denial", "paid_cents": 0}, set()), ({"category": "bundling", "paid_cents": None}, set())):
++        assert det._let_go_under_a_dollar([dict(row, **more)], set()) == gone, more
++    det.lines[0]["charge_cents"] = 90
++    assert det._let_go_under_a_dollar([dict(row, category="denial", paid_cents=0)], set()) == {"x"}
++    w.store.close()
++
++
 +def test_an_item_nobody_can_size_stays(tmp_path, kind):  # noqa: F811
 +    """The payer never paid this code: what the item asks for is not known, and it is work to find out."""
 +    w = World(tmp_path, kind)
@@ -3416,6 +3585,19 @@ index 0000000000000000000000000000000000000000..ba08010d4a0972a1422437487128f033
 +    det = w.run(TODAY)
 +    (f,) = w.rows()
 +    assert (f["signal"], f["shortfall_cents"] or 0, counts(det)) == ("DENIED_MISSING_INFO", 0, (0, 0)), f
++    w.store.close()
++
++
++@pytest.mark.parametrize("line", [("unhidden", "A biller", None), ("undone", "A biller", None), ("undo", "A biller", None),
++                                  ("not_applied", "A biller", None), ("signal_changed", "system", None), ("asked", "", None)])
++def test_a_line_that_is_nobodys_work_keeps_nothing(tmp_path, kind, monkeypatch, line):  # noqa: F811
++    """A hide rule somebody took away opened every item it had hidden, a press was undone or came too late, a run moved the item."""
++    w = World(tmp_path, kind)
++    fid = listed_before(w, monkeypatch)
++    w.store.conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor, note) VALUES (?,?,?,'open','open',?,?)",
++                         (fid, "2026-05-10T15:00:00+00:00", *line))
++    w.store.conn.commit()
++    assert (counts(w.run(TODAY)), w.rows()) == ((1, 90), [])
 +    w.store.close()
 +
 +

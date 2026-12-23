@@ -1,3 +1,44 @@
+f7ecb2583ec0110e0580c261987b0bfc36858426 2e6766f8bf10a9f77c2790760bc5872f8a2968b6
+Open says that it holds what is Done or Accepted and not closed
+
+The rules leave the status of an item Open when they find it settled or let
+go, and Open and Expired must add up to every open dollar, so such an item is
+in Open. Both pages called all of Open what can still be asked for, and Ask was
+told to give Open for money to chase. The pages, Ask and the README now say
+what else Open holds, and Ask takes money to chase from the Worklist.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2e6766f8bf10a9f77c2790760bc5872f8a2968b6 8ccbcbf3a994680d6d93e7850d450dd77de6391c
+Killed runs that finished cycles followed are over, on every store
+
+A store with no last cycle of its own beside the old logs (made anew, or put
+back from a backup) counted every run killed since at once: five over five
+months, each followed by cycles that finished, sent the first cycle to the last
+level, without the weekly report and the self-audit. The index of runs knows
+the cycles that finished, and it now ends the count too.
+
+A run killed before it noted any step is counted under an unknown step, which
+no run ever passes, so two of them, however far apart, left an open problem and
+its alert for good. A run that finishes clears that count, and the words no
+longer say "run None stopped during None".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8ccbcbf3a994680d6d93e7850d450dd77de6391c 629fe59e82b729f3b5cb7440613f902f33efe708
+Expired money is never counted as Still appealable too
+
+The rules can call an item expired while its own last day is still ahead:
+another payer answered the claim, and that payer's window to dispute the
+answer closed. Its dollars stood under Expired and under Still appealable at
+once, on Who & what, in the list behind the figure, on Progress and in Ask.
+One condition now says what is still appealable, and all of them read it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 629fe59e82b729f3b5cb7440613f902f33efe708 8bd2b3febe584ef9099af2482411f2d8975ab0d0
 A run counted by its lock is not counted again by its record: held by a test
 
