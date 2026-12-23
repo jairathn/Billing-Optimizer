@@ -1,3 +1,16 @@
+0bf1133e2b55648c0cc3c0d8f7788f92d1e786da bacd369807454b73982610686dc42bb11d7523ea
+A claim paid twice gives up its first answer before its second
+
+Where a payer paid a claim twice in full and took the money back over several checks, a
+later check of exactly one service's amount was read as the second answer's payment for
+it, so the service was asked for while the claim still held more than its worth. The first
+answer is used up first now, in pieces too, and a payment made again is an entry's own
+only once the first answer no longer holds that much. A service paid once and taken back at
+its own amount is still listed beside one paid twice.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 bacd369807454b73982610686dc42bb11d7523ea db9383f889aae2e5be8cd1f2dc023f5f07e5180d
 A large recoupment's own listing stands for what it took, and no other
 

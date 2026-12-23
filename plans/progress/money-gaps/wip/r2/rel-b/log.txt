@@ -1,3 +1,36 @@
+2884035bccae85eb335a16c66ca3fc56ef70ab89 bfe2ac799f3cad74c78b7ae6f8ead0a2736b331d 0bf1133e2b55648c0cc3c0d8f7788f92d1e786da
+Merge branch 'b-second' into rel-b
+
+bfe2ac799f3cad74c78b7ae6f8ead0a2736b331d 3e3b084914d59cd0e30cff2f57aa04a203d48e47
+A part taken back that EMA's own books show as paid is no work
+
+Where a payer paid a service twice and took back a part of it, and the practice's EMA holds
+the newest full payment with the takebacks posted and nothing open, the item is done with
+EMA's postings as its proof, as a whole payment taken back is. It asked for money the
+practice already holds. EMA holding less, or a service paid only once, stays work.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0bf1133e2b55648c0cc3c0d8f7788f92d1e786da bacd369807454b73982610686dc42bb11d7523ea
+A claim paid twice gives up its first answer before its second
+
+Where a payer paid a claim twice in full and took the money back over several checks, a
+later check of exactly one service's amount was read as the second answer's payment for
+it, so the service was asked for while the claim still held more than its worth. The first
+answer is used up first now, in pieces too, and a payment made again is an entry's own
+only once the first answer no longer holds that much. A service paid once and taken back at
+its own amount is still listed beside one paid twice.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3e3b084914d59cd0e30cff2f57aa04a203d48e47 10635ff58676d10ce8dc04cb9f4d47face778a9c
+The test of an expired takeback follows the rule the windows' review settled [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 10635ff58676d10ce8dc04cb9f4d47face778a9c 4b400cfb7a15ba5ec1d79dbf40e0d0f547f0d003
 An invented amount of a browser check in fewer digits [skip ci]
 
