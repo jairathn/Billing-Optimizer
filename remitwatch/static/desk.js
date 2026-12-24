@@ -173,6 +173,23 @@ function updateBadges(b){
 // a click on the red number opens what it counts: the page's 7-day list, with no filter left over from before
 function badgeOpen(key){ state.filt[key] = {deadline:'week', status:'open,in_progress', sort:'deadline'}; state.lim = state.lim || {}; state.lim[key] = ROWS; }
 
+// ---------------------------------------------------------------- the owner's contract questions, by price list
+// Detection asks one for each code, year and type of clinician a price list pays under Medicare: hundreds of rows for what is a few
+// talks with an insurer, and they stood before the owner's other questions. So each price list is one row that opens to its codes
+// (remitwatch/contract_questions.py). A search shows what it finds: there a group stands open until it is pressed
+function cqPressed(key, f){ const k = key + (f.q ? '?' : ''); state.cq = state.cq || {}; return state.cq[k] = state.cq[k] || new Set(); }
+// a list in the order it is drawn: the billers' items, the groups once every item before them is shown, the owner's other questions.
+// walk: what the panel's Next goes through, in that order; shut: the items it does not come to, in groups that are closed
+function cqParts(got, isOpen){
+  const at = got.items.findIndex(r => r.owner_work), n = at < 0 ? got.items.length : at, all = (got.questions || []).map(g => Object.assign({open: isOpen(g)}, g));
+  const groups = n < (got.work || {n: 0}).n ? [] : all, before = got.items.slice(0, n), after = got.items.slice(n);
+  return {before, groups, after, walk: before.concat(...groups.map(g => g.open ? g.items : []), after), shut: all.reduce((sum, g) => sum + (g.open ? 0 : g.n), 0)};
+}
+function cqRow(b, g, ncol){
+  const [from, to] = g.years, over = from ? `, ${from === to ? from : `${from} to ${to}`}` : '';
+  return `<tr class="group-row cq-row"><td colspan="${ncol}"><button type="button" class="cq-open" data-cq="${esc(g.key)}" aria-expanded="${g.open}" title="${esc(labelOf(b, g.signal).label)}"><span><b>${esc(g.name)}</b>: ${pl(g.codes, 'code')}${g.n > g.codes ? ` in ${pl(g.n, 'question')}` : ''}, <b>${money(g.cents)}</b></span></button><span class="muted cq-what">${esc(shortOf(b, g.signal))}${over}</span>${g.plan_id ? ` <button type="button" class="ghost cq-plan" data-plan="${esc(g.plan_id)}" aria-label="See the prices of ${esc(g.name)} on Insurers">See its prices</button>` : ''}</td></tr>`;
+}
+
 // ---------------------------------------------------------------- one category page
 async function deskTab(v, key){
   const run = state.run;              // a newer render may start while this one waits; then this one writes nothing shared
@@ -191,7 +208,8 @@ async function deskTab(v, key){
   // every list lists the owner's work after the billers' items, counted apart and findable (CRITIQUE_biller change 19, widened
   // to every contract question and the payment vendors' fees on 1 Dec 2026); the owner's segment lists only theirs
   // (flags_last: a list Today's plan opened puts its flagged items after every other one, its own order otherwise unchanged)
-  const listUrl = n => '/api/findings?'+qs(Object.assign({}, scope, {kind:f.kind, sort:f.sort, limit:n, offset:0, owner_last:1, owner:f.owner, flags_last:f.flags_last}));
+  const pressed = cqPressed(key, f), cqOpen = g => pressed.has(g.key) !== !!f.q, questions = f.q ? 'all' : [...pressed].join(',') || 'shut';
+  const listUrl = n => '/api/findings?'+qs(Object.assign({}, scope, {kind:f.kind, sort:f.sort, limit:n, offset:0, owner_last:1, owner:f.owner, flags_last:f.flags_last, questions}));
   // the tiles count under the chosen kind of work and reason; the kinds of work under the chosen tile, payment window and search
   const [b, dk, res, why, payers] = await Promise.all([briefNow,
     api('/api/desk?'+qs({category:D.cat, payer:f.payer, min:f.min, status:f.status, deadline:f.deadline, paid:f.paid, kind:f.kind, reason:f.signal, year:f.year, handling:f.handling, state:f.state, ema:f.ema, pattern:f.pattern, family:f.family, flag:f.flag, tileset:'state', owner:f.owner}), find),
@@ -201,14 +219,16 @@ async function deskTab(v, key){
   if(run !== state.run) return;
   if(!b || !b.ready){ v.innerHTML = '<div class="panel"><h2>Nothing analysed yet</h2><div class="note">The first analysis run has not finished. Open Data and press Sync and analyse now.</div></div>'; return; }
   // the drawer walks this list, and fetches the next rows by itself at the end of it
-  state.worklist = res.items.map(r=>r.finding_id); state.wlTotal = res.total; state.wlKey = key;
+  const drawn = cqParts(res, cqOpen); let had = res.items.length;
+  state.worklist = drawn.walk.map(r=>r.finding_id); state.wlTotal = res.total - drawn.shut; state.wlKey = key;
   state.queueLabel = null;                // the list drawn again: the panel names the list, no longer Today's step (d-5)
   state.wlNext = async () => {
     if(state.wlKey !== key) return 0;
     const seen = new Set(state.worklist||[]);
-    const more = await api(listUrl((state.worklist||[]).length + ROWS), find);
+    const more = await api(listUrl(had + ROWS), find);
     if(state.wlKey !== key) return 0;
-    const fresh = more.items.map(r=>r.finding_id).filter(id=>!seen.has(id));
+    had = more.items.length;
+    const fresh = cqParts(more, cqOpen).walk.map(r=>r.finding_id).filter(id=>!seen.has(id));
     state.worklist = (state.worklist||[]).concat(fresh); state.lim[key] = (state.lim[key]||ROWS) + ROWS;
     return fresh.length;
   };
@@ -305,12 +325,13 @@ async function deskTab(v, key){
   // are said once, on the group's own line below
   const counted = ownOn ? (res.owner_work || {n: res.total, cents: res.shortfall_cents}) : (res.work || {n: res.total, cents: res.shortfall_cents});
   const ncol = f.payer ? 5 : 6;
-  state.wkRows = {}; res.items.forEach(r => { state.wkRows[r.finding_id] = r; });
+  state.wkRows = {}; drawn.walk.forEach(r => { state.wkRows[r.finding_id] = r; });
   let prevPayer = null, ownerShown = false;
-  const body = res.items.map(r => {
+  const ownerHead = () => { if(!ownerWork || ownerShown) return ''; ownerShown = true;
+    return `<tr class="group-row wk-owner"><td colspan="${ncol}">For the owner: ${pl(ownerWork.n, 'contract question')} · ${money(ownerWork.cents)}${ownOn ? '' : ' in this list'}. <span class="muted">The owner settles each once with the payer or the vendor (contract rates, fee schedules, payment fees). Counted apart, never ranked among the claims.${drawn.groups.length ? " The prices under Medicare's are together, one row for each price list: press a row for its codes." : ''}</span></td></tr>`; };
+  const rowOf = (r, g) => {
     let head = '';
-    if(ownerWork && !ownerShown && r.owner_work){ ownerShown = true;
-      head = `<tr class="group-row wk-owner"><td colspan="${ncol}">For the owner: ${pl(ownerWork.n, 'contract question')} · ${money(ownerWork.cents)}${ownOn ? '' : ' in this list'}. <span class="muted">The owner settles each once with the payer or the vendor (contract rates, fee schedules, payment fees). Counted apart, never ranked among the claims.</span></td></tr>`; }
+    if(r.owner_work) head = ownerHead();
     else if(grouped && !r.owner_work && (r.payer_group || '') !== prevPayer){ const g = groups[r.payer_group || ''] || {n: 0, cents: 0};
       head = `<tr class="group-row wk-group"><td colspan="${ncol}"><span class="wk-gname">${esc(r.payer_group || 'Payer not known')}</span> <span class="muted">${pl(g.n, 'claim')} · ${money(g.cents)}</span><button class="ghost small wk-copy" data-payer="${esc(r.payer_group || '')}" title="The claim number, date of service and billed amount of each ${showPhi() ? 'claim, with the patient' : 'claim'}, for one call or one portal session">Copy the list for the call</button></td></tr>`; }
     prevPayer = r.payer_group || '';
@@ -318,9 +339,15 @@ async function deskTab(v, key){
     const hint = r.similar_report ? `<tr class="group-row wk-hint" data-for="${esc(r.finding_id)}"><td colspan="${ncol}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.similar_report.text)}</td></tr>` : '';
     // an expired item a longer window may still cover: its words under the row, how to tell on hover
     const longer = r.longer ? `<tr class="group-row wk-hint wk-longer" data-for="${esc(r.finding_id)}"><td colspan="${ncol}" title="${esc(r.longer.how || '')}"><span class="wk-hint-mark" aria-hidden="true"></span>${esc(r.longer.words)}</td></tr>` : '';
-    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers}) + flagLineHtml(r, ncol) + longer + hint;
-  }).join('');
-  const startLbl = closed || !res.items.length ? '' : 'Start';
+    return head + rowHtml(b, r, {oneKind, onePayer: !!f.payer, oneSignal: !!f.signal, sort: f.sort, quiet: quietPayers, inGroup: !!g}) + flagLineHtml(r, ncol) + longer + hint;
+  };
+  const inGroups = k => drawn.groups.reduce((sum, g) => sum + g[k], 0), rest = drawn.groups.length ? ownerWork.n - inGroups('n') : 0;
+  const body = drawn.before.map(r => rowOf(r)).join('')
+    + (drawn.groups.length ? ownerHead() + drawn.groups.map(g => cqRow(b, g, ncol) + (g.open ? `</tbody><tbody class="cq-items">${g.items.map(r => rowOf(r, g)).join('')}</tbody><tbody>` : '')).join('') : '')
+    + (rest ? `<tr class="group-row cq-rest"><td colspan="${ncol}">The owner's other questions: ${num(rest)} · ${money(ownerWork.cents - inGroups('cents'))}</td></tr>` : '')
+    + drawn.after.map(r => rowOf(r)).join('');
+  const anything = !!(res.items.length || (res.questions || []).length), left = (res.listed == null ? res.total : res.listed) - res.items.length;
+  const startLbl = closed || !anything ? '' : 'Start';
   // the visit notes' batch, where the list is the appeals with a visit note: a button in the toolbar, its progress under it
   const emaOn = (f.kind || (single && kinds[0] ? kinds[0].key : '')) === 'note' && state.meta && (state.meta.modmed || state.meta.uploads) && !closed && !longerOn;
   // Work now's count line: how many items wait because something happened on their claims since they were listed
@@ -344,8 +371,8 @@ async function deskTab(v, key){
     <div class="bulk" id="bulk" hidden><span id="bulkN"></span>${closed || waiting || !bulk ? '' : '<button id="bulkFax">Appeal by fax</button>'}${bulkSet.map(s=>`<button data-bulk="${s}">${BULK_WORDS[s]}</button>`).join('')}<span id="bulkLeftOut" class="small muted" role="status"></span></div>
     <div class="list-card wk-card"><table class="wl wk"><thead><tr><th class="c-sel"><input type="checkbox" id="selAll" aria-label="Select every item shown"></th><th class="c-day">Due</th><th class="c-who">Patient</th>${f.payer?'':'<th class="c-payer">Payer</th>'}<th class="c-what">What happened</th><th class="num c-num">Amount</th></tr></thead>
     <tbody>${body}</tbody></table>
-    ${res.items.length ? '' : `<div class="empty">Nothing here. ${chips.length ? 'Remove a filter above, or pick' : 'Pick'} another count at the top. ${esc(D.intro)}</div>`}
-    ${res.total > res.items.length ? `<div class="show-more"><button class="ghost" id="moreRows">Show ${Math.min(ROWS, res.total-res.items.length)} more</button></div>` : ''}</div>
+    ${anything ? '' : `<div class="empty">Nothing here. ${chips.length ? 'Remove a filter above, or pick' : 'Pick'} another count at the top. ${esc(D.intro)}</div>`}
+    ${left > 0 ? `<div class="show-more"><button class="ghost" id="moreRows">Show ${Math.min(ROWS, left)} more</button></div>` : ''}</div>
     <div class="wk-below">
       <div class="small muted wk-quiet">${quiet.length ? `Not on the list: ${quiet.join(' · ')}. ` : ''}${key==='worklist' ? '' : `<a href="#" class="see-all" title="${esc(allTip)}">Everything to do, any window: ${num(all.n)} · ${money(all.cents)}</a> `}<span id="hiddenLine" class="small muted"></span></div>
       ${fix.line ? `<div class="wk-fix">${fix.line}</div>` : ''}${fix.side || ''}
@@ -377,7 +404,8 @@ async function deskTab(v, key){
     set({kind: f.kind===r.dataset.kind ? '' : r.dataset.kind, signal:''}, `.todo-row[data-kind="${r.dataset.kind}"]`); }));
   v.querySelectorAll('.todo-chips [data-kind]').forEach(bt=>bt.onclick=()=>set({kind: f.kind===bt.dataset.kind ? '' : bt.dataset.kind, signal:''}, `.todo-chips [data-kind="${bt.dataset.kind}"]`));
   v.querySelectorAll('[data-sig]').forEach(bt=>bt.onclick=()=>set({signal: f.signal===bt.dataset.sig ? '' : bt.dataset.sig}, `[data-sig="${bt.dataset.sig}"]`));
-  v.querySelectorAll('.more-why').forEach(bt=>bt.onclick=()=>{ state.allReasons = key + '|' + f.kind; render(); });
+  const list = key + JSON.stringify(Object.assign({}, f, {first: ''}));       // (Start's mark is used once and is no part of what the list holds)
+  v.querySelectorAll('.more-why').forEach(bt=>bt.onclick=()=>{ state.allReasons = key + '|' + f.kind; sameList(v, list); });
   v.querySelectorAll('a.pile').forEach(a=>a.onclick=e=>{ e.preventDefault(); e.stopPropagation(); set({kind:a.dataset.kind, payer:a.dataset.payer, signal:''}, '#listHead'); });
   v.querySelectorAll('.pile-row').forEach(r=>keyed(r, ()=>set({kind:r.dataset.kind, payer:r.dataset.payer, signal:''}, '#listHead')));
   v.querySelectorAll('select[data-f]').forEach(el=>el.onchange=()=>{
@@ -406,14 +434,19 @@ async function deskTab(v, key){
   v.querySelectorAll('.go-data').forEach(a=>a.onclick=e=>{ e.preventDefault(); state.tab='data'; location.hash='data'; render(); });
   v.querySelectorAll('.go-wins').forEach(a=>a.onclick=e=>{ e.preventDefault(); goWins(a.dataset.anchor); });
   v.querySelectorAll('.seeA').forEach(a=>a.onclick=e=>{ e.preventDefault(); const x = (state.alertsNew||[]).find(y=>y.alert_id===a.dataset.id); if(x && typeof seeAlert==='function') seeAlert(x); });
-  const st = v.querySelector('#startFirst'); if(st) st.onclick = () => { if(res.items.length) openDetail(res.items[0].finding_id); };
+  // (a list of closed groups alone has no item drawn to start with: Start opens the first of them, and its first item)
+  const st = v.querySelector('#startFirst'); if(st) st.onclick = () => { if(drawn.walk.length) return openDetail(drawn.walk[0].finding_id);
+    state.filt[key] = Object.assign({}, f, {first:'1'}); cqPress(drawn.groups[0].key); };
+  const cqPress = k => { if(!pressed.delete(k)) pressed.add(k); state.refocus = `[data-cq="${k}"]`; return sameList(v, list); };
+  v.querySelectorAll('[data-cq]').forEach(bt => bt.onclick = () => cqPress(bt.dataset.cq));
+  v.querySelectorAll('.cq-plan').forEach(bt => bt.onclick = () => imOpen({view: 'plan', plan: bt.dataset.plan, sort: {k: 'gain', dir: -1}}));
   const eb = v.querySelector('#emaBatch'); if(eb) eb.onclick = () => emaBatch(eb, v.querySelector('#emaBatchMsg'));
   const fe = v.querySelector('#fxEverything'); if(fe) fe.onclick = () => appealEverything({payer: f.payer || '', family: f.family || '', flag: f.flag || '', after: render});
   const hr = v.querySelector('#hideRule'); if(hr) hr.onclick = () => hideReason(f.payer, f.signal, shortOf(b, f.signal), () => set({signal: ''}, '#listHead'));
   hiddenLine(v.querySelector('#hiddenLine'));
-  const mr = v.querySelector('#moreRows'); if(mr) mr.onclick = () => { const y = window.scrollY; state.lim[key] = lim + ROWS; render().then(()=>window.scrollTo(0, y)); };
+  const mr = v.querySelector('#moreRows'); if(mr) mr.onclick = () => { state.lim[key] = lim + ROWS; sameList(v, list); };
   bindRows(v);
-  bindBulk(v);
+  bindBulk(v, list);
   bindCopies(v);
   bindReportButtons(v);
   bindFlagLines(v);
@@ -430,7 +463,7 @@ async function deskTab(v, key){
   // the control that made the change gets the focus back: the visible one (a phone copy may sit hidden before it)
   if(state.refocus){ const el = [...v.querySelectorAll(state.refocus)].find(e => e.offsetParent !== null); state.refocus = null;
     if(el){ el.focus({preventScroll: el.id !== 'listHead'}); if(el.id === 'listHead') el.scrollIntoView({block:'start'}); } }
-  if(f.first === '1' && res.items.length){ state.filt[key] = Object.assign({}, f, {first:''}); openDetail(res.items[0].finding_id); }
+  if(f.first === '1' && drawn.walk.length){ state.filt[key] = Object.assign({}, f, {first:''}); openDetail(drawn.walk[0].finding_id); }
   const na = v.querySelector('#naPanel');
   if(na) api('/api/never-answered').then(d => { if(run === state.run) na.innerHTML = naPanelHtml(d); })
     .catch(e => { if(run === state.run) na.innerHTML = `<div class="note">The claims waiting for an answer could not be loaded: ${esc(e.message || String(e))}</div>`; });
@@ -484,7 +517,15 @@ function bindFlagLines(v){
     return flagPress(r, bt, () => { v.querySelectorAll(`tr.row[data-id="${id}"], tr.group-row[data-for="${id}"]`).forEach(x => { if(x.isConnected) x.remove(); });
       render(); }); });
 }
-function bindBulk(v){
+// The same list drawn again with more or fewer of its rows (a price list opened or closed, "Show more", every reason): the place on the
+// page stays, and so do the ticks of the rows still shown (bindBulk). list: which list it is, so that no other one takes its ticks
+function sameList(v, list){
+  const y = window.scrollY;
+  state.ticks = {list, ids: new Set([...v.querySelectorAll('.sel:checked')].map(x=>x.value))};
+  return render().then(() => window.scrollTo(0, y));
+}
+function bindBulk(v, list){
+  const kept = state.ticks; state.ticks = null;
   const bulk = v.querySelector('#bulk'), bulkN = v.querySelector('#bulkN'); if(!bulk) return;
   const picked = () => [...v.querySelectorAll('.sel:checked')].map(x=>x.value);
   // ticked items that Let go leaves out: each is let go from its own panel, with a note (ONE_AT_A_TIME)
@@ -493,6 +534,7 @@ function bindBulk(v){
   const sync = () => { const n = picked().length, out = leftOut().length, line = v.querySelector('#bulkLeftOut'); bulk.hidden = !n; bulkN.textContent = n + ' selected';
     if(line) line.textContent = out ? leftOutLine(out, leftKinds()) : ''; };
   v.querySelectorAll('.sel').forEach(cb=>cb.onchange=sync);
+  if(kept && kept.list === list){ v.querySelectorAll('.sel').forEach(cb=>{ cb.checked = kept.ids.has(cb.value); }); sync(); }
   const all = v.querySelector('#selAll'); if(all) all.onchange = e => { v.querySelectorAll('.sel').forEach(cb=>cb.checked = e.target.checked); sync(); };
   const fx = v.querySelector('#bulkFax');
   if(fx) fx.onclick = async () => { const rows = [...v.querySelectorAll('.sel:checked')].map(x=>x.closest('tr.row')).filter(Boolean);
@@ -669,6 +711,8 @@ function rowHtml(b, r, o){
   const since = (o.quiet || {})[r.payer_group];
   const blind = since ? `<span class="wk-blind" role="img" aria-label="Can't be checked" title="${esc(`Can't be checked: RemitWatch has not seen ${r.payer_group}'s payments since ${shortDay(since)}. Check the payer's portal first.`)}"></span>` : '';
   const code = `${esc(r.original_procedure_code ? r.original_procedure_code + '→' : '')}${esc(r.procedure_code || '')}${r.modifiers ? '-' + esc(r.modifiers) : ''}`;
+  // under a price list a code can be asked about for each year, and for physicians apart from PAs and NPs: its rows say which they are
+  const which = o.inGroup ? esc([r.year, {physician: 'physicians', nonphysician: 'PAs and NPs'}[r.provider_tier]].filter(Boolean).join(', ')) : '';
   const carc = r.carc ? `<span title="${esc(r.carc_text || r.carc)}">${esc(r.carc)}</span>` : '';
   const auto = AUTO_WO[r.ema_outcome] ? `<span title="${esc(r.ema_outcome === 'auto_written_off' ? "EMA's posting rule wrote off the denial the day the remittance posted; nobody worked this line" : r.ema_outcome === 'lost_to_timely_filing' ? 'Written off for late filing after an earlier denial nobody fixed' : 'Written off the day it posted while the payer still asked for something')}">${esc(AUTO_WO[r.ema_outcome])}</span>` : '';
   const wo = r.written_off_cents ? `<span title="${esc(money2(r.written_off_cents))} of the money in dispute is written off (or moved to the patient) in EMA${r.written_off_on ? ', as of ' + esc(shortDay(r.written_off_on)) : ''}">written off in EMA</span>` : '';
@@ -677,7 +721,7 @@ function rowHtml(b, r, o){
   // the card at two lines (review r-4). "Already worked or paid?" sits beside that line, never in it: shown only where the
   // What column has room for it whole beside the tag and the code (rw.css), else the item's panel has it
   const skin = skinTagHtml(r), skinPh = skin ? skinTagHtml(r, true) : '';
-  const what2 = [[skin, code].filter(Boolean).join(' '), carc, auto, wo].filter(Boolean).join(' · ');
+  const what2 = [[skin, code].filter(Boolean).join(' '), which, carc, auto, wo].filter(Boolean).join(' · ');
   const amt = r.window_cents != null ? `<b>${money(r.window_cents)}</b>` : (r.shortfall_cents ? `<b>${money(r.shortfall_cents)}</b>` : '<span class="muted" title="No usual rate to compare with">not known</span>');
   // under the amount: a person's status, the state of an item that needs no work, else the chance mark when the chance
   // moved the row in the money ranking ("low chance" or "high chance", its basis on hover)
@@ -735,8 +779,8 @@ function fixOnce(key, b){
     const top = causes.filter(x=>catOf[key].test(x.signal)).sort((a,c)=>c.cents90-a.cents90)[0];
     if(top) (trend(top)==='rising' ? rising : steady).push(line('Fix once', `<b>${esc(top.label)}:</b> ${money(top.cents90)} in 90 days, ${trend(top)}. ${esc(OWNER_OF[top.work]||'Billing')}.`, '<a href="#wins" class="go-wins" data-anchor="wins-leaks">Bigger wins</a>'));
   }
-  // a payer behaving differently, in a few words; the alert has the detail
-  const a = (state.alertsNew||[]).filter(x=>fam.includes(x.family) && x.kind!=='PROVIDER_TARGETED' && (x.cents_recent||0) >= ALERT_FLOOR)[0];
+  // a payer behaving differently, in a few words; the alert has the detail (a price that rose is no work, and stands on the Alerts page alone)
+  const a = (state.alertsNew||[]).filter(x=>fam.includes(x.family) && !['PROVIDER_TARGETED','RATE_RISE'].includes(x.kind) && (x.cents_recent||0) >= ALERT_FLOOR)[0];
   if(a){
     const what = typeof FAMILY_LABELS !== 'undefined' && FAMILY_LABELS[a.family] && CHANGE_WORDS[a.kind]
       ? `${esc(a.payer_group||'A payer')}: ${esc(FAMILY_LABELS[a.family].toLowerCase())} ${CHANGE_WORDS[a.kind]}, worth ${money(a.cents_recent)}.`
@@ -880,9 +924,9 @@ async function feesDesk(v){
   v.querySelectorAll('tr.fee-row, button.fee-letter').forEach(el=>{ const fn = e => { if(e) e.stopPropagation(); openFeeLetter(fp.payers[Number(el.dataset.i)]); };
     el.onclick = fn; if(el.tagName === 'TR') el.onkeydown = e => { if((e.key==='Enter'||e.key===' ') && e.target===el){ e.preventDefault(); fn(); } }; });
   const st = v.querySelector('#startFirst'); if(st) st.onclick = () => { if(onFees){ if(fp.payers[0]) openFeeLetter(fp.payers[0]); } else if(tbl.items.length) openDetail(tbl.items[0].finding_id); };
-  const mr = v.querySelector('#moreRows'); if(mr) mr.onclick = () => { const y = window.scrollY; state.lim.feesDesk = lim + ROWS; render().then(()=>window.scrollTo(0, y)); };
+  const mr = v.querySelector('#moreRows'); if(mr) mr.onclick = () => { state.lim.feesDesk = lim + ROWS; sameList(v, 'fees' + f.show); };
   bindRows(v);
-  bindBulk(v);
+  bindBulk(v, 'fees' + f.show);
   const fold = v.querySelector('#fold');
   const load = () => { if(fold.open && !fold.dataset.done){ fold.dataset.done = '1'; feesDetails(v.querySelector('#foldBody')).catch(e=>{ const el = v.querySelector('#foldBody'); if(el) el.textContent = 'Could not load: '+e.message; }); } };
   fold.ontoggle = () => { foldRemember('fees', fold.open); load(); }; load();

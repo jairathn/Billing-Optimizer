@@ -112,7 +112,9 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
-DETECT_RULES = "2.15"           # 2.15: the rest of the owner's list, 23 Dec 2026: payments for several units held to the
+DETECT_RULES = "2.16"           # 2.16: an EMA line's allowed amount is one answer's, never its posting rows added up
+                                #      (ema_ledger.allowed_standing).
+                                #      2.15: the rest of the owner's list, 23 Dec 2026: payments for several units held to the
                                 #      price of one unit, a payment taken back in part that leaves the service short, a next
                                 #      payer's refused share whatever its claim status says, bills left wholly on the patient
                                 #      with Medicaid second, no price read from a second payer's answer, nothing under a

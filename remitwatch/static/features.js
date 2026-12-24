@@ -21,7 +21,7 @@ const pct = (x, d=1) => x==null ? '–' : (100*x).toFixed(d)+'%';
 const per100 = x => x==null ? '–' : (100*x).toFixed(x<0.01?2:1);
 const blank = (s, alt) => (s===''||s==null) ? `<span class="muted">${alt||'(none)'}</span>` : esc(s);
 const statusScope = () => state.status==='all' ? 'active' : state.status;
-// Open and Expired, on Who & what, Payers & rates, the Downcoding panels and Progress by payer. The server's open money holds
+// Open and Expired, on Who & what, Findings by payer and clinician, the Downcoding panels and Progress by payer. The server's open money holds
 // what expired, since nobody closed it: Open here is the rest, and Expired stands beside it, so the two add up to it. What the
 // analysis found done or accepted is in neither, whatever its status: its own part, settled (api.py _figure_parts).
 const openOf = r => ({n:(r.open_n||0) - (r.expired_n||0), cents:(r.open_cents||0) - (r.expired_cents||0)});
@@ -55,13 +55,13 @@ async function refreshHeader(){
 }
 
 // ---------------------------------------------------------------- alerts
-const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut',
-  NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
+const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut', RATE_RISE:'Rate rise',
+  NEW_PLAN:'New plan', NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
 async function alertsTab(v){
   const show = state.filt.alertShow || 'active';
   const res = await api('/api/alerts?status='+show);
   v.innerHTML = `<div class="panel"><h2>Alerts</h2>
-    <div class="note">Each run compares the last four weeks of payments with the six months before them, per payer. An alert stays until the pattern stops, then clears itself. If the same pattern returns it is raised again. Dates are measured from the newest remittance in the store, so a late upload does not look like a quiet payer.</div>
+    <div class="note">Each run compares the last four weeks of payments with the six months before them, per payer. An alert stays until the pattern stops, then clears itself. If the same pattern returns it is raised again. A rate cut, a rate rise and a new plan are told once: the same one comes back as you left it, and is not mailed again. Dates are measured from the newest remittance in the store, so a late upload does not look like a quiet payer.</div>
     <div class="filters"><select id="alShow"><option value="active" ${show==='active'?'selected':''}>Active</option><option value="cleared" ${show==='cleared'?'selected':''}>Cleared</option><option value="all" ${show==='all'?'selected':''}>All</option></select>
     <span class="muted small">${res.items.length} shown · ${(res.counts.new||0)} new · ${(res.counts.acknowledged||0)} acknowledged · ${(res.counts.cleared||0)} cleared</span></div>
     ${res.items.map(alertCard).join('') || '<div class="muted">Nothing to show.</div>'}</div>`;

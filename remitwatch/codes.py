@@ -14,6 +14,7 @@ from datetime import date, timedelta
 CARC: dict[str, str] = {
     "1": "Deductible", "2": "Coinsurance", "3": "Copay", "4": "Procedure code inconsistent with modifier",
     "5": "Procedure inconsistent with place of service", "6": "Procedure inconsistent with patient age",
+    "8": "Procedure inconsistent with the provider's type/specialty (taxonomy)",
     "11": "Diagnosis inconsistent with procedure", "15": "Authorization number missing/invalid",
     "16": "Claim lacks information or has billing error (see RARC)", "18": "Exact duplicate claim/service",
     "22": "Coordination of benefits: may be covered by another payer", "23": "Prior payer adjudication impact",
@@ -109,6 +110,16 @@ RARC: dict[str, str] = {
     "MA67": "Correction to a prior claim",
     "N104": "This claim/service is not payable under our claim jurisdiction area",
     "N89": "Alert: payment information for this claim has been forwarded to more than one other payer",
+    # of the clinician, the practice and the doctor who referred (insurer_signs.py)
+    "N95": "This provider type/provider specialty may not bill this service", "N257": "Missing/incomplete/invalid billing provider/supplier primary identifier",
+    "N288": "Missing/incomplete/invalid rendering provider taxonomy", "N289": "Missing/incomplete/invalid rendering provider name",
+    "N290": "Missing/incomplete/invalid rendering provider primary identifier", "N291": "Missing/incomplete/invalid rendering provider secondary identifier",
+    "N516": "Records indicate a mismatch between the submitted NPI and EIN",
+    "N521": "Mismatch between the submitted provider information and the provider information stored in the payer's system",
+    "N574": "The ordering/referring provider is of a type/specialty that cannot order or refer",
+    "N575": "Mismatch between the submitted ordering/referring provider name and the one in the payer's records",
+    "N767": "The Medicaid state requires the provider to be enrolled in the member's Medicaid state program before any claim benefits are processed",
+    "MA120": "Missing/incomplete/invalid CLIA certification number",
 }
 
 # --------------------------------------------------------------------------- code attributes

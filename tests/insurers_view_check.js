@@ -122,6 +122,12 @@ async function layout(){
   await s.press('data-im="back"'); await s.press('data-im="code"'); await draw('code');
   const m = s; await m.ctx.imGo({view: 'sheet', plan: MAPLE}); await draw('sheet');
   ok('the_small_tables_are_drawn', tables > 20, tables);
+  // under a price many plans share: how many of them are shown is as small as their names
+  const names = await browser.newPage();
+  await names.setContent(`<!doctype html><style>${read('rw.css')}</style><main id="view">${m.run("imNames(Array.from({length: 9}, (_, i) => ({plan_id: 'p' + i, name: 'Plan ' + i})), {})")}</main>`);
+  const sizes = await names.evaluate(() => [...document.querySelectorAll('.im-plans > *, .im-plans .sub button')].map(e => getComputedStyle(e).fontSize));
+  ok('how_many_are_shown_is_as_small_as_the_names', sizes.length === 7 && new Set(sizes).size === 1, sizes.join());
+  await names.close();
   // the Ask box over the page: each first question is whole inside its button
   for(const [screen, wide, tall] of [['laptop', 1280, 900], ['phone', 390, 844]]) for(const tab of ['insurers', 'today']){
     const p = await browser.newPage({viewport: {width: wide, height: tall}});
@@ -187,16 +193,16 @@ async function lands(browser){
   has('list_heads', s.said, 'Insurer and plan Allowed, 12 months Of your money Of Medicare\'s fee Of your other insurers Since last year A year at Medicare\'s fee Short payments still open');
   const rows = rowsOf(s.html), row = re => rows.find(r => re.test(r)) || '';
   const cells = r => (r.match(/<td class="num im-wide">[\s\S]*?<\/td>/g) || []).map(text);
-  ok('list_insurer_sum', JSON.stringify(cells(row(/<b>Aetna<\/b>/))) === JSON.stringify(['$21,142', '38%', '82%', '89%', '–', '+$4,212', '2, $29']), cells(row(/<b>Aetna<\/b>/)));
+  ok('list_insurer_sum', JSON.stringify(cells(row(/<b>Aetna<\/b>/))) === JSON.stringify(['$21,142', '37%', '82%', '89%', '–', '+$4,212', '2, $29']), cells(row(/<b>Aetna<\/b>/)));
   ok('list_plan_under_it', JSON.stringify(cells(row(/>Commercial PPO \(MAPLE PPO\)</))) === JSON.stringify(['$14,738', '26%', '83%', '89%', '–', '+$2,625', '2, $29']), cells(row(/>Commercial PPO \(MAPLE PPO\)</)));
   ok('list_an_only_plan_is_one_row', rows.filter(r => /UnitedHealth/.test(r)).length === 1 && /data-plan="8e1a039f5c91"/.test(row(/UnitedHealth/)) && /data-im="sheet"/.test(row(/UnitedHealth/)), rows.filter(r => /UnitedHealth/.test(r)));
   has('list_no_allowed_amounts', text(row(/UMWA/)), 'Its remittances give no allowed amount, so its prices cannot be read', '$616 paid');
   has('list_small_plans', text(row(/Small plans of Cigna/)), '2 plans too small to show alone');
   ok('list_note_said_once', (s.html.match(/Its remittances give no allowed amount/g) || []).length === 1, 'twice');
-  ok('list_together', JSON.stringify(cells(row(/<b>Together<\/b>/))) === JSON.stringify(['$49,646', '89%', '–', '–', '–', '+$7,465', '2, $29']), cells(row(/<b>Together<\/b>/)));
+  ok('list_together', JSON.stringify(cells(row(/<b>Together<\/b>/))) === JSON.stringify(['$51,334', '89%', '–', '–', '–', '+$7,803', '2, $29']), cells(row(/<b>Together<\/b>/)));
   has('list_together_words', s.said, 'No practice gets all of this. Use it to choose where to start.');
   has('list_folds', s.said, 'No payment from Dec 2025 to Nov 2026 (1 plan)', 'Pays second (what second insurers paid)', 'Every line accounted for', 'How these figures are worked out', 'What the remittances cannot tell');
-  has('list_accounting', s.said, 'Paid at its full price 818 $50,623.78 715 $55,405.84 yes', 'Denied, or nothing paid 2 $0.00 2 $0.00 no', 'Every line 860 $51,574.18', '2 of these lines are in plans too small to name ($128.00 paid)', 'Not counted twice: 1 line ($64.00 paid)');
+  has('list_accounting', s.said, 'Paid at its full price 842 $52,089.38 737 $57,093.84 yes', 'Denied, or nothing paid 2 $0.00 2 $0.00 no', 'Every line 884 $53,039.78', '2 of these lines are in plans too small to name ($128.00 paid)', 'Not counted twice: 1 line ($64.00 paid)');
   hasNot('no_claim_beyond_its_lines', s.said, 'On no line');
   for(const [n, cents, says] of [[1, 2500, '1 claim was paid another amount than its lines add up to. In all, $25.00 was paid at the claims themselves.'],
       [3, -120000, '3 claims were paid another amount than their lines add up to. In all, $1,200.00 was taken off at the claims themselves.']]){
@@ -329,6 +335,24 @@ async function lands(browser){
     b.rows.find(r => r.price_from === 'differ').amounts = {n: 8, middle_from_cents: 6110, middle_to_cents: 7400, rows: [6110, 7400, 7000, 6900].map((c, i) => ({per_cents: c, lines: 9 - i, from: '2026-01', to: '2026-10'}))}; }));
   await near.open(); await near.ctx.imGo({view: 'plan', plan: MAPLE, sort: {k: 'gain', dir: -1}});
   has('plan_price_notes', near.said, '4% under the price list it shares', 'from the price list it shares', 'its 2025 price', 'what Medicare paid you', 'no one price: $61.10 on 9 lines, $74.00 on 8, $70.00 on 7, and 5 other amounts. Half of the lines are between $61.10 and $74.00');
+
+  // a price that moved inside the year: since when, and what it was before. Nothing calls it the insurer's new price
+  {
+    const moving = site(Object.assign({}, all, only('plan_moved'))), movedRow = () => rowsOf(moving.html).find(r => /data-code="11102"/.test(r));
+    await moving.open(); await moving.press('data-im="plan"', cases.plan_moved.body.plan.plan_id);
+    has('a_price_that_moved', text(movedRow()), 'Biopsies Office Physician 22 $72.00 on 11 payments only since Jul 2026; $80.00 before $87.35 82%');
+    has('a_price_that_moved_on_a_card', text(movedRow()), '$72.00 (on 11 payments only, since Jul 2026; $80.00 before), Medicare $87.35 82% of Medicare\'s fee');
+    hasNot('a_price_that_moved_is_no_news_of_the_insurers', moving.said.replace(/How these figures[\s\S]*/, ''), /new price/i, 'changed its price');
+    await moving.press('data-im="who"', 'data-code="11102"');
+    const whoMoved = async edit => { const x = site(only('who_moved', edit)), b = cases.who_moved.body; await x.open().catch(() => {}); await x.ctx.imGo({view: 'who', plan: b.plan_id, code: '11102', part: '', place: 'office'}); return x.said; };
+    has('who_since_it_moved', moving.said + await whoMoved(), 'One, Doctor Physician $72.00 (11 of 24) the same', 'The price moved in Jul 2026: a figure is of the lines since then, or of those before where a clinician has none since.');
+    const early = c => Object.assign(c, {until: '2026-07', price_cents: 8000});
+    has('who_has_none_since', await whoMoved(b => Object.assign(early(b.rows[0].cells[0]), {per_cents: 8000, lines: 5, all_lines: 5})), '$80.00 (5) the price before Jul 2026');
+    has('who_was_paid_less_before', await whoMoved(b => Object.assign(early(b.rows[0].cells[0]), {per_cents: 7600, under_cents: 400})), '$4.00 under the price before Jul 2026 at Office A');
+    const tooFew = site(only('plan_moved', b => { Object.assign(b.rows.find(r => r.code === '11102'), {price_from: 'none', price_cents: null, price_lines: 3, price_share: null, note: 'The worklist asks for the difference'}); }));
+    await tooFew.open().catch(() => {}); await tooFew.ctx.imGo({view: 'plan', plan: cases.plan_moved.body.plan.plan_id, sort: {k: 'gain', dir: -1}});
+    has('too_few_since_it_moved', tooFew.said, 'too few payments since Jul 2026 $80.00 before', 'Biopsies The worklist asks for the difference');
+  }
 
   // ---------------------------------------------------------------- who is paid what, and where
   await s.press('data-im="who"', 'data-code="99213"', 'data-clinician="physician"');
@@ -612,11 +636,12 @@ async function lands(browser){
   }
   // a price in words, by where it was read
   const priced = (r, year, list) => r.price_from === 'differ' ? 'no one price: ' + r.amounts.rows.map((a, i) => `${exact(a.per_cents)} on ${a.lines}${i ? '' : ' lines'}`).join(', ') : r.price_cents == null ? 'too few payments'
-    : [exact(r.price_cents)].concat(r.price_from === 'few' ? `on ${r.price_lines} payments only` : [], r.price_from === 'list' && list ? 'from the price list it shares' : [],
+    : [exact(r.price_cents)].concat(r.price_from === 'few' ? `on ${r.price_lines} payments only` : [], r.moved_month ? `since ${day(r.moved_month + '-15').replace(' 15,', '')}; ${exact(r.moved_from_cents)} before` : [], r.price_from === 'list' && list ? 'from the price list it shares' : [],
       r.price_from === 'plan' && r.list_cents && Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents) ? `${Math.abs(Math.round(100 * (r.price_cents - r.list_cents) / r.list_cents))}% ${r.price_cents < r.list_cents ? 'under' : 'over'} the price list it shares` : [], r.price_year !== year ? `its ${r.price_year} price` : []).join(' ');
+  const listed = words => words.replace(/ (its \d+ price|since \w+ \d+;)/g, ', $1');       // as a card has the same words, in one sentence
   const older = (r, year, words, k) => words === NONE || !r.price_year || r.price_year === year ? words : `${words} in ${Number(r.price_year) + (k || 0)}`;
   // a plan's codes, what is kept apart and what changed, against Medicare's fee and against another plan's prices
-  for(const name of ['plan', 'plan_against_plan']){
+  for(const name of ['plan', 'plan_against_plan', 'plan_moved']){
     const p = site(all), b = cases[name].body, y = b.price_year, other = b.against.kind === 'plan'; await p.open(); if(other) p.ctx.state.im.cmp = {kind: 'plan', pct: 100, with: CIGNA};
     await p.press('data-im="plan"', b.plan.plan_id); if(/data-im="all"/.test(p.html)) await p.press('data-im="all"');
     const drawn = tableAfter(p.html, 'im-codes');
@@ -628,7 +653,7 @@ async function lands(browser){
       same(at, wide(drawn[n]), r.price_from === 'differ' ? front : front.concat(medicare, part(r.pct) + of, exact(r.others_cents), r.change == null || r.price_year === y ? moved(r.change) : `${moved(r.change)} ${r.price_year - 1} to ${r.price_year}`, more(r.gain_cents)));
       const card = said(drawn[n]), words = priced(r, y, true).split(' ').slice(1).join(' ');
       same(at + ', its card', card, [r.family, [WHERE[r.place]].concat(r.part ? PART[r.part] : [], WHO[r.clinician]).join(', ')].concat(note,
-        (r.price_cents == null ? priced(r, y, true) : exact(r.price_cents) + (words ? ` (${words.replace(/ its (\d+) price/, ', its $1 price')})` : ''))
+        (r.price_cents == null ? priced(r, y, true) : exact(r.price_cents) + (words ? ` (${listed(words)})` : ''))
           + (r.medicare_cents == null ? '' : `${r.price_cents == null ? '. ' : ', '}Medicare ${exact(r.medicare_cents)}${r.price_year && r.price_year !== y ? ` in ${r.price_year}` : ''}`),
         r.pct == null ? [] : `${part(r.pct)} ${r.at_charge ? `of your own charge, ${exact(r.against_cents)}` : `of ${other ? 'the prices of ' + b.against.words : "Medicare's fee"}`}`,
         `${r.units} unit${r.units === 1 ? '' : 's'}${r.change == null ? '' : `, ${moved(r.change)} ${r.price_year === y ? 'since last year' : `from ${r.price_year - 1} to ${r.price_year}`}`}`, r.gain_cents == null ? [] : `${more(r.gain_cents)} a year at ${other ? 'the prices of ' + b.against.words : "Medicare's fee"}`).map(x => x.trim()));
@@ -646,7 +671,7 @@ async function lands(browser){
     same(name + ' rows', drawn.map(r => [...r.matchAll(/ data-plan="([^"]*)"/g)].map(m => m[1])), b.rows.map(r => r.plans.map(q => q.plan_id)));
     b.rows.forEach((r, n) => { const price = priced(r, y, r.plans.length === 1), words = price.split(' ').slice(1).join(' ');
       same(`${name} ${r.name}`, wide(drawn[n]), [price].concat(r.price_from === 'differ' ? [] : part(r.pct), String(r.units), exact(r.last_cents)));
-      same(`${name} ${r.name}, its card`, said(drawn[n]), [(r.price_cents == null ? price : exact(r.price_cents) + (words ? ` (${words.replace(/ its (\d+) price/, ', its $1 price')})` : '')) + (r.pct == null ? '' : `, ${part(r.pct)} of Medicare's fee`),
+      same(`${name} ${r.name}, its card`, said(drawn[n]), [(r.price_cents == null ? price : exact(r.price_cents) + (words ? ` (${listed(words)})` : '')) + (r.pct == null ? '' : `, ${part(r.pct)} of Medicare's fee`),
         `${r.units} unit${r.units === 1 ? '' : 's'}${r.last_cents == null ? '' : `, ${exact(r.last_cents)} a year ago`}`]); });
   }
   // who is paid what, and the lines behind it
@@ -706,7 +731,7 @@ async function lands(browser){
   const l = site({'/api/insurers': all['/api/insurers']}, LOCKED);
   await l.open();
   ok('locked_asks_nothing', l.asked.length === 0 && l.ctx.state.im === null, l.asked);
-  has('locked_words', l.said, 'This page shows what each insurer pays you and what each clinician is paid, so it is kept for the owner.');
+  has('locked_words', l.said, 'The averages below are open to everyone who signs in. What each plan pays you for each code, and what each clinician is paid, is kept for the owner.');
   l.ctx.state.ownerKey = 'invented-owner-words'; l.ctx.state.pv = {};
   await l.open();
   ok('the_password_rides_along', l.asked.length === 1 && l.asked[0][1]['X-Owner-Password'] === 'invented-owner-words', l.asked);
@@ -751,7 +776,7 @@ async function lands(browser){
   const raw = [];
   for(const [name, c] of Object.entries(cases)){
     if(c.status !== 200) continue;
-    const view = {plan_against_plan: 'plan', code_one_way: 'code', code_never: 'code', sheet_insurer: 'sheet'}[name] || (/^(list|behind|not_ready|serverless)/.test(name) ? 'list' : name);
+    const view = {plan_against_plan: 'plan', plan_moved: 'plan', who_moved: 'who', code_one_way: 'code', code_never: 'code', sheet_insurer: 'sheet'}[name] || (/^(list|behind|not_ready|serverless)/.test(name) ? 'list' : name);
     for(const keep of [true, false]){       // once with the words the page chooses by as they are, once with those spoiled too
       const body = spoil(c.body), x = site({});
       if(!keep) JSON.stringify(body, (k, y) => { if(y && typeof y === 'object' && !Array.isArray(y)) for(const j of ['place', 'part', 'clinician', 'state']) if(typeof y[j] === 'string') y[j] = word(y[j]); return y; });

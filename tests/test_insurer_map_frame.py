@@ -21,14 +21,15 @@ from tests.test_sizes_and_rates import World, clean  # noqa: E402
 # the design's tables, column by column: a column added or renamed here has to be added in every part that reads it
 COLUMNS = {
     "imap_plans": "plan_id insurer_id insurer lob kind negotiable ptype name short_name payer_names list_id fold folded patients "
-                  "first_month last_month",
+                  "first_month last_month plan_key",
     "imap_uses": "plan_id use lines paid_cents year_lines year_charge_cents year_allowed_cents year_paid_cents year_patient_cents",
     "imap_lists": "list_id base name apart plans",
     "imap_list_prices": "list_id year code part place price_cents lines share lines_all middle_cents pa_np_cents pa_np_how",
     "imap_cells": "cell_id plan_id code part place clinician group_name year_lines year_units year_charge_cents year_allowed_cents "
                   "year_older_cents year_paid_cents year_patient_cents price_year price_cents price_from price_lines price_share list_cents last_cents "
-                  "last_list_cents medicare_cents medicare_last_cents medicare_next_cents medicare_from few_patients",
-    "imap_lines": "cell_id year per_cents line_key priced npi office_id",
+                  "last_list_cents medicare_cents medicare_last_cents medicare_next_cents medicare_from few_patients medicare_years "
+                  "moved_month moved_from_cents year_moved_cents",
+    "imap_lines": "cell_id year per_cents line_key priced npi office_id day units charge_cents beside",
     "imap_offices": "office_id name state",
     "imap_items": "finding_id plan_id list_id code signal",
 }
@@ -155,6 +156,75 @@ def test_refresh_makes_the_tables_and_never_raises(store, monkeypatch):
     monkeypatch.setattr(im.runlog, "caught", lambda exc, step, **_k: caught.append((type(exc).__name__, step)))
     im.refresh(run)
     assert caught == [("OSError", "insurer_map")]
+
+
+# ================================================================================================= the parts with a file of their own
+class _Part:
+    """A part of the map as insurer_map.BESIDE has them: a table of two columns, and rows that `make` gives (or raises)."""
+
+    def __init__(self, table: str, make):
+        self.TABLES, self.DDL, self.work = (table,), (f"CREATE TABLE IF NOT EXISTS {table} (a INTEGER PRIMARY KEY, b TEXT)",), make
+
+
+def _broken(_build):
+    raise ZeroDivisionError("CB0000001C017")
+
+
+def test_a_part_is_made_with_the_map_and_one_that_fails_costs_only_itself(store, monkeypatch):
+    caught = []
+    monkeypatch.setattr(im.runlog, "caught", lambda exc, step, **_k: caught.append((type(exc).__name__, step)))
+    made = {"insurer_moves": _Part("imap_one", lambda build: {"imap_one": [(1, build.det.run_id)]}), "insurer_signs": _Part("imap_two", _broken),
+            "insurer_center": _Part("imap_three", lambda _build: {"imap_offices": [(1, "Office A", "KY")]})}
+    monkeypatch.setattr(im, "beside", lambda: made)
+    for run in ("r1", "r2"):
+        det = detect.Detector(store, run)
+        det.run()
+        im.refresh(det)
+        assert _all(store.conn, "SELECT a, b FROM imap_one") == [(1, run)], "made anew each time, whole"
+    assert _all(store.conn, "SELECT COUNT(*) FROM imap_two") == _all(store.conn, "SELECT COUNT(*) FROM imap_offices") == [(0,)]
+    kept = im.info(store.conn)
+    assert kept["run_id"] == "r2" and kept["parts"] == {"insurer_moves": "", "insurer_signs": "ZeroDivisionError", "insurer_center": "WrongTotal"}
+    assert [im.part_failed(kept, p) for p in (*made, "another")] == ["", "ZeroDivisionError", "WrongTotal", ""] and im.part_failed({}, "insurer_moves") == ""
+    assert caught == [("ZeroDivisionError", "insurer_map.insurer_signs"), ("WrongTotal", "insurer_map.insurer_center")] * 2
+    assert "CB0000001" not in json.dumps(kept)
+    # a good row of the last build does not stay where this one's part failed; and another version's tables go, the parts' too
+    made["insurer_moves"].work = _broken
+    det.run_id = "r3"
+    im.refresh(det)
+    assert _all(store.conn, "SELECT COUNT(*) FROM imap_one") == [(0,)] and im.info(store.conn)["run_id"] == "r3"
+    store.conn.execute("DROP TABLE imap_two")
+    store.conn.execute("CREATE TABLE imap_two (an_old_column TEXT)")
+    _meta(store.conn, im.INFO_KEY, {"version": "0"})
+    im.ensure_schema(store.conn)
+    assert [r[1] for r in store.conn.execute("PRAGMA table_info(imap_two)")] == ["a", "b"]
+
+
+@pytest.mark.parametrize("rows, error", [([(1, "one"), (1, "two")], "IntegrityError"), ([(1, "one", "a third")], "ProgrammingError"), ([(2 ** 70, "one")], "OverflowError")])
+def test_rows_that_cannot_be_written_cost_only_their_own_part(store, monkeypatch, rows, error):
+    """What a part gives is whole before anything is written, but the store can still refuse a row (its key twice, a column too many). The rest of
+    the new map is saved all the same, and no row of that part stays."""
+    caught = []
+    monkeypatch.setattr(im.runlog, "caught", lambda exc, step, **_k: caught.append((type(exc).__name__, step)))
+    good = {"insurer_moves": _Part("imap_one", lambda build: {"imap_one": [(1, build.det.run_id)]}),
+            "insurer_signs": _Part("imap_two", lambda build: {"imap_two": [(7, build.det.run_id)]}),
+            "insurer_center": _Part("imap_three", lambda build: {"imap_three": [(9, build.det.run_id)]})}
+    monkeypatch.setattr(im, "beside", lambda: good)
+    det = detect.Detector(store, "r1")
+    det.run()
+    im.refresh(det)
+    good["insurer_signs"].work = lambda _build: {"imap_two": rows}
+    det.run_id = "r2"
+    im.refresh(det)
+    kept = im.info(store.conn)
+    assert (kept["run_id"], kept["parts"], im.last_error(store.conn)) == ("r2", {"insurer_moves": "", "insurer_signs": error, "insurer_center": ""}, {})
+    assert [_all(store.conn, f"SELECT a, b FROM {t}") for t in ("imap_one", "imap_two", "imap_three")] == [[(1, "r2")], [], [(9, "r2")]]
+    assert caught == [(error, "insurer_map.insurer_signs")]
+
+
+def test_every_part_that_the_map_names_is_there():
+    for name, part in im.beside().items():
+        assert part.__name__ == f"remitwatch.{name}" and callable(part.work) and len(part.TABLES) == len(part.DDL), name
+        assert all(t.startswith("imap_") and t not in im.TABLES for t in part.TABLES), name
 
 
 # ==================================================================================================================== the ids
@@ -368,6 +438,7 @@ def test_a_builds_rows_can_be_held_to_the_practices(store):
     world.write_rows(store.conn)
     conn = store.conn
     for sql in ("UPDATE imap_cells SET cell_id = cell_id + 500", "UPDATE imap_lines SET cell_id = cell_id + 500",
+                "UPDATE imap_moves SET cell_id = cell_id + 500",
                 "UPDATE imap_offices SET office_id = office_id + 7", "UPDATE imap_lines SET office_id = office_id + 7",
                 "UPDATE findings SET finding_id = 'f' || finding_id", "UPDATE imap_items SET finding_id = 'f' || finding_id"):
         conn.execute(sql)
@@ -380,7 +451,7 @@ def test_a_builds_rows_can_be_held_to_the_practices(store):
     conn.execute("INSERT INTO imap_uses (plan_id, use) VALUES ('', 'orphan')")
     conn.execute("UPDATE meta SET value = json_set(value, '$.lines', 859) WHERE key = ?", (im.INFO_KEY,))
     wrong = world.wrong_rows(conn)
-    assert wrong[0] == "lines: 859, not 860" and f"imap_cells.{plan} 11200  office physician.price_cents: 7600, not 7500" in wrong
+    assert wrong[0] == "lines: 859, not 884" and f"imap_cells.{plan} 11200  office physician.price_cents: 7600, not 7500" in wrong
     assert "imap_uses. orphan: not expected" in wrong and sum(w.startswith("imap_lines.") and w.endswith(": missing") for w in wrong) == 1
     assert len(wrong) == 4
 
@@ -482,7 +553,9 @@ def test_every_shape_is_met_by_an_answer():
     for case in world.answers().values():
         walk(case["body"], im.ANSWERS[case["request"].partition("?")[0]] if case["status"] == 200 else "Refusal")
     walk(world.info(), "Info")
-    assert set(im.SHAPES) - met == {"Cut", "Failed", "Answer", "Money", "Service"}, "the last three are parts of others"
+    # (no contract is on file in this practice either: tests/test_contracts.py and tests/test_contracts_answers.py hold those three shapes)
+    contracts = {"PlanContract", "ContractCheck", "CheckedElsewhere"}
+    assert set(im.SHAPES) - met == {"Cut", "Failed", "Answer", "Money", "Service"} | contracts, "three of them are parts of others"
 
 
 def test_the_checkers_see_a_fault():
@@ -541,7 +614,7 @@ def test_the_words_and_numbers_of_the_practice_are_the_maps():
     """imap_world writes them once more, so that an answer never follows a change nobody meant."""
     assert world.USE_WORDS == im.USES and list(world.USE_WORDS) == list(im.USES)
     assert {"no_allowed": world.NO_ALLOWED, "few": world.FEW, "half": world.HALF, "government": world.BY_LAW["no"], "rarely": world.BY_LAW["rarely"],
-            "charge": world.OWN_CHARGE} == {k: v for k, v in im.NOTES.items() if k not in ("band", "never")}
+            "charge": world.OWN_CHARGE} == {k: v for k, v in im.NOTES.items() if k not in ("band", "never", "asked", "no_contract", "no_payment")}
     assert (world.NOT_BUILT, world.UNKNOWN_PLAN, world.NO_CHOICE) == (im.NOT_BUILT, im.UNKNOWN_PLAN, im.NO_CHOICE)
     assert world.ON_SERVER == im.ON_SERVER.format(site="")
     assert world.BEHIND == im.BEHIND.format(built="Dec 11", newest="Dec 12", why=im.BEHIND_STOPPED.format(type="ValueError"))

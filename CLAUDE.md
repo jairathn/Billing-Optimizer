@@ -135,8 +135,13 @@ Analysis (rules only)
   what the 835 archive alone proves. part_cut.py: a paid line with a part cut as "bundled", its rule and its words.
   ema_checks.py: what EMA's reports add. states.py: the one place an item's state is
   decided (work now, waiting, done, accepted, expired, can't check). story.py: each item's story, verdict and next step.
-  insurer_map.py: what every insurer and plan pays for each code, made from the finished detection run (server only);
-  insurer_map_read.py, api_insurers.py and ask_insurers.py only read it.
+  insurer_map.py: what every insurer and plan pays for each code, made from the finished detection run (server only), and
+  the parts beside it (its BESIDE), each with tables of its own: insurer_moves.py (prices that moved, plans that are new),
+  insurer_signs.py (clinicians a plan may not have set up), insurer_center.py (the surgery center's fees, from EMA's
+  books). insurer_map_read.py, api_insurers.py and ask_insurers.py only read it. contracts.py, api_contracts.py: the
+  practice's contracts, read from a file, and each payment held to them. insurer_names.py: its own names for plans. Contracts
+  and names are a person's work: no analysis touches them. contract_questions.py: the owner's contract questions, one row
+  for each price list. ratebook.py: the averages by payer and code.
   codes.py, fees.py, pfs.py, mpfs.py, ascfs.py, ascrates.py: reference tables. alerts.py, insights.py, report.py: alerts, the
   home screen, the weekly summary. activity.py, calculator.py: the owner's provider and practice figures. results.py:
   the Results and ROI tab.
@@ -147,7 +152,8 @@ Running itself
   log retention. repair.py: the self-repair registry. diagnose.py: the diagnostic bundle. runtime.py: which host this is.
 People's actions and the site
 - api.py (and api_*.py routers): the web app. actions.py: what a person records, applied to any copy of the store.
-  appeals.py, notes.py, modmed.py, fax.py, lessons.py: appeal packets, visit notes, faxes. static/: the pages.
+  appeals.py, notes.py, modmed.py, fax.py, lessons.py: appeal packets, visit notes, faxes. static/: the pages (insurers.js
+  is the Insurers page; insurer_moves.js, insurer_signs.js, insurer_center.js, contracts.js and rates.js each add a page to it).
 - cli.py: the command line (`python -m remitwatch.cli --help`).
 
 ## The daily cycle

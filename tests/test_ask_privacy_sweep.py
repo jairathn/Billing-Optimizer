@@ -69,6 +69,15 @@ def _world(tmp_path, monkeypatch) -> str:
                   "'2026-04-01', '99214')", (f"{LAST} charges.xlsx", pcn, MRN, MEMBER, f"Batch {LAST}"))
     c.execute("INSERT OR REPLACE INTO hide_rules (payer_group, signal, code, modifier, reason, actor, at, note) VALUES "
               "('Anthem / BCBS', 'DENIED_NONCOVERED', '*', '*', '*', ?, '2026-12-01T10:00:00+00:00', ?)", (REPORTER, REPORT_NOTE))
+    # a contract of the practice's for the plan the map names, with a note and a file's name that name the patient; and a name of its own for the plan
+    from remitwatch import contracts, insurer_names
+    plan, insurer_id, lob = c.execute("SELECT plan_id, insurer_id, lob FROM imap_plans WHERE fold = '' ORDER BY plan_id LIMIT 1").fetchone()
+    about = {"kind": "fees", "name": "Our schedule", "starts": "2026-01-01", "ends": "", "target": {"insurer_id": insurer_id, "lob": lob}, "pct": None,
+             "medicare_year": "", "pa_np_pct": 85, "except": [], "note": REPORT_NOTE}
+    fees = contracts.read_fees(b"Code,Fee\n99213,80\n99214,120\n", "", f"{LAST} fees.csv", about)
+    contracts.confirm(c, contracts.save(c, about, fees, REPORTER)["contract_id"], REPORTER)
+    insurer_names.save(c, plan, "The plan we know", REPORTER)
+    assert c.execute("SELECT COUNT(*) FROM contract_schedules WHERE note LIKE ? AND source LIKE ?", (f"%{LAST}%", f"%{LAST}%")).fetchone()[0] == 1
     store.conn.commit()
     store.close()
     pipeline.run_cycle(db, sync=False, local=str(feed), email=False, report=False, log=lambda *a, **k: None)
@@ -149,6 +158,9 @@ def _calls(site) -> list[tuple[str, dict]]:
     calls += [("insurers", {"view": "list", "show": "all"}), ("insurers", {"view": "changes"})]
     calls += [("insurers", {"view": "code", "code": cd}) for cd in codes] + [("insurers", {"view": "plan", "insurer": p}) for p in plans]
     calls += [("insurers", {"view": v, "insurer": p, "code": cd}) for v in ("who", "payments") for p in plans for cd in codes]
+    calls += [("insurers", {"view": v}) for v in ("contracts", "moves", "signs", "center")] + [("insurers", {"view": "contracts", "code": cd}) for cd in codes]
+    calls += [("insurers", {"view": v, "against": "contract"}) for v in ("list", "prices")]
+    calls += [("insurers", {"view": "plan", "insurer": p, "against": "contract"}) for p in plans] + [("insurers", {"view": "contracts", "insurer": p}) for p in plans]
     # the query tool: every readable column of every readable table, as the schema tool lists them
     sch, _err = api_chat.run_tool("schema", {}, {"files": []})
     for t in sch.get("tables", []):
@@ -168,7 +180,7 @@ def test_no_planted_identifier_reaches_the_model_with_names_off(site):
     assert len(seen) > 100 and not hits, hits[:20]
     # the insurer map's tables were among them, with rows, on the server that makes them
     of_map = {a["sql"].rsplit(" ", 1)[1]: s for n, a, s in seen if n == "query" and " FROM imap_" in a["sql"]}
-    assert len(of_map) == (8 if site.kind == "server" else 0) and all('"shown": 0' not in of_map[t] for t in of_map if t in (
+    assert len(of_map) == (17 if site.kind == "server" else 0) and all('"shown": 0' not in of_map[t] for t in of_map if t in (
         "imap_plans", "imap_uses", "imap_cells", "imap_lines")), {t: s[-80:] for t, s in of_map.items()}
 
 
@@ -224,7 +236,8 @@ def test_a_documents_files_hold_no_name_with_names_off(site):
     from remitwatch import api_chat
     files: list = []
     # (the insurer map is on the server alone: its block, where the other site has none)
-    prices = [{"insurers": {"view": v, "show": "all"} if v == "list" else {"view": v}} for v in ("list", "changes")] if site.kind == "server" else []
+    prices = [{"insurers": {"view": v, "show": "all"} if v == "list" else {"view": v}} for v in ("list", "changes", "contracts", "moves", "signs", "center")] \
+        if site.kind == "server" else []
     for fmt in ("docx", "xlsx", "csv"):
         out, err = api_chat.run_tool("make_document", {"format": fmt, "title": "Everything", "blocks": [
             {"heading": "Items"}, {"list": {"list": "all_listed"}}, *prices,

@@ -6058,8 +6058,10 @@ ON_TABLE_KINDS = ("collect", "post")
 # dispute window and its claim's own (question 1: Kentucky Medicaid's 12 months; past its window before). 7: a share the
 # first payer put wholly on the patient where the second payer is a Medicaid plan, up to its own usual price (the owner's
 # decision of 23 Dec 2026: such a bill was left out before). A line worth less than a dollar is counted apart from then on.
+# 8: a service EMA wrote off by itself (or refused whole under CO-42 or B6) whose payer's allowed amount EMA posted in several
+# rows: the ledger's column added the rows up until its keep rule 6, so the patient seemed to owe what the payer had refused.
 # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
-AUDIT_VERSION = "7"
+AUDIT_VERSION = "8"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
                    "3": "claims denied as a whole, a second payer's denial, each lesion of one code denied, money a payer paid "
@@ -6096,7 +6098,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                         "deductible) where a second payer on file sent no answer; and a payment Kentucky Medicaid took back "
                         "less than 12 months after the service",
                    "7": "a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to "
-                        "Medicaid's own usual price)"}
+                        "Medicaid's own usual price)",
+                   "8": "a service EMA wrote off by itself where the payer's allowed amount was counted once for each row EMA "
+                        "posted it in (the patient seemed to owe the difference)"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",

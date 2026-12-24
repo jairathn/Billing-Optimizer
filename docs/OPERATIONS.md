@@ -1232,8 +1232,9 @@ server; on Vercel also when the run's time for reading files is up, so that the 
 
 An Ask button sits at the bottom right of every screen, the Upload page too. Type a question in plain English ("How
 much is in Work now for radiation?", "Which payers have the most denied dollars?", "What are the five largest items due
-this week?", "Why is this item on my list, and how do I send it?", "What does Humana pay us for 99214?", "How are each
-clinician's collections this year?", "How much did we collect last month, patients included?", "What has RemitWatch
+this week?", "Why is this item on my list, and how do I send it?", "What does Humana pay us for 99214?", "Did Aetna pay
+what our contract says?", "Which plans cut their prices this year?", "Which clinicians may not be set up with a plan?", "How
+are each clinician's collections this year?", "How much did we collect last month, patients included?", "What has RemitWatch
 brought back this month, and who worked it?") and press Enter. The answer takes a few seconds and comes from the
 dashboard's own figures, so its figures match the pages. Each page has its own lookups:
 
@@ -1246,15 +1247,33 @@ dashboard's own figures, so its figures match the pages. Each page has its own l
 - A payer's rules and the Faxes page: how a payer takes each kind of request, its confirmed fax numbers, why it does not
   pay a code, what the note reviews found missing, and the faxes sent and received.
 - The Providers tab: each clinician's production and collections, the trend, the newest weeks and the denial rates.
-- What payers pay: the Rates tab, the Contracts table, and Bigger wins (rates below Medicare, fees below what a payer
-  allows). The analysis pages' counts: Who & what, the Overview, Payers & rates, the trends and the denial causes.
+- What payers pay: Average paid by payer and code, the Contracts table, and Bigger wins (rates below Medicare, fees below
+  what a payer allows). The analysis pages' counts: Who & what, the Overview, Findings by payer and clinician, the trends
+  and the denial causes.
 - The Insurers page (on the server's site): what each insurer and plan pays, as a percent of Medicare's fee, code by code,
   who pays what for one code, which codes are paid worst, which plans changed their prices, what each clinician is paid for
   a code at each office, and the payments behind a price. What a better price would bring is told in its parts: the
   insurer's and the patients'. Ask gives these to everyone signed in, though the page keeps the owner's password. Each
-  price comes with the number of payments it rests on, and Ask says so where they are few or do not agree. What a contract
-  says is not on file: Ask says that, and gives what the insurer allowed, which is its own payment and the patient's part
-  together. "The Insurers tab" says how the prices are read.
+  price comes with the number of payments it rests on, and Ask says so where they are few or do not agree. A price that moved
+  inside the year says since which month it is the price, and what it was before. A plan goes by the name you gave it, and you
+  can ask for it by either name. A name that is an insurer's own always means that insurer. "The Insurers tab" says how the
+  prices are read.
+- Your contracts, a page of Insurers: which are on file, which end soon and which plans have none; what a contract pays for a
+  code; and how the payments compare with it, by plan and by code: how many were as agreed, how many were under it and how much
+  they are short, of which days. Ask says on how many payments that rests, and that the fee is to be checked before you ask the
+  insurer for the rest. Of a plan with no contract on file it says that nobody can tell whether it paid what it agreed to, and
+  gives what the insurer allowed, which is its own payment and the patient's part together. It never calls such a plan
+  underpaid. "Your contracts" says how to add one.
+- Price changes, a page of Insurers: which plans moved a price in the last 12 months, in which month, from what to what, beside
+  what Medicare's own fee did, and what that costs or brings you in a year; and which plans are new. Asked about one plan, Ask
+  gives that plan's own dollars, and names the other plans on its price list whose price moved the same way. The remittances do
+  not show why a price moved, so Ask does not say it either.
+- Clinicians not set up, a page of Insurers: the clinicians a plan may not have set up, what the plan said, how much was
+  refused for it, whether it still happens, and what to ask on the call. They are signs: only the plan can say who is on its list.
+- Surgery center, a page of Insurers: how what each insurer allows the center compares with Medicare's fee for a surgery
+  center, by insurer and by code, how much more or less the year's services would bring at that fee, and how much EMA shows open on the
+  center's bills. The center's own remittances do not come to
+  RemitWatch, so Ask cannot say why a bill is open.
 - Fees & takebacks and the payments behind them, and the Write-off policy page with the money written off with no
   decision.
 - The Results tab: what RemitWatch's work brought back, the lift, cost and return, hours saved, denials month by month
@@ -1287,7 +1306,8 @@ open. Ask for a report, a summary or any other document ("Make a Word document o
 a download link appears under the answer. It is a Word document unless you name another format: what matters most first,
 then the tables. Say how long it may be ("on one page") and Ask makes a PDF, whose pages it can count. The server itself
 writes the tables of items, of insurers' prices and of queries, from the same
-figures, and the file is kept nowhere. A table cut at its limit says so in the file. An Excel workbook keeps the words
+figures, the contracts, the price changes, the clinicians not set up and the surgery center among them, and the file is kept
+nowhere. A table cut at its limit says so in the file. An Excel workbook keeps the words
 around its tables on a last sheet, Notes; a CSV holds the tables alone. "Every price every plan pays, in Excel" is one table to
 sort and filter, a row for each price, and under it the payments that tell no price, by plan and reason. "The meeting sheet for Aetna" makes
 the paper to hand to that insurer, with the page's own rows: read it before you send it. A list of items is headed with
@@ -1301,7 +1321,7 @@ nothing and closes nothing.
 Where no page has the figure, Ask writes its own read-only query over the store, as Claude does when it works on a copy
 of the data (the owner's decision of 7 Dec 2026: "any data you have access to, Ask should have access to"): production
 by clinician, office or code, collections over time, a payer's behaviour, what an insurer paid on any of its payments (the
-insurer map's own tables are open to it), anything the data holds. It says such a figure
+insurer map's own tables are open to it, with your contracts and their fees), anything the data holds. It says such a figure
 was worked out from the data, since only the page figures are tested. A query can only read: SQLite itself refuses
 anything but a SELECT of the analysis tables (never the site's settings, file names, uploads or documents), stops it
 after 20 seconds and returns at most 200 rows (a document's query writes up to 2,000 into the file). A query stops sooner
@@ -1310,7 +1330,7 @@ all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
 
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
 (REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers, its plan's group, the
-notes people typed on an item (wherever the store keeps one again) and an item's evidence included, which can copy a Medicare
+notes people typed on an item (wherever the store keeps one again), the note beside a contract, and an item's evidence included, which can copy a Medicare
 takeback's reference, and a typed name or id is masked before the model sees it:
 a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
 of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
@@ -1327,7 +1347,7 @@ that table (the first days after this update) refuses questions until someone pr
 tab, which makes the copy again. So Ask never sees a patient's details the pages do not show the person asking. Some columns no page shows are
 never read, whatever the site shows: a remittance's free-form references, a payment's bank accounts, the practice's tax
 id (on a payment, in a provider-level adjustment's provider identifier, and for a rendering provider named by it) and
-receiver numbers, and the names of the files read. The question and the answer are not logged anywhere: a question's
+receiver numbers, and the names of the files read, a contract's file among them. The question and the answer are not logged anywhere: a question's
 log lines keep only how many lookups it took, how long, its token counts (input, output, cached), which give the cost,
 and what a lookup met (a page's refusal, a failure, by its kind). A server writes them to its event log beside the store
 (events-YYYY-MM-DD.jsonl); on Vercel they go to the function log. The conversation lives in that browser tab only.
@@ -2123,6 +2143,10 @@ claims one by one. One list in the code says which items they are (`detect.OWNER
 - The counts at the top of a list (Work now, Closes in 7 days, Waiting, the kinds of work, the red numbers on the tabs)
   are the billers' items. The owner's open questions (Work now and Waiting) are one count of their own beside them, and a
   click lists them alone. "By payer, most money first" ranks the payers by the billers' money.
+- The questions about prices under Medicare's fee stand together (Dec 24, 2026): one row for each price list of an insurer, with
+  its codes and its dollars, because each is one talk with the insurer and not one for each code. Press the row for its codes, and
+  "See its prices" for the plan's page on Insurers. Every item, count and total is as before, and a search or a filter still finds
+  each one.
 - Every figure of money a biller can recover or of money at risk leaves them out: Today's strip and plan, the weekly
   email, the deadline alert, the Overview's appealable and due money, Progress, and Results' Work now, Waiting, at risk
   and lost to deadlines. Each says them once, on a line of their own: "Contract questions for the owner: N, $X". A
@@ -2155,7 +2179,7 @@ What the files cannot show: whether a light day was an empty schedule or patient
 
 **Who can see it.** The tab compares named clinicians. By default everyone with the dashboard login sees it. To keep it for the owner, set `REMITWATCH_OWNER_PASSWORD` (12 or more plain letters and digits, different from the dashboard password). After that:
 
-- The Providers tab and the Insurers tab show a box asking for the owner's password. Nothing from those tabs is sent to the browser until the right one is typed, in either of them.
+- The Providers tab and the Insurers tab show a box asking for the owner's password. Nothing it guards is sent to the browser until the right one is typed, in either of them. One page of Insurers is not behind it: "Average paid by payer and code" stands under the box, open to everyone signed in.
 - The password is kept in that page's memory only. Pressing Lock (on the tab, or "Lock" in the page header from any tab; it closes the Providers, Insurers and Calculator tabs), leaving the page, reloading or closing it, or half an hour without use closes it again. Press Lock before leaving a shared computer, and answer "never" if the browser offers to save the password.
 - Everyone keeps the same login, so nobody is signed out or switched, and every other tab works as before.
 - On Who and what and on Contracts, the number of lines billed (and the rate worked out from it) is left out wherever it would show how busy one clinician is: by provider, and in any other row that is three quarters or more one clinician's lines, such as a provider type or a code only one clinician bills. They show once the Providers tab has been opened on that page.
@@ -2164,10 +2188,18 @@ What the files cannot show: whether a light day was an empty schedule or patient
 - What it is not: encryption. It keeps the figures off the dashboard for people who have only the dashboard login. Anyone who can open the site's state folder in Dropbox, the remittance files themselves, or the host's settings is outside it. Keep the state folder where staff cannot open it, and have the owner enter the password in the host's settings personally.
 - A weak owner password is not ignored: the figures stay closed to everyone until it is fixed, and `/setup` says why.
 
-### The Insurers tab (owner only)
+### The Insurers tab
 
 What every insurer pays you, plan by plan and code by code, from its own remittances. It opens with the owner's password, like
-Providers: it holds your prices with each insurer and what each clinician is paid. It is on the server's site only.
+Providers: it holds your prices with each insurer and what each clinician is paid. It is on the server's site only. The buttons over
+the list open its other pages, and each has a part of its own below:
+
+- **Your contracts**: the prices an insurer agreed to, and every payment checked against them.
+- **Price changes and new plans**: the prices that moved in the last 12 months, and the plans that began to pay in the last three.
+- **Clinicians not set up**: the signs that a plan has one of your clinicians wrong on its list.
+- **Surgery center**: what each insurer allows the center, and what EMA shows open there. The button is there only where EMA's books
+  hold a bill of the center.
+- **Average paid by payer and code**: the figures of the old Rates tab. Everyone signed in can open it, on both sites.
 
 **What to do with it.** The first box names the insurer to start with: its commercial plans together, or its Medicare Advantage
 ones, since that is what a contract covers. It says what they are worth and which plan holds the largest part. Open that plan, read
@@ -2182,10 +2214,12 @@ What the figures mean:
   from PAs and NPs and the office apart from a facility. It is compared when at least 5 payments back it and at least 60% of them
   are the same amount: a payer pays one fee for a code, to the cent, so a few that agree tell it (Medicare's own fees read exactly
   right this way). Under 20 the page says on how many payments it rests, and so does Ask. The sheet for an insurer prints only a price on
-  20 payments.
+  20 payments. Where the insurer changed the price inside the year, the price now is the one since then, and the row says so: "since
+  Jul 2026; $95.00 before" (an invented figure).
 - **A plan** is what the remittances can tell apart: the insurer, the line of business (commercial, Medicare Advantage, Medicaid),
-  the type (PPO, HMO) and the plan's own name where it sends one. Plans with fewer than 11 patients are added up as "Small plans",
-  so that no row can point at one person.
+  the type (PPO, HMO) and the plan's own name where it sends one. Some insurers write the number of the payment where others name the
+  plan. Such a number is no plan: those payments stand together, under the insurer and its type of plan. Plans with fewer than 11
+  patients are added up as "Small plans", so that no row can point at one person.
 - **Of Medicare's fee** compares the services of the last 12 full months at the plan's prices now with the same services at
   Medicare's published fee for the state each was seen in. Drugs, skin substitutes and radiation are in tables of their
   own and never in that percent. It needs at least half of the plan's services money to have a price.
@@ -2195,6 +2229,10 @@ What the figures mean:
 - **Of your other insurers** is the middle of what your other insurers of the same kind pay for the code, where at least three have
   a price for it.
 - **Since last year** compares a price only with one read the same way.
+- **Who is paid what, and where** opens when you press a price. It has a row for each clinician and a column for each office, with what most
+  of those payments were allowed. What is under the plan's price is marked, with the item where one is open. A payment is held to the price
+  of its own days: where the plan's price moved and a clinician has no payment since, to the one before. Second procedures of the day, paid
+  at about half, are left out. Where a clinician has no others, the amount stands there and is not marked.
 
 **The meeting sheet** has two halves, each with a print button of its own. "To hand over" holds your prices with that insurer beside
 Medicare's fee, this year's and next year's: no other insurer, no clinician, no price under 20 payments or 11 patients. It can also
@@ -2202,15 +2240,284 @@ be downloaded as a CSV file, or made by Ask as a Word or PDF file. "For you only
 bring, and the codes where the plan already pays more. Nothing else on the page prints, since the rest can point at a clinician or
 at a few patients.
 
-**What the remittances cannot tell.** The name of a network, unless the plan's own name says it. Whether a clinician is in it. What
-your contract says: these are the prices the insurer paid, not the ones it agreed to (your fee schedules are not on file yet).
+**What the remittances cannot tell.** The name of a network, unless the plan's own name says it. Whether a clinician is in it: they only
+show signs of it ("Clinicians not set up", below). What your contract says: these are the prices the insurer paid. Add the contract, and
+each payment is checked against the prices it agreed to ("Your contracts", below).
 
 **Where it agrees with the other pages.** "Raise the rates" on Bigger wins, "Every insurer against Medicare" on Contracts and Ask
-read the same figures, added up by insurer. The Rates tab averages every payment under a payer's name, so it can differ from a
-plan's price. The Providers tab counts by the day of the visit and this page by the month of the payment, so their totals differ.
+read the same figures, added up by insurer. "Average paid by payer and code" averages every payment under a payer's name, so it can
+differ from a plan's price. The Providers tab counts by the day of the visit and this page by the month of the payment, so their totals
+differ.
 
 **When it is made.** By every analysis, on the server, right after the lists are saved. It can never hold up or spoil an analysis:
-if it cannot be made, the last good figures stay and the page says of which day they are, and why (docs/TROUBLESHOOTING.md).
+if it cannot be made, the last good figures stay and the page says of which day they are, and why (docs/TROUBLESHOOTING.md). Where
+only the price changes, the clinicians' signs or the surgery center's figures cannot be made, that page says so and the rest is right.
+
+### Your contracts, on the Insurers tab
+
+A remittance shows what an insurer paid. It does not show what the insurer agreed to pay. Once the prices of a contract are on file,
+RemitWatch checks each payment against them, and the pages say how many were as agreed and how much the others were short. This takes the
+owner's password and is on the server's site only.
+
+**What you need.** The contract's fee schedule: the list of billing codes with the fee for each. If you do not have it, ask the insurer
+for it as a spreadsheet, or look in its provider portal. Some contracts have no list and say "110% of Medicare" instead. That works too,
+without a file.
+
+**What the file has to look like.** A CSV, an Excel file (.xlsx), or a PDF whose text you can mark and copy. It has one row for each
+code, a column with the code and a column with the fee. This example is invented:
+
+| Code | Modifier | Description | Office fee | Facility fee |
+|---|---|---|---|---|
+| 99213 | | Office visit | 100.00 | 75.00 |
+| 88305 | 26 | Pathology, the reading | 40.00 | 40.00 |
+| 88305 | TC | Pathology, the technical part | 30.00 | |
+
+- The modifier column is needed only where a fee is for the reading alone (26) or the technical part alone (TC). A row with another
+  modifier is left out.
+- One code in a row. A row for several codes, such as 99202-99205, is left out.
+- Only the rows of your own contract. Where a column says whom a fee is for, the rows for a PA or NP, another specialty, one state or one plan
+  are left out, and so are fees whose last day is before the others'. The percent for PAs and NPs is typed on the page.
+- One fee column is enough where the fee is the same everywhere.
+- Other columns can stay: a description, your charges, Medicare's fee, units. They are not used. But where one more column holds amounts and
+  its heading does not say what they are, or two could be the fee, the page takes no fee and asks you which column it is. The rates of last
+  year beside this year's are such a case.
+- Amounts are whole dollars, or have a point before the cents: 72.50, not 72,50. A drug's fee under a dollar can have parts of a cent, as
+  0.144: they are kept, though the pages show whole cents.
+- Each fee is for one unit of the code. A row that says that its fee is for several units is left out.
+- A file can hold several tables, one below the other or side by side, each with headings of its own. Where a title over the fees names one
+  place alone ("Non-Facility Fee Schedule"), or other plans than another title does, the page asks before it takes them.
+- At most 10 MB and 50,000 rows. Give only the pages or the sheet with the fees when it is larger.
+- A PDF of scanned pages, an old Excel file (.xls) and a file with a password cannot be read. The page says which it is and what to do.
+- Leave out anything about a patient. The file itself is not kept: only its codes, its fees and its name are.
+
+**To add one:**
+
+1. Open Insurers and press "Your contracts", then "Add a contract". On a plan's own page, "Add its contract" does the same and has the
+   plan filled in.
+2. **Whom it is for.** Pick the insurer. Its commercial plans and its Medicare Advantage plans are two choices. Then say which of
+   its plans: every one, those of one price list, or one plan. The plans of a price list are paid the same prices. Leave it at every plan
+   unless the contract names one.
+3. **Its dates.** Type the first day its prices count, and the last day if it has one. Only payments for services on those days are
+   checked.
+4. **Its prices.** Choose one of three:
+   - "A file of fees": press "Choose a file".
+   - "Fees pasted as text": one fee a line, the code first, as in `99213, 100.00` or `88305, 26, 40.00`. A table copied from a page or a
+     spreadsheet works too. Type a fee over a thousand without its comma, as in `17311, 1050.00`.
+   - "A percent of Medicare's fee": type 110 for 110%. Choose "The year of each service" when the contract follows Medicare's fees as they
+     change each January, or one year when it names one. Press "Add codes with a percent of their own" for codes that have another
+     percent, such as `11102-11107, 88305`. When your contract goes by a year that is not in the list, add its fees as a file instead.
+5. **PAs and NPs.** Type the percent of these fees that a PA or NP is paid. 85 stands there, as Medicare pays them. Type 100 where your
+   contract pays them the full fee.
+6. Press "Read it". Nothing is saved yet. The page shows which column it took for what, the first fees, and every row it left out with
+   the reason. Hold a few fees against the paper. Where a column was taken for the wrong thing, choose the right one beside it, and the
+   file is read again. (A percent of Medicare's fee has nothing to read: go on to step 8.)
+7. Read the line that says how many of the codes these plans paid have a fee here. Fewer than half can mean that this is not the whole
+   list, or that it is another insurer's.
+8. Press "Save as a draft". A draft changes nothing on any page. Its own page opens and shows how it fits what was paid.
+9. Read "How it fits what was paid". When most payments were as agreed, you have the right list. When most were another amount, the fees
+   may be another plan's, or the dates may be wrong. Look at both before you go on.
+10. Press "Use this contract", then "Yes, use it". From then on the pages compare with it.
+
+**Where you see it.** The contract's own page lists its codes, the most money short first: its fee, what was usually allowed, how many
+payments were under it and by how much. Press a plan's name there to see who was paid what, and to open the claims. A plan's page has
+a line about its contract and a column with its fee: the one in force today, or the last one and until when. Where the payments on file
+were held to an older fee, that one stands beside it ("the fee then was $90.00"). Drugs have a table of their own there. Where your
+contract has a fee for one, its payments are checked too: they are in the percent and in what was short. On the list of insurers, choose
+"Your contract" in "Compare with".
+
+**What a check says.** Only payments at full price are checked: the insurer paying first, the first procedure of the day, no modifier that
+changes the price. A payment is as agreed when it is within 1% of the fee, or of your own charge where you charge less than the fee,
+because no insurer pays more than you charge. A payment for several units is held to that many fees, rounded to the cent once: 4 units at
+$0.144 are $0.58. The map keeps what was allowed for one unit in whole cents, so for a drug under a dollar given in many units the
+difference can be off by up to half a cent a unit. A PA or NP is held to their percent of the fee. Where the remittance does not say who gave the service, a payment is
+short only when it is under the PA and NP fee too. It looks back 24 months at most.
+
+**What it does not say:**
+
+- "Short" means under the fee on file. Look at the paper first: the insurer may have sent new fees since, or the contract may have a
+  rule that a list of fees does not show.
+- A second procedure of the day is usually paid at about half. So a payment for a procedure done beside another one of that day is counted
+  beside the check ("3 more payments were for a procedure done beside another one that day"), never as short, when it is 47% to 53% of what
+  the plan pays for the code, of the contract's fee, or of your own charge where that is lower than the fee. There is one exception. Where
+  the plan pays that amount for the procedure alone too, it is the plan's whole price, and those payments are short. A procedure the insurer
+  refused is no other one of that day, nor is the surgery center's own bill for the room. Two of one procedure on one line are paid that way
+  too, one in full and the other at about half. They are counted there as well.
+- A contract says nothing of a code it has no fee for. "Codes it has no fee for" lists them, and says of each whether another contract in
+  use has a fee. Only of the codes that none has is a fee missing.
+- What was paid over a fee is shown apart. It is never taken off what was short.
+- The check makes no item on the Worklist and changes none. The Worklist goes by what the insurer usually pays, so a payment can be under
+  the contract and on no list.
+
+**What to do with short payments.** Check the fee on the paper, and that the visit was inside the contract's dates. Open one or two of the
+claims. Many payments of one code that are short by the same amount are one question for the insurer, not many appeals: ask it to put
+the contract's fee on its file and to work those claims again, and give it the code, the fee, the dates and the number of claims. Do it
+soon: the time to dispute a payment runs from its remittance (section 8).
+
+**When a contract ends or its prices change.** Do not remove the old one. Open it, press "It ends on..." and save its last day. Then add the
+new one with its first day. Each payment is then checked against the contract of its own day. "Remove" is for one added by mistake: no
+page compares with it after that. To correct a fee, add the whole list again as a new contract, remove the wrong one, and then press "Use
+this contract" on the new one. Where the page says that a contract was put in use, or given another last day, "since you opened it", a
+colleague did that meanwhile and your press did nothing: look at the contract again.
+
+**When two contracts cover the same plans.** The one for one plan counts first, then the one for a price list, then the one for every
+plan of the insurer. A code that the first has no fee for goes to the next. The other contract says how many payments it has a fee for are
+checked against the first, and names it: those payments are in the first one's figures. Two for the very same plans cannot both be in use
+on one day: the page names the one that is, and asks you to give it a last day first.
+
+### Price changes and new plans, on the Insurers tab
+
+A price is what the insurer allowed for one unit of a code. Press "Price changes and new plans" over the list. The page lists each price
+that moved in the last 12 months: before and after, the change beside what Medicare's own fee did, since which month of service, on how many
+payments since, and what a year of those services comes to at the new price less the old one. The plans of one price list that moved
+together are one row. The page has five parts:
+
+- **Paid less than before**, the largest change in dollars first.
+- **Paid more than before.**
+- **Moved as Medicare's fee did**: by about the same percent as Medicare's fee from one year to the next. The new price is what
+  Medicare's change makes of the old one, to a cent or a quarter of Medicare's own change. Nothing to do.
+- **Drugs, skin substitutes and radiation**, apart: drugs and skin substitutes are priced by the product.
+- **New plans** (below).
+
+**What counts as a change.** At least 5 payments at full price on each side of a day, at least 60% of each side at one amount, the two
+amounts more than 1% apart, and no more than one payment in 10 on the wrong side. Under 20 payments since, the row asks "few: a change, or a
+mistake?": look at the payments first. The remittances show that the amount changed. They do not show why, so the page never says that the
+insurer changed your contract.
+
+**What is no change:**
+
+- Two prices paid side by side all year, for two products or two clinicians.
+- Two prices where one is half of the other (45 to 55%), or about half (40 to 60%) on payments that are mostly for a procedure done beside
+  another one that day. A second procedure of the day is paid so, and that says nothing of the price.
+  Such payments are left out. Only where 3 or 4 payments on a side are at one full price do second procedures paid half of it make up the 5.
+- A new price that only clinicians who were never paid the one before get: a new clinician can have a price of their own. Where those who were
+  paid the price before have 3 payments since or more, and at least 60% of theirs are at the new price, it is a change, however many payments
+  the new clinicians have. For a drug, a test or radiation, whose price is as a rule the same whoever bills it, a new clinician's payments do
+  say that the price changed.
+- A new price that others are paid while those who were paid the one before still get another: they have 3 payments since or more, and at least
+  60% of theirs are not at the new price, whatever the service. The plan pays two clinicians two prices. Last year's price is then not shown
+  beside the new one. Press the price to see who is paid what.
+- The first payments a plan ever made for a code, where its price list's price had moved before them: nothing says that it was ever paid the
+  old price. A plan with few payments since goes by its price list, unless most of those few are still at the old price.
+
+**When a price went down:**
+
+1. Open the code at that plan, press its price, and then a figure. Look at the payments before and after the month.
+2. Look for a notice of new prices from the insurer, in the mail and in its portal.
+3. Without a notice, ask the insurer which fee schedule it pays you by, and since when. If that is wrong, ask it to correct it and to work
+   the claims since that day again. Where the row says "the worklist asks for the difference", the short payments are items on the
+   Worklist: work those there.
+4. With a notice, the lower price is a question for the contract. The page says what a year of it costs you.
+
+**When a price went up.** Nothing is wrong. Check that your own charge for the code is still above the new amount, so that it does not hold
+the payment down: no insurer pays more than you charge.
+
+**The alerts.** "Rate cut", "Rate rise" and "New plan" on the Alerts tab (section 5) tell you without opening this page. An alert about a
+price reads all of a payer's payments together, by the day it paid: 12 or more in the last 60 days against 30 or more in the 180 days
+before, at least half of each at one amount, and $250 a year or more for all its codes. An amount that was already common before is not
+told as a new price. This page reads plan by plan, by the day of the visit. So either can show a change that
+the other does not, and the two can name different months. "Seen at the plans" in an alert means that this page shows the same new price at
+those plans, first paid for a visit at most 120 days before the alert's first payment. "Plans of this payer" means that no plan shows it
+here: look at the payments before you ask.
+
+**New plans.** A plan is new when its first payment came in the last three months, the file goes back 12 months or more, and it has 11
+patients or more. It may be a plan you know under a new name: where most of its patients were with another plan of the same insurer before,
+the page names that plan. Look at a patient's insurance card to see whose plan it is, and give it a name of your own (below). Then see
+whether it pays your clinicians, and whether its prices are those of the contract you have with that insurer.
+
+### Clinicians not set up with a plan, on the Insurers tab
+
+A plan that has a clinician wrong on its list refuses their claims until someone calls. The page finds two signs of it in the
+remittances. In the first, the plan paid nothing for a service and gave a reason that is about the clinician or about its network. In the
+second, patients pay 40% or more of the allowed amount on most of a clinician's services with a plan, and with your other clinicians they do
+not: the plan may count that clinician as outside its network.
+
+Each sign says what the plan said and what to ask on the call:
+
+| What the plan said, with its codes | What to do |
+|---|---|
+| The clinician was not approved to be paid that day, or is not eligible (B7, 185, N570) | Ask whether the clinician is on its list for this office, and since which day. If the day is wrong, ask it to correct the day and to work the claims again. |
+| It does not have the clinician under your practice (N198) | Ask since which day it has them there. If it does not, ask what it needs to add them, and to work the claims again. |
+| It could not match the provider number, or the clinician's name or number is missing or wrong on the claim (208, N290, N289, N291, N521) | Ask which NPI it has for the clinician and which for your practice. Compare both with your claims. Have the wrong one corrected, and ask it to work the claims again. |
+| The clinician's specialty code (taxonomy) is missing or wrong on the claim (N288) | Ask which specialty codes it has for the clinician and for your practice. Compare both with your claims, correct the wrong one, and send the claims again. |
+| The price agreed with the clinician has ended, or is not on its file (147) | Ask whether your contract's prices are on file for this clinician, and from which day. If not, ask it to add them and to work the claims again. |
+| It does not pay this type of clinician or this specialty for the service (170, 172, 8, N95) | Ask under which type and specialty it has them. If that is wrong, have it corrected. If it is right, the plan does not pay them for this service. |
+| The service was not given by a clinician of its network, or by the patient's primary care clinician (242) | Ask whether the clinician is in its network at this office, and since which day. |
+| Its contract does not pay this service (256) | Ask which contract it has them under, and whether these services are in it. |
+| The clinician has to be enrolled with the state's Medicaid program first (N767) | Ask the program whether they are enrolled, and since which day. If not, enroll them from the earliest day it allows, then send the claims again. |
+| Nothing was refused, but patients pay a larger part than with your other clinicians | Ask how it has the clinician on its list for this office. |
+
+Where the plan says beside one of these that your practice's own specialty code (N255) or its NPI (N257) is missing or wrong, the sign tells that
+too: it can be the whole trouble, and you can put it right yourself. Said alone it is no sign of a clinician.
+
+The signs stand in four groups:
+
+- **Still happening.** Nothing since says that all of it was put right. Call.
+- **Other services are paid, these are still refused.** The plan has paid the clinician in full since, but it refused these services 3
+  times or more and has not paid all of them since. Ask about these services.
+- **Long ago, and nothing paid since to tell.** Ask when you have the plan on the phone for something else.
+- **Looks settled.** Nothing to do, unless services are still unpaid. Then ask the plan to correct the first day it has for the clinician,
+  and to work those claims again.
+
+Before you call, press the last button of the sign ("See the 4 services"). Each service says where it stands: an item to work now, one that
+waits for an answer, put right later, paid by another insurer since, or on no list. What another insurer has paid since is not counted as
+unpaid any more. So nobody works a claim twice. The page changes nothing on the Worklist: work the
+claims from there, and write the call on the item.
+
+Only the plan can say whether a clinician is on its list, and since when. The page counts what it left out, and why: a refusal about a
+referral, the place or the lab's certificate is not about the clinician, and a plan with fewer than 11 patients is not named. Nor is it about
+one clinician where a plan refuses a service for its contract or the type of clinician (256, 170, 172, 8, N95), says so to two or more of
+yours, and has paid it to none of them. That is the plan's own rule for everybody: a question for the contract. A plan that has never paid
+any of you for anything is different: it may have the whole practice wrong, so its refusals stay on the page.
+
+### The surgery center, on the Insurers tab
+
+**What it rests on.** EMA's Production report, and nothing else. The insurers pay the center's own bills to another payee, so its
+remittances do not come to RemitWatch. The figures are as new as the newest Production report. When it is more than 14 days old, the page
+says so: upload a new one (the Upload page says how to pull it).
+
+**What it shows.** What each insurer allowed the center for one unit of each code, beside Medicare's published fee for a surgery center,
+and how that fee changes next year. A dollar figure with a plus or a minus sign is a difference: how much more, or less, the year's services
+would have been allowed at Medicare's fee. It is not what they would come to in all. Then what EMA shows open on the center's bills: by year,
+by insurer, by age and by EMA's own claim status. A balance on a void claim, or on another bill of a service that is counted once, is not in
+those figures: the page says beside them how much it is.
+
+A code that was paid only beside a larger procedure of the same day has no percent: an insurer can cut the smaller one, so its full price is
+not known.
+
+**What to do with it.** The first box names, of the insurers named on the page that you can negotiate with, the one furthest under
+Medicare's fee. Its percent and its dollars are of the same services: every one that can be compared, those it pays over the fee too. That is
+for the next contract talk: none of it can be appealed. Work what is open in EMA, not here: it makes no item on the Worklist. Part of it can be paid
+already, because patients paid for the same code and day and EMA's report does not say for which bill. The page says how much.
+
+**What it cannot say.** Why a bill was denied, or why a balance is still open: the reasons are on the center's remittances. What the
+center's contracts say. Anything about a service nobody has paid. A bill that EMA does not mark as the center's, and that stands beside no
+surgeon's bill, is not on the page. To have the reasons too, the center's 835 files have to come to RemitWatch: into the Dropbox folder it
+reads, or from a TriZetto login of the center's own. Ask whoever set up your remittance files.
+
+### Your own name for a plan
+
+Many plans have no name on a remittance, only a number or a code. The pages then show a short label with a # in it. When you know whose
+plan it is, give it a name:
+
+1. Open the plan on the Insurers tab and press "Give it your own name".
+2. Type the name, up to 60 letters, digits and ordinary signs, without a #. Press Save.
+
+To find out whose plan it is, open one of its codes, press a price and open one of the claims. The patient's insurance card names the
+plan. Do not use a patient's name.
+
+Your name then stands first on these pages and in Ask, with the kind of plan beside it. It stays through every analysis. It is never on the
+sheet for an insurer. To take it away, press "Change your name for it", empty the box and save. A row that adds up several small plans
+cannot have a name. When somebody else named the plan while you were typing, nothing is saved: the page shows that name and keeps yours in
+the box. Press Save again if yours is to stand in its place.
+
+### Average paid by payer and code
+
+These are the figures of the old Rates tab: what each payer allows for one unit of each code and what you collect, the patients' part
+included. It is a page of Insurers now, and the old address still opens it. Everyone signed in can read it, without the owner's password, on
+both sites. It stands under the password's box when Insurers is locked.
+
+It averages every payment under a payer's name, in one row for each kind of plan (PPO, HMO, Medicare Advantage and the rest). Use it for
+"what do we get for this code from this payer". Use a plan's own page for what one plan pays, and before you talk to an insurer.
 
 ### The Calculator tab (owner only)
 
@@ -2237,7 +2544,9 @@ After each cycle the last four weeks of payments are compared with the six month
 | Started again | a payer that was quiet for the whole six months is doing it again |
 | New behavior | a payer and signal combination never seen before |
 | One provider singled out | a payer downcodes one provider's level 4 and 5 visits far more often than everyone else's |
-| Rate cut | a payer's usual allowed amount dropped on one or more codes |
+| Rate cut | a payer's usual allowed amount for one or more codes went down by more than 2%, in the last 60 days of payments against the 180 days before them. On the server it names up to three of the plans. "Price changes and new plans" (section 4) says what to do |
+| Rate rise | the same, the other way. For information: check that your own charge is still above the new amount |
+| New plan | a plan with 11 patients or more paid you for the first time in the last three months. For information, on the server's site only. "Price changes and new plans" (section 4) says what to do |
 | New reason code | a payer started using an adjustment reason it never used |
 | Deadlines | open appealable money reaching its filing deadline within 30 days |
 | Feed stopped | no new remittances |
@@ -2245,6 +2554,8 @@ After each cycle the last four weeks of payments are compared with the six month
 When a release changes what the rules list, nothing changed at the payer. Since Dec 22, 2026 payments 3 to 5 percent or $1 to $2 short, and cuts called "bundled" inside a paid line, are listed too. The first two alerts count them only once every payment they compare arrived after those rules began; until then they count the short payments both versions list. Items closed as paid that new rules open again are not counted as payments taken back. In the first week under new rules, the alert on money written off with no decision says that part of its rise can be money counted for the first time.
 
 New alerts go to `REPORT_TO` by email and to `ALERT_WEBHOOK_URL` if set (Slack and Teams incoming webhooks both accept the format). An alert stays active until the pattern stops, then clears itself. If the pattern returns, it is raised and sent again. Acknowledge an alert in the Alerts tab to mark it as seen.
+
+What is marked "info" is on the Alerts tab and in the weekly email, and no email goes out for it alone: a rate rise, a new plan, and a rate cut in January at a payer that goes by Medicare's fees. A rate cut, a rate rise and a new plan are each told once. When such an alert ends and the same change comes back, it stands as you left it. Only another change makes it new.
 
 **Big change in one run.** When one analysis run adds or removes far more open items or dollars than a run normally does, whatever the reason (one wrong file is enough), a red banner sits at the top of every page, on both sites, and every alert email leads with it. It says how many open items and dollars there were before and after, by category, and how many files of each kind were read since the run before; it gives the alarm levels too (they were set from the practice's own history, above the largest change a normal day or week of remittances makes). What to do: before working new items, open the Data tab and check the files read since the time the banner gives. If one is wrong, tell the practice owner and do not work the new items yet. The banner stays for seven days after the run, even when the next runs are quiet, unless someone presses "I checked the files: acknowledge". After a release that changed the rules it is amber, not red: a release re-checks every claim once. It only warns: nothing is held or changed. Status changes people make themselves between two runs are not counted as the run's.
 

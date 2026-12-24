@@ -424,7 +424,8 @@ a payment its payer cut in part as bundled with another service of the day; a sh
 patient where a second payer on file sent no answer (a deductible, or a copay or a coinsurance as large as the price); and
 a payment Kentucky Medicaid took back less than 12 months after the service (version 6: the owner's answers of 22 Dec
 2026); a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to Medicaid's own
-usual price: version 7). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+usual price: version 7); and a service EMA wrote off by itself where the payer's allowed amount was counted once for each row
+EMA posted it in (the patient seemed to owe the difference: version 8). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
 the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
@@ -450,9 +451,93 @@ serverless site has no map and says where the server's is.
 **A price or a percent on the Insurers page looks wrong.** Open the code on the plan's page: it shows how many payments the price was
 read on, and "the lines behind a price" lists them. The same amounts come from detection's own prices, so an item on the Worklist
 would be wrong in the same way: report the plan, the code and what the insurer's own letter or contract says. Compare months before
-comparing totals: this page counts by the month of the payment, Providers by the day of the visit, and the Rates tab averages every
-payment under a payer's name. Every build counts its lines and its dollars again from the store and saves nothing when they differ,
-so a wrong figure is a wrong reading of a price, not a line left out.
+comparing totals: this page counts by the month of the payment, Providers by the day of the visit, and "Average paid by payer and code"
+averages every payment under a payer's name. Every build counts its lines and its dollars again from the store and saves nothing when they
+differ, so a wrong figure is a wrong reading of a price, not a line left out. To check the whole map, work it out a second time on a copy of
+the store (section 4) with `plans/tools/insurer_map/check_insurer_map.py`, which reads the raw remittances and shares none of the map's code.
+
+**A page of the Insurers tab says that the last analysis could not work something out.** The price changes, the clinicians not set up and
+the surgery center's figures are each made on their own, after the prices. When one of them stops on an error, only its page is empty. The
+page says so with the type of the error in brackets, for example "The last analysis could not work out these signs (KeyError). The rest of the
+map is right. The next analysis tries again." The run's log has the error with its stack under the step `insurer_map.insurer_moves`,
+`insurer_map.insurer_signs` or `insurer_map.insurer_center`, and meta `imap:info` keeps the type under `parts` ('' for a part that was made). An
+empty page without that sentence is a true "nothing found". Once, there is nothing to do. When the next analysis says the same, it is a
+code bug: send the diagnostic bundle. When the whole map was not made, see "The Insurers page has no figures" above.
+
+**A price change on the Insurers page is not one.** A change needs 5 payments or more at full price on each side of a day, 60% of each
+side at one amount, the two amounts more than 1% apart, and no more than one payment in 10 on the wrong side (`remitwatch/insurer_moves.py`,
+`changes`). It says that the amount changed, never why. Open the code on the plan's page, press the price, and look at the lines on both
+sides of the month. What can look like a change: payments of a new group of patients that is priced apart under the same plan name; one
+clinician who left and another who began, where the plan pays the two differently and neither the remittances nor your claims name them (where
+they do, it is told as no change); a run of payments that the insurer got wrong (where the Worklist asks for the difference, the row says so). On fewer than 20 payments since, the row asks it itself: "few: a change, or a
+mistake?" The alerts "Rate cut" and "Rate rise" are another reading (all of a payer's payments together, by the day it paid:
+`alerts.rate_rule`), so one can show a change that the other does not. A change that the lines do not show is a rule to fix, test first, with invented days and amounts (tests/test_insurer_moves.py). The Worklist does not go by these changes: detection keeps reading the price of the whole year, so no item
+comes or goes with one.
+
+**A contract says "No plan on file fits it any more".** It is then compared with nothing, and its fees are still on its page. A
+contract is for one plan, one price list, or every plan of one kind of an insurer, and that is looked up in the newest figures each time:
+
+- One plan: it now has fewer than 11 patients and is added up with the small plans, or it now sends another plan name or number.
+- One price list: the insurer's plans are priced in other groups than before.
+- Every plan of an insurer: none of that kind has paid in the months on file.
+
+Find the plan on the Insurers tab. If it is there under another name, add the contract again for it and remove the old one. If it is one of
+the small plans, add the contract for its price list or for every plan of the insurer.
+
+**Most payments differ from a contract.** The page then says "Most of them were another amount. The fees may be another plan's, or its dates
+may be wrong." Take three codes with many payments, hold "Its fee" against "Usually allowed" and the paper, and go through these in order:
+
+1. The fee is not the one on the paper: a column was read for the wrong thing (the office's fee for the facility's, or your own charges for
+   the fees). Add the file again and choose the columns yourself.
+2. The fee is right, and the payments are of another year's prices: correct the dates. For a percent of Medicare's fee, look at "Of which
+   year" too.
+3. Every code is off by about the same share: the percent is wrong (110 means 110%, not 1.1), or the contract is another plan's.
+4. Only PAs and NPs are off: look at their percent on the contract's page.
+5. All of that is right: the insurer pays by other prices than the ones it agreed to. Ask it which fee schedule it has for you, and since when.
+
+A payment of a procedure at about half can be the second procedure of a day. Where the remittances show another procedure of that patient
+that day, a payment of 47% to 53% of what the plan pays for the code, of the fee, or of your own charge where that is lower than the fee is
+counted beside the check and never called short. Where they do not, it shows as short: open the claim before you ask. Where the plan pays that
+amount for the procedure alone too (at least one in five of its payments of that amount), it is the plan's whole price, and the payments are
+short. A procedure the insurer refused is no other one, nor is the surgery center's own bill for the room. Several of one procedure on one
+line, the first paid in full and the others at about half, are counted beside the check too.
+
+**A contract's file cannot be read, or its columns were guessed wrong.** What the page says is one of a fixed set of sentences
+(`remitwatch/contracts.py`), each with what to do: save an old .xls as .xlsx, take the password off, ask for a spreadsheet where a PDF holds
+only pictures of its pages, give only the pages with the fees where the file is too large, write 72.50 where the amounts say 72,50. None of
+them repeats anything from the file. Where the page took a column for the wrong thing, choose the right one beside it. Where it took none for
+the fee, it was not sure, and it leaves that choice to a person:
+
+- Two columns could be the fee, or one more column holds amounts and its heading does not say what they are: the old rates beside the new
+  ones, a PA's beside a physician's, a fee for the reading alone. A heading that says charge, Medicare, units, days, limit or patient does
+  not make it ask.
+- The title over the fees names one place of service alone. Say whether they hold at the office, at a facility or everywhere.
+- The file has fees for different plans under titles of their own. Choose the column of the fee when the largest table is your contract's.
+  When it is not, give a file with your contract's fees alone.
+
+A file is read table by table, each by its own headings, and the columns you choose are those of the largest one. The rows the page left out
+are counted by reason with their row numbers, so look those up in the file. A row is left out for one of these:
+
+- The code: it has none, or several at once, or its code stands among other words. It has another modifier than 26 or TC.
+- The words beside it: they say that the fee is for the reading or the technical part alone, that it is a percent of another price, or that
+  it is for several units. The row's place of service is not plainly the office or a facility.
+- Whom it is for: another column gives the fee to some only, such as one specialty, a PA or NP, one state, one plan, or up to an earlier day
+  than the other fees. Give only the rows of your own contract.
+- The amount: it is missing, zero, below zero, no number or over $100,000, or a line of text ends in a number without cents. The row has
+  another number of amounts or columns than the others.
+- The code stands there with two fees. Then neither is used.
+- Its table: it stands above the headings of the fees, under a title for other plans, or in another table whose columns are not sure.
+
+A PDF table can come out with its columns run together: ask for a spreadsheet, or paste the rows. Nothing is saved before "Save as a draft",
+so a wrong reading costs nothing.
+
+**The first run after the release that finished the insurer map (December 2026) makes EMA's summaries again.** That run shows more time in
+the step `ema_refresh`, once. EMA writes an answer's allowed amount on every row it posts of that answer, and the store's summaries added
+them up. A payment posted in three rows read three times too high. They hold one answer's amount now (`ema_ledger.KEEP_RULE` 6), so the
+summaries are made once more from the posting ledger: a minute or less on a year and a half of postings, on the server. Nothing has to be
+read or uploaded again. An item that only EMA shows can be worth less afterwards, where its amount had come from that sum. Meta
+`ema:keep_rule` says by which rule the summaries were made. To make them again by hand, on the server:
+`python -m remitwatch.cli ema-reports --summarize`.
 
 **The Data tab says "The self-checks could not be read just now"** in "Running on its own" while the other panels show.
 The stored self-check summary could not be read; the error is logged under the step `ops:selfcheck` with its stack.

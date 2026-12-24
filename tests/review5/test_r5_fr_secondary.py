@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from frh import LIVE, REL, act, add_to, base, brief, build_store, clean_visits, clm, copy_db, detect, owed, sv  # noqa: E402
+from frh import LIVE, REL, act, add_to, base, bill, brief, build_store, clean_visits, clm, copy_db, detect, owed, sv  # noqa: E402
 
 
 def medicare_base(tmp_path):
@@ -62,8 +62,9 @@ def test_commercial_secondary_denies_a_visit_the_primary_put_to_the_deductible(t
 
 
 def test_control_supplement_denial_after_medicare_paid_part_of_the_claim(tmp_path):
-    """Control: Medicare paid the 17000 ($48) and put the visit to the deductible; both releases leave the supplement's
-    whole-claim denial off the list (live because the claim id was paid)."""
+    """Medicare paid the 17000 ($48) and put the visit to the deductible. The live release of then left the supplement's whole-claim denial off the
+    list, because the claim id was paid. Since the release of 23 Dec 2026 a second payer's refusal of the share the first one left is listed: the
+    deductible, $76.15. The 17000's own share is asked for by nobody: the supplement says the claim is not its to pay, and Medicare paid it."""
     medicare_base(tmp_path)
     db = str(tmp_path / "s.sqlite")
     pfx = "CB0000992"
@@ -78,7 +79,8 @@ def test_control_supplement_denial_after_medicare_paid_part_of_the_claim(tmp_pat
     rel = detect(REL, rel_db, "rel-1", "2026-02-10T09:00:00+00:00")
     brief("live", live, pfx)
     brief("release", rel, pfx)
-    assert owed(rel, pfx) == owed(live, pfx) == (0, 0)
+    assert owed(live, pfx) == (0, 0) and owed(rel, pfx) == (2, 7615)
+    assert {r["procedure_code"]: r["shortfall_cents"] for r in bill(rel, pfx)} == {"99213": 7615, "17000": 0}
 
 
 def test_supplement_claim_level_denial_after_medicare_paid(tmp_path):

@@ -81,7 +81,7 @@ function pvForgetCalc(){
 // the pages it opens: each one's title while it is locked, and why it is the owner's
 const PV_PAGES = {providers: ['What each clinician is doing', 'This tab compares named clinicians, so it is kept for the owner.'],
   calculator: ['Collections calculator', "This tab shows a named clinician's money, so it is kept for the owner."],
-  insurers: ['Insurers', 'This page shows what each insurer pays you and what each clinician is paid, so it is kept for the owner.']};
+  insurers: ['Insurers', 'The averages below are open to everyone who signs in. What each plan pays you for each code, and what each clinician is paid, is kept for the owner.']};
 const OWNER_TABS = Object.keys(PV_PAGES);
 function pvKeyUi(){ const b = document.getElementById('lockBtn'); if(b) b.style.display = state.ownerKey ? '' : 'none'; }       // a Lock button on every tab while the password is held
 function pvArmIdle(){        // any tab can show what the password opened (lines billed by provider on Who and what), so the timer redraws whatever is showing
@@ -103,7 +103,7 @@ function pvUnlockForm(v, message){
   v.innerHTML = `<div class="panel pv-unlock"><h2>${title}</h2>
     <div class="note">${why} Type the owner's password to open it. The page keeps it in memory only. Pressing Lock, leaving, reloading or closing the page closes it again, and so does half an hour without use. If the browser offers to save the password, say never.</div>
     <form id="pvUnlock" class="filters"><input id="pvKey" type="password" autocomplete="one-time-code" data-1p-ignore data-lpignore="true" data-form-type="other" aria-label="owner's password" placeholder="owner's password"> <button class="primary">Open</button></form>
-    ${message ? `<div class="small sev-medium">${esc(message)}</div>` : ''}</div>`;
+    ${message ? `<div class="small sev-medium">${esc(message)}</div>` : ''}</div>${state.tab === 'insurers' && typeof rbUnder === 'function' ? rbUnder('locked') : ''}`;
   v.querySelector('#pvUnlock').onsubmit = e => {
     e.preventDefault();
     const key = v.querySelector('#pvKey').value;
@@ -117,6 +117,7 @@ function pvUnlockForm(v, message){
       err => { pvForget(); if(OWNER_TABS.includes(state.tab) && v.isConnected) pvUnlockForm(v, err.message); });
   };
   v.querySelector('#pvKey').focus();
+  if(state.tab === 'insurers' && typeof rbLand === 'function') rbLand();
 }
 
 /* ------------------------------------------------------------------ loading */

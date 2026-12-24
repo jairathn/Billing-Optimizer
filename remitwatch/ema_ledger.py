@@ -1290,8 +1290,8 @@ def sync_catalog(store: Any, ledger: Ledger, file_ids: Iterable[str] | None = No
 # EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once. "4":
 # the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026).
 # "5": the patient's payment is tied to the one claim line of the day and code that stands, never held back by a line EMA
-# took the charge of
-KEEP_RULE = "5"
+# took the charge of. "6": a line's allowed amount is one answer's (allowed_standing), never every posting row's added
+KEEP_RULE = "6"
 KEEP_RULES = ("nonroutine", "no835", "unmapped", "on_ar", "open_status", "second_payer")
 
 
@@ -1402,6 +1402,111 @@ def _insert_select(conn: sqlite3.Connection, target: str, exprs: dict, tail: str
 
 
 # -------------------------------------------------------------------------------------------------------------- Part A
+def allowed_standing(answers: Iterable[tuple], units: Any = 1, charge: Any = 0) -> int:
+    """What one payer allowed on a claim line, in cents, from its postings there: `answers` holds (day posted, allowed amount,
+    how many of the rows naming it are answers: a payment, or a $0 answer under a check; the insurance money on them; how many
+    of those rows bring insurance money).
+
+    EMA repeats an answer's allowed amount on every row it posts of it (the payment, the contractual write-down, the
+    deductible), so the rows of a day that name one amount are one answer, never their sum. (The charge's own row repeats it
+    too, on the day the charge was entered: _allowed_amounts leaves it out, or it is one answer more.) An amount below zero is a
+    reversal: it takes back the newest answer of that amount still standing, one of an earlier day before one of its own,
+    and where none has that amount, its own part of the newest. An amount repeated above zero on the posting that takes the
+    last of the payer's money back, or the last of that answer's, is that answer taken back too. One repeated on a posting that
+    brings no money is that answer said again, the newest now. What stands is the payer's newest answer: a payer that
+    answers again replaces what it said before (the largest, where one day holds two: its rows carry no order). A line of
+    two or more units (two lesions of one code) can have an answer for each: those that brought insurance money are added
+    while the line's charge holds them (as ema_checks.FIRST_ALLOWED_SQL reads them). 0 where nothing the payer allowed stands."""
+    stand: list[list] = []          # [day, amount, how many answers of it, how many brought money, that money], the newest last
+    by_day: dict[str, list] = {}
+    for day, cents, n, money, paying in answers:
+        by_day.setdefault(str(day or ""), []).append((int(cents or 0), int(n or 0), int(money or 0), int(paying or 0)))
+
+    def taken(c: int, n: int, money: int, before: str | None) -> bool:
+        """Take back `n` answers of this amount: the newest standing, of a day before `before` where one is named."""
+        hit = next((a for a in reversed(stand) if abs(a[1] - c) <= 1 and (before is None or a[0] < before)), None)
+        if hit is None:
+            return False
+        hit[2] -= n
+        hit[3] = min(hit[2], hit[3] - (n if money < 0 else 0))
+        if hit[2] <= 0:
+            stand.remove(hit)
+        return True
+    held = 0                        # the payer's insurance money on the line so far
+    for day in sorted(by_day):
+        rows = sorted(by_day[day])
+        money = sum(r[2] for r in rows)
+        held += money
+        said = any(r[0] > 0 and r[1] for r in rows)         # (beside an answer, a write-down that names another amount is none)
+        rows = [(c, max(1, n), m, paying) for c, n, m, paying in rows if n or c <= 0 or not said]
+        gone = money < 0 and held <= 0 and not any(r[2] > 0 for r in rows)
+        # (beside a reversal that names its amount below zero, the amount above zero is the new answer: a service sent to the deductible, say)
+        own = [r for r in rows if r[0] > 0 and not (gone and not any(x[0] < 0 for x in rows))]
+        late = [r for r in rows if r[0] and r not in own and not taken(abs(r[0]), r[1], r[2], day)]
+        for c, n, m, paying in own:
+            again = next((a for a in reversed(stand) if abs(a[1] - c) <= 1), None) if not paying else None
+            if again is None:
+                stand.append([day, c, n, paying, m])
+                continue
+            stand.remove(again)
+            again[0], again[4] = day, again[4] + m
+            if m >= 0 or again[4] > 0:
+                stand.append(again)
+        for c, n, m, _paying in late:
+            if not taken(abs(c), n, m, None) and c < 0 and stand and -c < stand[-1][1]:
+                stand[-1][1] += c
+    if not stand:
+        return 0
+    if int(abs(units or 1)) > 1 and sum(a[3] for a in stand) > 1:
+        every = sum(a[1] * a[3] for a in stand)
+        if every <= int(charge or 0):
+            return every
+    return stand[-1][1]
+
+
+def _allowed_amounts(conn: sqlite3.Connection) -> None:
+    """pa_alw (link, svc, cpt, allowed): what a payer allowed on each claim line (allowed_standing), the largest where two
+    payers answered it, never the two added. One pass over the ledger's rows that name an allowed amount or pay money (but
+    for the rows that only post a charge), grouped in the lines' own order, so nothing but the line at hand is in memory."""
+    x = conn.execute
+    x(f"CREATE TABLE {_W}.pa_alw (link INTEGER, svc TEXT, cpt TEXT, allowed INTEGER)")
+    cur = x(f"""SELECT p.link, p.svc, CAST(COALESCE(p.cpt, '') AS TEXT), COALESCE(p.payer, 0), p.posted, COALESCE(p.allowed, 0),
+                       SUM(CASE WHEN p.check_no IS NOT NULL OR COALESCE(p.ins_paid, 0) <> 0 THEN 1 ELSE 0 END),
+                       SUM(COALESCE(p.ins_paid, 0)), SUM(CASE WHEN COALESCE(p.ins_paid, 0) > 0 THEN 1 ELSE 0 END)
+                FROM {_L}.postings p WHERE p.link IS NOT NULL AND (COALESCE(p.allowed, 0) <> 0 OR COALESCE(p.ins_paid, 0) <> 0)
+                  AND NOT (COALESCE(p.charges, 0) <> 0 AND COALESCE(p.ins_paid, 0) = 0 AND p.check_no IS NULL AND p.grp IS NULL)
+                GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6""")
+    line, payers = None, {}
+    out: list[tuple] = []
+
+    def close() -> None:
+        if line is None or not any(a[1] for v in payers.values() for a in v):
+            return
+        units = charge = None
+        if any(sum(a[4] for a in v) > 1 for v in payers.values()):
+            # more than one answer that brought money: whether each is a unit's own is asked of the line's units and charge
+            units, charge = x(f"SELECT COALESCE(units_c, units_m), charges FROM {_W}.pa_agg WHERE link = ? AND svc = ? AND cpt = ?",
+                              line).fetchone() or (None, None)
+        best = max(allowed_standing(v, units, charge) for v in payers.values())
+        if best > 0:
+            out.append((*line, best))
+    while True:
+        rows = cur.fetchmany(STAGE_BATCH)
+        for link, svc, cpt, payer, posted, cents, n, money, paying in rows:
+            if (link, svc, cpt) != line:
+                close()
+                line, payers = (link, svc, cpt), {}
+            payers.setdefault(payer, []).append((posted, cents, n, money, paying))
+        if not rows:
+            close()
+        if out:
+            conn.executemany(f"INSERT INTO {_W}.pa_alw (link, svc, cpt, allowed) VALUES (?,?,?,?)", out)
+            out.clear()
+        if not rows:
+            break
+    x(f"CREATE UNIQUE INDEX {_W}.ix_pa_alw ON pa_alw(link, svc, cpt)")
+
+
 def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
     """Part A: summaries of the whole ledger into the work database (nothing in the store changes here)."""
     t0 = time.time()
@@ -1496,13 +1601,8 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
             AND p.posted > l.denial_first_posted AND p.posted > p.svc AND COALESCE(p.pat_paid, 0) <> 0
           GROUP BY j.link, j.svc, j.cpt""")
     x(f"CREATE UNIQUE INDEX {W}.ix_pa_pad ON pa_pad(link, svc, cpt)")
-    # EMA's allowed amount: the largest net allowed of one payer (a second payer's allowed is not added)
-    x(f"""CREATE TABLE {W}.pa_alw AS SELECT CAST(link AS INTEGER) AS link, CAST(svc AS TEXT) AS svc, CAST(cpt AS TEXT) AS cpt,
-              MAX(a) AS allowed FROM (
-              SELECT p.link AS link, p.svc AS svc, {cpt} AS cpt, p.payer AS payer, SUM(p.allowed) AS a
-              FROM {L}.postings p WHERE p.link IS NOT NULL AND COALESCE(p.allowed, 0) <> 0 GROUP BY 1, 2, 3, 4)
-          GROUP BY link, svc, cpt""")
-    x(f"CREATE UNIQUE INDEX {W}.ix_pa_alw ON pa_alw(link, svc, cpt)")
+    # EMA's allowed amount: one payer's newest answer still standing (_allowed_amounts)
+    _allowed_amounts(conn)
     # the lines, in ema_lines' layout
     x(f"CREATE TABLE {W}.pa_full AS SELECT * FROM main.ema_lines WHERE 0")
     n_lines = _insert_select(conn, f"{W}.pa_full", {

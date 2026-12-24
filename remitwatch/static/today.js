@@ -853,7 +853,7 @@ async function winsTab(v){
 const MORE_PAGES = [
   ['overview','Overview','Every finding by category, month and payer, including money past its filing window.'],
   ['explorer','Who & what','Count any finding by payer, clinician, code, plan or month.'],
-  ['payers','Payers & rates','Findings and dollars by payer and by clinician.'],
+  ['payers','Findings by payer and clinician','How many findings each has, and their dollars: open, expired and for the owner.'],
   ['alerts','Alerts','Payers behaving differently from their own past, new and acknowledged.'],
   ['progress','Progress','What came back on listed items, worked or not, and what is being worked.', 'mid-only'],
   ['data','Data','Whether the numbers can be trusted, and who fixes what.', 'mid-only'],

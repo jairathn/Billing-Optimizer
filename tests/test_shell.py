@@ -50,7 +50,7 @@ def test_every_route_of_the_app_has_a_place_and_a_name():
     work = next(it for g in groups for it in g["items"] if it.get("tab") == "worklist")
     assert [s["tab"] for s in work["sub"]] == ["denials", "bundling", "downcoding", "contracts", "fees"]
     owner = next(g for g in groups if g.get("label") == "Owner")
-    assert [it["tab"] for it in owner["items"]] == ["policy", "insurers", "providers", "calculator"] and owner["lock"]   # policy moved to Owner
+    assert [it["tab"] for it in owner["items"]] == ["policy", "providers", "calculator"] and owner["lock"]   # policy moved to Owner
     lock = re.search(r'<button id="lockBtn"[^>]*title="([^"]*)"', read("shell.js")).group(1)       # it names every page it closes
     assert "Insurers, the Providers and Calculator tabs and lines billed by provider close again" in lock
     settings = next(g for g in groups if g.get("label") == "Settings")

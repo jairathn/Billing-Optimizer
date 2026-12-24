@@ -14,6 +14,9 @@ RESUMED            a payer went quiet for the whole baseline period and has star
 NEW_BEHAVIOR       a payer and signal combination never seen before
 PROVIDER_TARGETED  one provider is downcoded by a payer far more often than the rest of the practice
 RATE_CUT           a payer's usual allowed amount for a code dropped
+RATE_RISE          a payer's usual allowed amount for a code rose (for information)
+NEW_PLAN           a plan with 11 patients or more began to pay in the last three months (for information; on the server, where the
+                   insurer map is: remitwatch.insurer_moves)
 NEW_REASON_CODE    a payer started using an adjustment reason code it never used before
 DEADLINE           open appealable money that reaches its filing deadline in the next 30 days (one alert per payer per week)
 STALE_FEED         no new remittance files have arrived
@@ -36,7 +39,9 @@ DENIAL_PATTERN, CREDENTIALING, CLINICIAN_BELOW_GROUP, BATCH_REPROCESSED, PATTERN
 SELF_REPAIR_FAILED a self-repair rule ran out of attempts (remitwatch.repair): what failed, where, what was tried, the next step
 
 An alert keeps one row for as long as the condition holds. When the condition
-ends it is marked cleared, and if it comes back it is raised again as new.
+ends it is marked cleared, and if it comes back it is raised again as new. (The
+three kinds of ONCE tell one change: the same change comes back as it was left,
+and only another one is new.)
 Notifications (email and an optional webhook) contain payer names, counts and
 dollars only.
 
@@ -99,6 +104,14 @@ SHORT_BEFORE = ("signal <> 'BUNDLED_IN_PART' AND COALESCE(shortfall_cents, 0) >=
 # the price for PAs and NPs where only the claim as sent names the clinician: only a comparison they read whole counts those
 UNIT_RULES = (2, 15)
 UNITS_BEFORE = "COALESCE(evidence, '') NOT LIKE '%\"units_billed\"%' AND COALESCE(evidence, '') NOT LIKE '%\"clinician_by_837\"%'"
+
+
+# The alerts whose news is one change (a price's, a plan's first payment): the same one is never told twice, also where its alert had ended and
+# comes back (AlertEngine._named, run). What the insurer map or two moving windows say can waver from one run to the next
+ONCE = ("RATE_CUT", "RATE_RISE", "NEW_PLAN")
+MOST_TOLD = 200         # the changes of one payer an alert remembers
+PAID_WITHIN = 120       # days: the first visit at a new amount is no longer than this before the first payment at it
+CHECK_CHARGE = "A good moment to check that your own charge for these codes is still above the new amount, so that it does not hold the payment down."
 
 
 def _rules_of(version) -> tuple:
@@ -206,6 +219,18 @@ def _when(value: Any) -> str:
     v = str(value or "")
     d = practice_date(v) if "T" in v else v[:10]
     return day(d) if d and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else v
+
+def _month(month: str | None) -> str:
+    """'Oct 2026' of 2026-10."""
+    return date.fromisoformat(f"{month}-01").strftime("%b %Y") if month else "an earlier month"
+
+
+def _three(names: list[str]) -> str:
+    """At most three names, each once, and how many more there are (a name several share stands for all of those)."""
+    named = list(dict.fromkeys(names))[:3]
+    more = sum(name not in named for name in names)
+    return f"{', '.join(named)} and {more} more" if more else _and(named)
+
 
 def _and(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
@@ -597,37 +622,42 @@ class AlertEngine:
         a = self.active[_aid("SWING", "swing", after["run_id"])]
         a["window_start"], a["window_end"] = before["started_at"], after["started_at"]       # the two runs, not a payment window
 
-    def rate_cut_rule(self) -> None:
+    def rate_rule(self) -> None:
+        """RATE_CUT and RATE_RISE, one rule both ways: a payer's usual allowed amount for a code in the last 60 days of payments, against the 180
+        days before them. The amount since was at most half as common before. One alert a payer and way, with every code that moved so. A rise asks
+        for no work, so it is for information."""
+        from .insurer_map import is_surgical
+        from .insurer_moves import about_half
         recent_start = _shift(self.asof, -60)
         base_start = _shift(recent_start, -180)
         recent: dict[tuple, Counter] = defaultdict(Counter)
         base: dict[tuple, Counter] = defaultdict(Counter)
-        first_seen: dict[tuple, str] = {}
+        paid: dict[tuple, list[tuple]] = defaultdict(list)
         kinds: dict[str, str] = {}
         for r in self.conn.execute("SELECT * FROM rate_points WHERE day > ? AND day <= ?", (base_start, self.asof)):
             key = (r["payer_group"], r["code"], r["tier"], r["pos_class"])
             kinds[r["payer_group"]] = r["payer_kind"]
-            if r["day"] > recent_start:
-                recent[key][r["allowed_cents"]] += r["n"]
-                fk = key + (r["allowed_cents"],)
-                if r["day"] < first_seen.get(fk, "9999"):
-                    first_seen[fk] = r["day"]
-            else:
-                base[key][r["allowed_cents"]] += r["n"]
-        cuts: dict[str, list[dict]] = defaultdict(list)
+            (recent if r["day"] > recent_start else base)[key][r["allowed_cents"]] += r["n"]
+            paid[key].append((r["day"], r["allowed_cents"], r["n"]))
+        moved: dict[tuple[str, bool], list[dict]] = defaultdict(list)       # (payer, whether down) -> the codes
         for key, cnt in recent.items():
             n_r, n_b = sum(cnt.values()), sum(base[key].values())
             if n_r < 12 or n_b < 30:
                 continue
             mode_r, share_r = cnt.most_common(1)[0][0], cnt.most_common(1)[0][1] / n_r
             mode_b, share_b = base[key].most_common(1)[0][0], base[key].most_common(1)[0][1] / n_b
-            if share_r < 0.5 or share_b < 0.5 or mode_r >= mode_b * 0.98:
+            if share_r < 0.5 or share_b < 0.5 or mode_b <= 0 or mode_b * 0.98 <= mode_r <= mode_b * 1.02:
+                continue
+            if 2 * base[key][mode_r] / n_b > share_r:       # two amounts side by side, for two products or two clinicians, change places by chance
                 continue
             payer, code, tier, pos = key
-            cuts[payer].append({"code": code, "tier": tier, "pos_class": pos, "old_cents": mode_b, "new_cents": mode_r,
-                                "pct": round(mode_r / mode_b - 1, 4), "since": first_seen.get(key + (mode_r,), recent_start),
-                                "recent_lines": n_r, "baseline_lines": n_b, "annual_cents": int((mode_b - mode_r) * (n_r + n_b) * 365 / 240)})
-        for payer, items in cuts.items():
+            if is_surgical(code) and about_half(*sorted((mode_r, mode_b))):     # second procedures of the day: the map, which knows of the others, tells a real one
+                continue
+            moved[payer, mode_r < mode_b].append({
+                "code": code, "tier": tier, "pos_class": pos, "old_cents": mode_b, "new_cents": mode_r, "pct": round(mode_r / mode_b - 1, 4),
+                "since": self._since(code, paid[key], mode_r, recent_start), "recent_lines": n_r, "baseline_lines": n_b,
+                "annual_cents": int(abs(mode_b - mode_r) * (n_r + n_b) * 365 / 240)})
+        for (payer, down), items in moved.items():
             annual = sum(i["annual_cents"] for i in items)
             if annual < 25000:
                 continue
@@ -635,16 +665,101 @@ class AlertEngine:
             since = min(i["since"] for i in items)
             follows_medicare = kinds.get(payer) in ("medicare", "medicare_advantage", "medicaid") and since[5:7] == "01"
             codes = sorted({i["code"] for i in items})
-            lo, hi = min(i["pct"] for i in items), max(i["pct"] for i in items)
-            span = f"{-hi:.0%} to {-lo:.0%}" if round(lo, 2) != round(hi, 2) else f"{-lo:.0%}"
+            least, most = min(abs(i["pct"]) for i in items), max(abs(i["pct"]) for i in items)
+            span = f"{least:.0%} to {most:.0%}" if round(least, 2) != round(most, 2) else f"{most:.0%}"
             shown = "; ".join(f"{i['code']} ${i['old_cents']/100:.2f} to ${i['new_cents']/100:.2f}" for i in items[:4])
-            self._raise("RATE_CUT", "info" if follows_medicare else ("high" if annual >= 500000 else "medium"),
-                        f"{payer} cut its usual allowed amount on {len(codes)} code{'s' if len(codes) != 1 else ''} by {span} from about {_when(since)} "
-                        f"({shown}), roughly {money(annual)} a year at current volume",
-                        {"codes": items, "since": since, "annual_cents": annual,
-                         "note": "January changes at Medicare-based payers usually follow the fee schedule update." if follows_medicare else
-                                 "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."},
-                        payer, "rate", None, None, None, sum(i["recent_lines"] for i in items), annual)
+            what = (f"its usual allowed amount on {len(codes)} code{'s' if len(codes) != 1 else ''} by {span} from about {_when(since)} "
+                    f"({shown}), roughly {money(annual)} a year")
+            medicares = "January changes at Medicare-based payers usually follow the fee schedule update."
+            detail = {"codes": items, "since": since, "annual_cents": annual}
+            rest = (payer, "rate", None, None, None, sum(i["recent_lines"] for i in items), annual)
+            plans = self._plans_moved(payer, items, down)
+            if down:
+                self._raise("RATE_CUT", "info" if follows_medicare else ("high" if annual >= 500000 else "medium"),
+                            f"{payer} cut {what} at current volume{plans}",
+                            detail | {"note": medicares if follows_medicare else
+                                      "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."}
+                            | self._named("RATE_CUT", (payer, "rate", None), items), *rest)
+            else:
+                self._raise("RATE_RISE", "info", f"{payer} raised {what} more at current volume{plans}",
+                            detail | {"note": f"{medicares} {CHECK_CHARGE}" if follows_medicare else CHECK_CHARGE}
+                            | self._named("RATE_RISE", (payer, "rate", None), items), *rest)
+
+    @staticmethod
+    def _since(code: str, paid: list[tuple], now: int, recent_start: str) -> str:
+        """The day of the first payment at a new amount. Where the payments fall into those before it and those since (insurer_moves), it is that day,
+        whatever part of them the two windows still hold; else the first one of the last 60 days."""
+        from .insurer_map import _same_price, is_surgical
+        from .insurer_moves import changes
+        got = changes(((day, per) for day, per, n in paid for _ in range(n)), is_surgical(code))
+        return next((m.day for m in reversed(got) if _same_price(m.now, now)), None) or min(day for day, per, _n in paid if per == now and day > recent_start)
+
+    def _named(self, kind: str, key: tuple, items: list[dict]) -> dict:
+        """What keeps the change of a price from being news twice: every change this alert has told, now or before it last ended, and the 'mail'
+        figure, which is another one only when a change is added (_mail_again, run). The same change: the same code and the same amount since,
+        from a day no later than the last this alert looked at."""
+        from .insurer_map import _same_price
+        prev = self.conn.execute("SELECT detail, window_end FROM alerts WHERE alert_id = ?", (_aid(kind, *key),)).fetchone()
+        told, until = (_detail(prev["detail"]).get("told") or [], prev["window_end"] or "") if prev else ([], "")
+        way = ("code", "tier", "pos_class")
+        added = [{k: i[k] for k in (*way, "new_cents", "since")} for i in items
+                 if not any(all(t[k] == i[k] for k in way) and _same_price(t["new_cents"], i["new_cents"]) and i["since"] <= until for t in told)]
+        told = told[-MOST_TOLD:] + added if added else told
+        return {"told": told, "mail": _aid(*(t[k] for t in told for k in t))}
+
+    def _map(self) -> bool:
+        """Whether the insurer map is on file, with its part of moves and new plans (the serverless site has none)."""
+        from . import insurer_map
+        return bool(insurer_map.info(self.conn)) and len(self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('imap_moves', 'imap_new_plans')").fetchall()) == 2
+
+    def _plans_moved(self, payer: str, items: list[dict], down: bool) -> str:
+        """The plans behind a payer's change, the most allowed first: those it was seen at (the same code at the same amount since, from a visit not
+        long before the first payment), else all of that payer's. In the app's own words, as the sheet for an insurer has them: an alert is mailed,
+        so never by a name the practice gave a plan, nor by a '#' label."""
+        try:
+            if not self._map():
+                return ""
+            from .insurer_map import _same_price
+            from .insurer_map_read import _plain
+            from .insurer_moves import told
+            plans = self.conn.execute("""SELECT p.plan_id, p.name, p.short_name FROM imap_plans p JOIN imap_lists l ON l.list_id = p.list_id
+                                         LEFT JOIN imap_uses u ON u.plan_id = p.plan_id WHERE l.base = ? AND p.fold = ''
+                                         GROUP BY p.plan_id, p.name, p.short_name ORDER BY SUM(u.year_allowed_cents) DESC, p.name""", (payer,)).fetchall()
+            of = {r["cell_id"]: r for r in self.conn.execute("SELECT cell_id, plan_id, code FROM imap_cells WHERE cell_id IN (SELECT cell_id FROM imap_moves)")}
+            at = {of[m["cell_id"]]["plan_id"] for m in told(self.conn) if (m["now_cents"] < m["before_cents"]) == down and any(
+                      i["code"] == of[m["cell_id"]]["code"] and _same_price(i["new_cents"], m["now_cents"]) and m["day"] >= _shift(i["since"], -PAID_WITHIN)
+                      for i in items)}
+        except sqlite3.Error as exc:            # (the alert stands without its plans' names)
+            from . import runlog
+            runlog.caught(exc, "alerts:plans")
+            return ""
+        seen = [p for p in plans if p["plan_id"] in at]
+        named = [_plain(p["name"], p["short_name"]) for p in seen or plans]
+        s = "s" if len(named) > 1 else ""
+        return (f". Seen at the plan{s} " if seen else f". Plan{s} of this payer: ") + _three(named) if named else ""
+
+    def new_plan_rule(self) -> None:
+        """NEW_PLAN: a plan whose first payment is of the last three months, as the insurer map has them (insurer_moves; none under 11 patients, and
+        none where the file goes back less than a year). Told once: its key stays when its price list or its name changes."""
+        from . import insurer_map
+        try:
+            plans = self.conn.execute("""SELECT p.plan_key, p.name, p.insurer, p.patients, n.first_month, n.was_patients, n.insurer_new, w.name was
+                                         FROM imap_new_plans n JOIN imap_plans p ON p.plan_id = n.plan_id
+                                         LEFT JOIN imap_plans w ON w.plan_id = n.was_plan_id""").fetchall() if self._map() else []
+            until = (insurer_map.info(self.conn)["months"] or {}).get("to") if plans else None
+        except sqlite3.Error as exc:            # (the other alerts stand; this one is as it was left once the tables can be read)
+            from . import runlog
+            runlog.caught(exc, "alerts:new_plans")
+            return
+        for p in plans:
+            before = f"{p['was_patients']} of them were on {p['was']} before, so it may be that plan under a new name" if p["was"] else \
+                f"Nothing from {p['insurer']} is on file before that month" if p["insurer_new"] else "It may be a plan you know under a new name"
+            since = "are on it so far" if until and p["first_month"] > until else f"were on it by the end of {_month(until)}"
+            self._raise("NEW_PLAN", "info", f"New plan: {p['name']}. Its first payment came in {_month(p['first_month'])}, and {p['patients']} patients "
+                        f"{since}. {before}",
+                        {"note": "If you know it, give it that name on the Insurers page. If you have a contract with it, check what it pays there.",
+                         "mail": p["plan_key"]}, p["insurer"], None, None, None, None, p["patients"], None, key=(p["plan_key"],))
 
     def new_code_rule(self) -> None:
         seen: dict[tuple, list] = {}
@@ -741,7 +856,8 @@ class AlertEngine:
             self.ramp_rules()
             self.rising_rule()
             self.provider_rule()
-            self.rate_cut_rule()
+            self.rate_rule()
+            self.new_plan_rule()
             self.new_code_rule()
             self.deadline_rule()
             self.swing_rule()
@@ -801,7 +917,12 @@ class AlertEngine:
         new_ids = []
         for aid, a in self.active.items():
             prev = existing.get(aid)
-            if prev and prev["status"] != "cleared":
+            # news that was told before its alert ended: it stands again as it was left, mailed or not, acknowledged or not
+            back = prev and prev["status"] == "cleared" and a["kind"] in ONCE and mail_token(prev["detail"]) == mail_token(a["detail"]) is not None
+            if back:
+                new_ids.append(aid)             # (it is on the list again, so the serverless site has to make its copy again)
+                self.conn.execute("UPDATE alerts SET status = CASE WHEN acknowledged_at IS NULL THEN 'new' ELSE 'acknowledged' END WHERE alert_id = ?", (aid,))
+            if prev and (prev["status"] != "cleared" or back):
                 # an alert that names lines its mail did not (the weekly self-audit's, rerun mid-week: its 'mail' figure
                 # changed) is new again, so it is mailed again; otherwise it stands as it was mailed and acknowledged
                 again = ", status='new', notified_at=NULL, acknowledged_at=NULL" if _mail_again(prev.get("detail"), a["detail"]) else ""

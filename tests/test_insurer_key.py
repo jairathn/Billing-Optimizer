@@ -305,6 +305,27 @@ def test_the_contract_class_is_normalized_before_any_rule():
     assert len(one) == 1
 
 
+@pytest.mark.parametrize("seen, runs", [
+    ([(f"{k}4444-26", (k,)) for k in range(10, 15)], True),                                 # five numbers, each on a payment day of its own
+    ([(f"{k}4444-26", (k,)) for k in range(10, 14)], False),                                # four: too few to tell
+    ([(f"{k}4444-26", (10 + k % 4,)) for k in range(10, 30)], False),                       # twenty on four payment days: too few days
+    ([(f"{k}4444-26", (10 + k % 5,)) for k in range(10, 30)], True),                        # on five
+    ([(f"{k}4444-26", (k,)) for k in range(10, 19)] + [("994444-26", (11, 12))], True),     # nine of ten came once: a claim paid again
+    ([(f"{k}4444-26", (k,)) for k in range(10, 18)] + [("984444", (11, 12)), ("994444", (11, 12))], False),         # eight of ten
+    ([(f"{k}4444-26", (k, k + 1)) for k in range(10, 30)], False),                          # plans' own numbers: seen again
+    ([(f"OAK {w} PPO", (k,)) for k, w in enumerate("ABCDEFGHIJ")], False),                  # words, not numbers
+    ([(f"OAK {k} PPO", (k,)) for k in range(100, 110)], False),                             # a plan's name can hold a short number
+    ([(None, (k,)) for k in range(10, 30)], False),                                         # no class at all
+    ([], False)])
+def test_whose_contract_class_is_the_number_of_a_payment(seen, runs):
+    """A payer's numbers are those of its payments, not of its plans, where nine of ten came on one payment day only, on at least five days in
+    all. One payer's say nothing of another's."""
+    rows = [("OAK FUND", cc, f"2026-01-{day:02d}") for cc, days in seen for day in days]
+    others = [("ASH FUND", f"{k}4444", f"2026-01-{day:02d}") for k in range(10, 16) for day in (k, k + 1)]
+    assert ik.payment_numbers(rows + others) == ({"OAK FUND"} if runs else set())
+    assert ik.payment_numbers(reversed(others + rows + rows)) == ({"OAK FUND"} if runs else set())
+
+
 def test_the_employer_group_the_835s_before_sbr03_and_none_for_medicare_or_a_states_medicaid():
     x = p("ANTHEM", "12", None, GROUP, sbr03="G0000002")
     assert x.employer_label == ik.split_label("g", GROUP)

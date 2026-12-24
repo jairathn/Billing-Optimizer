@@ -109,6 +109,8 @@ PRODUCT_WORDS = ("PPO", "HMO", "POS", "EPO", "INDEMNITY", "SUPPLEMENT", "MEDSUPP
                  "RETIREE", "DUAL", "SNP", "GATED")
 NAME_MIN_PATIENTS = 10      # a value this many patients carry is a plan's, never one member's number
 NAME_MAX_CHARS = 50         # X12 allows a REF value 50 characters: a longer one is no product's name
+NUMBERS_MIN = 5             # numbers that came on so many payment days tell whether a payer numbers its payments there or its plans
+NUMBERS_ONCE = 0.9          # this share of them on one payment day only: its payments
 EMPLOYER_POOL_MIN = 5       # a group number this long names one employer plan across the payers of one family
 
 _SUPP = re.compile("|".join(SUPPLEMENT_WORDS))
@@ -364,6 +366,24 @@ def patients_per_cc(pairs: Iterable[tuple[str | None, str | None]]) -> dict[str,
         if n and who:
             seen.setdefault(n, set()).add(who)
     return {k: len(v) for k, v in seen.items()}
+
+
+def payment_numbers(seen: Iterable[tuple[str | None, str | None, str | None]]) -> set[str]:
+    """The payers whose numbers in the place of a contract class are those of their payments or claims, never a plan's. `seen`: the payer's name,
+    the class and the payment day, of every line or claim. A plan's number comes again with the next payment; these come on one payment day only,
+    all but one in ten (a claim answered again keeps its number). Told once they came on NUMBERS_MIN days, and never by a class in words."""
+    days: dict[str, dict[str, set]] = {}
+    for payer, cc, day in set(seen):
+        n = normalize_cc(cc)
+        if payer and n and is_number(n):
+            days.setdefault(payer, {}).setdefault(n, set()).add(day)
+    return {payer for payer, of in days.items() if len(set().union(*of.values())) >= NUMBERS_MIN
+            and sum(len(d) == 1 for d in of.values()) >= NUMBERS_ONCE * len(of)}
+
+
+def is_number(cc: str | None) -> bool:
+    """Whether a class (normalize_cc) is a number rather than a name: no plan is named with four digits in a row."""
+    return bool(cc and _DIGIT_RUN.search(cc))
 
 
 # ------------------------------------------------------------------------------------------------------------ schedules

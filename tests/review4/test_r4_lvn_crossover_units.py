@@ -17,7 +17,9 @@ def medicare_base(tmp_path):
 def test_supplement_denies_the_crossover_of_a_visit_medicare_put_to_the_deductible(tmp_path):
     """January: Medicare (primary, status 19, crossed over) puts the 99213 to the Part B deductible (PR-1, paid $0) and
     pays 17000 ($48, PR-2 $12). The supplemental plan's coverage had ended: it denies the crossover as a whole (status 4,
-    CO-27). Medicare decided both lines; the patient owes the deductible and coinsurance. Nothing is owed by an insurer."""
+    CO-27). Medicare decided both lines. The live release of then listed neither. Since the release of 23 Dec 2026 a second payer's refusal of the
+    share the first one left is listed, so that a person looks at it once: the deductible, $76.15 (was the coverage really over, or is it the
+    patient's now?). The 17000 was paid by Medicare and the supplement says it is not its to pay: nothing is asked for."""
     medicare_base(tmp_path)
     add(tmp_path, [clm("CB0000930C017", "19", "306.66", "48.00",
                        sv("99213", "156.66", "0.00", cas="CAS*PR*1*76.15~CAS*CO*45*80.51~", allowed="76.15")
@@ -30,7 +32,9 @@ def test_supplement_denies_the_crossover_of_a_visit_medicare_put_to_the_deductib
     show("live", live)
     show("release", rel)
     print("live owed:", money(live), " release owed:", money(rel))
-    assert money(rel) == money(live), "the release lists the supplement's denial of a deductible visit as money never paid"
+    assert money(live) == (0, 0) and money(rel) == (2, 7615)
+    assert {r["procedure_code"]: r["shortfall_cents"] for r in rel if r["signal"].startswith("DENIED") and r["patient_control_number"].startswith("CB0000930")} == \
+        {"99213": 7615, "17000": 0}
 
 
 def test_corrected_claim_with_the_units_fixed_stays_open(tmp_path):

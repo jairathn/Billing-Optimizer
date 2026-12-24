@@ -39,7 +39,7 @@ from fastapi.staticfiles import StaticFiles
 import asyncio
 from contextvars import ContextVar
 
-from . import __version__, flags, runlog, runtime
+from . import __version__, contract_questions, flags, runlog, runtime
 from .actions import STATUSES, apply_alert_ack, apply_status
 from .codes import CARC, RARC, SERVICE_FAMILIES, member_core, member_number
 from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
@@ -2013,14 +2013,16 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
              ema_outcome: Optional[str] = Query(None, max_length=200), source: Optional[str] = Query(None, max_length=20),
              owner_last: int = Query(0, ge=0, le=1), owner: Optional[str] = Query(None, pattern="^(only|out)?$"),
              pattern: Optional[str] = Query(None, max_length=1000), family: Optional[str] = None, flag: Optional[str] = None,
-             flags_last: int = Query(0, ge=0, le=1), figure: Optional[str] = None,
+             flags_last: int = Query(0, ge=0, le=1), figure: Optional[str] = None, questions: Optional[str] = Query(None, max_length=4000),
              request: Request = None, _: str = Depends(require_auth)):
     """A list. sort: likely (the default the pages open on: remitwatch.flags, the likeliest win first, then dollars, then the
     day due; flagged items last), value, shortfall, deadline, payer_money, payer, date, paid, sent. owner_last: the owner's
     work after every item a biller works; flags_last: flagged items after every unflagged one in any order (Today's plan
     lists). flag: the flags filter (remitwatch.flags). figure: the items one figure of Who & what or Payers & rates counts
-    (_figure_sql); the answer's `parts` then split the list's total as those pages do. Each item carries its flags, its one
-    press and its chance in words."""
+    (_figure_sql); the answer's `parts` then split the list's total as those pages do. questions (with owner_last): the
+    contract questions leave the rows and come as groups, one for each price list and kind of question
+    (remitwatch.contract_questions): 'shut', 'all' with their items, or the keys of the groups to open. Every total stays what
+    it is. Each item carries its flags, its one press and its chance in words."""
     w, params = _filters(signal, category, payer, year, status, severity, actionable, _search_text(request, q), provider, code, deadline, handling,
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
                          source=source, owner=owner or None, pattern=pattern, family=family, flag=flag, figure=figure)
@@ -2070,8 +2072,16 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
         order = f"({own}), " + order
     order_params = (due_params * 2 + [_day(0)] + due_params) if by_due in order else []
     total = one(f"SELECT COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings{w}", tuple(params))
-    data = _with_skin(_with_patient(rows(f"SELECT {_finding_cols()} FROM findings{w} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
-                                         tuple(params) + tuple(order_params) + (limit, offset))))
+    groups, opened, listed = None, [], w
+    if questions and owner_last:
+        conn = db()
+        try:
+            groups, opened, listed = contract_questions.of_list(conn, w, tuple(params) + tuple(order_params), order, questions, _finding_cols())
+        finally:
+            conn.close()
+    data = rows(f"SELECT {_finding_cols()} FROM findings{listed} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
+                tuple(params) + tuple(order_params) + (limit, offset))
+    shown, data = len(data), _with_skin(_with_patient(data + opened))
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
     _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
@@ -2081,7 +2091,9 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
         r["owner_work"] = r.get("signal") in OWNER_WORK_SIGNALS        # the page draws it under "For the owner"
     cents = (total["shortfall_cents"] or 0) + delta if total["n"] else total["shortfall_cents"]
-    out = {"total": total["n"], "shortfall_cents": cents, "items": data}
+    out = {"total": total["n"], "shortfall_cents": cents, "items": data[:shown]}
+    if groups is not None:
+        out.update(contract_questions.answer(groups, data[shown:], total["n"]))
     if figure:
         out["parts"] = _figure_split(figure, w, params)
     billers = f"{w}{' AND' if w else ' WHERE'} NOT {own}"
@@ -8437,3 +8449,6 @@ from . import api_chat  # noqa: E402  (Ask: questions about the data, answered f
 app.include_router(api_chat.router)
 from . import api_insurers  # noqa: E402  (the Insurers page: what each insurer and plan pays, remitwatch/insurer_map_read.py)
 app.include_router(api_insurers.router)
+
+from . import api_contracts  # noqa: E402  (its contracts: the prices agreed with an insurer, remitwatch/contracts.py)
+app.include_router(api_contracts.router)

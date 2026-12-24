@@ -8,9 +8,10 @@ figures (what RemitWatch's work brought back, by payer, finding type, action and
 pages' tools are modules of their own, registered in TOOL_MODULES below: Today, the Data tab and the Alerts page
 (ask_status); one item in full, a payer's rules and the Providers tab's clinician figures (ask_items: for everyone signed
 in, since Ask is not locked to the owner, the owner's decision of 7 Dec 2026, though the Providers tab itself keeps the
-owner's password); the Rates tab, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates); Fees &
+owner's password); the averages by payer and code, the Contracts table, Bigger wins and the analysis pages' counts (ask_rates); Fees &
 takebacks and the Write-off policy page (ask_money); the Results tab's Collections panel (ask_collections); the Insurers
-page (ask_insurers: every price the page shows with what it rests on, for everyone signed in as well); the pages no
+page (ask_insurers: every price the page shows with what it rests on, the contracts on file, the prices that moved, the clinicians a
+plan may not have set up and the surgery center's fees, for everyone signed in as well); the pages no
 other tool reads, the Progress tab, the Data tab's panels, the Faxes page's batch, Listed by mistake, the team's week, the
 visit notes appeals wait for and the Calculator (ask_pages); and the read-only query where no page has the figure
 (ask_query). So every figure it gives is the one the pages show (CLAUDE.md, "The dashboard is the answer"). On request
@@ -213,7 +214,8 @@ TOOLS = [
                                              "own inputs, or view='sheet' with an insurer or a plan: the server writes every row "
                                              "of that view as the page's own table, with its months and what each price rests "
                                              "on; or view='prices' for one table of every price of every plan, best in a workbook "
-                                             "or a CSV; it writes its own heading and its own notes on how to read it, so put none before it). "
+                                             "or a CSV; with against='contract' the money short of the practice's contracts; "
+                                             "contracts, moves, signs and center as well; it writes its own heading and its own notes on how to read it, so put none before it). "
                                              "Use list, query and insurers for figures, so that none is copied by hand. A "
                                              "sheet is the paper to hand to that insurer: make it a file of its own, with nothing "
                                              "else in it. A workbook keeps the paragraphs and bullets on a sheet of notes after its "
@@ -1000,7 +1002,8 @@ def _cell(v: Any) -> str:
 
 
 def _as_text(s: str) -> str:
-    return "'" + s if s[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?\$?[\d,]+(\.\d+)?", s) else s
+    # (an amount with its sign is a figure; a plus with no dollars after it stays text: a phone number would lose it)
+    return "'" + s if s[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"(-?\$?|\+\$)\d[\d,]*(\.\d+)?", s) else s
 
 
 def _title(args: dict) -> str:
@@ -1033,6 +1036,7 @@ def _blocks(args: dict, most: int = MAX_ROWS) -> tuple[str, list[dict]]:
 
 NOTES = "Notes"    # the sheet of a workbook that holds what is no table
 DOLLARS, DOLLARS_CENTS = '"$"#,##0', '"$"#,##0.00'        # how a workbook shows an amount written with a $: the cell stays a number
+SIGNED, SIGNED_CENTS = (f"+{form};-{form};{form}" for form in (DOLLARS, DOLLARS_CENTS))         # and one written with a plus
 WIDE = 7           # columns an upright page holds: a document with a wider table is laid on its side
 LONG_WORD, LONG_CELL = 24, 48       # characters a column makes room for: a longer word is broken, a longer cell takes more lines
 
@@ -1128,7 +1132,8 @@ def _xlsx(title: str, blocks: list[dict]) -> bytes:
                 ws.append([_num(v) for v in r])
                 for i, v in enumerate(r, 1):
                     if "$" in v and isinstance(ws.cell(at, i).value, float):      # $1,234.50 stood there as 1234.5
-                        ws.cell(at, i).number_format = DOLLARS_CENTS if "." in v else DOLLARS
+                        whole, cents = (SIGNED, SIGNED_CENTS) if v[0] == "+" else (DOLLARS, DOLLARS_CENTS)
+                        ws.cell(at, i).number_format = cents if "." in v else whole
             ws.freeze_panes = "A2"
             for i, c in enumerate(cols):
                 longest = max(map(len, (c, *(r[i] for r in rows if i < len(r)))))
@@ -1155,7 +1160,7 @@ def _xlsx(title: str, blocks: list[dict]) -> bytes:
 def _num(v: str) -> Any:
     """A figure stays a number in the workbook; anything else stays text, and so does an id a number would change (a zero in front, or
     more digits than a spreadsheet keeps)."""
-    if re.fullmatch(r"-?\$?(0|[1-9][\d,]*)(\.\d+)?", v or "") and len(v) <= 16:
+    if re.fullmatch(r"(-?\$?|\+\$)(0|[1-9][\d,]*)(\.\d+)?", v or "") and len(v) <= 16:
         try:
             return float(v.replace("$", "").replace(",", ""))
         except ValueError:
@@ -1510,8 +1515,9 @@ def run_tool(name: str, args: Any, ctx: Optional[dict] = None) -> tuple[dict, bo
 SCREENS = {"today": "Today", "denials": "Denials", "bundling": "Bundling & modifiers", "downcoding": "Downcoding",
            "contracts": "Contracts & underpayment", "fees": "Fees & takebacks", "worklist": "Worklist", "faxes": "Faxes",
            "wins": "Bigger wins", "results": "Results", "progress": "Progress", "data": "Data", "providers": "Providers",
-           "calculator": "Calculator", "rates": "Rates", "more": "More", "alerts": "Alerts", "upload": "Upload",
-           "policy": "Write-off policy", "overview": "Overview", "explorer": "Who and what", "payers": "Payers and rates",
+           "calculator": "Calculator", "rates": "Average paid by payer and code", "more": "Analysis", "alerts": "Alerts", "upload": "Upload",
+           "policy": "Write-off policy", "overview": "Overview", "explorer": "Who and what",
+           "payers": "Findings by payer and clinician",
            "insurers": "Insurers"}
 
 
@@ -1526,8 +1532,9 @@ def system_prompt() -> str:
             "worked out from the data. Only when neither can answer, say so in one sentence.\n"
             "Any question on an insurer, a plan, a contract, a price or a payment gets an answer: insurers first, then a "
             "query over the map's tables (imap_plans, imap_cells, imap_lines) and lines, claims and transactions (lines has "
-            "claim_key and transaction_key). What a contract says is not on file: say so in one sentence, and give the prices the "
-            "insurer allowed instead, with one_flat_pct_of_medicares_fee where insurers gives it: what it allowed looks like a contract "
+            "claim_key and transaction_key). What a contract says is on file only where the practice added it: insurers with view contracts "
+            "has those, and against contract says whether each payment was what was agreed and how much it is short. Where none is on file "
+            "for a plan, say so in one sentence, and give the prices the insurer allowed instead, with one_flat_pct_of_medicares_fee where insurers gives it: what it allowed looks like a contract "
             "at that percent, which is no proof of one. An allowed amount is the insurer's own payment and the patient's part together: "
             "write that an insurer allows $45.00, never that it paid it, and say once that the patient's part is in it. With what a "
             "better price would bring, say how much of it the insurer would pay and how much patients would, and that it is worked out on "
@@ -1538,10 +1545,13 @@ def system_prompt() -> str:
             "full, or what a reason code means (item); Today, the Data tab and the Alerts page (today, health, alerts); a "
             "payer's rules and the Faxes page (payer_rules); every clinician's production and collections by month of "
             "service (providers, provider: clinic days, visits, patients, charges, allowed, what insurers paid, payer mix, "
-            "codes; the Providers tab); what payers pay (rates: the Rates tab, the Contracts table, Bigger wins); what each "
+            "codes; the Providers tab); what payers pay (rates: Average paid by payer and code, the Contracts table, Bigger wins); what each "
             "insurer and plan pays for each code (insurers: the Insurers page; use it for whether a plan pays under Medicare's "
-            "fee, who pays the least for a code, which insurer to renegotiate first and what changed since last year); the "
-            "analysis pages' counts (breakdown: Who & what, the Overview, Payers & rates, trends, denial causes); fees, "
+            "fee, who pays the least for a code, which insurer to renegotiate first and what changed since last year; for whether an "
+            "insurer paid what our contract says and which contracts are on file (view contracts, or against contract), which plans moved "
+            "their prices, when and what it is worth a year, and which are new (moves), which clinicians a plan may not have set up (signs) "
+            "and how the surgery center's fees compare with Medicare's (center)); the "
+            "analysis pages' counts (breakdown: Who & what, the Overview, Findings by payer and clinician, trends, denial causes); fees, "
             "takebacks and insurer payments (payments); the Write-off policy page and money given up without a decision "
             "(policy); the practice's collections by month posted, patients included, and the A/R by age (collections); "
             "and what RemitWatch's work has brought back, by payer, type, action and the staff member who worked it, "

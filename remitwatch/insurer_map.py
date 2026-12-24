@@ -9,11 +9,14 @@ server's.
 
 This file is what the parts of the feature agree on: the tables, the numbers more than one part needs, the ids an address may
 hold, whether the map is there (info) or has to be made (stale), and every field of every answer (SHAPES), written down once.
+Three parts have files of their own, which make their tables in the same build (BESIDE). What a person says of a plan is no part of
+the map and outlives every build: a contract's fees (contracts.py) and a plan's own name (insurer_names.py).
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import importlib
 import json
 import re
 import secrets
@@ -24,14 +27,14 @@ from collections import Counter, defaultdict
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from itertools import groupby
-from typing import Iterable, Iterator, NamedTuple
+from typing import Callable, Iterable, Iterator, NamedTuple
 
 from . import codes, insurer_key, mpfs, runlog, runtime
 from .detect import (DETECT_VERSION, FULL_SHARE, MAX_UNITS, NP_TIER, RATE_COMPONENTS, RATE_SIGNALS, SAME_BAND, SECOND_ROLE, STATE_NAMES,
                      _rate_line_keys, bill_of, component_of, feed_date, full_rate, is_surgical, professional_service,
                      read_rate, real_day)
 
-VERSION = "2"                   # bump when the tables or the way they are filled change: the next analysis makes them again
+VERSION = "3"                   # bump when the tables or the way they are filled change: the next analysis makes them again
 INFO_KEY, ERROR_KEY, KEY_KEY = "imap:info", "imap:error", "imap:key"        # rows of the meta table
 STEP = "insurer_map"            # the build's name in the run's log
 STEP_SECONDS = 60               # the build stops itself past this and keeps the last tables: it may never hold up a cycle...
@@ -102,10 +105,15 @@ FOLDS = {"": "", "list": "Small plans of {insurer}, {lob}", "lob": "Small plans 
          "insurer": "Small plans of {insurer}", "all": "Small insurers"}
 NO_PLAN, TOO_SMALL = "", "Plans too small to name"
 NEGOTIABLE = ("yes", "rarely", "no")            # calculator._negotiable's answers
-AGAINST = ("medicare", "others", "plan")        # what a price is compared with: ?against=
+AGAINST = ("medicare", "others", "plan", "contract")        # what a price is compared with: ?against=
 SHOW = {"negotiable": "Insurers you can negotiate with", "government": "Prices set by the government", "all": "All insurers"}
 ITEM_SIGNALS = RATE_SIGNALS                     # the open short payments beside a plan
 CONTRACT_SIGNALS = ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE")      # the contract questions, listed under their price list
+# The parts of the map with a file of their own: prices that moved and plans that are new (insurer_moves), the signs that a clinician is
+# not set up with a plan (insurer_signs), and the surgery center's own fees (insurer_center). Each has TABLES, DDL and work(build), which
+# answers {table: its rows}. A part that fails leaves its tables empty and its error's type in Info.parts, so that its page can say so:
+# the rest of the map is saved all the same
+BESIDE = ("insurer_moves", "insurer_signs", "insurer_center")
 
 # --------------------------------------------------------------------------------------------------- the sentences of an answer
 NOT_BUILT = "The insurer map is made by the next analysis. Press Sync and analyse now on the Data tab."
@@ -117,7 +125,7 @@ MAKING = "The insurer map is being made now, for the first time. Look again in a
 CUT_OFF = "cut off before its end"      # the type of a build's own note while it works: one that is killed leaves it behind
 UNKNOWN_PLAN = "This plan is not in the newest figures. Go back to all insurers."                    # a 404
 NO_CHOICE = "This address asks for something the page does not have. Go back to all insurers."      # a 400; never the value itself
-# The note of a plan (the first five, the first that is so) or of a code row (the last three): what its other fields cannot say.
+# The note of a plan (the first five, the first that is so) or of a code row (the last four): what its other fields cannot say.
 # With less than HALF of its services compared: 'few' where at least half of the rest is in rows with few payments or none, else 'half'
 NOTES = {
     "no_allowed": "Its remittances give no allowed amount, so its prices cannot be read",
@@ -128,6 +136,10 @@ NOTES = {
     "charge": "Compared with your own charge, which is lower: raise your fee first",
     "band": "Not compared: under a quarter of Medicare's fee, or over four times",
     "never": "Not compared: a code you never pursue",
+    "asked": "The worklist asks for the difference since it went down: it may be a mistake, not a new price",
+    # (against your contract only: a plan no contract in use is for, and one whose payments none of those has a fee for yet)
+    "no_contract": "No contract of yours is on file for it",
+    "no_payment": "None of its payments can be compared with your contract yet",
 }
 
 # ------------------------------------------------------------------------------------------------------------------ the tables
@@ -140,7 +152,8 @@ DDL = (
         list_id TEXT,               -- NULL for a fold across price lists, and in a payer group of many companies
         fold TEXT, folded INTEGER,  -- a key of FOLDS, and how many plans it holds
         patients INTEGER,           -- with a line in the months; with none there, on any line on file
-        first_month TEXT, last_month TEXT)          -- of its payments""",
+        first_month TEXT, last_month TEXT,          -- of its payments
+        plan_key TEXT)              -- NULL for a fold. The plan whatever price list it is on: what a person says of it goes by this""",
     """CREATE TABLE IF NOT EXISTS imap_uses (             -- one row a plan (or NO_PLAN) and use: every line on file, once
         plan_id TEXT, use TEXT, lines INTEGER, paid_cents INTEGER,
         year_lines INTEGER, year_charge_cents INTEGER, year_allowed_cents INTEGER, year_paid_cents INTEGER,
@@ -171,12 +184,22 @@ DDL = (
         -- 1: fewer than MIN_PATIENTS behind the row (as imap_plans.patients counts), or behind the payments its price was read on (the
         -- plan's own; the list's: every plan's on it, to that type of clinician, that year), so it stays on the screen
         few_patients INTEGER,
+        -- JSON, {year: cents}: Medicare's published fee for one unit in every year there is one for here, a physician's on a PA's row too,
+        -- by the same states ({} where none is published). A contract can go by another year's fee than the price's
+        medicare_years TEXT,
+        -- a price that moved inside price_year (insurer_moves): the month of service since which it is price_cents, and what it was before.
+        -- With no price since (price_from 'none'), its price list's moved and too few of its own payments since say what it is paid now.
+        -- year_moved_cents: what the services of year_allowed_cents before such a change come to at the price since, less what they were
+        -- allowed. NULL, NULL and 0 where it did not move
+        moved_month TEXT, moved_from_cents INTEGER, year_moved_cents INTEGER,
         UNIQUE (plan_id, code, part, place, clinician))""",
     "CREATE INDEX IF NOT EXISTS ix_imap_cells_code ON imap_cells (code, place, clinician)",
     """CREATE TABLE IF NOT EXISTS imap_lines (            -- every line a price is read on or that makes the year, LINES_MONTHS of them
         cell_id INTEGER, year TEXT, per_cents INTEGER, line_key TEXT,       -- year: of service; per_cents: allowed for one unit
         priced INTEGER,             -- 1: a price is read on it
         npi TEXT, office_id INTEGER,       -- NULL unless a person's; NULL where the office is not known
+        day TEXT, units INTEGER, charge_cents INTEGER,     -- of service, and the whole line's: here also once the archive has the line itself
+        beside INTEGER,             -- 1: a procedure, and the insurer allowed the patient another one that day (_Build._beside_another)
         PRIMARY KEY (cell_id, year, per_cents, line_key)) WITHOUT ROWID""",
     "CREATE TABLE IF NOT EXISTS imap_offices (office_id INTEGER PRIMARY KEY, name TEXT, state TEXT)",
     """CREATE TABLE IF NOT EXISTS imap_items (            -- the rate items, each on one plan, and the contract questions
@@ -195,16 +218,22 @@ def _meta(conn: sqlite3.Connection, key: str) -> dict:
     return got if isinstance(got, dict) else {}
 
 
+def beside() -> dict:
+    """{name: module} of BESIDE. (Imported here: each of them reads this file.)"""
+    return {name: importlib.import_module(f"{__package__}.{name}") for name in BESIDE}
+
+
 def ensure_schema(conn: sqlite3.Connection) -> bool:
-    """Makes the tables where they are missing, on the server's store only; tables another version filled go first, since
+    """Makes the tables where they are missing, its parts' too, on the server's store only; tables another version filled go first, since
     their columns may be other ones. True when the tables are there. It neither commits nor ends the caller's transaction."""
     if runtime.serverless():
         return False
     conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    of = beside().values()
     if _meta(conn, INFO_KEY).get("version") not in (None, VERSION):
-        for t in TABLES:
+        for t in (*TABLES, *(t for part in of for t in part.TABLES)):
             conn.execute(f"DROP TABLE IF EXISTS {t}")
-    for statement in DDL:
+    for statement in (*DDL, *(statement for part in of for statement in part.DDL)):
         conn.execute(statement)
     return True
 
@@ -214,6 +243,11 @@ def info(conn: sqlite3.Connection) -> dict:
     version's tables, or the serverless site. An answer is ready exactly when this is not empty."""
     got = {} if runtime.serverless() else _meta(conn, INFO_KEY)
     return got if got.get("version") == VERSION else {}
+
+
+def part_failed(made: dict, part: str) -> str:
+    """The error's type where the newest build could not make a part (BESIDE) of the map `made` (info), else ''."""
+    return (made.get("parts") or {}).get(part, "")
 
 
 def last_error(conn: sqlite3.Connection) -> dict:
@@ -277,6 +311,13 @@ def plan_id(key: bytes, insurer: str | None, lob: str | None = None, ptype: str 
     """A plan: its family, line of business, product type, contract class (cc_label) and rate group. A fold: only the parts
     its step holds one of (insurer, lob and rate_group for 'list'; insurer and lob for 'lob'; insurer; none for 'all')."""
     return keyed_id(key, "plan", insurer, lob, ptype, product, rate_group, fold)
+
+
+def plan_key(key: bytes, insurer: str, lob: str, ptype: str | None, product: str | None, base: str, employer: str | None = None) -> str:
+    """A plan whatever price list it is on (imap_plans.plan_key): plan_id moves when detection reads its prices apart from its payer's, and
+    what a person said of the plan has to stay with it. `base`: the payer whose list it is or was read apart from; `employer`: the label of
+    the group whose own prices make the plan, None for any other."""
+    return keyed_id(key, "plan_key", insurer, lob, ptype, product, base, employer)
 
 
 # ------------------------------------------------------------------------------------------------------------- shared rules
@@ -373,19 +414,49 @@ def _no_majority(code: str, amounts: Counter, doctors: Counter | None) -> bool:
 
 class _Price(NamedTuple):
     """What one type of clinician is paid for a code in one year of service: a price or why there is none (PRICE_FROM), the
-    lines it was read on, their share at it, what the plan's price list pays (cents), whichever of the two it is, and whether
-    it is the plan's own as known physicians' payments alone say it (_physicians_alone, _no_majority)."""
+    lines it was read on, their share at it, what the plan's price list pays (cents), whichever of the two it is, whether
+    it is the plan's own as known physicians' payments alone say it (_physicians_alone, _no_majority), the changes of the price inside the
+    year (then the first five are of the payments since the last one), the plan's own full-price lines of the whole year, and which of those
+    changes is its price list's too: (its day, the month the list's own price moved)."""
     source: str
     cents: int | None
     lines: int
     share: float | None
     listed: int | None
     alone: bool = False
+    moves: tuple = ()           # (insurer_moves.Move)
+    year_lines: int = 0
+    with_list: tuple = ()
 
     @property
     def told(self) -> bool:
         """Whether the pages compare it: they do where 5 to 19 payments say it too, if PRICE_SHARE of them agree."""
         return self.source in COMPARED_FROM or self.source == "few" and self.share >= PRICE_SHARE
+
+    @property
+    def own(self) -> bool:
+        """Whether PRICE_LINES payments of the plan's own in the year say it, a price that moved with those before the change."""
+        return self.source == "plan" or self.source == "few" and bool(self.moves) and self.year_lines >= PRICE_LINES
+
+    @property
+    def since(self) -> str:
+        """The day of service the price now began, '' where it is the whole year's."""
+        return self.moves[-1].day if self.moves else ""
+
+    def on(self, day: str | None) -> int | None:
+        """The price on a day of the year; None where there is none that the pages compare."""
+        then = next((m.before for m in self.moves if (day or "") < m.day), None)
+        return then or (self.cents if self.told else None)
+
+
+class _ListMove(NamedTuple):
+    """A price list's price that moved inside a year, for one type of clinician: the last change (insurer_moves.Move; `now` 0 where the doctors'
+    price moved and what the list pays a PA since is not known), the list's record read on the payments since, whether on known physicians'
+    alone, and whose payments those are, by type of clinician (MIN_PATIENTS of each at most)."""
+    move: tuple
+    record: dict
+    alone: bool
+    people: dict[str, set[int]]
 
 
 class _Row:
@@ -433,6 +504,7 @@ class _Build:
         self._code_rows()
         self._items()
         self._check()
+        self._make_parts()
         self._write()
         return {"lines": len(self.lines), "plans": len(self.rows), "cells": len(self.cells), "price_lists": len(self.lists),
                 "read_again": len(self.read_again), "questions_without_a_list": self.questions_left,
@@ -522,12 +594,22 @@ class _Build:
             seen.update(dict.fromkeys(says, min(numbers)))
         self.who = array("i", (lowest(of_claim[l.claim_key]) for l in self.lines))
 
+    def _drop_payment_numbers(self) -> None:
+        """Takes the contract class off the products whose payer puts the number of the payment or of the claim there: every payment run would
+        be a plan of its own. (On the map only: detection reads a price list apart by a class where enough payments agree on one.)"""
+        numbered = insurer_key.payment_numbers((l.payer_name, l.contract_class, l.payment_date or l.txn_payment_date) for l in self.lines)
+        if numbered:
+            self.products = list(self.products)
+            for i in {l.iprod for l in self.lines if l.payer_name in numbered and insurer_key.is_number(insurer_key.normalize_cc(l.contract_class))}:
+                self.products[i] = self.products[i]._replace(cc_label=None, named=None, named_kind=None)
+
     def _plans(self) -> None:
         """Every line's plan, and the rows of the map. A plan is detection's own product of the line without its employer group:
         insurer, line of business, product type, contract class and price list. (A group that pays prices of its own has a
         price list of its own, so it is a plan of its own all the same.) One with fewer than MIN_PATIENTS is folded with
         others, step by step (FOLDS), and what no step can fold has no row."""
         from .calculator import _negotiable
+        self._drop_payment_numbers()
         det, products = self.det, self.products
         lines_of = Counter(l.iprod for l in self.lines)
         parts_of: dict[int, tuple] = {}
@@ -535,7 +617,8 @@ class _Build:
             if l.iprod not in parts_of:
                 p = products[l.iprod]
                 parts_of[l.iprod] = (p.family, p.lob, p.ptype, p.cc_label, det._rate_group(l))
-        self.group_of = {i: parts[4] for i, parts in parts_of.items()}          # a product's price list
+        self.plan_of = parts_of                                                 # a product's plan, one too small for a row of its own too
+        self.group_of = {i: parts[4] for i, parts in parts_of.items()}          # its price list
         self.can_of = {i: _negotiable(products[i].rate_base, products[i].rate_kind) for i in parts_of}
         same: dict[tuple, list[int]] = defaultdict(list)
         for i, parts in parts_of.items():
@@ -710,7 +793,7 @@ class _Build:
         words = list(USES)
         number = {use: n for n, use in enumerate(words)}
         self.held_again, self.own_again = self._paid_again()
-        use_of = bytearray(number[self._use(i, l)] for i, l in self._numbered(self.lines))
+        self.use_of = use_of = bytearray(number[self._use(i, l)] for i, l in self._numbered(self.lines))
         for i in self._answered_since([i for i, n in enumerate(use_of) if n == number["patient"]]):
             use_of[i] = number["replaced"]
         self.money = bytearray(len(self.lines))         # 1: it makes the year's money
@@ -770,7 +853,7 @@ class _Build:
         from .archive import _locked_years
         from .ema_reports import is_facility_claim
         det = self.det
-        self.locked = _locked_years(self.conn)
+        self.locked, self.beside = _locked_years(self.conn), self._beside_another()
         # (detection's usual amount stands for all its payments: another one is what known physicians have to agree on)
         self.again |= {key for key, known in self.doctors.items() if professional_service(key[2]) and (r := det.yard.get(key))
                        and _physicians_alone(key[2], Counter([r["mode"]]), known)}
@@ -785,11 +868,9 @@ class _Build:
         # the price keys read on known physicians alone
         self.alone = {key for key, known in self.doctors.items() if key[1] not in self.locked and _no_majority(key[2], self.not_pas[key], known)}
         for key, (every, pa, doctors) in amounts.items():
-            if professional_service(key[2]) and _physicians_alone(key[2], every - pa, doctors):
+            self.read_again[key], alone = self._record_of(key[2], every, pa, doctors)
+            if alone:
                 self.alone.add(key)
-                self.read_again[key] = read_rate(key[2], pa + doctors, pa, doctors) | {"n_all": sum(every.values())}
-            else:
-                self.read_again[key] = read_rate(key[2], every, pa, doctors)
         self.records = {**det.yard, **self.read_again} if amounts else det.yard
         on: dict[str, list[_Row]] = defaultdict(list)
         for row in self.rows:
@@ -801,6 +882,118 @@ class _Build:
         self.price_rows = [(self.lists[group], year, code, part, place, r["mode"], r["n"], round(r["share"], 4), r["n_all"], r["mid"],
                             *self._pa_price(group, year, code, r))
                            for (group, year, code, place, part), r in sorted((k, r) for k, r in self.records.items() if r and k[0] in self.lists)]
+        self._lists_moved()
+
+    @staticmethod
+    def _record_of(code: str, every: Counter, pa: Counter, doctors: Counter) -> tuple[dict | None, bool]:
+        """A price list's record, read as detection reads it, and whether on known physicians alone. (`every`: PAs' and NPs' lines too.)"""
+        if professional_service(code) and _physicians_alone(code, every - pa, doctors):
+            return read_rate(code, pa + doctors, pa, doctors) | {"n_all": sum(every.values())}, True
+        return read_rate(code, every, pa, doctors), False
+
+    def _changes(self, code: str, kind: str, numbers: list[int], alone: bool) -> Iterator[tuple]:
+        """The changes of a price inside a year, as its lines say it, and for the physicians' price as known physicians' among them do:
+        whichever finds any. (`alone`: the price is read on those alone, since the visits that name nobody say another.) One that is only
+        another clinician's price (_same_clinicians) is none, nor is what came before it: the price now has to follow from the last."""
+        from . import insurer_moves
+        lines, doctors = self.lines, [i for i in numbers if kind == "physician" and self._clinician(self.lines[i]) == "physician"]
+        for of in (doctors,) if alone else (numbers, doctors) if len(doctors) < len(numbers) else (numbers,):
+            got = insurer_moves.changes(((lines[i].service_date, self.per_of[i], i in self.beside) for i in of), is_surgical(code))
+            until = [m.day for m in got[1:]] + ["9"]
+            none = [j for j, m in enumerate(got) if not self._moved_for(kind, self._same_clinicians(code, of, m, until[j]))]
+            if got := got[none[-1] + 1:] if none else got:
+                yield tuple(got)
+
+    @staticmethod
+    def _moved_for(kind: str, same: bool | None) -> bool:
+        """Whether a price moved, by whose the lines since are (_same_clinicians). Where those do not say, it can be a new clinician's own: each has one
+        for a visit, but as a rule nobody has one for what any clinician can bill (a drug, a test, radiation)."""
+        return kind == "any" if same is None else same
+
+    def _same_clinicians(self, code: str, numbers: list[int], move, until: str) -> bool | None:
+        """Whether a change (insurer_moves.Move, to the day of the next, `until`) is one of clinicians who were paid the price before (_theirs), or of
+        lines that name nobody. False where most of those are paid another amount since: the new price is other clinicians' own, whatever the service."""
+        lines = self.lines
+        there = {self._billed_by(lines[i]) for i in numbers if lines[i].service_date < move.day and _same_price(self.per_of[i], move.before)} | {None}
+        since = self._whole(code, [i for i in numbers if move.day <= lines[i].service_date < until], move.now)
+        return self._theirs([i for i in since if self._billed_by(lines[i]) in there], since, move.now)
+
+    def _theirs(self, own: list[int], since: list[int], price: int) -> bool | None:
+        """Whether the lines since a change say that the price moved for those who were paid the one before (`own`: their lines among them), and not only
+        that others came. False where FACE_LINES are theirs and most of those (PRICE_SHARE) were paid another. Else half of the lines are theirs, or
+        FACE_LINES are and most of those were paid the new price. None where neither can be said."""
+        from .insurer_moves import FACE_LINES
+        enough, at = len(own) >= FACE_LINES, self._share_at(own, price)
+        if enough and at <= 1 - PRICE_SHARE:
+            return False
+        return True if 2 * len(own) >= len(since) or enough and at >= PRICE_SHARE else None
+
+    def _whole(self, code: str, numbers: list[int], price: int) -> list[int]:
+        """Some lines of a code from one side of a change, whose price there is `price`, without the second procedures (insurer_moves.halved):
+        what those were paid is no evidence of the price."""
+        if not is_surgical(code):
+            return numbers
+        from .insurer_moves import halved
+        lines = [(self.per_of[i], i in self.beside) for i in numbers]
+        seconds = halved(lines, price)
+        return [i for i, line in zip(numbers, lines) if line not in seconds] if seconds else numbers
+
+    def _lists_moved(self) -> None:
+        """The price lists whose price moved inside one of the two years. Their record (detection's) is of the whole year, so that a plan
+        with few payments of its own would be told the old price as its price now. A list did not move where only plans that were never paid
+        the old price are paid the new one: other plans' patients came (_list_moved)."""
+        from .ema_reports import is_facility_claim
+        from .insurer_moves import may_move
+        lines, self.list_moves = self.lines, {}
+        numbers: dict[tuple, list[int]] = {key: [] for key, amounts in self.det.yard_obs.items() if key[0] in self.lists
+                                           and key[1] in self.years and key[1] not in self.locked and may_move(amounts)}
+        for i, l in self._numbered(lines) if numbers else ():
+            of = numbers.get(self._price_key(i, l)) if self.per_of[i] else None
+            if of is not None and not is_facility_claim(l.patient_control_number):
+                of.append(i)
+        for key, every in numbers.items():
+            by_clinician, kind_of = professional_service(key[2]), {i: self._clinician(lines[i]) for i in every}
+            found = None
+            for kind in ("physician", "pa_np") if by_clinician else ("any",):
+                own = [i for i in every if not by_clinician or (kind_of[i] == "pa_np") == (kind == "pa_np")]
+                of_theirs = next((m[-1] for m in self._changes(key[2], kind, own, kind == "physician" and key in self.alone)
+                                   if self._list_moved(key[2], own, m[-1])), None)
+                found = of_theirs or found      # (a PA's price follows the physicians', where few payments to PAs say it)
+                if not found:
+                    continue
+                before, since = (self._read_on(key[2], self._whole(key[2], [i for i in every if (lines[i].service_date < found.day) == early], price))
+                                 for early, price in ((True, found.before), (False, found.now)))
+                (record, alone), was = since, before[0]
+                now = record and self._list_price(key, record, kind) or 0
+                if of_theirs and now and not _same_price(now, found.now):
+                    found = None                # (what most lines since were paid is not the price the change was found on: neither is told)
+                    continue
+                if of_theirs and not now and not (kind == "pa_np" and self._by_state(key[0], key[1])):
+                    now = found.now             # (3 or 4 lines in full beside second procedures say a change, but no price of a whole list)
+                # (what it pays a PA since may not be known. It moved all the same: the price before is no price now)
+                old = found.before if of_theirs else next((cents for r in (was, self.records.get(key)) if r and (cents := self._list_price(key, r, kind))), None)
+                if old and not (now and _same_price(now, old) and _same_price(old, now)):       # (a fall of 1 percent of either is one, as there)
+                    people: dict[str, set[int]] = defaultdict(set)
+                    for i in every:
+                        if lines[i].service_date >= found.day and self.who[i] and len(people[kind_of[i]]) < MIN_PATIENTS:
+                            people[kind_of[i]].add(self.who[i])
+                    self.list_moves[key, kind] = _ListMove(found._replace(before=old, now=now), record, alone, people)
+
+    def _read_on(self, code: str, numbers: list[int]) -> tuple[dict | None, bool]:
+        by: dict[str, Counter] = defaultdict(Counter)
+        for i in numbers:
+            by[self._clinician(self.lines[i])][self.per_of[i]] += 1
+        return self._record_of(code, sum(by.values(), Counter()), by["pa_np"], by["physician"])
+
+    def _list_moved(self, code: str, numbers: list[int], move) -> bool:
+        """Whether a change of the lines at a price list is one of plans that were paid its old price (_theirs)."""
+        plans, lines = self.plan_of, self.lines
+        there = {plans[lines[i].iprod] for i in numbers if lines[i].service_date < move.day and _same_price(self.per_of[i], move.before)}
+        since = self._whole(code, [i for i in numbers if lines[i].service_date >= move.day], move.now)
+        return bool(self._theirs([i for i in since if plans[lines[i].iprod] in there], since, move.now))
+
+    def _list_price(self, key: tuple, record: dict, kind: str) -> int | None:
+        return self._pa_price(key[0], key[1], key[2], record)[0] if kind == "pa_np" else None if kind == "physician" and record.get("pa_read") else record["mode"]
 
     def _split_key(self, product, group: str) -> tuple | None:
         """The key (insurer_key.split_keys) a product's price list was read apart by; None for its payer's own list."""
@@ -817,32 +1010,39 @@ class _Build:
         *_order, dim, product = min(named, key=lambda x: x[:3])
         return insurer_key.split_display(self.det._split_group(group)[0], dim, product, self.salt)
 
+    def _by_state(self, group: str, year: str) -> bool:
+        """Whether a price list pays PAs and NPs by the state of the office, so that there is no one price for them."""
+        return bool(self.det._np_state_of(group, self.det._split_group(group)[0], year))
+
     def _pa_price(self, group: str, year: str, code: str, r: dict) -> tuple[int | None, str]:
         """What a price list pays a PA or NP for a code, and detection's words for how it knows (Detector._np_rate, which says
         nothing where the list pays them in full: that is its price then). None where it is not known, and where the payer
         has them paid by the state of the office, so that there is no one price."""
         base = self.det._split_group(group)[0]
-        if not professional_service(code) or self.det._np_state_of(group, base, year):
+        if not professional_service(code) or self._by_state(group, year):
             return None, ""
         cents, how = self.det._np_rate(r, group, year, self.det.kind_of_group.get(base), code)
         in_full = r.get("np_full") or self.det._np_ratio_of(group, base, year) == 1.0
         return (r["mode"] if cents is None and in_full else cents), how
 
     def _listed(self, group: str | None, year: str, code: str, part: str, place: str, kind: str) -> tuple[int, int, float] | None:
-        """What a price list pays (cents, the lines behind it, their share), where enough of them say so. A price that only PAs'
-        and NPs' lines were left to read is no physician's."""
-        r = self.records.get((group, year, code, place, part))
-        if not r or r["n"] < PRICE_LINES or r["share"] < PRICE_SHARE or kind == "physician" and r.get("pa_read"):
+        """What a price list pays (cents, the lines behind it, their share), where enough of them say so: since its last change, where its
+        price moved inside the year. A price that only PAs' and NPs' lines were left to read is no physician's."""
+        key = group, year, code, place, part
+        r = self.list_moves[key, kind].record if (key, kind) in self.list_moves else self.records.get(key)
+        if not r or r["n"] < PRICE_LINES or r["share"] < PRICE_SHARE:
             return None
-        cents = self._pa_price(group, year, code, r)[0] if kind == "pa_np" else r["mode"]
+        cents = self._list_price(key, r, kind)
         return (cents, r["n"], r["share"]) if cents else None
 
     def _people_on(self, group: str | None, year: str, code: str, part: str, place: str, kind: str) -> set[int]:
         """The people whose payments to clinicians of this type a price list's price was read on, whatever their plan; not all of them
         where they are MIN_PATIENTS or more. (A physician's price: those of visits that name nobody too, unless it was read without.)"""
         key = group, year, code, place, part
-        kinds = {"pa_np": ("pa_np",), "physician": ("physician",) if key in self.alone else ("physician", "unnamed")}.get(kind, CLINICIANS)
-        return set().union(*(self.people.get((*key, k), ()) for k in kinds))
+        moved = self.list_moves.get((key, kind))
+        alone = moved.alone if moved else key in self.alone
+        kinds = {"pa_np": ("pa_np",), "physician": ("physician",) if alone else ("physician", "unnamed")}.get(kind, CLINICIANS)
+        return set().union(*(moved.people.get(k, ()) if moved else self.people.get((*key, k), ()) for k in kinds))
 
     def _price(self, code: str, amounts: Counter, doctors: Counter | None, listed: tuple | None) -> _Price:
         """The price of one year, by the steps of the design's 3.3: the plan's own payments, none where they say more than one
@@ -869,6 +1069,8 @@ class _Build:
         """imap_cells, and the lines behind each of its rows."""
         self.cells: list[tuple] = []
         self.behind: list[tuple[bool, array]] = []      # (whether prices are read on the row's plan, its lines)
+        self.moved: list[tuple] = []                    # (cell, price year, _Price of that year and of the one before, last_cents where the
+        #                                                 step from it is the plan's, the cell's money)
         self.mix: dict[str, Counter] = {}
         for row in self.rows:
             for code, part, place in sorted(row.cells):
@@ -889,47 +1091,105 @@ class _Build:
         sent = self.sent.get(l.line_key)
         return {"nonphysician": "pa_np", "physician": "physician"}.get(self.det.provider_tier[sent] if sent else l.provider_tier, "unnamed")
 
+    def _billed_by(self, l) -> str | None:
+        """The number of the clinician who billed a line: the one its remittance names, else its claim (_clinicians). None where neither names one."""
+        return l.rendering_provider_npi if l.rendering_provider_npi in self.persons else self.sent.get(l.line_key)
+
+    def _since(self, numbers: list[int], day: str) -> list[int]:
+        return [i for i in numbers if self.lines[i].service_date >= day] if day else numbers
+
+    def _share_at(self, numbers: list[int], price: int) -> float:
+        """The share of some lines that were paid a price."""
+        return sum(_same_price(self.per_of[i], price) for i in numbers) / len(numbers) if numbers else 0.0
+
+    def _said(self, code: str, kind: str, numbers: list[int], listed: tuple | None) -> _Price:
+        """A plan's price of a code as some of a type's lines say it, or its price list's (`listed`) where those are too few."""
+        doctors = Counter(self.per_of[i] for i in numbers if self._clinician(self.lines[i]) == "physician") if kind == "physician" else None
+        return self._price(code, Counter(self.per_of[i] for i in numbers), doctors, listed)
+
+    def _price_of(self, row: _Row, code: str, part: str, place: str, kind: str, year: str, numbers: list[int],
+                  paid_the_lists: Callable[[], bool | None]) -> _Price:
+        """What a plan pays a type of clinician for a service in one year, by the plan's payments of it that year (`numbers`) and its price list's.
+        The one reading of a year: the map's two, and any other that insurer_signs asks for. `paid_the_lists`: whether the plan was paid what
+        its list pays the last time before a year (None: it never was paid for it). If not, neither the list's price nor a change of it is its."""
+        listed = self._listed(row.group, year, code, part, place, kind)         # (no list has a price for the center's place)
+        p = self._said(code, kind, numbers, listed)
+        if numbers or paid_the_lists() is not False:
+            p = self._moved_since(row, code, part, place, kind, year, numbers, listed, p, paid_the_lists)
+        else:
+            p = _Price("none", None, 0, None, p.listed)
+        return p._replace(year_lines=len(numbers))
+
+    def _moved_since(self, row: _Row, code: str, part: str, place: str, kind: str, year: str, numbers: list[int], listed: tuple | None,
+                     whole: _Price, paid_the_lists: Callable[[], bool | None]) -> _Price:
+        """The price now where it moved inside the year: read on the payments since. `whole`: as the whole year's say it, which stands
+        where it did not. The plan's own payments tell a change (not a fold's: they are of several plans); so does its price list's, for
+        a plan that was paid the list's price until then. But its own payments since decide, however few: where most of them are at the
+        price before, or five or more say neither price, the plan did not go with its list."""
+        p = whole
+        for steps in self._changes(code, kind, numbers, whole.alone) if not row.fold and len(numbers) >= 2 * FEW_LINES else ():
+            own = self._whole(code, self._since(numbers, steps[-1].day), steps[-1].now)
+            now = self._said(code, kind, own, listed)
+            if now.source == "none" and steps[-1].lines_now < FEW_LINES:        # (three or four, and second procedures at half of them)
+                now = _Price("few", steps[-1].now, len(own), self._share_at(own, steps[-1].now), now.listed)
+            if now.cents and _same_price(now.cents, steps[-1].now):
+                p = now._replace(moves=steps)
+                break
+        theirs = self.list_moves.get(((row.group, year, code, place, part), kind))
+        if not theirs:
+            return p
+        step = theirs.move
+        if step.day <= p.since:     # (the plan's own payments tell what became of it since: it went with the list if one of its changes is the same)
+            same = next((m for m in p.moves if m.day >= step.day and _same_price(m.before, step.before) and _same_price(m.now, step.now)), None)
+            return p._replace(with_list=(same.day, step.day[:7])) if same else p
+        earlier = [i for i in self._since(numbers, p.since) if self.lines[i].service_date < step.day]
+        before = self._whole(code, earlier, step.before)
+        own = self._whole(code, self._since(numbers, step.day), step.now)
+        late = full_rate(Counter(self.per_of[i] for i in own), halves=is_surgical(code))
+        if before and self._share_at(before, step.before) < HALF or self._share_at(own, step.before) >= PRICE_SHARE or late and late["n"] >= FEW_LINES \
+                and not (late["share"] >= PRICE_SHARE and _same_price(late["mode"], step.now)):
+            return p
+        if not earlier and not paid_the_lists():
+            return p            # (all its payments of the year are since, and nothing says that it was ever paid the old price)
+        now, told = self._said(code, kind, own, listed), [m._replace(lines_now=len(before)) if m is p.moves[-1] else m for m in p.moves]
+        return now._replace(moves=(*told, step._replace(now=now.cents, lines_before=len(before), lines_now=len(own))), with_list=(step.day, step.day[:7]))
+
     def _rows_of(self, row: _Row, code: str, part: str, place: str) -> None:
         """The rows of one code as a plan was billed it: one for each type of clinician with a line imap_lines holds."""
+        from .insurer_moves import Move
         lines, by_clinician = self.lines, place != "center" and professional_service(code)
         kinds = ("physician", "pa_np") if by_clinician else ("any",)
         of: dict[str, list[int]] = {kind: [] for kind in CLINICIANS}
-        amounts: dict[tuple, Counter] = defaultdict(Counter)        # (type, year of service) -> what its price is read on
-        doctors: dict[str, Counter] = defaultdict(Counter)
-        people: dict[tuple, set[int]] = defaultdict(set)            # (type, 'unnamed' too, year of service) -> whose payments those are
+        read_on: dict[tuple, list[int]] = defaultdict(list)         # (type, year of service) -> the lines its price is read on
         for i in row.cells[code, part, place]:
-            l, per = lines[i], self.per_of[i]
-            kind = self._clinician(l) if by_clinician else "any"
+            kind = self._clinician(lines[i]) if by_clinician else "any"
             of[kind].append(i)
-            if per and row.priced:
+            if self.per_of[i] and row.priced:
                 # (a line that names no clinician of a known type counts toward the physicians' price, as in detection)
-                amounts["physician" if kind == "unnamed" else kind, l.year][per] += 1
-                people[kind, l.year].add(self.who[i])
-                if kind == "physician":
-                    doctors[l.year][per] += 1
+                read_on["physician" if kind == "unnamed" else kind, lines[i].year].append(i)
         made: dict[tuple, _Price] = {}
 
         def price(kind: str, year: str) -> _Price:
             if (kind, year) not in made:
-                listed = self._listed(row.group, year, code, part, place, kind)         # (no list has a price for the center's place)
-                p = self._price(code, amounts[kind, year], doctors[year] if kind == "physician" else None, listed)
-                if p.source == "list" and not amounts[kind, year] and not was_the_lists(kind, year):
-                    p = _Price("none", None, 0, None, p.listed)
-                made[kind, year] = p
+                made[kind, year] = self._price_of(row, code, part, place, kind, year, read_on.get((kind, year), []), lambda: was_the_lists(kind, year))
             return made[kind, year]
 
-        def was_the_lists(kind: str, year: str) -> bool:
-            """Whether the plan's own payments said what its price list paid, the last time before a year that there were any; so too where
+        def was_the_lists(kind: str, year: str) -> bool | None:
+            """Whether the plan's own payments said what its price list paid, the last time before a year that there were any; None where
             there never were. Each January a list has the new year's price before most plans on it have a payment of that year: one that
             was paid less than the list goes on being so, for all anyone knows."""
-            last = max((y for (k, y), of in amounts.items() if k == kind and y < year and of), default=None)
+            last = max((y for k, y in read_on if k == kind and y < year), default=None)
             p = price(kind, last) if last else None
-            return p is None or None not in (p.cents, p.listed) and _same_price(p.cents, p.listed)
+            return None if p is None else None not in (p.cents, p.listed) and _same_price(p.cents, p.listed)
 
         def newest(kind: str) -> tuple[str | None, _Price]:
             """The newest year of service, or the one before it where the newest has too few payments and that one has more. (Where
             that one's agree on no price, the newest year's few that do say more: each January most rows are at that point.)"""
             tried = [(year, price(kind, year)) for year in self.years]
+            if tried and tried[0][1].moves:         # (also with too few payments since: last year's price is not what it pays now)
+                return tried[0]
+            if tried and tried[0][1].source == "few":           # (what its price list paid in a year without a payment of the plan's was never its price)
+                tried = [of for of in tried if of[1].source != "list" or of[1].year_lines]
             for enough, of in ((("plan", "list", "differ"), tried[:1]), (("plan", "list"), tried), (("few",), tried), (("differ",), tried)):
                 for year, p in of:
                     if p.source in enough:
@@ -937,7 +1197,7 @@ class _Build:
             return None, tried[0][1] if tried else _Price("none", None, 0, None, None)
         unnamed, of["unnamed"] = of["unnamed"], []
         for i in unnamed:       # each joins the row whose price it was paid in its year of service
-            paid = [kind for kind in kinds if (p := price(kind, lines[i].year)).told and _same_price(self._per(i), p.cents)]
+            paid = [kind for kind in kinds if (at := price(kind, lines[i].year).on(lines[i].service_date)) and _same_price(self._per(i), at)]
             of[paid[0] if paid else "unnamed"].append(i)
         for kind, numbers in of.items():
             behind = [i for i in numbers if self._kept(lines[i])]
@@ -951,8 +1211,13 @@ class _Build:
             before = price(kind, _year_before(year)) if year else None
             # last year's price only where it was read the same way: the two ways side by side would show a cut that never was
             # (and the list's only where it was the plan's price then)
-            last = None if not before else before.cents if now.source == before.source == "plan" else \
-                before.listed if now.source == "list" and was_the_lists(kind, year) else None
+            last = None if not before else before.cents if now.own and before.own else \
+                before.listed if now.source == "list" and was_the_lists(kind, year) is not False else None
+            same: bool | None = True            # (what the plan's own payments since say of the step from it)
+            if last and now.own and now.cents:
+                step = Move(f"{year}-01-01", last, now.moves[0].before if now.moves else now.cents, 0, 0)
+                same = self._same_clinicians(code, [*read_on[kind, _year_before(year)], *read_on[kind, year]], step, now.moves[0].day if now.moves else "9")
+                last = None if same is False else last          # (other clinicians' price beside it would show such a cut too)
             money = [i for i in behind if self.money[i]]
             figures = [0] * 5
             for i in money:
@@ -961,18 +1226,35 @@ class _Build:
             row.in_rows = [a + b for a, b in zip(row.in_rows, figures)]
             _n, charged, allowed, *paid = figures
             older = sum(self._cents(lines[i])[1] for i in money if lines[i].year < year) if year else 0
-            fees = self._medicare(row, code, part, place, kind, year, money or behind) if year else (None,) * 4
+            earlier: Counter = Counter()        # (whether of the price's own year, the price on its day) -> what services before a change were allowed
+            for i in money if now.cents else ():
+                p = now if lines[i].year == year else before if last and lines[i].year == _year_before(year) else None
+                if p and (lines[i].service_date or "") < p.since:
+                    earlier[p is now, p.on(lines[i].service_date)] += self._cents(lines[i])[1]
+            # (year_older_cents is turned into the price now from last year's price, so of those lines only the rest is missing)
+            to_now = sum(rounded(cents * now.cents, was) - (cents if own_year else rounded(cents * now.cents, last)) for (own_year, was), cents in earlier.items())
+            *fees, by_year = self._medicare(row, code, part, place, kind, year, money or behind) if year else (None,) * 5
             # enough people behind the row are not enough: one of them can have made all the payments its price was read on, and then
             # the price is what one person was paid for. Those payments are the plan's own, or its price list's
             patients = {self.who[i] for i in behind if self._in_year(lines[i])} - {0} or {self.who[i] for i in behind} - {0}
+            behind_it = [] if now.source == "list" else self._since(read_on.get((kind, year), []), now.since)
             whose = self._people_on(row.group, year, code, part, place, kind) if now.source == "list" else \
-                (people[kind, year] | (people["unnamed", year] if kind == "physician" and not now.alone else set())) - {0}
+                {self.who[i] for i in (self._whole(code, behind_it, now.cents) if now.moves and now.cents else behind_it)
+                 if not (now.alone and self._clinician(lines[i]) == "unnamed")} - {0}
             few = len(patients) < MIN_PATIENTS or now.cents is not None and len(whose) < MIN_PATIENTS
             self.behind.append((row.priced, array("i", behind)))
             self.cells.append((
                 len(self.behind), row.plan_id, code, part, place, kind, group_of(code), len(money), sum(self._units(lines[i]) for i in money),
                 charged, allowed, older, *paid, year, now.cents, now.source, now.lines, round(now.share, 4) if now.share else None,
-                now.listed if year else None, last, before.listed if before else None, *fees, int(few)))
+                now.listed if year else None, last, before.listed if before else None, *fees, int(few), json.dumps(by_year or {}),
+                now.since[:7] or None, now.moves[-1].before if now.moves else None, to_now))
+            if now.cents:
+                # (the step from last year's price is told as the plan's own only where it is no other clinician's price, nor one that was
+                # its price list's alone, from before the plan's first payment)
+                told = self._moved_for(kind, same) and was_the_lists(kind, year) is not None
+                self.moved.append((len(self.behind), year, now, before, last if told else None, {
+                    "year_allowed_cents": allowed, "year_older_cents": older, "last_cents": last, "price_cents": now.cents,
+                    "year_moved_cents": to_now}))
 
     def _units(self, l) -> int:
         """The units a line's payment pays, by detection, whole: a count no service has is a misread one and counts once, as
@@ -993,12 +1275,13 @@ class _Build:
         return Counter(st for l in lines if (st := self.det._fee_state(l, l.payer_group, l.rate_base)) in STATE_NAMES)
 
     def _medicare(self, row: _Row, code: str, part: str, place: str, kind: str, year: str, numbers: list[int]) -> tuple:
-        """Medicare's fee for one unit in a price's year, the year before and the year after, and where it is from. Each state's
-        own, by how many of the row's lines were seen there. A line no one places takes the mix of the others: the row's,
-        its plan's where the row has none, the practice's where the plan has none. Where no fee is published (a part of a
-        service, some codes, a year before the table begins), what Medicare paid the practice for it (det.medicare_yard)."""
+        """Medicare's fee for one unit in a price's year, the year before and the year after, where it is from, and every year's published
+        one for a physician ({year: cents}: imap_cells.medicare_years). Each state's own, by how many of the row's lines were seen there. A
+        line no one places takes the mix of the others: the row's, its plan's where the row has none, the practice's where the plan has
+        none. Where no fee is published (a part of a service, some codes, a year before the table begins), what Medicare paid the practice
+        for it (det.medicare_yard)."""
         if place == "center":
-            return (None,) * 4
+            return (None,) * 5
         seen = self._states(numbers)
         for key, of in ((row.plan_id, [row]), (NO_PLAN, self.rows)):
             if not seen:
@@ -1009,11 +1292,12 @@ class _Build:
         def cut(cents: int) -> int:
             return rounded(cents * round(100 * PA_NP_SHARE), 100) if kind == "pa_np" else cents
 
-        def published(y: str) -> int | None:
+        def published(y: str, cut=cut) -> int | None:
             fees = {st: mpfs.medicare_amount(y, st, code, facility=place == "facility") for st in seen}
             if part or not seen or not all(fees.values()):
                 return None
             return rounded(sum(n * cut(fees[st]) for st, n in seen.items()), sum(seen.values()))
+        by_year = {y: fee for y in mpfs.MPFS_YEARS if (fee := published(y, cut=int))}
 
         def paid(y: str) -> int | None:
             cents = self.det.medicare_yard.get((y, code, place, part))
@@ -1021,8 +1305,8 @@ class _Build:
         for source, fee in (("published", published), ("paid", paid)):
             now = fee(year)
             if now:
-                return now, fee(_year_before(year)), published(f"{int(year) + 1:04d}") if source == "published" else None, source
-        return (None,) * 4
+                return now, fee(_year_before(year)), published(f"{int(year) + 1:04d}") if source == "published" else None, source, by_year
+        return *(None,) * 4, by_year
 
     # ---------------------------------------------------------------------------------------------------- the items and the checks
     def _items(self) -> None:
@@ -1104,10 +1388,30 @@ class _Build:
                                         WHERE group_code = 'PR' AND line_key IN (SELECT l.line_key {where})""", months).fetchone()[0]
         return n, *cents, patient
 
+    def _make_parts(self) -> None:
+        """What the parts with a file of their own (BESIDE) make of this build: {table: its rows}, each whole before anything is written. One
+        that fails costs only itself."""
+        self.part_rows: dict[str, list[tuple]] = {}
+        self.parts: dict[str, str] = {}
+        for name, part in beside().items():
+            self._look()
+            try:
+                made = {table: list(rows) for table, rows in part.work(self).items()}
+                if not set(made) <= set(part.TABLES):
+                    raise WrongTotal(f"{name} filled a table that is not its own")
+                failed = ""
+            except TooSlow:
+                raise
+            except Exception as exc:
+                runlog.caught(exc, f"{STEP}.{name}")
+                made, failed = {}, type(exc).__name__
+            self.part_rows |= {table: made.get(table, []) for table in part.TABLES}
+            self.parts[name] = failed
+
     # ----------------------------------------------------------------------------------------------------------------- the writing
     def _plan_rows(self) -> Iterator[tuple]:
         for row in self.rows:
-            product = self.face[row.plans[0]]
+            product, stays = self.face[row.plans[0]], None
             insurer, lob = product.family if row.fold != "all" else None, product.lob if row.fold in ("", "list", "lob") else None
             # an insurer's small plans of several lines of business are of one kind where all of them are: "Raise the rates" goes by it
             kinds = {insurer_key.KIND_OF_LOB.get(self.face[p].lob) for p in row.plans} if insurer else set()
@@ -1118,16 +1422,44 @@ class _Build:
                 key = self._split_key(product, row.plans[0][4])
                 p = product._replace(filed_as=None, employer_label=product.employer_label if key and key[0] == "g" else None)
                 name, short = insurer_key.display_label(p, self.salt), insurer_key.display_label(p, short=True)
+                stays = plan_key(self.key, *row.plans[0][:4], self.det._split_group(row.plans[0][4])[0], p.employer_label)
             names = sorted((-len(who), said) for said, who in row.names.items() if said and len(who) >= MIN_PATIENTS)
             months = sorted(row.months & self.paid_months)
             yield (row.plan_id, insurer_id(self.key, insurer) if insurer else None, insurer or FOLDS["all"], lob, kinds.pop() if len(kinds) == 1 else None,
                    max(sorted(row.can), key=row.can.get), None if row.fold else product.ptype, name, short,
                    json.dumps([said for _n, said in names[:PAYER_NAMES_MAX]]), self.lists.get(row.group), row.fold,
-                   len(row.plans) if row.fold else 0, row.patients, *((months[0], months[-1]) if months else (None, None)))
+                   len(row.plans) if row.fold else 0, row.patients, *((months[0], months[-1]) if months else (None, None)), stays)
+
+    def _beside_another(self) -> set[int]:
+        """The lines of a procedure that insurers rank (detect.is_surgical: the second of a day is paid at about half) whose patient the same
+        insurer allowed another one that day. A price is read on the first procedure of each claim (surg_rank), and a second one can stand on a
+        claim of its own: another clinician's, or the repair after the excision. So its amount can be half with nothing on the claim to say
+        why, and whoever holds one payment to a price has to ask here first. Another one is another service: of another bill, another code, or
+        listed twice on one claim. A second answer to the same service is none, nor is one the insurer refused (also where it says what it would
+        have allowed) or took back, nor one it has answered again since. The surgery center's own claims are a day of their own: they are for the
+        room of the same procedures."""
+        from .ema_reports import is_facility_claim
+        days: dict[tuple, list[int]] = defaultdict(list)
+        for i, l in self._numbered(self.lines):
+            if self.who[i] and l.service_date and is_surgical(l.procedure_code):
+                days[self.who[i], self.products[l.iprod].family, l.service_date, is_facility_claim(l.patient_control_number)].append(i)
+        out: set[int] = set()
+        counts = {n for n, use in enumerate(USES) if use in YEAR_USES}
+        for of in days.values():
+            if len(of) < 2:
+                continue
+            allowed: dict[tuple, Counter] = defaultdict(Counter)        # {service: {claim: the lines of it that stand}}
+            service = {i: (bill_of(self.lines[i].patient_control_number), self.lines[i].procedure_code) for i in of}
+            for i in of:
+                if self.use_of[i] in counts:
+                    allowed[service[i]][self.lines[i].claim_key] += 1
+            done = {k: max(claims.values()) for k, claims in allowed.items()}
+            out.update(i for i in of if sum(done.values()) - (service[i] in done) > 0)
+        return out
 
     def _line_rows(self) -> Iterator[tuple]:
         """imap_lines in the order of its key, which is the order the table is kept in. The offices are numbered on the way."""
-        det = self.det
+        det, beside = self.det, self.beside
         self.offices: dict[str, int] = {}
         for cell, (priced, behind) in enumerate(self.behind, 1):
             self._look()
@@ -1135,8 +1467,9 @@ class _Build:
                 l = self.lines[i]
                 office = det.claim_location.get(l.patient_control_number or "")
                 yield (cell, year, per, key, int(priced and self.per_of[i] > 0),
-                       l.rendering_provider_npi if l.rendering_provider_npi in self.persons else self.sent.get(key),
-                       self.offices.setdefault(office, len(self.offices) + 1) if office else None)
+                       self._billed_by(l),
+                       self.offices.setdefault(office, len(self.offices) + 1) if office else None, l.service_date, self._units(l), l.charge_cents,
+                       int(i in beside))
 
     def _write(self) -> None:
         """Replaces every table and the build's own record in one transaction: a reader sees the last map or this one, whole."""
@@ -1158,12 +1491,25 @@ class _Build:
         det._office_state({})
         fill("imap_offices", ((n, name, det._day_state[1].get(name)) for name, n in self.offices.items()))
         fill("imap_items", self.items)
+        for name, part in beside().items():
+            # (a row the store refuses, its key twice or a column too many, costs its own part and not the map)
+            conn.execute("SAVEPOINT part")
+            try:
+                for table in part.TABLES:
+                    fill(table, self.part_rows[table])
+            except Exception as exc:
+                runlog.caught(exc, f"{STEP}.{name}")
+                conn.execute("ROLLBACK TO part")
+                for table in part.TABLES:
+                    fill(table, ())
+                self.parts[name] = type(exc).__name__
+            conn.execute("RELEASE part")
         _record(conn, INFO_KEY, {
             "version": VERSION, "detect_version": DETECT_VERSION, "run_id": det.run_id, "built_at": _now(), "months": self.months,
             "price_year": self.years[0] if self.years else None, "newest_payment": self.newest_payment, "lines": self.stand[0],
             "paid_cents": self.stand[1], "copies_lines": self.copies[0], "copies_paid_cents": self.copies[1],
             "claims_beyond_n": self.beyond[1], "claims_beyond_cents": self.beyond[0], "plans": len(self.rows), "cells": len(self.cells),
-            "checks": self.checks, "seconds": round(time.monotonic() - self.started)})
+            "checks": self.checks, "parts": self.parts, "seconds": round(time.monotonic() - self.started)})
         conn.execute("DELETE FROM meta WHERE key = ?", (ERROR_KEY,))
         conn.commit()
 
@@ -1184,7 +1530,7 @@ class _Build:
 # What is left out: against is medicare, pct 100, show negotiable, part '', place office, year the price's own (the newest where
 # types of clinician differ), page 1. Code without a clinician, a place or a part answers for the first of its choices that fits;
 # lines without a clinician, an amount, a who or an office answers for all of them.
-# against: medicare (with pct) | others | plan (with=<plan id>). show, part, place and clinician: a key of their table above.
+# against: medicare (with pct) | others | plan (with=<plan id>) | contract. show, part, place and clinician: a key of their table above.
 # amount: per_cents, as an answer gave it. who: WhoRow.who. office: a name of WhoAnswer.offices; office= (sent empty) is the
 # office not known. A plan or an insurer that is not on file is a 404 with UNKNOWN_PLAN. A value that is no choice, and a request
 # without its plan, code or with, is a 400 with NO_CHOICE: take every value as text and check it, since FastAPI's own 422 has a
@@ -1213,10 +1559,16 @@ Behind: a newer analysis is not in the map
   newest_run          text        the newest run
 Against: the comparison
   kind                against
-  pct                 share?      of Medicare's fee: 1.0 for 100 percent; null for the other two
-  plan_id             id?         the plan compared with; null for the other two
-  words               text        as a heading names it: "Medicare's fee", "110% of Medicare's fee", "your other insurers", a plan's name
+  pct                 share?      of Medicare's fee: 1.0 for 100 percent; null for the others
+  plan_id             id?         the plan compared with; null for the others
+  words               text        as a heading names it: "Medicare's fee", "110% of Medicare's fee", "your other insurers", a plan's name,
+                                  "your contract"
 Money: a plan's or an insurer's year
+    Against "contract" the fields from compared_cents to at_charge_n are of a check, not of an estimate (contracts.py), but for others_* and
+    the two on last year: each payment for a service inside a contract's dates, LINES_MONTHS back at most, beside the fee agreed. compared_* is
+    what was checked, drugs, skin substitutes and radiation too (compared_lines: the payments, older than the months too); pct is what they were
+    allowed of what was agreed, and no HALF holds it back; gain_cents and below_cents are both the money the short ones are short, whatever
+    `negotiable` says (it is owed, not asked for); above_cents is what those over it are above it, below zero and in no sum with the gain
   year_allowed_cents  cents       allowed, all groups: the insurer's part and the patient's
   year_paid_cents     cents       the insurer's own part of it
   no_allowed_cents    cents       paid in the months on lines that give no allowed amount: in no other figure
@@ -1246,7 +1598,9 @@ Money: a plan's or an insurer's year
 PlanRow + Money: a plan, or a fold of small ones
   plan_id             id
   insurer_id          id?         null for a fold of several insurers
-  name                text
+  name                text        as every page of the map shows it: the practice's own name for it first, where it has given one
+  own_name            text?       that name (insurer_names); null without one
+  app_name            text        what the app calls it, whatever the practice does: the sheet for an insurer prints this one
   insurer             text        the company; "Small insurers" for a fold of several
   lob                 lob?        its line of business; null for a fold of several
   kind                text?       insurer_key.KIND_OF_LOB's word for it, on a fold the one all its plans share; null for "Small insurers"
@@ -1345,8 +1699,12 @@ CodeRow + Service: at one plan
   price_lines         count       the full-price lines it was read on (for 'list', the price list's); for 'none', those there are
   price_share         share?      of them at that amount; null with price_cents
   list_cents          cents?      its price list's own price that year; null where the list has none
-  last_cents          cents?      the price the year before, read the same way; null without one
+  last_cents          cents?      the price the year before, at its end, read the same way; null without one
   change              share?      null with last_cents
+  moved_month         month?      since this month of service it is price_cents: it moved inside price_year; null where it did not. The three
+                                  above are then of the payments since. With price_from 'none' its price list's moved, and too few of its
+                                  own payments since say what it is paid now
+  moved_from_cents    cents?      what it was before; null with moved_month
   medicare_cents      cents?      Medicare's fee for one unit that year, by the states its lines were seen in; null where there is none
   medicare_next_cents cents?      the year after, where it is published
   medicare_from       medicare_from?
@@ -1361,7 +1719,14 @@ CodeRow + Service: at one plan
                                   and given by Ask with those words, left out of the sheet for an insurer
   amounts             Amounts?    for 'differ' only (null there too where none of the lines it was read on is on file here)
   note                text?       one of NOTES
-  contract_cents      cents?      null until a contract's fee schedule is on file
+  contract_cents      cents?      what a contract of the practice's agrees for one unit today (a clinician nobody names: the lower of the two
+                                  fees); where none in force today has a fee for it, the newest fee that was in force; null without one
+  contract_until      day?        the last day of such an older fee; null for today's
+  contract_held_cents cents?      what the newest payment checked was held to, where that was another fee. Against "contract" this one (else
+                                  contract_cents) is against_cents, held to the practice's own charge; pct, gain_cents are then of the check (Money)
+  contract_lines      count       payments checked against a contract in use (contracts.py); 0 without one
+  contract_under_n    count       of them, those under it by more than 1 percent
+  contract_short_cents    cents   what those are short, for all their units
 Amounts: what a row with no one price was paid, on its full-price lines of price_year
   n                   count       how many different amounts
   middle_from_cents   cents       the middle half lies between these two: a quarter of the lines, rounded down, left out at each end
@@ -1386,6 +1751,39 @@ PlanAnswer + Answer: /api/insurers/plan
   spread              Spread?     null when no price could be compared with Medicare's published fee
   items               [ItemRow]   its short payments in Work now, then waiting: the largest first, then the soonest due, then by id
   questions           [ItemRow]   its price list's contract questions: every year on file, where the gain is one year
+  contracts           [PlanContract]  the practice's contracts in use that are for it, in the order their word counts, then the newest first
+ContractCheck: the payments a price is read on (full price, one unit's allowed amount known), for services inside the dates, of codes the
+    contract has a fee for, each against that fee or the practice's own charge where it is lower. A draft: as if it were the only one
+  from                day         the first and the last day of service among them
+  to                  day
+  lines               count       at_n, under_n and over_n add up to it
+  at_n                count       as agreed: within 1 percent (insurer_map.SAME_PRICE)
+  under_n             count
+  over_n              count
+  short_cents         cents       what those under it are short, for all their units
+  over_cents          cents       what those over it are above it
+  half_n              count       not in lines: procedures done beside another that day and paid about half the plan's price, or the fee, as
+                                  insurers pay a second procedure, and lines of several of one, the first paid in full and the others so
+                                  (contracts.second). They say nothing of whether the contract is kept
+  codes               count       the codes of the payments checked
+  without_codes       count       codes the same plans paid in those days that it has no fee for
+  without_cents       cents       what those were allowed
+PlanContract: a contract that is for a plan, on the plan's page (PlanAnswer.contracts)
+  contract_id         id
+  name                text
+  scope               scope
+  scope_words         text
+  prices_words        text
+  starts              day
+  ends                day?
+  contract_state      contract_state   ahead, now or past: a draft is on no other page
+  check               ContractCheck?  of this plan's payments alone
+  elsewhere           [CheckedElsewhere]  likewise
+CheckedElsewhere: payments a contract in use has a fee for too, but another one checks, since its word counts first (contracts.py): by that other
+    one, the most payments first. A draft has none: it is judged as if it were the only one
+  contract_id         id          the other one
+  name                text
+  lines               count       the payments it checks
 ChangeRow + Service
   allowed_cents       cents
   price_year          year        the year of price_cents; last_cents is of the year before it
@@ -1440,6 +1838,9 @@ AtRow: a price list with the plans on it; or one plan of it whose own payments s
   price_share         share?
   last_cents          cents?
   change              share?
+  moved_month         month?      as in CodeRow; of several plans, as most of their money saw it: the month their price list's own price moved
+                                  for all that went with it, a plan's own month where it moved alone; null where most of it saw no change
+  moved_from_cents    cents?
   medicare_cents      cents?
   medicare_from       medicare_from?
   pct                 share?      of Medicare's fee; null for a price that is not compared
@@ -1455,6 +1856,8 @@ WhoAnswer + Answer: /api/insurers/who: the lines a price is read on (imap_lines.
   year                year        of service
   years               [year]      those with lines, the newest first
   prices              Prices
+  moved_month         month?      since this month they are the prices, where one moved inside the year (of several types the first). A cell's
+                                  amount is then of its lines since, or, where it has none, of its last ones before (WhoCell.until)
   offices             [text]      the columns: EMA's location names, the most lines first, and '' last for the office not known
   rows                [WhoRow]    physicians, then PAs and NPs, then the rest, by name; "No clinician named" last
   amounts             [AmountRow] as in Amounts
@@ -1468,12 +1871,16 @@ WhoRow
   clinician           clinician?  physician or pa_np; null where nothing tells
   cells               [WhoCell?]  one for each of offices; null where the clinician has no line there
 WhoCell: that clinician's lines at that office
-  per_cents           cents       the amount most of them were allowed for one unit (of two as common, the higher)
+  per_cents           cents       the amount most of them were allowed for one unit (of two as common, the higher), without those paid about
+                                  half as a second procedure of the day, unless there are no others
   lines               count       at that amount
   all_lines           count
-  under_cents         cents?      how far that is under the plan's price for the clinician's type; null unless detect.short_enough
+  under_cents         cents?      how far that is under price_cents; null unless detect.short_enough, and where all were second procedures
   finding_id          text?       the item open for one of them, the first as PlanAnswer.items sorts them
   why                 text?       why it is no item, where detection says
+  until               month?      its lines are all of before this month, when the price of their time ended; null where it has any since the
+                                  plan's price last moved in the year, or the price did not
+  price_cents         cents?      what it is held to: the plan's price for the clinician's type, with `until` the one before that month
 LinesAnswer + Answer: /api/insurers/lines, on screen only: the lines a price is read on, so that they count as WhoAnswer's do
   plan_id             id
   name                text
@@ -1570,7 +1977,12 @@ Info: the meta row imap:info
   plans               count
   cells               count
   checks              [Check]
+  parts               PartsMade
   seconds             count
+PartsMade: what became of each part with a file of its own (BESIDE): the error's type where it failed, else ''
+  insurer_moves       text
+  insurer_signs       text
+  insurer_center      text
 Failed: the meta row imap:error
   version             text        VERSION
   type                text        the exception's type name, never its message; CUT_OFF from the start of a build to its end
@@ -1578,14 +1990,15 @@ Failed: the meta row imap:error
 """
 
 
-def _read_shapes(text: str) -> dict[str, dict[str, tuple[str, bool, str]]]:
+def read_shapes(text: str, known: dict | None = None) -> dict[str, dict[str, tuple[str, bool, str]]]:
+    """The shapes a text writes down, as SHAPES has them. A shape of another file's text may build on those of `known`."""
     shapes: dict[str, dict[str, tuple[str, bool, str]]] = {}
     fields: dict[str, tuple[str, bool, str]] = {}
     last = ""
     for row in filter(None, text.split("\n")):
         if not row.startswith(" "):
             name, *more = row.partition(":")[0].split(" + ")
-            fields, last = {k: v for other in more for k, v in shapes[other].items()}, ""
+            fields, last = {k: v for other in more for k, v in {**(known or {}), **shapes}[other].items()}, ""
             shapes[name] = fields
         elif row.startswith("   "):         # the words above go on: a field's, or the shape's own
             if last:
@@ -1598,11 +2011,12 @@ def _read_shapes(text: str) -> dict[str, dict[str, tuple[str, bool, str]]]:
 
 
 # {shape: {field: (type, whether it may be null, what it is)}}, and the values the types with a few set values may take
-SHAPES = _read_shapes(_SHAPES)
+SHAPES = read_shapes(_SHAPES)
 CHOICES: dict[str, tuple[str, ...]] = {
     "use": tuple(USES), "part": tuple(PARTS), "place": tuple(PLACES), "clinician": tuple(CLINICIANS), "group": tuple(GROUPS),
     "price_from": tuple(PRICE_FROM), "medicare_from": tuple(MEDICARE_FROM), "fold": tuple(FOLDS), "negotiable": NEGOTIABLE,
-    "against": AGAINST, "show": tuple(SHOW), "lob": insurer_key.LOBS, "lead": ("below", "none"), "state": ("work_now", "waiting")}
+    "against": AGAINST, "show": tuple(SHOW), "lob": insurer_key.LOBS, "lead": ("below", "none"), "state": ("work_now", "waiting"),
+    "scope": ("plan", "list", "insurer"), "contract_state": ("draft", "ahead", "now", "past")}       # (contracts.py's, for PlanAnswer.contracts)
 # what each request answers
 ANSWERS = {"/api/insurers": "ListAnswer", "/api/insurers/plan": "PlanAnswer", "/api/insurers/code": "CodeAnswer",
            "/api/insurers/who": "WhoAnswer", "/api/insurers/lines": "LinesAnswer", "/api/insurers/sheet": "SheetAnswer"}

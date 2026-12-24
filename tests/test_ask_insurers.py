@@ -37,6 +37,8 @@ SCRIPT = (Path(__file__).resolve().parents[1] / "remitwatch" / "static" / "insur
 MAPLE, BIRCH, CEDAR = (f"Aetna commercial PPO ({name} PPO)" for name in ("MAPLE", "BIRCH", "CEDAR"))
 MAPLE_ID = world.plan_id("maple")
 CHOICES = {"office": "Office", "facility": "Facility", "center": "Surgery center's own fee"}
+# the newer parts of the map (tests/test_ask_insurer_parts.py has their answers)
+NEWER = ({"view": "contracts"}, {"view": "moves"}, {"view": "signs"}, {"view": "center"}, {"view": "list", "against": "contract"})
 
 
 def usd(cents):
@@ -256,9 +258,16 @@ def test_the_list_comes_in_the_order_asked_for(site, order, key):
     assert [i["insurer"] for i in d["insurers"]] == [i["name"] for i in sorted(firms, key=lambda i: (i[field] is None, i[field] and key(i)))]
 
 
+def month_of(month: str) -> str:
+    """2026-07 as the pages write it."""
+    return f"{'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()[int(month[5:]) - 1]} {month[:4]}"
+
+
 def seen_on(r: dict) -> str:
-    """The payments a price was read on, the year their services are of, and whose they are where that is not the plan alone."""
-    return (many(r["price_lines"], "payment") + (f" for services of {r['price_year']}" if r["price_year"] else "")
+    """The payments a price was read on, the year their services are of, or the month it moved in, and whose they are where that is not the plan
+    alone."""
+    of = f" for services since {month_of(r['moved_month'])}" if r["moved_month"] else f" for services of {r['price_year']}" if r["price_year"] else ""
+    return (many(r["price_lines"], "payment") + of
             + (", of every plan on the price list it shares" if r["price_from"] == "list" else ""))
 
 
@@ -286,6 +295,7 @@ def read_at(r: dict, year: str) -> dict:
     else:
         paid = dict(no_one_price={"allowed_most_often": usd(r["price_cents"]), "on_payments": same, **of_the_fee(r, r["price_cents"])}, read_on=seen_on(r))
     return dict(paid, price_read_in=older(r, year),
+                price_moved={"since": r["moved_month"], "before": usd(r["moved_from_cents"])} if r["moved_month"] else None,
                 few_patients="fewer than 11 patients: for inside use, the meeting sheet leaves it out" if r["few_patients"] else None,
                 medicares_fee=usd(r["medicare_cents"]), medicares_fee_is="What Medicare paid you" if r["medicare_from"] == "paid" else None,
                 price_the_year_before=usd(r["last_cents"]), change_pct=whole(r["change"]))
@@ -407,7 +417,7 @@ def test_the_changes_are_every_plans_own_table_of_them(site):
     unknown = ["UnitedHealth", "Cigna", "Anthem", "Humana", "Centene", "UMWA Health & Retirement Funds"]
     theirs = [(p["plan_id"], r) for p in every_plan(site) for d in [page(site, "/plan", plan=p["plan_id"])] if d["plan"]["insurer"] in unknown
               for r in d["rows"] if r["units"]]
-    same = [(i, r) for i, r in theirs if told(r) and r["price_share"] == 1 and r["price_lines"] > 1 and r["price_year"] == "2026"]
+    same = [(i, r) for i, r in theirs if told(r) and r["price_share"] == 1 and r["price_lines"] > 1 and r["price_year"] == "2026" and not r["moved_month"]]
     months = sorted(line["service_date"][:7] for i, r in same for line in page(site, "/lines", plan=i, code=r["code"], clinician=r["clinician"])["rows"])
     assert 0 < len(same) and got["nothing_known_of"] == {"insurers": 6, "names": unknown, "one_amount_all_year": {
         "prices": len(same), "of_prices": len(theirs), "services_from": months[0], "services_to": months[-1]}}
@@ -578,12 +588,30 @@ def test_a_plan_of_many_drugs_gives_the_most_money_and_counts_the_rest(bare):
 def test_a_file_shorter_than_a_year_never_says_a_year(bare):
     def short(conn) -> None:
         m = Map(conn, months={"from": "2026-05", "to": "2026-11", "n": 7})
-        m.cell(m.plan("Aetna PPO"), last_cents=9000)
+        m.cell(m.plan("Aetna PPO"), last_cents=9000, medicare_years="{}")          # (as the build writes it where no fee is published)
+        m.put("imap_moves", cell_id=1, month="2026-08", inside=1, day="2026-08-03", before_cents=9000, now_cents=8000, lines_before=9, lines_now=11,
+              year_cents=-30000)
     with_store(short)
-    for call in ({"view": "list"}, {"view": "plan", "insurer": "Aetna"}, {"view": "code", "code": "99213"}, {"view": "changes"}):
+    for call in ({"view": "list"}, {"view": "plan", "insurer": "Aetna"}, {"view": "code", "code": "99213"}, {"view": "changes"}, {"view": "moves"}):
         d = ask(**call)
         assert d["months_of_payments"] == {"from": "2026-05", "to": "2026-11", "months": 7}
-        assert not re.search(r"\ba year\b|12 months", json.dumps(d))
+        assert not re.search(r"\ba year\b|12 months of|a_year", json.dumps(d)), call
+    assert d["cuts_in_all"] == {"prices": 1, "plans": 1, "in_these_months": -300.0} and d["cuts"][0]["in_these_months"] == -300.0
+    assert "say how many they are" in d["how_to_read"]
+    (rows,), said_there = tables(made_of({"insurers": {"view": "moves"}})[1]), " ".join(words_of(made_of({"insurers": {"view": "moves"}}, fmt="docx")[1]))
+    assert "In 7 months" in rows[0] and "In 7 months: what these months' services come to" in said_there and "A year" not in said_there
+
+
+@pytest.mark.parametrize("n, whole", [(11, False), (12, True)])
+def test_eleven_months_are_no_year(bare, n, whole):
+    def of(conn) -> None:
+        m = Map(conn, months={"from": f"2026-{12 - n:02d}" if n < 12 else "2025-12", "to": "2026-11", "n": n})
+        m.cell(m.plan("Aetna PPO"), last_cents=9000, medicare_years="{}")
+    with_store(of)
+    how = ask("moves")["how_to_read"]
+    assert (AI.A_YEAR in how, AI.OF_THESE_MONTHS in how) == (whole, not whole)
+    heads = tables(made_of({"insurers": {"view": "list"}})[1])[0][0]
+    assert ("More a year at Medicare's fee" in heads, "More in 11 months at Medicare's fee" in heads) == (whole, not whole), heads
 
 
 # ================================================================================================== the questions a person types
@@ -696,7 +724,8 @@ def test_did_any_plan_cut_its_prices_this_year(bare):
     assert ask("changes", insurer="Aetna PPO")["compared"] == {"plans": 1, "prices": 2, "of_prices": 2, "names": ["Aetna PPO"]}
     assert [r["code"] for r in ask("changes", insurer="Aetna", code="99213")["cuts"]] == ["99213"]
     d = ask("changes", code="88305")
-    assert d["cuts"] == d["raises"] == [] and d["words"] == "No price that can be compared with last year's moved by 1% or more. That takes 20 payments in both years."
+    assert d["cuts"] == d["raises"] == [] and d["words"] == (
+        "No price that can be compared with last year's moved by 1% or more for 88305. That takes 20 payments in both years.")
 
 
 def test_a_year_nothing_can_be_compared_with_is_never_called_no_move(bare):
@@ -825,10 +854,12 @@ def test_a_report_names_the_insurers_whose_prices_nobody_knows(site):
         out, _data = made_of({"insurers": {"view": view, "code": "99213", "insurer": "UMWA"}})
         assert out["insurers"][0]["tables"][0]["words"] == f"{NOT_KNOWN} What was paid for 99213{code} is in the lines table (query)."
     said_there = " ".join(words_of(made_of({"insurers": {"view": "changes"}}, fmt="docx")[1]))
-    assert "4 of 38 prices can be compared with last year's." in said_there and "Services of 2025 with services of 2026." in said_there
+    assert "4 of 39 prices can be compared with last year's." in said_there and "Services of 2025 with services of 2026." in said_there
     alone = "Of Aetna, 11 more prices had no year before to compare with: 11200, 11305, 17000, 17110, 88305, 99213, 99214. "
+    # (Humana's 11102 was $80.00 until June and is $72.00 since July 2026: no "one amount on every payment". ask_insurers._one_amount has to leave out a
+    # row with a moved_month, and so does the count in test_the_changes_are_every_plans_own_table_of_them)
     unknown = alone + ("Nothing is known of UnitedHealth; Cigna; Anthem; Humana; Centene; UMWA Health & Retirement Funds: none of their prices can be compared with "
-               "last year's. 20 of their 20 prices were one amount on every payment for services of 2026.")
+               "last year's. 20 of their 21 prices were one amount on every payment for services of 2026.")
     assert unknown in said_there
     # the model is told it too: a report that says "nobody cut a price" says of whom nothing is known
     for block, words in (({"view": "changes"}, unknown), ({"view": "code", "code": "99213"}, f"No price is known of {UMWA}: their remittances give no allowed amount.")):
@@ -862,7 +893,7 @@ def test_a_percent_says_what_it_rests_on(site):
     _insurers, rows = tables(made_of({"insurers": {}})[1])
     note = {r[0]: r[-1] for r in rows[1:]}
     assert note["Aetna Medicare Advantage"] == "Its percent rests on 1 code (99213), 12 payments" and note[MAPLE] is None
-    assert note["Humana commercial PPO"] == "Its percent rests on 1 code (99213), 21 payments"          # (one code, whatever its payments)
+    assert note["Humana Medicare Advantage"] == "Its percent rests on 1 code (99213), 20 payments"          # (one code, whatever its payments)
 
 
 def test_a_figure_says_what_it_is_of(site):
@@ -975,8 +1006,8 @@ def test_a_free_query_reads_the_maps_tables_as_they_join(site):
     # each table is listed with what it holds, and the schema's joins are columns of theirs
     listed, _err = api_chat.run_tool("schema", {}, {"files": []})
     have = {t["table"]: t for t in listed["tables"] if t["table"].startswith("imap_")}
-    ddl = {t for t in world.tables() if t.startswith("imap_")}
-    assert set(have) == ddl and len(ddl) == 8 and all(len(t["holds"]) > 40 and t["columns"] for t in have.values())
+    on_file = with_store(lambda conn: {t for t, in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'imap_%'")})
+    assert set(have) == on_file == {*im.TABLES, *(t for part in im.beside().values() for t in part.TABLES)} and len(on_file) == 17 and all(len(t["holds"]) > 40 and t["columns"] for t in have.values())
     for table, column in (("imap_lines", "line_key"), ("imap_lines", "cell_id"), ("imap_cells", "cell_id"), ("imap_cells", "plan_id"), ("imap_plans", "plan_id"),
                           ("imap_plans", "list_id"), ("imap_list_prices", "list_id"), ("imap_items", "finding_id"), ("imap_lines", "office_id")):
         assert column in have[table]["columns"] and column in have[table]["holds"] + have["imap_lines"]["holds"], (table, column)
@@ -986,14 +1017,15 @@ def test_no_column_of_the_maps_tables_names_or_points_at_a_patient(site):
     """Planted names, birth dates, ids and claims' ids of the store: none is in any column of any of the eight tables. And a column that is
     added later has to be looked at here before Ask may read it."""
     columns = {
-        "imap_plans": "plan_id insurer_id insurer lob kind negotiable ptype name short_name payer_names list_id fold folded patients first_month last_month",
+        "imap_plans": "plan_id insurer_id insurer lob kind negotiable ptype name short_name payer_names list_id fold folded patients first_month last_month "
+                      "plan_key",
         "imap_uses": "plan_id use lines paid_cents year_lines year_charge_cents year_allowed_cents year_paid_cents year_patient_cents",
         "imap_lists": "list_id base name apart plans",
         "imap_list_prices": "list_id year code part place price_cents lines share lines_all middle_cents pa_np_cents pa_np_how",
         "imap_cells": "cell_id plan_id code part place clinician group_name year_lines year_units year_charge_cents year_allowed_cents year_older_cents "
                       "year_paid_cents year_patient_cents price_year price_cents price_from price_lines price_share list_cents last_cents last_list_cents medicare_cents "
-                      "medicare_last_cents medicare_next_cents medicare_from few_patients",
-        "imap_lines": "cell_id year per_cents line_key priced npi office_id", "imap_offices": "office_id name state",
+                      "medicare_last_cents medicare_next_cents medicare_from few_patients medicare_years moved_month moved_from_cents year_moved_cents",
+        "imap_lines": "cell_id year per_cents line_key priced npi office_id day units charge_cents beside", "imap_offices": "office_id name state",
         "imap_items": "finding_id plan_id list_id code signal"}
     of_people = ("patient_last", "patient_first", "patient_id", "insured_id", "medical_record_number", "patient_control_number", "claim_key", "payer_claim_control")
 
@@ -1296,7 +1328,7 @@ def test_an_amount_nobody_agrees_on_is_no_lowest_price_of_another_way(bare):
 def test_before_a_map_is_made_the_page_s_own_sentence_is_the_answer(bare):
     want = page(bare)
     assert want["ready"] is False
-    for args in ({"view": "list"}, {"view": "plan", "insurer": "Humana"}, {"view": "code", "code": "99213"}, {"view": "changes"}, {}):
+    for args in ({"view": "list"}, {"view": "plan", "insurer": "Humana"}, {"view": "code", "code": "99213"}, {"view": "changes"}, *NEWER, {}):
         out, err = api_chat.run_tool("insurers", args, {"files": [], "blind": None})
         assert not err and out == {"view": args.get("view", "list"), "page": "Insurers", "ready": False, "message": want["message"]}
 
@@ -1305,7 +1337,7 @@ def test_a_map_that_is_behind_is_answered_with_the_pages_sentence(bare):
     with_store(lambda conn: world.write_rows(conn, "behind"))
     want = page(bare)
     assert want["behind"] and "Dec 11" in want["message"]
-    for call in ({"view": "list"}, {"view": "plan", "insurer": MAPLE}, {"view": "code", "code": "99213"}, {"view": "changes"}):
+    for call in ({"view": "list"}, {"view": "plan", "insurer": MAPLE}, {"view": "code", "code": "99213"}, {"view": "changes"}, *NEWER):
         d = ask(**call)
         assert d["ready"] and d["behind"] == want["message"] and d["made_days_ago"] == 1 and "run-" not in json.dumps(d)
 
@@ -1313,7 +1345,7 @@ def test_a_map_that_is_behind_is_answered_with_the_pages_sentence(bare):
 def test_the_serverless_site_sends_to_the_servers_and_opens_nothing(site):
     site.mp.setenv("REMITWATCH_MODE", "serverless")
     site.mp.setattr(api, "db", lambda: pytest.fail("the dashboard's copy holds no map: it need not be fetched"))
-    for call in ({"view": "list"}, {"view": "plan", "insurer": MAPLE}, {"view": "code", "code": "99213"}, {"view": "changes"}):
+    for call in ({"view": "list"}, {"view": "plan", "insurer": MAPLE}, {"view": "code", "code": "99213"}, {"view": "changes"}, *NEWER):
         out, err = api_chat.run_tool("insurers", call, {"files": [], "blind": None})
         assert not err and out["ready"] is False and out["message"] == im.ON_SERVER.format(site="") and len(out) == 4
 
@@ -1324,6 +1356,8 @@ def test_a_store_with_no_full_month_has_a_map_with_nothing_in_it(bare):
     assert d["ready"] and d["plans"] == [] and "months_of_payments" not in d and d["words"]
     assert d["start_with"] == {"words": "No plan can be compared yet. A price is compared once at least 5 payments back it."}
     assert ask("changes")["cuts"] == [] and ask("code", code="99213")["prices"] == []
+    for call in NEWER:
+        assert ask(**call)["ready"], call
 
 
 def test_one_plan_to_start_with_goes_by_its_own_name(bare):
@@ -1398,7 +1432,12 @@ def test_inputs_off_the_schema_are_told_in_words(site):
                        ({"view": "who", "insurer": MAPLE, "code": "99213", "clinician": "physician"}, "clinician"),
                        ({"view": "code", "code": "99213", "year": "2026"}, "year"),
                        ({"view": "list", "code": "99213"}, "code"), ({"view": "changes", "order": "gain"}, "order"), ({"view": "list", "with": MAPLE}, "with"),
-                       ({"view": "list", "npi": "1000000011"}, "npi")):
+                       ({"view": "list", "npi": "1000000011"}, "npi"),
+                       ({"view": "list", "percent": 110, "against": "contract"}, "percent"), ({"view": "code", "code": "99213", "against": "contract"}, "against"),
+                       ({"view": "contracts", "service": "Biopsies"}, "service"), ({"view": "moves", "against": "contract"}, "against"),
+                       ({"view": "signs", "code": "99213"}, "code"), ({"view": "center", "year": "26"}, "year"), ({"view": "center", "year": huge}, "characters"),
+                       ({"view": "moves", "code": deep}, "code"), ({"view": "contracts", "insurer": "Nobody Mutual"}, "11 patients"),
+                       ({"view": "signs", "insurer": deep}, "insurer")):
         words = refused(**args)
         assert word in words and huge[:200] not in words and len(words) < 900, (args, words)
 
@@ -1432,15 +1471,18 @@ def test_staff_without_the_owners_password_are_answered(site):
 def test_the_model_is_told_when_to_use_it(site):
     words = " ".join(api_chat.system_prompt().split())
     where = words.index("(insurers: the Insurers page")
-    for hint in ("Medicare", "pays the least", "renegotiate", "changed since last year"):
-        assert hint in words[where - 250:where + 250], hint
+    for hint in ("Medicare", "pays the least", "renegotiate", "changed since last year", "paid what our contract says", "moved their prices", "which are new",
+                 "may not have set up", "surgery center's fees"):
+        assert hint in words[where - 250:where + 750], hint
     # any question on a contract, a price or a payment: this tool first, then the tables it names, which a query may read
     where = words.index("Any question on an insurer, a plan, a contract, a price or a payment gets an answer: insurers first")
     part = words[where:words.index("What the tools hold")]
     readable = {t["table"]: t["columns"] for t in api_chat.run_tool("schema", {}, {"files": []})[0]["tables"]}
     assert set(re.findall(r"imap_[a-z_]+", part)) == {"imap_plans", "imap_cells", "imap_lines"} <= set(readable)
     assert {"claim_key", "transaction_key"} <= set(readable["lines"]) and {"claims", "transactions"} <= set(readable)
-    assert "What a contract says is not on file" in part and "few payments with how many" in part
+    assert "few payments with how many" in part
+    # (a contract is on file only where the practice added it: the model never says there is none before it looked)
+    assert "What a contract says is on file only where the practice added it: insurers with view contracts has those" in part and "is not on file" not in part
     # a report's tables are the server's, in Word unless another format is asked
     made = words[words.index("When the person asks for a report"):]
     assert "Word unless they ask for another format" in made and "3 to 5 sentences" in made and "insurers, list or query blocks" in made
@@ -1448,7 +1490,8 @@ def test_the_model_is_told_when_to_use_it(site):
     assert {"insurers", "list", "query"} <= set(blocks)
     (tool,) = AI.TOOLS
     props = tool["input_schema"]["properties"]
-    assert tool["name"] == "insurers" and set(props["view"]["enum"]) == set(AI.TAKES) == {"list", "plan", "code", "changes", "who", "payments", "prices"}
+    assert tool["name"] == "insurers" and set(props["view"]["enum"]) == set(AI.TAKES) == {"list", "plan", "code", "changes", "who", "payments", "prices", "contracts",
+                                                                                                   "moves", "signs", "center"}
     assert set(props) == {"view"} | set().union(*AI.TAKES.values()) and all(p["description"] for p in props.values())
     assert props["service"]["enum"] == list(activity.FAMILY_LABEL.values())
 
@@ -1630,8 +1673,9 @@ def rests(r, year: str, its_list: bool = False) -> tuple:
         assert more <= 0
         return "no one price", f"${a['per_cents'] / 100:,.2f} on {a['lines']} lines, ${b['per_cents'] / 100:,.2f} on {b['lines']}"
     off = whole((r["price_cents"] - r["list_cents"]) / r["list_cents"]) if r["price_from"] == "plan" and r.get("list_cents") else 0
+    since = f" since {month_of(r['moved_month'])}, ${r['moved_from_cents'] / 100:,.2f} before" if r["moved_month"] else ""
     return usd(r["price_cents"]), "; ".join(x for x in (
-        f"{same:,} of {of}", "from the price list it shares" if r["price_from"] == "list" and not its_list else "",
+        f"{same:,} of {of}{since}", "from the price list it shares" if r["price_from"] == "list" and not its_list else "",
         f"{abs(off)}% {'under' if off < 0 else 'over'} the price list it shares" if off else "",
         f"its {r['price_year']} price: too few payments of {year} tell one" if r["price_year"] != year else "", "fewer than 11 patients" if r["few_patients"] else "",
         "Medicare: what Medicare paid you" if r["medicare_from"] == "paid" else "") if x)

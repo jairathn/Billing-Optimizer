@@ -567,7 +567,7 @@ ORDINARY = (
 @pytest.fixture(scope="module")
 def every_table(tmp_path_factory):
     """The invented patients' store with every table a run makes, among them all that Ask may not read."""
-    from remitwatch import (actions, activity, archive, ema_reports, hindsight, insurer_map, link, mistakes, notes, ratebook, repair, results,
+    from remitwatch import (actions, activity, archive, contracts, ema_reports, hindsight, insurer_map, insurer_names, link, mistakes, notes, ratebook, repair, results,
                             runlog, selfcheck, uploads, x12_837)
     tmp = tmp_path_factory.mktemp("every")
     patient_store(tmp)
@@ -576,7 +576,7 @@ def every_table(tmp_path_factory):
     for ensure in (x12_837.ensure_schema, ema_reports.ensure_schema, actions.ensure_hide_rules, actions.ensure_fax_tables, results.ensure_schema,
                    insurer_map.ensure_schema, uploads.ensure_schema, notes.ensure_packets, archive.ensure_schema, ratebook.ensure_schema,
                    repair.ensure_schema, runlog.ensure_schema, selfcheck.ensure_tables, activity.ensure_schema, hindsight.ensure_schema,
-                   mistakes.ensure_schema, lambda c: c.executescript(link.DDL)):
+                   mistakes.ensure_schema, contracts.ensure_schema, insurer_names.ensure_schema, lambda c: c.executescript(link.DDL)):
         ensure(c)
     c.commit()
     c.close()
@@ -684,16 +684,18 @@ def test_each_copy_of_what_is_withheld_is_withheld_too(planted):
     """The check of 23 Dec 2026: a note, a plan's group and a file's name are withheld where they are written first, and the store keeps
     each again under another name. Notes and groups where names are off; a file's name, which people choose, always."""
     again = {"findings": ["state_basis"], "finding_events": ["undo"], "item_decisions": ["evidence"], "item_reports": ["state_before"],
-             "spot_checks": ["basis"], "claims_837": ["sbr_group_number", "sbr_group_name"]}
+             "spot_checks": ["basis"], "claims_837": ["sbr_group_number", "sbr_group_name"],
+             "contract_schedules": ["note"]}             # (what a person wrote beside a contract)
     files = {t: [c] for t, c in (("ema_rows", "source_name"), ("transactions", "source_name"), ("claims_837", "source_name"),
-                                 ("line_links", "ema_source"), ("line_handling", "ema_source"))}
+                                 ("line_links", "ema_source"), ("line_handling", "ema_source"), ("contract_schedules", "source"))}
     c = _open(planted)
     here = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    named = {f"{t}.{r[1]}" for t in planted.q.TABLES for r in c.execute(f"PRAGMA table_info({t})") if r[1] in ("source_name", "ema_source", "file_name")}
+    named = {f"{t}.{r[1]}" for t in planted.q.TABLES for r in c.execute(f"PRAGMA table_info({t})")
+             if r[1] in ("source_name", "ema_source", "file_name") or (t, r[1]) == ("contract_schedules", "source")}
     c.close()
-    assert set(again) | set(files) <= here | ({"spot_checks"} if planted.kind == "serverless" else set())     # (the dashboard's copy has none)
+    assert set(again) | set(files) <= here | ({"spot_checks", "contract_schedules"} if planted.kind == "serverless" else set())     # (the dashboard's copy has neither)
     # no other column that a read table has is named as a file's name is
-    assert named == {f"{t}.{x}" for t, xs in files.items() for x in xs}
+    assert named == {f"{t}.{x}" for t, xs in files.items() for x in xs if t in here}
     for show in (False, True):
         planted.monkeypatch.setattr(planted.api, "SHOW_PHI", show)
         for cols, refused in ((again, not show), (files, True)):

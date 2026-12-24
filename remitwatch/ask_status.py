@@ -677,7 +677,8 @@ def tool_health(args: dict, ctx: dict) -> dict:
 # each kind's chip on the Alerts page (static/features.js ALERT_KIND; kept equal to it by the test); a kind it does not name
 # is shown by its code, as the page shows it
 ALERT_KIND = {"RAMP": "Ramping up", "RISING": "Climbing", "RESUMED": "Started again", "NEW_BEHAVIOR": "New behavior",
-              "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "NEW_REASON_CODE": "New reason code",
+              "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "RATE_RISE": "Rate rise",
+              "NEW_PLAN": "New plan", "NEW_REASON_CODE": "New reason code",
               "DEADLINE": "Deadlines", "STALE_FEED": "Feed stopped", "SWING": "Big change in one run"}
 ALERT_STATUS = ("active", "new", "cleared", "all")
 # what the Alerts page says of its alerts (static/features.js alertsTab; kept equal to it by the test)

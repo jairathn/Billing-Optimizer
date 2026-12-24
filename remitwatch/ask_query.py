@@ -95,7 +95,7 @@ TABLES = {
     "imap_plans": "The insurer map, one row per plan as the Insurers page names it: plan_id, insurer, lob, ptype, name, negotiable, "
                   "payer_names (JSON: the names on its remittances), list_id (its price list), patients. fold is not '' where the row "
                   "is several small plans together (folded: how many): no plan with fewer than 11 patients has a row or a name of "
-                  "its own.",
+                  "its own. plan_key joins plan_names, the practice's own names, which the pages show first.",
     "imap_uses": "Every line on file once, by plan_id ('': plans too small to name) and use: full (paid at its full price, the only "
                  "ones a price is read on), special (a reduced share), patient, nothing (denied or nothing paid), second (as second "
                  "insurer), reversal, replaced and others. lines and paid_cents are of all time; the year_ columns are of the "
@@ -111,13 +111,50 @@ TABLES = {
                   "payments at full price for one unit; year_lines can still be higher). last_cents: the year before, read the same way. "
                   "medicare_cents: Medicare's fee, or what Medicare paid where medicare_from is 'paid'. few_patients 1: fewer than 11 "
                   "patients. The year_ columns are of the months the page shows; year_older_cents is the part of "
-                  "year_allowed_cents allowed for services of a year before price_year.",
+                  "year_allowed_cents allowed for services of a year before price_year. moved_month: the price moved inside price_year, and "
+                  "price_cents, price_lines and price_share are of the payments since that month (before it moved_from_cents; "
+                  "year_moved_cents: what the services of year_allowed_cents before it come to at the price since, less what they were "
+                  "allowed). medicare_years: Medicare's fee by "
+                  "year (JSON).",
     "imap_lines": "The payments behind imap_cells: cell_id, line_key (join lines for the day, charge, allowed and paid), year (of "
-                  "service), per_cents (allowed for one unit), priced (1: a price is read on it), npi, office_id. Only lines of the "
+                  "service), day (of service), units, charge_cents (the line's), per_cents (allowed for one unit), priced (1: a price is read "
+                  "on it), beside (1: a procedure done beside another one that day), npi, office_id. Only lines of the "
                   "last 24 months that a price is read on or that make the page's months: count every payment in lines.",
     "imap_offices": "The offices of imap_lines: office_id, name, state.",
     "imap_items": "The underpaid items by plan: finding_id, plan_id (empty for a contract question, which is its price list's), "
                   "list_id, code, signal.",
+    "imap_moves": "Prices that moved, by cell_id (imap_cells), in the price's year of service or the one before: month (the first of service at the price "
+                  "since), before_cents, now_cents, lines_before and lines_now (the plan's own payments at full price on each side, without second "
+                  "procedures of the day at about half), year_cents (what a year of these services comes to at the price since, less what it does at the "
+                  "one before), inside (1: inside a year of service; 0: from one year to the next), list_month (the month its price list's own price moved "
+                  "so, where the plan went with it; empty where only its own payments tell the change). The page of price changes and the alerts tell only "
+                  "those of the map's own 12 months, and two of one price in one month as one. Why a price moved is not on file.",
+    "imap_new_plans": "Plans whose first payment is of the last three months: plan_id, first_month, insurer_new, and was_plan_id with was_patients: the "
+                      "plan of the same insurer that so many of its patients were on before.",
+    "imap_signs": "Clinicians a plan may not have set up, by plan_id and who (a provider number, provider_roster.provider_id, or unattributed): kind "
+                  "(refused, or share: patients pay 40% or more), state (now, some, untold, settled, old), lines, charge_cents, answered (put "
+                  "right later), elsewhere (another insurer paid them since), unpaid_cents (what the rest were charged), worth_cents (what they would be allowed), first_month, last_month, "
+                  "before_n, between_n and since_n (visits paid in full), few_patients. Only the plan can say whether a clinician is on its list.",
+    "imap_sign_lines": "The services behind imap_signs: sign_id, line_key (claims.claim_key where the claim was refused whole), newest (count the rows "
+                       "where it is line_key: the others are older refusals of the same service), code, reason, said, charge_cents, worth_cents, answered, "
+                       "elsewhere.",
+    "imap_signs_left": "Refusals that speak of a clinician and are no sign, by why, with lines and charge_cents.",
+    "imap_center": "The surgery center's own bills from EMA's Production report, by year (of service), payer_id and code: lines, units, operations, "
+                   "charge_cents, allowed_cents, price_cents (for one unit), price_from, price_lines, fee_cents (Medicare's fee for a surgery "
+                   "center), against_cents (the fee, or the center's own charge where that is lower: at_charge 1), gain_cents. Its "
+                   "remittances do not come to RemitWatch: its lines are not in lines or claims.",
+    "imap_center_payers": "The insurers of imap_center, by year and payer_id: name, kind, patients, operations. fold is not '' where a row is several "
+                          "small insurers together (folded: how many).",
+    "imap_center_open": "What EMA shows open on the surgery center's bills, by year, payer_id ('': insurers too small to name) and EMA's status: lines, "
+                        "cents, and of it new_cents (up to 90 days old), year_cents (up to a year) and old_cents. Why it is open is not on file.",
+    "imap_center_uses": "Every line of the surgery center's bills once, by year and use: lines, paid_cents, open_cents, credit_cents and patient_cents "
+                        "(of open_cents, at most this much may be paid by patients already).",
+    "plan_names": "The practice's own names for plans, by plan_key (imap_plans): name, named_by, named_at. The pages show them first.",
+    "contract_schedules": "The practice's contracts with insurers: contract_id, name, insurer, lob, scope (plan, list or insurer: whom it is for), scope_name, "
+                          "kind (fees, or percent of Medicare's fee), starts, ends ('': no last day), terms (JSON), saved_by, saved_at. used_at null: a "
+                          "draft no page compares with; removed_at not null: taken away. How payments compare with one is worked out by the "
+                          "insurers tool (view contracts, or against contract), not kept here.",
+    "contract_fees": "The fees of a contract, for one unit: contract_id, code, part ('' the whole service, 26, TC), place ('': the same everywhere), cents.",
     "progress_snapshots": "Items and dollars by category and status after each analysis run.",
     "results_items": "The Results tab's per-item figures (money back, how, when).",
     "results_money": "The Results tab's money records.",
@@ -183,6 +220,8 @@ PHI_COLUMNS = {
     "item_reports": {"note", "state_before"},
     "spot_checks": {"note", "basis"},
     "hide_rules": {"note"},
+    # what a person typed beside a contract of the practice's (contracts.py): the page of the contract shows it, to the owner alone
+    "contract_schedules": {"note"},
 }
 # never readable, whatever the site shows: what no page ever shows. A remittance's free-form references (other_refs) can
 # hold another subscriber's id or a Social Security number (api.CLAIM_PUBLIC_COLS keeps them on the server); the
@@ -202,6 +241,7 @@ NEVER_COLUMNS = {
     "claims_837": {"source_name"},
     "line_links": {"ema_source"},
     "line_handling": {"ema_source"},
+    "contract_schedules": {"source"},       # the name of the file its fees were read from
 }
 # the tables a remittance's own rows are in: a payment that came twice is in each of them twice (transactions.superseded)
 REMITTED = frozenset(("claims", "lines", "adjustments", "remarks", "plb", "transactions"))
@@ -445,7 +485,7 @@ TOOLS = [
     {"name": "query", "description": "Run one read-only SQLite SELECT over the store, for any question the page tools do "
                                      "not answer (production by clinician, office or code; collections over time; payer "
                                      "behaviour; anything the data holds). What insurers pay, and on which payments, is in "
-                                     "the imap_ tables: imap_lines joins lines by line_key, imap_cells by cell_id, and "
+                                     "the imap_ tables: imap_lines joins lines by line_key, imap_cells by cell_id (imap_moves too), and "
                                      "imap_cells joins imap_plans by plan_id. Money is in cents. At most 200 rows come back, "
                                      "so aggregate with GROUP BY. Write every join with ON: USING and NATURAL are refused. A payer can "
                                      "send the same remittance again: in a total over claims, lines, adjustments or plb, join "

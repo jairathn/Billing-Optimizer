@@ -65,7 +65,7 @@ def per100(rate):
 
 # ------------------------------------------------------------------------------------------------------------ the world
 def rate_files() -> list:
-    """The Rates tab's rows (tests/test_ratebook.py's Alpha Health Plan, numbered apart from the clinicians' bills): kept its
+    """The rows of Average paid by payer and code (tests/test_ratebook.py's Alpha Health Plan, numbered apart from the clinicians' bills): kept its
     word on 99213, short with no reason on 99214, short with the reason named on 99212; 99213 again under an HMO at a lower
     rate on more lines, so the tab's answer weighs the rows by their lines and lands on half a cent, which the page rounds
     up; and Medicare Part B with its 2% sequestration."""
@@ -256,7 +256,7 @@ def _flat(src: str) -> str:
 
 def test_the_labels_and_the_page_arithmetic_are_the_page_scripts_own():
     """The words Ask labels its figures with are the pages' own: the copies here are checked against the scripts that
-    write them, and the arithmetic a page does in the browser (the Rates tab's percent and answer, the Overview's tiles,
+    write them, and the arithmetic a page does in the browser (Average paid's percent and answer, the Overview's tiles,
     Stop the leaks' trend) is checked to be the arithmetic the tools port."""
     from remitwatch import api
     features, today = (STATIC / "features.js").read_text(), (STATIC / "today.js").read_text()
@@ -264,7 +264,7 @@ def test_the_labels_and_the_page_arithmetic_are_the_page_scripts_own():
     assert _js_object(features, "DIM_LABELS") == AR.DIM_WORDS and set(AR.DIM_WORDS) == set(api.DIMS)
     assert _js_object(features, "FAMILY_LABELS") == AR.FAMILY_WORDS and set(AR.FAMILY_WORDS) == set(api.FAMILY)
     assert "statusScope = () => state.status==='all' ? 'active' : state.status" in features
-    # Open and Expired as Who & what and Payers & rates draw them (AR._split copies the arithmetic), and the line each page says
+    # Open and Expired as Who & what and Findings by payer and clinician draw them (AR._split copies the arithmetic), and the line each page says
     # of the two, which Ask's own words repeat
     assert "openOf = r => ({n:(r.open_n||0) - (r.expired_n||0), cents:(r.open_cents||0) - (r.expired_cents||0)})" in features
     for line in ("Open is what can still be asked for", "Expired is past every date to ask for it"):
@@ -297,10 +297,10 @@ def test_the_labels_and_the_page_arithmetic_are_the_page_scripts_own():
                     "(dl.due_30d||{}).shortfall_cents", "' appeals · date passed '+money((dl.expired||{}).shortfall_cents)", "s.owner_work.cents",
                     "(s.resolved_by_later_remit||{}).shortfall_cents", "s.by_signal.filter(r=>r.category!=='info')"):
         assert formula in index, formula
-    for code in ("Math.round(100 * y / m)", "String(r[C('code')]).toUpperCase().startsWith(rb.code.toUpperCase())",
-                 "String(s).toUpperCase().includes(val.toUpperCase())", "if(rb.code && (rb.payer || rb.plan) && rs.length)",
-                 "Math.round(rs.reduce((s, r) => s + r[C(k)] * r[C('lines')], 0) / n)",
-                 "rs.reduce((s, r) => s + r[C('unexplained_lines')], 0)", "codes.length === 1 && med[codes[0]]"):
+    for code in ("Math.round(100 * y / m)", "box = k => rb[k].trim().toUpperCase()", "String(r[C.code]).toUpperCase().startsWith(code)",
+                 "!want || String(s).toUpperCase().includes(want)", "if(!rb.code.trim() || !(rb.payer.trim() || rb.plan.trim()) || !rows.length) return ''",
+                 "Math.round(rows.reduce((s, r) => s + r[C[k]] * r[C.lines], 0) / n)", "sum = k => rows.reduce((s, r) => s + r[C[k]], 0)",
+                 "none = sum('unexplained_lines')", "codes.length === 1 ? (rb.data.medicare || {})[codes[0]] : null"):
         assert code in rates, code
     # the percents as the pages round them, which AR._js_round and AR._per100 copy: the Contracts table's and Bigger wins'
     # shares of Medicare to a whole percent, Who & what's per 100 to one place (two under 0.01)
@@ -323,9 +323,9 @@ def test_the_labels_and_the_page_arithmetic_are_the_page_scripts_own():
     assert AR.LOCKED_WORDS in flat_features and AR.OVERVIEW_BASIS in flat_today
 
 
-# --------------------------------------------------------------------------------------------- rates: the Rates tab
+# --------------------------------------------------------------------------------------------- rates: Average paid by payer and code
 def same_rows(got: list, want: list, med: dict) -> None:
-    """The tool's rows are the Rates tab's rows (GET /api/ratebook), in its order, figure for figure, in dollars."""
+    """The tool's rows are the page's rows (GET /api/ratebook), in its order, figure for figure, in dollars."""
     assert [(g["code"], g["insurer"], g["plan_type"], g["lines"]) for g in got] == [(w["code"], w["payer"], w["plan"], w["lines"]) for w in want]
     for g, w in zip(got, want):
         assert (g["collected_per_unit"], g["allowed_per_unit"], g["insurer_paid_per_unit"], g["patient_owed_per_unit"]) == \

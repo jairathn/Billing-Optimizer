@@ -2022,13 +2022,12 @@ tr.inline-ask-row .inline-ask { position: sticky; left: var(--sp-2); margin-left
     font-weight: var(--fw-medium); line-height: var(--lh-xs); }
 }
 
-/* the Rates tab (static/rates.js) */
+/* the rate book on Insurers (static/rates.js) */
 .rb-head h2 { margin: 0 0 .3em; }
 .rb-head p { margin: 0; }
 .rb-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .rb-bar label { flex: 1 1 180px; min-width: 0; }
 .rb-bar input { width: 100%; box-sizing: border-box; }
-.rb-wrap { overflow-x: auto; }
 .rb-code td { background: var(--surface-2); font-weight: 600; }
 .rb-code td .muted { font-weight: 400; }
 .rb-big { font-size: var(--fs-big); font-weight: 600; margin: .2em 0; font-variant-numeric: tabular-nums; }
@@ -2169,6 +2168,10 @@ table.wl.wk .lk { color: var(--text-2); }
 .im-lead p { margin: var(--sp-1) 0 0; max-width: 84ch; }
 .im-page .im-lead h2 { margin: 0; }
 .im-lead > button { max-width: 100%; height: auto; min-height: 36px; padding-block: 8px; line-height: 1.3; white-space: normal; }       /* a plan's name can be longer than a phone is wide */
+.im-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0; }       /* the map's other pages */
+.im-name-it { margin: var(--sp-3) 0; }                                                       /* a plan's own name, being typed */
+.im-name-it input[type="text"] { width: 22rem; max-width: 100%; }
+[data-im="rename"] + .im-figs { margin-top: var(--sp-4); }                                        /* its button does not stand on their line */
 .im-ctl { gap: var(--sp-2) var(--sp-4); }
 .im-ctl label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
 .im-page .im-ctl { margin: var(--sp-5) 0 var(--sp-3); }
@@ -2206,7 +2209,7 @@ tr.im-go.is-open > td { background: var(--surface-3); }
 .im-page tr.im-under > td { padding: 0 var(--sp-4) var(--sp-4); background: var(--surface-2); }
 .im-price { font-weight: var(--fw-medium); }
 .im-plans { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; }
-.im-plans button { font-size: var(--fs-xs); font-weight: var(--fw-regular); }
+.im-plans :is(button, .sub) { font-size: var(--fs-xs); font-weight: var(--fw-regular); }
 .im-sheet .im-names { max-width: none; font-size: var(--fs-xs); line-height: 1.5; color: var(--text-2); }
 @media (max-width: 1240px) { .im-box { overflow-x: auto; --th-top: 0px; } }
 @media (min-width: 1280px) { body:has(#drawer.open) .im-box { overflow-x: auto; --th-top: 0px; } }
@@ -2296,3 +2299,115 @@ table.im-paper th { white-space: normal; vertical-align: bottom; }
   .im-every > div { display: table-row-group; }
   .im-every > .im-mark { display: table-header-group; break-inside: avoid; }
 }
+
+/* the rate book on Insurers (static/rates.js): under the owner's lock it has the page's own title, and on a phone a row's reasons are a line of their own */
+.rb-head h2:focus { outline: none; }
+.rb-help p:first-child { margin-top: 0; }
+@media screen and (max-width: 640px) { .rb-out table.im-s td:last-child { grid-column: 1 / -1; } }
+
+/* The surgery center's own fees (insurer_center.js): a table keeps its distance from the card or the sentence above it, an open
+   insurer is marked across its whole row, and a sentence that stands where a figure would is broken into lines */
+.sc-page .scroll { margin-top: var(--sp-4); }
+.sc-page h3 { margin: var(--sp-6) 0 0; }
+.im-page table.sc-payers tr.im-go.is-open > td:first-child { background: var(--surface-3); }
+.sc-page .sc-said { display: inline-block; max-width: 12rem; white-space: normal; color: var(--text-2); }
+.sc-page td .sub { max-width: 18rem; white-space: normal; }
+.sc-page td.num .sub { max-width: 9rem; margin-left: auto; }
+@media (max-width: 640px) { .sc-page :is(.sc-said, td .sub, td.num .sub) { max-width: none; } }
+
+/* == The Insurers page's contracts (static/contracts.js) =========================================================== */
+.ct-none { max-width: 84ch; }
+/* a name or a file with no space in it breaks, and never widens the page; the page's own words stay whole */
+.im-page .page-title, .ct-named, .ct-read .im-line, .ct-cols td, .ct-left, .ct-fit, .ct-facts, .ct-on { overflow-wrap: anywhere; }
+.im-page :is(.ct-none, .ct-fit, .ct-read) h2 { margin: 0; }
+.im-page .ct-form { margin-top: var(--sp-4); max-width: 920px; }
+.ct-part { min-width: 0; margin: 0 0 var(--sp-6); padding: 0; border: 0; }
+.ct-part > legend { margin: 0 0 var(--sp-2); padding: 0; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); }
+.ct-part input[type="number"] { width: 110px; }
+.ct-part .im-text { margin-bottom: 0; }
+.ct-part > button { margin-top: var(--sp-3); }
+.ct-from { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-6); margin-bottom: var(--sp-4); }
+.ct-file { display: flex; align-items: center; gap: var(--sp-3); }
+.ct-named { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.ct-pct { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3) var(--sp-4); }
+.ct-pct .field:not(:has(input[type="number"])) { flex: 1 1 16rem; max-width: 24rem; }
+.ct-except { margin-top: var(--sp-3); }
+.ct-except + .field:not(:empty) { margin-top: 6px; }
+.ct-except > button { height: 36px; }                      /* as high as the boxes beside it */
+.ct-read { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.ct-read:focus { outline: none; }                          /* it only takes the focus so that a screen reader reads it next */
+.ct-read h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); }
+.ct-sheet { display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; margin: var(--sp-2) 0 var(--sp-3); }
+.ct-sheet select { min-width: 0; }
+.im-page table.ct-cols td:first-child { white-space: normal; }
+.im-page table.ct-fees { width: auto; min-width: min(24rem, 100%); }
+.ct-left { margin: var(--sp-2) 0; padding-left: var(--sp-5); max-width: 84ch; }
+.ct-left li { margin: var(--sp-1) 0; }
+.ct-form > .im-bad { margin: 0 0 var(--sp-3); }
+.im-page :is(.ct-form, .ct-sure, .ct-fit) .im-text:last-child { margin-bottom: 0; }
+/* one contract: how it fits with its buttons, and what it is */
+.ct-fit > p { margin: var(--sp-2) 0 0; max-width: 84ch; }
+.ct-fit > .actions { margin-top: var(--sp-4); }
+.ct-doubt { padding-left: var(--sp-3); border-left: 3px solid var(--warning); }
+.ct-sure { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.ct-sure p { margin: 0 0 var(--sp-3); max-width: 84ch; }
+.ct-day { max-width: 12rem; margin-bottom: var(--sp-3); }
+.ct-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: var(--sp-3) var(--sp-8); margin: var(--sp-5) 0 0; }
+.ct-facts dt { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
+.ct-facts dd { margin: 0; }
+.im-page .ct-facts + .sec-head { margin-top: var(--sp-8); }
+.im-page .ct-on button.small { margin-left: var(--sp-1); }
+@media screen and (max-width: 640px) {
+  .im-page table.ct-cols td:last-child { grid-column: 1 / -1; }
+}
+
+/* The signs that a clinician is not set up with a plan (insurer_signs.js): a card for each that is worth a call, a table for the rest */
+.im-page .sg-sign { margin: var(--sp-3) 0; }
+.im-page .sg-sign h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); line-height: var(--lh-lg); overflow-wrap: anywhere; }
+.sg-sign h3 button { height: auto; font: inherit; text-align: left; white-space: normal; }       /* a plan's name can be longer than a phone is wide */
+.sg-said { margin: 0; padding-left: var(--sp-5); }
+.sg-share { margin: 0; max-width: 84ch; }
+.sg-said li + li { margin-top: var(--sp-1); }
+.sg-ask { margin: var(--sp-3) 0; padding: var(--sp-3) var(--sp-4); border-left: 3px solid var(--accent); background: var(--surface-2); }
+.sg-ask p { margin: var(--sp-1) 0 0; max-width: 84ch; }
+.sg-sign > .im-text { margin-bottom: var(--sp-3); }
+.im-page table.sg-settled td button { height: auto; text-align: left; white-space: normal; }
+.im-page table.sg-lines td button, .im-page table.sg-lines td:first-child { white-space: nowrap; }
+.im-page .sg-end { margin-top: var(--sp-6); }
+@media (min-width: 641px) {
+  .im-page table.sg-settled td:nth-child(2), .im-page table.sg-lines td:nth-child(4) { min-width: 13rem; white-space: normal; }
+  .im-page table.sg-settled td:last-child, .im-page table.sg-lines :is(td, th):is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
+}
+
+/* the owner's contract questions on a list, one row for each price list, opening to its codes (static/desk.js cqRow) */
+.cq-open { display: inline-flex; align-items: center; gap: var(--sp-2); height: auto; padding: 2px var(--sp-1); margin: 0 var(--sp-2) 0 calc(-1 * var(--sp-1)); border: 0; background: none; box-shadow: none;
+  color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-regular); text-align: left; white-space: normal; }
+.cq-open::before { content: ''; flex: none; width: 6px; height: 6px; margin: 0 3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
+.cq-open[aria-expanded="true"]::before { transform: translateY(-2px) rotate(45deg); }
+.group-row td .cq-what { margin-left: 0; }
+.cq-plan { height: 24px; margin-left: var(--sp-2); padding: 0 var(--sp-2); font-size: var(--fs-xs); }
+tbody.cq-items tr.row > td:first-child { box-shadow: inset 3px 0 0 var(--border); }
+@media (max-width: 640px) {
+  table.wl.wk tr.group-row td { width: auto; }            /* the whole card's width, never the tick's column */
+  table.wl.wk tr.cq-row { margin: 0 0 6px; padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+  .cq-open { display: flex; justify-content: flex-start; width: 100%; min-height: 40px; margin: 0; }
+  .group-row td .cq-what { margin-left: calc(12px + var(--sp-2) + var(--sp-1)); }
+  .cq-plan { min-height: 36px; }
+  table.wl.wk tbody.cq-items { width: auto; margin: 0 0 var(--sp-2) var(--sp-3); }
+  /* the group says the payer and the question: on a phone a row starts with its code, the year and who it is about */
+  table.wl.wk tbody.cq-items tr.row { grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: "sel what num" "sel who day"; }
+  table.wl.wk tbody.cq-items :is(td.payer, td.what .l1) { display: none; }
+  table.wl.wk tbody.cq-items td.what .l2 { display: block; white-space: normal; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+  table.wl.wk tbody.cq-items td.who .l1 { color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-regular); }
+  tbody.cq-items tr.row > td:first-child { box-shadow: none; }
+}
+
+/* price changes and new plans (insurer_moves.js) */
+.mv-part { margin-top: var(--sp-6); }
+.mv-part > h2 { margin: 0 0 var(--sp-1); }
+.mv-group { padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--border); }
+.mv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.mv-head h3 { margin: 0; min-width: 0; }
+.mv-head h3 button { height: auto; font: inherit; text-align: left; white-space: normal; }
+.mv-sum { font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); }
+.mv-more { margin-top: var(--sp-2); }

@@ -28,7 +28,7 @@
     {label: 'Insights', items: [
       {tab: 'wins', label: 'Bigger wins', icon: 'wins'},
       {tab: 'progress', label: 'Progress', icon: 'health'},
-      {tab: 'rates', label: 'Rates', icon: 'results'},
+      {tab: 'insurers', label: 'Insurers', icon: 'payers'},
       {tab: 'more', label: 'Analysis', icon: 'grid'}]},
     {label: 'Settings', items: [
       {tab: 'data', label: 'Data', icon: 'database', dot: true},
@@ -36,7 +36,6 @@
       {href: '/setup', id: 'setupLink', label: 'Setup', icon: 'setup'}]},
     {label: 'Owner', lock: true, items: [
       {tab: 'policy', label: 'Write-off policy', icon: 'policy'},
-      {tab: 'insurers', label: 'Insurers', icon: 'payers'},
       {tab: 'providers', label: 'Providers', icon: 'provider'},
       {tab: 'calculator', label: 'Calculator', icon: 'calc'}]},
   ];
@@ -44,8 +43,8 @@
   const PARENT = {overview: 'more', alerts: 'more', explorer: 'more', payers: 'more'};
   const NAMES = {today: 'Today', worklist: 'Work', denials: 'Denials', bundling: 'Bundling and modifiers', downcoding: 'Downcoding',
     contracts: 'Contracts and underpayment', fees: 'Fees and takebacks', faxes: 'Faxes', results: 'Results', wins: 'Bigger wins',
-    progress: 'Progress', more: 'Analysis', data: 'Data', policy: 'Write-off policy', providers: 'Providers', calculator: 'Calculator', rates: 'Rates', insurers: 'Insurers',
-    overview: 'Overview', alerts: 'Alerts', explorer: 'Who and what', payers: 'Payers and rates', upload: 'Upload from EMA', setup: 'Setup'};
+    progress: 'Progress', more: 'Analysis', data: 'Data', policy: 'Write-off policy', providers: 'Providers', calculator: 'Calculator', insurers: 'Insurers', rates: 'Average paid by payer and code',
+    overview: 'Overview', alerts: 'Alerts', explorer: 'Who and what', payers: 'Findings by payer and clinician', upload: 'Upload from EMA', setup: 'Setup'};
   const WORK_VIEWS = new Set(['denials', 'bundling', 'downcoding', 'contracts', 'fees']);
   const TABBAR = [{tab: 'today', label: 'Today', icon: 'today'}, {tab: 'worklist', label: 'Work', icon: 'work', count: 'work'},
     {tab: 'results', label: 'Results', icon: 'results'}, {act: 'find', label: 'Find', icon: 'search'}, {act: 'more', label: 'More', icon: 'menu'}];

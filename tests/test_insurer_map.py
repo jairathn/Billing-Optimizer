@@ -186,6 +186,21 @@ def test_every_line_on_file_has_one_use_and_the_totals_are_the_stores_own(w):
     assert tuple(conn.execute("SELECT SUM(lines), SUM(paid_cents) FROM rate_book_recon").fetchone()) == direct
 
 
+def test_an_answer_that_does_not_stand_is_no_other_procedure_of_the_day(w):
+    """Two excisions of one patient and day on one claim, both left to the patient. The insurer answers again: one still is, the other it refuses. It
+    allowed one procedure that day. Where its newest answer allows both, each is beside the other."""
+    staff(w)
+    day = "20260301"
+    owed, refused = (sv("11402", "250.00", "0.00", allowed, "1", cas, day) for allowed, cas in (
+        ("100.00", "CAS*CO*45*150.00~CAS*PR*1*100.00~"), ("250.00", "CAS*CO*97*250.00~")))
+    w.remit(many(100, 12, *FULL) + [claim(k, owed + owed, "500.00", "0.00", dos=day) for k in (200, 201)], MARCH, *ANTHEM)
+    w.remit([claim(200, owed + refused, "500.00", "0.00", dos=day), claim(201, owed + owed, "500.00", "0.00", dos=day)], APRIL, *ANTHEM)
+    run(w)
+    of = w.store.conn.execute("""SELECT l.patient_control_number, m.beside FROM imap_lines m JOIN lines l USING (line_key)
+                                 WHERE l.procedure_code = '11402' ORDER BY l.line_key""").fetchall()
+    assert [tuple(r) for r in of] == [(pcn(200), 0), (pcn(201), 1), (pcn(201), 1)]
+
+
 def test_visits_listed_again_on_claims_read_before_the_store_kept_what_they_took_off(w):
     """The store fills claim_paid_minus_lines_cents for the claims it reads since it has that column. 12 visits paid $72.00 and listed again
     on claims read before: what a claim took off is what it paid less than its lines, so they are 12 visits all the same."""
@@ -339,7 +354,8 @@ def test_whatever_goes_wrong_the_run_is_finished_and_the_last_map_stays(on_serve
         if fault == "bug":
             m.setattr(im._Build, "_price", lambda *_a: {}["CB0000001C017"])
         elif fault == "half written":
-            m.setattr(im._Build, "_line_rows", lambda _self: ((1 / n,) * 7 for n in (1, 0)))
+            wide = len(conn.execute("SELECT * FROM imap_lines LIMIT 0").description)
+            m.setattr(im._Build, "_line_rows", lambda _self: ((1 / n,) * wide for n in (1, 0)))
         elif fault == "disk":
             _full_disk(m)
         elif fault == "clock":
@@ -438,7 +454,7 @@ STEPS = {
     "BEECH PPO": ([("60.00", 12)], ("few", 6000, 12, 1.0)),                 # too few, and they say otherwise: never the list's
     "BIRCH PPO": ([("72.00", 6), ("60.00", 6)], ("list", 7200, "list", "list")),        # half of them agree
     "CEDAR PPO": ([("72.00", 5), ("60.00", 7)], ("few", 6000, 12, 0.5833)),             # less than half
-    "ELDER PPO": ([("70.00", 12), ("76.00", 12)], ("differ", None, 24, None)),          # two amounts, one after the other
+    "ELDER PPO": ([("70.00", 12), ("76.00", 12)], ("differ", None, 24, None)),          # two amounts, side by side
     "HAZEL PPO": ([("60.00", 4)], ("none", None, 4, None)),                 # too few even for "few"
     "LILAC PPO": ([("60.00", 5)], ("few", 6000, 5, 1.0)),
     "MAPLE PPO": ([("72.00", 300)], ("plan", 7200, 300, 1.0)),
@@ -454,8 +470,8 @@ def test_each_step_of_a_plans_price(w):
     n = 1000
     for name, (paid, _want) in STEPS.items():
         claims = []
-        for at, (allowed, k) in enumerate(paid):
-            claims += many(n, k, "99213", "160.00", allowed, cls=name, dos="20260110" if at else "20260310")
+        for allowed, k in paid:         # (each amount on both days: one after the other they are a price that moved, tests/test_insurer_moves.py)
+            claims += [visit(n + i, "99213", "160.00", allowed, cls=name, dos=("20260310", "20260110")[i % 2]) for i in range(k)]
             n += k
         # a visit with the second visit's cut (a line with no price to read) and patients enough for a row of its own
         cut = sv("99213", "160.00", "36.00", "36.00", "1", "CAS*CO*45*88.00~CAS*CO*59*36.00~")
@@ -1239,6 +1255,53 @@ def test_a_plan_under_11_patients_is_folded_step_by_step(w):
     for insurer in ("Anthem", "UnitedHealth", "Humana"):
         ids = [r["plan_id"] for r in rows.values() if r["insurer"] == insurer]
         assert sum(r["paid_cents"] for r in got(w.store.conn, "imap_uses") if r["plan_id"] in ids) == by_insurer[insurer]
+
+
+RUNS = ("20251112", "20251210", "20260114", "20260211", "20260311", "20260415")        # six days a payer paid on
+NUMBER = "7" * 8                                                                       # what a payer's own number looks like
+
+
+def test_the_number_of_a_payment_run_is_no_plan(w):
+    """Where most payers name the plan (REF*CE), some put the number of the payment run. Each run was a plan of its own on the page, with one
+    month of payments, and a new plan every few weeks. They are one plan: the prices, the money and the patients are together."""
+    staff(w)
+    for k, day in enumerate(RUNS):
+        w.remit(many(1000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}-2026"), day, "OAK MINERS FUND", "OAKMF")
+        w.remit(many(2000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k % 2}{NUMBER}-2026"), day, "ASH FUND", "ASHFD")
+    det = run(w)
+    rows = [r for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund"]
+    assert [(r["name"], r["patients"], r["fold"], r["first_month"], r["last_month"]) for r in rows] == \
+        [("Oak Miners Fund indemnity", 72, "", "2025-11", "2026-04")]
+    assert {(r["price_cents"], r["price_lines"], r["few_patients"]) for r in cells(w, rows[0]["name"], code="99213")} == {(7200, 72, 0)}
+    assert got(w.store.conn, "imap_new_plans") == []
+    # (another payer's numbers are its plans', and what detection reads a line by is left as it was)
+    assert [r["patients"] for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Ash Fund"] == [36, 36]
+    assert len({p.cc_label for p in det.products if p.family == "Oak Miners Fund"}) == 6
+    assert NUMBER not in json.dumps(tables(w.store.conn, mine=True))
+
+
+def test_a_plans_own_number_stays_a_plan(w):
+    """A plan can be named by a number too. The same number comes on one payment after another, so each stays a plan of its own; so does the
+    first payment of a plan that is new, and a class in words beside such numbers."""
+    staff(w)
+    n = 1000
+    for k in range(6):
+        for day in RUNS[k // 2:]:
+            w.remit(many(n, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}"), day, "OAK MINERS FUND", "OAKMF")
+            n += 20
+    w.remit(many(n, 12, *FULL, cfi="15", cls=f"99{NUMBER}"), PAID, "OAK MINERS FUND", "OAKMF")
+    run(w)
+    assert len([r for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund" and not r["fold"]]) == 7
+
+
+def test_a_class_in_words_stays_beside_the_numbers_of_payments(w):
+    staff(w)
+    for k, day in enumerate(RUNS):
+        w.remit(many(1000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}"), day, "OAK MINERS FUND", "OAKMF")
+    w.remit(many(2000, 12, *FULL, cfi="15", cls="RETIREE PLAN"), PAID, "OAK MINERS FUND", "OAKMF")
+    run(w)
+    assert {(r["name"], r["patients"]) for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund"} == {
+        ("Oak Miners Fund indemnity", 72), ("Oak Miners Fund indemnity (RETIREE PLAN)", 12)}
 
 
 def test_an_insurers_small_plans_of_one_kind_are_of_that_kind(w):

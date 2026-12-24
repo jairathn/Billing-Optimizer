@@ -49,3 +49,5 @@ Run anything that opens real data with `python3 -I`, in a private folder, and pr
   only; the research file stays outside the repository).
 - `ui/checks.js`: the UI checks of docs/DESIGN.md on a running site with invented data (never a live site).
   `ui/icons.py --write` or `--check`: the icon set in remitwatch/static/rw.css and icons.svg.
+- `insurer_map/check_insurer_map.py <store copy>`: works the insurer map out a second time without the code that makes it, and
+  says where the two differ (its README). Run it after a change to how the map is made.

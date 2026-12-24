@@ -66,17 +66,21 @@
 <script src="/static/asc_model.js"></script>
 <script src="/static/asc.js"></script>
 <script src="/static/faxes.js"></script>
-<script src="/static/rates.js"></script>
 <script src="/static/insurers.js"></script>
+<script src="/static/insurer_moves.js"></script>
+<script src="/static/insurer_signs.js"></script>
+<script src="/static/insurer_center.js"></script>
+<script src="/static/contracts.js"></script>
+<script src="/static/rates.js"></script>
 <script src="/static/chat.js"></script>
 <script>
 // The app's routes (the sidebar, static/shell.js, draws the places): Today, Work's views (the category pages and the
 // Worklist), Faxes, Bigger wins, Results and the rest. The keys are the addresses (#today, #denials ...) and never change.
 const TABS = [['today','Today'],['denials','Denials'],['bundling','Bundling & modifiers'],['downcoding','Downcoding'],['contracts','Contracts & underpayment'],
-  ['fees','Fees & takebacks'],['worklist','Worklist'],['faxes','Faxes'],['wins','Bigger wins'],['results','Results'],['progress','Progress'],['data','Data'],['providers','Providers'],['calculator','Calculator'],['rates','Rates'],['insurers','Insurers'],['more','More']];
+  ['fees','Fees & takebacks'],['worklist','Worklist'],['faxes','Faxes'],['wins','Bigger wins'],['results','Results'],['progress','Progress'],['data','Data'],['providers','Providers'],['calculator','Calculator'],['insurers','Insurers'],['more','More']];
 // pages opened by their address or from More, not from the main row; the owner's write-off policy table is one (static/policy.js)
-const CLASSIC = [['overview','Overview'],['alerts','Alerts'],['explorer','Who & what'],['payers','Payers & rates'],['policy','Write-off policy']];
-const ALIASES = {appeals:'worklist'};        // the earlier Appeals queue is the Worklist
+const CLASSIC = [['overview','Overview'],['alerts','Alerts'],['explorer','Who & what'],['payers','Findings by payer and clinician'],['policy','Write-off policy']];
+const ALIASES = {appeals:'worklist', rates:'insurers'};        // the earlier Appeals queue is the Worklist, and the Rates page one of Insurers' own (rates.js)
 const NEEDS_SUMMARY = new Set(['overview','explorer','payers']);
 const SIGNAL_HELP = {
   DOWNCODE_SVC06:'Payer reported the code you billed (835 SVC06) and paid a lower level.',
@@ -238,6 +242,7 @@ async function loadSummary(){
 async function render(){
   const run = state.run = (state.run||0) + 1;       // a slower, older run must not draw over a newer one
   if(!state.meta){ try { await loadMeta(); } catch(e){} if(run !== state.run) return; }      // a cold start can fail the first call
+  if(state.tab === 'rates'){ if(typeof rbTyped === 'function' && rbTyped()) return; state.imAt = {view: 'book'}; }
   if(own(ALIASES, state.tab)){ state.tab = ALIASES[state.tab]; history.replaceState(null, '', '#'+state.tab); }
   if(!tabOpen(state.tab)) state.tab = 'today';
   $('#nav').dataset.cur = state.tab;
@@ -245,7 +250,7 @@ async function render(){
   scBar();                                       // safe mode, above everything on every page (the self-check's banner)
   blindBar();                                    // the blind-spot banner on every page; Today and Data draw their own
   // the year and status pickers belong to the analysis pages; the daily screens carry their own filters
-  // (Payers & rates counts every year and status, so a box to choose one would say what its tables do not do)
+  // (Findings by payer and clinician counts every year and status, so a box to choose one would say what its tables do not do)
   ['#yearSel','#statusSel'].forEach(q=>{ $(q).parentElement.hidden = !NEEDS_SUMMARY.has(state.tab) || state.tab === 'payers'; });
   if(!own(DESKS, state.tab) && state.tab !== 'fees'){ state.worklist = null; state.wlNext = null; state.wlTotal = null; state.wlKey = null; }   // "item 3 of 50" means something on a list page only
   if(NEEDS_SUMMARY.has(state.tab)) await loadSummary();
@@ -260,7 +265,7 @@ async function render(){
     data: (typeof dataTab === 'function' ? dataTab : data), results: (typeof resultsTab === 'function' ? resultsTab : notHere('Results')),
     policy: (typeof policyTab === 'function' ? policyTab : notHere('Write-off policy')),
     alerts: alertsTab, explorer: explorerTab, progress: progressTab, providers: providersTab, calculator: calculatorTab,
-    rates: (typeof ratesTab === 'function' ? ratesTab : notHere('Rates')), insurers: (typeof insurersTab === 'function' ? insurersTab : notHere('Insurers'))};
+    insurers: (typeof insurersTab === 'function' ? insurersTab : notHere('Insurers'))};
   const fn = own(pages, state.tab) ? pages[state.tab] : todayTab;
   try { await fn(v); } catch(e){ if(run === state.run){ v.innerHTML = `<div class="panel">Error: ${esc(e.message)}</div>`; } console.error(e); }
   if(run === state.run) sweepCharts();
@@ -502,7 +507,7 @@ function closeDetail(){
   const land = r => { if(!r) return false; r.focus(); if(r.scrollIntoView) r.scrollIntoView({block: 'nearest'}); return true; };
   d.classList.remove('open'); d.inert = true;
   state.detailSeq = (state.detailSeq||0) + 1; state.detailId = null;
-  if(/^#item=/.test(location.hash)) history.replaceState(null, '', '#' + state.tab);       // the address names the page again
+  if(/^#item=/.test(location.hash)) history.replaceState(history.state, '', '#' + state.tab);       // the address names the page again
   const back = state.detailFrom; state.detailFrom = null;
   if(state.dirty){ state.dirty = false; if(state.tab==='today' || state.tab==='fees' || state.tab==='insurers' || DESKS[state.tab]){       // statuses changed: redraw the list behind
     render().then(()=>{ if(!land(rowFor())){ const r = document.querySelector('#view tr.row') || document.querySelector('#view button'); if(r) r.focus(); } }); return; } }
@@ -570,7 +575,7 @@ async function openDetail(id, opts){
   if(state.dirty) panelCacheDrop();                              // a change since: never an answer from before it
   const from = document.activeElement; if(from && from.closest && from.closest('#view')) state.detailFrom = from.closest('tr.row') || from;
   // the address names the item, so it can be passed on: #item=<finding id> opens this panel (the page under it stays)
-  if(location.hash !== '#item=' + id) history.replaceState(null, '', '#item=' + encodeURIComponent(id));
+  if(location.hash !== '#item=' + id) history.replaceState(history.state, '', '#item=' + encodeURIComponent(id));       // (its step on Insurers keeps its mark: imGo)
   // the item's answers: kept from when it was the next item (Next opens at once then), else asked now with the head's frame
   // shown until they come; the story, verdict and next step come in their own answer, so the item's own facts show first
   const got = panelAnswers(id);

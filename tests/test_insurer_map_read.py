@@ -967,6 +967,55 @@ def test_why_a_payment_under_the_price_is_no_item(store):
         "i": (8000, None, None, None)}          # paid the price: there is nothing to say why
 
 
+def test_a_clinicians_lines_are_held_to_the_price_of_their_own_days(store):
+    """$70.00 until March, $75.00 until June, $80.00 since. Each clinician is shown the payments since the last change he has any after, held to
+    what was paid then."""
+    m = Map(store.conn)
+    plan = m.plan("mine")
+    cell = m.cell(plan, moved_month="2026-07", moved_from_cents=7500)
+    for month, before, now in (("2026-07", 7500, 8000), ("2026-04", 7000, 7500)):           # (in no order of their own)
+        m.put("imap_moves", cell_id=cell, month=month, inside=1, day=month + "-06", before_cents=before, now_cents=now, lines_before=9, lines_now=9, year_cents=0)
+    paid = {"a": [("02-03", 7000), ("04-06", 7500), ("07-06", 8000)],           # paid the price all the way
+            "b": [("02-03", 7000), ("04-05", 7000)],                            # last seen on the day before it first moved
+            "c": [("02-03", 7000), ("04-06", 7500), ("07-05", 7500)],
+            "d": [("02-03", 7000), ("06-30", 7000)],                            # paid the first price when it was $75.00
+            "e": [("02-03", 6000), ("03-03", 6000)],                            # and under each price there was
+            "f": [("06-30", 7500), ("08-03", 7500)]}
+    for who, lines in paid.items():
+        m.put("provider_roster", provider_id=who, name=who, kind="person", tier="physician")
+        for n, (day, cents) in enumerate(lines):
+            m.line(cell, f"{who}{n}", cents, npi=who, served="2026-" + day)
+    store.conn.execute("UPDATE imap_lines SET day = (SELECT service_date FROM lines WHERE lines.line_key = imap_lines.line_key)")
+    d = fits(read.who_answer(store.conn, plan, "99213"), "WhoAnswer")
+    assert d["moved_month"] == "2026-07" and {r["who"]: tuple(r["cells"][0][k] for k in ("per_cents", "lines", "all_lines", "price_cents", "until", "under_cents"))
+                                              for r in d["rows"]} == {
+        "a": (8000, 1, 3, 8000, None, None), "b": (7000, 2, 2, 7000, "2026-04", None), "c": (7500, 2, 3, 7500, "2026-07", None),
+        "d": (7000, 1, 2, 7500, "2026-07", 500), "e": (6000, 2, 2, 7000, "2026-04", 1000), "f": (7500, 1, 2, 8000, None, 500)}
+
+
+def test_a_second_procedure_at_half_is_not_what_a_clinician_is_paid(store):
+    """A biopsy at $100.00. Done beside another procedure of the day, insurers pay about half of it: that is not under the price, and says nothing
+    of what a clinician is paid where he did others. Half of it on a day he did nothing else is."""
+    m = Map(store.conn)
+    plan = m.plan("mine")
+    cell = m.cell(plan, "11102", price=10000)
+    paid = {"a": [(10000, 0), (5000, 1), (5000, 1), (4500, 1)], "b": [(5000, 1), (5000, 1), (4500, 1)], "c": [(4500, 0), (4500, 0), (10000, 1)],
+            "d": [(7000, 1), (7000, 1), (5000, 1)]}
+    for who, lines in paid.items():
+        m.put("provider_roster", provider_id=who, name=who, kind="person", tier="physician")
+        for n, (cents, beside) in enumerate(lines):
+            m.line(cell, f"{who}{n}", cents, npi=who)
+            store.conn.execute("UPDATE imap_lines SET beside = ? WHERE line_key = ?", (beside, f"{who}{n}"))
+
+    def cells(code: str) -> dict:
+        rows = fits(read.who_answer(store.conn, plan, code), "WhoAnswer")["rows"]
+        return {r["who"]: tuple(r["cells"][0][k] for k in ("per_cents", "lines", "all_lines", "price_cents", "under_cents")) for r in rows}
+    assert cells("11102") == {"a": (10000, 1, 4, 10000, None), "b": (5000, 2, 3, 10000, None), "c": (4500, 2, 3, 10000, 5500), "d": (7000, 2, 3, 10000, 3000)}
+    # a visit is never cut so: half of its price is what it is
+    store.conn.execute("UPDATE imap_cells SET code = '99213'")
+    assert cells("99213")["a"] == (5000, 2, 4, 10000, 5000)
+
+
 def test_each_type_of_clinician_has_the_price_of_the_year_asked(store):
     m = Map(store.conn)
     plan = m.plan("mine")

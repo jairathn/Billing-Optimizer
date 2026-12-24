@@ -259,9 +259,12 @@ def _chunks(seq: Sequence, n: int = CHUNK) -> Iterator[Sequence]:
 # What a payer allowed on EMA's line (`l`: ema_lines) by its postings there (`y`: ema_line_payments), grouped by line. One line paid
 # in parts repeats one allowed amount on each posting: the largest is it. A line of two or more units (two lesions of one code) paid
 # on several days has one for each: their sum, while the line's charge holds it (the last review of release 2: the largest stood
-# for both payments, and the share it left was in no item and no figure).
+# for both payments, and the share it left was in no item and no figure). Never more than what stands on the line (l.allowed,
+# ema_ledger.allowed_standing): a payment posted in two rows of one check has the amount twice, and one taken back since still
+# has its own.
 FIRST_ALLOWED_SQL = ("CASE WHEN MAX(COALESCE(l.units, 1)) > 1 AND SUM(COALESCE(y.allowed, 0)) <= MAX(COALESCE(l.charges, 0)) "
-                     "THEN SUM(COALESCE(y.allowed, 0)) ELSE MAX(COALESCE(y.allowed, 0)) END")
+                     "THEN SUM(COALESCE(y.allowed, 0)) WHEN MAX(l.allowed) > 0 THEN MIN(MAX(COALESCE(y.allowed, 0)), MAX(l.allowed)) "
+                     "ELSE MAX(COALESCE(y.allowed, 0)) END")
 
 
 def _temp(conn: sqlite3.Connection, name: str, cols: Sequence[str], rows: Iterable[Sequence] = (),
@@ -7606,8 +7609,7 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                 basis += (f"; a later procedure that day ({above} was worth more and paid): the payer's share for a second "
                           "procedure")
         elif (allowed_by.get(key) or ln["allowed"] or 0) > 0:
-            # as the payer's own posting has it: EMA's line total adds it once for every row (the charge, the payment, each
-            # adjustment), so a flap paid $780.00 of $800.00 read as worth its whole charge
+            # as the payer's own posting has it, else as the line has it (an answer posted as its reasons alone, under no check)
             expected, basis = allowed_by.get(key) or ln["allowed"], "EMA's allowed amount"
         else:
             q = None
@@ -7692,8 +7694,10 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
                                             and since >= PAID_SINCE_SHARE * min(due if ask >= expected else max(due, ask), ask + since)):
             # paid as the later procedure it was, or by what the payer itself allowed (where the releases before read EMA's
             # allowed amount once for every row, or the patient's share as the payer's): counted, and named for the self-check
-            # (an item an earlier release listed for it leaves by this route: detect._retire_paid_at_day_share)
-            before = max(expected, min(charge, ln["allowed"] or 0) if basis == "EMA's allowed amount" else 0)
+            # (an item an earlier release listed for it leaves by this route: detect._retire_paid_at_day_share). `rows`: how
+            # often those releases added it, once for the charge and once for each payment and reason EMA posted on the line
+            rows = 1 + len(pays.get(key, ())) + len(reasons.get(key, ()))
+            before = max(expected, min(charge, (ln["allowed"] or 0) * rows) if basis == "EMA's allowed amount" else 0)
             why = ("paid_at_day_share" if full_expected and paid_after < PAID_SINCE_SHARE * full_expected else
                    "paid_as_allowed" if paid_after < PAID_SINCE_SHARE * before else None)
             if why:

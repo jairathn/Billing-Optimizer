@@ -7,6 +7,11 @@ The Insurers page: what each insurer and plan pays (remitwatch.insurer_map_read 
     GET  /api/insurers/who     what each clinician is paid for a code at each office: plan, code, part, place, year
     GET  /api/insurers/lines   the lines behind a price: plan, code, part, place, clinician, year, amount, who, office, page
     GET  /api/insurers/sheet   the sheet to take to a meeting: plan or insurer
+    GET  /api/insurers/moves   the prices that moved in the last 12 months, and the plans that are new
+    GET  /api/insurers/signs   the clinicians a plan may not have set up: plan; and /signs/lines, the services behind one: sign, page
+    GET  /api/insurers/center  the surgery center's own fees against Medicare's, and what is open there: year
+    POST /api/insurers/name    the practice's own name for a plan: {plan, name, was}, an empty name to take it away; was: the name it had when
+                               the form was opened. Where another stands by then nothing is saved: 409, with that name
 
 What a request may hold, and every field of an answer, is written above insurer_map.SHAPES. Every route needs the sign-in and the
 owner's password (api.require_owner, the Providers tab's rule). On the serverless site, and until a map is made, the answer is a 200
@@ -21,11 +26,11 @@ import re
 import threading
 from typing import Callable, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from . import insurer_map as im, insurer_map_read as read, runtime
+from . import insurer_center, insurer_map as im, insurer_map_read as read, insurer_names, insurer_signs, runtime
 
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
@@ -46,6 +51,34 @@ def _api():
 def _owner(request: Request, credentials: Optional[HTTPBasicCredentials] = Depends(_security)) -> str:
     """The sign-in and, when the owner has a password, that password (the Providers tab's rule)."""
     return _api().require_owner(request, credentials)
+
+
+def _xhr(request: Request) -> None:
+    """Every change carries the header a form on another site cannot set."""
+    _api().require_xhr(request)
+
+
+def changed(save: Callable) -> JSONResponse:
+    """What a person changes on these pages, in one transaction of the store: `save` is given the connection and answers the body. It says why
+    it does not save with insurer_names.CannotSave, whose sentence the page shows, and with LookupError where the plan is not on file."""
+    if runtime.serverless():
+        raise HTTPException(409, read.head(None)["message"])
+    conn = _api().db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        body = save(conn)
+        conn.commit()
+        return JSONResponse(body)
+    except insurer_names.CannotSave as exc:
+        raise HTTPException(400, str(exc)) from None
+    except insurer_names.NamedMeanwhile as exc:
+        return JSONResponse({"detail": exc.says(), "code": "changed", "own_name": exc.stands}, 409)
+    except LookupError:
+        raise HTTPException(404, im.UNKNOWN_PLAN) from None
+    finally:
+        if conn.in_transaction:
+            conn.rollback()
+        conn.close()
 
 
 def _asked(request: Request, needs: str, takes: str) -> dict:
@@ -114,3 +147,34 @@ def insurer_lines(request: Request, _: str = Depends(_owner)):
 @router.get("/api/insurers/sheet")
 def insurer_sheet(request: Request, _: str = Depends(_owner)):
     return _answer(request, read.sheet_answer, "insurer" if "insurer" in request.query_params else "plan")
+
+
+# ----------------------------------------------------------------- the map's other pages (insurer_map.BESIDE; api_contracts.py has the contracts)
+@router.get("/api/insurers/moves")
+def insurer_moves(request: Request, _: str = Depends(_owner)):
+    """The prices that moved in the last 12 months, and the plans that are new."""
+    return _answer(request, read.moves_answer, "")
+
+
+@router.get("/api/insurers/signs")
+def signs(request: Request, _: str = Depends(_owner)):
+    """The clinicians a plan may not have set up, or those of one plan: plan."""
+    return _answer(request, insurer_signs.signs_answer, "", "plan")
+
+
+@router.get("/api/insurers/signs/lines")
+def sign_lines(request: Request, _: str = Depends(_owner)):
+    """The services behind one of them: sign, page."""
+    return _answer(request, insurer_signs.lines_answer, "sign", "page")
+
+
+@router.get("/api/insurers/center")
+def surgery_center(request: Request, _: str = Depends(_owner)):
+    """The surgery center's own fees beside Medicare's, from EMA's books: year."""
+    return _answer(request, insurer_center.center_answer, "", "year")
+
+
+# ------------------------------------------------------------------------------------------------------------------ what a person changes
+@router.post("/api/insurers/name", dependencies=[Depends(_xhr)])
+def insurer_name(body: dict = Body(...), user: str = Depends(_owner)):
+    return changed(lambda conn: insurer_names.save(conn, str(body.get("plan") or ""), body.get("name"), user, body.get("was") or ""))

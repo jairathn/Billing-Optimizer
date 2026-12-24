@@ -3,14 +3,14 @@
 Each tool runs the page's own code, called the way its route calls it, so every figure is the one the page shows
 (CLAUDE.md, "The dashboard is the answer"):
 
-  rates      What payers pay. code_rates: the Rates tab (ratebook.read, as GET /api/ratebook reads it), filtered here the
+  rates      What payers pay. code_rates: Average paid by payer and code (ratebook.read, as GET /api/ratebook reads it), filtered here the
              way the tab's three boxes filter it, with the tab's one answer for a code and an insurer. contracts_table: the
              Contracts page's table (api.rates_matrix). vs_medicare and your_fees: Bigger wins' "Raise the rates" and "Your
              fees" (insights.contract_levers and insights.fee_levers' charge caps), measured from the day insights.brief
              measures them from.
   breakdown  The analysis pages' counts. breakdown: Who & what and the Downcoding page's panels (api.breakdown). overview:
              the Overview page (api.summary, with its tiles worked out as static/index.html works them out). payers:
-             Payers & rates (api.payers, api.providers). trends: the lines per month by payer or finding type (api.trends).
+             Findings by payer and clinician (api.payers, api.providers). trends: the lines per month by payer or finding type (api.trends).
              causes: Bigger wins' "Stop the leaks" (insights.denial_causes).
 
 What a page keeps for the owner reaches Ask as it reaches the owner: Ask is open to everyone signed in (the owner's
@@ -169,7 +169,7 @@ def _js_round(x: float) -> int:
 
 
 def _like(typed: str, value: Any) -> bool:
-    """The Rates tab's insurer and plan boxes (rates.js want): the typed text anywhere in the name, in any case."""
+    """The averages page's insurer and plan boxes (rates.js want): the typed text anywhere in the name, in any case."""
     return typed.upper() in str(value or "").upper()
 
 
@@ -236,7 +236,7 @@ def _words(signal: Any) -> Optional[str]:
 
 
 def _payer_group(raw: Any) -> Optional[str]:
-    """A payer group as the findings spell it (Payers & rates' rows, api.payers), from the group or part of its name: the
+    """A payer group as the findings spell it (api.payers' rows), from the group or part of its name: the
     page's filters match a group exactly, so a typed one is found among them first."""
     typed = _text(raw, 80)
     if not typed:
@@ -319,7 +319,7 @@ RATES_TAKES = {"code_rates": {"codes", "payer", "plan", "accounted"}, "contracts
 
 
 def _rate_row(r: dict, med: dict) -> dict:
-    """One row of the Rates tab's table, in its columns' words."""
+    """One row of the averages' table, in its columns' words."""
     y, m = r["year_allowed_median_cents"], med.get(r["code"])
     return {"code": r["code"], "insurer": r["payer"], "plan_type": r["plan"], "lines": r["lines"],
             "collected_per_unit": _dollars(r["collected_avg_cents"]), "allowed_per_unit": _dollars(r["allowed_avg_cents"]),
@@ -335,7 +335,7 @@ def _rate_row(r: dict, med: dict) -> dict:
 
 
 def _rate_answer(rs: list[dict], code: str, payer: str, plan: str, med: dict, info: dict) -> dict:
-    """The Rates tab's answer for a typed code and an insurer or plan type (rates.js rbDraw's answer): each figure the
+    """The averages page's answer for a typed code and an insurer or plan type (rates.js rbDraw's answer): each figure the
     rows' per-unit amounts weighted by their lines, rounded to the cent as the page rounds; the short lines added up."""
     n = sum(r["lines"] for r in rs)
 
@@ -354,7 +354,7 @@ def _rate_answer(rs: list[dict], code: str, payer: str, plan: str, med: dict, in
 
 
 def _code_rates(args: dict, ctx: dict) -> dict:
-    """The Rates tab (GET /api/ratebook: ratebook.read on the dashboard's database), its rows filtered as its boxes filter."""
+    """Average paid by payer and code (GET /api/ratebook: ratebook.read on the dashboard's database), its rows filtered as its boxes filter."""
     from . import ratebook
     codes = _codes(args.get("codes"))
     payer, plan = _text(args.get("payer"), 80), _text(args.get("plan"), 60)
@@ -364,7 +364,7 @@ def _code_rates(args: dict, ctx: dict) -> dict:
     finally:
         conn.close()
     if not d.get("ready"):
-        return {"view": "code_rates", "page": "Rates", "ready": False, "message": RATES_FAILED if d.get("error") else RATES_NOT_YET}
+        return {"view": "code_rates", "page": "Average paid by payer and code", "ready": False, "message": RATES_FAILED if d.get("error") else RATES_NOT_YET}
     rows = [dict(zip(d["columns"], r)) for r in d["rows"]]
     med, info = d.get("medicare") or {}, d.get("info") or {}
 
@@ -373,7 +373,7 @@ def _code_rates(args: dict, ctx: dict) -> dict:
                 and (not plan or _like(plan, r["plan"])))
     matched = [r for r in rows if any(keep(r, c) for c in (codes or [""]))]
     shown = matched[:MAX_RATE_ROWS]
-    out = {"view": "code_rates", "page": "Rates", "ready": True, "basis": RATES_BASIS, "this_year": info.get("year"),
+    out = {"view": "code_rates", "page": "Average paid by payer and code", "ready": True, "basis": RATES_BASIS, "this_year": info.get("year"),
            "newest_payment_days_ago": _days_ago(info.get("last_payment")), "rows_matched": len(matched), "rows": [_rate_row(r, med) for r in shown]}
     if len(matched) > len(shown):
         out["rows_left_out"] = len(matched) - len(shown)
@@ -425,7 +425,7 @@ def _contracts_table(args: dict, ctx: dict) -> dict:
     table = list(res.get("codes") or [])
     use = [c for c in codes if c in table] if codes else table
     if codes and not use:
-        raise ToolError("The Contracts table has the codes " + ", ".join(table) + "; for any other code use view code_rates (the Rates tab).")
+        raise ToolError("The Contracts table has the codes " + ", ".join(table) + "; for any other code use view code_rates (Average paid by payer and code).")
     payers = [p for p in res.get("payers") or [] if (not payer or _like(payer, p["payer_group"])) and any(c in p["codes"] for c in use)]
     shown = payers[:MAX_TABLE_PAYERS]
     rows = []
@@ -710,7 +710,7 @@ def _left(rows: list[dict], shown: int, n: str, cents: str) -> Optional[dict]:
 
 
 def _payers(args: dict, ctx: dict) -> dict:
-    """Payers & rates (GET /api/payers and /api/providers: api.payers, api.providers)."""
+    """Findings by payer and clinician (GET /api/payers and /api/providers: api.payers, api.providers)."""
     a = _api()
     top = _top(args, 25, MAX_ROWS)
     ps = list(_page(a.payers, _="ask") or [])
@@ -723,7 +723,7 @@ def _payers(args: dict, ctx: dict) -> dict:
         part = _split(r)
         return {**{f"{k}_dollars": v["dollars"] for k, v in part.items()},
                 "for_the_owner_dollars": _dollars(r["owner_cents"]), "all_dollars": _dollars(r["shortfall_cents"])}
-    out = {"view": "payers", "page": "Payers & rates", "basis": PAYERS_BASIS,
+    out = {"view": "payers", "page": "Findings by payer and clinician", "basis": PAYERS_BASIS,
            "by_payer": [{"payer": r["payer_group"], "kind": r["payer_kind"], "findings": r["findings"], **money(r)} for r in ps[:top]],
            "by_rendering_provider": [{"provider": named[r["npi"]], "type": r["tier"], "findings": r["findings"], **money(r)}
                                      for r in pv[:top]]}
@@ -798,12 +798,12 @@ def _list(words: dict) -> str:
 _DIMS = list(DIM_WORDS)
 TOOLS = [
     {"name": "rates",
-     "description": "What payers pay, from the pages that show it. view code_rates (the default, the Rates tab): for each "
+     "description": "What payers pay, from the pages that show it. view code_rates (the default, the page Average paid by payer and code): for each "
                     "procedure code, insurer and plan type, the paid lines, what was collected per unit (the insurer's payment "
                     "plus what it put on the patient) against the payer's allowed amount, this year's median allowed and that "
                     "as a share of what Medicare Part B allowed, and what came up short of allowed (with no reason given, "
                     "named reductions, Medicare's sequestration and quality adjustments); with codes and an insurer or plan "
-                    "type it also gives the Rates tab's one answer for each code. view contracts_table (the Contracts page's "
+                    "type it also gives that page's one answer for each code. view contracts_table (the Contracts page's "
                     "table): each payer group's usual allowed amount for the table's codes as a share of what Medicare paid "
                     "for the same code and clinician type in the last full year. view vs_medicare (Bigger wins, Raise the "
                     "rates): each insurer's commercial plans, and its Medicare Advantage ones, as a share of Medicare, and what "
@@ -812,7 +812,7 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {
          "view": {"type": "string", "enum": list(RATES_TAKES), "description": "Which page's figures (default code_rates)."},
          "codes": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_CODES,
-                   "description": "code_rates: codes, each matched from its start as the Rates tab's Code box matches (99214, "
+                   "description": "code_rates: codes, each matched from its start as the page's Code box matches (99214, "
                                   "17311). contracts_table: some of the table's codes. your_fees: whole codes."},
          "payer": {"type": "string", "description": "An insurer or payer group, or part of its name (Humana, Anthem). code_rates "
                                                     "matches the insurer as the remittances name it. vs_medicare also knows the other "
@@ -823,7 +823,7 @@ TOOLS = [
          "tier": {"type": "string", "enum": list(TIER_WORDS), "description": "contracts_table: physician (default), or "
                                                                             "nonphysician for PAs and NPs."},
          "year": {"type": "string", "description": "contracts_table: the year (YYYY); default the last full year, as the page shows."},
-         "accounted": {"type": "boolean", "description": "code_rates: also give the Rates tab's Every line accounted for."}},
+         "accounted": {"type": "boolean", "description": "code_rates: also give the page's Every line accounted for."}},
          "additionalProperties": False}},
     {"name": "breakdown",
      "description": "Findings counted and summed as the analysis pages count them; never the items behind a figure. view "
@@ -835,7 +835,7 @@ TOOLS = [
                     "denials, downcoding or bundling. view "
                     "overview (the Overview page): the money by category, finding type, payer and month of service, its tiles "
                     "(appealable, correctable, denied never paid, due in 30 days...), the owner's contract questions, and the "
-                    "context rows (MIPS, the 2% reduction). view payers (Payers & rates): each payer's findings and dollars (open "
+                    "context rows (MIPS, the 2% reduction). view payers (Findings by payer and clinician): each payer's findings and dollars (open "
                     "for the billers, expired, open for the owner, all), and each rendering clinician's. view trends: findings and "
                     "dollars per month of service by payer or by finding type, every status. view causes (Bigger wins, Stop "
                     "the leaks): the denial causes of the last 90 days of payments against the 90 days before, who fixes each "

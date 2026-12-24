@@ -29,7 +29,7 @@ TODAY = "2026-12-12"            # the day a test should set (runtime.practice_to
 RUN, BUILT_AT = "run-1", "2026-12-11T15:00:00+00:00"
 NEWER_RUN, NEWER_AT = "run-2", "2026-12-12T15:00:00+00:00"        # (fall_behind)
 KEY = bytes(range(16))          # the map's key (imap:key): both forms plant it, so a build makes the very ids of the answers
-VERSION = "2"                   # insurer_map.VERSION, held equal by tests/test_insurer_map_frame.py
+VERSION = "3"                   # insurer_map.VERSION, held equal by tests/test_insurer_map_frame.py
 MONTHS = ("2025-12", "2026-11")     # the 12 months: the newest payment is of December 10, 2026
 NEWEST, LAST = "2026", "2025"       # the two years of service
 
@@ -41,6 +41,7 @@ CODES = {
     "17110": (18000, "Destruction, benign", True),
     "11305": (15000, "Excisions and shaves", True),
     "11200": (14000, "Excisions and shaves", True),
+    "11102": (16000, "Biopsies", True),
     "88305": (11000, "Pathology and lab", False),               # its price is not the clinician's
     "J3301": (1000, "Drugs", False),                            # billed by the dose
 }
@@ -189,7 +190,14 @@ VISITS = [
     ("quiet", "2025", "99213", 5000, "one", "A", 11, ""),
     ("unread", "2026", "99213", 7000, "one", "A", 11, "no allowed"),
     ("tiny", "2026", "99213", 8000, "one", "A", 2, ""),
+    # a price that moved inside the year: 13 payments at $80 to June, 11 at $72 since July (54 percent of the year's: detection reads no price)
+    ("humana", "2026", "11102", 8000, "one", "A", 13, "early"),
+    ("humana", "2026", "11102", 7200, "one", "A", 11, "late"),
 ]
+SPREAD = {"short": (10, 1), "early": (1, 6), "late": (7, 5)}         # the first month of service, and over how many months, where it is special
+# (plan, year of service, code) -> the month since which its price is another one, and what it was before. Its price list, with no more
+# payments since than the plan has, has no price since
+MOVED = {("humana", "2026", "11102"): ("2026-07", 8000)}
 
 
 # ==================================================================================================================== the lines
@@ -261,7 +269,7 @@ def lines() -> list[Line]:
     out: list[Line] = []
     made: Counter = Counter()
     for plan, year, code, allowed, who, office, count, special in VISITS:
-        first, months = (10, 1) if special == "short" else (1 if year == NEWEST else 2, 11) if count == 22 else (1, 10)
+        first, months = SPREAD.get(special) or ((1 if year == NEWEST else 2, 11) if count == 22 else (1, 10))
         for i in range(count):
             k = made[plan]          # the plan's patients take turns
             made[plan] += 1
@@ -276,7 +284,7 @@ def lines() -> list[Line]:
                 paid, patient = allowed, 0
             line = Line(sum(made.values()), plan, code, units, charge, None if special == "no allowed" else allowed, paid, patient, who, office,
                         day, _next_month(day), k % PLANS[plan].patients, "2" if special == "second" else "1", special,
-                        USE_OF.get(special, "full"), special in ("", "short", "again"))
+                        USE_OF.get(special, "full"), special in ("", "short", "again", "early", "late"))
             if special == "again":      # the first payment, the insurer taking it back a month later, and its new payment
                 back = _next_month(line.paid_on)
                 out.append(line._replace(use="replaced", priced=False))
@@ -422,12 +430,15 @@ def tables() -> dict[str, list[dict]]:
             "negotiable": p.negotiable, "ptype": None if fold else p.ptype, "name": name, "short_name": name if fold else p.short,
             "payer_names": json.dumps([] if fold else [n for n, who in by_name.items() if len(who) >= MIN_PATIENTS]),
             "list_id": p.list_id, "fold": fold, "folded": len(keys) if fold else 0, "patients": _patients(own),
-            "first_month": months[0], "last_month": months[-1]})        # of its payments
+            "first_month": months[0], "last_month": months[-1],         # of its payments
+            # the plan whatever price list it is on: what a person says of it goes by this
+            "plan_key": None if fold else _id("plan_key", p.insurer, p.lob, p.ptype, _product(p), p.price_list, None)})
         for cell, behind in _cells(own, p.price_list, prices):
             cell.update(cell_id=len(out["imap_cells"]) + 1, plan_id=plan)
             out["imap_cells"].append(cell)
             out["imap_lines"] += [{"cell_id": cell["cell_id"], "year": l.served[:4], "per_cents": l.per, "line_key": line_key(l),
-                                   "priced": int(l.priced), "npi": PEOPLE[l.who].npi if l.who else None, "office_id": offices.get(l.office)}
+                                   "priced": int(l.priced), "npi": PEOPLE[l.who].npi if l.who else None, "office_id": offices.get(l.office),
+                                   "day": l.served, "units": l.units, "charge_cents": l.charge, "beside": 0}
                                   for l in behind]
     # --- the price lists a plan's row names (one that only plans too small to name are paid by is not listed)
     for name in lists:
@@ -438,13 +449,43 @@ def tables() -> dict[str, list[dict]]:
     return out
 
 
+def moves() -> list[dict]:
+    """imap_moves, of the part insurer_moves: each change of a code row's price, the step from last year's price or that inside its year (nobody's
+    price moves inside the year before). BIRCH PPO, which paid nothing for the code last year, saw no step. What the year's services come to at the
+    price since, less what they do at the one before. The one plan whose price moves inside a year is the only one on its price list: the list's own
+    price moves with it."""
+    out = []
+    for c in tables()["imap_cells"]:
+        month, was, now, last, year = (c[k] for k in ("moved_month", "moved_from_cents", "price_cents", "last_cents", "price_year"))
+        early = [l for l in _behind(c, year) if l.served[:7] < (month or "9")]
+        since, steps = [l for l in _behind(c, year) if l not in early], []
+        if last and not _near(was or now, last) and (before := _behind(c, str(int(year) - 1))):
+            steps.append((f"{year}-01", 0, f"{year}-01-01", last, was or now, len(before), len(early), None))
+        if month:
+            steps.append((month, 1, min(l.served for l in since), was, now, len(early), len(since), month))
+        out += [dict(zip(("month", "inside", "day", "before_cents", "now_cents", "lines_before", "lines_now", "list_month"), s), cell_id=c["cell_id"],
+                     year_cents=_cents(_today(c) * (s[4] - s[3]), now)) for s in steps]
+    return out
+
+
+def at_two_plans(conn) -> None:
+    """For what tells one change at two plans of a price list: as if BIRCH PPO had paid for nine visits of 99214 last year too, at the list's $95.00."""
+    (birch,) = [c["cell_id"] for c in tables()["imap_cells"] if (c["plan_id"], c["code"]) == (plan_id("birch"), "99214")]
+    (maples,) = [m for m in moves() if not m["inside"]]
+    _insert(conn, "imap_moves", [maples | {"cell_id": birch, "lines_before": 9, "lines_now": 11, "year_cents": 11 * 500}])
+
+
+def _product(p: Plan) -> str | None:
+    """The part of a plan's ids that is its contract class."""
+    return "c" + hashlib.sha256(f"c|{p.cls}".encode()).hexdigest()[:8] if p.cls else None
+
+
 def plan_id(key: str) -> str:
     """The id of a plan's row: its own, or that of the fold which holds it. '' where it has none."""
     p = PLANS[key]
     if key in ("cigna_pos", "cigna_hmo"):
         return _id("plan", p.insurer, p.lob, None, None, p.price_list, "list")
-    product = "c" + hashlib.sha256(f"c|{p.cls}".encode()).hexdigest()[:8] if p.cls else None
-    return "" if key == "tiny" else _id("plan", p.insurer, p.lob, p.ptype, product, p.price_list, "")
+    return "" if key == "tiny" else _id("plan", p.insurer, p.lob, p.ptype, _product(p), p.price_list, "")
 
 
 def insurer_id(key: str) -> str:
@@ -478,16 +519,22 @@ def _list_prices(lists) -> list[dict]:
 
 def _list_price(prices, name: str, year: str, code: str, clinician: str) -> tuple | None:
     """What a price list pays: (cents, the lines behind it, their share), where 20 lines or more and 60 percent of them say so."""
-    for r in prices:
+    for r in prices if (name, year, code) not in {(PLANS[k].price_list, y, c) for k, y, c in MOVED} else ():
         if (r["list_id"], r["year"], r["code"]) == (_id("list", name), year, code) and r["lines"] >= PRICE_LINES and r["share"] >= PRICE_SHARE:
             cents = r["pa_np_cents"] if clinician == "pa_np" else r["price_cents"]
             return (cents, r["lines"], r["share"]) if cents else None
     return None
 
 
+def _change_of(own, code: str, year: str) -> tuple[str, int | None]:
+    """(The month since which a plan's price is another one, what it was before): ('', None) where it did not move inside the year."""
+    return MOVED.get((own[0].plan, year, code), ("", None))
+
+
 def _price(own, name: str, prices, code: str, clinician: str, year: str) -> tuple:
-    """A plan's price for one year of service, by the steps of the design's 3.3: (where it is from, cents, lines, share)."""
-    per = _read([l for l in own if l.served[:4] == year], code, clinician)
+    """A plan's price for one year of service, by the steps of the design's 3.3: (where it is from, cents, lines, share). Where it moved
+    inside the year, the payments since say it."""
+    per = _read([l for l in own if l.served[:4] == year and l.served[:7] >= _change_of(own, code, year)[0]], code, clinician)
     usual, n, share = _usual(per) if per else (None, 0, None)
     if n >= PRICE_LINES:
         return ("plan", usual, n, share) if share >= PRICE_SHARE else ("differ", None, n, None)
@@ -506,7 +553,8 @@ def _cells(own, name: str, prices):
         rows: dict[str, list] = {k: [] for k in (*kinds, "unnamed")}
         for l in those:         # a line that names nobody joins the row whose price it was paid
             told = {k: p for k in kinds if (p := price[k, l.served[:4]])[0] in COMPARED or p[0] == "few" and 10 * p[3] >= 6}
-            joins = [k for k, p in told.items() if _near(l.per, p[1])]
+            month, was = _change_of(own, code, l.served[:4])
+            joins = [k for k, p in told.items() if _near(l.per, was if l.served[:7] < month else p[1])]
             rows[l.clinician if l.clinician != "unnamed" else joins[0] if joins else "unnamed"].append(l)
         for k, behind in rows.items():
             if not behind:
@@ -524,7 +572,9 @@ def _cells(own, name: str, prices):
             seen = Counter(OFFICES[l.office][1] for l in (money or behind) if l.office)
             fee = {y: _fee(y, code, k, seen) for y in (year, before, str(int(year) + 1) if year else "")}
             # the people whose full-price payments of that year say the price: the plan's own, or for a list's price every plan's on it
+            month, was = _change_of(own, code, year or "")
             said_by = {(l.plan, l.person) for l in (own if source != "list" else lines()) if l.priced and l.code == code and l.served[:4] == year
+                       and l.served[:7] >= month
                        and (k == "any" or (l.clinician == "pa_np") == (k == "pa_np")) and (source != "list" or PLANS[l.plan].price_list == name)}
             yield {"code": code, "part": "", "place": "office", "clinician": k, "group_name": "drugs" if code in DRUGS else "services",
                    "year_lines": len(money), "year_units": sum(l.units for l in money), "year_charge_cents": sum(l.charge for l in money),
@@ -534,7 +584,13 @@ def _cells(own, name: str, prices):
                    "price_lines": n, "price_share": round(share, 4) if share else None, "list_cents": listed, "last_cents": last,
                    "last_list_cents": listed_before, "medicare_cents": fee[year], "medicare_last_cents": fee[before],
                    "medicare_next_cents": list(fee.values())[-1], "medicare_from": "published" if fee[year] else None,
-                   "few_patients": int(_patients(behind) < MIN_PATIENTS or bool(cents) and len(said_by) < MIN_PATIENTS)}, behind
+                   "few_patients": int(_patients(behind) < MIN_PATIENTS or bool(cents) and len(said_by) < MIN_PATIENTS),
+                   # a physician's, on a PA's row too, in every year there is a fee for
+                   "medicare_years": json.dumps({y: _fee(y, code, "physician", seen) for y in ("2025", "2026", "2027")
+                                                 if year and _fee(y, code, "physician", seen)}),
+                   "moved_month": month or None, "moved_from_cents": was,
+                   "year_moved_cents": _cents(was_paid * cents, was) - was_paid if (was_paid := sum(
+                       l.allowed for l in money if l.served[:4] == year and l.served[:7] < month)) else 0}, behind
 
 
 def _fee(year: str | None, code: str, clinician: str, seen: Counter) -> int | None:
@@ -679,9 +735,9 @@ def _held_to(c: dict, base: tuple) -> tuple[int | None, bool]:
 
 
 def _today(c: dict) -> int:
-    """What a row's services are allowed at the price now: what the older price allowed in the year is worth this much of it."""
-    older = c["year_older_cents"] if c["last_cents"] else 0
-    return c["year_allowed_cents"] - older + (_cents(older * c["price_cents"], c["last_cents"]) if older else 0)
+    """What a row's services are allowed at the price now: what an older price allowed in the year is worth this much of it."""
+    now, last, older = c["price_cents"], c["last_cents"], c["year_older_cents"]
+    return c["year_allowed_cents"] + (_cents(older * now, last) - older if older and last and now else 0) + c["year_moved_cents"]
 
 
 def _gain(c: dict, base: tuple) -> int | None:
@@ -692,7 +748,7 @@ def _gain(c: dict, base: tuple) -> int | None:
 def _moved(cells: list[dict]) -> tuple[float | None, float | None]:
     """What the rows with a price in both years allowed, over what they would have at last year's; and what Medicare's fee did on
     the same rows. Nothing where those rows are under half of the services' money."""
-    now = [c for c in cells if c["price_from"] in COMPARED and c["last_cents"] and c["year_allowed_cents"]]
+    now = [c for c in cells if (c["price_from"] in COMPARED or c["moved_month"]) and c["last_cents"] and c["year_allowed_cents"]]
     if 2 * sum(c["year_allowed_cents"] for c in now) < sum(c["year_allowed_cents"] for c in cells):
         return None, None
     fee = [c for c in now if c["medicare_cents"] and c["medicare_last_cents"]]
@@ -728,6 +784,7 @@ def _plan_row(p: dict, base: tuple) -> dict:
     now, waiting = ([i for i in _items(p["plan_id"]) if i["state"] == s] for s in ("work_now", "waiting"))
     return {
         **{k: p[k] for k in ("plan_id", "insurer_id", "name", "insurer", "lob", "kind", "negotiable", "ptype", "list_id")},
+        "own_name": None, "app_name": p["name"],        # (nobody has named a plan here: tests/test_insurer_names.py does)
         "list_name": _list_name(p["list_id"]),
         **{k: p[k] for k in ("fold", "folded", "patients")},
         "year_allowed_cents": allowed, "year_paid_cents": paid, "no_allowed_cents": no_allowed, "share": round(allowed / _all_allowed(), 4),
@@ -861,12 +918,14 @@ def _code_row(c: dict, p: dict, base: tuple, most: set) -> dict:
     (q, at_charge), (others, others_n) = _held_to(c, base), _others(c)
     return {**_service(c), "group": c["group_name"], "units": c["year_units"], "allowed_cents": c["year_allowed_cents"],
             "most_money": c["cell_id"] in most, **{k: c[k] for k in ("price_cents", "price_from", "price_year", "price_lines", "price_share",
-                                                                    "list_cents", "last_cents")},
+                                                                    "list_cents", "last_cents", "moved_month", "moved_from_cents")},
             "change": round(c["price_cents"] / c["last_cents"] - 1, 4) if c["last_cents"] else None,
             **{k: c[k] for k in ("medicare_cents", "medicare_next_cents", "medicare_from")}, "against_cents": q,
             "pct": _share(c["price_cents"], q) if q else None, "others_cents": others, "others_n": others_n,
             "gain_cents": _gain(c, base) if p["negotiable"] == "yes" else None, "at_charge": at_charge, "few_patients": bool(c["few_patients"]),
-            "amounts": _spread_amounts(c), "note": OWN_CHARGE if at_charge else None, "contract_cents": None}
+            "amounts": _spread_amounts(c), "note": OWN_CHARGE if at_charge else None,
+            # (no contract is on file here: tests/test_contracts.py gives this practice some)
+            "contract_cents": None, "contract_until": None, "contract_held_cents": None, "contract_lines": 0, "contract_under_n": 0, "contract_short_cents": 0}
 
 
 def _items(plan: str = "", price_list: str = "") -> list[dict]:
@@ -909,17 +968,19 @@ def _plan(ask: dict, base: tuple) -> dict:
             "rows": sorted(rows, key=lambda r: (r["gain_cents"] is None, -(r["gain_cents"] or 0))), "apart": apart, "changes": changes, "cut": None,
             "spread": {"codes": len(pcts), "flat": round(pcts[(len(pcts) - 1) // 2], 4) if flat else None, "low": round(pcts[0], 4),
                        "high": round(pcts[-1], 4), "year": min(of) if len(of) == 1 else None} if pcts else None,
-            "items": _items(p["plan_id"]), "questions": _items(price_list=p["list_id"]) if p["list_id"] else []}
+            "items": _items(p["plan_id"]), "questions": _items(price_list=p["list_id"]) if p["list_id"] else [], "contracts": []}
 
 
 # ----------------------------------------------------------------------------------------------- one code at every insurer
 def _at_one_price(cells: list[dict]) -> list[tuple[bool, list[dict]]]:
     """The rows of one service, those paid their price list's price together. A plan whose own payments say another price, or no
-    one price, is alone (True), as is one on no list; few payments go with their list where the list has no price either."""
+    one price, is alone (True), as is one on no list; few payments go with their list where the list has no price either, but not where
+    its price moved: each plan's payments since are its own."""
     lists, out = {p["plan_id"]: p["list_id"] for p in tables()["imap_plans"]}, {}
     for c in _by_allowed(cells):
         own = not lists[c["plan_id"]] or c["price_from"] == "differ" or (
-            c["price_from"] == "plan" or c["price_from"] == "few" and bool(c["list_cents"])) and not _near(c["price_cents"], c["list_cents"])
+            c["price_from"] == "plan" or c["price_from"] == "few" and bool(c["list_cents"])) and not _near(c["price_cents"], c["list_cents"]) \
+            or bool(c["moved_month"]) and not c["list_cents"]
         out.setdefault((c["cell_id"],) if own else (lists[c["plan_id"]], c["price_year"]), (own, []))[1].append(c)
     return list(out.values())
 
@@ -929,7 +990,7 @@ def _one_row(cells: list[dict]) -> dict:
     price list's own price, and Medicare's fee by their units."""
     units, first = sum(c["year_units"] for c in cells), cells[0]
     row = {k: first[k] for k in ("price_cents", "price_from", "price_year", "price_lines", "price_share", "last_cents", "medicare_cents",
-                                 "medicare_next_cents", "medicare_from")}
+                                 "medicare_next_cents", "medicare_from", "moved_month", "moved_from_cents")}      # (no plan of several moved here)
     if len(cells) > 1 and first["price_year"]:
         listed = next(r for r in tables()["imap_list_prices"] if (r["list_id"], r["year"], r["code"]) == (
             _of(first)["list_id"], first["price_year"], first["code"]))
@@ -1002,6 +1063,7 @@ def _who(ask: dict, _base: tuple) -> dict:
     p, cells, year, years = _read_on(ask)
     behind = [l for c in cells for l in _behind(c, year)]
     prices: dict = dict.fromkeys(("physician", "pa_np", "any"))
+    moved = {c["clinician"]: (c["moved_month"], c["moved_from_cents"]) for c in cells if c["moved_month"] and c["price_year"] == year}
     for c in cells:
         if _told(c) and c["clinician"] in prices:
             before = str(int(c["price_year"]) - 1)
@@ -1014,21 +1076,24 @@ def _who(ask: dict, _base: tuple) -> dict:
         price = prices["any"] or prices.get(kind)
         there = [[l for l in behind if _npi(l) == npi and _office(l) == o] for o in offices]
         rows.append({"who": npi, "name": _name(npi), "clinician": kind,
-                     "cells": [_who_cell(ls, price, p["plan_id"]) if ls else None for ls in there]})
+                     "cells": [_who_cell(ls, price, p["plan_id"], *moved.get(kind, ("", None))) if ls else None for ls in there]})
     rank = {"physician": 0, "pa_np": 1, None: 2}
     return {"plan_id": p["plan_id"], "name": p["name"], "code": ask["code"], "family": _family(ask["code"]), "part": ask.get("part", ""),
-            "place": ask.get("place", "office"), "year": year, "years": years, "prices": prices, "offices": offices,
+            "place": ask.get("place", "office"), "year": year, "years": years, "prices": prices,
+            "moved_month": min((month for month, _was in moved.values()), default=None), "offices": offices,
             "rows": sorted(rows, key=lambda r: (r["who"] == "unattributed", rank[r["clinician"]], r["name"])), "amounts": _amounts(behind)}
 
 
-def _who_cell(ls: list[Line], price: int | None, plan: str) -> dict:
-    usual, n, _share_of = _usual(Counter(l.per for l in ls))
+def _who_cell(ls: list[Line], price: int | None, plan: str, month: str, was: int | None) -> dict:
+    since = [l for l in ls if l.served[:7] >= month]        # (a clinician with none since is held to the price before)
+    at, price, until = (since, price, None) if since else (ls, was, month)
+    usual, _n, _share_of = _usual(Counter(l.per for l in at))
     under = price - usual if price else 0
     keys = {f["finding_id"]: f["line_key"] for f in findings()}
     item = next((i["finding_id"] for i in _items(plan) if keys[i["finding_id"]] in map(line_key, ls)), None)
     short = under >= 100 and 100 * under >= 3 * price       # detect.short_enough: a dollar, and 3 percent
-    return {"per_cents": usual, "lines": sum(l.per == usual for l in ls), "all_lines": n, "under_cents": under if short else None,
-            "finding_id": item, "why": None}
+    return {"per_cents": usual, "lines": sum(l.per == usual for l in at), "all_lines": len(ls), "under_cents": under if short else None,
+            "finding_id": item, "why": None, "until": until, "price_cents": price}
 
 
 def _line_list(ask: dict, _base: tuple) -> dict:
@@ -1098,10 +1163,12 @@ CASES = {       # name: (the request, the state of the store or of the password)
     "list_government": ("/api/insurers?show=government", "built"),
     "plan": (f"/api/insurers/plan?plan={MAPLE}", "built"),
     "plan_against_plan": (f"/api/insurers/plan?plan={plan_id('uhc')}&against=plan&with={plan_id('cigna')}", "built"),
+    "plan_moved": (f"/api/insurers/plan?plan={plan_id('humana')}", "built"),
     "code": ("/api/insurers/code?code=99213&place=office&clinician=physician", "built"),
     "code_one_way": ("/api/insurers/code?code=11305", "built"),
     "code_never": ("/api/insurers/code?code=99215", "built"),
     "who": (f"/api/insurers/who?plan={MAPLE}&code=99213&place=office", "built"),
+    "who_moved": (f"/api/insurers/who?plan={plan_id('humana')}&code=11102&place=office", "built"),
     "lines": (f"/api/insurers/lines?plan={MAPLE}&code=99213&place=office&year=2026&amount=7200&who=1000000011&office=Office%20B", "built"),
     "sheet": (f"/api/insurers/sheet?plan={MAPLE}", "built"),
     "sheet_insurer": (f"/api/insurers/sheet?insurer={insurer_id('maple')}", "built"),
@@ -1145,17 +1212,18 @@ def as_text(v, indent: int = 0, taken: int = 0) -> str:
 
 
 # ====================================================================================================== two helpers for tests
-def misfits(value, shape: str, where: str = "") -> list[str]:
-    """How an answer differs from its shape (insurer_map.SHAPES): a field missing, one too many, null where it may not be, or a
-    value that is not of its type. [] when it fits. An answer that is not ready is an Answer and nothing more."""
-    from remitwatch.insurer_map import CHOICES, SHAPES
+def misfits(value, shape: str, where: str = "", of=None) -> list[str]:
+    """How an answer differs from its shape (insurer_map.SHAPES, or those of the module `of`): a field missing, one too many, null where it
+    may not be, or a value that is not of its type. [] when it fits. An answer that is not ready is an Answer and nothing more."""
+    from remitwatch import insurer_map
+    CHOICES, SHAPES = (of or insurer_map).CHOICES, (of or insurer_map).SHAPES
     where = where or shape
     if shape.startswith("["):
         if not isinstance(value, list):
             return [f"{where}: not a list"]
         inner = shape[1:-1]
         there = [(i, v) for i, v in enumerate(value) if v is not None or not inner.endswith("?")]
-        return [m for i, v in there for m in misfits(v, inner.rstrip("?"), f"{where}[{i}]")]
+        return [m for i, v in there for m in misfits(v, inner.rstrip("?"), f"{where}[{i}]", of)]
     if shape in SHAPES:
         if not isinstance(value, dict):
             return [f"{where}: not an object"]
@@ -1165,7 +1233,7 @@ def misfits(value, shape: str, where: str = "") -> list[str]:
             if k in value and value[k] is None:
                 out += [] if null else [f"{where}.{k}: null"]
             elif k in value:
-                out += misfits(value[k], kind, f"{where}.{k}")
+                out += misfits(value[k], kind, f"{where}.{k}", of)
         return out
     whole, number = isinstance(value, int) and not isinstance(value, bool), isinstance(value, (int, float)) and not isinstance(value, bool)
     text = {"id": r"[0-9a-f]{12}", "year": r"\d{4}", "month": r"\d{4}-\d\d", "day": r"\d{4}-\d\d-\d\d",
@@ -1176,6 +1244,7 @@ def misfits(value, shape: str, where: str = "") -> list[str]:
         fits = isinstance(value, str) and bool(re.fullmatch(text[shape], value))
     else:
         fits = {"flag": isinstance(value, bool), "count": whole and value >= 0, "number": whole, "cents": whole,
+                "percent": number and round(value, 2) == value,         # (contracts.py's: 110 for 110%)
                 "share": number and round(value, 4) == value and abs(value) < 10}[shape]       # (82.9 is a percent number)
     return [] if fits else [f"{where}: {value!r} is no {shape}"]
 
@@ -1201,7 +1270,7 @@ def write_rows(conn, state: str = "built") -> None:
     detect.ensure_schema(conn)
     activity.ensure_schema(conn)
     insurer_map.ensure_schema(conn)
-    for table, rows in tables().items():
+    for table, rows in (*tables().items(), ("imap_moves", moves())):
         _insert(conn, table, rows)
     _insert(conn, "findings", findings())
     held: dict[str, list] = {"transactions": [], "claims": [], "lines": [], "adjustments": []}
@@ -1242,7 +1311,8 @@ def info() -> dict:
             "lines": len(lines()), "paid_cents": sum(l.paid for l in lines()), "copies_lines": len(sent_twice()),
             "copies_paid_cents": sum(l.paid for l in sent_twice()), "claims_beyond_n": 0, "claims_beyond_cents": 0,
             "plans": len(tables()["imap_plans"]), "cells": len(tables()["imap_cells"]),
-            "checks": [{"name": "lines and cents", "missed": 0}], "seconds": 1}
+            "checks": [{"name": "lines and cents", "missed": 0}],
+            "parts": {"insurer_moves": "", "insurer_signs": "", "insurer_center": ""}, "seconds": 1}
 
 
 def fall_behind(conn) -> None:
@@ -1266,8 +1336,8 @@ def wrong_rows(conn) -> list[str]:
         return [dict(zip([d[0] for d in cur.description], r)) for r in cur]
     said = {r["line_key"]: f"{r['patient_control_number']} of {r['payment_date']}" for r in read("SELECT * FROM lines")}
     items = [{r["finding_id"]: f"{r['signal']} {r['patient_control_number']}" for r in of} for of in (read("SELECT * FROM findings"), findings())]
-    got = plain({t: read(f"SELECT * FROM {t}") for t in tables()}, said, items[0])
-    want = plain(tables(), {line_key(l): f"{claim_id(l.claim)} of {l.paid_on}" for l in lines()}, items[1])
+    got = plain({t: read(f"SELECT * FROM {t}") for t in (*tables(), "imap_moves")}, said, items[0])
+    want = plain(tables() | {"imap_moves": moves()}, {line_key(l): f"{claim_id(l.claim)} of {l.paid_on}" for l in lines()}, items[1])
     kept = next((json.loads(r["value"]) for r in read("SELECT value FROM meta WHERE key = 'imap:info'")), {})
     its_own = ("detect_version", "run_id", "built_at", "checks", "seconds")
     out = [d for k, v in info().items() if k not in its_own for d in differences(kept.get(k), v, k)]
