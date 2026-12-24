@@ -1,0 +1,144 @@
+a540553baa018af4b1a26346fcfa4a5cf287bebb c86a2384568e027ea77ccb18aad4a8a9a3318923
+A test of a new price read day by day [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c86a2384568e027ea77ccb18aad4a8a9a3318923 3b8100acee02a4c7714a6b7c61e97f932e9f9871
+A new price is read day by day, a class price on two days and not between two times in full; a POS or government plan follows its company; older tests brought to the plan's own price [skip ci]
+
+Older tests that held a product with no price on file, an administrator's employer or a commercial plan's 85 percent to the company's
+usual amount now say those payments are counted by name with their dollars and not listed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3b8100acee02a4c7714a6b7c61e97f932e9f9871 a238fad418d7ebb543495afe3a51bec623fb9efa
+The steps of a short payment follow its named reason: the plan's fee and the day it paid it, or the place of service on the claim as sent [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a238fad418d7ebb543495afe3a51bec623fb9efa c9bce5415530ebd5a6c7fff96b80c84e713e5928
+README's layout names plan_price.py [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c9bce5415530ebd5a6c7fff96b80c84e713e5928 63826cc7acaa2762a4a4224dd9e7706c2639063e
+Main's own invented provider ids in the test of a plan with two prices; a default share of the charge is never explained as a second procedure's half; the plan's own price described in the documents [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+63826cc7acaa2762a4a4224dd9e7706c2639063e 1901e7d02c171760950cb7d91ab117294dc9b3cf
+The weekly check's test of a price that moved rests on the plan's newest payments alone [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1901e7d02c171760950cb7d91ab117294dc9b3cf 05152fd8a89b334a4fd700bfbe29db02943117fb
+Cuts, beneficiaries and EMA-only refusals tested on both store kinds; a facility's price in the office and a default share of the charge named in the drawer and the letter; drugs kept out of the charge rules [skip ci]
+
+Fifteen cases of tests/test_what_the_payer_itself_would_pay.py fail on the code before them. A refused drug line, and a refusal that leaves
+part of the charge unexplained, keep the units and the price they had. A line billed from a surgery center and allowed its facility
+price is right within two percent, not within a dollar only (the payer's schedule can be another year's).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+05152fd8a89b334a4fd700bfbe29db02943117fb 8e009a77b2b6f87fdbb125519e5ba887abd88dda
+Work in progress: G2211 over all years, a plan at 93 percent of the charge, a visit's copay beside a refused line, a default share of the charge named; cuts, beneficiaries and EMA-only refusals sized at what the payer would pay [skip ci]
+
+The coordinator's last batch of the hand read, each with a test on both store kinds seen failing first: a claim refused whole leaves
+out a G2211 its payer never paid in any year (ten answers or more); a plan that pays 93 percent of every charge sizes a refused visit
+at that, never at the whole charge; a visit whose price is the patient's copay is no part of a claim whose other line was refused; a
+line allowed a round share of its charge where the plan has a fee says so, with the day the plan last paid the fee.
+
+Also a plan with little history follows its company's prices where three claims of its other codes sit at them and none at another,
+or where it is a Medicare Advantage plan; and the company's own network shows a lower price of its own on three claims, not two.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8e009a77b2b6f87fdbb125519e5ba887abd88dda fbac89650d4961f8aa5913f0807c6f135f17b27e
+A refused or lowered line is worth its own plan's price: the share of the charge, the units, the clinician's class, no G2211 never paid [skip ci]
+
+A payer that allows a share of the charge: a refused line is sized with the share this claim's other lines were paid, else its plan's
+and office's. A refusal that counts one unit of a line charged at several times the one-unit charge is of as many. A plan with two
+prices for a code, one 85 percent of the other, sizes a refusal at the clinician's own. A code only ever left to the patients to pay
+has the price the plan put on it. A whole claim refused as filed late is worth the allowed amounts printed on it. A visit answered at
+a lower level at a plan that never priced the billed one is read by Medicare's ratio of the two. A claim refused whole or never
+answered leaves out a G2211 its payer never pays. New tests on both store kinds, each seen failing first.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fbac89650d4961f8aa5913f0807c6f135f17b27e 95a6ca6c85353438f68370bbc6a810c9738c47ab
+Work in progress: the weekly check reads a plan's own price as the lists do [skip ci]
+
+The lists leave out a payment at its plan's own price. The weekly check works
+the short payments out again without the lists, and called some of them money
+nobody works. It now reads the same plans, newest payments, surgery center
+prices and unit prices (plan_price.judge) for the lines no item holds: paid
+right, counted apart where no price is known, or asked for up to the plan's
+own lower price. Tests take every item away and compare the two line for line.
+
+Test dates are written with two digit days.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+95a6ca6c85353438f68370bbc6a810c9738c47ab 48a0c6f261582a9cca44a0183e78ee12ec439303
+Work in progress: a plan with too few payments of a code is held to the company's price only where it pays its other codes so [skip ci]
+
+A limit on units sizes a refused line too, a claim priced from another list is known by its other lines, a traditional plan's PAs
+and NPs are held to 85 percent of its own price, and a new price is read on the plan's own claims.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+48a0c6f261582a9cca44a0183e78ee12ec439303 3b6b2e87778591285e3b95f64e09531dce5f19fd
+Work in progress: which procedure is the day's dearest, the payer's own price on a refused line, a limit on units said plainly [skip ci]
+
+- Only a procedure the second-procedure cut applies to can be the day's dearer one: an add-on code, a pathology read and a visit never are,
+  and the page says so instead of telling a biller to let a real cut go. 96405 and 96406 rank (Medicare's indicator 2).
+- A half put on the dearer procedure of a claim asks for the difference of the two orders, not the whole half.
+- A procedure paid at half beside a refused dearer one that is on the list was paid right: it leaves, counted with its money.
+- A refused line is worth the price its own remittance shows, also above the payer's usual amount.
+- A later procedure paid under its share says so plainly, with no check first.
+- A line above the company's limit on units asks up to the limit, in the list's words and the steps.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3b6b2e87778591285e3b95f64e09531dce5f19fd f3dc09cbc4ddd23401d32d12394085799a5ee1c0
+Work in progress: a payment at the plan's own price is no short payment [skip ci]
+
+A line the plan paid at its own price is no longer an item: a PA or NP at 85 percent where the plan pays its PAs and NPs so,
+a product or an employer behind an administrator with a price list of its own, a plan whose newest payments all sit at the
+amount paid, a visit billed from a surgery center at that price, a line of more units than the company pays in a day. A plan
+with too few payments of the code to say what it pays is never called short. Each is counted by its reason with its dollars,
+and a line under a lower price of its own plan is asked for up to that price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f3dc09cbc4ddd23401d32d12394085799a5ee1c0 349ebc2e88ad5f1aa120e7e12e51fad4337ad09b
+Work in progress: the first payer's part and a takeback EMA never posted, read from the remittances [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+349ebc2e88ad5f1aa120e7e12e51fad4337ad09b 34bf1ad761e05e768fc16700a86f63f48a80f154
+Work in progress: which payer paid is read from the remittances on file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34bf1ad761e05e768fc16700a86f63f48a80f154 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
+A claim Medicare returned as unprocessable has no window to dispute or reopen [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

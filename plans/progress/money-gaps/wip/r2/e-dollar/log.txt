@@ -1,3 +1,132 @@
+440b076bf2de2f78a1dc3df371d91abab57ef395 5c752d543fda1862812f76e38e83e2d63f067ae0
+Every dollar: the design names the last three decisions [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5c752d543fda1862812f76e38e83e2d63f067ae0 1aa902e45115a7db2b985903179b64db871c05e7
+Every dollar tests: a claim two passes know is judged once, however the first one keeps it [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1aa902e45115a7db2b985903179b64db871c05e7 e0091b5749a0e283b0e43d605a9b6734abc5f730
+Every dollar: a claim nobody answered that is worth under a dollar says why it is on no list [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e0091b5749a0e283b0e43d605a9b6734abc5f730 f351ab00dabb08293ca2acc4413bce1dae76eab3
+Every dollar tests: a bill whose newer submission still waits is not chased by its older claim file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f351ab00dabb08293ca2acc4413bce1dae76eab3 694c6634da561f2f245c3ea0e98a3a6f049197a2
+Every dollar: a service with no last day says so in the list for a biller [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+694c6634da561f2f245c3ea0e98a3a6f049197a2 8576dc9fa6ef207420522a03528605a42d94c809
+Every dollar: a service charged again in EMA says which charge carries it [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8576dc9fa6ef207420522a03528605a42d94c809 969adb4129456f7f568da01bc5ad4802d84e119b
+Every dollar: an item made and taken back is never told as nothing owed, and a claim a newer bill carries says so [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+969adb4129456f7f568da01bc5ad4802d84e119b 0e315b8de935cd1e47f459145f1ff73b742ddb7e
+Every dollar: the documents say what each row asks for, and how a sent claim used to slip through [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0e315b8de935cd1e47f459145f1ff73b742ddb7e 547731df112e5ec30056e8ab68761a69f3495e0b
+Every dollar tests: the long dash is written as its escape [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+547731df112e5ec30056e8ab68761a69f3495e0b 9f6caae5443542af7ec3f76ebf2a616733a51326
+Every dollar: a sent claim both passes left to each other is judged, and each row says what to do [skip ci]
+
+A claim EMA's weekly exports name without a payer (or a day) was left by the exports' pass, and the 837 pass left it to
+the exports': nobody looked at it. Its claim file judges it now, as one the exports do not list. A claim EMA called on
+hold before its file went out is chased from that day. Every other way out names its decision: no remittance on file, no
+day sent, no payer named, listed by EMA's own check under EMA's number, waiting for the rest of an answer, answered by a
+denial EMA posted.
+
+The Results panel says on each row what a person has to do, by the reason where the reason names a step, and hands a
+biller the row's services as a list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9f6caae5443542af7ec3f76ebf2a616733a51326 5561aafb65ff6a1f9e163a8bc4530fbfc82b7f58
+Missing remittances: a plainer sentence, and the status line in the operations guide [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5561aafb65ff6a1f9e163a8bc4530fbfc82b7f58 7434e2c896d75a88882bfa83f4a4726c40c222a1
+Missing remittances on every page's pill; a run that fails while it saves changes nothing (test) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7434e2c896d75a88882bfa83f4a4726c40c222a1 f05d9cc22977c8b181552f1982081fa3e5a43351
+Every dollar: a failed check waits for the next analysis, Ask reads its tables, the documents, two tests more [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f05d9cc22977c8b181552f1982081fa3e5a43351 c388aeb96fe4dd2518b3aac045a7ec5b2e55953a
+Every dollar: the surgery center's claims counted apart, what only has to be posted said, both alerts in words with their button [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c388aeb96fe4dd2518b3aac045a7ec5b2e55953a 214cfb2b3cebf95e279b2a60ac60d722448f57cb
+Every dollar: each run kept with its week, a step of the server's cycle, the Results panel, Today's line and an alert [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+214cfb2b3cebf95e279b2a60ac60d722448f57cb 21ce2e28301bf5327d87cc764bdb6de9a394391c
+Missing remittances: each day of the week that was missing at the same time, and weeks judged against all the payer's weeks [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+21ce2e28301bf5327d87cc764bdb6de9a394391c cf5dec552319607cfe89e9e08b96628e53512443
+Work in progress: remittances of some days or some weeks that never came, said in dollars [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cf5dec552319607cfe89e9e08b96628e53512443 12404666db8a2a1394f59ad8159933d76cd1ad55
+Every dollar: a second payer's refusal held against its own record (Medicaid's rate, a code it never pays, a plan that does not cover it) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+12404666db8a2a1394f59ad8159933d76cd1ad55 2f1b18eb9a58715b940c539fd30a2d49c78b8df3
+Every dollar: a claim never answered reads what detection decided on it; a refusal only EMA shows is a part of its own [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2f1b18eb9a58715b940c539fd30a2d49c78b8df3 ffee35254d89f4ad632c63ac83cbe9e2cfc1260f
+Every dollar: detection keeps what it decided on each claim no payer answered (claim_verdicts) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 ffee35254d89f4ad632c63ac83cbe9e2cfc1260f 40421b8454e32042f8f5e3dddfc4acbe2eb67d48
 Every dollar: a code the payer never pays is proved by its own answers; a short payment is held to that very plan's price from the insurer map [skip ci]
 

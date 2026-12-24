@@ -1,3 +1,72 @@
+0985bfa9f5e370ad6dc6dd55b0aa9de55ac98582 b698c456d631b39838cbe84a007d0d38c59e0a55
+The surgery's step where older tests met it, and three cases that keep their own [skip ci]
+
+A line of the same claim that the payer paid with 79 on it stays the ground for
+adding 79 to its twin, before the two notes are compared. A routine exam that
+the next payer put on the patient too is the patient's to pay. The step of an
+answer known only from EMA says why the EOB is worth getting.
+
+The tests of the post-op visit and of a surgery's follow-up period now expect
+the surgery by its code and day, and still refuse to read its payment as the
+payer paying the line.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b698c456d631b39838cbe84a007d0d38c59e0a55 28d83c2fbd5b2e9b68a80483e0eee2f3e3896f7e
+One step for one refusal, however it is known, and the steps of the last batch read [skip ci]
+
+A whole claim refused at once, a refusal only EMA holds and a line's refusal
+of the same code now get the same step from the same function, with the code,
+the surgery or the drug named, and each line of a whole claim that was refused
+for a reason of its own is said with it.
+
+The newest answer's reason leads the step. A claim refused as late rests on
+the payer's own earlier answer, on its own payment, or on the refusal of the
+payer it was first sent to. A payment taken back with no reason, as late or
+after a recovery audit has a step of its own. When EMA lists another first
+payer than the one that refused, that payer is named.
+
+Of the last batch: one authorization for a whole course of treatment, with
+the day the payer paid; a course under a coverage policy (KX where the other
+lines carry it); more days or units than the payer accepts; two lesions of
+one code in one letter; enrollment refusals; a problem visit taken as a
+routine exam; a reading counted in a full code the payer took back; an add-on
+whose main code was paid; a line without the 59 its paid days carried.
+
+A follow-up day that passed with nothing sent, and a note read only by its
+keywords, end in the refusal's own step.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+28d83c2fbd5b2e9b68a80483e0eee2f3e3896f7e fdb779d7264fed115c71f250feeba16b11cb77c3
+A refused visit names every modifier the day calls for, and a run keeps the surgeries around it [skip ci]
+
+A run keeps the surgeries of the day and of an earlier follow-up period with each refused visit or
+procedure, so the list, the letter and the dashboard's copy say the same as the item. A visit that
+needs 24, 57 and 25 has each argued with the surgery it answers. Work in progress: a refusal only
+EMA holds is read by its reason, as a remittance's refusal is (ema_only.py).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fdb779d7264fed115c71f250feeba16b11cb77c3 52e8ce466a461a05f2a6ed953ce67719a89e4607
+An answer to earlier work ends in the step that answers it, and a modifier a later claim added is not asked for again [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+52e8ce466a461a05f2a6ed953ce67719a89e4607 aebda669e32ed234f517e1db74f4f07ff8fbd8f2
+Work in progress: a refused visit or procedure names the surgeries around it and the modifiers they call for [skip ci]
+
+A visit refused as part of a surgery's payment is read against every procedure of the day, on its own bill or the patient's
+other one, and against an earlier surgery's follow-up period: the step asks for the modifier the claim did not carry (25
+beside 57), each named with its procedure. The tests for an answer to earlier work still fail; they are next.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 aebda669e32ed234f517e1db74f4f07ff8fbd8f2 82a3b408b8c7583ae9e79313fdfefa8025006e8f
 The letter for a coverage policy argues that policy, and the new module counts in the rules' version [skip ci]
 

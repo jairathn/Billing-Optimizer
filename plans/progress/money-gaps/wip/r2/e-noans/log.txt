@@ -1,0 +1,105 @@
+fdcc8f6e3dc943544ab3313437b35699c02efc1d f4b72cdbae7e4766c6bb121cde9e0b1331553a87
+Never answered: a visit billed again under a new number is judged by the old claim's own day [skip ci]
+
+EMA repeats "Rejected" for the old claim number in every later report: that word says nothing about the new claim, keeps
+the old one off Work now while the new one waits, and never takes the new one off the waiting view.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f4b72cdbae7e4766c6bb121cde9e0b1331553a87 2e8cd5bfc624fa7f9259f7e8752fac24f9696af7
+Never answered: a claim sent again keeps waiting while its payer's remittances on file stop before its day [skip ci]
+
+The older tests of a claim sent again say so now: the earlier item waits for the send instead of leaving the list unseen.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2e8cd5bfc624fa7f9259f7e8752fac24f9696af7 a0438fb39fbbfef059f563587d621d5da67e1e82
+Never answered: pathology billed again under another day and paid there is superseded; docs and tests brought up to date [skip ci]
+
+Only where the patient has the one biopsy on file for both days, at the same charge, paid after the first send.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a0438fb39fbbfef059f563587d621d5da67e1e82 3e2277e05d5846adabef6059e43d645bf9cd04e3
+Tests: a claim nothing can price at a Medicaid plan, and at a plan no rule knows [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3e2277e05d5846adabef6059e43d645bf9cd04e3 5e15a26a011f088987ed2bdeacfc6893e72656d6
+Never answered: a claim sent again since waits for that send, and five more of the hand read's cases [skip ci]
+
+- A claim EMA calls rejected or not sent, or one never answered, that the claim files show sent since (the same claim, or the
+  same person's same services under a new claim number, to the same or another payer) waits for that send's answer, with its
+  follow-up day; once a payer answers it, the old word leaves the list. The self-check knows a send after EMA's last word.
+- Another payer's $0 with no reason: call that payer first. The payer's own refusal for no coverage that day: find the plan
+  that covered it. A payer whose remittances of those weeks look missing here: look it up before anything is sent again.
+- A $0 answer posted in EMA whose price the patient settled, with nothing open, is done.
+- "Ready for posting" that is another payer's answer is no answer of this one.
+- The largest service of a never-answered claim is in its amount whichever report lists it (a test for each).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5e15a26a011f088987ed2bdeacfc6893e72656d6 15ef7e1643eddee9be8509eb0b64e12156a2488b
+Never answered: a surgery center's claim that never reached the payer is fixed and sent, with its amount [skip ci]
+
+EMA calls the surgery center's own claim Invalid or Rejected, or still holds it in a batch: no remittance and no EOB of it
+exists, so the rule for claims no source can show the answer to no longer takes it. It stays in Work now with the step of
+any claim that never left, and is worth Medicare's surgery center price where its payer shows none.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+15ef7e1643eddee9be8509eb0b64e12156a2488b 6e25bb7cc7e73dfb778104e7e10cdabbf52b9ddd
+Never answered: a claim EMA's books hold nothing for cannot be checked, and an answer posted in EMA is read there [skip ci]
+
+A claim the claim files show sent, for which EMA's Production and A/R hold no charge, no posting and no open balance
+that day although both reach well past the send, leaves Work now for Can't check, with the one thing that settles it:
+look it up in EMA. A claim EMA calls paid, settled or denied, or holds a $0 posting for, with no remittance on file: open
+EMA's posting and get that remittance, never send the claim again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6e25bb7cc7e73dfb778104e7e10cdabbf52b9ddd f3dc09cbc4ddd23401d32d12394085799a5ee1c0
+Never answered: each claim says where it stands, whom it was sent to and what it is worth [skip ci]
+
+From the hand read of the billers' list (24 Dec 2026), as rules with tests on both store kinds
+(remitwatch/unanswered.py, tests/test_never_answered_says_where_it_is.py):
+- a claim in EMA's print or sending batch is released and sent as a first claim; a rejected or invalid one is
+  read and fixed; one sent twice or more is looked into first; a first-filing limit passed or days away leads
+- the payer named is the one the newest claim file sent the claim to, with its limit and its portal; within a group
+  of many payers its own name is said
+- a plan's own name falls in its company's group and is priced by its remittances
+- the whole claim is counted: every unit, a second procedure cut once, a line with no price of the payer's own at the
+  best the store knows, a line nothing prices named beside the amount
+- a second payer's claim goes with the first payer's remittance, for the share left
+- a Medicare supplement as a claim's only payer owes what Medicare leaves, and Medicare's answer is found first
+- the place the claim file gives its payer decides who pays first, never the payer's name: a claim sent to a first payer
+  is never sized as a supplement's or a second payer's share
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f3dc09cbc4ddd23401d32d12394085799a5ee1c0 349ebc2e88ad5f1aa120e7e12e51fad4337ad09b
+Work in progress: the first payer's part and a takeback EMA never posted, read from the remittances [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+349ebc2e88ad5f1aa120e7e12e51fad4337ad09b 34bf1ad761e05e768fc16700a86f63f48a80f154
+Work in progress: which payer paid is read from the remittances on file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34bf1ad761e05e768fc16700a86f63f48a80f154 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
+A claim Medicare returned as unprocessable has no window to dispute or reopen [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

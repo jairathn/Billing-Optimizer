@@ -1,3 +1,147 @@
+ffa46bde709a4a7a85e25d55f3c5f92d8c7d2fb9 afa6023c7d9a7d680b99f4ee9cc095876542be72
+A few payments of the service's year far below last year's rate are cut ones, not the year's price [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+afa6023c7d9a7d680b99f4ee9cc095876542be72 46e919d86e0a0461f7ffa363eacc7be9816d622e
+A test holds that the payer's usual price of the service's own year stands [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+46e919d86e0a0461f7ffa363eacc7be9816d622e f267aa533d4a25fae5cbbfec10153eb5012ccf3e
+The operations guide says which year's price counts a refused line [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f267aa533d4a25fae5cbbfec10153eb5012ccf3e 2ae0895aa58bea895a763032ec4d0d67513f45c8
+A service with no claim of its own keeps its price; the order of a denial's prices described where it is tested [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2ae0895aa58bea895a763032ec4d0d67513f45c8 f953c3dc415a88e5816d3a39ff49937ef0a05354
+A refused line is counted at the payer's few agreeing payments of the service's own year before another year's rate [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f953c3dc415a88e5816d3a39ff49937ef0a05354 13a4e340dbff3c70b42fa74a1016921e92066714
+The package tests use an invented clinician id the repository already holds [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+13a4e340dbff3c70b42fa74a1016921e92066714 92940a7ba333704690fcefad80bbda957a21e8b0
+A drug's or a skin substitute's price moves by its market: it takes no share of the year's prices and shows none [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+92940a7ba333704690fcefad80bbda957a21e8b0 c5b0f74365b8543d28a3efd93f2432f4b19d29c2
+The operations guide describes the surgery's own visits, the day's sizes and the year's share; a title names the modifiers in one order from run to run [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c5b0f74365b8543d28a3efd93f2432f4b19d29c2 83f38061ab447f13b65deadcd89f8cf5b3fb34f9
+The self-audit reads a line's modifiers as the store keeps them, so a strap on the other side of the body is no surgery's dressing there either [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+83f38061ab447f13b65deadcd89f8cf5b3fb34f9 c32258c3bd49cc704a49657f9273f3ae75a3a061
+A refused line with no price of the service's own year is counted at the share of the other year's prices, or of Medicare's fees, that the claim's other lines were allowed [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c32258c3bd49cc704a49657f9273f3ae75a3a061 46f56541a04ab1fdb821e523ff3aaa3dfcd00bfd
+A strap on the other side of the body is not the surgery's dressing (NCCI Policy Manual, chapter IV: same area only) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+46f56541a04ab1fdb821e523ff3aaa3dfcd00bfd 9d8fb933b1d6532b5a3219deda519bf3f52e3af1
+The letter of a refused visit argues the modifier its other problem asks for, never the decision for a surgery planned before; the audit is tested with the item gone [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9d8fb933b1d6532b5a3219deda519bf3f52e3af1 48c15895f730df07653d0a6ceeff4d03e5892109
+The six new rules files are among those whose change runs the analysis again, and the README names them; a flap no payer allowed yet settles no visit (test) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+48c15895f730df07653d0a6ceeff4d03e5892109 0afc486241b2b99c4e78990dc0e616d79fccedaa
+Beside a small procedure alone a visit has to share a diagnosis with it to be in its payment, and two periods at once ask for 24 and 25 [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0afc486241b2b99c4e78990dc0e616d79fccedaa 2bf3f9ac38bc28d76b68e9b0f039f11973669ae4
+A strap put on the wound of the day's surgery is in that surgery's payment, by the diagnoses billed (work in progress) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2bf3f9ac38bc28d76b68e9b0f039f11973669ae4 452077477b30477ec5e586bfaa517129295f02dc
+A refused visit that names only what the surgery treated is in that surgery's payment and off the list; one with another problem stays at its price with one step (work in progress) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+452077477b30477ec5e586bfaa517129295f02dc edf44c8db3523ea7ecf0d4144b7bb581570b00e1
+Tests: an old invented date written in two parts [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+edf44c8db3523ea7ecf0d4144b7bb581570b00e1 1bddc11957f0fc356f68b4452872c73e633cf457
+Past the corrected-claim limit the sizes' steps ask for the change in a dispute (work in progress) [skip ci]
+
+The Worklist's "What to do" and the item's box begin with "Do not send a corrected claim: the payer's limit for one has passed"
+where a visit or procedure refused for another surgery, or a new-patient code of a patient seen before, can only be disputed.
+Tests: a level only the claim file or the charge shows, and a refused second procedure paid at half that never asks who paid.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1bddc11957f0fc356f68b4452872c73e633cf457 8b09ed3957f552f8a26b1785ffc6c7273715e9a2
+Tests: unused names out of two new files (work in progress) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8b09ed3957f552f8a26b1785ffc6c7273715e9a2 ce1e4cdf49fd10dc5c6518b517a06ad5b5065514
+A new-patient code of a patient seen within three years is no lowered visit, and a visit planned at a biopsy is the surgery's own [skip ci]
+
+- A payer that lowers 99202 to 99205 for a patient the practice saw in the three years before is right: nothing is listed, or
+  only what the established visit of the same work pays above it, for a coder to check the code (never an appeal).
+- A visit beside a 90-day surgery the same clinician had planned at a biopsy (60 days before) is that surgery's pre-op care:
+  the step no longer asks for 57 and says when to let it go. With no such day on file, 57 is named on the claim's own flap too.
+- Past the corrected-claim limit the letter asks for the same change as the step (25 beside 57, 58 or 78), never "as billed".
+- A claim Medicare returned unprocessed (MA130) is sent again with 57 kept, not appealed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ce1e4cdf49fd10dc5c6518b517a06ad5b5065514 044ff4a92476774828f77ede50ac5256d8f0a50f
+Two refused lines of one claim are worked together, and an item no list shows is never named [skip ci]
+
+"Listed twice: the same service is also listed as..." stood on two refused lines of one claim, each a service of its own. The item now
+says it is one of the claim's refused lines and to appeal (or correct) them together. Two lines are told from one answered twice by
+the answer itself, by left and right, or by the claim as sent.
+
+Another item of the same service, or of the visit's other services, is named only while a list shows it: never one that expired, was
+settled or let go, cannot be checked, or waits under another item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 044ff4a92476774828f77ede50ac5256d8f0a50f b7fd110fd73bb1287ef3188990657df48ee8bc19
 A visit or procedure refused for another surgery of the patient names that surgery and the modifier it asks for [skip ci]
 

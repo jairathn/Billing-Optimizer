@@ -1,3 +1,54 @@
+25c1eca742d209e24f6b56daf2cbe488677ebed9 43073b52e6cb1add76dffccb59721c3b1ee45979
+The list: a share never answered, a payment taken back as late, and a coverage lapse after a payment stay work [skip ci]
+
+Three rules of today narrowed where they took right rows off the billers' list (the hand read of every claim):
+- a copy refused counts as answered only when the plan's first answer was the share itself (deductible, coinsurance, copay)
+- a refusal for late filing is never 'right' when the payer had paid the claim before
+- 'no coverage' said again is not the patient's when the plan had paid and took it back, or EMA wrote the line off
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+43073b52e6cb1add76dffccb59721c3b1ee45979 e6fa2b1ff84cb9eda409c824240dab345d8d0128
+The list: a biller's own follow-up day in EMA stands, however near the deadline [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e6fa2b1ff84cb9eda409c824240dab345d8d0128 0ed17439809a762a4a65d801ec015f3469d54390
+The list: late to one payer after another, a claim returned and billed to the first plan, a share already answered [skip ci]
+
+- A claim that reached the payer too late after another payer had answered counts as filed late, from the claim files.
+- A claim Medicare returned as unprocessable waits once a new claim went to the insurer that is first.
+- A second payer's refusal of a repriced copy, after it had put the whole share on the patient, is no denial.
+- "No coverage" said again stays the patient's.
+- A whole charge a person wrote off stays given up when the next payer pays nothing either.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0ed17439809a762a4a65d801ec015f3469d54390 67bd41d23cf333fd2d8b04a1e4b40abfb826a5af
+The list: a copy that fixes nothing, a line a person closed, a drug at a cent a unit [skip ci]
+
+From the hand read of every claim on the billers' list (24 Dec 2026):
+- A claim sent again unchanged, or refused as a duplicate, leaves the first refusal as the work: the item keeps that
+  refusal's own step and says not to send it once more. What the same company answers as the second payer is no answer to
+  the first plan's refusal, and Medicaid is never the first payer once another plan answered.
+- The whole charge a person wrote off stays that person's decision when the payer only repeats its refusal, or the next
+  payer gives nothing; so does a refused service moved to the patient's side in EMA and taken off there, and a charge cut
+  to a cent. Money, a share of the patient's, a new reason, a claim sent since or the owner's Pursue bring it back.
+- A drug billed at a cent a unit is no money owed.
+- An item someone worked here stays listed with its proof when the archive proves it settled and EMA's line is closed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+67bd41d23cf333fd2d8b04a1e4b40abfb826a5af 31d456c987c8f00ade721fa1b8e460110bcd97eb
+A person's write-off counts when only another payer's empty answer came after it, and a refusal that answers the practice's own cancellation is done [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 31d456c987c8f00ade721fa1b8e460110bcd97eb f3dc09cbc4ddd23401d32d12394085799a5ee1c0
 Which payer paid a closed line is read from the remittances on file, and asked only when they cannot say [skip ci]
 

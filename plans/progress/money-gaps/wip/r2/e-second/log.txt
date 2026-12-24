@@ -1,0 +1,143 @@
+5ea8570989ada365ff3be0dfaa3c490b5dccf277 999360b07bde4157febdb4ff7aa3776101d366d9
+Second payers: both reasons a patient is never billed have their test [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+999360b07bde4157febdb4ff7aa3776101d366d9 bfc7a947999ec366378763fea8dd82e66df2f4ef
+Second payers: the reasons of a payment not seen yet fit on the page whole [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bfc7a947999ec366378763fea8dd82e66df2f4ef e3b40c343917c4547999e0513afbd6661195a5ae
+The weekly check counts no share that money on the claim's other lines already covers [skip ci]
+
+The state closes such a share as covered (second_payer.covered: the patient paid a deductible the payer moved to another line
+since, or EMA holds the money as a credit on the claim's other line). The check read it as money no item covers. It now reads
+the claim's other lines by its own rule: a credit there, or a newest answer that left less than an earlier one. AUDIT_VERSION
+is left to the merge.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e3b40c343917c4547999e0513afbd6661195a5ae 94ff563b5876fef05a54f6b97075db8ada55f7d4
+Second payers: Medicaid's own price stays the limit of a bill the first payer left wholly on the patient [skip ci]
+
+The credit row of a claim's other line that covers a share has its own test; the list of rules that bill the patient reads
+the new module's too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+94ff563b5876fef05a54f6b97075db8ada55f7d4 85bd238aa44832d73129fe7628f36f3882b49e4f
+Second payers: the second claim's rejection rests on EMA's posting of the first payer's answer [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+85bd238aa44832d73129fe7628f36f3882b49e4f 57ec4f0fbb42cb715873c5fbba82fcbcf4fc9b3d
+Second payers: a rejection EMA shows before it holds the first payer's payment is not the second claim's [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+57ec4f0fbb42cb715873c5fbba82fcbcf4fc9b3d e750b6b3a8e3e343300a30ad34128a05f9b7297f
+Second payers: a claim EMA shows rejected and the share it asks for are one row, with the share's amount [skip ci]
+
+- The rejected claim's item (never reached the payer) takes the shares the first payer left as its amount; each share says
+  its claim was rejected and waits under it (once.listed_once, S4). Where a person works the share, the claim waits instead.
+- A corrected claim that went to the first payer explains EMA's mark on the second payer's refusal.
+- A share left by a remittance newer than the second payer's refusal is not what that refusal is worth.
+- The new module is named in the README, the architecture and the map of the code.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e750b6b3a8e3e343300a30ad34128a05f9b7297f 011414fe82f986bb7572aa6785079e9ac23c7127
+Second payers: the share a refusal is worth, a rejected claim, a claim sent on, and whose mark it is [skip ci]
+
+- A refusal by a payer asked as second payer (Medicaid, for enrollment and the like) is worth the share the first payer
+  left, by its remittance or by the claim sent, never that payer's own price or nothing.
+- A second payer that pays without an 835: waiting until EMA's report covers its usual day, then look in EMA before a call.
+- Medicare forwarded the claim to one insurer and EMA lists another: the one it was sent to is named and asked.
+- EMA shows the second claim rejected: fix it and send it again, on one row.
+- A service refused as the patient's and forwarded: the second insurer answers first, then the patient is billed.
+- EMA's corrected claim mark of the first payer's claim, already paid, holds no refusal of the second payer; N258 in words.
+- An adjustment that leaves the whole share open in EMA is no work on it.
+- A payer that always leaves the share to the patient is never said to be unbilled; Medicaid that later processed the
+  claim at $0 owes nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+011414fe82f986bb7572aa6785079e9ac23c7127 0a1d2a0e0b01600b385fc43c23cf14b875164b35
+Second payers: a duplicate refusal of a share it never paid, and a refusal the first payer's payment never closes [skip ci]
+
+- A duplicate refusal after the first payer first refused and later paid: ask the second payer to process the claim again
+  with that remittance. The second of two lesions: a separate lesion. A share paid and taken back as a duplicate: ask which
+  claim it points to and have the payment restored.
+- One whose share EMA holds on the patient's account is the patient's (done).
+- EMA's record of the first payer's payment no longer closes a second payer's refusal of its share (Medicaid, the last
+  payer, as before); a plan that allows less than the first payer paid is closed for that reason, in words.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0a1d2a0e0b01600b385fc43c23cf14b875164b35 0a5368aa4d0b47cd87af1e8a7a57f3ea2cf7ec1a
+Second payers: their answers already on file, a deductible their plan never covers, a claim EMA lists that never left [skip ci]
+
+- A $0 answer posted in EMA with no remittance is opened and read, never "never billed"; once EMA holds the share on the
+  patient's account it is the patient's (done).
+- A deductible the same plan left on another bill of the year, or beside its payment of this claim, is the patient's.
+- A payer that paid the claim's other lines is asked about the line it left out; one that answered the first payer's
+  refusal gets the first payer's new remittance.
+- What was paid on the claim's other lines before the deductible moved counts against the share.
+- A corrected claim or an appeal at the first payer, or another line's follow-up date, is no work on the share.
+- A second claim EMA lists that no claim file holds is checked in EMA, then billed.
+- Both insurers named where the remittance and EMA differ; Bankers Life with Colonial Penn, never with Bankers Fidelity.
+- A forwarded claim silent for four months is sent directly; every line of a claim says they are one call; a Qualified
+  Medicare Beneficiary is never billed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0a5368aa4d0b47cd87af1e8a7a57f3ea2cf7ec1a 1e069e48a09548f499fa490a5359062746916ab6
+Work in progress: what the second payer's own answers on file say of the share (own_facts, covered, answered), not called yet [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e069e48a09548f499fa490a5359062746916ab6 dd1ff1ad29828878ec65df38f618d658238e0b0a
+Second payers: the insurer the remittance names, and both where it and EMA differ (words and tests follow) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dd1ff1ad29828878ec65df38f618d658238e0b0a f3dc09cbc4ddd23401d32d12394085799a5ee1c0
+Second payers: a payment no file could show yet is waited for, then can't check, never work [skip ci]
+
+A second payer that pays without a remittance is seen in EMA's postings alone. Its own record (once a run) says how long
+after the first payer its payments are posted; until EMA's report reaches that day the share waits, then can't be checked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f3dc09cbc4ddd23401d32d12394085799a5ee1c0 349ebc2e88ad5f1aa120e7e12e51fad4337ad09b
+Work in progress: the first payer's part and a takeback EMA never posted, read from the remittances [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+349ebc2e88ad5f1aa120e7e12e51fad4337ad09b 34bf1ad761e05e768fc16700a86f63f48a80f154
+Work in progress: which payer paid is read from the remittances on file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34bf1ad761e05e768fc16700a86f63f48a80f154 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
+A claim Medicare returned as unprocessable has no window to dispute or reopen [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

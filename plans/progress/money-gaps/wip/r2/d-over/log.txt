@@ -1,3 +1,130 @@
+f046ab6a1a21a6fbb4376b4c7135af9e2e19a91d c8974e00023e1c8e2788ed8e0863f18eeffe466f
+Overpayments: the operations guide says what money taken back and a visit in credit leave [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c8974e00023e1c8e2788ed8e0863f18eeffe466f 3b650a9a98855049a9e8831f75e16c3c5b0caa79
+Overpayments: a change to the rules of whose money it is makes the next run analyse again [skip ci]
+
+refunds.py was missing from the files whose rules a run applies; the repository's own check of that list passes again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3b650a9a98855049a9e8831f75e16c3c5b0caa79 e36da6c811a6f10a149fc5ac0a7c488d41ea571e
+Overpayments: the test of a visit in credit beside a refused service, with the two worlds it can really be in [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e36da6c811a6f10a149fc5ac0a7c488d41ea571e 2604e9d00e82f847f8a5d1095bb87f2156af15e7
+Overpayments: a visit in credit says nothing of the refused service beside it [skip ci]
+
+On a claim refused whole, what the patient paid on the visit's line is the credit item's; the other services are still
+the payer's to pay, at their own worth, and stay on the billers' list. With the patient-paid rule sized at the patient's
+payment, such an item counted the visit's money a second time and left the Worklist (three tests of the credit's file).
+A Medicare answer whose reversal names an earlier answer clears Medicare; one that names none still keeps its 60 days.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2604e9d00e82f847f8a5d1095bb87f2156af15e7 8149a7b2b9f8b1ba3aa577cc0784ffb9c158007f
+Overpayments: a line EMA took off again that nobody answered changes nobody's part of a credit [skip ci]
+
+A visit code entered and taken off again left the shares unknown, so Medicare's part of a credit, with its day, was told
+at more than it was, and the patient's too. A line a payer did answer stays part of the claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8149a7b2b9f8b1ba3aa577cc0784ffb9c158007f 121ee2e9e48ca0277a4135e5a10b3a1b05736d3d
+Overpayments: money another insurer took back pays nothing of the patient's share [skip ci]
+
+A patient who had paid exactly their share was to be refunded it where another insurer's payment, taken back
+since and never posted so in EMA, read as having paid the share; the insurer that was paid twice was asked for less.
+Tests of it, of an answer Medicare took back (no money of Medicare's) and of the home's undated items.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+121ee2e9e48ca0277a4135e5a10b3a1b05736d3d db10adb5a188e95e25724340337a5d04b5afea93
+Overpayments: the older tests of the patient-paid rule, the pages' world with one, the documents [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+db10adb5a188e95e25724340337a5d04b5afea93 f9da93f2291094bebcbb508b89a6a604f6dc6b77
+Overpayments: what a patient paid for a service the payer put on the practice is their own money [skip ci]
+
+- A refusal the payer put on the practice (group CO) that the patient paid leaves the billers' list for the refunds list, at what
+  they paid, with no day: look for the signed agreement, close it if there is one, else the patient is owed it back.
+- No refund at all: the visit's own copay beside a refused add-on or a tracking code, and the price EMA's posting of the refusal or
+  the payer's later answer left to the patient.
+- A payer's reversal undoes only the answer whose claim number it carries when a credit is told apart by payer.
+- A takeback the same remittance gave back is no posting to make.
+- Older tests of the old words change in the next commit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f9da93f2291094bebcbb508b89a6a604f6dc6b77 c45e47568db6d90d3bf6c05763d04b49001de260
+Work in progress: two more tests of takebacks beside money paid too much, both still fail [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c45e47568db6d90d3bf6c05763d04b49001de260 e56221eef448b990cd65f7ec449f0dec7e0369d2
+Weekly check: an insurer's own part of a credit is held apart [skip ci]
+
+A credit that is listed for Medicare's part and also holds a supplement's was
+one line of the weekly check, all of it "listed". The insurer's part is now a
+line of its own, held by the decision that the insurer has to ask for it, with
+no day, so the row "Credits to refund or fix" says what is really to send back
+or to fix.
+
+Also: a test that the archive keeps the claim while the insurer may still ask.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e56221eef448b990cd65f7ec449f0dec7e0369d2 030b6c5b0781e62774578a5916a346d7dea7f88e
+Documents: money paid too much, its three lines and whose money it is [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+030b6c5b0781e62774578a5916a346d7dea7f88e e92ceb43478350067ffca44f5127421b89511712
+Money paid too much: the three lists, the pages and the figures, tested [skip ci]
+
+The one total of what insurers have to ask for counts only items that carry
+some of that money: a denial of the same service, or a payment made twice
+whose dollars the claim's credit holds, no longer adds to its number of
+overpayments. Results counts an insurer's part of a credit that is listed for
+the rest of it.
+
+Tests (invented data, both hosts): the Worklist, Today and the billers' home
+hold none of it; the three lists hold as many items and dollars as their
+counts say; each dollar once; a service nobody paid stays the billers' work;
+a person's started, sent or closed refund stays theirs; the weekly check,
+Results, the weekly summary and Ask.
+
+Page tests changed with the promised behaviour: Today no longer has a line of
+credits to refund, the Data tab's panel is "Money paid too much" with its
+three lines, and a refund's line reads "refund to send back".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e92ceb43478350067ffca44f5127421b89511712 d4b20a93d7631c79cd07ad1a7ac47b6760d6381e
+Work in progress: tests of a person's work on money paid too much, and of the claim's other work beside it [skip ci]
+
+Three of the new tests still fail on their own worlds (an extra service whose claim shows no credit as a whole, a full stop, a
+status name): the next commit answers them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 d4b20a93d7631c79cd07ad1a7ac47b6760d6381e 7fd3148adbc8c3d956846c04ffc2b08078ae19b7
 Work in progress: money paid too much has its own day or none, never the window to appeal; tests of whose money it is [skip ci]
 
