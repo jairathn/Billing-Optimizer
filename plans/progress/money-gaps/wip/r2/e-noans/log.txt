@@ -1,3 +1,38 @@
+b7cfe4b574f1b3663b1232894f30179aa5b1f8dd 1698429c6828c02da5a305744794a6b7299542ca
+README: the layout names the never-answered claims' module [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1698429c6828c02da5a305744794a6b7299542ca 9c0ceae67b4b0626c006ec9712e10bac16ca46a2
+Never answered: only a claim a payer answered takes the old one off the list, and two names of Medicare are one payer [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9c0ceae67b4b0626c006ec9712e10bac16ca46a2 f4a74e6bb27da240df4e5a9e1cbc9340a2d656ae
+Docs: a claim whose visit went out under a new claim number and was answered [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f4a74e6bb27da240df4e5a9e1cbc9340a2d656ae 39b9895265060e347e3368a887a9049eea787302
+Tests: a brother under the same member id is another patient, and weeks missing at another time are not said [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+39b9895265060e347e3368a887a9049eea787302 fdcc8f6e3dc943544ab3313437b35699c02efc1d
+Never answered: a refused claim whose visit went out under a new number and was answered there leaves the list [skip ci]
+
+EMA keeps calling the old claim rejected, with its balance open. Once a payer has answered the newer claim of the same
+person, day and services, that answer's own items hold what is left; the old claim is no work, whoever had started it, and
+the self-check knows the rule. A second pathology reading of the day sent to the same payer may be another specimen: the
+old claim stays to work.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 fdcc8f6e3dc943544ab3313437b35699c02efc1d f4b72cdbae7e4766c6bb121cde9e0b1331553a87
 Never answered: a visit billed again under a new number is judged by the old claim's own day [skip ci]
 

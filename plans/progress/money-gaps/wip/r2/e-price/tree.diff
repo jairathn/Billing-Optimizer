@@ -2533,8 +2533,30 @@ index 92f733393043b3b15559eab8fcfd3330136aa3b6..4444a3cd513cff187a563092b857a0ed
      w.store.close()
  
  
+diff --git a/tests/test_ema_wiring.py b/tests/test_ema_wiring.py
+index e124aeda89dcf0dda7c5bcdbdd893b3e8e72db31..fb406cdb86db9cadf02ccd0f253fc9139de04e23 100644
+--- a/tests/test_ema_wiring.py
++++ b/tests/test_ema_wiring.py
+@@ -1228,11 +1228,14 @@
+     """PM case C28: the payer cut the 17311 to half and paid the 14040 in full, although on its other claims billing both it
+     paid the 17311 in full and cut the 14040. Ranked by what was allowed, the 17311 looked like the second procedure, so its
+     cut read as the multiple-procedure rule (23 truth-listed lines, $6,190 missed on real data). The payer's own ranking
+-    says the full rate was due."""
++    says the full rate was due. Priced right, the 14040 is the one cut to half, so the claim brings the difference of the two
++    alone (24 Dec 2026, the hand read): $292.56 less $225.00."""
+     det = _two_procedures(store, history="17311")
+     f = one(store, "patient_control_number=? AND procedure_code='17311'", F.claim_id(53))
+-    assert f["signal"] == "UNDERPAID_VS_OWN_RATE" and f["shortfall_cents"] == 29256, (f["signal"], f["shortfall_cents"])
+-    assert json.loads(f["evidence"])["highest_valued"] is True and "highest-valued" in f["title"]
++    assert f["signal"] == "UNDERPAID_VS_OWN_RATE" and f["shortfall_cents"] == 6756, (f["signal"], f["shortfall_cents"])
++    ev = json.loads(f["evidence"])
++    assert ev["highest_valued"] is True and "highest-valued" in f["title"] and "net with the other procedure" in f["title"], f["title"]
++    assert (ev["net_cents"], ev["back_cents"]) == (6756, 22500), ev
+     assert det.ema_counts["mppr_highest_cut"] == 1
+ 
+ 
 diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
-index 3165fe64d00202a660827a1f88ec5d3da4112f0b..91fbd41792bebf2aace605d1f2a99b2da01fe194 100644
+index 3165fe64d00202a660827a1f88ec5d3da4112f0b..61f9fdc0097642b8cdcdd86028ac143f806d280c 100644
 --- a/tests/test_expected_amounts.py
 +++ b/tests/test_expected_amounts.py
 @@ -1191,17 +1191,17 @@
@@ -2543,9 +2565,10 @@ index 3165fe64d00202a660827a1f88ec5d3da4112f0b..91fbd41792bebf2aace605d1f2a99b2d
  def test_a_product_of_two_lines_is_no_schedule_of_its_own(tmp_path, kind):
 -    """Edge: the HMO product shows $511.54 on one other line only: two lines are too few to be its schedule, so both HMO
 -    lines are short."""
+-    from tests.test_plan_rates import DR, many, pcn, types, visit
 +    """Edge: the HMO product shows $511.54 on one other line only: two lines are too few to be its schedule, and nothing else of it
 +    is on file. Nobody knows its price (24 Dec 2026, remitwatch/plan_price.py), so both are counted with their dollars, not listed."""
-     from tests.test_plan_rates import DR, many, pcn, types, visit
++    from tests.test_plan_rates import DR, many, types, visit
      from tests.test_sizes_and_rates import DOC
      w = _pworld(tmp_path, kind)
      types(w, (DOC, "127.80", DR, 1))

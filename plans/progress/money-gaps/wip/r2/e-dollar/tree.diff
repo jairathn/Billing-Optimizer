@@ -2997,10 +2997,10 @@ index 0000000000000000000000000000000000000000..ae470bda305b5b5943a5601ac44af513
 +    raise SystemExit(main())
 diff --git a/remitwatch/every_dollar_report.py b/remitwatch/every_dollar_report.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..71deced543754e1b908488478ca8fc8a60b8f95a
+index 0000000000000000000000000000000000000000..0515f688b5780e3284b659062c81e1ea55f6ad39
 --- /dev/null
 +++ b/remitwatch/every_dollar_report.py
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,523 @@
 +"""
 +Every dollar, kept and shown: what the pass over every remittance (every_dollar.account) found, run after run.
 +
@@ -3469,6 +3469,8 @@ index 0000000000000000000000000000000000000000..71deced543754e1b908488478ca8fc8a
 +# ... and where the reason says more than the part does
 +WHAT_TO_DO_FOR = {
 +    ("taken_back", "PLB"): "The payer kept it out of a later check. Ask the payer which letter or review it was for. If the payment was right, dispute it before the last day.",
++    ("refused", "B13"): "The payer says it paid this before. Find that payment. If there is none, ask the payer for its check number, or appeal.",
++    ("refused", "181"): "The payer says the code was not valid on that day. Check the code for the day of service, then send a corrected claim.",
 +    ("put_on_patient", "22"): "The payer says another insurer pays first. Ask the patient which one, bill that insurer, and do not bill the patient yet.",
 +    ("put_on_patient", "119"): "The payer says the plan's limit for this service is used up. Check the count and the dates; appeal if it is wrong, or bill the patient if it is right.",
 +    ("share_unasked", "sent on by the first insurer, no answer"): "The first insurer sent the claim on and the second one never answered. Look it up with the second insurer, and "
@@ -6106,10 +6108,10 @@ index 0000000000000000000000000000000000000000..c0daee34d617f123f503774bc34be7de
 +    assert got[0] == got[1]
 diff --git a/tests/test_every_dollar_report.py b/tests/test_every_dollar_report.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed3108553e0881c889c7660e987d93334bf7540e
+index 0000000000000000000000000000000000000000..88efc93811d79283a4a478cc8a12c072754f323d
 --- /dev/null
 +++ b/tests/test_every_dollar_report.py
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,560 @@
 +"""
 +Every dollar, kept and shown (remitwatch/every_dollar_report.py): what a run of the check keeps, week by week, the step of the
 +server's cycle that can never stop it, the page, Today's line and the alert. Every patient, claim, payer and amount is invented;
@@ -6349,14 +6351,16 @@ index 0000000000000000000000000000000000000000..ed3108553e0881c889c7660e987d9333
 +    assert "out of a later check" in rep.what_to_do("taken_back", "PLB") and rep.what_to_do("taken_back", "reversal") == rep.WHAT_TO_DO["taken_back"]
 +    assert "another insurer pays first" in rep.what_to_do("put_on_patient", "PR-22", "inside") and "limit" in rep.what_to_do("put_on_patient", "PR-119")
 +    assert "another insurer" not in rep.what_to_do("refused", "CO-22")         # (that step is the patient's row's own)
++    assert "paid this before" in rep.what_to_do("refused", "CO-B13", "inside") and "corrected claim" in rep.what_to_do("refused", "CO-181", "inside")
 +    assert "No claim file" in rep.what_to_do("no_answer", "nothing judged it: billed in EMA, no claim file", "unknown")
 +    assert rep.what_to_do("no_answer", "nothing judged it: sent, no answer") == rep.WHAT_TO_DO["no_answer"] == rep.what_to_do("no_answer", None)
 +    assert "second one never answered" in rep.what_to_do("share_unasked", "sent on by the first insurer, no answer")
 +    # each step named for a reason is for a reason the check gives (one of its own, or a payer's code)
 +    import inspect
++    from remitwatch import codes
 +    text = inspect.getsource(ed)
 +    for part, reason in rep.WHAT_TO_DO_FOR:
-+        assert part in ed.OPEN_PARTS and (reason.isdigit() or f'"{reason}"' in text or reason in ed.SAID_WORDS.values()), (part, reason)
++        assert part in ed.OPEN_PARTS and (reason in codes.CARC or f'"{reason}"' in text or reason in ed.SAID_WORDS.values()), (part, reason)
 +    for reason in rep.REASON_WORDS:
 +        assert f'"{reason}"' in text and rep.reason_words(reason) == rep.REASON_WORDS[reason]
 +

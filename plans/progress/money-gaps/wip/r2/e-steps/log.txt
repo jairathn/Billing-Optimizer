@@ -1,3 +1,24 @@
+a42e8b7913400efcb4ce40af66918f96b0d4701a ab54e77fa00eb4c4d456cff74dbaadab693a8852
+The state test expects the words of a write-off for late filing that no payer called late [skip ci]
+
+Its invented remittance refuses the service for an authorization and its window
+is open, so the state says that EMA wrote it off as filed late though no
+remittance says so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ab54e77fa00eb4c4d456cff74dbaadab693a8852 0985bfa9f5e370ad6dc6dd55b0aa9de55ac98582
+An appeal known from EMA's posting, or of a whole claim, names the payer and the code [skip ci]
+
+"Appeal it. The payer's reason: ..." told the biller neither. It now has the
+words a line's own item has, with the code, and two older tests that wanted
+"Get the EOB" as the step of a reason EMA already holds expect that reason's
+step, with the EOB named beside it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 0985bfa9f5e370ad6dc6dd55b0aa9de55ac98582 b698c456d631b39838cbe84a007d0d38c59e0a55
 The surgery's step where older tests met it, and three cases that keep their own [skip ci]
 

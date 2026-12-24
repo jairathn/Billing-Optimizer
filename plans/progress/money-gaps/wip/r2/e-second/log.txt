@@ -1,3 +1,13 @@
+7523da6d69e649bc3c9fd3559d05ddf0573d0a3c 5ea8570989ada365ff3be0dfaa3c490b5dccf277
+Second payers: only the patient's own money on another line covers a share; two older tests follow the new rows [skip ci]
+
+What the second payer posted on another line of the claim keeps its own, stricter rule (SB5, N2, N5), in the state and in the
+weekly check. A crossover whose remittance names the insurer is listed under it where EMA holds self pay; a rejected second
+claim carries the share, which waits under it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 5ea8570989ada365ff3be0dfaa3c490b5dccf277 999360b07bde4157febdb4ff7aa3776101d366d9
 Second payers: both reasons a patient is never billed have their test [skip ci]
 

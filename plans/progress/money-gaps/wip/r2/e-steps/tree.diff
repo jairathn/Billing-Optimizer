@@ -2783,7 +2783,7 @@ index 022e9efa5436c557bf00d954c4a59bc420085756..073ef9568b4985f2651666fc668f0abf
  // is), so the page agrees with the lists on which windows are still open. Before the brief is read: the reader's own day.
  function localDay(){ const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`; }
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938fcc9fda64 100644
+index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..bb53f1f4718e3e9baa5a5cf8cb85ddfde3d91e25 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
 @@ -44,9 +44,12 @@
@@ -3058,7 +3058,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      elif route == "contract":
          action = ("A contract or billing-policy question for the owner, not a claim to appeal: bring it to the payer's contract review with the "
                    "rates and volumes shown." if sig != "G2211_DENIED" else
-@@ -3356,27 +3436,52 @@
+@@ -3356,27 +3436,50 @@
              aw = st["answer_window"]
              deadline, basis = aw["date"], aw["basis"]
      elif route == "eob_first":
@@ -3077,9 +3077,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
 +            if said["kind"] in answer_steps.OTHER_CLOCK:
 +                deadline, basis = said["until"], said["basis"]
 +        else:
-+            g = ema_only.as_answered(f, fx) or f
-+            what, own_steps = _own_work(conn, g, dict(fx, item=g), st, t)
-+            action = f"{answer_steps._cap(what)}. {_payer_said(g, fx)}"
++            action, own_steps = _reasons_step(conn, ema_only.as_answered(f, fx) or f, fx, st, t)
 +        steps += own_steps
 +        if not said or said["kind"] != "no_reason":
 +            steps.append(ema_only.posted_words(f))
@@ -3119,7 +3117,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
          # sweep fix 3 (B): a second payer that asked for the first payer's payment information is sent the claim again with
          # that payer's EOB, worth only the share the first payer left (states._second_payer_share_state)
          sp = st.get("second_share") if rule == "second_payer_share" else None
-@@ -3411,7 +3516,7 @@
+@@ -3411,7 +3514,7 @@
                  action = nxt
          if late and late.get("process") == "corrected":
              action = f"{_late_words(st, f)} " + action
@@ -3128,7 +3126,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
              # the remark of a patient identifier the payer could not match (the judge's reads of 11 Dec 2026: a Medicare ID that
              # changed): the new claim carries the one the payer knows
              which = "Medicare ID" if f.get("payer_kind") == "medicare" else "member ID"
-@@ -3462,7 +3567,10 @@
+@@ -3462,7 +3565,10 @@
                  steps.append(f"File the redetermination on {_mac_portal(f)} or by mail, with the records the remark asks for; "
                               "Medicare takes no faxed redeterminations.")
          else:
@@ -3140,7 +3138,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      elif route == "rate":
          chk = _short_check(conn, fx)
          units, most, doctor = S.units_short(f), S.units_most(f), S.physician_ask(f)
-@@ -3492,8 +3600,32 @@
+@@ -3492,8 +3598,32 @@
          who = "Biller"
          buttons += ["build_packet", "copy_instructions", "mark_sent"]
      elif route == "decide":
@@ -3174,7 +3172,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      else:
          needs, argument = _appeal_needs(conn, f, fx)
          cut = S.sentence_end(argument, semicolon=False)
-@@ -3549,8 +3681,14 @@
+@@ -3549,8 +3679,14 @@
                              f"{usd(un['paid'])}; {', '.join(f'{g}-{c} {usd(a)}' for g, c, a in un['adj']) or 'no reasons'}): EMA has not posted "
                              "it, so EMA's A/R still shows the claim as pending.")
              buttons.append("mark_posted")
@@ -3191,7 +3189,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
              # the practice's own late-filing write-off while the payer's filing limit is open (states.early_late_filing): the
              # money is still owed, so the write-off comes off when the claim goes
              steps.insert(0, f"EMA wrote this off as late filing on {day(o.get('outcome_on'))} ({', '.join(o.get('carcs') or []) or 'CO-29'}), "
-@@ -4762,10 +4900,25 @@
+@@ -4762,10 +4898,25 @@
                    f"{_lower(st.get('state_basis') or '')}.")
      elif st.get("rule") == "patient_unpaid":
          action = f"Send the patient another statement for {usd(owed)}, or mark it Done: {_lower(st.get('state_basis') or '')}."
@@ -3217,7 +3215,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      if member == "yes":
          # a person billed a Medicaid member before (their choice stands): another statement is not the way, the plan is
          steps.append(f"Before another statement: the member is on a Medicaid plan ({grp}), whose payment is payment in full, and a "
-@@ -5063,6 +5216,19 @@
+@@ -5063,6 +5214,19 @@
      verb = S.WORK_WHEN.get(work.get("kind") or "", "sent")
      when = day(work.get("date")) if work.get("dated_by") not in ("first_report",) and work.get("date") else "on a date nobody recorded"
      fallback = _work_fallback(conn, f, fx, st)
@@ -3237,7 +3235,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      if st.get("work_state") == "cant_check":
          if rule == "cant_check_patient":
              return _cant_check_patient_step(f, fx, st, facts, today)
-@@ -5161,6 +5327,10 @@
+@@ -5161,6 +5325,10 @@
              return (f"Read {_poss(grp)} answer of {day(a.get('date'))} to {wkind}: it paid {usd(a['paid'])}. Close the item if that settles it.",
                      steps, "Biller")
          codes_ = ", ".join(a.get("codes") or []) or "no payment"
@@ -3248,7 +3246,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
          if a.get("inferred"):
              steps = [f"Check {_poss(grp)} portal for the decision on {wkind} (the claim was answered again on {day(a.get('date'))} with the same "
                       f"reason, {codes_}).", facts]
-@@ -5191,11 +5361,19 @@
+@@ -5191,11 +5359,19 @@
              steps.append("The case for it: " + fallback)
          return (f"{grp} answered {wkind} on {day(a.get('date'))} without paying ({codes_}): work that answer.", steps, "A/R follow-up biller")
      if rule in ("work_stale", "follow_up_due", "person_reported_follow_up"):
@@ -3271,7 +3269,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
          follow = st.get("follow_up_on")
          steps = [f"Ask {grp} whether it received {wkind} ({verb} {when}) and what it decided.", facts,
                   "Paid or reprocessed: post it and close the item. Not on file: send it again now."]
-@@ -5337,21 +5515,58 @@
+@@ -5337,21 +5513,58 @@
              "A/R follow-up biller")
  
  
@@ -3336,13 +3334,27 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      if route == "corrected":
          return _corrected_change(f, fx) + "."
      if route == "appeal":
-@@ -5467,19 +5682,43 @@
+@@ -5467,19 +5680,57 @@
              "refund": "settle the credit (the owner signs any refund)", "bill_patient": "bill the patient for the share on them"}
  
  
 +def _payer_said(f: dict, fx: dict) -> str:
 +    """'Humana refused it as sent for more units than it allows (CO-151).': the reason in plain words, with its code."""
 +    return f"{f.get('payer_group') or 'The payer'}'s reason: {_lower(S._code_meaning(f.get('carc')) or 'see its EOB')} {answer_steps._named(f, fx, *sorted(answer_steps.remarks(f))[:3])}."
++
++
++def _reasons_step(conn: sqlite3.Connection, g: dict, fx: dict, st: dict, today: str | None) -> tuple[str, list[str]]:
++    """The step of a refusal known from EMA's posting, or of a whole claim, read as a line's (`g`, ema_only.as_answered): the words
++    that line's own item has, with the code named, for the reason stands on no line here."""
++    at = dict(fx, item=g)
++    if S.route_of(at, dict(st, rule="open", route=None), conn) == "appeal" and not answer_steps.own(g, at, S._today(today)):
++        needs, argument = _appeal_needs(conn, g, at)
++        cut = S.sentence_end(argument, semicolon=False)
++        first = [argument[:cut], argument[cut + 2:]] if cut is not None else [argument]
++        return (f"Appeal to {g.get('payer_group') or 'the payer'} for {g.get('procedure_code') or 'the service'}: {first[0].rstrip('.')}. {_payer_said(g, fx)}",
++                first[1:] + [f"The appeal needs {', '.join(needs)}."])
++    what, steps = _own_work(conn, g, at, st, today)
++    return f"{answer_steps._cap(what)}. {_payer_said(g, fx)}", steps
 +
 +
  def _own_work(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None) -> tuple[str, list[str]]:
@@ -3384,7 +3396,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
  def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None = None) -> tuple[str, list[str], str, list[str]]:
      """A decision before any work: what to check, and the choices it leads to. Returns (action, steps, who, buttons). A
      payer that takes no appeal of an ordinary claim denial is never offered one: its choices are a corrected or new claim or
-@@ -5492,6 +5731,11 @@
+@@ -5492,6 +5743,11 @@
      return action, steps, who, buttons
  
  
@@ -3396,7 +3408,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
  def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None = None) -> tuple[str, list[str], str, list[str]]:
      """_decide_step's choices in the words for a payer that takes appeals."""
      sig = f.get("signal") or ""
-@@ -5630,7 +5874,10 @@
+@@ -5630,7 +5886,10 @@
                  f"ask the Medicare contractor for it on {_mac_portal(f)} or by phone, with the correction; {then}",
                  ["Write the reopening's reference number in Mark sent."], "Coder, then the biller",
                  ["copy_instructions", "mark_sent", "log_outcome", "let_go"])
@@ -3408,7 +3420,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
          return ("Written off for late filing: appeal only with proof the claim reached the payer in time (the clearinghouse acceptance report or "
                  "277CA). Without it, Let go with the reason \"lost to timely filing\" (provider liability: do not bill the patient).",
                  [], "Biller", std)
-@@ -5646,6 +5893,9 @@
+@@ -5646,6 +5905,9 @@
          what = ("a payment on another claim" if hint.startswith("Possibly") else "an answer on another claim" if hint.startswith("Processed")
                  else "fewer units paid than billed")
          return _found_payment_says(f), [f"RemitWatch found {what} that does not meet every test for closing it."], "Biller", check
@@ -3418,7 +3430,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      if o.get("outcome") == "paid_before":
          pb = o.get("paid_before_first") or {}
          return (f"Check first: EMA shows this line paid {usd(o.get('paid_before'))} by {pb.get('payer') or 'insurance'} on {day(pb.get('date'))}, "
-@@ -5666,12 +5916,11 @@
+@@ -5666,12 +5928,11 @@
                      "Biller", std)
      if sig == "DENIED_MISSING_PRIMARY":
          return _main_procedure_step(conn, f, fx, std, check)
@@ -3436,7 +3448,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      if carc == "B9":
          return ("The patient was in hospice: the plan is not liable while the member is enrolled; Original Medicare pays non-hospice care. "
                  "Bill Original Medicare (with GW where it applies), or let it go if it already answered.", [], "Biller", std)
-@@ -5682,21 +5931,6 @@
+@@ -5682,21 +5943,6 @@
      if carc in ("129",) and "N770" in rarcs:
          return ("Nothing to work: CO-129 with N770 says the payer processed the adjustment request on the original claim. Let it go with that "
                  "note.", [], "Biller", std)
@@ -3458,7 +3470,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
      if carc in AUTH_CARCS or sig == "DENIED_AUTH":
          what = {"243": "not authorized by the network or the primary care provider", "288": "a referral was absent",
                  "197": "no authorization", "198": "the authorization was exceeded", "15": "the authorization number was missing or invalid",
-@@ -5732,6 +5966,9 @@
+@@ -5732,6 +5978,9 @@
              steps.insert(0, f"Do not call {grp} about the claim sent again on {sent}: it went as an original again with the same lines and "
                              f"{S.resend_lacks(f)}, so {grp} will deny it again unless the referral or authorization was put on file "
                              f"with it before it went (check {_poss(grp)} portal). Send the corrected claim (frequency 7) with the number.")
@@ -3468,7 +3480,7 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
          return (f"{grp} denied it because {what} ({words}): {lead} for {day(f.get('service_date'))}, or get one after the fact.", steps,
                  "Referral coordinator, then the biller", std + ["mark_sent"])
      if sig == "DENIED_NONCOVERED":
-@@ -5744,10 +5981,14 @@
+@@ -5744,10 +5993,14 @@
                              "pain, itching, inflammation, rapid change, a suspicion of cancer, or a lesion that blocks vision or function) and a "
                              "diagnosis code that matches. If the note has it, dispute with the note; if not, let it go.")
          return ("Check benefits: send it to the right payer, bill the patient only where allowed, or let it go with the reason.", steps, "Biller", std)
@@ -3480,10 +3492,10 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..5ee0a94ff0a74de15c9cd6a1b06f938f
 +        # a whole claim refused for a reason whose signal's own words stand: those of a line refused so (ema_only.as_answered)
 +        g = ema_only.as_answered(f, fx)
 +        if g:
-+            what, own_steps = _own_work(conn, g, dict(fx, item=g), dict(st, rule="open"), today)
++            action, own_steps = _reasons_step(conn, g, fx, dict(st, rule="open"), today)
 +            out = {"steps": own_steps}
 +            ema_only.whole_claim(f, fx, out, S._today(today))
-+            return f"{answer_steps._cap(what)}. {_payer_said(g, fx)}", out["steps"], "Biller", ["build_packet", "mark_sent"] + std
++            return action, out["steps"], "Biller", ["build_packet", "mark_sent"] + std
      if sig == "CODE_CHANGED":
          return ("Compare the note with both codes: if the code billed was right, appeal; if the payer's code was, let it go and change how it is "
                  "billed.", [], "Coder", std)
@@ -4226,6 +4238,32 @@ index 684e4363108020ea761a1e8c874e09e78ec07018..8fbeb9d5583e1a742bb1602cff23fd56
      else:
          assert "with modifier 24 and the note only if the note shows a problem unrelated to that surgery" in nxt["action"], nxt["action"]
      p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
+diff --git a/tests/test_ema_referral_denial.py b/tests/test_ema_referral_denial.py
+index 30d6e627bc4c49b77e8aed45339fca771fc3b1bd..611eb1181b266bae32a18c7f5b7868573462127f 100644
+--- a/tests/test_ema_referral_denial.py
++++ b/tests/test_ema_referral_denial.py
+@@ -97,8 +97,9 @@
+     assert nx["steps"][0].startswith("No EOB is needed first") and "veteran" not in " ".join(nx["steps"]), nx["steps"]
+ 
+ 
+-def test_a_denial_only_ema_shows_for_another_reason_still_starts_with_the_eob(tmp_path, _ema_env):
+-    """A real one stays: CO-50 (medical necessity) is read on the payer's EOB first."""
++def test_a_denial_only_ema_shows_for_another_reason_gets_that_reasons_step_and_names_the_eob(tmp_path, _ema_env):
++    """A real one stays: CO-50 (medical necessity) is no authorization work. Its step is the one a remittance's CO-50 gets, and it
++    says that the EOB is still to be fetched (the read of 24 Dec 2026: "read the reason on the EOB" stood where EMA held it)."""
+     s, lg, f = _item(tmp_path, F.PAYERS["commercial"], "CO-50", codes=(("17110", 90),))
+     try:
+         nx = story.next_step(s.conn, f["finding_id"], ledger=lg, today=TODAY)
+@@ -107,7 +108,8 @@
+     finally:
+         lg.close()
+         s.close()
+-    assert nx["route"] == "eob_first" and "Get the EOB" in nx["action"], nx["action"]
++    assert nx["route"] == "eob_first" and "Get the EOB" not in nx["action"] and "authorization" not in nx["action"], nx["action"]
++    assert "17110" in nx["action"] and any("Download the EOB from" in x for x in nx["steps"]), (nx["action"], nx["steps"])
+ 
+ 
+ @pytest.mark.parametrize("signal", ["EMA_DENIED", "CLAIM_DENIED_UNPAID"])
 diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
 index dc03df7d59208d9553540583737505b229aa3e9c..497631b7eb3ee04643194649f654ab0b159ad0c5 100644
 --- a/tests/test_global_period_79.py
@@ -4368,6 +4406,33 @@ index 0ea66003f7bc54ff167c759481fe31547cdcb1cf..aef2fd9614703d64a82fd30070730082
 +    out = _explain(store, ledger, tmp_path, host)
 +    n = out["next_step"]
 +    assert "proof of timely filing is needed" not in " ".join([out["verdict"]["sentence"], n["action"]] + list(n["steps"])), n["action"]
+diff --git a/tests/test_routes_review.py b/tests/test_routes_review.py
+index bf9bfbd690eb90691d34d91788213616ab32d41b..03e71ac95a33c5b7ce219f7fc81d2ea419e02c36 100644
+--- a/tests/test_routes_review.py
++++ b/tests/test_routes_review.py
+@@ -642,7 +642,7 @@
+     item(store, signal="EMA_DENIED", category="denial", carc="50", actionable="appeal", payer_name=payer, payer_group=group,
+          payer_kind="commercial", payment_date="2026-04-02", line_key=None, claim_key=None, transaction_key=None)
+     c, ex = card(store)
+-    assert ex["next_step"]["route"] == "eob_first" and "EOB" in ex["next_step"]["action"], ex["next_step"]["action"]
++    assert ex["next_step"]["route"] == "eob_first" and any("Download the EOB from" in x for x in ex["next_step"]["steps"]), ex["next_step"]["steps"]
+     assert c["request"] == "claim_status_or_reprocess"
+     assert not _status_inquiry(c["best"]) and c["best"]["channel"] == "payer_portal", c["best"]["name"]
+     assert any(_status_inquiry(o) for o in c["others"])         # the inquiry stays, among the other ways
+diff --git a/tests/test_states.py b/tests/test_states.py
+index 7a32ec00a45bc3b315528d0f51c66b019b13d312..dc5f951cb9d98bef024e300072e631c29e22ef11 100644
+--- a/tests/test_states.py
++++ b/tests/test_states.py
+@@ -829,7 +829,8 @@
+      "The owner's write-off policy accepts Anthem / BCBS's CO-197 denials of 99213"),
+     ("auto_written_off", {}, ("work_now", "open"), "; EMA's posting rule wrote it off the day the remittance posted; nobody worked it;"),
+     ("written_off_while_pending", {}, ("work_now", "open"), "; EMA wrote it off the day it posted, while the payer was still waiting for information;"),
+-    ("lost_to_timely_filing", {}, ("work_now", "open"), "; written off for late filing after an earlier denial;"),
++    # (the only remittance refuses it for an authorization, and its window is open: states.early_late_filing)
++    ("lost_to_timely_filing", {}, ("work_now", "open"), "; EMA wrote it off as filed late, though no remittance says so;"),
+     ("written_off_later", {}, ("work_now", "open"), "; a person wrote it off in EMA later, on a day with no remittance;"),
+     ("paid_after_partial", {"paid_after_same": 2000}, ("work_now", "open"), "; EMA shows part of it paid since;"),
+     ("paid_before", {"paid_before": 0}, ("work_now", "open"), "; EMA shows the line paid before this denial: check whether the denial still matters;"),
 diff --git a/tests/test_step_by_answer.py b/tests/test_step_by_answer.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..a1c13185cea2b6c7dac92106d396249db6c49e14
@@ -4920,10 +4985,10 @@ index 0000000000000000000000000000000000000000..a1c13185cea2b6c7dac92106d396249d
 +        assert "Three scaly lesions on the scalp" in with_note and "coverage policy" in with_note, with_note
 diff --git a/tests/test_step_of_every_refusal.py b/tests/test_step_of_every_refusal.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..32d11e7017ca441a9ab11a515840823ea54bf4d2
+index 0000000000000000000000000000000000000000..1f9fadd54b21e8328d03d67204bdf7663d4d6a4e
 --- /dev/null
 +++ b/tests/test_step_of_every_refusal.py
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,635 @@
 +"""
 +One reason, one step, whoever holds the refusal (remitwatch/ema_only.py, answer_steps.py; the read of 24 Dec 2026).
 +
@@ -5325,6 +5390,18 @@ index 0000000000000000000000000000000000000000..32d11e7017ca441a9ab11a515840823e
 +    assert (own in action) is not sent, action
 +    if not sent:
 +        assert "If the notes show that nothing was sent" in action and "sent Apr 1, 2026" not in action, action
++
++
++@pytest.mark.parametrize("known", ["a whole claim", "EMA's posting"])
++def test_a_reason_with_no_kind_of_its_own_is_appealed_by_name(store, ledger, tmp_path, known):
++    """CO-50 with no remark: "Appeal it" named neither the payer nor the code, where a line's own item says both."""
++    if known == "a whole claim":
++        whole(store, [("17110", None, "50", [], 210)], "50", "", actionable="appeal")
++    else:
++        posted(store, ["17110"], "50", "")
++    action, all_ = step(store, ledger, tmp_path)
++    assert action.startswith("Appeal to Humana for 17110: ") and "(CO-50)" in action and "Appeal it" not in all_, all_
++    assert "The appeal needs " in all_ and "the visit note of Mar 2, 2026" in all_, all_
 +
 +
 +def test_every_new_kind_of_answer_has_its_step_and_the_official_meaning_of_its_codes():

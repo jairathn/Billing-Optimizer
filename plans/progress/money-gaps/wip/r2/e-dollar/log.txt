@@ -1,3 +1,9 @@
+ebda9f51569fe923fcbc20cb337e597bbaf25cc7 440b076bf2de2f78a1dc3df371d91abab57ef395
+Every dollar: a refusal as paid before, or for a code not valid that day, names its own next step [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 440b076bf2de2f78a1dc3df371d91abab57ef395 5c752d543fda1862812f76e38e83e2d63f067ae0
 Every dollar: the design names the last three decisions [skip ci]
 

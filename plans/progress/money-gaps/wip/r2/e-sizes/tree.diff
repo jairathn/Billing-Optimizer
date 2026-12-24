@@ -3934,10 +3934,10 @@ index 3165fe64d00202a660827a1f88ec5d3da4112f0b..00bf57a1b5e6b713a7ba6a46d6f62a71
  
 diff --git a/tests/test_followup.py b/tests/test_followup.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..07e1ccd415889509f1bf09f7fd1fa09f43aa66f7
+index 0000000000000000000000000000000000000000..3efe31d88397c1a0dd50e54fa119ffa6d36af2a3
 --- /dev/null
 +++ b/tests/test_followup.py
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,429 @@
 +"""
 +A visit or a procedure refused for another surgery of the patient: the surgery is looked for on every bill, answered or only
 +sent, and named with the modifier it asks for (the read of the list against its raw rows, 24 Dec 2026).
@@ -4117,6 +4117,29 @@ index 0000000000000000000000000000000000000000..07e1ccd415889509f1bf09f7fd1fa09f
 +    box = appeals.next_step(dict(r))
 +    assert "send it as a new claim" in box and "new claim" in said and "reopening" not in box, box
 +    assert request(w, r, nxt) == "corrected_claim", said           # (the card's name for a claim sent again: here a new one)
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("flap, asks", [("20260303", "appeal"), ("20260304", "correct_and_resubmit")], ids=["the next day", "two days later"])
++def test_the_payers_record_of_paying_57_as_billed_holds_for_a_flap_done_the_next_day(tmp_path, kind, flap, asks):
++    """The plan refused three other visits with 57 and paid them later as billed. This visit had only small procedures that day; its
++    flap came the next day, on another bill: 57 was right, so the plan's record holds for it. With the flap two days later it does not."""
++    import json
++
++    from tests import test_paid_as_billed_pattern as pab
++    from tests.review3.r3helpers import clm, sv
++    from tests.test_expected_amounts import who
++    w = World(tmp_path, kind)
++    pab._rates(w)
++    pab._earlier(w)
++    w.remit([pab._minor_claim(pab.VISIT, 900, pab.DOS, pab._denied_visit(pab.DOS), "UH900A")], "20260406", **pab.PLAN)
++    w.remit([clm("CB0000902C017", "1", "900.00", "700.00", sv("14040", "900.00", "700.00", 1, "CAS*CO*45*200.00~", flap, allowed="700.00"),
++                 who=who(900), payer_ctl="UH900B", dos=flap)], "20260407", **pab.PLAN)
++    w.run(today=pab.TODAY)
++    f = pab._item(w)
++    assert f["actionable"] == asks, f["title"]
++    assert ("paid_as_billed" in json.loads(f["evidence"])) is (asks == "appeal"), f["evidence"]
 +    w.store.close()
 +
 +

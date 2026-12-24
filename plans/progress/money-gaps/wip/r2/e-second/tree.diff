@@ -345,10 +345,10 @@ index 6ff376fde0e87a0f492885626ac5a7ce78c6b18d..34d45285241b8c78f166db27f401d175
  NEWER_ANSWER_WORDS = ("Listed under the item of the payer's earlier answer ({keep}), which a person is working: the same money on this "
 diff --git a/remitwatch/second_payer.py b/remitwatch/second_payer.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d25a970f9aa89ede3a643431315ef92497d64353
+index 0000000000000000000000000000000000000000..89425ba82336541e625d91a7010771fab1fea977
 --- /dev/null
 +++ b/remitwatch/second_payer.py
-@@ -0,0 +1,1343 @@
+@@ -0,0 +1,1346 @@
 +"""
 +What the files can and cannot show of a share the first payer left for a second payer (SECONDARY_NOT_BILLED).
 +
@@ -696,7 +696,10 @@ index 0000000000000000000000000000000000000000..d25a970f9aa89ede3a643431315ef924
 +        if k not in now:
 +            continue
 +        got = max(ln.get("pat_paid") or 0, 0) + paid.get(at, 0)
++        # only the patient's own money can be over there: what the second payer posted on another line has its rule
++        # (states._second_paid_on_claim: SB5, N2, N5), which asks for more than a credit
 +        over = got - max(now[k], 0)
++        over = min(over, max(ln.get("pat_paid") or 0, 0)) if over > 0 else over
 +        credit = max(-(ln.get("balance") or 0), 0)
 +        if at not in own and over > 0 and (max(said[k].values()) > now[k] + S.SLACK_CENTS or credit > 0):
 +            over = min(over, credit) if credit else over
@@ -1693,16 +1696,16 @@ index 0000000000000000000000000000000000000000..d25a970f9aa89ede3a643431315ef924
 +             f"If {second} pays it after all, post its payment and refund the patient anything paid twice."],
 +            "Patient accounts", owed, ["open_in_ema", "copy_instructions", "log_outcome"])
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 30e5c9c753788129c7afcfcbb324d62f10ff1e31..06065559ad92382e9c2bfd46d6f5d06b0c64c47b 100644
+index 30e5c9c753788129c7afcfcbb324d62f10ff1e31..24af0a75d99aaa6c1d6829ebf1ee0d477ae1876e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -10848,6 +10848,48 @@
+@@ -10848,6 +10848,50 @@
      return cents - sum(_needed_there(facts, e, named, at, written.get(at, 0)) for at in paid_on) >= mine
  
  
 +def _held_on_claim(facts: _Facts, e: dict, named: list, second_group: Any) -> int:
-+    """What the patient and the second payer paid on the claim's other lines beyond those lines' own shares, less what other
-+    open lines of the claim still need: money that already covers this line's share, as the state reads it when it closes
++    """What the patient paid on the claim's other lines beyond what those lines' own shares still needed, less what other
++    open lines of the claim need: money that already covers this line's share, as the state reads it when it closes
 +    detection's item done (second_payer.covered, the read of 24 Dec 2026: the patient paid a deductible the payer moved to
 +    another line since, or EMA holds the visit's money as a credit on the claim's other line). A line counts only where EMA
 +    shows a credit on it or the first payer's newest answer there left less than an earlier one: a patient who simply paid
@@ -1733,7 +1736,9 @@ index 30e5c9c753788129c7afcfcbb324d62f10ff1e31..06065559ad92382e9c2bfd46d6f5d06b
 +                """SELECT payer, payer_group, ins_paid FROM ema_line_payments WHERE link = ? AND svc = ? AND cpt = ?
 +                   AND COALESCE(role, '') <> 'primary' AND COALESCE(ins_paid, 0) > 0""", (link, svc, cpt)).fetchall()
 +                if _same_payer(grp or payer_group_of(conn, payer)[0], second_group))
-+            over = max(0, int(other["pat_paid"] or 0)) + second - now
++            pat = max(0, int(other["pat_paid"] or 0))
++            over = pat + second - now
++            over = min(over, pat)           # (the second payer's own posting there is _paid_on_claims_other_line's to read)
 +            credit = -min(0, int(other["balance"] or 0))
 +            if over > 0 and (credit or max(left.values()) > now + 100):
 +                more += min(over, credit) if credit else over
@@ -1745,7 +1750,7 @@ index 30e5c9c753788129c7afcfcbb324d62f10ff1e31..06065559ad92382e9c2bfd46d6f5d06b
  def _needed_there(facts: _Facts, e: dict, named: list, at: tuple, written: int) -> int:
      """What another line of a claim (`at`: EMA claim, date, code) needed from the second payer for itself
      (ema_checks.next_payer_need): the share the first payer's own 835 answers to it left (PR 1-3 net of PR-187), under
-@@ -10985,7 +11027,8 @@
+@@ -10985,7 +11029,8 @@
      patient cannot be billed for it; it may go to a next payer) counts even when EMA's balance is $0 (written off):
      reason 209_to_second_payer, worth the 209 money (hole 3). A share the second payer paid with the whole claim's in
      one posting on another line of the claim is settled, as the state closes detection's item done
@@ -1755,7 +1760,7 @@ index 30e5c9c753788129c7afcfcbb324d62f10ff1e31..06065559ad92382e9c2bfd46d6f5d06b
      and code (the same name and birth date) answers the line, as detection reads one (_paid_for_person: SB11, OB4,
      SB20). A share EMA wrote off (its balance $1 or less, as detection reads 'EMA wrote the share off') is counted worth
      the share less what the patient paid, and the 209 money beside it, never capped by the balance EMA wrote off: reason
-@@ -11126,6 +11169,9 @@
+@@ -11126,6 +11171,9 @@
              # the second payer paid the whole claim's share in one posting on another line of the claim (SB5, OB3): settled,
              # as the state closes detection's item done (states._second_paid_on_claim)
              continue
@@ -2612,6 +2617,48 @@ index 5d8c8bfd0df145cf252bdc0f3f50fbcdcbf597f2..9320403ed5009310738ec0fd575a439b
      refused = S._ev(f).get("share_refused")
      if isinstance(refused, dict):
          # a second payer's refusal of the whole claim, naming no service (detect._snb_on_refusals): the shares it was billed for
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 617986250fbc087a0befaa7cf8d044340679274f..3e524e10dcb84a5b40c6405093be3ec546142a02 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -969,12 +969,15 @@
+ 
+ def test_SB15_on_a_crossover_self_pay_as_the_next_payer_is_no_open_balance(w):
+     """OB8's mirror: Medicare crossed the claim over with $18 coinsurance while EMA names self pay as the second payer.
+-    After the crossover's 45 days neither side counts it."""
++    After the crossover's 45 days the audit, which reads the second payer from EMA, counts nothing. Detection lists the share
++    under the insurer Medicare's remittance names: that one has the claim (the read of 24 Dec 2026)."""
+     medicare_crossed(w, 10)
+     w.load(ema_medicare(10, second="SELF PAY") + [late(D(2026, 5, 23))],
+            [ar(10, second="SELF PAY", current=18, primary=P["medicare"])])
+     w.run("2026-05-25")
+-    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
++    assert [x[:2] + (x[4],) for x in w.snb()] == [("work_now", "open", 1800)] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
++    title, = [f["title"] for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert title.startswith("99213: crossed over to ") and "SELF PAY" not in title.upper(), title
+     got, _ = w.audit("2026-05-25")
+     assert got == EMPTY, got
+ 
+@@ -1978,7 +1981,7 @@
+ def test_SB19_with_the_first_payers_835_the_lines_follow_the_claim_items_state(w, status):
+     """NEW1's world end to end: the first payer's 835 is on file and EMA's lines are flagged (a patient's row on the claim's
+     link). The state no longer closes the claim item for Cigna on the first payer's own payment (NEW1), and detection lists
+-    the 99213's $30 on a flagged line too (SB10): both items stay in Work now, as the detection group holds them, and the
++    the 99213's $30 on a flagged line too (SB10): both items stay listed, as the detection group holds them, and the
+     audit counts each line once. The G2211, which gets no second payer item, is listed by the claim item. Without the second
+     payer item the claim item lists both, and the lines follow its state: closed by RemitWatch, as NEW1's wrong closure
+     left it, it holds neither, and both are gaps."""
+@@ -1994,7 +1997,9 @@
+     w.run(TODAY)
+     sig = "NOT_SENT" if status.startswith("Batched") else "REJECTED_PRE_PAYER"
+     made = sorted((f["signal"], f["procedure_code"], f["work_state"]) for f in w.items("COALESCE(stale,0)=0"))
+-    assert made == sorted([(sig, "99213", "work_now"), ("SECONDARY_NOT_BILLED", "99213", "work_now")]), made
++    # (a rejected claim to Cigna and the share it asks for are one row: the share waits under the claim, 24 Dec 2026)
++    assert made == sorted([(sig, "99213", "work_now"),
++                           ("SECONDARY_NOT_BILLED", "99213", "waiting" if status == "Rejected" else "work_now")]), made
+     both = [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000),
+             ("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)]
+     got, _ = w.audit(TODAY)
 diff --git a/tests/test_bill_patient_in_ema.py b/tests/test_bill_patient_in_ema.py
 index b9402be87374597868ff85b074531c7d029ee25c..9e5fbb4b8282c6fdc6e0add5494545c46ad1cb90 100644
 --- a/tests/test_bill_patient_in_ema.py
