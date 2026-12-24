@@ -1,13 +1,124 @@
-diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index 2627e19dbe48e6ed03ab98896a74448286536599..62d885d32c644af1981e76d5b29d66d1bba9360d 100644
---- a/remitwatch/ema_checks.py
-+++ b/remitwatch/ema_checks.py
-@@ -3278,7 +3278,7 @@
-         if code == "L6":
-             d["interest"] += max(0, -int(cents))
-         elif not (code in ("J1", "72") and "FEE" in ref.upper()):
--            whose = frozenset(named.get(ref) or _CLAIM_ID_TEXT.findall(ref.upper()))
-+            whose = frozenset(named.get(ref) or ())
-             # [reference, the claims it names, reason, cents, what is left of it]
-             d["took" if cents > 0 else "gave"].append([ref.upper(), whose, code, abs(int(cents)), abs(int(cents))])
-     by_tk = {tk: d for tk, d in by_tk.items() if d["took"] or d["gave"]}
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index e675694ba41aa41c93008cc38002c8f41d9e5e60..acdd0caf12457eb2eb9bce2d04f7f27a3f26bc68 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -4988,7 +4988,7 @@
+ 
+ def kept_unposted(fx: dict, checks: list[dict] | None = None) -> list[dict]:
+     """What a payer kept of its own overpayment (kept_here) that EMA has not posted: each less what EMA took back of the claim
+-    under that check beyond its reversal. One EMA posted under another number (_booked) is posted."""
++    under that check beyond its reversal ('of_cents': the whole of it). One EMA posted under another number (_booked) is posted."""
+     checks = check_money(fx) if checks is None else checks
+     kept = kept_here(fx, checks)
+     neg = _beside_reversals(fx, checks) if kept else []
+@@ -4997,7 +4997,7 @@
+         left = p["cents"] - p["booked_here"]
+         away = [n for n in neg if not _under(n, p)]
+         if left > 1 and not (away and _booked(left, away)):
+-            out.append(dict(p, cents=left))
++            out.append(dict(p, cents=left, of_cents=p["cents"] if left < p["cents"] else None))
+     return out
+ 
+ 
+@@ -5077,7 +5077,8 @@
+ def _plb_row(fx: dict, p: dict, kind: str) -> dict:
+     """unposted_takebacks' row of an adjustment. 'spot': the money was kept on the very remittance that paid the claim."""
+     return {"cents": abs(p["cents"] or 0), "date": p["date"], "payer": p["payer"], "check_tail": p["check_tail"], "kind": kind,
+-            "reason": p["reason"], "spot": kind == "kept" or on_the_spot(fx, p), "whole": bool(p.get("whole"))}
++            "reason": p["reason"], "spot": kind == "kept" or on_the_spot(fx, p), "whole": bool(p.get("whole")),
++            **({"of_cents": p["of_cents"]} if p.get("of_cents") else {})}
+ 
+ 
+ def plb_rows(fx: dict, checks: list[dict] | None = None) -> list[dict]:
+@@ -5241,7 +5242,7 @@
+             if left <= 100:
+                 break
+             part = min(r["cents"], left)
+-            kept.append(r if part == r["cents"] else dict(r, cents=part, of_cents=r["cents"], capped=m["paid"] < 0))
++            kept.append(r if part == r["cents"] else dict(r, cents=part, of_cents=r.get("of_cents") or r["cents"], capped=m["paid"] < 0))
+             left -= part
+         out.append((mine, kept))
+         cut.append({"payer": m["payer"], "paid": m["paid"], "ema": m["ema"], "took": took, "counted": sum(r["cents"] for r in kept)})
+diff --git a/tests/test_unposted_offsets.py b/tests/test_unposted_offsets.py
+index 464dea2c0421c1815fdfcdf2fc908c65d8011fad..45a047e2b66479c9fdceccafcdc37bc51a498525 100644
+--- a/tests/test_unposted_offsets.py
++++ b/tests/test_unposted_offsets.py
+@@ -232,6 +232,78 @@
+     assert any(x.startswith("The other $50.00:") for x in ex["next_step"]["steps"])
+ 
+ 
++def test_what_a_payer_kept_is_measured_by_what_it_overpaid_and_by_what_ema_posted(world, tmp_path):
++    """Who overpaid, and how much of the withholding EMA has: a second insurer paid claim 71 as if it were the first and kept
++    it all ($60.00 too much); EMA posted $30.00 of the $80.00 kept from claim 72, and all of claim 73's under another number,
++    beside a posting of its own; an FB naming claim 74 was given back but for $30.00; a payer reversed claim 76, paid it anew
++    and withheld as much as it had reversed, and EMA posted the reversal; EMA posted claim 79's takeback under the later
++    check that recovered it."""
++    store, lg = world
++    rows = twice(store, 72, plb=[("J1", None, 80)]) + twice(store, 73, plb=[("J1", None, 80)])
++    remit(store, trace="PAID0711", paid_on=day(20).isoformat(), claims=[answer(71)])
++    remit(store, trace="PAID0712", paid_on=day(40).isoformat(), claims=[answer(71, icn="02")], plb=[("J1", None, 80)], payer=OTHER)
++    rows += visit(71, ("PAID0711", 80, 22), patient=0) + [pay(F.link_no(71), "PAID0712", 80, "99213", patient=71 % 4, svc=svc(71), posted=day(42), payer="Aetna Test Plan")]
++    rows += [pay(F.link_no(72), "PAID0722", -30, "99213", patient=0, svc=svc(72), posted=day(43)),
++             pay(F.link_no(73), "HANDPOST73", -80, "99213", patient=1, svc=svc(73), posted=day(43)),
++             charge(F.link_no(73), "99213", 0, patient=1, svc=svc(73), contractual=50, posted=day(44))]
++    rows += twice(store, 74, plb=[("FB", F.claim_id(74), 80)])
++    remit(store, trace="BACK0074", paid_on=day(47).isoformat(), claims=[], plb=[("FB", F.claim_id(74), -50)], deposit=50)
++    remit(store, trace="PAID0761", paid_on=day(20).isoformat(), claims=[answer(76)])
++    remit(store, trace="PAID0762", paid_on=day(40).isoformat(), plb=[("J1", F.claim_id(76), 80)],
++          claims=[answer(76, status="22", sign=-1), answer(76, paid=120, icn="02", adj=(("CO", "45", 30),))])
++    rows += visit(76, ("PAID0761", 80, 22), ("PAID0762", 120, 42), ("PAID0762", -80, 42))
++    rows += twice(store, 79)
++    remit(store, trace="UNDO0079", paid_on=day(50).isoformat(), claims=[answer(79, icn="02", status="22", sign=-1)], plb=[("FB", F.claim_id(79), -80)])
++    remit(store, trace="LATE0079", paid_on=day(60).isoformat(), claims=[answer(82)], plb=[("FB", F.claim_id(79), 80)])
++    rows += visit(82, ("LATE0079", 80, 62)) + [pay(F.link_no(79), "LATE0079", -80, "99213", patient=3, svc=svc(79), posted=day(62)),
++                                                charge(F.link_no(79), "99213", 0, patient=3, svc=svc(79), contractual=50, posted=day(64))]
++    settle(store, lg, tmp_path, rows, 71, 72, 73, 74, 76, 79, 82)
++    gap = "credit_posting_gap"
++    assert sizes(store, 71, 72, 73, 74, 76, 79, 82) == {71: (POSTING, 6000, 0), 72: (POSTING, 5000, 0), 73: (gap, 5000, 0), 74: (REAL, 5000, 5000),
++                                                       76: (POSTING, 4000, 0), 79: (gap, 5000, 0), 82: None}
++    took = {n: [e["text"] for e in credit(store, n)[1]["evidence"] if e["kind"] == "takeback"] for n in (71, 72, 74, 76)}
++    assert "Aetna kept $80.00" in took[71][0] and "$60.00 of it is still to post in EMA" in took[71][0], took
++    assert "kept $80.00 on" in took[72][0] and took[72][0].endswith("$50.00 of it is still to post in EMA"), took
++    assert "kept $30.00 on" in took[74][0] and "J1" in took[76][0], took
++
++
++def test_a_payment_no_835_carries_leaves_the_payers_part_to_what_it_paid_again(world, tmp_path):
++    """Where EMA holds an insurer's payment no 835 carries, the 835s do not size the credit. Claim 77 was paid once, on a
++    check kept whole for another debt, and a paper check paid $80.00 more: that is still to look at ($60.00). Claim 78 was
++    paid twice, the second payment kept, beside a paper check of $10.00 and EMA's contractual $30.00 short; the patient paid
++    $20.00 too much: that is theirs, however much the payer kept."""
++    store, lg = world
++    remit(store, trace="PAID0771", paid_on=day(20).isoformat(), claims=[answer(77)], plb=[("J1", None, 80)])
++    paper = lambda n, cents: pay(F.link_no(n), f"PAPER{n}", cents, "99213", patient=n % 4, svc=svc(n), posted=day(30), payer="Aetna Test Plan")      # noqa: E731
++    rows = visit(77, ("PAID0771", 80, 22), patient=0) + [paper(77, 80)]
++    twice(store, 78, plb=[("J1", None, 80)])
++    rows += visit(78, ("PAID0781", 80, 22), ("PAID0782", 80, 42), patient=40, contractual=20) + [paper(78, 10)]
++    settle(store, lg, tmp_path, rows, 77, 78)
++    assert sizes(store, 77, 78) == {77: (REAL, 6000, 6000), 78: (REAL, 2000, 2000)}
++
++
++def test_an_item_of_one_line_takes_that_lines_part_of_what_was_kept(world, tmp_path):
++    """Two services paid twice, the second time on a check kept whole ($180.00): the office visit's part of it is $80.00."""
++    store, lg = world
++    two = lambda icn: dict(answer(80, icn=icn), lines=[*answer(80)["lines"], ln("11102", 200, 100, [("CO", "45", 100)], svc=svc(80).isoformat())])      # noqa: E731
++    remit(store, trace="PAID0801", paid_on=day(20).isoformat(), claims=[two("01")])
++    remit(store, trace="PAID0802", paid_on=day(40).isoformat(), claims=[two("02")], plb=[("J1", None, 180)])
++    link = F.link_no(80)
++    rows = visit(80, ("PAID0801", 80, 22), ("PAID0802", 80, 42)) + [charge(link, "11102", 200, patient=0, svc=svc(80), contractual=100)]
++    rows += [pay(link, check, 100, "11102", patient=0, svc=svc(80), posted=day(n)) for check, n in (("PAID0801", 22), ("PAID0802", 42))]
++    settle(store, lg, tmp_path, rows, 80)
++    assert sizes(store, 80) == {80: (POSTING, 18000, 0)}
++    line = dict(credit(store, 80)[0], finding_id="one-line", signal="UNDERPAID", category="underpayment", ema_link=None, evidence=None, procedure_code="99213",
++                line_key=store.conn.execute("SELECT line_key FROM lines WHERE trace_number = 'PAID0802' AND procedure_code = '99213'").fetchone()[0]
++                if "trace_number" in {r[1] for r in store.conn.execute("PRAGMA table_info(lines)")} else
++                store.conn.execute("""SELECT l.line_key FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key
++                                      WHERE t.trace_number = 'PAID0802' AND l.procedure_code = '99213'""").fetchone()[0])
++    store.conn.row_factory = sqlite3.Row
++    fx = states.facts_of(store.conn, [line], today=TODAY)["one-line"]
++    store.conn.row_factory = None
++    assert [r["cents"] for r in states.plb_rows(fx)] == [8000]
++
++
+ def test_a_reversal_ema_posted_under_the_check_is_no_posting_of_what_was_kept(world, tmp_path):
+     """The remittance that paid claim 68 again and kept that money also reversed claim 70 (its balance carried forward). EMA
+     posted the reversal under that check: the withholding is still not posted, and claim 68's credit is no refund."""

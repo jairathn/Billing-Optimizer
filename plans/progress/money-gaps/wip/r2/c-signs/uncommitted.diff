@@ -1,24 +1,101 @@
+diff --git a/remitwatch/insurer_signs.py b/remitwatch/insurer_signs.py
+index 40b54d0d19750899b385a99283fd1064baf0642e..f5cababbe9d185fbd6f5464744f3b9ac0416b390 100644
+--- a/remitwatch/insurer_signs.py
++++ b/remitwatch/insurer_signs.py
+@@ -374,10 +374,10 @@
+         return out
+ 
+     def _whole_claims(self, out: dict[tuple, list[Refused]], bills: set[tuple]) -> None:
+-        """Adds the claims refused whole with no service listed: one for each bill and insurer, by the same rule (that_stand). A payment of
+-        any service of the bill pays it; and where a service of the bill was refused on a line of its own (`bills`), it is counted there. Its
+-        plan is that of the lines with the same insurer, line of business, product type and contract class."""
+-        det, refused = self.det, {}
++        """Adds the claims refused whole with no service listed, by the same rule (that_stand). The same answer twice on one day is one; a
++        payment of any service of the bill pays it; and where a service of the bill was refused on a line of its own (`bills`), it is
++        counted there. Its plan is that of the lines with the same insurer, line of business, product type and contract class."""
++        det, refused, seen = self.det, {}, set()
+         of: dict[tuple, list[Answer]] = defaultdict(list)
+         plans: dict[tuple, Counter] = {}
+         for r in read._rows(self.b.conn, """
+@@ -407,10 +407,11 @@
+                 self._leave("no_plan", charge)
+                 continue
+             bill = bill_of(r["patient_control_number"]), p.family
+-            if bill in bills:
+-                self._leave("again", charge) if not back else None
+-                continue
+             if not back:
++                if bill in bills or (bill, r["day"], charge) in seen:
++                    self._leave("again", charge)
++                    continue
++                seen.add((bill, r["day"], charge))
+                 refused[key] = r | {"says": says, "iprod": min(on, key=lambda i: (-on[i], i))}
+             of[bill].append(Answer("back" if back else "refused", r["day"], _place(key), charge, 1, key))
+         wanted = {bill for bill, _family in of}
+diff --git a/tests/signs_view_check.js b/tests/signs_view_check.js
+index 92ad2a27ffc75759a1e7b72e66a15c2e332f7d5f..a814eefe23fb3c192931a57427c557302976d28c 100644
+--- a/tests/signs_view_check.js
++++ b/tests/signs_view_check.js
+@@ -181,8 +181,9 @@
+   has('a_line_that_could_not_be_read', lost.said, 'Whether this plan has a clinician wrong on its list could not be read just now.', 'The codes that make 90% of its money');
+   for(const [name, leave] of [['the_lock', q => { q.run('pvForget()'); q.v.innerHTML = 'locked'; }], ['another_view', q => q.press('data-im="back"')]]){       // the answer comes after it
+     let go; const q = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: () => new Promise(done => { go = () => done(ofPlan); })}));
+-    await q.open(); await q.press('data-im="plan"', MAPLE); await leave(q); const was = q.html; go(); await q.wait();
+-    ok(`nothing_drawn_after_${name}`, q.html === was && !q.said.includes('It may have'), q.said.slice(0, 300));
++    await q.open(); await q.press('data-im="plan"', MAPLE); await leave(q); q.run('var drawn = 0; { const draw = imDraw; imDraw = () => { drawn++; draw(); }; }');
++    const was = q.html; go(); await q.wait();
++    ok(`nothing_drawn_after_${name}`, q.html === was && !q.said.includes('It may have') && q.run('drawn') === 0, `${q.run('drawn')} times: ${q.said.slice(0, 300)}`);
+   }
+ 
+   // ---------------------------------------------------------------- every value of the server escaped
+@@ -192,7 +193,8 @@
+   ok('escaped_on_the_page', !evil.html.includes('<img') && evil.said.includes(BAD), evil.html.match(/.{60}<img.{40}/));
+   for(const [name, body] of [['services', LINES], ['visits', SHARED]]){ await evil.run('imGo')({view: 'signs/lines', sign: 'x'}); evil.run('state').im.now.data = bad(body); evil.run('state').im.now.error = ''; evil.ctx.imDraw();
+     ok(`escaped_on_the_${name}`, !evil.html.includes('<img') && evil.said.includes(BAD), evil.html.slice(0, 900)); }
+-  const onPlan = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: bad(ofPlan)})); await onPlan.open(); await onPlan.press('data-im="plan"', MAPLE); await onPlan.wait();
+-  ok('escaped_on_the_plans_page', !onPlan.html.includes('<img') && onPlan.said.includes(BAD), onPlan.html.match(/.{60}<img.{40}/));
++  for(const [name, body] of [['refusal', ofPlan], ['share', Object.assign({}, ofPlan, {signs: [share({})]})], ['failure', Object.assign({}, FAILED, {plan_id: MAPLE})]]){
++    const q = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: Object.assign(bad(body), {failed: body.failed})})); await q.open(); await q.press('data-im="plan"', MAPLE); await q.wait();
++    ok(`escaped_on_the_plans_page_${name}`, !q.html.includes('<img') && q.said.includes(BAD), q.html.match(/.{60}<img.{40}/) || q.said.slice(-600)); }
+   finish();
+ })().catch(e => { console.log(JSON.stringify({checks: Object.keys(out).length, wrong: {threw: [false, e.stack.slice(0, 1500)]}})); process.exit(1); });
 diff --git a/tests/test_insurer_signs.py b/tests/test_insurer_signs.py
-index f23257ad1100330809c2d0f4d540436d41761951..4dd619f684e0f97c32eddfd54d1a1f0297026fe3 100644
+index 05ac8f425588d249d14be5101266f463d2fb5b03..5f4d76bfbc8536d8a0e3147c82fbbe7b29932930 100644
 --- a/tests/test_insurer_signs.py
 +++ b/tests/test_insurer_signs.py
-@@ -176,13 +176,16 @@
- 
- 
- def test_the_reason_that_took_the_most_is_the_one(w):
--    """A price cut beside it says nothing, and where another reason took more, fixing the clinician would not pay the service."""
-+    """A price cut beside it says nothing, and where another reason took more, fixing the clinician would not pay the service. Where two
-+    took the same, the plan says both, and it is a sign. An amount below zero gives back, and refuses nothing."""
+@@ -423,11 +423,12 @@
+ def test_a_whole_claim_refused_with_no_service_is_one_refusal(w):
      office(w)
-     cut = claim(200, sv(CODE, CHARGE, "0.00", None, "1", "CAS*CO*45*88.00**B7*72.00~", "20260301"), CHARGE, "0.00", dos="20260301", **TWO)
-     other = claim(201, sv(CODE, CHARGE, "0.00", None, "1", "CAS*CO*50*100.00**B7*60.00~", "20260301"), CHARGE, "0.00", dos="20260301", **TWO)
--    w.remit([cut, other], LATE, *ANTHEM)
-+    both = claim(202, sv(CODE, CHARGE, "0.00", None, "1", "CAS*CO*50*80.00**147*80.00~", "20260301"), CHARGE, "0.00", dos="20260301", **TWO)
-+    back = claim(203, sv(CODE, CHARGE, "0.00", None, "1", "CAS*CO*45*170.00**B7*-10.00~", "20260301"), CHARGE, "0.00", dos="20260301", **TWO)
-+    w.remit([cut, other, both, back], LATE, *ANTHEM)
+     part = claim(204, "CAS*CO*B7*88.00~", CHARGE, "72.00", dos="20260301", **TWO)              # (paid in part, and no service listed: no refusal)
+-    w.remit([whole(200, **TWO), whole(201, "50", **TWO), whole(202, "243", **TWO), whole(203, status="2", **TWO), part], LATE, *ANTHEM)
++    after = claim(205, "CAS*CO*B7*88.00~CAS*OA*23*72.00~", CHARGE, "0.00", dos="20260301", **TWO)       # (what another insurer paid is taken off)
++    w.remit([whole(200, **TWO), whole(201, "50", **TWO), whole(202, "243", **TWO), whole(203, status="2", **TWO), part, after], LATE, *ANTHEM)
      run(w)
--    assert [r["bill"] for r in lines(w, one(w))["rows"]] == [bill(200)] and one(w)["lines"] == 1
-+    assert [(r["bill"], r["said"]) for r in lines(w, one(w))["rows"]] == [(bill(200), "B7"), (bill(202), "147")] and one(w)["lines"] == 2
+     s = one(w)
+     assert (s["lines"], s["claims"], s["charge_cents"], s["codes"], s["sign_state"]) == (1, 1, 16000, [], "now")
+-    assert left(w) == {"second": (1, 16000), "near": (1, 16000)}
++    assert left(w) == {"second": (2, 32000), "near": (1, 16000)}
+     (line,) = lines(w, s)["rows"]
+     assert (line["bill"], line["code"], line["service_date"], line["payment_date"], line["said"]) == (bill(200), None, "2026-03-01", "2026-04-02", "B7")
+ 
+@@ -449,6 +450,20 @@
+         (bill(200), None, False), (bill(202), None, True), (bill(203), CODE, False)]
  
  
- def test_a_reason_on_the_whole_claim_is_its_services_where_they_give_none(w):
++def test_the_same_whole_claim_on_two_checks_of_a_day_and_a_bill_in_two_parts(w):
++    """200 comes twice on one day: one. The bill 201 was sent in two parts, each refused whole; a payment of a service of it later pays both,
++    since nothing says of which part it is."""
++    office(w)
++    for _check in range(2):
++        w.remit([whole(200, **TWO)], "20260310", *ANTHEM)
++    w.remit([whole(201, **TWO), whole(201, charge="90.00", **TWO)], "20260310", *ANTHEM)
++    run(w)
++    assert (one(w)["lines"], one(w)["claims"], one(w)["charge_cents"], left(w)) == (3, 3, 41000, {"again": (1, 16000)})
++    w.remit([visit(201, *FULL, dos="20260301", npi=DOC)], LATE, *ANTHEM)
++    run(w)
++    assert (one(w)["lines"], one(w)["answered"], one(w)["unpaid_cents"]) == (3, 2, 16000)
++
++
+ def test_the_clinician_of_a_whole_claim_by_the_claim_as_sent(w):
+     office(w)
+     w.remit([visit(320 + k, "99214", "223.65", "127.80", dos="20260110", cfi="MB", **TWO) for k in range(25)], "20260201", "KY MEDICARE", "15102")

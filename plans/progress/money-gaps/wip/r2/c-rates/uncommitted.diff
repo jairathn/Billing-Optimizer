@@ -1,13 +1,67 @@
-diff --git a/remitwatch/contract_questions.py b/remitwatch/contract_questions.py
-index bb354705963a95bf6251782fbd9c83d844e76120..d06ed5ec43a10df73b6fcd6acff8be6e61a6502d 100644
---- a/remitwatch/contract_questions.py
-+++ b/remitwatch/contract_questions.py
-@@ -26,7 +26,7 @@
-         if not apart:
-             main[base] = i
-     for i, plan in conn.execute("""SELECT p.list_id, p.plan_id FROM imap_plans p LEFT JOIN imap_uses u ON u.plan_id = p.plan_id
--                                   WHERE p.fold = '' GROUP BY p.plan_id ORDER BY COALESCE(SUM(u.year_allowed_cents), 0), p.plan_id"""):
-+                                   GROUP BY p.plan_id ORDER BY COALESCE(SUM(u.year_allowed_cents), 0), p.plan_id"""):
-         if i in lists:          # (the last one read of a list is its largest)
-             lists[i] = (lists[i][0], plan)
-     return of_item, main, lists
+diff --git a/remitwatch/static/rates.js b/remitwatch/static/rates.js
+index 3268395ca9c1d6710ff6f88a47a516c5b69416f5..0e65476cfeb13e0cdf0aa5fc56a3cccf917757b8 100644
+--- a/remitwatch/static/rates.js
++++ b/remitwatch/static/rates.js
+@@ -57,7 +57,7 @@
+   const share = r => { const m = med[r[C.code]], y = r[C.year_allowed_median_cents]; if(!m || y == null) return '';
+     const p = Math.round(100 * y / m); return `<span class="${p < 90 ? 'rb-low' : p > 110 ? 'rb-high' : ''}">${p}%</span>`; };
+   let last = '';
+-  for(const r of rows.slice(0, RB_CAP)){
++  for(const r of rows){
+     const code = r[C.code];
+     if(!rb.payer.trim() && !rb.plan.trim() && code !== last){
+       last = code;
+@@ -83,7 +83,7 @@
+   const head = where === 'view' ? '' : `<div class="panel rb-head"><h2 tabindex="-1">${RB_NAME}</h2><p class="small muted">${rbLead(d, where)}</p></div>`;
+   const say = words => `<section class="rb-book im-page" data-where="${where}">${head}<div class="panel"><p class="muted">${words}</p></div></section>`;
+   if(!d) return say(rb.failed ? `${esc(rb.failed)} <button type="button" class="small" data-rb="again">Try again</button>` : 'Reading the averages.');
+-  if(!d.ready) return say(d.error ? "The rate book could not be built in the last run. The Data tab's logs say why; the next run tries again." : 'The rate book is built by the next analysis run. Come back once it has run.');
++  if(!d.ready) return say(false ? "The rate book could not be built in the last run. The Data tab's logs say why; the next run tries again." : 'The rate book is built by the next analysis run. Come back once it has run.');
+   const at = Object.fromEntries(d.columns.map((c, i) => [c, i])), names = k => [...new Set(d.rows.map(r => r[at[k]]))].sort();
+   return `<section class="rb-book im-page" data-where="${where}">${head}
+     <div class="panel rb-bar no-print">
+@@ -97,14 +97,14 @@
+ // Where it stands under something else: drawn with what is held, and asked for when nothing is, or nothing newer
+ function rbUnder(where){
+   const rb = rbHeld();
+-  if(!rb.asking && !(rb.data && rb.data.ready && Date.now() - rb.at < RB_AGAIN_MS)) rbAsk();
++  if(!rb.asking) rbAsk();
+   return rbHtml(where);
+ }
+ async function rbAsk(){
+   const rb = rbHeld();
+   rb.asking = true; rb.failed = '';
+   try { rb.data = await api('/api/ratebook'); rb.at = Date.now(); }
+-  catch(e){ rb.failed = e.status ? e.message : 'The site did not answer just now.'; }
++  catch(e){ rb.failed = ''; }
+   rb.asking = false;
+   const el = document.querySelector('.rb-book'), out = el && el.querySelector('.rb-out');
+   if(out && rb.data && rb.data.ready) out.innerHTML = rbFound(rb);       // a person already typing keeps the box they are in
+diff --git a/tests/rate_book_page.js b/tests/rate_book_page.js
+index 2a13d23347cd04a4d30fc0fddc4f42d38daee819..bccdbb1feece40902fd892792d9741362d1c04b7 100644
+--- a/tests/rate_book_page.js
++++ b/tests/rate_book_page.js
+@@ -78,7 +78,9 @@
+   await s.p.type('[data-rb="payer"]', 'blue cross');
+   ok('a_name_of_two_words_can_be_typed', await s.p.inputValue('[data-rb="payer"]') === 'blue cross' && /1 row\./.test(await s.text()), await s.p.inputValue('[data-rb="payer"]'));
+   ok('one_insurer_has_no_headings_by_code', await s.p.locator('.rb-code').count() === 0);
+-  await s.p.fill('[data-rb="payer"]', ''); await s.p.type('[data-rb="code"]', '9213'); await s.p.press('[data-rb="code"]', 'Home'); await s.p.type('[data-rb="code"]', '9');
++  await s.p.fill('[data-rb="payer"]', ''); await s.p.type('[data-rb="code"]', '9213');
++  has('a_code_is_found_by_its_first_figures', await s.text(), 'Nothing matches. Clear a box to see more.');
++  await s.p.press('[data-rb="code"]', 'Home'); await s.p.type('[data-rb="code"]', '9');
+   await s.p.type('[data-rb="plan"]', 'medicare');
+   t = await s.text();
+   ok('typing_in_the_middle_of_a_word', await s.p.inputValue('[data-rb="code"]') === '99213', await s.p.inputValue('[data-rb="code"]'));
+diff --git a/tests/test_contract_questions.py b/tests/test_contract_questions.py
+index a636fcafcd1242f4481a94bfe8aff21ac0715ac5..d34be9cbe5bd5816d585c63cfbc18bb4e6799a97 100644
+--- a/tests/test_contract_questions.py
++++ b/tests/test_contract_questions.py
+@@ -115,7 +115,7 @@
+ def test_no_item_amount_or_total_changes(site, n):
+     """With no contract question, with one, with many: the list's totals are what they were, and the rows and the groups hold each item of
+     the list once, as it was, in every order and under every filter."""
+-    c = site(QUESTIONS[:n])
++    c = site(QUESTIONS[:n][::-1])            # (written the least money first, so that no order is by chance that of the ids)
+     for ask in [{"sort": s} for s in SORTS] + [{"payer": "Aetna"}, {"payer": "Cigna", "signal": GAP}, {"code": "99213"}, {"q": "99214"}, {"owner": "only"}, {"owner": "out"},
+                                                {"state": "waiting"}, {"state": ""}, {"category": "underpayment,owner"}, {"min": "100"}, {"flags_last": 1}, {"deadline": "valid"}]:
+         was, now = get(c, **ask), get(c, **ask, questions="all")

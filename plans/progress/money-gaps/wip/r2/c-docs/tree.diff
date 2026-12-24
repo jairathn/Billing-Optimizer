@@ -1,570 +1,168 @@
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 382cac6930fa35645ee023ab657ce691d554d62b..34fba6b83d8a6d9d2b4c916d79b9d4c1bcc44bf6 100644
+index 34fba6b83d8a6d9d2b4c916d79b9d4c1bcc44bf6..54670530a79c22b6848923a4f3e6284f909e2e15 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -54,7 +54,7 @@
+@@ -90,9 +90,9 @@
  
- ## The insurer map
+ A price is the usual amount of a year of service. Where an insurer changed it inside the year, the year holds two prices, and the one that counts is the later. `insurer_moves.changes` finds the change on the days and amounts of a row's own full-price lines: they fall into an earlier and a later part, with `SIDE_LINES` (5) lines or more on each side, `SIDE_SHARE` (60 percent) of them at one amount, the two amounts more than `SAME_PRICE` (1 percent) apart, and no more than one in `WRONG_SIDE` (10) lines of either amount where the other was paid. Two prices side by side all year, for two products or two clinicians, have many more than that and are no change. A second procedure's half is left out first (`detect.full_rate`), all lines of one day are on one side, and a year can hold more than one change.
  
--`insurer_map.py` keeps what every insurer and plan pays for each code, for the Insurers page, its meeting sheet and Ask. It runs on the server's store only. `detect.run_detection` calls `insurer_map.refresh(det)` once the run is saved; it reads the finished run in memory and replaces its eight `imap_` tables and its record (`imap:info` in the meta table) in one transaction, so a reader sees the last map or this one, whole. It decides no price a second way: which lines a price is read on is detection's answer (`Detector._rate_lines`), a price is read by detection's function (`detect.read_rate`), a price list is detection's rate group and its record (`det.yard`), a PA's or NP's price is `Detector._np_rate`, and a plan is detection's insurer product without its employer group. So the page and the Worklist use one price, but for a few lines that say no price here (below).
-+`insurer_map.py` keeps what every insurer and plan pays for each code, for the Insurers page, its meeting sheet and Ask. It runs on the server's store only. `detect.run_detection` calls `insurer_map.refresh(det)` once the run is saved; it reads the finished run in memory and replaces its `imap_` tables (eight of its own, `insurer_map.TABLES`, and those of its parts, below) and its record (`imap:info` in the meta table) in one transaction, so a reader sees the last map or this one, whole. It decides no price a second way: which lines a price is read on is detection's answer (`Detector._rate_lines`), a price is read by detection's function (`detect.read_rate`), a price list is detection's rate group and its record (`det.yard`), a PA's or NP's price is `Detector._np_rate`, and a plan is detection's insurer product without its employer group. So the page and the Worklist use one price, but for a few lines that say no price here (below).
+-The row's price is then read on the payments since the last change, and everything that stands on a price stands on that one: the gain, the percent of Medicare's fee, the middle of the other insurers, the sheet. `imap_cells` keeps the month (`moved_month`), the price before (`moved_from_cents`) and the year's money from before the change (`year_moved_cents`), which is turned into the price now before it is compared (`insurer_map_read._today`): else a cut would show as a gain that is partly the cut itself. A price list that moved takes along the plans that were paid its price and have too few payments since to say another (`_lists_moved`); where the list itself has too few since, such a plan shows no price rather than the old one. A list whose payments since are mostly of plans that were not paid its old price before did not move: other plans' patients came. Detection's own rate stays the whole year's, so no item and no state changes by this. Where a price went down and the worklist asks for the difference on a payment since, the row says so (`NOTES`, "asked"): it may be a mistake and not a new price.
++The row's price is then read on the payments since the last change, and everything that stands on a price stands on that one: the gain, the percent of Medicare's fee, the middle of the other insurers, the sheet. `imap_cells` keeps the month (`moved_month`), the price before (`moved_from_cents`), and what the year's services from before the change come to at the price since, less what they were allowed (`year_moved_cents`). That is added before a year is compared (`insurer_map_read._today`): else a cut would show as a gain that is partly the cut itself. A price list that moved takes along the plans that were paid its price and have too few payments since to say another (`_lists_moved`); where the list itself has too few since, such a plan shows no price rather than the old one. A list whose payments since are mostly of plans that were not paid its old price before did not move: other plans' patients came. Detection's own rate stays the whole year's, so no item and no state changes by this. Where a price went down and the worklist asks for the difference on a payment since, the row says so (`NOTES`, "asked"): it may be a mistake and not a new price.
  
- Every line on file has one use, the first of `insurer_map.USES` that fits: its remittance is missing, no procedure code, a reversal, answered as a second insurer, another claim status, replaced by a later answer, all on the patient, nothing paid, no allowed amount, paid at full price, paid at a reduced share. Prices are read on "full" lines. The year's money is "patient", "full" and "special" lines paid in the last 12 full months (`insights.fee_months`, the months "Your fees" reads). A plan with fewer than 11 patients (`MIN_PATIENTS`) is folded with others step by step (`FOLDS`), and what no step can fold has no row and is counted as "Plans too small to name". Money paid or taken off at a claim itself is on no line: the record counts it beside them (`claims_beyond_cents`), and a build whose lines and claims together are not what the claims were paid saves nothing, as one that loses a line does not.
+-`imap_moves` has one row for each change of a price in the last 12 months, inside a year (`inside` 1) or between two years of service (0): the month, both prices, the plan's own payments on each side, and `year_cents`, what its year of services comes to at the price since less what it does at the one before. `imap_new_plans` has the plans whose first payment is of the last `NEW_MONTHS` (3) months, on a file that goes back 12 months or more, with the plan of the same insurer that paid for most of their patients before, where those are 11 or more. `/api/insurers/moves` puts what moved alike at the plans of one price list in one row, cuts and rises apart, and two things on their own: a change by the same percent as Medicare's own fee from the year before, and drugs, skin substitutes and radiation. The remittances show that a service was paid one amount and is now paid another. They do not show why, and the page does not say.
++`imap_moves` has one row for each change of a price in the last 12 months, inside a year (`inside` 1) or between two years of service (0): the month, both prices, the plan's own payments on each side, and `year_cents`, what its year of services comes to at the price since less what it does at the one before. `imap_new_plans` has the plans whose first payment is of the last `NEW_MONTHS` (3) months, on a file that goes back 12 months or more, with the plan of the same insurer that paid for most of their patients before, where those are 11 or more. `/api/insurers/moves` puts what moved alike at the plans of one price list in one row, cuts and rises apart, and two things on their own: a change by the same percent as Medicare's own fee from the year before, and drugs, skin substitutes and radiation. The page (static/insurer_moves.js) marks a change on fewer than 20 payments since as a question, and one whose difference the worklist asks for (`asked`). The remittances show that a service was paid one amount and is now paid another. They do not show why, and the page does not say.
  
-@@ -62,15 +62,82 @@
+ The owner's contract questions go by the price lists too. Detection makes one for each code, year and type of clinician that a list pays under Medicare's fee, and `imap_items` ties each to its list (`CONTRACT_SIGNALS`). `contract_questions.py` puts them together on the Worklist and Contracts, one row for each list and kind of question; without a map it goes by the payer's name. It is only how a list shows them: no item, state, amount, count or total changes.
  
- A plan's price for a code, by place, part of the service and type of clinician: its own payments, where 20 or more back it and 60 percent of them agree; no price where it has 20 or more that do not agree; else its price list's, where the plan's own payments do not contradict it; else the usual amount of 5 to 19 payments, which the page compares where 60 percent of them agree (`insurer_map_read._told`), which the sheet for an insurer never prints and which Ask gives with its count. In a year a plan has no payment of its own yet, as most have none in January, it has the list's price only where its own payments said the list's price the last time there were any, or there never were any; otherwise the year before goes on showing, with its year. A physician's price is read on every payment not known to be a PA's or NP's, as detection reads it, but on those to known physicians alone where 5 or more of them agree on another amount (`_physicians_alone`): visits that name nobody can be mostly a PA's. A line whose remittance names no person, or gives the practice's own number for one (`activity.identify_people`), has the clinician the practice's own claim names (its latest 837, `Detector.clinicians_sent`); a price list with such lines behind it, or whose known physicians agree on another amount, is read again. One that has no clinician of a known type either way joins the row whose price it was paid, where the pages compare that price (few payments that agree tell one too); the rest of them are counted, never compared. Medicare's fee is the published one (`mpfs.py`) for the states the lines were seen in, by how many were seen in each, at 85 percent for a PA or NP; where none is published, what Medicare paid the practice. The surgery center's own claims are a place of their own and never compared with a clinician's fee.
+@@ -104,7 +104,7 @@
  
--Two kinds of lines say no price here (`NO_PRICE_USES`): a payment that was replaced, which detection does read a price on, and what a second insurer paid beside the first one, sent with a first insurer's claim status (`Detector._after_other_payer`: reason 22 or 23, on the line or at the claim), which counts as answered by a second insurer. Of these, detection leaves out only those whose first insurer's answer is on file (`Detector._second_answer_lines`). A price list with such a line behind it is read again without it, so its price can differ from the one the Worklist measures by. A known limit: a price that changes inside a year shows as the one most of that year's payments have, until the new one has most of them or the year ends.
-+Two kinds of lines say no price here (`NO_PRICE_USES`): a payment that was replaced, which detection does read a price on, and what a second insurer paid beside the first one, sent with a first insurer's claim status (`Detector._after_other_payer`: reason 22 or 23, on the line or at the claim), which counts as answered by a second insurer. Of these, detection leaves out only those whose first insurer's answer is on file (`Detector._second_answer_lines`). A price list with such a line behind it is read again without it, so its price can differ from the one the Worklist measures by. A price that changed inside the year is the price since (below, "The price now"); with fewer than five payments at the new one it still shows as the one most of that year's payments have.
+ The check (`Book`, `judge`) looks at the payments a price is read on (`imap_lines.priced`: full price, the insurer paying first, no modifier that changes it), of services inside the contract's dates and as far back as `imap_lines` goes (`LINES_MONTHS`, 24). A payment is held to the contract whose dates hold its day; of several, to the most particular that has a fee for the code: the plan's, then the price list's, then the insurer's. The fee is for that code, part of the service and place, or for every place where the contract gives one for all. A fee for the whole service never stands for the reading or the technical part alone, and none stands for the surgery center's own claim. An insurer pays the lower of the fee and the charge, so that is what is expected; within 1 percent of it is as agreed. Money over is counted apart and never makes up for money short. A PA or NP is held to the contract's percent of the fee (85 where nobody says otherwise). Where no clinician is named, a payment is short only under the PA's fee and over only above the physician's, since the remittance does not say which was due. A percent of Medicare goes by the published fee of the year of service, or of one year the contract names; a payment of a year with no published fee on file is counted nowhere. Codes the contract has no fee for are counted with their money (`without_codes`, `without_cents`), never judged.
  
- A price list is one company's. Detection reads one price for all the companies of a payer group that holds many (`insurer_key.MANY_PAYER_GROUPS`: the Medicare Supplement carriers, the self-funded plans' administrators); on the map each of them is an insurer of its own, so none has that list. Its plans have the price their own payments say, share a row and a sheet with no other company, and a question about the group's contract stays on the Worklist.
+-One kind of payment is counted beside the check. A price is read on the first procedure of each claim, but the day's second procedure can stand on a claim of its own (another clinician's, or the repair after the excision), and then nothing on that claim says why it was paid at half. `imap_lines.beside` marks a procedure whose patient the same insurer allowed another one that day (`_Build._beside_another`: a second answer to the same service, one refused and one taken back are no other). Where such a payment is about half (`detect.HALF_BAND`) of what the plan pays for the code, it goes into `half_n`, never into the short ones (`contracts.second`); half of the contract's fee is asked only where the plan has no price of its own, since a plan that pays 70 percent of what was agreed is short on its full price too.
++One kind of payment is counted beside the check. A price is read on the first procedure of each claim, but the day's second procedure can stand on a claim of its own (another clinician's, or the repair after the excision), and then nothing on that claim says why it was paid at half. `imap_lines.beside` marks a procedure whose patient the same insurer allowed another one that day (`_Build._beside_another`: a second answer to the same service, one refused and one taken back are no other). Where such a payment is about half (`detect.HALF_BAND`) of what the plan pays for the code that year, of the contract's fee, or of the practice's own charge where that is lower, it goes into `half_n`, never into the short ones (`contracts.second`). Half is meant, not "well under": a plan that pays 70 percent of what was agreed is short beside another procedure too. And about half of what was agreed can be a plan's whole price. It is where one in five of its payments at that price, or more, are for the procedure alone (`ALONE`, by all its payments on file). Those payments are then short like any other.
  
- Nobody counts twice toward the 11 patients. Two claims are one person's where they share the member number and the first letter of the first name, or the last name and the first word of the first name, and so is a chain of them. Two people with one name count as one here; the rest of the app, where that is the worse mistake, asks for the number and the whole name (`detect.patient_keys`). The sheet for an insurer, printed or downloaded, leaves out a price where fewer than 11 people are behind its row, or behind the payments it was read on: one person can have made them all. Ask gives such a price with those words beside it.
+ A contract is a draft until a person says "Use this contract" (`confirm`). A draft is checked as if it were the only one, for its own page alone, and no other page compares with it. Two contracts in use for exactly the same plans with a day in common are refused (`IN_USE`), and `end` cannot reach into the next one's days. As a comparison on the map (`against=contract`) the figures are a check of payments, not an estimate of a year: drugs, skin substitutes and radiation are in them, `gain_cents` is the money that came short, and no share of the plan's money has to be compared first. A shortfall found here is no finding: detection reads no contract, so the Worklist and every state stay as they are.
  
--The build checks itself. Lines and paid cents by plan and use must equal the store's own count, and the code rows must add up to their plans, or nothing is saved. The lines behind prices are compared with detection's own count and the difference is recorded. A failure, or more than 60 seconds, leaves the last good tables, records only the error's type (`imap:error`) and never touches the run. `insurer_map.py` is not a rule file (it decides nothing about an item); when its own `VERSION` changes, `insurer_map.stale` asks the pipeline for one analysis.
-+The build checks itself. Lines and paid cents by plan and use must equal the store's own count, and the code rows must add up to their plans, or nothing is saved. The lines behind prices are compared with detection's own count and the difference is recorded. A failure, or more than 60 seconds (`STEP_SECONDS`), leaves the last good tables, records only the error's type (`imap:error`) and never touches the run. `insurer_map.py` is not a rule file (it decides nothing about an item); when its own `VERSION` changes, `insurer_map.stale` asks the pipeline for one analysis.
+@@ -224,6 +224,8 @@
  
--`insurer_map_read.py` answers the questions of `api_insurers.py` (six addresses under `/api/insurers`, all behind the owner's password), of Ask (`ask_insurers.py`: everything the page shows, for everyone signed in, and the same views written into a document by the server) and of `insights.contract_levers` (`levers`: the same figures added up by insurer and line of business, for Bigger wins, Contracts and Today). It only reads the tables and the lists' own state of an item. Every field of every answer is written down once, in `insurer_map.SHAPES`. The tables hold no patient, no group number and no coded contract class: ids in an address are keyed with a key of the map's own, a payer's name is kept only where 11 patients stand behind it, and an employer group or a coded plan keeps its `#` label.
-+`insurer_map_read.py` answers the questions of `api_insurers.py` (`/api/insurers` and, under it, `plan`, `code`, `who`, `lines`, `sheet` and `moves`, all behind the owner's password; the other parts' addresses are below), of Ask (`ask_insurers.py`: everything the page shows, for everyone signed in, and the same views written into a document by the server) and of `insights.contract_levers` (`levers`: the same figures added up by insurer and line of business, for Bigger wins, Contracts and Today). It only reads the tables and the lists' own state of an item. Every field of every answer is written down once, in `insurer_map.SHAPES` and in the `SHAPES` of each part, and the tests hold every answer to them (`misfits` in tests/imap_world.py). The tables hold no patient, no group number and no coded contract class: ids in an address are keyed with a key of the map's own, a payer's name is kept only where 11 patients stand behind it, and an employer group or a coded plan keeps its `#` label.
-+
-+### The map's parts, and how one is added
-+
-+A part is a module named in `insurer_map.BESIDE`: today `insurer_moves` (prices that moved, plans that are new), `insurer_signs` (clinicians not set up) and `insurer_center` (the surgery center). It has tables of its own (`TABLES`, `DDL`) and `work(build)`, which gives their rows from the build once its prices are read. `_Build._make_parts` runs each part before anything is written. A part that fails there costs only itself: the exception is logged under the step `insurer_map.<part>` (`insurer_map.insurer_signs`), its tables stay empty, the error's type is kept in the record (`Info.parts`, '' for a part that was made), and the rest of the map is saved. The page of that part says so (`insurer_map.part_failed`), so an empty table is never read as "nothing found". A part that fills a table not its own fails the same way (`WrongTotal`). Only `TooSlow` is passed on, since the 60 seconds are the whole build's. The rows of all parts are written with the map's own in the one transaction, so rows that a part's own table refuses (the same key twice) stop the whole build, and the last good map stays.
-+
-+To add one:
-+
-+1. A module with `TABLES` (names that begin with `imap_`), `DDL` and `work(build)`, and the shapes of its answers: `_SHAPES` read by `im.read_shapes(_SHAPES, im.SHAPES)`, `CHOICES` and `ANSWERS`.
-+2. Its name in `BESIDE`, and `insurer_map.VERSION` raised: `ensure_schema` then drops every table another version filled, its parts' too, and the next cycle makes them.
-+3. Its readers, each under `insurer_map_read._answer`, which says "no map yet" and "figures of an earlier day" for every page alike, and a route in `api_insurers.py` through `_answer(request, reader, needs, takes)`. What a person changes goes through `changed(save)`: one transaction, a fixed sentence for what cannot be saved, never a value that was sent.
-+4. A page script that index.html loads after insurers.js and that adds itself to its tables: `IM_VIEWS` (the page), `IM_MORE` (its button over the list), `IM_ON_PLAN` (what a plan's page shows of it), `IM_ACTS`, `IM_CHANGES`, `IM_INPUTS` and `IM_SUBMITS` (what a click, a choice, typing and a form do) and `IM_COMPARED` (a comparison of its own).
-+5. Its tests on the invented practice of tests/imap_world.py.
-+
-+No part keeps a patient, a claim id, a check number, an employer group's name or number, or a contract class that is only a code. A row with fewer than `MIN_PATIENTS` (11) patients is added up with others or marked `few_patients`. What points at a claim is a line's key, kept in a table; an answer gives the bill a person may open, never the key.
-+
-+### The price now, prices that moved and new plans
-+
-+A price is the usual amount of a year of service. Where an insurer changed it inside the year, the year holds two prices, and the one that counts is the later. `insurer_moves.changes` finds the change on the days and amounts of a row's own full-price lines: they fall into an earlier and a later part, with `SIDE_LINES` (5) lines or more on each side, `SIDE_SHARE` (60 percent) of them at one amount, the two amounts more than `SAME_PRICE` (1 percent) apart, and no more than one in `WRONG_SIDE` (10) lines of either amount where the other was paid. Two prices side by side all year, for two products or two clinicians, have many more than that and are no change. A second procedure's half is left out first (`detect.full_rate`), all lines of one day are on one side, and a year can hold more than one change.
-+
-+The row's price is then read on the payments since the last change, and everything that stands on a price stands on that one: the gain, the percent of Medicare's fee, the middle of the other insurers, the sheet. `imap_cells` keeps the month (`moved_month`), the price before (`moved_from_cents`) and the year's money from before the change (`year_moved_cents`), which is turned into the price now before it is compared (`insurer_map_read._today`): else a cut would show as a gain that is partly the cut itself. A price list that moved takes along the plans that were paid its price and have too few payments since to say another (`_lists_moved`); where the list itself has too few since, such a plan shows no price rather than the old one. A list whose payments since are mostly of plans that were not paid its old price before did not move: other plans' patients came. Detection's own rate stays the whole year's, so no item and no state changes by this. Where a price went down and the worklist asks for the difference on a payment since, the row says so (`NOTES`, "asked"): it may be a mistake and not a new price.
-+
-+`imap_moves` has one row for each change of a price in the last 12 months, inside a year (`inside` 1) or between two years of service (0): the month, both prices, the plan's own payments on each side, and `year_cents`, what its year of services comes to at the price since less what it does at the one before. `imap_new_plans` has the plans whose first payment is of the last `NEW_MONTHS` (3) months, on a file that goes back 12 months or more, with the plan of the same insurer that paid for most of their patients before, where those are 11 or more. `/api/insurers/moves` puts what moved alike at the plans of one price list in one row, cuts and rises apart, and two things on their own: a change by the same percent as Medicare's own fee from the year before, and drugs, skin substitutes and radiation. The remittances show that a service was paid one amount and is now paid another. They do not show why, and the page does not say.
-+
-+The owner's contract questions go by the price lists too. Detection makes one for each code, year and type of clinician that a list pays under Medicare's fee, and `imap_items` ties each to its list (`CONTRACT_SIGNALS`). `contract_questions.py` puts them together on the Worklist and Contracts, one row for each list and kind of question; without a map it goes by the payer's name. It is only how a list shows them: no item, state, amount, count or total changes.
-+
-+### The practice's contracts
-+
-+`contracts.py` keeps what an insurer agreed to pay and holds each payment to it; `api_contracts.py` has its addresses (`/api/insurers/contracts` and `/api/insurers/contract` to read, `contracts/read`, `save`, `confirm`, `end` and `remove` to change). Two tables, on the server's store only: `contract_schedules` (whom it is for, a list of fees or a percent of Medicare's fee, its first and last day, a PA's or NP's percent of the fee, who saved it and who put it in use) and `contract_fees` (code, part, place or '' for every place, cents). They are a person's work, so they are no part of the map (`insurer_map.TABLES`) and no analysis touches them. The file a person gives is not kept, only its fees and its name. A contract taken away stays on file (`removed_at`), compared with nothing. It can be for one plan (by `imap_plans.plan_key`, which stays when detection begins to read that plan's prices apart), for one price list, or for every plan of an insurer's line of business (`SCOPES`).
-+
-+Rules alone read a file (`read_fees`), and no fee is guessed from a near code or a near year. It takes a CSV (comma, semicolon or tab), an .xlsx, a PDF that holds text, and pasted rows. A column is known by its heading, then by what it holds; where two could be the same thing neither is taken and the person says which. A row that is not one code with one fee is left out under one of nine reasons (`NO_CODE` to `OTHER_COUNT`), and the page counts them with the first of each. Limits: `MAX_BYTES` (10 MB), `MAX_ROWS` (50,000), `MAX_PAGES` (1,000), a workbook that unpacks to `MAX_UNPACKED` (256 MB), a fee of `MAX_CENTS` ($100,000). What stands against a file is a fixed sentence, never a value of the file.
-+
-+The check (`Book`, `judge`) looks at the payments a price is read on (`imap_lines.priced`: full price, the insurer paying first, no modifier that changes it), of services inside the contract's dates and as far back as `imap_lines` goes (`LINES_MONTHS`, 24). A payment is held to the contract whose dates hold its day; of several, to the most particular that has a fee for the code: the plan's, then the price list's, then the insurer's. The fee is for that code, part of the service and place, or for every place where the contract gives one for all. A fee for the whole service never stands for the reading or the technical part alone, and none stands for the surgery center's own claim. An insurer pays the lower of the fee and the charge, so that is what is expected; within 1 percent of it is as agreed. Money over is counted apart and never makes up for money short. A PA or NP is held to the contract's percent of the fee (85 where nobody says otherwise). Where no clinician is named, a payment is short only under the PA's fee and over only above the physician's, since the remittance does not say which was due. A percent of Medicare goes by the published fee of the year of service, or of one year the contract names; a payment of a year with no published fee on file is counted nowhere. Codes the contract has no fee for are counted with their money (`without_codes`, `without_cents`), never judged.
-+
-+One kind of payment is counted beside the check. A price is read on the first procedure of each claim, but the day's second procedure can stand on a claim of its own (another clinician's, or the repair after the excision), and then nothing on that claim says why it was paid at half. `imap_lines.beside` marks a procedure whose patient the same insurer allowed another one that day (`_Build._beside_another`: a second answer to the same service, one refused and one taken back are no other). Where such a payment is about half (`detect.HALF_BAND`) of what the plan pays for the code, it goes into `half_n`, never into the short ones (`contracts.second`); half of the contract's fee is asked only where the plan has no price of its own, since a plan that pays 70 percent of what was agreed is short on its full price too.
-+
-+A contract is a draft until a person says "Use this contract" (`confirm`). A draft is checked as if it were the only one, for its own page alone, and no other page compares with it. Two contracts in use for exactly the same plans with a day in common are refused (`IN_USE`), and `end` cannot reach into the next one's days. As a comparison on the map (`against=contract`) the figures are a check of payments, not an estimate of a year: drugs, skin substitutes and radiation are in them, `gain_cents` is the money that came short, and no share of the plan's money has to be compared first. A shortfall found here is no finding: detection reads no contract, so the Worklist and every state stay as they are.
-+
-+### Clinicians a plan may not have set up
-+
-+A plan that has a clinician wrong on its list refuses their claims until someone calls. `insurer_signs.py` keeps two signs and nothing else, since a wrong alarm costs trust:
-+
-+- `refused`: the plan paid nothing, and its reason or remark speaks of the clinician or the network (`REASONS`, `REMARKS`: B7, 185, 208, 147, 170, 172, 8, 242, 256, N570, N767, N198, N290, N95). A missing referral, the place of the service, the lab's certificate, the doctor who ordered or referred and the practice's own number are none (`NEAR`), even as the remark beside a reason of that list: a B7 with MA120 is about the lab. Neither is a visit the plan pays by a monthly amount (24).
-+- `share`: patients pay `SHARE` (40 percent, `insurer_key.OON_COINSURANCE_SHARE`) of the allowed amount or more on most of a clinician's visits with a plan (`SHARE_LINES` 5, `SHARE_PATIENTS` 3, `MOST` half), and not with the practice's other clinicians there (`OTHERS_LINES` 5, at most `OTHERS_MOST` a quarter). Where they pay it with everyone it is the plan's own benefit.
-+
-+A service refused twice is one service, and a refusal taken back, already paid, or a second insurer's is none; what was left out is counted by reason (`LEFT`). `state_of` gives each sign one state, by the day of the visit, since a plan's list goes by it: `now` (the last refusal is of the newest `RECENT_MONTHS`, 6, and nothing was paid in full since), `some` (other services were paid since, but one code was refused `AGAIN`, 3, times or more, the last time lately, and not paid since), `untold` (long ago, and nothing was paid in full since), `settled` (every refused service was paid later, or something was paid in full since). `ONCE_OR_TWICE` (2) refusals or fewer, none of them lately, are counted, not listed. A service is worth the plan's own price or its price list's, never more than its charge. The part makes no item and changes none: its page reads from the lists what is open for the same claims. `/api/insurers/signs` and `/api/insurers/signs/lines`.
-+
-+### The surgery center
-+
-+The center's own remittances go to another payee and never reach this feed, so everything `insurer_center.py` says is from EMA's Production report: the lines EMA marks as the center's (`CENTERS`) and their postings. The price of a code in a year at an insurer is what that insurer, as the first one, allowed on the payments that still stand (`standing`, `allowed_once`), one service for each patient, day and code however many bills EMA holds for it (`_once`): 5 services or more and 60 percent of them at one amount (`FEW_LINES`, `PRICE_SHARE`). Medicare and most plans pay the second and later procedures of an operation at half, so such a code is read where it was the operation's largest (`_first`, `halved`). Medicare's fee is its published surgery-center fee for the practice's place (`asc_fee`, the tables of the ASC final rule view), or the center's own average charge where that is lower. A percent needs half of an insurer's services compared; a sum in dollars is given only where the practice can negotiate. Insurers under 11 patients are added up by kind. What EMA shows open is told by year, insurer, age (`AGES`, 90 and 365 days) and EMA's own claim status, with up to how much of it patients may already have paid, since EMA does not say whether that was for the center or the surgeon. Each of the center's lines has one use (`USES`), and they add up to EMA's or the part fails (`WrongTotal`). It makes no item. `/api/insurers/center`.
-+
-+### Plans' own names, and the averages by payer and code
-+
-+`insurer_names.py` keeps the name a person gave a plan (`plan_names`, by `plan_key`), a person's work like a contract. The map's pages and Ask show it first, with the kind of plan beside it; the sheet for the insurer never does.
-+
-+`ratebook.py` averages every payment under a payer's name, by code and plan type, with the reason a payment came short of the allowed amount. It is made with the provider tables on both hosts, has no owner's password (`/api/ratebook`), and is the Insurers page's "Average paid by payer and code" (static/rates.js, which also shows where the map is locked or not made; `#rates` opens it).
-+
-+### The map worked out a second time
-+
-+`plans/tools/insurer_map/check_insurer_map.py` works the whole map out again from the raw remittances of a private copy, with none of the map's code: of `remitwatch` it takes only Medicare's published fees and who each clinician is. It writes the rules above down once more in its own words, so a rule that changes here has to change there, and it refuses a map of another `VERSION` than its own. Run it on a copy before a release that touches the map; its README says how.
-+
-+### The versions, and what a new one costs
-+
-+| version | what it stands for | what a new one does |
-+|---|---|---|
-+| `insurer_map.VERSION` ("3") | the map's tables and how they are filled | the tables are dropped, and the server's next cycle analyses once, though nothing new came in. Contracts and names stay |
-+| `detect.DETECT_RULES` ("2.16") | detection's rules | every claim is read again in the next analysis. 2.16: money a payer kept back on the very remittance that paid it is no refund owed, and an EMA line's allowed amount is one answer's |
-+| `ema_ledger.KEEP_RULE` ("6") | the summaries the store keeps of EMA's postings | they are made once more from the posting ledger in the next cycle (`_ledger_changed`): a minute or less on a year and a half of postings |
+ A payer can pay a claim and withhold the same money at once, by an adjustment of the whole payment (PLB J1 or FB above zero, `ema_checks.KEPT_PLB`). EMA posts the payment and never the withholding, so the claim shows a credit, and until `DETECT_RULES` 2.16 an item asked for a refund nobody is owed. `kept_on_checks` reads such money from the remittances. It is a claim's own where the adjustment names the claim, where the whole check was withheld, or where one claim alone was paid there; anything else proves nothing and is only counted. A balance carried forward before, or given back since, is not money kept. The analysis keeps the reading in meta `states:kept_on_checks` before it decides the states, because the dashboard's copy holds only the items' own bills. The states then read it as they read a recoupment (WO, 72), never as more than that payer paid too much (`states.kept_here`), and the item says to post it in EMA and to refund nothing. What is owed back in truth stays on the list.
  
- ## Detection
- 
-@@ -141,6 +208,22 @@
- 
- `modmed.py` reads the visit note behind a flagged claim from ModMed EMA's ONC-certified FHIR R4 API, so an appeal packet is built from it as from an uploaded note (`notes.build_from_note`, through `api._store_packet`, which keeps the packet in the store or, serverless, in the state folder). Sign-in is SMART Backend Services: a client assertion signed with the practice's own key (ES384 by default, RS384 for RSA; `MODMED_PRIVATE_KEY`, public half at `/.well-known/jwks.json`), or a client secret with an x-api-key where ModMed issued those; the token endpoint comes from the server's discovery document, the assertion's audience is the token URL and, if refused, the FHIR base. Tokens are reused until a minute before expiry and renewed once on a 401; 429 and 5xx answers are retried as the server asks; the bearer token goes only to the FHIR host (and to export files that say they need it). Matching (`find_note`, as its docstring says): the patient by EMA's own patient ID from the claim's EMA rows, then the medical record number on the 835, and only when those find nobody the patients with the claim's name; a patient whose family name disagrees is never a candidate. A note is attached by itself only when exactly one patient is identified by two of the claim's identifiers that agree (EMA's patient ID or the record number, with the full name); a name alone, or a name and a date, comes back `ambiguous` for a person, and so do two patients when names are off (no candidates then: the note is attached by hand). The member ID is not used: a payer can give one to a whole family, and the 835 carries no birth date. Then the current, signed notes for the date of service (tied to a visit that day, or carrying that day as their clinical date, or written that day); a later note that names no visit, a document that is not a clinical note, or a file that does not read is offered to a person only (`pick_only`); more than one: the rendering clinician's by NPI, then a progress note before other kinds, else the person picks. With names on (`reveal`), each candidate carries the patient's name, birth date and identifiers and its group (`patient_n`), and the answer says which identifiers agreed (`identified_by`). A search the server refuses falls to a simpler form; an app ModMed allows only exports gets the same lookups over a Bulk FHIR export (`ExportSource`), kept for half an hour so a batch takes one. Routes: `POST /api/appeals/from_ema` (one finding; `document_id` to pick; `skip_if_packet` for the batch), `GET /api/appeals/ema_queue` (open "Appeal with the visit note" items inside their windows without a packet, soonest first), `POST /api/modmed/test` (the step-by-step check for /setup, no patient data in it), `GET /.well-known/jwks.json` (public). CLI: `modmed-key`, `modmed-check`, `prepare-appeals`. Read only. Tests: `tests/test_modmed.py` against `tests/fake_modmed.py`, a stand-in sign-in server and FHIR API.
- 
-+## EMA's postings: what a line was allowed
-+
-+`ema_ledger.py` sums EMA's Production report up into one row a claim line (`ema_lines`). EMA writes an answer's allowed amount on every row it posts of that answer: the payment, the contractual write-down, the deductible. Until `KEEP_RULE` 6 the column `ema_lines.allowed` was one payer's rows added up, so a payment posted in three rows read three times too high. It is one answer's now (`allowed_standing`, `_allowed_amounts`):
-+
-+- the rows of a day that name one amount are one answer;
-+- an amount below zero takes back the newest answer of that amount that still stands, and an amount posted again on the row that takes the last of the payer's money back is taken back too;
-+- a payer that answers again replaces what it said before;
-+- a line of two or more units can have an answer for each: they are added while the line's charge holds them;
-+- of two payers the larger counts, never the two added.
-+
-+`ema_line_payments` is as it was: one row for each check, day and payer, with the allowed amounts of the rows posted under it added up and how many those were (`rows`); the surgery center's reader allows for that (`insurer_center.allowed_once`). Detection sizes a denial only EMA shows (`ema_checks.ema_denials`) by the payer's own posting first and by the line's amount where there is none, where the old sum could make such an item worth its whole charge.
-+
-+### Money a payer kept on the remittance that paid it
-+
-+A payer can pay a claim and withhold the same money at once, by an adjustment of the whole payment (PLB J1 or FB above zero, `ema_checks.KEPT_PLB`). EMA posts the payment and never the withholding, so the claim shows a credit, and until `DETECT_RULES` 2.16 an item asked for a refund nobody is owed. `kept_on_checks` reads such money from the remittances. It is a claim's own where the adjustment names the claim, where the whole check was withheld, or where one claim alone was paid there; anything else proves nothing and is only counted. A balance carried forward before, or given back since, is not money kept. The analysis keeps the reading in meta `states:kept_on_checks` before it decides the states, because the dashboard's copy holds only the items' own bills. The states then read it as they read a recoupment (WO, 72), never as more than that payer paid too much (`states.kept_here`), and the item says to post it in EMA and to refund nothing. What is owed back in truth stays on the list.
++The payments never posted read it too: of two payments of the same lines, one that was kept on its own remittance is nothing to refund (`kept_back`). So does the weekly self-audit (`selfcheck._takebacks_in_credits`): it says how much of the credits is money the payer took back or kept that EMA never posted (`not_owed_n`, `not_owed_cents`), a posting to fix, and runs no 60 days on it. What no remittance ties to a claim is counted in the account of the adjustments (`plb`: `loose_n`, `loose_cents`).
 +
  ## The A/R note reader
  
  `note_reader.py` reads the billing notes of EMA's A/R report into fixed facts (the owner's decision of Dec 2, 2026). The
+@@ -443,7 +445,7 @@
+ 
+ Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
+ 
+-The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting and a later procedure held to the payer's own share of its rate, 5 since takebacks judged by what came back for them, a second payer's denial counted beside the first payer's money, a second lesion denied as a copy counted as detection counts it, a denied service read where it was paid, billed again or withdrawn since, a claim never answered dated and waited for as detection dates its item, checks of money to post judged as one payer's, a second payer's share EMA wrote off counted, with a next payer's $0 answer and what the last analysis could not check of its lines counted apart, and an item holding only the money it is about, 6 since a short payment counted from $1, a payment cut in part as bundled, a share the first payer put wholly on the patient that a second payer on file never answered, and a takeback read by the later of the payer's dispute window and its claim's own, 7 since a share the first payer put wholly on the patient counted where the second payer is a Medicaid plan (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out, each with the `audit_version` that counted it: `selfcheck.rules_changed` finds where two measured weeks side by side were counted by different rules, and Results' strip and Ask say so) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and with its turn too where its category does not say it (`bill|date|code|denials|next`: EMA's own write-off of a second payer's denial), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
++The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting and a later procedure held to the payer's own share of its rate, 5 since takebacks judged by what came back for them, a second payer's denial counted beside the first payer's money, a second lesion denied as a copy counted as detection counts it, a denied service read where it was paid, billed again or withdrawn since, a claim never answered dated and waited for as detection dates its item, checks of money to post judged as one payer's, a second payer's share EMA wrote off counted, with a next payer's $0 answer and what the last analysis could not check of its lines counted apart, and an item holding only the money it is about, 6 since a short payment counted from $1, a payment cut in part as bundled, a share the first payer put wholly on the patient that a second payer on file never answered, and a takeback read by the later of the payer's dispute window and its claim's own, 7 since a share the first payer put wholly on the patient counted where the second payer is a Medicaid plan, 8 since a service EMA wrote off by itself read with one answer's allowed amount, where the ledger had added it up once for each row EMA posted (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out, each with the `audit_version` that counted it: `selfcheck.rules_changed` finds where two measured weeks side by side were counted by different rules, and Results' strip and Ask say so) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and with its turn too where its category does not say it (`bill|date|code|denials|next`: EMA's own write-off of a second payer's denial), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
+ 
+ Rules that keep the two modes equal: a file keeps its own name and date when it is ingested, the most common rate of a group does not depend on the order files were read in (`usual_amount`), and when a payer sends the same payment twice the copy from the newer file wins.
+ 
 diff --git a/README.md b/README.md
-index 07e44e95db4ae4ef5dc0417a1878a5e430b55f59..cb285140490d693b3a9830471a99d87a35a64ff6 100644
+index cb285140490d693b3a9830471a99d87a35a64ff6..53ead1dcc23f73f70a9cd3dd644b8584ab1733ad 100644
 --- a/README.md
 +++ b/README.md
-@@ -18,8 +18,12 @@
- | Worklist | Every item from the four claim tabs in one list, on the same page. Opening one says what happened, what to do, what you need and the date it must be done by; "Mark sent and open the next" walks the list (an item someone has to decide also offers "Let go and open the next"), the claim's details, the note-based appeal builder and the technical detail are folded below. Statuses: To do, Started, Sent, Paid (set by itself when a later remittance pays), Lost, Let go. The owner's work comes after every claim, whatever the order, under "For the owner": a contract question (a payer's routine lower rate, a fee schedule loaded late, a commercial or Medicare Advantage rate below Medicare, a clinician paid at a level of their own, a charge below what a payer allows, a routine multiple-procedure cut, denials EMA posts as contractual) or a payment vendor's fees. No biller can appeal those claim by claim: the owner settles each once with the payer or the vendor. The counts at the top are the billers' items; the owner's open questions (Work now and Waiting) are one count of their own beside them, and a click lists them alone |
- | Bigger wins | Money fixed once and collected on every later claim: each insurer's prices against Medicare's fee (the Insurers page's own figures, added up by insurer), what changes on January 1, 2027, denial causes that keep coming back and who fixes them, fees set below what a payer allows, payment-vendor fees. Each panel leads with its next step; the explanation is behind "Why" |
+@@ -20,7 +20,7 @@
  | Data | A checklist of what makes the numbers untrustworthy and who fixes it, then the feed, the missing remittance weeks and the EMA weeks the charge exports miss |
--| Rates | What each insurer allows per unit of each code and what the practice actually collects, by payer and plan type (PPO, HMO, Medicare Advantage, Medicaid and the rest), searchable by code, insurer and plan. Collected is the insurer's payment plus the patient's share; when it falls short of the allowed amount the tab gives the reason the remittance names (Medicare's sequestration and quality adjustments, other named reductions) and counts in red what came up short with no reason given. Each row shows this year's median allowed and that as a share of what Medicare Part B allowed for the code. Every remittance line is counted once, in the table or in the reason it was left out, and the counts add up to the store's lines and paid dollars to the cent (rebuilt with the provider tables) |
--| Insurers (owner only) | What each insurer and each of its plans pays for every code, read from its own payments at full price, with physicians apart from PAs and NPs and the office apart from a facility, beside Medicare's published fee and the middle of the practice's other insurers. Each plan shows its percent of Medicare's fee, what the last 12 months' services would allow at Medicare's fee (or at any percent of it, at the middle of your other insurers, or at one plan's prices), the codes that make most of the money, the prices that moved since last year and its short payments still open. A plan opens down to one clinician at one office and to the payments behind a price. A meeting sheet prints in two halves: one to hand to the insurer, which never names another insurer or a clinician, and one for you only. A plan with fewer than 11 patients is added up with others and never named. Opens with the owner's password |
-+| Insurers (owner only) | What each insurer and each of its plans pays for every code, read from its own payments at full price, with physicians apart from PAs and NPs and the office apart from a facility, beside Medicare's published fee and the middle of the practice's other insurers. Where a price moved inside the year, the price shown is the one since, with the month and the price before. Each plan shows its percent of Medicare's fee, what the last 12 months' services would allow at another price (Medicare's fee or any percent of it, the middle of your other insurers, one plan's prices, or your contract's), the codes that make most of the money, the prices that moved since last year and its short payments still open. A plan opens down to one clinician at one office and to the payments behind a price, and a person can give it the name the practice uses for it. A meeting sheet prints in two halves: one to hand to the insurer, which never names another insurer or a clinician, and one for you only. A plan with fewer than 11 patients is added up with others and never named. Opens with the owner's password, on the server's site. The buttons over the list open its other pages, below |
-+| Insurers: your contracts | The fees an insurer agreed to, kept from its fee schedule (a CSV, an Excel file, a PDF that holds text, or rows pasted in) or as a percent of Medicare's fee, for one plan, for one price list or for every plan of one kind at an insurer. The page shows how the file was read before anything is saved, and a contract is a draft until a person presses "Use this contract". Each payment that a price can be read on is then held to the fee of its own day: as agreed, less or more, code by code, with the money it was short and the payments behind it. It is a check to take to the insurer: nothing on the Worklist changes by it |
-+| Insurers: price changes | The prices that moved in the last 12 months, each with its month, the price before and since, the payments on each side and what a year of the services comes to at the new price less the old one, the largest first. Cuts and rises stand apart, and so do changes by the same percent as Medicare's own fee. Under them the plans that began to pay in the last three months, each perhaps a plan you know under a new name |
-+| Insurers: clinicians not set up | The signs that a plan does not have one of your clinicians on its list for an office: services it paid nothing for with a reason about the clinician or the network, and patients who pay 40% or more with one clinician and not with the others. Each says whether it still happens, what the services were worth at the plan's own price, which payments show it and what to ask the plan. Only the plan can say whether it is so |
-+| Insurers: surgery center | What each insurer allows the practice's surgery center for each procedure, against Medicare's published surgery-center fee, and what EMA shows open there by year, insurer, age and claim status. All of it is from EMA's Production report: the center's own remittances go to another payee and are not in the feed, so the page says what it cannot tell |
-+| Insurers: average paid by payer and code | What each insurer allows per unit of each code and what the practice actually collects, by payer and plan type (PPO, HMO, Medicare Advantage, Medicaid and the rest), searchable by code, insurer and plan. Collected is the insurer's payment plus the patient's share; when it falls short of the allowed amount the page gives the reason the remittance names (Medicare's sequestration and quality adjustments, other named reductions) and counts in red what came up short with no reason given. Each row shows this year's median allowed and that as a share of what Medicare Part B allowed for the code. Every remittance line is counted once, in the table or in the reason it was left out, and the counts add up to the store's lines and paid dollars to the cent (rebuilt with the provider tables). It was the Rates tab: everyone signed in may read it, with no owner's password, on both sites |
- | Providers | What each clinician is doing, read from the same remittances: clinic days, patients seen per clinic day and per week (by office state where the practice works in more than one), new patients, the size of each panel and how many of last year's patients came back (established patients apart from first-time ones), visit levels on visits with no procedure, biopsy rates within Medicare and within everyone else, how often a first biopsy led to a skin cancer treated here, what a visit is allowed, and how many patients treated for a skin cancer have not been seen for a year. A second panel covers recent weeks from the EMA charge exports and will not count a day until that clinician's bills for it can exist. Weeks in which a payer's remittances went missing are flagged. The tab can be kept for the owner behind a second password typed into it (`REMITWATCH_OWNER_PASSWORD`) |
- | Who and what | Any finding family broken down by provider, payer, plan, billed code, billed-to-paid pair, modifier, place of service, location, diagnosis, month and more, one or two at a time, with the number of lines billed beside each count so a rate is always shown. Open is what can still be asked for, Expired beside it is past every date to ask for it, and what is done or accepted is in neither; a click on a figure lists its items |
- | Alerts | Ramp, slow climb, restart after a quiet period, new behavior, one provider singled out, rate cuts, new reason codes, deadlines, stopped feed, and a big change in one run (on top of every page until acknowledged). By email and optional webhook, with no patient data |
-@@ -34,7 +38,7 @@
- | Hide a reason for a payer | One click takes a reason a payer never pays (a modifier 57 visit at some payers) off every list, now and after each analysis; "Show again" undoes it |
- | A code not pursued from any payer | The owner's rule (Dec 1, 2026: code 77600 is never pursued). On the Write-off policy page the owner types the code and why, sees what it lets go, and types the count back (the owner's password where the site has one). Every open item wholly on the code, from any payer, goes to Let go with the owner's words, now and after each analysis; a claim that holds other codes too stays listed for them, without that code's money, and one let go that later holds another code's money is listed again; the owner's contract questions leave the code out of their codes and dollars; money owed back (a credit balance, a refund, a payment to post) stays listed. What it lets go is counted on its own line, "Not pursued by the owner's rule", never as given up or lost. "Pursue it again", or Show again in the Hidden list, undoes it |
- | Skin substitute label | Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code (first on the Work row's second line, "Skin sub" beside the amount on a phone card, the item's panel, Find a claim, Results' item lists, the Write-off policy page's items, the Data tab's lists, an archived item, and a column of the Work export): its own code is a skin substitute product (HCPCS Q4100 to Q4999 or A2000 to A2999) or an application code (15271 to 15278, or a surgery center's C5271 to C5278), or, for a whole-claim item or a rate pattern, any code it stands for is. The words on hover follow the work: a refund owed or a payment to post is worked as usual, a bill with other services beside the skin substitute is still worth chasing, any other item is a special case to check before working it. The label is only a label: the item is ordinary work, in Work now while inside its windows, and the biller chooses whether to work it or let it go. The owner's decision of Nov 29, 2026 |
--| Ask about the data | An Ask button at the bottom right of every screen opens a question box that follows you from screen to screen and knows which one you are on: ask in plain English ("How much is in Work now for radiation?", "Which payers have the most denied dollars this month?") and get a short answer, about the Worklist and Today, one item as its panel shows it, the Data tab and the Alerts page, a payer's rules and the Faxes page, each clinician's production and collections (for everyone signed in: Ask is not locked to the owner, though the Providers tab keeps its password), what payers pay (the Rates tab, the Contracts table, Bigger wins), what each insurer and plan pays for each code with the payments behind a price (the Insurers page, for everyone signed in as well), the analysis pages' counts, Fees & takebacks, the Write-off policy page, the practice's collections and A/R, what RemitWatch's work has brought back with every item by its state and the spot checks (the Results tab), or the pages no other tool reads (the Progress tab, the Data tab's panels, the appeal-everything batch, Listed by mistake, the team's week, the Calculator), or ask for a report or a summary (Word, Excel, CSV or PDF) and download it from the answer: the server writes its tables from the same figures, an insurer's meeting sheet and one table of every plan's prices included. The answer comes from the dashboard's own counts and lists, so it matches the pages; Ask decides and changes nothing. Where no page has the figure, Ask writes its own read-only query over the store (production by clinician or office, collections over time, an insurer's payments, anything the data holds) and says the figure was worked out from the data. It reads what the person asking may see on the pages, patients' names only where the site shows them, and the question and answer are never logged. It runs where `ANTHROPIC_API_KEY` is set (the practice's business associate agreement with Anthropic covers it), with `claude-sonnet-5-5` at medium effort by default (`REMITWATCH_CHAT_MODEL`, `REMITWATCH_CHAT_EFFORT`); `REMITWATCH_CHAT=0` turns it off. The owner's decision of Dec 7, 2026 |
-+| Ask about the data | An Ask button at the bottom right of every screen opens a question box that follows you from screen to screen and knows which one you are on: ask in plain English ("How much is in Work now for radiation?", "Which payers have the most denied dollars this month?") and get a short answer, about the Worklist and Today, one item as its panel shows it, the Data tab and the Alerts page, a payer's rules and the Faxes page, each clinician's production and collections (for everyone signed in: Ask is not locked to the owner, though the Providers tab keeps its password), what payers pay (the averages by payer and code, the Contracts table, Bigger wins), what each insurer and plan pays for each code with the payments behind a price (the Insurers page, for everyone signed in as well), the analysis pages' counts, Fees & takebacks, the Write-off policy page, the practice's collections and A/R, what RemitWatch's work has brought back with every item by its state and the spot checks (the Results tab), or the pages no other tool reads (the Progress tab, the Data tab's panels, the appeal-everything batch, Listed by mistake, the team's week, the Calculator), or ask for a report or a summary (Word, Excel, CSV or PDF) and download it from the answer: the server writes its tables from the same figures, an insurer's meeting sheet and one table of every plan's prices included. The answer comes from the dashboard's own counts and lists, so it matches the pages; Ask decides and changes nothing. Where no page has the figure, Ask writes its own read-only query over the store (production by clinician or office, collections over time, an insurer's payments, anything the data holds) and says the figure was worked out from the data. It reads what the person asking may see on the pages, patients' names only where the site shows them, and the question and answer are never logged. It runs where `ANTHROPIC_API_KEY` is set (the practice's business associate agreement with Anthropic covers it), with `claude-sonnet-5-5` at medium effort by default (`REMITWATCH_CHAT_MODEL`, `REMITWATCH_CHAT_EFFORT`); `REMITWATCH_CHAT=0` turns it off. The owner's decision of Dec 7, 2026 |
- | Skin substitutes and radiation apart | Under Work now on Today, one line splits it by service: without skin substitutes and radiation, radiation, and skin substitutes, each a link to its own list, in whole dollars that add up to the figure shown, with the exact cents on hover. The owner's line shows its parts too. The Worklist has a Service filter (under Filters), carried on its counts, its export and Appeal everything appealable, and both exports have a Service column. An item's service comes from its codes: skin substitutes by the Skin substitute label's own rule, radiation for a CPT code that starts with 77 or HCPCS G6001 to G6017, 0394T or 0395T. It is a label only: the items stay on the lists and are worked like any other. An item saved before the label shows as "Not labeled yet" until the next analysis. The owner's goal of Dec 5, 2026 |
- | Flags and the likeliest wins | Today and the Worklist open on "Most likely to win": money already received first (a payment EMA has not posted, a second payer that paid what was billed), then each item by its payer's record of paying that kind of work, weighed by how many past cases the record rests on (95 paid of 100 ranks above 2 of 2), then the dollars, then the day it is due. Each row says its chance in words ("Paid 9 times in 10", "Money received"), the basis on hover. An item a biller should not open first carries a red box in words: SKIN SUB (skin substitutes are often unpaid and some are under payer audit), 77600 RADIATION (UnitedHealthcare does not pay it) and RADIATION, and BILL THE PATIENT (the bill goes to the patient in EMA). Flagged items come after every other one, stay in Work now and every count, and each carries one button that takes it off the list as a person's decision, with Undo: Let go with the flag's reason, or Billed the patient. Today's "Hide flagged" hides them in one press and says how many and how much (kept in the browser and the link); the Worklist's Flags filter shows them, hides them or shows one kind, with each count, carried on its counts, its export (a Flags column) and Appeal everything appealable. "Most likely money first" (dollars times the rate) stays in the Order menu. The owner's orders of Dec 8, 2026 |
- | Skin substitutes, not pursued (off unless the owner turns it on) | The owner's policy of Nov 28, 2026, off by default since Nov 29, 2026. Turned on by the owner (with the owner's password, on the Write-off policy page; the next analysis applies it), denials, short payments and rate patterns on skin substitute products, and on their application codes billed with a product on the same bill and day, leave Work now and Today's plan: they are a group of their own on the Work page with their count and dollars, and count as let go by the owner's policy, never as given up or lost. Credits, refunds, takebacks and items a person decided or worked, in RemitWatch or in EMA, stay where they are. Off, nothing is set aside and the Write-off policy page says so |
-@@ -197,15 +201,16 @@
-   mistakes.py     "Already worked or paid?": a person's report that an item was listed by mistake (item_reports), its state rule, its undo, the Results tab's Listed by mistake with its patterns and similar items, the hint on items like it, the weekly line and the bundle's counts
-   results.py      the Results tab's figures, by fixed rules and each with the exact items behind it: money recovered through RemitWatch (paid after someone worked the item in RemitWatch; money that came back with no work there is shown apart and never counted as RemitWatch's), lift against similar unworked items, ROI, work done, spot checks, and the scoreboard's weeks since Jan 1, 2026 (items worked, money back, lost to deadlines, given up)
-   practice_collections.py the Results tab's Collections panel: the practice's money by the month EMA posted it and by payer (EMA's Production report), EMA's A/R by age, by who owes it and insurance's by payer group, each report's as-of date, every dollar reconciled to the posting ledger
--  ratebook.py     the Rates tab's rate book: allowed and collected per unit by code, payer and plan, the gap's reason, every line reconciled
-+  ratebook.py     the Insurers page's averages by payer and code: allowed and collected per unit by code, payer and plan, the gap's reason, every line reconciled
-   insurer_map.py  what every insurer and plan pays for each code: the tables behind the Insurers page, made after an analysis on the server, and the limits and words all its parts share
-   insurer_map_read.py the insurer map's readers: every figure of the Insurers page, its meeting sheet and Ask
--  insurer_moves.py a part of the map: prices that moved inside the last months, and plans that began to pay
-+  insurer_moves.py a part of the map: where a price moved inside a year, the prices that moved in the last 12 months, and the plans that began to pay
-   insurer_signs.py a part of the map: the signs that a clinician is not set up with a plan
-   insurer_center.py a part of the map: the surgery center's own fees, from EMA's books
-   insurer_names.py the practice's own names for plans: a person's word, kept apart from the map and through every analysis
-   contracts.py    the practice's contracts with insurers: the prices agreed, read from a file or given as a percent of Medicare's fee, and whether each payment was what was agreed
-   api_contracts.py the endpoints of the contracts on the Insurers page
-+  contract_questions.py the owner's contract questions on the Worklist and Contracts, put together: one row for each price list, opening to its codes
-   activity.py     what each clinician did: who rendered each visit, patients per clinic day, panels, levels, allowed per patient
-   calculator.py   the collections calculator's figures, and the ASC final rule view's (asc_rule)
-   pfs.py          global periods and multiple-procedure indicators from CMS's physician fee schedule file (generated)
-@@ -233,7 +238,7 @@
-   api.py          FastAPI endpoints
-   api_ema.py      the EMA pages' routes: Today's EMA figures, the Data tab's EMA panels, the owner's write-off policy page, the reconcile summary and its CSVs
-   api_results.py  the Results tab's routes: its figures, the exact items behind each, the owner's minutes and costs, the daily spot checks
--  api_insurers.py the Insurers page's routes, behind the owner's password
-+  api_insurers.py the Insurers page's routes and those of the map's parts, behind the owner's password
-   api_uploads.py  the Upload page's large files, sent in pieces that carry on after a break (both hosts), and its checklist of the five EMA exports
-   api_ops.py      the Data tab's panels of what runs by itself (Running on its own, Logs and diagnostics, Store size and memory), the diagnostic bundle, an item's "Why did this change?", reopening an archived claim
-   api_chat.py     Ask: a signed-in person's question about the data, answered by a model that runs the dashboard's own counts and lists (nothing logged, nothing changed), and the documents it makes, whose tables the server writes
-@@ -241,12 +246,12 @@
-   name_mask.py    the patients' names Ask masks in a typed question where the site hides names, learned from the whole store (the names of the bills the archive took too) and kept as keyed hashes in the dashboard's copy; a serverless site whose copy has none waits for the next run
-   ask_status.py   Ask's tools for Today, the Data tab with the banners every page shows, and the Alerts page
-   ask_items.py    Ask's tools for one item as its panel shows it (its next step, history, faxes and way to the payer; what a reason code means), a payer's rules and the Faxes page, and the Providers tab
--  ask_rates.py    Ask's tools for what payers pay (the Rates tab, the Contracts table, Bigger wins) and the analysis pages' counts (Who & what, the Overview, Payers & rates, trends, denial causes)
-+  ask_rates.py    Ask's tools for what payers pay (the averages by payer and code, the Contracts table, Bigger wins) and the analysis pages' counts (Who & what, the Overview, Findings by payer and clinician, trends, denial causes)
-   ask_money.py    Ask's tools for the Fees & takebacks tab and the payments behind it, and the Write-off policy page with the money given up without a decision
-   ask_collections.py Ask's tool for the Results tab's Collections panel: the practice's collections and its A/R by age
-   ask_insurers.py Ask's tool for the Insurers page: what each plan pays, on how many payments, and whether that is under Medicare's fee, who pays the least for a code, the insurer to start with, what changed since the year before, what each clinician is paid at each office and the payments behind a price; and the same views as a document's tables, the meeting sheet's half for the insurer included
-   ask_pages.py    Ask's tool for the pages no other tool reads: the Progress tab, the Data tab's What is loaded, EMA panels and missing remittance weeks, the Faxes page's appeal-everything batch, Listed by mistake, the team's week, the visit notes appeals wait for, and the Calculator with Medicare's ASC rates
--  static/         dashboard (index.html, today.js, desk.js, features.js, claim.js, faxes.js, providers.js, chat.js for Ask, rates.js for the Rates tab, insurers.js for the Insurers page with insurer_moves.js, insurer_signs.js, insurer_center.js and contracts.js for its other pages, results.js for the Results tab, data.js for the Data tab, ops.js for its panels of what runs by itself, policy.js for the owner's write-off policy page, calc*.js, lab*.js, asc*.js), the setup checklist (setup.html), the Upload page (upload.html, upload.js), the shell all three share (shell.js: the places, the health pill, the theme, Search and go to) and the big-change banner all three show (swing.js); one stylesheet (rw.css), the Inter font (fonts/), the icon sprite (icons.svg) and the brand mark (brand/), all described in docs/DESIGN.md; no build step
-+  static/         dashboard (index.html, today.js, desk.js, features.js, claim.js, faxes.js, providers.js, chat.js for Ask, insurers.js for the Insurers page with insurer_moves.js, insurer_signs.js, insurer_center.js, contracts.js and rates.js (the averages) for its other pages, results.js for the Results tab, data.js for the Data tab, ops.js for its panels of what runs by itself, policy.js for the owner's write-off policy page, calc*.js, lab*.js, asc*.js), the setup checklist (setup.html), the Upload page (upload.html, upload.js), the shell all three share (shell.js: the places, the health pill, the theme, Search and go to) and the big-change banner all three show (swing.js); one stylesheet (rw.css), the Inter font (fonts/), the icon sprite (icons.svg) and the brand mark (brand/), all described in docs/DESIGN.md; no build step
-   cli.py          cycle | weekly | sync | ingest-835 | ingest-ema | link | detect | activity | alerts | ema-reports | stats | serve | oauth | modmed-key | modmed-check | prepare-appeals | send-appeals | fax-cycle | import-cloud | compare-cloud | accept-store | backup | diagnose | self-audit | archive | archive-restore
- api/index.py      Vercel entry point
- vercel.json       one function behind every address, one daily schedule (the fax line at 15:43 UTC); no analysis runs there on a schedule
+ | Insurers (owner only) | What each insurer and each of its plans pays for every code, read from its own payments at full price, with physicians apart from PAs and NPs and the office apart from a facility, beside Medicare's published fee and the middle of the practice's other insurers. Where a price moved inside the year, the price shown is the one since, with the month and the price before. Each plan shows its percent of Medicare's fee, what the last 12 months' services would allow at another price (Medicare's fee or any percent of it, the middle of your other insurers, one plan's prices, or your contract's), the codes that make most of the money, the prices that moved since last year and its short payments still open. A plan opens down to one clinician at one office and to the payments behind a price, and a person can give it the name the practice uses for it. A meeting sheet prints in two halves: one to hand to the insurer, which never names another insurer or a clinician, and one for you only. A plan with fewer than 11 patients is added up with others and never named. Opens with the owner's password, on the server's site. The buttons over the list open its other pages, below |
+ | Insurers: your contracts | The fees an insurer agreed to, kept from its fee schedule (a CSV, an Excel file, a PDF that holds text, or rows pasted in) or as a percent of Medicare's fee, for one plan, for one price list or for every plan of one kind at an insurer. The page shows how the file was read before anything is saved, and a contract is a draft until a person presses "Use this contract". Each payment that a price can be read on is then held to the fee of its own day: as agreed, less or more, code by code, with the money it was short and the payments behind it. It is a check to take to the insurer: nothing on the Worklist changes by it |
+-| Insurers: price changes | The prices that moved in the last 12 months, each with its month, the price before and since, the payments on each side and what a year of the services comes to at the new price less the old one, the largest first. Cuts and rises stand apart, and so do changes by the same percent as Medicare's own fee. Under them the plans that began to pay in the last three months, each perhaps a plan you know under a new name |
++| Insurers: price changes | The prices that moved in the last 12 months, each with its month, the price before and since, how many payments since, the change beside Medicare's own and what a year of the services comes to at the new price less the old one, the largest first. Cuts and rises stand apart, and so do changes by the same percent as Medicare's own fee, and drugs, skin substitutes and radiation. Under them the plans that began to pay in the last three months, each perhaps a plan you know under a new name |
+ | Insurers: clinicians not set up | The signs that a plan does not have one of your clinicians on its list for an office: services it paid nothing for with a reason about the clinician or the network, and patients who pay 40% or more with one clinician and not with the others. Each says whether it still happens, what the services were worth at the plan's own price, which payments show it and what to ask the plan. Only the plan can say whether it is so |
+ | Insurers: surgery center | What each insurer allows the practice's surgery center for each procedure, against Medicare's published surgery-center fee, and what EMA shows open there by year, insurer, age and claim status. All of it is from EMA's Production report: the center's own remittances go to another payee and are not in the feed, so the page says what it cannot tell |
+ | Insurers: average paid by payer and code | What each insurer allows per unit of each code and what the practice actually collects, by payer and plan type (PPO, HMO, Medicare Advantage, Medicaid and the rest), searchable by code, insurer and plan. Collected is the insurer's payment plus the patient's share; when it falls short of the allowed amount the page gives the reason the remittance names (Medicare's sequestration and quality adjustments, other named reductions) and counts in red what came up short with no reason given. Each row shows this year's median allowed and that as a share of what Medicare Part B allowed for the code. Every remittance line is counted once, in the table or in the reason it was left out, and the counts add up to the store's lines and paid dollars to the cent (rebuilt with the provider tables). It was the Rates tab: everyone signed in may read it, with no owner's password, on both sites |
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index e92447a3634259ebf884b8769f4bf27d98b1aa5a..f6a1d24da2f19ac4c813cd977dbda6cdad5c31f0 100644
+index 0038b56873bb6b7f703e006d05693e7051a760d0..4bb21e0df1f3a9c9a8907cc460189eebcaea099a 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -985,6 +985,17 @@
- another check of the payer, or an 835 with no trace whose claims RemitWatch no longer finds in EMA. Then the person
- closes it.
+@@ -996,6 +996,10 @@
+ the payer's notice says that the money was for another claim, post it on that claim instead: this claim's credit is then owed back. Money that
+ is really owed back is still listed as a refund.
  
-+### A credit that is not owed back: money the payer kept on the spot (Dec 24, 2026)
-+
-+A payer can pay a claim and keep the same money at once, for an adjustment of the whole payment. The remittance shows it as a line of its own
-+(J1 or FB), outside the claims. EMA posts the payment and not what was kept, so the claim shows a credit, and it looks as if a refund were
-+owed. Where the remittance shows whose money was kept (the line names the claim, the whole check was kept, or no other claim was paid on it),
-+the item now says "Posting problem in EMA" and "Nothing is owed back: do not refund it."
-+
-+What to do: post the amount as a negative payment on the claim, under the check that paid it, and look at the line's balance afterwards. If
-+the payer's notice says that the money was for another claim, post it on that claim instead: this claim's credit is then owed back. Money that
-+is really owed back is still listed as a refund.
++The weekly check on Results reads it the same way. Its row "Credits to refund or fix" says how much of it is "money the payer took back or
++kept that EMA never posted: a posting to fix in EMA". And where a payer paid the same services twice and kept one of the two payments on the
++spot, no refund is listed for it any more.
 +
  ### Skin substitutes (the label, and the owner's policy)
  
  Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
-@@ -2123,6 +2134,10 @@
- - The counts at the top of a list (Work now, Closes in 7 days, Waiting, the kinds of work, the red numbers on the tabs)
-   are the billers' items. The owner's open questions (Work now and Waiting) are one count of their own beside them, and a
-   click lists them alone. "By payer, most money first" ranks the payers by the billers' money.
-+- The questions about prices under Medicare's fee stand together (Dec 24, 2026): one row for each price list of an insurer, with
-+  its codes and its dollars, because each is one talk with the insurer and not one for each code. Press the row for its codes, and
-+  "See its prices" for the plan's page on Insurers. Every item, count and total is as before, and a search or a filter still finds
-+  each one.
- - Every figure of money a biller can recover or of money at risk leaves them out: Today's strip and plan, the weekly
-   email, the deadline alert, the Overview's appealable and due money, Progress, and Results' Work now, Waiting, at risk
-   and lost to deadlines. Each says them once, on a line of their own: "Contract questions for the owner: N, $X". A
-@@ -2155,7 +2170,7 @@
+@@ -2186,7 +2190,7 @@
+ the list open its other pages, and each has a part of its own below:
  
- **Who can see it.** The tab compares named clinicians. By default everyone with the dashboard login sees it. To keep it for the owner, set `REMITWATCH_OWNER_PASSWORD` (12 or more plain letters and digits, different from the dashboard password). After that:
+ - **Your contracts**: the prices an insurer agreed to, and every payment checked against them.
+-- **Price changes**: the prices that moved in the last 12 months, and the plans that are new.
++- **Price changes and new plans**: the prices that moved in the last 12 months, and the plans that began to pay in the last three.
+ - **Clinicians not set up**: the signs that a plan has one of your clinicians wrong on its list.
+ - **Surgery center**: what each insurer allows the center, and what EMA shows open there. The button is there only where EMA's books
+   hold a bill of the center.
+@@ -2308,7 +2312,8 @@
+ - "Short" means under the fee on file. Look at the paper first: the insurer may have sent new fees since, or the contract may have a
+   rule that a list of fees does not show.
+ - A second procedure of the day is usually paid at about half. Those payments are counted beside the check ("3 more payments were for a
+-  procedure done beside another one that day"), never as short.
++  procedure done beside another one that day"), never as short. Where the plan pays about half for the procedure alone too, that is its
++  price, and those payments are short.
+ - Nothing is said of a code without a fee. "Codes it has no fee for" lists them.
+ - What was paid over a fee is shown apart. It is never taken off what was short.
+ - The check makes no item on the Worklist and changes none. The Worklist goes by what the insurer usually pays, so a payment can be under
+@@ -2330,26 +2335,33 @@
  
--- The Providers tab and the Insurers tab show a box asking for the owner's password. Nothing from those tabs is sent to the browser until the right one is typed, in either of them.
-+- The Providers tab and the Insurers tab show a box asking for the owner's password. Nothing it guards is sent to the browser until the right one is typed, in either of them. One page of Insurers is not behind it: "Average paid by payer and code" stands under the box, open to everyone signed in.
- - The password is kept in that page's memory only. Pressing Lock (on the tab, or "Lock" in the page header from any tab; it closes the Providers, Insurers and Calculator tabs), leaving the page, reloading or closing it, or half an hour without use closes it again. Press Lock before leaving a shared computer, and answer "never" if the browser offers to save the password.
- - Everyone keeps the same login, so nobody is signed out or switched, and every other tab works as before.
- - On Who and what and on Contracts, the number of lines billed (and the rate worked out from it) is left out wherever it would show how busy one clinician is: by provider, and in any other row that is three quarters or more one clinician's lines, such as a provider type or a code only one clinician bills. They show once the Providers tab has been opened on that page.
-@@ -2164,10 +2179,18 @@
- - What it is not: encryption. It keeps the figures off the dashboard for people who have only the dashboard login. Anyone who can open the site's state folder in Dropbox, the remittance files themselves, or the host's settings is outside it. Keep the state folder where staff cannot open it, and have the owner enter the password in the host's settings personally.
- - A weak owner password is not ignored: the figures stay closed to everyone until it is fixed, and `/setup` says why.
+ ### Price changes and new plans, on the Insurers tab
  
--### The Insurers tab (owner only)
-+### The Insurers tab
+-A price is what the insurer allowed for one unit of a code. The page lists each price that moved in the last 12 months: since which month of
+-service, what it was before and what it is now, on how many payments, and what a year of those services comes to at the new price less the
+-old one. The plans of one price list that moved together are one row. Price cuts and rises are apart. So are the prices that moved by the
+-same percent as Medicare's own fee: they follow Medicare's yearly change.
++A price is what the insurer allowed for one unit of a code. Press "Price changes and new plans" over the list. The page lists each price
++that moved in the last 12 months: before and after, the change beside what Medicare's own fee did, since which month of service, on how many
++payments since, and what a year of those services comes to at the new price less the old one. The plans of one price list that moved
++together are one row. The page has five parts:
++
++- **Paid less than before**, the largest change in dollars first.
++- **Paid more than before.**
++- **Moved as Medicare's fee did**: by the same percent as Medicare's fee from one year to the next. Nothing to do.
++- **Drugs, skin substitutes and radiation**, apart: drugs and skin substitutes are priced by the product.
++- **New plans** (below).
  
- What every insurer pays you, plan by plan and code by code, from its own remittances. It opens with the owner's password, like
--Providers: it holds your prices with each insurer and what each clinician is paid. It is on the server's site only.
-+Providers: it holds your prices with each insurer and what each clinician is paid. It is on the server's site only. The buttons over
-+the list open its other pages, and each has a part of its own below:
-+
-+- **Your contracts**: the prices an insurer agreed to, and every payment checked against them.
-+- **Price changes**: the prices that moved in the last 12 months, and the plans that are new.
-+- **Clinicians not set up**: the signs that a plan has one of your clinicians wrong on its list.
-+- **Surgery center**: what each insurer allows the center, and what EMA shows open there. The button is there only where EMA's books
-+  hold a bill of the center.
-+- **Average paid by payer and code**: the figures of the old Rates tab. Everyone signed in can open it, on both sites.
+ **What counts as a change.** At least 5 payments at full price on each side of a day, at least 60% of each side at one amount, the two
+ amounts more than 1% apart, and no more than one payment in 10 on the wrong side. Two prices paid side by side all year are no change. The
+-remittances show that the amount changed. They do not show why, so the page never says that the insurer changed your contract.
++remittances show that the amount changed. They do not show why, so the page never says that the insurer changed your contract. Under 20
++payments since, the row asks "few: a change, or a mistake?": look at the payments first.
  
- **What to do with it.** The first box names the insurer to start with: its commercial plans together, or its Medicare Advantage
- ones, since that is what a contract covers. It says what they are worth and which plan holds the largest part. Open that plan, read
-@@ -2182,7 +2205,8 @@
-   from PAs and NPs and the office apart from a facility. It is compared when at least 5 payments back it and at least 60% of them
-   are the same amount: a payer pays one fee for a code, to the cent, so a few that agree tell it (Medicare's own fees read exactly
-   right this way). Under 20 the page says on how many payments it rests, and so does Ask. The sheet for an insurer prints only a price on
--  20 payments.
-+  20 payments. Where the insurer changed the price inside the year, the price now is the one since then, and the row says so: "since
-+  Jul 2026; $95.00 before" (an invented figure).
- - **A plan** is what the remittances can tell apart: the insurer, the line of business (commercial, Medicare Advantage, Medicaid),
-   the type (PPO, HMO) and the plan's own name where it sends one. Plans with fewer than 11 patients are added up as "Small plans",
-   so that no row can point at one person.
-@@ -2202,15 +2226,214 @@
- bring, and the codes where the plan already pays more. Nothing else on the page prints, since the rest can point at a clinician or
- at a few patients.
+ **When a price went down:**
  
--**What the remittances cannot tell.** The name of a network, unless the plan's own name says it. Whether a clinician is in it. What
--your contract says: these are the prices the insurer paid, not the ones it agreed to (your fee schedules are not on file yet).
-+**What the remittances cannot tell.** The name of a network, unless the plan's own name says it. Whether a clinician is in it: they only
-+show signs of it ("Clinicians not set up", below). What your contract says: these are the prices the insurer paid. Add the contract, and
-+each payment is checked against the prices it agreed to ("Your contracts", below).
+ 1. Open the code at that plan, press its price, and then a figure. Look at the payments before and after the month.
+ 2. Look for a notice of new prices from the insurer, in the mail and in its portal.
+ 3. Without a notice, ask the insurer which fee schedule it pays you by, and since when. If that is wrong, ask it to correct it and to work
+-   the claims since that day again. The short payments that the Worklist asks for are on the plan's page too: the row says "The worklist
+-   asks for the difference since it went down" where there is one.
++   the claims since that day again. Where the row says "the worklist asks for the difference", the short payments are items on the
++   Worklist: work those there.
+ 4. With a notice, the lower price is a question for the contract. The page says what a year of it costs you.
  
- **Where it agrees with the other pages.** "Raise the rates" on Bigger wins, "Every insurer against Medicare" on Contracts and Ask
--read the same figures, added up by insurer. The Rates tab averages every payment under a payer's name, so it can differ from a
--plan's price. The Providers tab counts by the day of the visit and this page by the month of the payment, so their totals differ.
-+read the same figures, added up by insurer. "Average paid by payer and code" averages every payment under a payer's name, so it can
-+differ from a plan's price. The Providers tab counts by the day of the visit and this page by the month of the payment, so their totals
-+differ.
+-**When a price went up.** Nothing is wrong. It is a good moment to check that your own charge for the code is still above the new price: no
+-insurer pays more than you charge.
++**When a price went up.** Nothing is wrong. Check that your own charge for the code is still above the new amount, so that it does not hold
++the payment down: no insurer pays more than you charge.
  
- **When it is made.** By every analysis, on the server, right after the lists are saved. It can never hold up or spoil an analysis:
--if it cannot be made, the last good figures stay and the page says of which day they are, and why (docs/TROUBLESHOOTING.md).
-+if it cannot be made, the last good figures stay and the page says of which day they are, and why (docs/TROUBLESHOOTING.md). Where
-+only the price changes, the clinicians' signs or the surgery center's figures cannot be made, that page says so and the rest is right.
-+
-+### Your contracts, on the Insurers tab
-+
-+A remittance shows what an insurer paid. It does not show what the insurer agreed to pay. Once the prices of a contract are on file,
-+RemitWatch checks each payment against them, and the pages say how many were as agreed and how much the others were short. This takes the
-+owner's password and is on the server's site only.
-+
-+**What you need.** The contract's fee schedule: the list of billing codes with the fee for each. If you do not have it, ask the insurer
-+for it as a spreadsheet, or look in its provider portal. Some contracts have no list and say "110% of Medicare" instead. That works too,
-+without a file.
-+
-+**What the file has to look like.** A CSV, an Excel file (.xlsx), or a PDF whose text you can mark and copy. It has one row for each
-+code, a column with the code and a column with the fee. This example is invented:
-+
-+| Code | Modifier | Description | Office fee | Facility fee |
-+|---|---|---|---|---|
-+| 99213 | | Office visit | 100.00 | 75.00 |
-+| 88305 | 26 | Pathology, the reading | 40.00 | 40.00 |
-+| 88305 | TC | Pathology, the technical part | 30.00 | |
-+
-+- The modifier column is needed only where a fee is for the reading alone (26) or the technical part alone (TC). A row with another
-+  modifier is left out.
-+- One fee column is enough where the fee is the same everywhere.
-+- Other columns, such as a description, can stay. They are not used.
-+- At most 10 MB and 50,000 rows. Give only the pages or the sheet with the fees when it is larger.
-+- A PDF of scanned pages, an old Excel file (.xls) and a file with a password cannot be read. The page says which it is and what to do.
-+- Leave out anything about a patient. The file itself is not kept: only its codes, its fees and its name are.
-+
-+**To add one:**
-+
-+1. Open Insurers and press "Your contracts", then "Add a contract". On a plan's own page, "Add its contract" does the same and has the
-+   plan filled in.
-+2. **Whom it is for.** Pick the insurer. Its commercial plans and its Medicare Advantage plans are two choices. Then say which of
-+   its plans: every one, those of one price list, or one plan. The plans of a price list are paid the same prices. Leave it at every plan
-+   unless the contract names one.
-+3. **Its dates.** Type the first day its prices count, and the last day if it has one. Only payments for services on those days are
-+   checked.
-+4. **Its prices.** Choose one of three:
-+   - "A file of fees": press "Choose a file".
-+   - "Fees pasted as text": one fee a line, the code first, as in `99213, 100.00` or `88305, 26, 40.00`. A table copied from a page or a
-+     spreadsheet works too.
-+   - "A percent of Medicare's fee": type 110 for 110%. Choose "The year of each service" when the contract follows Medicare's fees as they
-+     change each January, or one year when it names one. Press "Add codes with a percent of their own" for codes that have another
-+     percent, such as `11102-11107, 88305`. When your contract goes by a year that is not in the list, add its fees as a file instead.
-+5. **PAs and NPs.** Type the percent of these fees that a PA or NP is paid. 85 stands there, as Medicare pays them. Type 100 where your
-+   contract pays them the full fee.
-+6. Press "Read it". Nothing is saved yet. The page shows which column it took for what, the first fees, and every row it left out with
-+   the reason. Hold a few fees against the paper. Where a column was taken for the wrong thing, choose the right one beside it, and the
-+   file is read again. (A percent of Medicare's fee has nothing to read: go on to step 8.)
-+7. Read the line that says how many of the codes these plans paid have a fee here. Fewer than half can mean that this is not the whole
-+   list, or that it is another insurer's.
-+8. Press "Save as a draft". A draft changes nothing on any page. Its own page opens and shows how it fits what was paid.
-+9. Read "How it fits what was paid". When most payments were as agreed, you have the right list. When most were another amount, the fees
-+   may be another plan's, or the dates may be wrong. Look at both before you go on.
-+10. Press "Use this contract", then "Yes, use it". From then on the pages compare with it.
-+
-+**Where you see it.** The contract's own page lists its codes, the most money short first: its fee, what was usually allowed, how many
-+payments were under it and by how much. Press a plan's name there to see who was paid what, and to open the claims. A plan's page has
-+a line about its contract and a column with its fee. On the list of insurers, choose "Your contract" in "Compare with".
-+
-+**What a check says.** Only payments at full price are checked: the insurer paying first, the first procedure of the day, no modifier that
-+changes the price. A payment is as agreed when it is within 1% of the fee, or of your own charge where you charge less than the fee,
-+because no insurer pays more than you charge. A PA or NP is held to their percent of the fee. Where the remittance does not say who gave
-+the service, a payment is short only when it is under the PA and NP fee too. It looks back 24 months at most.
-+
-+**What it does not say:**
-+
-+- "Short" means under the fee on file. Look at the paper first: the insurer may have sent new fees since, or the contract may have a
-+  rule that a list of fees does not show.
-+- A second procedure of the day is usually paid at about half. Those payments are counted beside the check ("3 more payments were for a
-+  procedure done beside another one that day"), never as short.
-+- Nothing is said of a code without a fee. "Codes it has no fee for" lists them.
-+- What was paid over a fee is shown apart. It is never taken off what was short.
-+- The check makes no item on the Worklist and changes none. The Worklist goes by what the insurer usually pays, so a payment can be under
-+  the contract and on no list.
-+
-+**What to do with short payments.** Check the fee on the paper, and that the visit was inside the contract's dates. Open one or two of the
-+claims. Many payments of one code that are short by the same amount are one question for the insurer, not many appeals: ask it to put
-+the contract's fee on its file and to work those claims again, and give it the code, the fee, the dates and the number of claims. Do it
-+soon: the time to dispute a payment runs from its remittance (section 8).
-+
-+**When a contract ends or its prices change.** Do not remove the old one. Open it, press "It ends on..." and save its last day. Then add the
-+new one with its first day. Each payment is then checked against the contract of its own day. "Remove" is for one added by mistake: no
-+page compares with it after that. To correct a fee, add the whole list again as a new contract, remove the wrong one, and then press "Use
-+this contract" on the new one.
-+
-+**When two contracts cover the same plans.** The one for one plan counts first, then the one for a price list, then the one for every
-+plan of the insurer. A code that the first has no fee for goes to the next. Two for the very same plans cannot both be in use on one day:
-+the page names the one that is, and asks you to give it a last day first.
-+
-+### Price changes and new plans, on the Insurers tab
-+
-+A price is what the insurer allowed for one unit of a code. The page lists each price that moved in the last 12 months: since which month of
-+service, what it was before and what it is now, on how many payments, and what a year of those services comes to at the new price less the
-+old one. The plans of one price list that moved together are one row. Price cuts and rises are apart. So are the prices that moved by the
-+same percent as Medicare's own fee: they follow Medicare's yearly change.
-+
-+**What counts as a change.** At least 5 payments at full price on each side of a day, at least 60% of each side at one amount, the two
-+amounts more than 1% apart, and no more than one payment in 10 on the wrong side. Two prices paid side by side all year are no change. The
-+remittances show that the amount changed. They do not show why, so the page never says that the insurer changed your contract.
-+
-+**When a price went down:**
-+
-+1. Open the code at that plan and press its price. Look at the payments before and after the month.
-+2. Look for a notice of new prices from the insurer, in the mail and in its portal.
-+3. Without a notice, ask the insurer which fee schedule it pays you by, and since when. If that is wrong, ask it to correct it and to work
-+   the claims since that day again. The short payments that the Worklist asks for are on the plan's page too: the row says "The worklist
-+   asks for the difference since it went down" where there is one.
-+4. With a notice, the lower price is a question for the contract. The page says what a year of it costs you.
-+
-+**When a price went up.** Nothing is wrong. It is a good moment to check that your own charge for the code is still above the new price: no
-+insurer pays more than you charge.
-+
-+**New plans.** A plan is new when its first payment came in the last three months, the file goes back 12 months or more, and it has 11
-+patients or more. It may be a plan you know under a new name: where most of its patients were with another plan of the same insurer before,
-+the page names that plan. Look at a patient's insurance card to see whose plan it is, and give it a name of your own (below). Then see
-+whether it pays your clinicians, and whether its prices are those of the contract you have with that insurer.
-+
-+### Clinicians not set up with a plan, on the Insurers tab
-+
-+A plan that has a clinician wrong on its list refuses their claims until someone calls. The page finds two signs of it in the
-+remittances. In the first, the plan paid nothing for a service and gave a reason that is about the clinician or about its network. In the
-+second, patients pay 40% or more of the allowed amount on most of a clinician's visits with a plan, and with your other clinicians they do
-+not: the plan may count that clinician as outside its network.
-+
-+Each sign says what the plan said and what to ask on the call:
-+
-+| What the plan said, with its codes | What to do |
-+|---|---|
-+| The clinician was not approved to be paid that day, or is not eligible (B7, 185, N570) | Ask whether the clinician is on its list for this office, and since which day. If the day is wrong, ask it to correct the day and to work the claims again. |
-+| It does not have the clinician under your practice (N198) | Ask since which day it has them there. If it does not, ask what it needs to add them, and to work the claims again. |
-+| It could not match the provider number, or the number is missing or wrong (208, N290) | Ask which NPI it has for the clinician and which for your practice. Compare both with your claims. Have the wrong one corrected, and ask it to work the claims again. |
-+| The price agreed with the clinician has ended, or is not on its file (147) | Ask whether your contract's prices are on file for this clinician, and from which day. If not, ask it to add them and to work the claims again. |
-+| It does not pay this type of clinician or this specialty for the service (170, 172, 8, N95) | Ask under which type and specialty it has them. If that is wrong, have it corrected. If it is right, the plan does not pay them for this service. |
-+| The service was not given by a clinician of its network, or by the patient's primary care clinician (242) | Ask whether the clinician is in its network at this office, and since which day. |
-+| Its contract does not pay this service (256) | Ask which contract it has them under, and whether these services are in it. |
-+| The clinician has to be enrolled with the state's Medicaid program first (N767) | Ask the program whether they are enrolled, and since which day. If not, enroll them from the earliest day it allows, then send the claims again. |
-+| Nothing was refused, but patients pay a larger part than with your other clinicians | Ask how it has the clinician on its list for this office. |
-+
-+The signs stand in four groups:
-+
-+- **Still happening.** Nothing since says that it was put right. Call.
-+- **Other services are paid, these are still refused.** The plan has the clinician on its list. Ask about these services.
-+- **Long ago, and nothing paid since to tell.** Ask when you have the plan on the phone for something else.
-+- **Looks settled.** Nothing to do, unless services are still unpaid. Then ask the plan to correct the first day it has for the clinician,
-+  and to work those claims again.
-+
-+Before you call, press the last button of the sign ("See the 4 services"). Each service says where it stands: an item to work now, one that
-+waits for an answer, put right later, or on no list. So nobody works a claim twice. The page changes nothing on the Worklist: work the
-+claims from there, and write the call on the item.
-+
-+Only the plan can say whether a clinician is on its list, and since when. The page counts what it left out, and why: a refusal about a
-+referral, the place or the lab's certificate is not about the clinician, and a plan with fewer than 11 patients is not named.
-+
-+### The surgery center, on the Insurers tab
-+
-+**What it rests on.** EMA's Production report, and nothing else. The insurers pay the center's own bills to another payee, so its
-+remittances do not come to RemitWatch. The figures are as new as the newest Production report. When it is more than 14 days old, the page
-+says so: upload a new one (the Upload page says how to pull it).
-+
-+**What it shows.** What each insurer allowed the center for one unit of each code, beside Medicare's published fee for a surgery center,
-+and how that fee changes next year. Then what EMA shows open on the center's bills: by year, by insurer, by age and by EMA's own claim
-+status.
-+
-+**What to do with it.** The first box names the insurer you can negotiate with that is furthest under Medicare's fee. That is for the next
-+contract talk: none of it can be appealed. Work what is open in EMA, not here: it makes no item on the Worklist. Part of it can be paid
-+already, because patients paid for the same code and day and EMA's report does not say for which bill. The page says how much.
-+
-+**What it cannot say.** Why a bill was denied, or why a balance is still open: the reasons are on the center's remittances. What the
-+center's contracts say. Anything about a service nobody has paid. A bill that EMA does not mark as the center's, and that stands beside no
-+surgeon's bill, is not on the page. To have the reasons too, the center's 835 files have to come to RemitWatch: into the Dropbox folder it
-+reads, or from a TriZetto login of the center's own. Ask whoever set up your remittance files.
-+
-+### Your own name for a plan
-+
-+Many plans have no name on a remittance, only a number or a code. The pages then show a short label with a # in it. When you know whose
-+plan it is, give it a name:
-+
-+1. Open the plan on the Insurers tab and press "Give it your own name".
-+2. Type the name, up to 60 letters, digits and ordinary signs, without a #. Press Save.
-+
-+To find out whose plan it is, open one of its codes, press a price and open one of the claims. The patient's insurance card names the
-+plan. Do not use a patient's name.
-+
-+Your name then stands first on these pages and in Ask, with the kind of plan beside it. It stays through every analysis. It is never on the
-+sheet for an insurer. To take it away, press "Change your name for it", empty the box and save. A row that adds up several small plans
-+cannot have a name.
-+
-+### Average paid by payer and code
-+
-+These are the figures of the old Rates tab: what each payer allows for one unit of each code and what you collect, the patients' part
-+included. It is a page of Insurers now, and the old address still opens it. Everyone signed in can read it, without the owner's password, on
-+both sites. It stands under the password's box when Insurers is locked.
-+
-+It averages every payment under a payer's name, all its plans together. Use it for "what do we get for this code from this payer". Use a
-+plan's own page for what one plan pays, and before you talk to an insurer.
- 
- ### The Calculator tab (owner only)
- 
-@@ -2237,7 +2460,7 @@
- | Started again | a payer that was quiet for the whole six months is doing it again |
- | New behavior | a payer and signal combination never seen before |
- | One provider singled out | a payer downcodes one provider's level 4 and 5 visits far more often than everyone else's |
--| Rate cut | a payer's usual allowed amount dropped on one or more codes |
-+| Rate cut | a payer's usual allowed amount dropped on one or more codes: "Price changes and new plans" (section 4) says what to do |
- | New reason code | a payer started using an adjustment reason it never used |
- | Deadlines | open appealable money reaching its filing deadline within 30 days |
- | Feed stopped | no new remittances |
+ **New plans.** A plan is new when its first payment came in the last three months, the file goes back 12 months or more, and it has 11
+ patients or more. It may be a plan you know under a new name: where most of its patients were with another plan of the same insurer before,
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
-index 32ab409cac7eb7b26d24a8998027bb684738a186..bbc755867750f581750f20b2d5bca03750fd3803 100644
+index bbc755867750f581750f20b2d5bca03750fd3803..bc40781234dedbeba2c22e119afed9be8041f26f 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -450,9 +450,67 @@
- **A price or a percent on the Insurers page looks wrong.** Open the code on the plan's page: it shows how many payments the price was
- read on, and "the lines behind a price" lists them. The same amounts come from detection's own prices, so an item on the Worklist
- would be wrong in the same way: report the plan, the code and what the insurer's own letter or contract says. Compare months before
--comparing totals: this page counts by the month of the payment, Providers by the day of the visit, and the Rates tab averages every
--payment under a payer's name. Every build counts its lines and its dollars again from the store and saves nothing when they differ,
--so a wrong figure is a wrong reading of a price, not a line left out.
-+comparing totals: this page counts by the month of the payment, Providers by the day of the visit, and "Average paid by payer and code"
-+averages every payment under a payer's name. Every build counts its lines and its dollars again from the store and saves nothing when they
-+differ, so a wrong figure is a wrong reading of a price, not a line left out. To check the whole map, work it out a second time on a copy of
-+the store (section 4) with `plans/tools/insurer_map/check_insurer_map.py`, which reads the raw remittances and shares none of the map's code.
-+
-+**A page of the Insurers tab says that the last analysis could not work something out.** The price changes, the clinicians not set up and
-+the surgery center's figures are each made on their own, after the prices. When one of them stops on an error, only its page is empty. The
-+page says so with the type of the error in brackets, for example "The last analysis could not work out these signs (KeyError). The rest of the
-+map is right. The next analysis tries again." The run's log has the error with its stack under the step `insurer_map.insurer_moves`,
-+`insurer_map.insurer_signs` or `insurer_map.insurer_center`, and meta `imap:info` keeps the type under `parts` ('' for a part that was made). An
-+empty page without that sentence is a true "nothing found". Once, there is nothing to do. When the next analysis says the same, it is a
-+code bug: send the diagnostic bundle. When the whole map was not made, see "The Insurers page has no figures" above.
-+
-+**A price change on the Insurers page is not one.** A change needs 5 payments or more at full price on each side of a day, 60% of each
-+side at one amount, the two amounts more than 1% apart, and no more than one payment in 10 on the wrong side (`remitwatch/insurer_moves.py`,
-+`changes`). It says that the amount changed, never why. Open the code on the plan's page, press the price, and look at the lines on both
-+sides of the month. What can look like a change: payments of a new group of patients that is priced apart under the same plan name; one
-+clinician who left and another who began, where the plan pays the two differently; a run of payments that the insurer got wrong (the
-+Worklist then asks for the difference, and the row says so). A change that the lines do not show is a rule to fix, test first, with invented days and amounts
-+(tests/test_insurer_moves.py). The Worklist does not go by these changes: detection keeps reading the price of the whole year, so no item
-+comes or goes with one.
-+
-+**A contract says "No plan on file fits it any more".** It is then compared with nothing, and its fees are still on its page. A
-+contract is for one plan, one price list, or every plan of one kind of an insurer, and that is looked up in the newest figures each time:
-+
-+- One plan: it now has fewer than 11 patients and is added up with the small plans, or it now sends another plan name or number.
-+- One price list: the insurer's plans are priced in other groups than before.
-+- Every plan of an insurer: none of that kind has paid in the months on file.
-+
-+Find the plan on the Insurers tab. If it is there under another name, add the contract again for it and remove the old one. If it is one of
-+the small plans, add the contract for its price list or for every plan of the insurer.
-+
-+**Most payments differ from a contract.** The page then says "Most of them were another amount. The fees may be another plan's, or its dates
-+may be wrong." Take three codes with many payments, hold "Its fee" against "Usually allowed" and the paper, and go through these in order:
-+
-+1. The fee is not the one on the paper: a column was read for the wrong thing (the office's fee for the facility's, or your own charges for
-+   the fees). Add the file again and choose the columns yourself.
-+2. The fee is right, and the payments are of another year's prices: correct the dates. For a percent of Medicare's fee, look at "Of which
-+   year" too.
-+3. Every code is off by about the same share: the percent is wrong (110 means 110%, not 1.1), or the contract is another plan's.
-+4. Only PAs and NPs are off: look at their percent on the contract's page.
-+5. All of that is right: the insurer pays by other prices than the ones it agreed to. Ask it which fee schedule it has for you, and since when.
-+
-+A payment of a procedure at about half can be the second procedure of a day. Where the remittances show another procedure of that patient
-+that day, it is counted beside the check and never called short. Where they do not, it shows as short: open the claim before you ask.
-+
-+**A contract's file cannot be read, or its columns were guessed wrong.** What the page says is one of a fixed set of sentences
-+(`remitwatch/contracts.py`), each with what to do: save an old .xls as .xlsx, take the password off, ask for a spreadsheet where a PDF holds
-+only pictures of its pages, give only the pages with the fees where the file is too large. None of them repeats anything from the file. Where
-+the page took a column for the wrong thing, choose the right one beside it. Where it took none, it could not tell two alike columns apart,
-+and it leaves that choice to a person. The rows it left out are counted by reason with their row numbers, so look those up in the file. A row
-+is left out when its code is none, when it has another modifier than 26 or TC, when its amount is missing, zero, below zero, no number or over
-+$100,000, and when one code stands there with two fees. A PDF table can come out with its columns run together: ask for a spreadsheet, or
-+paste the rows. Nothing is saved before "Save as a draft", so a wrong reading costs nothing.
-+
-+**The first run after the release that finished the insurer map (December 2026) makes EMA's summaries again.** That run shows more time in the step `ema_refresh`, once. EMA
-+writes an answer's allowed amount on every row it posts of that answer, and the store's summaries added them up. A payment posted in three rows
-+read three times too high. They hold one answer's amount now (`ema_ledger.KEEP_RULE` 6), so the summaries are made once more from the posting
-+ledger: a minute or less on a year and a half of postings, on the server. Nothing has to be read or uploaded again. An item that only EMA shows
-+can be worth less afterwards, where its amount had come from that sum. Meta `ema:keep_rule` says by which rule the summaries were made. To make
-+them again by hand, on the server: `python -m remitwatch.cli ema-reports --summarize`.
+@@ -424,7 +424,8 @@
+ patient where a second payer on file sent no answer (a deductible, or a copay or a coinsurance as large as the price); and
+ a payment Kentucky Medicaid took back less than 12 months after the service (version 6: the owner's answers of 22 Dec
+ 2026); a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to Medicaid's own
+-usual price: version 7). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
++usual price: version 7); and a service EMA wrote off by itself where the payer's allowed amount was counted once for each row
++EMA posted it in (the patient seemed to owe the difference: version 8). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+ the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
  
- **The Data tab says "The self-checks could not be read just now"** in "Running on its own" while the other panels show.
- The stored self-check summary could not be read; the error is logged under the step `ops:selfcheck` with its stack.
+@@ -467,9 +468,9 @@
+ side at one amount, the two amounts more than 1% apart, and no more than one payment in 10 on the wrong side (`remitwatch/insurer_moves.py`,
+ `changes`). It says that the amount changed, never why. Open the code on the plan's page, press the price, and look at the lines on both
+ sides of the month. What can look like a change: payments of a new group of patients that is priced apart under the same plan name; one
+-clinician who left and another who began, where the plan pays the two differently; a run of payments that the insurer got wrong (the
+-Worklist then asks for the difference, and the row says so). A change that the lines do not show is a rule to fix, test first, with invented days and amounts
+-(tests/test_insurer_moves.py). The Worklist does not go by these changes: detection keeps reading the price of the whole year, so no item
++clinician who left and another who began, where the plan pays the two differently; a run of payments that the insurer got wrong (where
++the Worklist asks for the difference, the row says so). On fewer than 20 payments since, the row asks it itself: "few: a change, or a
++mistake?" A change that the lines do not show is a rule to fix, test first, with invented days and amounts (tests/test_insurer_moves.py). The Worklist does not go by these changes: detection keeps reading the price of the whole year, so no item
+ comes or goes with one.
+ 
+ **A contract says "No plan on file fits it any more".** It is then compared with nothing, and its fees are still on its page. A
+@@ -495,6 +496,7 @@
+ 
+ A payment of a procedure at about half can be the second procedure of a day. Where the remittances show another procedure of that patient
+ that day, it is counted beside the check and never called short. Where they do not, it shows as short: open the claim before you ask.
++Where the plan pays about half for the procedure alone too, that is its price, and the payments are short.
+ 
+ **A contract's file cannot be read, or its columns were guessed wrong.** What the page says is one of a fixed set of sentences
+ (`remitwatch/contracts.py`), each with what to do: save an old .xls as .xlsx, take the password off, ask for a spreadsheet where a PDF holds

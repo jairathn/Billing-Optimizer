@@ -1,741 +1,634 @@
-diff --git a/remitwatch/api_insurers.py b/remitwatch/api_insurers.py
-index 93623001e3aa2fa8b96871ce92a8e873d1b736c1..ea0cdcd43f4a008a845e788b615e36cf29951d2a 100644
---- a/remitwatch/api_insurers.py
-+++ b/remitwatch/api_insurers.py
-@@ -147,7 +147,7 @@
- # ----------------------------------------------------------------- the map's other pages (insurer_map.BESIDE; api_contracts.py has the contracts)
- @router.get("/api/insurers/moves")
- def insurer_moves(request: Request, _: str = Depends(_owner)):
--    return _answer(request, read.moves_answer)
-+    return _answer(request, read.moves_answer, "")
+diff --git a/remitwatch/alerts.py b/remitwatch/alerts.py
+index cb486deacb07a0c8e2c1dc051145fd208fd0f576..ec94fe906d2eaa7d48acb5c028184915ec1a59b9 100644
+--- a/remitwatch/alerts.py
++++ b/remitwatch/alerts.py
+@@ -14,6 +14,9 @@
+ NEW_BEHAVIOR       a payer and signal combination never seen before
+ PROVIDER_TARGETED  one provider is downcoded by a payer far more often than the rest of the practice
+ RATE_CUT           a payer's usual allowed amount for a code dropped
++RATE_RISE          a payer's usual allowed amount for a code rose (for information)
++NEW_PLAN           a plan with 11 patients or more paid for the first time in the last three months (for information; where the
++                   insurer map is on file: remitwatch.insurer_moves)
+ NEW_REASON_CODE    a payer started using an adjustment reason code it never used before
+ DEADLINE           open appealable money that reaches its filing deadline in the next 30 days (one alert per payer per week)
+ STALE_FEED         no new remittance files have arrived
+@@ -36,7 +39,9 @@
+ SELF_REPAIR_FAILED a self-repair rule ran out of attempts (remitwatch.repair): what failed, where, what was tried, the next step
+ 
+ An alert keeps one row for as long as the condition holds. When the condition
+-ends it is marked cleared, and if it comes back it is raised again as new.
++ends it is marked cleared, and if it comes back it is raised again as new. (The
++three kinds of ONCE tell one change: the same change comes back as it was left,
++and only another one is new.)
+ Notifications (email and an optional webhook) contain payer names, counts and
+ dollars only.
+ 
+@@ -101,6 +106,13 @@
+ UNITS_BEFORE = "COALESCE(evidence, '') NOT LIKE '%\"units_billed\"%' AND COALESCE(evidence, '') NOT LIKE '%\"clinician_by_837\"%'"
  
  
- # ------------------------------------------------------------------------------------------------------------------ what a person changes
-diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
-index 7eea9ee64cc70cda0cc27f55bdad9837b40f94bb..616966bf0249cb16119baa266349bf6a1d27fdf4 100644
---- a/remitwatch/insurer_map.py
-+++ b/remitwatch/insurer_map.py
-@@ -184,9 +184,10 @@
-         -- JSON, {year: cents}: Medicare's published fee for one unit in every year there is one for here, a physician's on a PA's row too,
-         -- by the same states ({} where none is published). A contract can go by another year's fee than the price's
-         medicare_years TEXT,
--        -- a price that moved inside price_year (insurer_moves): the month of service since which it is price_cents, what it was before, and
--        -- of year_allowed_cents what services of that year before the change were allowed. NULL, NULL and 0 where it did not. With no price
--        -- since (price_from 'none'), its price list's moved and too few of its own payments since say what it is paid now
-+        -- a price that moved inside price_year (insurer_moves): the month of service since which it is price_cents, and what it was before.
-+        -- With no price since (price_from 'none'), its price list's moved and too few of its own payments since say what it is paid now.
-+        -- year_moved_cents: what the services of year_allowed_cents before such a change come to at the price since, less what they were
-+        -- allowed. NULL, NULL and 0 where it did not move
-         moved_month TEXT, moved_from_cents INTEGER, year_moved_cents INTEGER,
-         UNIQUE (plan_id, code, part, place, clinician))""",
-     "CREATE INDEX IF NOT EXISTS ix_imap_cells_code ON imap_cells (code, place, clinician)",
-@@ -1125,7 +1126,13 @@
-             row.in_rows = [a + b for a, b in zip(row.in_rows, figures)]
-             _n, charged, allowed, *paid = figures
-             older = sum(self._cents(lines[i])[1] for i in money if lines[i].year < year) if year else 0
--            earlier = sum(self._cents(lines[i])[1] for i in money if lines[i].year == year and (lines[i].service_date or "") < now.since)
-+            earlier: Counter = Counter()        # (whether of the price's own year, the price on its day) -> what services before a change were allowed
-+            for i in money if now.cents else ():
-+                p = now if lines[i].year == year else before if last and lines[i].year == _year_before(year) else None
-+                if p and (lines[i].service_date or "") < p.since:
-+                    earlier[p is now, p.on(lines[i].service_date)] += self._cents(lines[i])[1]
-+            # (year_older_cents is turned into the price now from last year's price, so of those lines only the rest is missing)
-+            to_now = sum(rounded(cents * now.cents, was) - (cents if own_year else rounded(cents * now.cents, last)) for (own_year, was), cents in earlier.items())
-             *fees, by_year = self._medicare(row, code, part, place, kind, year, money or behind) if year else (None,) * 5
-             # enough people behind the row are not enough: one of them can have made all the payments its price was read on, and then
-             # the price is what one person was paid for. Those payments are the plan's own, or its price list's
-@@ -1139,11 +1146,11 @@
-                 len(self.behind), row.plan_id, code, part, place, kind, group_of(code), len(money), sum(self._units(lines[i]) for i in money),
-                 charged, allowed, older, *paid, year, now.cents, now.source, now.lines, round(now.share, 4) if now.share else None,
-                 now.listed if year else None, last, before.listed if before else None, *fees, int(few), json.dumps(by_year or {}),
--                now.since[:7] or None, now.moves[-1].before if now.moves else None, earlier))
-+                now.since[:7] or None, now.moves[-1].before if now.moves else None, to_now))
-             if now.cents:
-                 self.moved.append((len(self.behind), year, now, before, last, {
-                     "year_allowed_cents": allowed, "year_older_cents": older, "last_cents": last, "price_cents": now.cents,
--                    "year_moved_cents": earlier, "moved_from_cents": now.moves[-1].before if now.moves else None}))
-+                    "year_moved_cents": to_now}))
- 
-     def _units(self, l) -> int:
-         """The units a line's payment pays, by detection, whole: a count no service has is a misread one and counts once, as
-diff --git a/remitwatch/insurer_map_read.py b/remitwatch/insurer_map_read.py
-index 72f1b793736305b794452691214eccd871dc4a3c..f30c212ab4cb353f894198178e41f1ade06e2888 100644
---- a/remitwatch/insurer_map_read.py
-+++ b/remitwatch/insurer_map_read.py
-@@ -19,7 +19,7 @@
- from datetime import date
- from functools import cached_property, wraps
- 
--from . import actions, activity, appeals, detect, insurer_map as im, insurer_moves, insurer_names, mistakes, mpfs, runlog, runtime, states
-+from . import actions, activity, appeals, detect, insurer_map as im, insurer_names, mistakes, mpfs, runlog, runtime, states
- 
- # a comparison: its kind, the percent of Medicare's fee, the plan compared with
- MEDICARE, OTHERS = ("medicare", 100, None), ("others", 100, None)
-@@ -171,13 +171,11 @@
- 
- 
- def _today(c: dict) -> int:
--    """What the year's services on a code row are allowed at its price now: money allowed at last year's price, or at this year's before it
--    moved, is turned into the price now, as far as the one before is known. Else a price cut would show as a gain that is partly the cut itself."""
--    now, allowed = c["price_cents"], c["year_allowed_cents"]
--    for cents, was in ((c["year_older_cents"], c["last_cents"]), (c["year_moved_cents"], c["moved_from_cents"])):
--        if cents and was and now:
--            allowed += im.rounded(cents * now, was) - cents
--    return allowed
-+    """What the year's services on a code row are allowed at its price now: money allowed at last year's price, or at one before it moved
-+    inside a year, is turned into the price now, as far as the one before is known. Else a price cut would show as a gain that is partly the
-+    cut itself."""
-+    now, last, older = c["price_cents"], c["last_cents"], c["year_older_cents"]
-+    return c["year_allowed_cents"] + (c["year_moved_cents"] or 0) + (im.rounded(older * now, last) - older if older and last and now else 0)
- 
- 
- def _way(c: dict) -> tuple[str, str, str, str]:
-@@ -927,7 +925,8 @@
-         rows.append({**_service(*way), "plan": named[min(at)] if len(at) == 1 < len(ids) else None, "plans_n": len(at), "month": month, "inside": bool(inside),
-                      "before_cents": before, "now_cents": now, "change": _change(now, before), "medicare_change": _fee_moved(of[0][0], month[:4]),
-                      **{k: sum(move[k] for _c, move in of) for k in ("lines_before", "lines_now", "year_cents")},
--                     "few_patients": all(c["few_patients"] for c, _move in of)})
-+                     "few_patients": all(c["few_patients"] for c, _move in of),
-+                     "asked": any(c["moved_month"] == month and m.asked(c) for c, _move in of) if inside else False})
-     rows.sort(key=lambda r: (-abs(r["year_cents"]), r["code"], r["part"], r["place"], r["clinician"], r["month"]))
-     first = m.plans[ids[0]]
-     return {"name": first["name"] if len(ids) == 1 else first["list_name"], "insurer": first["insurer"], "plans": list(named.values()),
-diff --git a/remitwatch/insurer_moves.py b/remitwatch/insurer_moves.py
-index 61ce28614cdfd42e30b6e5b1f9905d0d9b04b1e4..1e0a1851d88798dda1ea4c85e22410f9e4b6c00e 100644
---- a/remitwatch/insurer_moves.py
-+++ b/remitwatch/insurer_moves.py
-@@ -89,7 +89,7 @@
-     for j in reversed(range(1, len(stretches))):
-         if any(WRONG_SIDE * wrong[p] > of[p] for p in (stretches[j - 1][0], stretches[j][0])):
-             break                       # (what came before this one is not told either: the price now has to follow from the last)
--        (_s, before, there), (start, now, here) = sides[j - 1], sides[j]
-+        (before, there), (start, now, here) = sides[j - 1][1:], sides[j]
-         out.append(Move(start, before, now, sum(there.values()), sum(here.values())))
-     return out[::-1]
- 
-@@ -182,14 +182,16 @@
-         if row in new and build.who[i]:
-             patients[row].add(build.who[i])
-     theirs = set().union(*patients.values())
--    were: dict = defaultdict(set)           # (an insurer, a plan of it with a row of its own) -> the new plans' patients it paid for before
-+    were: dict = defaultdict(dict)          # (an insurer, a plan of it with a row of its own) -> the new plans' patients on it, each from which month
-     for i, l in build._numbered(build.lines):
--        row = build.row_of[l.iprod]
--        if build.who[i] in theirs and row not in new and not row.fold and row.plan_id:
--            were[build.products[l.iprod].family, row].add(build.who[i])
-+        row, who = build.row_of[l.iprod], build.who[i]
-+        if who in theirs and l.month in build.paid_months and row not in new and not row.fold and row.plan_id:
-+            on = were[build.products[l.iprod].family, row]
-+            on[who] = min(l.month, on.get(who, l.month))
-     for row, first in new.items():
-         insurer = row.plans[0][0]
--        n, was = max(((len(who & patients[row]), old.plan_id) for (of, old), who in were.items() if of == insurer), default=(0, None))
-+        n, was = max(((sum(1 for who in patients[row] if on.get(who, first) < first), old.plan_id) for (of, old), on in were.items() if of == insurer),
-+                     default=(0, None))
-         enough = n >= im.MIN_PATIENTS and 2 * n >= len(patients[row])
-         yield row.plan_id, first, was if enough else None, n if enough else None, int(begins.get(insurer, "") >= since)
- 
-@@ -227,6 +229,7 @@
-   lines_now           count
-   year_cents          cents
-   few_patients        flag        as in CodeRow: each of its plans' rows has it
-+  asked               flag        the worklist asks for the difference on payments since: it may be a mistake
- NewPlan: a plan that paid first in the last months. It may be one the practice knows under another name
-   plan_id             id
-   name                text
-@@ -238,6 +241,6 @@
-   was_patients        count?      how many of them: MIN_PATIENTS or more; null with was
-   insurer_new         flag        the insurer has no earlier payment on file: its remittances themselves may have begun to come then
- """
--SHAPES = im.read_shapes(_SHAPES, im.SHAPES)
-+SHAPES = {**im.SHAPES, **im.read_shapes(_SHAPES, im.SHAPES)}
- CHOICES = im.CHOICES
- ANSWERS = {"/api/insurers/moves": "MovesAnswer"}
-diff --git a/remitwatch/static/insurer_moves.js b/remitwatch/static/insurer_moves.js
-index 1d4b31fecfa86b6cb4b7d193ad66db77e7519bed..51e069d2fcece058aef17104c31eb8e2d11c55c0 100644
---- a/remitwatch/static/insurer_moves.js
-+++ b/remitwatch/static/insurer_moves.js
-@@ -1,2 +1,52 @@
- /* Prices that moved inside the last months, and plans that began to pay (insurer_moves.py).
--   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...). */
-+   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...).
-+   Its figures come from /api/insurers/moves. They show that a price moved, never why: the words here say no more than that. */
-+const MV_LINES = 20;                             // payments that make a plan's own price (insurer_map.PRICE_LINES): on fewer a change is a question
-+const MV_GROUPS = 8, MV_ROWS = 5;                // of the price lists, and of one list's codes, those shown before all are asked for
-+const MV_WHY = "A payment shows what was paid, not why. A change here can be a new list of prices, a contract that ended, or a mistake. Ask the insurer before you treat it as your new price. A year is what the services of these months come to at the price since, less what they come to at the one before.";
-+// more than `first` and two, and the first are shown until all are asked for (imCut has the same rule for a list's plans)
-+const mvCut = (key, all, now, first) => all.length > first + 2 && !(now.wide || []).includes(key) ? all.slice(0, first) : all;
-+const mvMore = (key, all, now, first, words) => all.length <= first + 2 ? '' : `<div class="mv-more">${imBtn('plans', mvCut(key, all, now, first).length < all.length ? `Show all ${n0(all.length)} ${words}` : `Show the first ${first} ${words}`, {of: key}, 'small')}</div>`;
-+// what a reader has to know of a change before believing it
-+function mvDoubt(r){
-+  const on = [];
-+  if(r.asked) on.push('the worklist asks for the difference');
-+  else if(r.lines_now < MV_LINES) on.push('few: a change, or a mistake?');
-+  if(r.few_patients) on.push('under 11 patients');
-+  return on.map(x => `<span class="sub">${x}</span>`).join('');
-+}
-+function mvGroup(g, d, now, key){
-+  const t = imTerm(d), rows = mvCut(key + 'rows', g.rows, now, MV_ROWS);
-+  const row = r => `<tr><td>${imBtn('code', esc(r.code), {code: r.code, part: r.part, place: r.place, clinician: r.clinician}, 'link im-code', ' title="This code at every insurer"')}</td><td>${esc(r.family)}${
-+    r.plan ? `<span class="sub">${imPlanLink(r.plan)} only</span>` : r.plans_n < g.plans.length ? `<span class="sub">at ${n0(r.plans_n)} of the ${n0(g.plans.length)} plans</span>` : ''}</td><td>${imWhere(r)}</td><td>${imKind(r)}</td>${
-+    imNum(money2(r.before_cents))}${imNum(`<b>${money2(r.now_cents)}</b>`)}${imNum(imMoved(r.change))}${imNum(imMoved(r.medicare_change))}<td class="im-nw">${monthName(r.month)}</td>${imNum(n0(r.lines_now) + mvDoubt(r))}${imNum(imSigned(r.year_cents))}</tr>`;
-+  return `<section class="mv-group"><div class="mv-head"><h3>${g.plans.length === 1 ? imPlanLink(g.plans[0]) : esc(g.name)}</h3><span class="mv-sum">${imSigned(g.year_cents)} ${t.per}</span></div>${
-+    g.plans.length > 1 ? `<p class="im-text">One price list for ${n0(g.plans.length)} plans:</p>${imNames(g.plans, now)}` : ''}${
-+    imTable(['Code', 'Service', 'Where', 'Clinician', '#Before', '#After', '#Change', "#Medicare's fee", 'Since', '#Payments since', `#${t.col}`], rows.map(row))}${mvMore(key + 'rows', g.rows, now, MV_ROWS, 'codes')}</section>`;
-+}
-+function mvPart(key, title, words, groups, d, now){
-+  if(!groups.length) return '';
-+  return `<section class="mv-part"><h2>${title}</h2>${words ? `<p class="im-text">${words}</p>` : ''}${
-+    mvCut(key, groups, now, MV_GROUPS).map((g, i) => mvGroup(g, d, now, key + i)).join('')}${mvMore(key, groups, now, MV_GROUPS, 'of them')}</section>`;
-+}
-+function mvNew(d){
-+  if(!d.long_enough) return `<section class="mv-part"><h2>New plans</h2><p class="im-text">A plan can be told to be new once 12 full months of payments are on file.</p></section>`;
-+  const row = p => `<tr><td>${imPlanLink(p)}</td><td>${monthName(p.first_month)}</td>${imNum(n0(p.patients))}${imNum(money(p.allowed_cents))}<td>${
-+    p.was ? `${n0(p.was_patients)} of them were paid for by ${imPlanLink(p.was)} before.` : p.insurer_new ? `Nothing from ${esc(p.insurer)} is on file before that month.` : imNone}</td></tr>`;
-+  return `<section class="mv-part"><h2>New plans</h2>${d.new_plans.length ? `<p class="im-text">These plans paid you for the first time in the last months. It may be a plan you know under a new name. A plan with fewer than 11 patients is not named here.</p>${
-+    imTable(['Plan', 'First payment', '#Patients', `#Allowed, ${imTerm(d).n}`, 'Its patients before'], d.new_plans.map(row))}`
-+    : '<p class="im-text">No plan with 11 patients or more paid you for the first time in the last months.</p>'}</section>`;
-+}
-+function mvHtml(im){
-+  const now = im.now, d = now.data, moved = [...d.down, ...d.up, ...d.medicare, ...d.apart];
-+  const head = imHead('Price changes', `What an insurer allowed for a service before, and what it has allowed since. ${d.since ? `Changes from ${monthName(d.since)} on. ` : ''}${imPayments(d)}`, d);
-+  if(d.failed) return head + `<div class="notice">The newest analysis could not work out the price changes (${esc(d.failed)}). The next one tries again.</div>`;
-+  return head + (moved.length ? `<p class="im-text">${MV_WHY}</p>` : '<p class="im-line">No price that can be told moved in these months.</p>')
-+    + mvPart('down', 'Paid less than before', '', d.down, d, now) + mvPart('up', 'Paid more than before', 'Check that your own charge is still above each new amount, so that it does not hold the payment down.', d.up, d, now)
-+    + mvPart('medicare', "Moved as Medicare's fee did", "These prices moved by the same percent as Medicare's own fee from one year to the next, as a price does that is set as a share of that fee.", d.medicare, d, now)
-+    + mvPart('apart', 'Drugs, skin substitutes and radiation', 'Drugs and skin substitutes are priced by the product, and radiation is counted apart. None of this is in the figures above.', d.apart, d, now)
-+    + mvNew(d) + `<div class="im-folds">${imHelp(now)}</div>`;
-+}
-+IM_VIEWS.moves = {html: mvHtml, ask: () => ({}), name: () => 'Price changes'};
-+IM_ACTS.moves = () => imGo({view: 'moves'});
-+IM_MORE.push({act: 'moves', words: 'Price changes and new plans'});
-diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
-index ef305a2d10e7e9ece3cc616218959d30dc8e476a..0254e371e6a0b745fa2dd0891278f5ea5c48ca6f 100644
---- a/remitwatch/static/rw.css
-+++ b/remitwatch/static/rw.css
-@@ -2299,3 +2299,13 @@
-   .im-every > div { display: table-row-group; }
-   .im-every > .im-mark { display: table-header-group; break-inside: avoid; }
- }
++# The alerts whose news is one change (a price's, a plan's first payment): the same one is never told twice, also where its alert had ended and
++# comes back (AlertEngine._named, run). What the insurer map or two moving windows say can waver from one run to the next
++ONCE = ("RATE_CUT", "RATE_RISE", "NEW_PLAN")
++MOST_TOLD = 200         # the changes of one payer an alert remembers
++CHECK_CHARGE = "A good moment to check that your own charge for these codes is still above the new amount, so that it does not hold the payment down."
 +
-+/* price changes and new plans (insurer_moves.js) */
-+.mv-part { margin-top: var(--sp-6); }
-+.mv-part > h2 { margin: 0 0 var(--sp-1); }
-+.mv-group { padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--border); }
-+.mv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
-+.mv-head h3 { margin: 0; min-width: 0; }
-+.mv-head h3 button { height: auto; font: inherit; text-align: left; white-space: normal; }
-+.mv-sum { font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); }
-+.mv-more { margin-top: var(--sp-2); }
-diff --git a/tests/imap_world.py b/tests/imap_world.py
-index 40245f2308b1cd8eb09af3f0e250a60140fabc86..90dc0e6be8d64cbeea9ef0d7d97dba8255f5e277 100644
---- a/tests/imap_world.py
-+++ b/tests/imap_world.py
-@@ -580,7 +580,8 @@
-                    "medicare_years": json.dumps({y: _fee(y, code, "physician", seen) for y in ("2025", "2026", "2027")
-                                                  if year and _fee(y, code, "physician", seen)}),
-                    "moved_month": month or None, "moved_from_cents": was,
--                   "year_moved_cents": sum(l.allowed for l in money if l.served[:4] == year and l.served[:7] < month)}, behind
-+                   "year_moved_cents": _cents(was_paid * cents, was) - was_paid if (was_paid := sum(
-+                       l.allowed for l in money if l.served[:4] == year and l.served[:7] < month)) else 0}, behind
++
+ def _rules_of(version) -> tuple:
+     """(2, 14) of a run's version '2.14-<hash of the rule files>'; () of anything else."""
+     parts = str(version or "").split("-")[0].split(".")
+@@ -207,6 +219,16 @@
+     d = practice_date(v) if "T" in v else v[:10]
+     return day(d) if d and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else v
  
++def _month(month: str | None) -> str:
++    """'Oct 2026' of 2026-10."""
++    return date.fromisoformat(f"{month}-01").strftime("%b %Y") if month else "an earlier month"
++
++
++def _three(names: list[str]) -> str:
++    """At most three names, and how many more."""
++    return _and(names) if len(names) <= 3 else f"{', '.join(names[:3])} and {len(names) - 3} more"
++
++
+ def _and(parts: list[str]) -> str:
+     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
  
- def _fee(year: str | None, code: str, clinician: str, seen: Counter) -> int | None:
-@@ -726,10 +727,8 @@
+@@ -597,37 +619,35 @@
+         a = self.active[_aid("SWING", "swing", after["run_id"])]
+         a["window_start"], a["window_end"] = before["started_at"], after["started_at"]       # the two runs, not a payment window
  
- def _today(c: dict) -> int:
-     """What a row's services are allowed at the price now: what an older price allowed in the year is worth this much of it."""
--    now, out = c["price_cents"], c["year_allowed_cents"]
--    for older, was in ((c["year_older_cents"], c["last_cents"]), (c["year_moved_cents"], c["moved_from_cents"])):
--        out += _cents(older * now, was) - older if older and was and now else 0
--    return out
-+    now, last, older = c["price_cents"], c["last_cents"], c["year_older_cents"]
-+    return c["year_allowed_cents"] + (_cents(older * now, last) - older if older and last and now else 0) + c["year_moved_cents"]
+-    def rate_cut_rule(self) -> None:
++    def rate_rule(self) -> None:
++        """RATE_CUT and RATE_RISE, one rule both ways: a payer's usual allowed amount for a code in the last 60 days of payments, against the 180
++        days before them. One alert a payer and way, with every code that moved so. A rise asks for no work, so it is for information."""
+         recent_start = _shift(self.asof, -60)
+         base_start = _shift(recent_start, -180)
+         recent: dict[tuple, Counter] = defaultdict(Counter)
+         base: dict[tuple, Counter] = defaultdict(Counter)
+-        first_seen: dict[tuple, str] = {}
++        paid: dict[tuple, list[tuple]] = defaultdict(list)
+         kinds: dict[str, str] = {}
+         for r in self.conn.execute("SELECT * FROM rate_points WHERE day > ? AND day <= ?", (base_start, self.asof)):
+             key = (r["payer_group"], r["code"], r["tier"], r["pos_class"])
+             kinds[r["payer_group"]] = r["payer_kind"]
+-            if r["day"] > recent_start:
+-                recent[key][r["allowed_cents"]] += r["n"]
+-                fk = key + (r["allowed_cents"],)
+-                if r["day"] < first_seen.get(fk, "9999"):
+-                    first_seen[fk] = r["day"]
+-            else:
+-                base[key][r["allowed_cents"]] += r["n"]
+-        cuts: dict[str, list[dict]] = defaultdict(list)
++            (recent if r["day"] > recent_start else base)[key][r["allowed_cents"]] += r["n"]
++            paid[key].append((r["day"], r["allowed_cents"], r["n"]))
++        moved: dict[tuple[str, bool], list[dict]] = defaultdict(list)       # (payer, whether down) -> the codes
+         for key, cnt in recent.items():
+             n_r, n_b = sum(cnt.values()), sum(base[key].values())
+             if n_r < 12 or n_b < 30:
+                 continue
+             mode_r, share_r = cnt.most_common(1)[0][0], cnt.most_common(1)[0][1] / n_r
+             mode_b, share_b = base[key].most_common(1)[0][0], base[key].most_common(1)[0][1] / n_b
+-            if share_r < 0.5 or share_b < 0.5 or mode_r >= mode_b * 0.98:
++            if share_r < 0.5 or share_b < 0.5 or mode_b <= 0 or mode_b * 0.98 <= mode_r <= mode_b * 1.02:
+                 continue
+             payer, code, tier, pos = key
+-            cuts[payer].append({"code": code, "tier": tier, "pos_class": pos, "old_cents": mode_b, "new_cents": mode_r,
+-                                "pct": round(mode_r / mode_b - 1, 4), "since": first_seen.get(key + (mode_r,), recent_start),
+-                                "recent_lines": n_r, "baseline_lines": n_b, "annual_cents": int((mode_b - mode_r) * (n_r + n_b) * 365 / 240)})
+-        for payer, items in cuts.items():
++            moved[payer, mode_r < mode_b].append({
++                "code": code, "tier": tier, "pos_class": pos, "old_cents": mode_b, "new_cents": mode_r, "pct": round(mode_r / mode_b - 1, 4),
++                "since": self._since(code, paid[key], mode_r, recent_start), "recent_lines": n_r, "baseline_lines": n_b,
++                "annual_cents": int(abs(mode_b - mode_r) * (n_r + n_b) * 365 / 240)})
++        for (payer, down), items in moved.items():
+             annual = sum(i["annual_cents"] for i in items)
+             if annual < 25000:
+                 continue
+@@ -635,16 +655,95 @@
+             since = min(i["since"] for i in items)
+             follows_medicare = kinds.get(payer) in ("medicare", "medicare_advantage", "medicaid") and since[5:7] == "01"
+             codes = sorted({i["code"] for i in items})
+-            lo, hi = min(i["pct"] for i in items), max(i["pct"] for i in items)
+-            span = f"{-hi:.0%} to {-lo:.0%}" if round(lo, 2) != round(hi, 2) else f"{-lo:.0%}"
++            least, most = min(abs(i["pct"]) for i in items), max(abs(i["pct"]) for i in items)
++            span = f"{least:.0%} to {most:.0%}" if round(least, 2) != round(most, 2) else f"{most:.0%}"
+             shown = "; ".join(f"{i['code']} ${i['old_cents']/100:.2f} to ${i['new_cents']/100:.2f}" for i in items[:4])
+-            self._raise("RATE_CUT", "info" if follows_medicare else ("high" if annual >= 500000 else "medium"),
+-                        f"{payer} cut its usual allowed amount on {len(codes)} code{'s' if len(codes) != 1 else ''} by {span} from about {_when(since)} "
+-                        f"({shown}), roughly {money(annual)} a year at current volume",
+-                        {"codes": items, "since": since, "annual_cents": annual,
+-                         "note": "January changes at Medicare-based payers usually follow the fee schedule update." if follows_medicare else
+-                                 "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."},
+-                        payer, "rate", None, None, None, sum(i["recent_lines"] for i in items), annual)
++            what = (f"its usual allowed amount on {len(codes)} code{'s' if len(codes) != 1 else ''} by {span} from about {_when(since)} "
++                    f"({shown}), roughly {money(annual)} a year")
++            medicares = "January changes at Medicare-based payers usually follow the fee schedule update."
++            detail = {"codes": items, "since": since, "annual_cents": annual}
++            rest = (payer, "rate", None, None, None, sum(i["recent_lines"] for i in items), annual)
++            plans = self._plans_moved(payer, items, down)
++            if down:
++                self._raise("RATE_CUT", "info" if follows_medicare else ("high" if annual >= 500000 else "medium"),
++                            f"{payer} cut {what} at current volume{plans}",
++                            detail | {"note": medicares if follows_medicare else
++                                      "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."}
++                            | self._named("RATE_CUT", (payer, "rate", None), items), *rest)
++            else:
++                self._raise("RATE_RISE", "info", f"{payer} raised {what} more at current volume{plans}",
++                            detail | {"note": f"{medicares} {CHECK_CHARGE}" if follows_medicare else CHECK_CHARGE}
++                            | self._named("RATE_RISE", (payer, "rate", None), items), *rest)
++
++    @staticmethod
++    def _since(code: str, paid: list[tuple], now: int, recent_start: str) -> str:
++        """The day of the first payment at a new amount. Where the payments fall into those before it and those since (insurer_moves), it is that day,
++        whatever part of them the two windows still hold; else the first one of the last 60 days."""
++        from .insurer_map import _same_price, is_surgical
++        from .insurer_moves import changes
++        got = changes(((day, per) for day, per, n in paid for _ in range(n)), is_surgical(code))
++        return got[-1].day if got and _same_price(got[-1].now, now) else min(day for day, per, _n in paid if per == now and day > recent_start)
++
++    def _named(self, kind: str, key: tuple, items: list[dict]) -> dict:
++        """What keeps the change of a price from being news twice: every change this alert has told, now or before it last ended, and the 'mail'
++        figure, which is another one only when a change is added (_mail_again, run). The same change: the same code and the same amount since,
++        from a day no later than the last this alert looked at."""
++        from .insurer_map import _same_price
++        prev = self.conn.execute("SELECT detail, window_end FROM alerts WHERE alert_id = ?", (_aid(kind, *key),)).fetchone()
++        told, until = (_detail(prev["detail"]).get("told") or [], prev["window_end"] or "") if prev else ([], "")
++        way = ("code", "tier", "pos_class")
++        added = [{k: i[k] for k in (*way, "new_cents", "since")} for i in items
++                 if not any(all(t[k] == i[k] for k in way) and _same_price(t["new_cents"], i["new_cents"]) and i["since"] <= until for t in told)]
++        told = told[-MOST_TOLD:] + added if added else told
++        return {"told": told, "mail": _aid(*(t[k] for t in told for k in t))}
++
++    def _map(self) -> bool:
++        """Whether the insurer map is on file, with its part of moves and new plans (the serverless site has none)."""
++        from . import insurer_map
++        return bool(insurer_map.info(self.conn)) and len(self.conn.execute(
++            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('imap_moves', 'imap_new_plans')").fetchall()) == 2
++
++    def _plans_moved(self, payer: str, items: list[dict], down: bool) -> str:
++        """The plans behind a payer's change, as the Insurers page names them, the most allowed first: those it was seen at, else all of that
++        payer's. (Never a name the practice gave a plan: an alert is mailed.)"""
++        from .insurer_map import _same_price
++        try:
++            if not self._map():
++                return ""
++            plans = self.conn.execute("""SELECT p.plan_id, p.name FROM imap_plans p JOIN imap_lists l ON l.list_id = p.list_id
++                                         LEFT JOIN imap_uses u ON u.plan_id = p.plan_id WHERE l.base = ? AND p.fold = ''
++                                         GROUP BY p.plan_id, p.name ORDER BY SUM(u.year_allowed_cents) DESC, p.name""", (payer,)).fetchall()
++            at = {r["plan_id"] for r in self.conn.execute("""SELECT c.plan_id, c.code, m.before_cents, m.now_cents FROM imap_moves m
++                                                             JOIN imap_cells c ON c.cell_id = m.cell_id""")
++                  if (r["now_cents"] < r["before_cents"]) == down and any(i["code"] == r["code"] and _same_price(i["new_cents"], r["now_cents"]) for i in items)}
++        except sqlite3.Error as exc:            # (the alert stands without its plans' names)
++            from . import runlog
++            runlog.caught(exc, "alerts:plans")
++            return ""
++        seen = [p["name"] for p in plans if p["plan_id"] in at]
++        names = seen or [p["name"] for p in plans]
++        return f". {'The plans it was seen at' if seen else 'The plans of this payer'}: {_three(names)}" if names else ""
++
++    def new_plan_rule(self) -> None:
++        """NEW_PLAN: a plan whose first payment is of the last three months, as the insurer map has them (insurer_moves; none under 11 patients, and
++        none where the file goes back less than a year). Told once: its key stays when its price list or its name changes."""
++        from . import insurer_map
++        try:
++            plans = self.conn.execute("""SELECT p.plan_key, p.name, p.insurer, p.patients, n.first_month, n.was_patients, n.insurer_new, w.name was
++                                         FROM imap_new_plans n JOIN imap_plans p ON p.plan_id = n.plan_id
++                                         LEFT JOIN imap_plans w ON w.plan_id = n.was_plan_id""").fetchall() if self._map() else []
++            until = (insurer_map.info(self.conn)["months"] or {}).get("to") if plans else None
++        except sqlite3.Error as exc:            # (the other alerts stand; this one is as it was left once the tables can be read)
++            from . import runlog
++            runlog.caught(exc, "alerts:new_plans")
++            return
++        for p in plans:
++            before = f"{p['was_patients']} of them were on {p['was']} before, so it may be that plan under a new name" if p["was"] else \
++                f"Nothing from {p['insurer']} is on file before that month" if p["insurer_new"] else "It may be a plan you know under a new name"
++            self._raise("NEW_PLAN", "info", f"New plan: {p['name']}. Its first payment came in {_month(p['first_month'])}, and {p['patients']} patients were "
++                        f"on it by the end of {_month(until)}. {before}",
++                        {"note": "If you know it, give it that name on the Insurers page. If you have a contract with it, check what it pays there.",
++                         "mail": p["plan_key"]}, p["insurer"], None, None, None, None, p["patients"], None, key=(p["plan_key"],))
  
+     def new_code_rule(self) -> None:
+         seen: dict[tuple, list] = {}
+@@ -741,7 +840,8 @@
+             self.ramp_rules()
+             self.rising_rule()
+             self.provider_rule()
+-            self.rate_cut_rule()
++            self.rate_rule()
++            self.new_plan_rule()
+             self.new_code_rule()
+             self.deadline_rule()
+             self.swing_rule()
+@@ -801,7 +901,12 @@
+         new_ids = []
+         for aid, a in self.active.items():
+             prev = existing.get(aid)
+-            if prev and prev["status"] != "cleared":
++            # news that was told before its alert ended: it stands again as it was left, mailed or not, acknowledged or not
++            back = prev and prev["status"] == "cleared" and a["kind"] in ONCE and mail_token(prev["detail"]) == mail_token(a["detail"]) is not None
++            if back:
++                new_ids.append(aid)             # (it is on the list again, so the serverless site has to make its copy again)
++                self.conn.execute("UPDATE alerts SET status = CASE WHEN acknowledged_at IS NULL THEN 'new' ELSE 'acknowledged' END WHERE alert_id = ?", (aid,))
++            if prev and (prev["status"] != "cleared" or back):
+                 # an alert that names lines its mail did not (the weekly self-audit's, rerun mid-week: its 'mail' figure
+                 # changed) is new again, so it is mailed again; otherwise it stands as it was mailed and acknowledged
+                 again = ", status='new', notified_at=NULL, acknowledged_at=NULL" if _mail_again(prev.get("detail"), a["detail"]) else ""
+diff --git a/remitwatch/ask_status.py b/remitwatch/ask_status.py
+index 2e36db6aaccaf09580a90652a3d4b4ffeab03958..504948784622414d82b6b0c27caff62d91703f4d 100644
+--- a/remitwatch/ask_status.py
++++ b/remitwatch/ask_status.py
+@@ -677,7 +677,8 @@
+ # each kind's chip on the Alerts page (static/features.js ALERT_KIND; kept equal to it by the test); a kind it does not name
+ # is shown by its code, as the page shows it
+ ALERT_KIND = {"RAMP": "Ramping up", "RISING": "Climbing", "RESUMED": "Started again", "NEW_BEHAVIOR": "New behavior",
+-              "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "NEW_REASON_CODE": "New reason code",
++              "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "RATE_RISE": "Rate rise",
++              "NEW_PLAN": "New plan", "NEW_REASON_CODE": "New reason code",
+               "DEADLINE": "Deadlines", "STALE_FEED": "Feed stopped", "SWING": "Big change in one run"}
+ ALERT_STATUS = ("active", "new", "cleared", "all")
+ # what the Alerts page says of its alerts (static/features.js alertsTab; kept equal to it by the test)
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index 89c879c170e4c492488621c87082b422b251aed6..0383d0d5df4501aa4d3634d25b54016bb09fb268 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -55,8 +55,8 @@
+ }
  
- def _gain(c: dict, base: tuple) -> int | None:
-diff --git a/tests/test_insurer_moves.py b/tests/test_insurer_moves.py
-index 930f48c9ea2fe3a37135f6d5d500686014e39496..e411080cd62d311fa9a8314ac44f87680aa85088 100644
---- a/tests/test_insurer_moves.py
-+++ b/tests/test_insurer_moves.py
-@@ -5,16 +5,27 @@
- store: the server's file and the image held in memory. Everything is invented: names, member numbers, plan names and amounts."""
- from __future__ import annotations
- 
-+import calendar
+ // ---------------------------------------------------------------- alerts
+-const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut',
+-  NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
++const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut', RATE_RISE:'Rate rise',
++  NEW_PLAN:'New plan', NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
+ async function alertsTab(v){
+   const show = state.filt.alertShow || 'active';
+   const res = await api('/api/alerts?status='+show);
+diff --git a/tests/test_price_alerts.py b/tests/test_price_alerts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bebe785b98d849384ed7be92d0f388689f4f962
+--- /dev/null
++++ b/tests/test_price_alerts.py
+@@ -0,0 +1,363 @@
++"""The alerts of a price (remitwatch/alerts.py): RATE_CUT and RATE_RISE, one rule both ways, and NEW_PLAN. What each says, which plans it names
++where the insurer map is on file, and that no change is ever told twice: not on the next run, not after the alert ended and came back.
++
++Everything is invented. What runs on a store runs on both kinds: the server's file and the image held in memory."""
++from __future__ import annotations
++
 +import json
- import os
- import random
-+import shutil
-+import subprocess
- import sys
--from datetime import date, timedelta
-+from collections import defaultdict
-+from datetime import date, datetime, timedelta
- 
- import pytest
-+from fastapi.testclient import TestClient
- 
- sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
- 
--from remitwatch import insurer_moves as moves  # noqa: E402
-+from remitwatch import api, insurer_map as im, insurer_map_read as read, insurer_moves as moves, runtime  # noqa: E402
++import os
++import sys
++from datetime import date, timedelta
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import actions, alerts, insurer_names, report, runlog, runtime  # noqa: E402
++from remitwatch.detect import ensure_schema  # noqa: E402
 +from remitwatch.store import Store  # noqa: E402
 +from tests import imap_world as world  # noqa: E402
-+from tests.test_insurer_map import ANTHEM, UNITED, build, cell, got, plan, staff  # noqa: E402
-+from tests.test_plan_rates import DOC2, DR, NP, NR, types, visit  # noqa: E402
-+from tests.test_sizes_and_rates import World  # noqa: E402
- 
- 
- # ------------------------------------------------------------------------------------------------------------- the change itself
-@@ -117,5 +128,341 @@
-     assert moves.changes(on("2026-01-05", 20, 7200) + on("2026-07-06", 12, 3600), halves=False) == [("2026-07-06", 7200, 3600, 20, 12)]
- 
- 
-+# --------------------------------------------------------------------------------------------------- a plan's price, on both kinds of store
-+ANTHEM_PLAN, FEE = "Anthem commercial PPO", 8952          # Medicare's fee of 2026 for a 99213 in an office, where no office is known
-+OLD_PLAN, SMALL = "Anthem commercial PPO (OAK PPO)", "Anthem commercial PPO (MAPLE PPO)"
++
++ANTHEM, NEWEST = "Anthem / BCBS", "2026-10-09"
++KINDS = ("RATE_CUT", "RATE_RISE", "NEW_PLAN")
++CUT = ("Anthem / BCBS cut its usual allowed amount on 1 code by 10% from about Aug 17, 2026 (99213 $72.00 to $65.00), roughly $617 a year at current "
++       "volume")
 +
 +
 +@pytest.fixture(params=["file", "compact"])
-+def w(request, tmp_path):
-+    """A store of either kind that remittances are fed to."""
-+    made = World(tmp_path, request.param)
-+    yield made
-+    made.store.close()
-+
-+
-+def came(w: World, *runs, payer: tuple[str, str] = ANTHEM) -> None:
-+    """Visits paid in full: (the first claim's number, how many, the first day, what each was allowed, and more), a week apart and each of a
-+    patient of their own. All of a month are paid on its last day."""
-+    by_month = defaultdict(list)
-+    for start, n, first, allowed, *more in runs:
-+        kw = {"code": "99213", "charge": "160.00", "every": 7} | (more[0] if more else {})
-+        code, charge, every = (kw.pop(k) for k in ("code", "charge", "every"))
-+        for k in range(n):
-+            day = (date.fromisoformat(first) + timedelta(days=every * k)).strftime("%Y%m%d")
-+            by_month[day[:6]].append(visit(start + k, code, charge, allowed, dos=day, **kw))
-+    for month, claims in sorted(by_month.items()):
-+        w.remit(claims, f"{month}{calendar.monthrange(int(month[:4]), int(month[4:]))[1]}", *payer)
-+
-+
-+def run(w: World):
-+    """Detection and the map, with every insurer's newest remittance of November 6, 2026: the months are November 2025 to October 2026, or
-+    as many of them as are on file."""
-+    for payer in w.store.conn.execute("SELECT DISTINCT payer_name, payer_id FROM transactions").fetchall():
-+        w.remit([""], "20261106", *payer)
-+    det = w.run(today="2026-11-12")
-+    build(det)
-+    return det
-+
-+
-+def told(w: World, name: str = ANTHEM_PLAN, **by) -> tuple:
-+    r = cell(w, name, **{"code": "99213"} | by)
-+    return r["price_cents"], r["price_from"], r["price_lines"], r["moved_month"], r["moved_from_cents"]
-+
-+
-+def saved(w: World, name: str | None = None) -> list[tuple]:
-+    """imap_moves: the month, whether inside a year, before, now, the lines on each side, and what a year's services come to more."""
-+    where, at = ("1=1", ()) if name is None else ("cell_id IN (SELECT cell_id FROM imap_cells WHERE plan_id = ?)", (plan(w, name)["plan_id"],))
-+    return [tuple(m[k] for k in ("month", "inside", "before_cents", "now_cents", "lines_before", "lines_now", "year_cents"))
-+            for m in got(w.store.conn, "imap_moves", where + " ORDER BY day, inside, cell_id", *at)]
-+
-+
-+def shown(w: World, name: str = ANTHEM_PLAN, code: str = "99213") -> dict:
-+    """The plan's page: its one row of a code."""
-+    (row,) = [r for r in read.plan_answer(w.store.conn, plan(w, name)["plan_id"])["rows"] if r["code"] == code]
-+    return row
-+
-+
-+JULY = (100, 20, "2026-01-05", "72.00"), (200, 12, "2026-07-06", "65.00")
-+
-+
-+def test_the_price_now_is_the_one_since_july(w):
-+    """20 visits at $72.00 until May, 12 at $65.00 from July 6: the price is $65.00, on those 12, and every figure stands on it. The year's 32
-+    services come to $7.00 less each."""
-+    staff(w)
-+    came(w, *JULY)
-+    run(w)
-+    assert told(w) == (6500, "few", 12, "2026-07", 7200) and saved(w) == [("2026-07", 1, 7200, 6500, 20, 12, -32 * 700)]
-+    row = shown(w)
-+    assert (row["price_cents"], row["pct"], row["gain_cents"]) == (6500, round(6500 / FEE, 4), 32 * (FEE - 6500))
-+    assert (row["moved_month"], row["moved_from_cents"], row["change"], row["units"], row["allowed_cents"]) == ("2026-07", 7200, None, 32, 222000)
-+
-+
-+def test_twenty_payments_since_are_the_plans_own_price(w):
-+    staff(w)
-+    came(w, JULY[0], (200, 20, "2026-07-06", "65.00", {"every": 5}))
-+    run(w)
-+    assert told(w) == (6500, "plan", 20, "2026-07", 7200) and shown(w)["note"] is None
-+
-+
-+def test_a_price_that_moved_back_is_the_first_one_again(w):
-+    """$72.00, then $65.00 from May, then $72.00 again from August: the price is $72.00, and both changes are kept. The 35 visits of the year
-+    are each worth $7.00 less at the first change, and as much more at the second."""
-+    staff(w)
-+    came(w, (100, 14, "2026-01-05", "72.00"), (200, 10, "2026-05-04", "65.00"), (300, 11, "2026-08-03", "72.00"))
-+    run(w)
-+    assert told(w) == (7200, "few", 11, "2026-08", 6500)
-+    assert saved(w) == [("2026-05", 1, 7200, 6500, 14, 10, -35 * 700), ("2026-08", 1, 6500, 7200, 10, 11, 35 * 700)]
-+    assert shown(w)["gain_cents"] == 35 * (FEE - 7200)
-+
-+
-+def test_two_clinicians_prices_side_by_side_are_no_change(w):
-+    staff(w)
-+    types(w, (DOC2, "127.80", DR, 70))
-+    came(w, (100, 20, "2026-01-05", "72.00", {"every": 14}), (200, 20, "2026-01-09", "65.00", {"every": 14, "npi": DOC2}))
-+    run(w)
-+    assert saved(w) == [] and told(w) == (None, "differ", 40, None, None)          # ($72.00 on 20, $65.00 on 20)
-+
-+
-+def test_a_few_payments_at_the_end_are_told_as_what_they_are(w):
-+    """Five October visits at $65.00 after 36 at $72.00. The price now is what those five say, on few payments of few people; and as the worklist
-+    asks for the difference, the row says that it may be a mistake."""
-+    staff(w)
-+    came(w, (100, 36, "2026-01-05", "72.00"), (200, 5, "2026-10-01", "65.00", {"every": 5}))
-+    run(w)
-+    assert told(w) == (6500, "few", 5, "2026-10", 7200) and cell(w, ANTHEM_PLAN, code="99213")["few_patients"] == 1
-+    assert shown(w)["note"] == im.NOTES["asked"]
-+    ((row,),) = [g["rows"] for g in read.moves_answer(w.store.conn)["down"]]
-+    assert (row["lines_now"], row["few_patients"], row["asked"]) == (5, True, True)
-+    # once the item is closed nobody asks for it any more
-+    w.store.conn.execute("UPDATE findings SET status = 'dismissed', status_changed_at = '9999-01-01T00:00:00+00:00'")
-+    assert shown(w)["note"] is None and read.moves_answer(w.store.conn)["down"][0]["rows"][0]["asked"] is False
-+
-+
-+def test_four_payments_at_the_end_change_nothing(w):
-+    staff(w)
-+    came(w, (100, 36, "2026-01-05", "72.00"), (200, 4, "2026-10-01", "65.00", {"every": 5}))
-+    run(w)
-+    assert told(w) == (7200, "plan", 40, None, None) and saved(w) == []
-+
-+
-+def test_a_rise(w):
-+    staff(w)
-+    came(w, JULY[0], (200, 12, "2026-07-06", "80.00"))
-+    run(w)
-+    assert told(w) == (8000, "few", 12, "2026-07", 7200) and saved(w) == [("2026-07", 1, 7200, 8000, 20, 12, 32 * 800)]
-+    row, d = shown(w), read.moves_answer(w.store.conn)
-+    assert row["gain_cents"] == 32 * (FEE - 8000) and row["note"] is None and d["down"] == [] and len(d["up"]) == 1
-+
-+
-+def test_a_nurse_practitioners_price(w):
-+    """Their own row, held to 85 percent of Medicare's fee. The physicians' at the same plan stands where it was."""
-+    staff(w)
-+    theirs = {"npi": NP, "prov": NR}
-+    came(w, (100, 20, "2026-01-05", "61.20", theirs), (200, 12, "2026-07-06", "55.25", theirs), (300, 25, "2026-01-08", "72.00"))
-+    run(w)
-+    assert told(w, clinician="pa_np") == (5525, "few", 12, "2026-07", 6120) and told(w, clinician="physician") == (7200, "plan", 25, None, None)
-+    assert saved(w) == [("2026-07", 1, 6120, 5525, 20, 12, -32 * 595)]
-+    (row,) = [r for r in read.plan_answer(w.store.conn, plan(w, ANTHEM_PLAN)["plan_id"])["rows"] if r["clinician"] == "pa_np"]
-+    assert row["medicare_cents"] == 7609 and row["gain_cents"] == 32 * (7609 - 5525)
-+
-+
-+def test_a_price_list_that_moved_moves_the_plans_on_it(w):
-+    """OAK's 44 visits say that their price list moved in July. MAPLE, on the same list, was paid its price in spring and has no visit since: it is
-+    told the list's price now, not the old one. ELDER was never paid the list's price, so nothing is known of what it pays now."""
-+    staff(w)
-+    oak = {"cls": "OAK PPO"}
-+    came(w, (100, 24, "2026-01-05", "72.00", oak), (200, 20, "2026-07-06", "65.00", oak | {"every": 5}), (300, 12, "2026-02-02", "72.00", {"cls": "MAPLE PPO"}),
-+         (400, 12, "2026-02-03", "58.00", {"cls": "ELDER PPO"}))
-+    run(w)
-+    assert told(w, OLD_PLAN) == (6500, "plan", 20, "2026-07", 7200) and told(w, SMALL) == (6500, "list", 20, "2026-07", 7200)
-+    assert told(w, "Anthem commercial PPO (ELDER PPO)") == (5800, "few", 12, None, None)
-+    assert saved(w, OLD_PLAN) == [("2026-07", 1, 7200, 6500, 24, 20, -44 * 700)] and saved(w, SMALL) == [("2026-07", 1, 7200, 6500, 12, 0, -12 * 700)]
-+    assert shown(w, SMALL)["gain_cents"] == 12 * (FEE - 6500)
-+    # one row of the page for the two, with both names, and none for the third
-+    (group,) = read.moves_answer(w.store.conn)["down"]
-+    (row,) = group["rows"]
-+    assert [p["name"] for p in group["plans"]] == [OLD_PLAN, SMALL] and group["name"] == "Anthem / BCBS"         # (the list's own name)
-+    assert (row["plans_n"], row["plan"], row["lines_before"], row["lines_now"], row["year_cents"]) == (2, None, 36, 20, -56 * 700)
-+
-+
-+def test_a_price_list_does_not_move_because_other_patients_came(w):
-+    """MAPLE's visits stop in spring at $72.00 and OAK's begin in July at $65.00: two plans with a price each, and no change of either."""
-+    staff(w)
-+    came(w, (100, 24, "2026-01-05", "72.00", {"cls": "MAPLE PPO"}), (200, 20, "2026-07-06", "65.00", {"cls": "OAK PPO", "every": 5}))
-+    run(w)
-+    assert told(w, SMALL) == (7200, "plan", 24, None, None) and told(w, OLD_PLAN) == (6500, "plan", 20, None, None) and saved(w) == []
-+
-+
-+def test_a_plan_too_small_to_name_is_told_no_change(w):
-+    """Ten people on MAPLE, paid less since July: their plan is put together with others, so no change of a price can be said to be its own."""
-+    staff(w)
-+    came(w, (100, 30, "2026-01-05", "72.00", {"cls": "OAK PPO"}),
-+         *((300 + k, 1, f"2026-{month:02d}-{1 + k % 12:02d}", allowed, {"code": "11102", "charge": "300.00", "cls": "MAPLE PPO", "pat": 900 + k % 10})
-+           for k, (month, allowed) in enumerate([(2, "100.00")] * 12 + [(8, "90.00")] * 12)))
-+    run(w)
-+    assert all("MAPLE" not in p["name"] for p in got(w.store.conn, "imap_plans"))
-+    assert saved(w) == [] and [g["name"] for k in ("down", "up", "medicare", "apart") for g in read.moves_answer(w.store.conn)[k]] == []
-+
-+
-+def test_the_step_from_last_years_price(w):
-+    """$72.00 in 2025 and $75.60 in 2026, a change of 5 percent between the two years: one row of January. Where the price moved inside 2025 as
-+    well, before the months the figures are of, that is no news."""
-+    staff(w)
-+    came(w, (100, 20, "2025-01-06", "60.00"), (150, 24, "2025-06-02", "72.00"), (200, 24, "2026-01-07", "75.60"))
-+    run(w)
-+    assert told(w) == (7560, "plan", 24, None, None) and saved(w) == [("2026-01", 0, 7200, 7560, 24, 24, 26 * 360)]
-+    ((row,),) = [g["rows"] for g in read.moves_answer(w.store.conn)["up"]]
-+    assert (row["month"], row["inside"], row["change"], row["asked"]) == ("2026-01", False, 0.05, False)
-+
-+
-+# ------------------------------------------------------------------------------------------------------------------------ plans that are new
-+def news(w: World) -> list[tuple]:
-+    names = {p["plan_id"]: p["name"] for p in got(w.store.conn, "imap_plans")}
-+    return [(names[r["plan_id"]], r["first_month"], names.get(r["was_plan_id"]), r["was_patients"], r["insurer_new"])
-+            for r in got(w.store.conn, "imap_new_plans")]
-+
-+
-+BEFORE = (100, 14, "2025-09-01", "72.00", {"every": 30, "cls": "OAK PPO"})          # 14 patients, September 2025 to September 2026
-+
-+
-+def test_a_plan_that_began_to_pay_in_the_last_three_months(w):
-+    """Twelve patients of MAPLE, the first payment in August 2026. In July it would be no news, and with ten patients it has no name."""
-+    staff(w)
-+    came(w, BEFORE, (300, 12, "2026-08-03", "72.00", {"cls": "MAPLE PPO"}), (400, 12, "2026-07-06", "72.00", {"cls": "ELDER PPO"}),
-+         (500, 10, "2026-08-03", "72.00", {"cls": "BIRCH PPO"}))
-+    run(w)
-+    assert news(w) == [(SMALL, "2026-08", None, None, 0)]
-+    d = read.moves_answer(w.store.conn)
-+    assert d["long_enough"] and [(n["name"], n["patients"], n["was"], n["insurer_new"]) for n in d["new_plans"]] == [(SMALL, 12, None, False)]
-+
-+
-+def test_a_plan_you_know_under_a_new_name(w):
-+    """Eleven of MAPLE's twelve patients came on OAK before: the page says so. The one of UNITED's plan is that insurer's first, and the patient
-+    who came on OAK only since is no sign of anything."""
-+    staff(w)
-+    came(w, BEFORE, *((300 + k, 1, "2026-08-03", "72.00", {"cls": "MAPLE PPO", "pat": 100 + k if k < 11 else 990}) for k in range(12)))
-+    came(w, (700, 11, "2026-09-01", "70.00", {"every": 5}), payer=UNITED)
-+    run(w)
-+    assert sorted(news(w)) == [(SMALL, "2026-08", OLD_PLAN, 11, 0), ("UnitedHealth commercial PPO", "2026-09", None, None, 1)]
-+
-+
-+def test_an_older_plan_with_the_same_people_since_is_not_the_one_before(w):
-+    """MAPLE's twelve patients were on OAK too, but only from October on: nobody was paid for by OAK before MAPLE."""
-+    staff(w)
-+    came(w, BEFORE, *((300 + k, 1, "2026-08-03", "72.00", {"cls": "MAPLE PPO", "pat": 800 + k}) for k in range(12)),
-+         *((330 + k, 1, "2026-10-05", "72.00", {"cls": "OAK PPO", "pat": 800 + k}) for k in range(12)))
-+    run(w)
-+    assert news(w) == [(SMALL, "2026-08", None, None, 0)]
-+
-+
-+def test_no_plan_is_new_on_a_file_of_less_than_a_year(w):
-+    staff(w)
-+    came(w, (100, 20, "2026-01-05", "72.00", {"cls": "OAK PPO"}), (300, 12, "2026-08-03", "72.00", {"cls": "MAPLE PPO"}))
-+    run(w)
-+    assert news(w) == [] and read.moves_answer(w.store.conn)["long_enough"] is False
-+
-+
-+# ------------------------------------------------------------------------------------------------------------ the answer, its address, its page
-+@pytest.fixture(params=["file", "compact"])
-+def practice(request, tmp_path, monkeypatch):
-+    """The invented practice of tests/imap_world.py, on a store of either kind."""
-+    monkeypatch.setattr(runtime, "_utc_now", lambda: datetime.fromisoformat(world.TODAY + "T18:00:00+00:00"))
-+    st = Store(str(tmp_path / "s.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
-+    world.write_rows(st.conn)
-+    yield st.conn
++def store(request, tmp_path, monkeypatch):
++    monkeypatch.delenv("REMITWATCH_MODE", raising=False)
++    st = Store(str(tmp_path / "a.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
++    ensure_schema(st.conn)
++    reaches(st.conn, NEWEST)
++    yield st
 +    st.close()
-+
-+
-+def test_the_answer_of_the_invented_practice(practice):
-+    """Humana's PPO: 24 biopsies, $80.00 on the 13 until June and $72.00 on the 11 since July; the year's 22 come to $8.00 less each. Aetna's two
-+    PPOs of one price list: a 99214 at $95.00 in 2025 (22 visits of MAPLE) and at $100.00 in 2026 (33 of MAPLE's, 11 of BIRCH's); the year's 46 are
-+    worth $5.00 more each. Medicare's fees rose by 0.8 and 8.7 percent, so neither change is its own."""
-+    d = read.moves_answer(practice)
-+    assert world.misfits(d, moves.ANSWERS["/api/insurers/moves"], of=moves) == []
-+    plans = {p["name"]: {"plan_id": p["plan_id"], "name": p["name"]} for p in world.tables()["imap_plans"]}
-+    office = {"part": "", "place": "office", "clinician": "physician", "plan": None, "few_patients": False, "asked": False}
-+    assert {k: v for k, v in d.items() if k not in read.head(practice) or k == "ready"} == {
-+        "ready": True, "failed": None, "since": "2025-12", "long_enough": True, "new_plans": [], "medicare": [], "apart": [],
-+        "down": [{"name": "Humana commercial PPO", "insurer": "Humana", "plans": [plans["Humana commercial PPO"]], "negotiable": True, "year_cents": -22 * 800, "codes": 1,
-+                  "rows": [office | {"code": "11102", "family": "Biopsies", "plans_n": 1, "month": "2026-07", "inside": True, "before_cents": 8000, "now_cents": 7200,
-+                                     "change": -0.1, "medicare_change": 0.008, "lines_before": 13, "lines_now": 11, "year_cents": -22 * 800}]}],
-+        "up": [{"name": "Aetna", "insurer": "Aetna", "plans": [plans["Aetna commercial PPO (MAPLE PPO)"], plans["Aetna commercial PPO (BIRCH PPO)"]], "negotiable": True,
-+                "year_cents": 46 * 500, "codes": 1,
-+                "rows": [office | {"code": "99214", "family": "Established patient visits", "plans_n": 2, "month": "2026-01", "inside": False, "before_cents": 9500,
-+                                   "now_cents": 10000, "change": 0.0526, "medicare_change": 0.0866, "lines_before": 22, "lines_now": 44, "year_cents": 46 * 500}]}]}
-+
-+
-+def test_a_change_of_medicares_own_percent_stands_apart(practice):
-+    """The same percent as Medicare's fee, the same way and within one percent: told apart. The other way, or by more, it is the insurer's."""
-+    humana = practice.execute("SELECT cell_id FROM imap_moves WHERE inside = 1").fetchone()[0]
-+
-+    def where(fee_before: int, fee_now: int) -> list[str]:
-+        practice.execute("UPDATE imap_cells SET medicare_years = ? WHERE cell_id = ?", (json.dumps({"2025": fee_before, "2026": fee_now}), humana))
-+        d = read.moves_answer(practice)
-+        return [k for k in ("down", "up", "medicare", "apart") if any(g["insurer"] == "Humana" for g in d[k])]
-+    assert where(10000, 9000) == ["medicare"] and where(10000, 9080) == ["medicare"] and where(10000, 9100) == ["down"]          # (-10%, -9.2%, -9%)
-+    assert where(10000, 11000) == ["down"] and where(10000, 10000) == ["down"]
-+    # drugs, skin substitutes and radiation are in none of the three
-+    practice.execute("UPDATE imap_cells SET group_name = 'drugs' WHERE cell_id = ?", (humana,))
-+    assert where(10000, 9000) == ["apart"]
-+
-+
-+def test_a_part_that_failed_says_so(w, monkeypatch):
-+    """The map stands and the page of this part says that it could not be made, with the error's type alone."""
-+    staff(w)
-+    came(w, *JULY)
-+    monkeypatch.setattr(moves, "_moves", lambda build: {}["a value of a file"])
-+    for payer in (ANTHEM, ("MEDICARE", "MEDICARE")):
-+        w.remit([""], "20261106", *payer)
-+    det = w.run(today="2026-11-12")
-+    im.refresh(det)
-+    d = read.moves_answer(w.store.conn)
-+    assert (d["ready"], d["failed"], d["down"], d["new_plans"]) == (True, "KeyError", [], []) and told(w)[0] == 6500
-+
-+
-+KEY = "a-second-long-password-9"
 +
 +
 +@pytest.fixture
-+def site(tmp_path, monkeypatch):
-+    """The app over a server's store that holds the map, with an owner's password set."""
-+    monkeypatch.setattr(runtime, "_utc_now", lambda: datetime.fromisoformat(world.TODAY + "T18:00:00+00:00"))
-+    monkeypatch.delenv("REMITWATCH_MODE", raising=False)
-+    db = str(tmp_path / "site.sqlite")
-+    st = Store(db)
-+    world.write_rows(st.conn)
-+    st.conn.commit()
-+    st.close()
-+    for name, value in (("DB_PATH", db), ("USERNAME", "oda"), ("PASSWORD", "a-long-password-for-tests"), ("OWNER_PASSWORD", KEY), ("_FAILED", {}), ("_OWNER_FAILED", {})):
-+        monkeypatch.setattr(api, name, value)
-+    client = TestClient(api.app)
-+    client.auth = ("oda", "a-long-password-for-tests")
-+    return client
++def conn(store):
++    return store.conn
 +
 +
-+def test_the_address_is_the_owners_and_only_a_server_has_the_map(site, monkeypatch):
-+    assert site.get("/api/insurers/moves").status_code == 403
-+    got = site.get("/api/insurers/moves", headers={"X-Owner-Password": KEY})
-+    assert got.status_code == 200 and got.json()["ready"] and [g["name"] for g in got.json()["down"]] == ["Humana commercial PPO"]
++def reaches(conn, day: str) -> None:
++    """The day of the newest remittance on file."""
++    conn.execute("INSERT OR REPLACE INTO transactions (transaction_key, payment_date, superseded) VALUES ('t1', ?, 0)", (day,))
++    conn.execute("INSERT OR REPLACE INTO files (sha256, kind, ingested_at) VALUES ('f1', '835', ?)", (day + "T00:00:00+00:00",))
++    conn.commit()
++
++
++def paid(conn, first: str, n: int, cents: int, code: str = "99213", payer: str = ANTHEM, every: int = 3, kind: str = "commercial", tier: str = "physician") -> None:
++    """`n` clean payments at one allowed amount, one each `every` days from a day on."""
++    for k in range(n):
++        day = (date.fromisoformat(first) + timedelta(days=every * k)).isoformat()
++        conn.execute("INSERT INTO rate_points VALUES (?,?,?,?,?,'office',?,1) ON CONFLICT DO UPDATE SET n = n + 1", (day, payer, kind, code, tier, cents))
++    conn.commit()
++
++
++def run(conn, today: str = "2026-10-10") -> dict:
++    return alerts.run_alerts(conn, today=today)
++
++
++def rows(conn, kind: str | None = None) -> list[dict]:
++    """The alerts of a price on file, whatever became of them."""
++    conn.row_factory = None
++    cur = conn.execute(f"SELECT * FROM alerts WHERE kind IN ({','.join('?' * len(KINDS))}) ORDER BY kind, payer_group", KINDS)
++    names = [d[0] for d in cur.description]
++    return [r | {"detail": json.loads(r["detail"])} for r in (dict(zip(names, x)) for x in cur.fetchall()) if kind in (None, r["kind"])]
++
++
++def one(conn, kind: str = "RATE_CUT") -> dict:
++    (row,) = rows(conn, kind)
++    return row
++
++
++def cut_in_august(conn) -> None:
++    """40 payments at $72.00, one each three days until August 14, then 18 at $65.00 from August 17: 7 dollars less on 58 payments of 240 days."""
++    paid(conn, "2026-04-19", 40, 7200)
++    paid(conn, "2026-08-17", 18, 6500)
++
++
++# ------------------------------------------------------------------------------------------------------------------- one rule, both ways
++def test_a_cut_says_what_it_did_and_since_when(conn):
++    """The last 60 days begin on August 11, so two of the 20 payments in them are at the old amount. 58 payments in 240 days, $7.00 less each."""
++    cut_in_august(conn)
++    run(conn)
++    a = one(conn)
++    assert (a["title"], a["severity"], a["status"], a["payer_group"], a["family"]) == (CUT, "medium", "new", ANTHEM, "rate")
++    assert (a["n_recent"], a["cents_recent"], a["detail"]["since"]) == (20, 700 * 58 * 365 // 240, "2026-08-17")
++    assert a["detail"]["note"] == "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."
++    assert [x["kind"] for x in alerts.pending_notifications(conn) if x["kind"] in KINDS] == ["RATE_CUT"]
++
++
++def test_a_rise_is_for_information_and_asks_for_a_look_at_the_charge(store, conn):
++    paid(conn, "2026-04-19", 40, 7200)
++    paid(conn, "2026-08-17", 18, 8000)
++    run(conn)
++    a = one(conn, "RATE_RISE")
++    assert (a["title"], a["severity"]) == ("Anthem / BCBS raised its usual allowed amount on 1 code by 11% from about Aug 17, 2026 (99213 $72.00 to $80.00), "
++                                           "roughly $706 a year more at current volume", "info")
++    assert a["detail"]["note"] == alerts.CHECK_CHARGE and "your own charge" in alerts.CHECK_CHARGE and rows(conn, "RATE_CUT") == []
++    # nobody is mailed for it at once; it is in the weekly mail with the others
++    assert [x for x in alerts.pending_notifications(conn) if x["kind"] in KINDS] == []
++    assert f"- [info] {a['title']}" in report.build_report(store)
++
++
++@pytest.mark.parametrize("now", [5000, 9400])
++@pytest.mark.parametrize("before, after, more, told", [
++    (40, 18, 0, True), (30, 18, 0, True), (29, 18, 0, False),               # 30 payments before...
++    (40, 12, 0, True), (40, 11, 0, False),                                   # ...and 12 since
++    (40, 12, 12, True), (40, 12, 13, False)])                                # half of them at one amount
++def test_what_a_change_rests_on_is_the_same_both_ways(conn, now, before, after, more, told):
++    paid(conn, "2026-03-01", before, 7200)
++    paid(conn, "2026-08-20", after, now)
++    for k in range(more):
++        paid(conn, "2026-09-01", 1, 6000 + 7 * k)
++    run(conn)
++    assert [r["kind"] for r in rows(conn)] == ([] if not told else ["RATE_CUT" if now < 7200 else "RATE_RISE"])
++
++
++@pytest.mark.parametrize("was, now, told", [(10000, 9800, False), (10000, 9799, True), (10000, 10200, False), (10000, 10201, True)])
++def test_more_than_two_percent_both_ways(conn, was, now, told):
++    paid(conn, "2026-03-01", 150, was, every=1)
++    paid(conn, "2026-08-11", 60, now, every=1)
++    run(conn)
++    assert len(rows(conn)) == told
++
++
++@pytest.mark.parametrize("now, told", [(1900, True), (1910, False), (2100, True), (2090, False)])
++def test_two_hundred_and_fifty_dollars_a_year_both_ways(conn, now, told):
++    """164 payments in 240 days: a dollar each is $249.42 a year... with one payment more, $250.94."""
++    paid(conn, "2026-03-01", 110, 2000, every=1)
++    paid(conn, "2026-08-11", 55, now, every=1)
++    run(conn)
++    assert 100 * 165 * 365 // 240 == 25093 and len(rows(conn)) == told
++
++
++def test_one_alert_a_payer_and_way(conn):
++    """Two codes down and one up at one payer, one up at another: three alerts, and the codes that moved most in dollars first."""
++    cut_in_august(conn)
++    for code, was, now in (("99214", 11000, 9900), ("11102", 9000, 10800)):
++        paid(conn, "2026-04-19", 40, was, code)
++        paid(conn, "2026-08-17", 18, now, code)
++    paid(conn, "2026-04-19", 40, 7000, payer="Cigna")
++    paid(conn, "2026-08-17", 18, 7700, payer="Cigna")
++    run(conn)
++    assert [(r["kind"], r["payer_group"], [c["code"] for c in r["detail"]["codes"]]) for r in rows(conn)] == [
++        ("RATE_CUT", ANTHEM, ["99214", "99213"]), ("RATE_RISE", ANTHEM, ["11102"]), ("RATE_RISE", "Cigna", ["99213"])]
++    assert "on 2 codes by 10% from about Aug 17, 2026 (99214 $110.00 to $99.00; 99213 $72.00 to $65.00)" in one(conn)["title"]
++
++
++@pytest.mark.parametrize("now, kind", [(6500, "RATE_CUT"), (8000, "RATE_RISE")])
++def test_january_at_a_payer_that_goes_by_medicares_fees(conn, now, kind):
++    reaches(conn, "2027-03-05")
++    paid(conn, "2026-08-01", 50, 7200, payer="UHC Medicare Advantage", kind="medicare_advantage")
++    paid(conn, "2027-01-08", 18, now, payer="UHC Medicare Advantage", kind="medicare_advantage")
++    run(conn, "2027-03-06")
++    a = one(conn, kind)
++    assert a["severity"] == "info" and a["detail"]["note"].startswith("January changes at Medicare-based payers usually follow the fee schedule update.")
++    assert (alerts.CHECK_CHARGE in a["detail"]["note"]) == (kind == "RATE_RISE")
++
++
++# ------------------------------------------------------------------------------------------------------------------- never the same change twice
++def test_the_day_it_began_stays_while_the_windows_move_on(conn):
++    """Six weeks later the last 60 days begin on September 21. The change is still of August 17."""
++    cut_in_august(conn)
++    run(conn)
++    paid(conn, "2026-10-10", 14, 6500)
++    reaches(conn, "2026-11-20")
++    run(conn, "2026-11-21")
++    a = one(conn)
++    assert a["detail"]["since"] == "2026-08-17" and "from about Aug 17, 2026" in a["title"] and a["window_end"] == "2026-11-20"
++
++
++def test_the_first_day_of_a_change_that_is_not_clean(conn):
++    """One payment in five of those since is still at the old amount, more than a price that moved leaves behind: the first one of the last 60 days."""
++    paid(conn, "2026-04-19", 38, 7200)
++    paid(conn, "2026-08-12", 18, 6500)
++    paid(conn, "2026-08-13", 5, 7200, every=9)
++    run(conn)
++    assert one(conn)["detail"]["since"] == "2026-08-12"
++
++
++def test_the_same_run_twice_makes_no_second_alert(conn):
++    cut_in_august(conn)
++    assert run(conn)["new"] == 1
++    alerts_before = one(conn)
++    assert run(conn)["new"] == 0 and one(conn) | {"last_seen": 0} == alerts_before | {"last_seen": 0}
++    actions.apply_alert_ack(conn, alerts_before["alert_id"])
++    run(conn)
++    assert one(conn)["status"] == "acknowledged"
++
++
++def told_and_ended(conn) -> dict:
++    """The August cut, mailed; then a day on which the payments of spring cannot be read, and the alert ends."""
++    cut_in_august(conn)
++    run(conn)
++    conn.execute("UPDATE alerts SET notified_at = '2026-10-10T12:00:00+00:00'")
++    was = one(conn)
++    conn.execute("CREATE TEMP TABLE aside AS SELECT * FROM rate_points WHERE day < '2026-07-01'")
++    conn.execute("DELETE FROM rate_points WHERE day < '2026-07-01'")
++    conn.commit()
++    assert run(conn)["cleared"] == 1 and one(conn)["status"] == "cleared"
++    conn.execute("INSERT INTO rate_points SELECT * FROM aside")
++    conn.commit()
++    return was
++
++
++@pytest.mark.parametrize("acknowledged", [False, True])
++def test_an_alert_that_ends_and_comes_back_is_no_news(conn, acknowledged):
++    was = told_and_ended(conn)
++    if acknowledged:
++        conn.execute("UPDATE alerts SET acknowledged_at = '2026-10-10T13:00:00+00:00'")
++    got = run(conn)
++    a = one(conn)
++    assert a["status"] == ("acknowledged" if acknowledged else "new") and (a["first_seen"], a["notified_at"]) == (was["first_seen"], was["notified_at"])
++    assert got["new"] == 1 and [x for x in alerts.pending_notifications(conn) if x["kind"] in KINDS] == []       # (on the list again, and nobody is mailed)
++
++
++def test_an_alert_that_comes_back_with_another_change_is_news(conn):
++    told_and_ended(conn)
++    conn.execute("UPDATE alerts SET acknowledged_at = '2026-10-10T13:00:00+00:00'")
++    paid(conn, "2026-04-19", 40, 11000, "99214")
++    paid(conn, "2026-08-17", 18, 9900, "99214")
++    run(conn)
++    a = one(conn)
++    assert (a["status"], a["acknowledged_at"], a["notified_at"]) == ("new", None, None) and "on 2 codes" in a["title"]
++
++
++def test_a_second_change_under_a_standing_alert_is_news_once(conn):
++    """The payer cuts another code while the first alert still stands, acknowledged: it is new again, once. A code that drops out is no news."""
++    cut_in_august(conn)
++    paid(conn, "2026-04-19", 40, 11000, "99214")
++    run(conn)
++    actions.apply_alert_ack(conn, one(conn)["alert_id"])
++    conn.execute("UPDATE alerts SET notified_at = '2026-10-10T12:00:00+00:00'")
++    paid(conn, "2026-08-17", 18, 9900, "99214")
++    run(conn)
++    assert (one(conn)["status"], one(conn)["notified_at"]) == ("new", None) and "on 2 codes" in one(conn)["title"]
++    actions.apply_alert_ack(conn, one(conn)["alert_id"])
++    conn.execute("DELETE FROM rate_points WHERE code = '99214'")
++    run(conn)
++    assert one(conn)["status"] == "acknowledged" and "on 1 code" in one(conn)["title"]
++
++
++def test_the_same_cut_a_second_time_is_news(conn):
++    """$65.00 from August, $72.00 again from October 20, and $65.00 once more from January: two cuts to one amount."""
++    was = told_and_ended(conn)
++    paid(conn, "2026-10-20", 25, 7200)
++    reaches(conn, "2027-01-04")
++    run(conn, "2027-01-05")
++    assert one(conn)["status"] == "cleared"
++    paid(conn, "2027-01-05", 20, 6500)
++    reaches(conn, "2027-03-05")
++    run(conn, "2027-03-06")
++    a = one(conn)
++    assert a["status"] == "new" and a["notified_at"] is None and a["first_seen"] >= was["first_seen"] and a["detail"]["since"] == "2027-01-05"
++    assert [t["since"] for t in a["detail"]["told"]] == ["2026-08-17", "2027-01-05"]
++
++
++def test_an_alert_of_an_older_build_stands_as_it_was(conn):
++    """Its detail does not say what it told: no reason to mail it again when the rules change."""
++    cut_in_august(conn)
++    run(conn)
++    old = one(conn)["detail"]
++    del old["mail"], old["told"]
++    conn.execute("UPDATE alerts SET detail = ?, status = 'acknowledged', notified_at = '2026-10-10T12:00:00+00:00'", (json.dumps(old),))
++    run(conn)
++    assert (one(conn)["status"], one(conn)["notified_at"] is None) == ("acknowledged", False) and one(conn)["detail"]["mail"]
++
++
++# ------------------------------------------------------------------------------------------------------- with the insurer map on file
++@pytest.fixture
++def practice(conn, monkeypatch):
++    """The invented practice's map (tests/imap_world.py) beside payments of its payers: Humana's 11102 at $80.00 and now $72.00, which the map saw at one
++    plan; Aetna's 99214 at $95.00 and now $100.00, seen at two of its three; Aetna's 99213 at $90.00 and now $76.00, seen at none."""
++    world.write_rows(conn)
++    for payer, code, was, now in (("Humana", "11102", 8000, 7200), ("Aetna", "99214", 9500, 10000), ("Aetna", "99213", 9000, 7600)):
++        paid(conn, "2026-04-19", 40, was, code, payer)
++        paid(conn, "2026-08-17", 18, now, code, payer)
++    return conn
++
++
++MAPLE, BIRCH, CEDAR = (f"Aetna commercial PPO ({name} PPO)" for name in ("MAPLE", "BIRCH", "CEDAR"))
++
++
++def said(conn) -> dict:
++    """{(kind, payer): what an alert's title says after the dollars}."""
++    alerts.AlertEngine(conn, today="2026-10-10", asof=NEWEST).run()
++    return {(r["kind"], r["payer_group"]): r["title"].partition("current volume")[2] for r in rows(conn)}
++
++
++def test_the_plans_a_change_was_seen_at_are_named(practice):
++    assert said(practice) == {("RATE_CUT", "Humana"): ". The plans it was seen at: Humana commercial PPO",
++                              ("RATE_RISE", "Aetna"): f". The plans it was seen at: {MAPLE} and {BIRCH}",
++                              ("RATE_CUT", "Aetna"): f". The plans of this payer: {MAPLE}, {CEDAR} and {BIRCH}"}
++
++
++def test_three_plans_at_most_and_how_many_more(practice):
++    for k in range(2):
++        practice.execute("INSERT INTO imap_plans (plan_id, name, short_name, list_id, fold) SELECT ?, ?, short_name, list_id, '' FROM imap_plans WHERE name = ?",
++                         (f"{k:012d}", f"Aetna commercial PPO (#{k})", MAPLE))
++    insurer_names.ensure_schema(practice)
++    practice.execute("INSERT INTO plan_names SELECT plan_key, 'Our own word', 'x', 'x' FROM imap_plans WHERE name = ?", (MAPLE,))
++    assert said(practice)["RATE_CUT", "Aetna"] == f". The plans of this payer: {MAPLE}, {CEDAR}, {BIRCH} and 2 more"
++    assert not any("Our own word" in r["title"] + json.dumps(r["detail"]) for r in rows(practice))         # (an alert is mailed)
++
++
++def test_a_change_of_another_amount_or_way_is_not_the_plans(practice):
++    """The map saw Humana's 11102 at $72.00. Where the payments of the last weeks say another amount, that is not what was seen at the plan."""
++    practice.execute("UPDATE imap_moves SET now_cents = 7300 WHERE inside = 1")
++    practice.execute("UPDATE imap_moves SET before_cents = 10500 WHERE inside = 0")         # (a fall to $100.00, and the payments say a rise)
++    got = said(practice)
++    assert got["RATE_CUT", "Humana"].startswith(". The plans of this payer: ") and got["RATE_RISE", "Aetna"].startswith(". The plans of this payer: ")
++
++
++def test_the_serverless_site_names_no_plan(practice, monkeypatch):
 +    monkeypatch.setattr(runtime, "serverless", lambda: True)
-+    d = site.get("/api/insurers/moves", headers={"X-Owner-Password": KEY}).json()
-+    assert d["ready"] is False and "down" not in d
++    new_plan(practice)
++    assert set(said(practice).values()) == {""} and rows(practice, "NEW_PLAN") == []
 +
 +
-+def test_the_page(practice, tmp_path):
-+    """Every part of the page "Price changes", from the invented practice's own answer (tests/insurer_moves_view_check.js)."""
-+    node = shutil.which("node")
-+    if not node:
-+        pytest.skip("node is not installed")
-+    here = os.path.dirname(os.path.abspath(__file__))
-+    (tmp_path / "answer.json").write_text(json.dumps(read.moves_answer(practice)))
-+    r = subprocess.run([node, os.path.join(here, "insurer_moves_view_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static"), str(tmp_path / "answer.json")],
-+                       capture_output=True, text=True, timeout=60)
-+    assert r.returncode == 0, r.stdout + r.stderr
-+    said = json.loads(r.stdout)
-+    assert said["checks"] > 20 and said["wrong"] == {}
++def test_a_map_that_cannot_be_read_costs_an_alert_its_names_alone(practice, monkeypatch):
++    seen = []
++    monkeypatch.setattr(runlog, "caught", lambda exc, step, **kw: seen.append((type(exc).__name__, step)))
++    practice.execute("ALTER TABLE imap_lists RENAME COLUMN base TO something")
++    assert set(said(practice).values()) == {""} and set(seen) == {("OperationalError", "alerts:plans")}
 +
 +
- if __name__ == "__main__":
-     sys.exit(pytest.main([__file__, "-q"]))
-diff --git a/tests/insurer_moves_view_check.js b/tests/insurer_moves_view_check.js
-new file mode 100644
-index 0000000000000000000000000000000000000000..1af812f5a47ee5b301b4ec2220e27ed812abd71b
---- /dev/null
-+++ b/tests/insurer_moves_view_check.js
-@@ -0,0 +1,103 @@
-+// The page "Price changes" of the Insurers map (remitwatch/static/insurer_moves.js), drawn from the answer that tests/test_insurer_moves.py
-+// hands it: node insurer_moves_view_check.js <static dir> <answer.json> [layout [folder for pictures]]. Prints {checks, wrong}; exit 1 when one is
-+// wrong. With "layout" it is drawn in Chromium as wide as a laptop and a phone show it. Everything here is invented.
-+const fs = require('fs'), vm = require('vm'), path = require('path');
-+const dir = process.argv[2], read = f => fs.readFileSync(path.join(dir, f), 'utf8'), answer = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
-+const out = {}, ok = (name, cond, detail) => { out[name] = [!!cond, cond ? '' : String(detail).slice(0, 1500)]; };
-+const copy = x => JSON.parse(JSON.stringify(x));
-+const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').replace(/ ([.,:;)])/g, '$1').trim();
-+const has = (name, html, ...parts) => { const t = text(html), missing = parts.filter(p => !t.includes(p)); ok(name, !missing.length, 'missing: ' + missing.join(' | ') + '\nin: ' + t); };
-+const hasNot = (name, html, ...parts) => { const there = parts.filter(p => p instanceof RegExp ? p.test(html) : text(html).includes(p)); ok(name, !there.length, 'there: ' + there.join(' | ')); };
++# -------------------------------------------------------------------------------------------------------------------------- plans that are new
++def new_plan(conn, name: str = CEDAR, was: str | None = BIRCH, insurer_new: int = 0) -> None:
++    ids = {r[1]: r[0] for r in conn.execute("SELECT plan_id, name FROM imap_plans").fetchall()}
++    conn.execute("INSERT INTO imap_new_plans VALUES (?, '2026-10', ?, ?, ?)", (ids[name], ids.get(was), 12 if was else None, insurer_new))
++    conn.commit()
 +
-+// The pages' own scripts, with as much of a browser as this page needs
-+function site(body){
-+  const index = read('index.html'), grab = re => index.match(re)[0], asked = [];
-+  const ctx = {console, URLSearchParams, setTimeout, clearTimeout, state: {tab: 'insurers', meta: {}}, document: {getElementById: () => null, body: {}},
-+    history: {state: null, pushState(s){ this.state = s; }, replaceState(s){ this.state = s; }}, openDetail(){}, openClaim(){}, render(){},
-+    fetch: async a => { asked.push(a); return {ok: true, status: 200, json: async () => copy(a.includes('/moves') ? body : list)}; }};
-+  ctx.window = Object.assign(ctx, {matchMedia: () => ({matches: false}), addEventListener(){}, getSelection: () => '', scrollTo(){}, scrollY: 0});
-+  vm.createContext(ctx);
-+  const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const plansOf = [^\n]*\n/, /const esc = [^\n]*\n/, /async function api\(path, opts\)\{[\s\S]*?return r\.json\(\); \}/, /function qs\(o\)[^\n]*\n/].map(grab).join('\n');
-+  for(const src of [helpers, 'const palette = [];', read('providers.js'), read('insurers.js'), read('insurer_moves.js')]) vm.runInContext(src, ctx);
-+  const run = code => vm.runInContext(code, ctx);
-+  const draw = (now = {}) => { ctx.state.im = {trail: [], now: {view: 'moves', data: copy(body), open: {}, wide: [], ...now}}; return run('IM_VIEWS.moves.html(state.im)'); };
-+  // the tab as a person opens it, and the press of a button of it
-+  const v = {innerHTML: '', isConnected: true, classList: {add(){}, remove(){}}, addEventListener(){}, contains: () => false, querySelectorAll: () => [], querySelector: () => ({focus(){}, value: '', dataset: {}})};
-+  const press = async act => { const tag = v.innerHTML.match(new RegExp(`<button[^>]* data-im="${act}"[^>]*>`))[0], b = {tagName: 'BUTTON', dataset: Object.fromEntries([...tag.matchAll(/ data-([a-z]+)="([^"]*)"/g)].map(m => [m[1], m[2]])), closest: s => s === '[data-im]' ? b : null};
-+    await v.onclick({target: b}); };
-+  return {ctx, draw, run, asked, v, press};
-+}
-+const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'imap_answers.json'), 'utf8')).list.body;
-+const one = answer.down[0], page = site(answer);
 +
-+async function main(){
-+  const tab = site(answer);
-+  await tab.ctx.insurersTab(tab.v);
-+  has('a_button_of_the_first_page', tab.v.innerHTML, 'Price changes and new plans');
-+  await tab.press('moves');
-+  ok('it_asks_its_address', tab.asked.filter(a => a.includes('/moves')).join() === '/api/insurers/moves', tab.asked.join());
-+  has('it_is_drawn', tab.v.innerHTML, 'Price changes What an insurer allowed for a service before', 'Humana commercial PPO');
-+  const html = page.draw(), [before] = html.split('How these figures');
-+  has('a_cut', before, 'Paid less than before', 'Humana commercial PPO', '-$176 a year', '11102 Biopsies Office Physician $80.00 $72.00 -10% +1% Jul 2026 11 few: a change, or a mistake? -$176');
-+  has('a_rise_at_two_plans_of_one_list', before, 'Paid more than before', 'Check that your own charge is still above each new amount', 'Aetna +$230 a year', 'One price list for 2 plans:',
-+    'Aetna commercial PPO (MAPLE PPO)', 'Aetna commercial PPO (BIRCH PPO)', '99214 Established patient visits Office Physician $95.00 $100.00 +5% +9% Jan 2026 44 +$230');
-+  has('what_it_can_and_cannot_say', before, 'A payment shows what was paid, not why.', 'Ask the insurer before you treat it as your new price.', 'Changes from Dec 2025 on.');
-+  hasNot('no_claim_of_a_reason', before, 'the insurer changed', 'new contract', 'your network');
-+  has('no_new_plan', before, 'New plans', 'No plan with 11 patients or more paid you for the first time in the last months.');
-+  hasNot('nothing_empty', before, /undefined|NaN|\[object|null/, 'Moved as Medicare', 'Drugs, skin substitutes and radiation');
-+  ok('it_is_a_page_of_the_map', page.run("IM_VIEWS.moves.name({}) + JSON.stringify(IM_VIEWS.moves.ask({})) + IM_MORE.map(x => x.act).join() + typeof IM_ACTS.moves") === 'Price changes{}' + page.run('IM_MORE.map(x => x.act).join()') + 'function'
-+    && page.run("IM_MORE.some(x => x.act === 'moves')"), page.run('JSON.stringify(IM_MORE)'));
++def test_a_new_plan_is_told_once(practice):
++    new_plan(practice)
++    said(practice)
++    a = one(practice, "NEW_PLAN")
++    assert (a["title"], a["severity"], a["payer_group"], a["n_recent"]) == (
++        f"New plan: {CEDAR}. Its first payment came in Oct 2026, and 20 patients were on it by the end of Nov 2026. 12 of them were on {BIRCH} before, so it "
++        "may be that plan under a new name", "info", "Aetna", 20)
++    assert [x for x in alerts.pending_notifications(practice) if x["kind"] == "NEW_PLAN"] == []
++    actions.apply_alert_ack(practice, a["alert_id"])
++    said(practice)
++    assert one(practice, "NEW_PLAN")["status"] == "acknowledged"
++    # one build that could not make the table, and the next that could
++    practice.execute("DELETE FROM imap_new_plans")
++    said(practice)
++    assert one(practice, "NEW_PLAN")["status"] == "cleared"
++    new_plan(practice)
++    said(practice)
++    assert one(practice, "NEW_PLAN")["status"] == "acknowledged"
 +
-+  // what a reader has to know first: that the worklist asks for it, and that few people are behind it
-+  const row = (r, more) => Object.assign(copy(r), more), at = (edit, now) => { const b = copy(answer); edit(b); return site(b).draw(now).split('How these figures')[0]; };
-+  has('asked_for', at(b => Object.assign(b.down[0].rows[0], {asked: true, few_patients: true})), '11 the worklist asks for the difference under 11 patients -$176');
-+  has('enough_payments', at(b => Object.assign(b.down[0].rows[0], {lines_now: 20})), 'Jul 2026 20 -$176');
-+  has('at_one_plan_of_two', at(b => { b.up[0].rows.push(row(b.up[0].rows[0], {code: '99215', plan: b.up[0].plans[1], plans_n: 1})); }), '99215 Established patient visits Aetna commercial PPO (BIRCH PPO) only');
-+  has('at_some_plans', at(b => { b.up[0].plans.push({plan_id: 'a'.repeat(12), name: 'Aetna commercial PPO (OAK PPO)'}); }), 'at 2 of the 3 plans');
-+  has('as_medicare', at(b => { b.medicare = [copy(b.down[0])]; }), "Moved as Medicare's fee did", "by the same percent as Medicare's own fee from one year to the next");
-+  has('drugs', at(b => { b.apart = [copy(b.down[0])]; }), 'Drugs, skin substitutes and radiation', 'None of this is in the figures above.');
-+  // nothing moved, a file too short for new plans, a part that failed
-+  has('nothing_moved', at(b => { b.down = []; b.up = []; }), 'No price that can be told moved in these months.');
-+  has('too_short', at(b => { b.long_enough = false; }), 'A plan can be told to be new once 12 full months of payments are on file.');
-+  const failed = at(b => { Object.assign(b, {failed: 'KeyError', down: [], up: []}); });
-+  has('failed', failed, 'The newest analysis could not work out the price changes (KeyError). The next one tries again.');
-+  hasNot('failed_says_nothing_else', failed, 'No price that can be told moved', 'New plans');
-+  // new plans: what is known of each
-+  const plans = [{plan_id: 'b'.repeat(12), name: 'Cigna commercial HMO', insurer: 'Cigna', first_month: '2026-10', patients: 14, allowed_cents: 123400, was: {plan_id: one.plans[0].plan_id, name: one.plans[0].name}, was_patients: 12, insurer_new: false},
-+    {plan_id: 'c'.repeat(12), name: 'Oscar commercial EPO', insurer: 'Oscar', first_month: '2026-11', patients: 11, allowed_cents: 80000, was: null, was_patients: null, insurer_new: true}];
-+  has('new_plans', at(b => { b.new_plans = plans; }), 'It may be a plan you know under a new name.', 'Cigna commercial HMO Oct 2026 14 $1,234 12 of them were paid for by Humana commercial PPO before.',
-+    'Oscar commercial EPO Nov 2026 11 $800 Nothing from Oscar is on file before that month.');
-+  // many: the first are shown until all are asked for
-+  const many = (n, make) => b => { b.down = Array.from({length: n}, (_, i) => make(copy(one), i)); };
-+  const lists = many(12, (g, i) => { g.plans[0].name = 'Plan ' + i; return g; }), codes = b => { b.down[0].rows = Array.from({length: 9}, (_, i) => row(one.rows[0], {code: '1110' + i})); };
-+  const n = html => (html.match(/class="mv-group"/g) || []).length, rows = html => (html.split('Paid more')[0].match(/<tr><td><button/g) || []).length;
-+  ok('the_first_lists', n(at(lists)) === 9 && at(lists).includes('Show all 12 of them') && n(at(lists, {wide: ['down']})) === 13 && at(lists, {wide: ['down']}).includes('Show the first 8 of them'), n(at(lists)));
-+  ok('the_first_codes', rows(at(codes)) === 5 && at(codes).includes('Show all 9 codes') && rows(at(codes, {wide: ['down0rows']})) === 9, rows(at(codes)));
-+  ok('two_more_are_shown', n(at(many(10, g => g))) === 11, n(at(many(10, g => g))));
-+  // a server's words are text, never the page's own
-+  const bad = '<img src=x onerror=alert(1)>"\'&', evil = at(b => { for(const g of [b.down[0], b.up[0]]){ g.name = bad; g.insurer = bad; g.plans.forEach(p => { p.name = bad; }); g.rows.forEach(r => { r.code = bad; r.family = bad; }); }
-+    b.new_plans = plans.map(p => ({...p, name: bad, insurer: bad, was: p.was && {...p.was, name: bad}})); });
-+  hasNot('escaped', evil, /<img/, /onerror=alert\(1\)>"/);
-+  if(process.argv[4] === 'layout') await layout(at(b => { Object.assign(b, {new_plans: plans, medicare: [copy(b.up[0])], apart: [copy(b.down[0])]}); Object.assign(b.down[0].rows[0], {asked: true, few_patients: true});
-+    b.down[0].rows.push(row(one.rows[0], {code: '11103', family: 'Biopsies', year_cents: -4000}), row(one.rows[0], {code: '88305', family: 'Pathology', part: '26', year_cents: -1200, lines_now: 31})); }));
-+  const wrong = Object.fromEntries(Object.entries(out).filter(([, r]) => !r[0]));
-+  console.log(JSON.stringify({checks: Object.keys(out).length, wrong}));
-+  process.exit(Object.keys(wrong).length ? 1 : 0);
-+}
 +
-+async function layout(html){
-+  const browser = await require('playwright').chromium.launch();
-+  for(const [screen, wide, tall, room] of [['laptop', 1280, 900, '984px'], ['phone', 390, 844, 'auto']]){
-+    const p = await browser.newPage({viewport: {width: wide, height: tall}});
-+    await p.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><main id="view" style="margin:0;max-width:none"><div style="width:${room}"><div class="im-page">${html}</div></div></main></body></html>`);
-+    const seen = await p.evaluate(phone => { const page = document.querySelector('#view > div').getBoundingClientRect(), scrolls = e => { for(; e.id !== 'view'; e = e.parentElement) if(/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
-+      const drawn = [...document.querySelectorAll('#view > div *')].filter(e => e.getClientRects().length && !e.closest('.sr-only'));
-+      return {out: drawn.filter(e => e.getBoundingClientRect().right > page.right + 1 && !scrolls(e)).map(e => e.tagName + '.' + e.className + ': ' + e.textContent.slice(0, 60)).slice(0, 5),
-+        pushed: [...document.querySelectorAll('#view .scroll')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => `${e.scrollWidth} in ${e.clientWidth}: ${e.textContent.slice(0, 40)}`)}; }, screen === 'phone');
-+    if(process.argv[5]) await p.screenshot({path: path.join(process.argv[5], `moves-${screen}.png`), fullPage: true});
-+    ok('on_a_' + screen, !seen.out.length && !seen.pushed.length, JSON.stringify(seen));
-+    await p.close();
-+  }
-+  await browser.close();
-+}
-+main();
++@pytest.mark.parametrize("insurer_new, words", [(0, "It may be a plan you know under a new name"), (1, "Nothing from Humana is on file before that month")])
++def test_what_is_known_of_a_new_plan(practice, insurer_new, words):
++    new_plan(practice, "Humana commercial PPO", None, insurer_new)
++    said(practice)
++    assert one(practice, "NEW_PLAN")["title"].endswith("22 patients were on it by the end of Nov 2026. " + words)
++
++
++if __name__ == "__main__":
++    sys.exit(pytest.main([__file__, "-q"]))
