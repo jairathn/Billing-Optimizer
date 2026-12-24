@@ -3,9 +3,11 @@
 # commit plans/progress/money-gaps/ci/ref.txt names: one of this branch, or one a saved worktree's bundle holds. "newest" is
 # the development machine's own Python 3.13 with the library versions installed there (ci/newest.txt). Invented data only.
 name: release checks
-# (off since 22 Dec 2026: the four environments run in the session's own container. It started on a push that changed
-# plans/progress/money-gaps/ci/ref.txt)
-on: workflow_dispatch
+# (on again on 24 Dec 2026 for one release's final tests, with the owner's word of 23 Dec: "You can run final tests on Github if you want")
+on:
+  push:
+    branches: [claude/epic-davinci-imb6tj]
+    paths: [plans/progress/money-gaps/ci/ref.txt]
 permissions:
   contents: read
 concurrency:
@@ -20,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         env: [newest, pinned, py312, py311]
-        part: [0, 1, 2, 3]
+        part: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -59,7 +61,7 @@ jobs:
         run: |
           cd /tmp/code; mkdir -p /tmp/out
           find tests -name 'test_*.py' | LC_ALL=C sort | xargs wc -l | grep -v ' total$' | sort -nr -s -k1,1 \
-            | awk -v n=12 -v o=/tmp/out '{print $2 > (o "/files_" (NR-1)%n)}'
+            | awk -v n=15 -v o=/tmp/out '{print $2 > (o "/files_" (NR-1)%n)}'
           for p in 0 1 2; do
             i=$(( ${{ matrix.part }} * 3 + p ))
             ( timeout 5400 /tmp/env/bin/python -m pytest -q -p no:cacheprovider -o addopts="" -o tmp_path_retention_policy=failed \
