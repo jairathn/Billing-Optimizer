@@ -1,3 +1,21 @@
+03ed027d9c3e24fc875ed680b3f6bac6fe03317d 9c23b521180d69aa44b10fabda5d134c0d81937f
+Work in progress: the refunds, the postings and the insurers' total are three lists of their own [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9c23b521180d69aa44b10fabda5d134c0d81937f 3f30471b6e38ea3c0e882398d12b30e47ad16b15
+Work in progress: each overpayment's words, card and due date by whose money it is [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3f30471b6e38ea3c0e882398d12b30e47ad16b15 61015b0431acc513ba9d991e6d41440887c2d47b
+Work in progress: the patient's share is read under whatever name EMA holds the first payer's money [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 61015b0431acc513ba9d991e6d41440887c2d47b 7511c4075048079f8e60e35e89d55a0b4e575087
 Work in progress: whose money a payment made twice and a line in credit is, and each overpaid dollar once [skip ci]
 

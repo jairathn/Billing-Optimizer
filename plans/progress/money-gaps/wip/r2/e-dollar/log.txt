@@ -1,0 +1,18 @@
+9f81ee66bb0d9da290c51e5fc3d184d5ccfee429 d53c0a185b1ac91ce583fef3af9c3938191ffa5d
+Every dollar: the second insurer's own word on a share, each recoupment placed once, a command to read a store
+
+What the next insurer refused of a share, priced out or never answered has its own place; a payment-level
+entry is placed once; the same service on another claim is matched by its part and its side. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d53c0a185b1ac91ce583fef3af9c3938191ffa5d 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
+Every dollar of every remittance in one named place: the pass (first version)
+
+remitwatch/every_dollar.py starts from the raw rows and puts each cent in one place, says who holds
+what is open, and leaves the rest as the money nobody is working. Nothing calls it yet. [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

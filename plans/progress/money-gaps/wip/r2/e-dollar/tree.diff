@@ -1,0 +1,2570 @@
+diff --git a/plans/progress/every-dollar.md b/plans/progress/every-dollar.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..2205aeeffdc64802510b42a08c2ec853952e1cd8
+--- /dev/null
++++ b/plans/progress/every-dollar.md
+@@ -0,0 +1,46 @@
++# Every dollar on your remittances: the design (24 Dec 2026, task 119)
++
++The owner's rule 1 says every dollar is accounted for. Two checks run today (the money checks of each run and the weekly
++self-audit), and both start from lines their own rules call recoverable, so money both miss is invisible. This pass
++starts from the raw rows instead. It puts every cent in one named place, and what no place holds is shown as **money
++nobody is working**. Rules only, no model, one pass after each analysis on the server (`remitwatch/every_dollar.py`).
++
++## The four accounts, each to the cent
++
++1. **The checks.** For each remittance: what the claims say was paid, less the payment-level adjustments (PLB, by kind)
++   = the check. A check that does not add up is a row with its amount. A remittance that only reports (no money moved)
++   is a row too. A remittance delivered again (superseded) is counted apart, once.
++2. **The charges.** Every charge on every service line and claim = the services' own charges, each counted once, plus
++   "the same service answered again" (a resend, a reversal and its redo, a second payer). A service is a bill, a day and
++   the code billed.
++3. **Where each service's charge went**: paid by insurers (posted in EMA, not posted, EMA cannot tell), above the
++   payer's price, withheld by law (sequestration, quality cuts), the patient's side (paid by another insurer, paid by
++   the patient, still open, closed in EMA, not known), what the payer says another insurer paid, taken back, refused or
++   cut, short of the payer's usual price, and what the payer's own figures do not explain.
++4. **Claims with no answer.** Every service EMA billed or a claim file (837) sent that no remittance answers.
++
++## How one service is read
++
++- Its answers are grouped by claim. A reversal cancels the older answer of the same payer it reverses.
++- The base answer is the newest standing answer that allowed the service (paid it or left a share), else the newest
++  refusal that is not only "duplicate". The charge counted is the base answer's. Where EMA billed more of the code that
++  day than one answer covers (a second lesion on its own claim), further answers are added up to EMA's charge.
++- The base answer's reasons split the charge. Money of the other answers then comes off the patient's share first (another
++  payer) or off the refused part first (the same payer); what is left over is "paid beyond the charge", a row of its own.
++  A payment reversed or recouped by a payment-level entry naming the claim, with nothing in its place, is "taken back".
++- Amounts a payer writes at the claim's level are spread on the claim's lines, first where a line's own figures leave a
++  part unexplained, then off its payments; what no line holds stays a row of the claim.
++
++## Who holds what is open
++
++The open parts (refused or cut, taken back, short, no answer, never posted, a share left that a second insurer on file was
++never asked for) are looked up in the items the way the audit looks its lines up (`selfcheck._line_entries`). Each part is
++work now, waiting, accepted by a person or the owner's policy, done with its proof, expired, or cannot be checked. A part
++with no item needs a reason the rows prove, from a short closed list. Everything else is the gap. The gap is split by
++payer and reason, by deadline (inside, past, not known) and by year, and valued twice: at the charge and at what the payer
++usually pays (the store's own rate tables).
++
++## What it must never do
++
++Leave a cent out in silence (each run checks the four accounts and says so when one does not close), inherit another rule's
++filter, decide an item's state, or stop the cycle: it is a step of its own, its failure is logged and shown.
+diff --git a/remitwatch/every_dollar.py b/remitwatch/every_dollar.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c50fd6fb6e0af7dea0963efb528bfbec6726aa4f
+--- /dev/null
++++ b/remitwatch/every_dollar.py
+@@ -0,0 +1,1618 @@
++"""
++Every dollar on the remittances, in one named place (the owner's rule 1; the design: plans/progress/every-dollar.md).
++
++The weekly self-audit and the run's money checks start from the lines their own rules call recoverable, so money both miss
++is invisible. This pass starts from the raw rows: every 835 service line and claim, every payment-level adjustment, every
++claim sent, every line EMA billed. It puts each cent in one place, and money that is refused, cut, taken back, short, never
++answered or never asked for is then named by who holds it: an item (work now, waiting, accepted, done, expired, cannot be
++checked), else a reason the rows prove, from a short closed list. What is left has neither: the money nobody is working. It
++is never dropped, and it inherits no other rule's filter: whatever one leaves out has to come out here.
++
++Rules only, no model. One pass over the store, streamed bill by bill, that only reads (`account`). The four accounts it
++closes to the cent (each run says so, `checks`):
++  1. the checks: what the claims of a remittance were paid, less its payment-level adjustments (PLB) = the check;
++  2. the charges: every charge on file = the services' charges, each counted once, plus the same service answered again;
++  3. each service's charge = the sum of its places (PLACES);
++  4. the claims' payments = the money the places hold, what was paid beyond a charge, what a payment-level entry took back,
++     less the payments taken back that are not on file.
++"""
++from __future__ import annotations
++
++import re
++import sqlite3
++import time
++from collections import Counter, defaultdict
++from typing import Any, Callable, Iterable, Iterator, NamedTuple
++
++VERSION = "1"
++
++# ------------------------------------------------------------------------------------------------------------ reasons
++# the reasons that put an amount above what the payer allows (its price): a cut beside what it allowed. On an answer that
++# allowed nothing they refuse the service (_split)
++PRICE_CARCS = frozenset({"45", "42", "59", "131", "94", "B6", "A2", "P1", "W1"})
++LAW_CARCS = frozenset({"253", "144", "237"})             # sequestration, incentive and quality adjustments
++SHARE_CARCS = frozenset({"1", "2", "3", "66", "187"})    # deductible, coinsurance, copay; a health account's payment
++NEXT_CARC, OTHER_CARC = "209", "23"     # the next payer's to pay; what another insurer paid or cut
++COPY_CARCS = frozenset({"18", "B13"})   # a refusal of a copy (an exact duplicate, or paid before)
++FORWARDED = ("19", "20", "21")          # answered, and sent on to the next insurer by the payer itself
++LATER_STATUS = ("2", "20", "3", "21")
++REVERSAL_STATUS = "22"
++NO_REASON = ("", "none")
++TRACKING = re.compile(r"^\d{4}F$")      # a performance measure (CPT category II): never paid
++NO_FEE_CODES = frozenset({"99024"})     # a visit inside a procedure's global period: no fee of its own
++
++# ------------------------------------------------------------------------------------------------------------- places
++# where a service's charge went, in the order the table shows them, in plain words
++PLACES: dict[str, str] = {
++    "paid_posted": "Paid by an insurer and posted in EMA",
++    "paid_not_posted": "Paid by an insurer, not posted in EMA",
++    "paid_too_new": "Paid by an insurer, newer than EMA's last report",
++    "paid_ema_silent": "Paid by an insurer, the claim is not in EMA's reports",
++    "paid_notice": "Said paid on a remittance that moved no money",
++    "paid_on_paper": "Paid by an insurer with no remittance on file (EMA's postings)",
++    "patient_paid": "Paid by the patient (EMA's postings)",
++    "price": "Above the payer's price",
++    "law": "Withheld by law (sequestration, quality cuts)",
++    "share_open": "The patient's share, still open in EMA",
++    "share_unasked": "The patient's share, a second insurer on file has not answered",
++    "share_refused": "The patient's share, refused by the second insurer",
++    "share_priced": "The patient's share, above the second insurer's price",
++    "share_closed": "The patient's share, closed in EMA",
++    "share_unknown": "The patient's share, the claim is not in EMA's reports",
++    "put_on_patient": "Refused, and the payer put it on the patient",
++    "other_insurer": "The payer says another insurer paid or cut it",
++    "added": "Interest or a bonus the payer added",
++    "short": "Allowed below the payer's usual price",
++    "refused": "Refused or cut by the payer",
++    "taken_back": "Paid, then taken back",
++    "unexplained": "The payer's own figures do not add up",
++}
++PAID_PLACES = ("paid_posted", "paid_not_posted", "paid_too_new", "paid_ema_silent", "paid_notice")
++# the parts of the account that someone has to hold, and the audit's kind of line each is looked up as (selfcheck._line_entries)
++OPEN_PARTS: dict[str, str] = {
++    "refused": "Refused or cut by the payer",
++    "taken_back": "Paid, then taken back",
++    "short": "Allowed below the payer's usual price",
++    "put_on_patient": "Refused, and the payer put it on the patient",
++    "share_unasked": "A share a second insurer on file has not answered",
++    "share_refused": "A share the second insurer refused",
++    "paid_not_posted": "Paid by an insurer, not posted in EMA",
++    "no_answer": "Billed to an insurer, no answer on file",
++    "no_answer_closed": "Billed to an insurer, no answer on file, closed in EMA",
++}
++AUDIT_KIND = {"refused": "denial_in_window", "taken_back": "taken_back_in_window", "short": "short_vs_payer_rate",
++              "put_on_patient": "denial_in_window", "share_unasked": "secondary_not_billed", "share_refused": "second_payer_denied",
++              "paid_not_posted": "era_payment_not_posted", "no_answer": "unanswered_in_filing_limit",
++              "no_answer_closed": "unanswered_in_filing_limit"}
++HOLDERS: dict[str, str] = {
++    "work_now": "On the worklist: work now", "waiting": "On the worklist: waiting",
++    "accepted": "A person or the owner's policy decided", "done": "Done, with its proof",
++    "expired": "Past its last day", "cant_check": "Cannot be checked yet", "other_item": "On an item of another state",
++}
++# the reasons that need no item, each proved by the rows (closed list)
++PROVED: dict[str, str] = {
++    "no_charge": "A $0 or token charge, or a code that only reports",
++    "cancelled": "The practice cancelled the claim itself",
++    "another_bill": "The same service was paid or answered on another claim of the patient",
++    "facility": "The surgery center's own claim",
++    "patient_side": "The payer put it on the patient",
++    "price_rule": "A known price cut (a later procedure of the day, a PA or NP, a reduced service)",
++    "not_due": "The payer's answer is not due yet",
++    "paid_by_patient": "The patient paid it",
++}
++# the deadline a gap row is under
++DEADLINES = {"inside": "Still inside a deadline", "past": "Past every deadline", "unknown": "Deadline not known",
++             "none": "No deadline: post it"}
++SECOND_WAIT_DAYS = 45           # a second insurer the first one sent the claim on to answers within this many days
++SETTLED_WAIT_DAYS = 21          # a payment is posted in EMA within this many days (the audit's own wait)
++SHORT_MIN_CENTS, SHORT_MIN_SHARE = 100, 0.03     # the owner's decisions of 22 Dec 2026 (detect.SHORT_MIN_CENTS)
++RATE_MIN_LINES = 5
++# the modifiers that make a line another price than the plain service's
++PRICED_MODS = frozenset({"26", "TC", "52", "53", "54", "55", "56", "62", "66", "78", "80", "81", "82", "AS", "73", "74"})
++
++
++# ------------------------------------------------------------------------------------------------------------- answers
++class Reply:
++    """One claim's answer to one service (a bill's day and code): the lines of the code on the claim, added."""
++    __slots__ = ("ck", "tk", "day", "st", "payer", "cfi", "pid", "plan", "group", "kind", "company", "pcn", "icn", "freq",
++                 "charge", "paid", "adj", "units", "lks", "mods", "npi", "pos", "rev", "gone", "undoes", "notice", "copy", "plb",
++                 "nxt", "fwd", "_bag")
++
++    def __init__(self, c: dict):
++        self.ck, self.tk, self.day, self.st = c["ck"], c["tk"], c["day"], c["st"]
++        self.payer, self.cfi, self.pid, self.plan = c["payer"], c["cfi"], c["pid"], c["plan"]
++        self.group, self.kind, self.company = c["group"], c["kind"], c["company"]
++        self.pcn, self.icn, self.freq, self.pos = c["pcn"], c["icn"], c["freq"], c["pos"]
++        self.charge = self.paid = self.plb = 0
++        self.units = 0.0
++        self.adj: dict[tuple, int] = {}
++        self.lks: list = []
++        self.mods, self.npi = "", None
++        self.rev = self.gone = self.copy = self.nxt = False
++        self.undoes: Reply | None = None
++        self.notice, self.fwd = c["notice"], c["fwd"]
++        self._bag: dict | None = None
++
++    @classmethod
++    def of(cls, r: "Reply", paid: int) -> "Reply":
++        """A part of a whole claim's money, on one of its services: no charge and no reason of its own."""
++        q = cls({k: getattr(r, k) for k in ("ck", "tk", "day", "st", "payer", "cfi", "pid", "plan", "group", "kind", "company", "pcn",
++                                            "icn", "freq", "pos", "notice", "fwd")})
++        q.paid, q.rev = paid, r.rev or paid < 0
++        return q
++
++    def add(self, p: list) -> None:
++        """Another line of the code on the claim: [day, code, charge, paid, adjustments, units, line key, modifiers, npi]."""
++        self.charge += p[2]
++        self.paid += p[3]
++        for g, r, a in p[4]:
++            self.adj[(g, r)] = self.adj.get((g, r), 0) + a
++        self.units += p[5]
++        if p[6]:
++            self.lks.append(p[6])
++        self.mods = self.mods or p[7] or ""
++        self.npi = self.npi or p[8]
++
++    def bag(self) -> dict:
++        if self._bag is None:
++            self._bag = _split(self)
++        return self._bag
++
++
++def _split(r: Reply) -> dict:
++    """An answer's charge by what its reasons say: paid, above the price, withheld by law, the patient's share, the next
++    payer's share, put on the patient with a refusal, what another insurer paid or cut, added by the payer, refused (by
++    reason), and what its figures leave unexplained. 'level': 2 when the payer allowed the service (paid it, or left a
++    share of it), 1 when it only passed it on (to the patient, or another insurer's part), 0 when it refused it. A price
++    reason on an answer that allowed nothing refuses the service: a whole charge called above the price is no price."""
++    price: dict[tuple, int] = {}
++    ref: dict[tuple, int] = {}
++    put: dict[tuple, int] = {}
++    law = share = nxt = other = added = 0
++    for (g, c), a in r.adj.items():
++        if c in SHARE_CARCS:
++            share += a
++        elif c == NEXT_CARC:
++            nxt += a
++        elif c == OTHER_CARC:
++            other += a
++        elif c in LAW_CARCS:
++            law += a
++        elif c in PRICE_CARCS:
++            price[(g, c)] = a
++        elif a < 0:
++            added += a
++        elif g == "PR":
++            put[(g, c)] = a
++        elif a:
++            ref[(g, c)] = a
++    level = 2 if r.paid > 0 or share > 0 or nxt > 0 else 1 if other > 0 or put else 0
++    cut = sum(price.values())
++    if not level and cut > 0:
++        for k, a in price.items():
++            if a > 0:
++                ref[k] = ref.get(k, 0) + a
++            else:
++                added += a
++        cut = 0
++    if r.charge > 0 and r.paid == 0 and not r.adj:
++        ref[NO_REASON] = r.charge           # refused, or passed on, with no reason given
++    gone = sum(ref.values()) + sum(put.values()) + law + share + nxt + other + added + cut
++    return {"paid": r.paid, "price": cut, "law": law, "share": share, "nxt": nxt, "other": other, "added": added,
++            "ref": ref, "put": put, "u": r.charge - r.paid - gone, "level": level,
++            "copy_only": bool(ref) and not level and {c for _g, c in ref} <= COPY_CARCS}
++
++
++def _rank(r: Reply) -> tuple:
++    """Which of a service's answers says where its charge went: one that allowed it, the first payer's before a next payer's,
++    a refusal of the service before one of a copy, the newest last."""
++    b = r.bag()
++    return (b["level"] == 2, r.st not in LATER_STATUS, b["level"], not b["copy_only"], r.day, r.ck)
++
++
++def _undo(replies: list[Reply]) -> None:
++    """Mark each answer a later reversal of the same payer took back ('gone'), and what each reversal undid ('undoes'): the
++    same charge and the same payment first (the oldest reversal first, the newest answer before it), else the same charge on
++    the payer's own claim number or claim id. An answer of the reversal's own day is its redo, never what it undid, unless
++    both are lines of one claim."""
++    pos = [r for r in replies if not r.rev]
++    revs = [r for r in replies if r.rev]
++    if not (pos and revs):
++        return
++    for v in sorted(revs, key=lambda x: (x.day, x.ck)):
++        open_ = [p for p in pos if not p.gone and p.company == v.company and (p.day < v.day or p.ck == v.ck) and p.charge == -v.charge]
++        got = [p for p in open_ if p.paid == -v.paid] or [p for p in open_ if p.pcn == v.pcn or (v.icn and p.icn == v.icn)]
++        if got:
++            hit = max(got, key=lambda p: (p.pcn == v.pcn, bool(v.icn) and p.icn == v.icn, p.day, p.ck))
++            hit.gone, v.undoes = True, hit
++
++
++def _off(parts: dict, k: str, money: int) -> int:
++    """Take up to `money` off one place of a service (a number, or reasons with their amounts, the largest first): what is
++    left of the money."""
++    v = parts[k]
++    if isinstance(v, dict):
++        for key in sorted(v, key=lambda x: (-v[x], x)):
++            if money <= 0:
++                break
++            t = min(money, max(0, v[key]))
++            v[key] -= t
++            money -= t
++        return money
++    t = min(money, max(0, v))
++    parts[k] = v - t
++    return money - t
++
++
++def _sum(v: Any) -> int:
++    return sum(v.values()) if isinstance(v, dict) else int(v)
++
++
++# what a further payment of the same payer goes on first, and one of another payer
++SAME_ORDER = ("ref", "put", "price", "u", "share", "nxt", "other", "law")
++SHARE_FIRST = ("ref", "put", "share", "nxt", "price", "u", "other", "law")
++NEXT_ORDER = ("share", "nxt", "put", "other", "ref", "price", "u", "law")
++
++
++class Service:
++    """A service of a bill (a day and a code) read from every answer to it (the design's 'How one service is read')."""
++    __slots__ = ("key", "replies", "base", "charge", "again", "again_undone", "parts", "kept", "by_next", "taken", "taken_by", "taken_on",
++                 "unfiled", "over_same", "over_next", "copies", "plb", "notice", "zero", "units", "allowed", "off", "short",
++                 "short_why", "asked_next", "tks", "last_paid", "refused", "nxt_best")
++
++    def __init__(self, key: tuple, replies: list[Reply]):
++        self.key, self.replies = key, replies
++        self.base: Reply | None = None
++        self.charge = self.kept = self.by_next = self.taken = self.unfiled = self.over_same = self.over_next = 0
++        self.copies = self.plb = self.notice = self.short = self.refused = 0
++        self.taken_by, self.taken_on, self.short_why = "", "", ""
++        self.off: dict[str, int] = {}
++        self.zero = False
++        self.units = 1.0
++        self.allowed = 0
++        self.asked_next = False
++        self.nxt_best: Reply | None = None
++        self.tks: tuple = ()
++        self.last_paid = ""
++
++    def mark(self) -> None:
++        _undo(self.replies)
++        # a remittance that moved no money repeats what another one paid: the same answer delivered again
++        for r in self.replies:
++            if r.notice and r.paid and any(o is not r and not o.notice and o.company == r.company and o.paid == r.paid
++                                           and o.charge == r.charge for o in self.replies):
++                r.copy = True
++
++    def read(self, billed: int | None) -> None:
++        """Choose the base answer, count the charge once and place every payment. `billed`: EMA's own charge for the service
++        (None where EMA does not show it)."""
++        pos = [r for r in self.replies if not r.rev and not r.copy]
++        pool = [r for r in pos if not r.gone] or pos or [r for r in self.replies if not r.rev]
++        pool = [r for r in pool if r.charge > 0] or pool
++        total = sum(r.charge for r in self.replies)
++        self.copies = sum(r.paid for r in self.replies if r.copy)
++        self.plb = sum(r.plb for r in self.replies)
++        if not pool:
++            # only reversals are on file: the answers they undo came before the first remittance here
++            self.again = self.again_undone = total
++            self.parts = _split_empty()
++            self.unfiled = -sum(r.paid for r in self.replies if not r.copy)
++            return
++        base = max(pool, key=_rank)
++        bases = [base]
++        if billed and billed > base.charge > 0:
++            room = billed - base.charge
++            for r in sorted((x for x in pool if x is not base), key=_rank, reverse=True):
++                if 0 < r.charge <= room and r.ck != base.ck and (r.st in LATER_STATUS) == (base.st in LATER_STATUS) \
++                        and not r.bag()["copy_only"]:
++                    bases.append(r)
++                    room -= r.charge
++        self.base = base
++        self.charge = sum(r.charge for r in bases)
++        self.again = total - self.charge
++        self.again_undone = sum(r.charge for r in self.replies if r.rev or r.gone)
++        self.units = max(1.0, sum(abs(r.units) for r in bases))
++        parts = _split_empty()
++        for r in bases:
++            b = r.bag()
++            for k in ("price", "law", "share", "nxt", "other", "added", "u"):
++                parts[k] += b[k]
++            for k in ("ref", "put"):
++                for x, a in b[k].items():
++                    parts[k][x] = parts[k].get(x, 0) + a
++        self.parts = parts
++        paid_first = sum(r.paid for r in bases)
++        own = {r.company for r in bases}
++        later = base.st in LATER_STATUS
++        same = nxt = 0
++        for r in self.replies:
++            if r.copy:
++                continue
++            of = r.undoes or r              # a reversal is the payer's whose answer it undid
++            r.nxt = of.company not in own or (not of.rev and (of.st in LATER_STATUS) != later)
++            if r.nxt:
++                nxt += r.paid - r.plb
++            else:
++                same += r.paid - r.plb
++            # an answer after the base one, or as a later payer: what the next insurer says of the share (a payer that sent
++            # the practice to this one first says nothing of it)
++            if r.nxt and not r.rev and (r.st in LATER_STATUS or r.day > base.day):
++                self.asked_next = True
++                if not r.gone and r.charge > 0 and (self.nxt_best is None or _rank(r) > _rank(self.nxt_best)):
++                    self.nxt_best = r
++        more = same - paid_first
++        self.kept = paid_first
++        if more < 0:
++            self.taken = min(max(0, paid_first), -more)
++            self.kept -= self.taken
++            self.unfiled += -more - self.taken
++            self._who_took(own)
++        elif more:
++            left = more
++            # within the share the base answer leaves, the earlier payment is part of the same price: the share is smaller
++            for k in (SHARE_FIRST if more <= parts["share"] + parts["nxt"] else SAME_ORDER):
++                left = _off(parts, k, left)
++            self.kept += more - left
++            self.over_same = left
++        if nxt > 0:
++            left = nxt
++            for k in NEXT_ORDER:
++                left = _off(parts, k, left)
++            self.by_next = nxt - left
++            self.over_next = left
++        elif nxt < 0:
++            self.unfiled += -nxt
++        # what the payers allowed the service in all: what they paid (or paid and took back), the share they left, the cut
++        # the law makes
++        self.allowed = self.kept + self.taken + self.by_next + parts["share"] + parts["nxt"] + max(0, parts["law"])
++        self.refused = _sum(parts["ref"])
++        standing = [r for r in self.replies if r.paid > 0 and not r.copy and not r.gone]
++        self.notice = min(self.kept + self.by_next, sum(r.paid - r.plb for r in standing if r.notice))
++        self.tks = tuple(sorted({r.tk for r in standing if not r.notice}))
++        self.last_paid = max((r.day for r in standing), default="")
++
++    def _who_took(self, own: set) -> None:
++        """How the money of the base answer went back: a reversal, or a payment-level entry naming the claim; and when."""
++        took = [r for r in self.replies if r.rev and r.paid < 0 and r.company in own]
++        self.taken_by = "reversal" if took else "PLB"
++        self.taken_on = max((r.day for r in took), default="")
++
++    def next_says(self, left: int) -> tuple[int, int, str]:
++        """Of the share still open after every payment: (what the next payer refused, what it says is above its own price
++        (nothing due from anyone), the reason of the refusal). What it put on the patient is the patient's."""
++        r = self.nxt_best
++        if r is None or left <= 0:
++            return 0, 0, ""
++        ref = {k: a for k, a in r.adj.items() if a > 0 and k[0] != "PR" and k[1] not in SHARE_CARCS | PRICE_CARCS | LAW_CARCS
++               and k[1] not in (NEXT_CARC, OTHER_CARC)}
++        if r.paid == 0 and not r.adj:
++            ref = {NO_REASON: r.charge}
++        left -= min(left, sum(a for (g, c), a in r.adj.items() if a > 0 and (c in SHARE_CARCS or (g == "PR" and c not in PRICE_CARCS))))
++        no = min(left, sum(ref.values()))
++        price = min(left - no, sum(a for (_g, c), a in r.adj.items() if a > 0 and c in PRICE_CARCS))
++        return no, price, _reason(ref) if no else ""
++
++    def places(self) -> dict[str, int]:
++        """The places of the account that need nothing but the remittances (the rest: _Bill, with EMA's lines)."""
++        p = self.parts
++        return {"price": p["price"], "law": p["law"], "added": p["added"], "unexplained": p["u"], "other_insurer": p["other"],
++                "refused": _sum(p["ref"]), "put_on_patient": _sum(p["put"]), "taken_back": self.taken, "short": self.short}
++
++
++def _split_empty() -> dict:
++    return {"price": 0, "law": 0, "share": 0, "nxt": 0, "other": 0, "added": 0, "u": 0, "ref": {}, "put": {}}
++
++
++# --------------------------------------------------------------------------------------------------- a claim's lines
++def spread(claim: dict, parts: list[list], cadj: Iterable[tuple]) -> list | None:
++    """Put the amounts a payer wrote at the claim's level (`cadj`: (group, reason, cents)) on the claim's lines, in place:
++    first where a line's own figures leave a part unexplained, then off the lines' payments, as far as the claim was paid
++    less than its lines. Returns the claim's own row [charge, paid, adjustments] with what no line holds (the charge or
++    money of the claim beyond its lines', interest, a penalty), None when there is nothing left."""
++    own_charge = claim["charge"] - sum(p[2] for p in parts)
++    own_paid = claim["paid"] - sum(p[3] for p in parts)
++    if not parts:
++        return [own_charge, own_paid, list(cadj)]
++    loose = [p[2] - p[3] - sum(a for _g, _r, a in p[4]) for p in parts]
++    own_adj: list[tuple] = []
++    for g, r, a in cadj:
++        rest = abs(a)
++        sign = 1 if a >= 0 else -1
++        for i, p in enumerate(parts):
++            if rest <= 0:
++                break
++            if loose[i] * sign > 0:
++                t = min(rest, abs(loose[i]))
++                p[4] = list(p[4]) + [(g, r, sign * t)]
++                loose[i] -= sign * t
++                rest -= t
++        if sign > 0 and rest and own_paid < 0:
++            for i in sorted(range(len(parts)), key=lambda i: (-parts[i][3], i)):
++                p = parts[i]
++                t = min(rest, max(0, p[3]), -own_paid)
++                if t > 0:
++                    p[3] -= t
++                    p[4] = list(p[4]) + [(g, r, t)]
++                    own_paid += t
++                    rest -= t
++                if rest <= 0 or own_paid >= 0:
++                    break
++        if rest:
++            own_adj.append((g, r, sign * rest))
++    return [own_charge, own_paid, own_adj] if own_charge or own_paid or own_adj else None
++
++
++# ------------------------------------------------------------------------------------------------------------- the pass
++def _by_bill(rows: Iterable[tuple]) -> Iterator[tuple[str, list]]:
++    """Rows sorted by their first column, a bill at a time."""
++    cur, out = None, []
++    for r in rows:
++        if r[0] != cur:
++            if out:
++                yield cur, out
++            cur, out = r[0], []
++        out.append(r)
++    if out:
++        yield cur, out
++
++
++def _together(streams: list[Iterator[tuple[str, list]]]) -> Iterator[tuple[str, list[list]]]:
++    """Several streams of bills in one order: (bill, [each stream's rows of it, [] for none])."""
++    heads = [next(s, None) for s in streams]
++    while True:
++        keys = [h[0] for h in heads if h is not None]
++        if not keys:
++            return
++        k = min(keys)
++        row: list[list] = []
++        for i, h in enumerate(heads):
++            if h is not None and h[0] == k:
++                row.append(h[1])
++                heads[i] = next(streams[i], None)
++            else:
++                row.append([])
++        yield k, row
++
++
++def _read(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> sqlite3.Cursor:
++    """A read whose rows are plain tuples, whatever row factory the store's connection has (half the time and memory)."""
++    cur = conn.cursor()
++    cur.row_factory = None
++    return cur.execute(sql, args)
++
++
++def _fee(code: str, ref: Any) -> bool:
++    """A payment-level entry that is the payer's own fee (as the audit reads one: selfcheck._cov_fees)."""
++    return code == "AH" or (code in ("CS", "72", "J1") and "FEE" in str(ref or "").upper())
++
++
++class _Gap(NamedTuple):
++    """An open part no item holds and no row proves settled, as the pass keeps it (the patient's name only to look for the
++    same service on another claim: never saved, never shown)."""
++    part: str
++    group: str
++    reason: str
++    svc: str
++    code: str
++    cents: int
++    value: int | None
++    last: str | None
++    bill: str
++    who: tuple
++    line_key: str | None
++    claim_key: str | None
++    link: int | None
++    twin: int | None
++    ema_svc: str | None
++    ema: str
++    facility: bool
++    half: str
++
++
++class _Tally:
++    """[count, cents] by key."""
++
++    def __init__(self) -> None:
++        self.d: dict[Any, list] = {}
++
++    def add(self, k: Any, cents: int, n: int = 1) -> None:
++        got = self.d.get(k)
++        if got is None:
++            self.d[k] = [n, int(cents)]
++        else:
++            got[0] += n
++            got[1] += int(cents)
++
++    def cents(self) -> int:
++        return sum(v[1] for v in self.d.values())
++
++
++def account(conn: sqlite3.Connection, today: Any = None, *, tick: Callable[[], None] | None = None) -> dict:
++    """The whole account of a store (either kind), read only: {'places', 'open', 'proved', 'gap', 'checks'...} with the gap's
++    lines ('gap_lines') keyed by the store's own keys. `tick` is called every few thousand bills (a caller's time budget or
++    lease; it may raise to stop the pass)."""
++    from . import selfcheck as sc
++    t0 = time.time()
++    day = sc.today_of(today)
++    run = _Pass(conn, day, sc)
++    run.load()
++    run.stream(tick)
++    run.elsewhere()
++    out = run.result()
++    out["seconds"] = round(time.time() - t0, 1)
++    return out
++
++
++def _company_of(group: str, name: Any) -> str:
++    """The company behind a payer group, as detection's ledger compares payers; within a group that holds many payers, only
++    the payer's own name says who."""
++    from .detect import LEDGER_COMPANIES, MANY_PAYER_GROUPS, payer_company
++    if group in MANY_PAYER_GROUPS or group == "Unknown":
++        return " ".join(str(name or "").upper().split())
++    co = payer_company(group)
++    return LEDGER_COMPANIES.get(co, co)
++
++
++class _Pass:
++    def __init__(self, conn: sqlite3.Connection, today: str, sc: Any):
++        self.conn, self.today, self.sc = conn, today, sc
++        self.places, self.years, self.again = _Tally(), _Tally(), _Tally()
++        self.checks_t, self.plb_t, self.money = _Tally(), _Tally(), _Tally()
++        self.plb_at = _Tally()                   # where the payment-level recoupments, returns and adjustments went
++        self.open, self.proved, self.unasked = _Tally(), _Tally(), _Tally()
++        self.no_answer = _Tally()
++        self.beside_price = _Tally()             # the cuts above the price that a price record could be held against, or not
++        self.proved_by = _Tally()                # (part, why, the payer's reason): what the proved reasons rest on
++        self.values: dict[tuple, list] = {}      # (part, holder or reason): [value cents, n with no usual price, its charge]
++        self.states = Counter()                  # (part, the item's signal, its state): how often
++        self.gap: list[_Gap] = []
++        self.counts = Counter()
++        self.lines_charge = self.lines_paid = self.claims_charge = self.claims_paid = 0
++        self.charged = 0                          # the services' charges, each counted once
++        self.old = [0, 0, 0]                      # the superseded remittances' claims: count, charges, payments
++        self.diff = Counter()
++        self._company: dict[tuple, str] = {}
++        self._rates: dict[tuple, Any] = {}
++        self._dead: dict[tuple, str | None] = {}
++
++    # ---------------------------------------------------------------------------------------------- what stays in memory
++    def load(self) -> None:
++        conn, sc = self.conn, self.sc
++        self.t: dict[str, tuple] = {}
++        self.idx = sc._item_index(conn)
++        from .actions import owner_codes
++        self.owners = owner_codes(conn)
++        self.links = sc._link_bills(conn) if sc._has_table(conn, "ema_lines") else {}
++        self.adj: dict[str, list] = {}
++        self.cadj: dict[str, list] = {}
++        same: dict[tuple, tuple] = {}
++        for ck, lk, g, r, a in _read(
++                conn, "SELECT claim_key, line_key, group_code, reason_code, COALESCE(amount_cents, 0) FROM adjustments"):
++            if not a:
++                continue
++            x = (str(g or "").strip().upper(), str(r or "").strip().upper() or "none", int(a))
++            x = same.setdefault(x, x)
++            (self.adj if lk is not None else self.cadj).setdefault(lk if lk is not None else ck, []).append(x)
++        del same
++        self._plb()
++        self.rate_rows = self._load_rates()
++        self.usual = sc._usual_rates(conn, None) if sc._has_table(conn, "lines") else {}
++        self.tier = ({n: t for n, t in conn.execute("SELECT npi, tier FROM provider_tiers")}
++                     if sc._has_table(conn, "provider_tiers") else {})
++        self.as_of = (conn.execute("SELECT MAX(as_of) FROM ema_lines").fetchone()[0] or "") if sc._has_table(conn, "ema_lines") else ""
++        self.settled_by = sc._add(self.as_of, -SETTLED_WAIT_DAYS) or "" if self.as_of else ""
++        self.paper = (set(_read(conn, "SELECT DISTINCT link, svc, cpt FROM ema_line_payments WHERE role = 'secondary'"))
++                      if sc._has_table(conn, "ema_line_payments") else set())
++        turn = sc.meta_get(conn, "ema:turnaround", {}) or {}
++        self.turn = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
++
++    def _plb(self) -> None:
++        """The remittances, and the payment-level entries by the claim each names: {(name, company): [net, takes, last day]}."""
++        conn, sc = self.conn, self.sc
++        cols = set(sc._cols(conn, "transactions"))
++        c = lambda name, other="NULL": name if name in cols else other      # noqa: E731
++        plb_sum: dict[str, int] = {}
++        took: set[str] = set()
++        from .ema_checks import OFFSET_PLB
++        rows = (_read(conn, """SELECT transaction_key, upper(COALESCE(reason_code, '')), reference, COALESCE(amount_cents, 0),
++                                      payer_name, payment_date FROM plb""").fetchall() if sc._has_table(conn, "plb") else [])
++        for tk, code, _ref, cents, _p, _d in rows:
++            plb_sum[tk] = plb_sum.get(tk, 0) + int(cents)
++            if cents > 0 and code in OFFSET_PLB:
++                took.add(tk)
++        said = dict(_read(conn, "SELECT transaction_key, SUM(COALESCE(paid_cents, 0)) FROM claims GROUP BY 1"))
++        for tk, pday, payer, pid, amount, dc, method, old in _read(
++                conn, f"""SELECT transaction_key, payment_date, payer_name, payer_id, COALESCE(payment_amount_cents, 0),
++                           {c('credit_debit')}, {c('payment_method')}, COALESCE(superseded, 0) FROM transactions"""):
++            amount = -int(amount) if str(dc or "").upper() == "D" and int(amount) > 0 else int(amount)
++            # a remittance that says it paid and moved no money (its method says so, or a $0 check that no recovery of the
++            # payer's emptied); one whose own payments and reversals come to nothing moved what it says
++            quiet = (str(method or "").upper() == "NON" or amount == 0) and tk not in took and (said.get(tk) or 0) > 0
++            self.t[tk] = (str(pday or "")[:10], payer, pid, amount, quiet, bool(old), plb_sum.get(tk, 0))
++        self.named: dict[tuple, list] = {}          # (a name, a company): [the entries' places in self.net, a takeback among them, last day]
++        self.words: dict[str, set] = defaultdict(set)
++        self.net: list[int | None] = []             # each recoupment, return and adjustment, in cents; None once a claim took it
++        self.nameless = _Tally()
++        for tk, code, ref, cents, payer, pday in rows:
++            t = self.t.get(tk)
++            if t is None or t[5]:
++                continue
++            if code not in sc.LEDGER_NET_PLB or _fee(code, ref):
++                continue
++            if not str(ref or "").strip():
++                self.nameless.add("names no claim", int(cents))
++                continue
++            who = payer or t[1]
++            co = self.company(who, None)
++            text = str(ref).strip().upper()
++            name = sc._claim_named(text)
++            self.net.append(int(cents))
++            for w in ({name} if name else {x for x in re.split(r"[^A-Z0-9]+", text) if len(x) >= 6}):
++                got = self.named.setdefault((w, co), [[], False, ""])
++                got[0].append(len(self.net) - 1)
++                got[1] = got[1] or code in sc.LEDGER_TAKEBACK_PLB
++                got[2] = max(got[2], str(pday or t[0] or "")[:10])
++                self.words[w].add(co)
++        self.plb_rows = [(code, ref, int(cents), tk) for tk, code, ref, cents, _p, _d in rows
++                         if tk in self.t and not self.t[tk][5]]
++
++    def company(self, name: Any, cfi: Any) -> str:
++        k = (name, cfi)
++        got = self._company.get(k)
++        if got is None:
++            got = self._company[k] = _company_of(self.sc._group_kind(name, cfi)[0], name)
++        return got
++
++    def _load_rates(self) -> dict:
++        if not self.sc._has_table(self.conn, "payer_rates"):
++            return {}
++        return {(g, y, code, tier, pos): (int(mode), int(n or 0), float(sh or 0)) for g, y, code, tier, pos, mode, n, sh in _read(
++            self.conn, "SELECT payer_group, year, code, tier, pos_class, mode_cents, n, mode_share FROM payer_rates WHERE mode_cents > 0")}
++
++    def rate(self, r: Reply, code: str, year: str) -> tuple[int | None, bool]:
++        """(What the payer usually allows one unit of the code, whether that is its record for the year, clinician type and
++        place): the store's own rate table (payer_rates, made by detection), else the middle of the payer's own paid lines
++        (selfcheck._usual_rates)."""
++        from .codes import pos_class
++        k = (r.group, code, year, self.tier.get(r.npi) or "unknown", pos_class(r.pos))
++        got = self._rates.get(k)
++        if got is None:
++            rec = self.rate_rows.get((k[0], year, code, k[3], k[4]))
++            if rec and rec[1] >= RATE_MIN_LINES and rec[2] >= 0.5:
++                got = (rec[0], True)
++            else:
++                u = self.usual.get((r.group, code))
++                got = (int(u) if u else None, False)
++            self._rates[k] = got
++        return got
++
++    # ------------------------------------------------------------------------------------------------ the streams, by bill
++    def stream(self, tick: Callable[[], None] | None) -> None:
++        conn, sc = self.conn, self.sc
++        bill_of = sc.bill_of
++        links = self.links
++        conn.create_function("ed_bill", 2, lambda pcn, ck: bill_of(pcn) or f"claim:{ck}", deterministic=True)
++        conn.create_function("ed_link", 2, lambda b, lk: b or links.get(int(lk) if lk is not None else -1) or f"link:{lk}")
++        ccols = set(sc._cols(conn, "claims"))
++        c = lambda name: f"cl.{name}" if name in ccols else "NULL"      # noqa: E731
++        streams: list = [
++            _by_bill(_read(conn,
++                f"""SELECT ed_bill(cl.patient_control_number, cl.claim_key), cl.claim_key, cl.transaction_key, cl.patient_control_number,
++                           cl.claim_status_code, COALESCE(cl.charge_cents, 0), COALESCE(cl.paid_cents, 0), {c('claim_filing_indicator')},
++                           {c('payer_claim_control_number')}, {c('claim_frequency_code')}, {c('statement_from')}, {c('statement_to')},
++                           {c('facility_type_code')}, {c('rendering_provider_npi')}, {c('contract_class')}, {c('patient_last')},
++                           {c('patient_first')}, cl.payer_name, cl.payer_id, {c('crossover_carrier_name')}
++                    FROM claims cl ORDER BY 1, 2""")),
++            _by_bill(_read(conn,
++                """SELECT ed_bill(cl.patient_control_number, l.claim_key), l.claim_key, l.line_key, l.service_date, l.service_period_start,
++                          l.service_period_end, COALESCE(l.original_procedure_code, l.procedure_code), COALESCE(l.charge_cents, 0),
++                          COALESCE(l.paid_cents, 0), COALESCE(NULLIF(l.paid_units, 0), NULLIF(l.original_units, 0), 1), l.modifiers,
++                          l.rendering_provider_npi
++                   FROM lines l LEFT JOIN claims cl ON cl.claim_key = l.claim_key ORDER BY 1, 2, l.line_seq, 3"""))]
++        if sc._has_table(conn, "ema_lines"):
++            streams.append(_by_bill(_read(conn,
++                """SELECT ed_link(bill, link), link, substr(svc, 1, 10), cpt, COALESCE(charges, 0), COALESCE(ins_charges, 0),
++                          COALESCE(ins_paid, 0), COALESCE(balance, 0), COALESCE(pat_paid_joined, 0), COALESCE(ins_answer_rows, 0),
++                          payer_group, payer_kind, primary_payer, secondary_payer, status_class, COALESCE(facility, 0),
++                          first_charge_posted, twin_link, plan, denial_first_posted
++                   FROM ema_lines ORDER BY 1, 2, 3, 4""")))
++        else:
++            streams.append(iter(()))
++        if sc._has_table(conn, "claims_837") and sc._has_table(conn, "lines_837"):
++            have = set(sc._cols(conn, "claims_837"))
++            h = lambda name: f"c.{name}" if name in have else "NULL"      # noqa: E731
++            streams.append(_by_bill(_read(conn,
++                f"""SELECT ed_bill(c.patient_control_number, c.claim_837_key), c.claim_837_key, substr(COALESCE({h('bht_created')}, ''), 1, 10),
++                           TRIM(COALESCE({h('frequency_code')}, '')), {h('payer_resp')}, {h('payer_name')}, {h('filing_indicator')},
++                           {h('patient_last')}, {h('patient_first')}, substr(COALESCE(l.service_date, c.service_date, ''), 1, 10),
++                           l.procedure_code, COALESCE(l.charge_cents, 0), c.patient_control_number
++                    FROM claims_837 c LEFT JOIN lines_837 l ON l.claim_837_key = c.claim_837_key ORDER BY 1, 3, 2""")))
++        else:
++            streams.append(iter(()))
++        n = 0
++        for bill, (claims, lines, ema, sent) in _together(streams):
++            self.bill(bill, claims, lines, ema, sent)
++            n += 1
++            if tick is not None and n % 5000 == 0:
++                tick()
++        self.counts["bills"] = n
++
++    # ----------------------------------------------------------------------------------------------------------- one bill
++    def bill(self, bill: str, claims: list, lines: list, ema: list, sent: list) -> None:
++        cs: dict[str, dict] = {}
++        who = ("", "")
++        for _b, ck, tk, pcn, st, charge, paid, cfi, icn, freq, s_from, s_to, pos, npi, plan, last, first, cpayer, cpid, onto in claims:
++            t = self.t.get(tk)
++            if t is None:
++                self.diff["claims with no remittance on file"] += int(charge) or int(paid)
++                self.counts["orphan_claims"] += 1
++                cs[ck] = {"old": True}
++                continue
++            if t[5]:
++                self.old[0] += 1
++                self.old[1] += int(charge)
++                self.old[2] += int(paid)
++                cs[ck] = {"old": True}
++                continue
++            payer = t[1] or cpayer
++            grp, kind = self.sc._group_kind(payer, cfi)
++            stmt = s_from if s_from and (s_to or s_from) == s_from else None
++            cs[ck] = {"ck": ck, "tk": tk, "day": t[0], "st": str(st or ""), "payer": payer, "cfi": cfi, "pid": t[2] or cpid,
++                      "plan": plan, "group": grp, "kind": kind, "company": self.company(payer, cfi), "pcn": str(pcn or "").strip(),
++                      "icn": str(icn or "").strip().upper(), "freq": str(freq or "").strip(), "pos": pos, "npi": npi,
++                      "charge": int(charge), "paid": int(paid), "notice": t[4], "fwd": bool(str(onto or "").strip()), "old": False, "stmt": str(stmt or "")[:10],
++                      "from": str(s_from or "")[:10], "lines": []}
++            if last or first:
++                who = _name(last, first)
++            self.claims_charge += int(charge)
++            self.claims_paid += int(paid)
++            self.money.add(tk, int(paid), 1)
++        for _b, ck, lk, svc, p0, p1, code, charge, paid, units, mods, npi in lines:
++            c = cs.get(ck)
++            if c is None:
++                self.diff["lines with no claim on file"] += int(charge)
++                self.counts["orphan_lines"] += 1
++                continue
++            adj = self.adj.pop(lk, ())
++            if c["old"]:
++                self.counts["old_lines"] += 1
++                continue
++            d = svc or (p0 if p0 and (p1 or p0) == p0 else None) or c["stmt"] or c["from"]
++            self.counts["lines"] += 1
++            self.lines_charge += int(charge)
++            self.lines_paid += int(paid)
++            c["lines"].append([str(d or "")[:10], str(code or ""), int(charge), int(paid), adj, float(units or 1), lk, mods, npi or c["npi"]])
++        by: dict[tuple, dict[str, Reply]] = {}
++        whole: list[tuple[str, Reply]] = []
++        for ck, c in cs.items():
++            if c["old"]:
++                continue
++            own = spread(c, c["lines"], self.cadj.get(ck, ()))
++            for p in c["lines"]:
++                got = by.setdefault((p[0], p[1]), {})
++                r = got.get(ck)
++                if r is None:
++                    r = got[ck] = Reply(c)
++                r.add(p)
++            if own is not None:
++                if c["lines"]:
++                    self._claim_level(c, own)
++                else:
++                    r = Reply(c)
++                    r.add([c["from"], "", own[0], own[1], own[2], 1.0, None, "", c["npi"]])
++                    whole.append((c["from"], r))
++        services: list[Service] = []
++        for key, got in by.items():
++            rs = _turns(got.values())
++            services.append(Service(key, rs))
++        if whole:
++            services += self._whole(whole, services)
++        for s in services:
++            s.mark()
++        if services:
++            self._take_back(bill, services)
++        rows = _ema_rows(ema, self.paper)
++        for s in services:
++            e = rows.get(s.key)
++            s.read(e["charges"] if e else None)
++        facility = (any(self.sc.is_facility(c["pcn"]) for c in cs.values() if not c["old"]) or any(e["facility"] for e in rows.values())
++                    or any(self.sc.is_facility(r[12]) for r in sent))
++        ctx = {"bill": bill, "who": who, "facility": facility, "rows": rows, "sent": sent, "services": services,
++               "cancelled": _cancelled(cs.values(), sent), "top": _top_allowed(services)}
++        if services:
++            self._place(ctx)
++        if rows or sent:
++            self._unanswered(ctx)
++
++    def _claim_level(self, c: dict, own: list) -> None:
++        """What a claim holds that none of its lines does: a charge its lines do not add up to, money paid or kept at the
++        claim's own level (interest, a bonus, a penalty)."""
++        charge, paid, adj = own
++        self.counts["claim_rows"] += 1
++        off = charge - paid - sum(a for _g, _r, a in adj)
++        if off:
++            self.checks_t.add("claims_off", abs(off))
++        self.places.add("claim_level", charge)
++        self.years.add(((c["from"] or c["day"])[:4], "claim_level"), charge)
++        if paid:
++            self.checks_t.add("paid_claim_level", paid)
++
++    def _whole(self, whole: list[tuple[str, Reply]], services: list[Service]) -> list[Service]:
++        """The claims answered with no service line. Where the bill's services are answered line by line as well, such an
++        answer is another answer to them (its charge is counted there, its money goes to the services it was for:
++        _whole_money); else the claim is a service of its own, with no code."""
++        by_line = sum(max((r.charge for r in s.replies if not r.rev), default=0) for s in services)
++        if services and by_line >= max(abs(r.charge) for _d, r in whole):
++            for r in _turns(r for _d, r in whole):
++                self.again.add("whole", r.charge)
++                if r.paid:
++                    self._whole_money(r, services)
++            return []
++        by: dict[str, list] = defaultdict(list)
++        for d, r in whole:
++            by[d].append(r)
++        return [Service((d, ""), _turns(rs)) for d, rs in sorted(by.items())]
++
++    def _whole_money(self, r: Reply, services: list[Service]) -> None:
++        """A claim's payment (or its reversal) sent with no service line, on the bill's services: a payment on what their
++        charges have room for, a reversal off what the same payer paid them, the largest first; the rest on the largest."""
++        left = abs(r.paid)
++        room = {}
++        for s in services:
++            if r.paid < 0:
++                room[s.key] = sum(q.paid for q in s.replies if q.company == r.company)
++            else:
++                room[s.key] = max((q.charge for q in s.replies if not q.rev), default=0) - sum(q.paid for q in s.replies)
++        order = sorted(services, key=lambda s: (-room[s.key], s.key))
++        for i, s in enumerate(order):
++            t = min(left, max(0, room[s.key]))
++            if i == len(order) - 1 or t <= 0:
++                s, t = (order[0] if t <= 0 else s), left
++            q = Reply.of(r, t if r.paid > 0 else -t)
++            s.replies.append(q)
++            left -= t
++            if left <= 0:
++                break
++        self.counts["whole_moved"] += 1
++
++    def _take_back(self, bill: str, services: list[Service]) -> None:
++        """What payment-level entries naming the bill's claims took back from their payments (Reply.plb): the entries of one
++        name and company net; what the claim's own reversals already took is not taken again; the newest payment dated on or
++        before the entry first."""
++        if not self.named:
++            return
++        names: dict[str, set] = defaultdict(set)
++        for s in services:
++            for r in s.replies:
++                for w in (r.pcn.upper(), r.icn):
++                    if w and w in self.words:
++                        names[w].add(w)
++        if bill.upper() in self.words:
++            names[bill.upper()].add(bill.upper())
++        for w in sorted(names):
++            for co in sorted(self.words[w]):
++                ids, takes, last = self.named[(w, co)]
++                cents = [self.net[i] for i in ids if self.net[i] is not None]
++                if not cents:
++                    continue
++                mine = [r for s in services for r in s.replies if r.company == co and (w in (r.pcn.upper(), r.icn) or w == bill.upper())]
++                if not mine:
++                    continue                    # another payer's claim of the same name: not this one's money
++                for i in ids:
++                    self.net[i] = None          # placed here, once
++                net = sum(cents)
++                if net <= 0 or not takes:
++                    self.plb_at.add("evens out, or paid back" if net <= 0 else "an adjustment, no recoupment", net, len(cents))
++                    continue
++                by = min(net, sum(-r.paid for r in mine if r.rev and r.paid < 0))
++                self.plb_at.add("of a payment a reversal took back", by, 1 if by else 0)
++                left = net - by
++                pays = [r for r in mine if r.paid > 0 and not r.gone and not r.copy and not r.rev and r.day <= (last or r.day)]
++                for r in sorted(pays, key=lambda x: (x.day, x.ck), reverse=True):
++                    if left <= 0:
++                        break
++                    take = min(left, r.paid - r.plb)
++                    r.plb += take
++                    left -= take
++                self.plb_at.add("taken off a payment on file", net - by - left, 1 if net - by - left else 0)
++                if left > 0:
++                    self.plb_at.add("more than the claim's payments on file", left)
++
++    # ------------------------------------------------------------------------------------------- the places, with EMA's lines
++    def _place(self, x: dict) -> None:
++        rows = x["rows"]
++        services: list[Service] = x["services"]
++        spare = {k: max(0, e["ins_paid"]) for k, e in rows.items()}      # EMA's insurer money, by line, not yet matched
++        want: dict[tuple, int] = {}
++        for s in services:
++            money = s.kept + s.by_next + s.over_same + s.over_next - s.notice
++            t = min(max(0, money), spare.get(s.key, 0))
++            if t:
++                spare[s.key] -= t
++            want[s.key] = max(0, money) - t
++        # posted on another line of the bill: a claim's payment put on one line
++        for s in services:
++            for k in sorted(spare):
++                if want[s.key] <= 0:
++                    break
++                if spare[k] > 0 and k != s.key and k not in want:
++                    t = min(want[s.key], spare[k])
++                    spare[k] -= t
++                    want[s.key] -= t
++        for s in services:
++            for k in sorted(spare):
++                if want[s.key] <= 0:
++                    break
++                if spare[k] > 0 and k != s.key and want.get(k, 0) == 0:
++                    t = min(want[s.key], spare[k])
++                    spare[k] -= t
++                    want[s.key] -= t
++        for s in services:
++            self._one(x, s, rows, spare, want[s.key])
++
++    def _one(self, x: dict, s: Service, rows: dict, spare: dict, unposted: int) -> None:
++        """One service: its places, its charge and money in the account, its open parts to the holders."""
++        e = rows.get(s.key)
++        p = s.parts
++        put = _sum(p["put"])
++        year = (s.key[0] or (s.base.day if s.base else ""))[:4] or "none"
++        add: dict[str, int] = {}
++        paid = s.kept + s.by_next
++        in_charge = paid - s.notice                         # (what was paid beyond the charge has its own rows)
++        over = s.over_same + s.over_next
++        open_paid = min(in_charge, unposted)                # the unposted money, on the charge first
++        if s.notice:
++            add["paid_notice"] = s.notice
++        silent = not rows
++        if in_charge > 0:
++            if silent:
++                add["paid_ema_silent"] = in_charge
++            else:
++                add["paid_posted"] = in_charge - open_paid
++                if open_paid:
++                    new = not self.settled_by or s.last_paid > self.settled_by
++                    add["paid_too_new" if new else "paid_not_posted"] = open_paid
++        if over:
++            self.checks_t.add("over_same" if s.over_same else "over_next", over)
++        # EMA's insurer money no remittance holds: another insurer's paper payment, or one before the files here
++        if e and spare.get(s.key, 0) > 0:
++            left = spare[s.key]
++            for k in ("other", "share", "nxt", "put", "ref"):
++                left = _off(p, k, left)
++            back = min(left, s.taken)
++            s.taken -= back
++            left -= back
++            add["paid_on_paper"] = spare[s.key] - left
++            spare[s.key] = left
++        if e and e["pat_paid"] > 0:
++            left = e["pat_paid"]
++            for k in ("share", "nxt", "put", "ref"):
++                left = _off(p, k, left)
++            if left != e["pat_paid"]:
++                add["patient_paid"] = e["pat_paid"] - left
++        share = p["share"] + p["nxt"]
++        said_no, priced, no_why = s.next_says(share)
++        if said_no:
++            add["share_refused"] = said_no
++        if priced:
++            add["share_priced"] = priced
++        share -= said_no + priced
++        second = None
++        if share:
++            if e is None:
++                add["share_unknown"] = share
++            else:
++                second = self._second(x, s, e) if share > 0 else None
++                if second:
++                    add["share_unasked"] = share
++                else:
++                    still = min(max(0, share), max(0, e["balance"]))
++                    if still:
++                        add["share_open"] = still
++                    if share - still:
++                        add["share_closed"] = share - still
++        self._short(x, s)
++        for k, v in s.places().items():
++            if v:
++                add[k] = add.get(k, 0) + v
++        for k, v in add.items():
++            if v:
++                self.places.add(k, v)
++                self.years.add((year, k), v)
++        self.counts["services"] += 1
++        self.diff["services"] += s.charge - sum(add.values())
++        if p["u"]:
++            self.checks_t.add("services_off_less" if p["u"] > 0 else "services_off_more", abs(p["u"]))
++        self.diff["money"] += sum(r.paid for r in s.replies) - (paid + over + s.copies + s.plb - s.unfiled)
++        self.again.add("undone", s.again_undone)
++        self.again.add("again", s.again - s.again_undone)
++        if s.copies:
++            self.checks_t.add("copies", s.copies)
++        if s.plb:
++            self.checks_t.add("plb_taken", s.plb)
++        if s.unfiled:
++            self.checks_t.add("unfiled", -s.unfiled)
++        self.years.add((year, "charge"), s.charge)
++        self.charged += s.charge
++        if s.base is None:
++            return
++        ref = _sum(p["ref"])
++        if ref > 0:
++            self._hold(x, s, "refused", ref, _reason(p["ref"]), e)
++        if _sum(p["put"]) > 0 and put:
++            self._hold(x, s, "put_on_patient", _sum(p["put"]), _reason(p["put"]), e)
++        if s.taken > 0:
++            self._hold(x, s, "taken_back", s.taken, s.taken_by, e)
++        if s.short > 0:
++            self._hold(x, s, "short", s.short, s.short_why or "below the usual price", e)
++        if said_no:
++            self._hold(x, s, "share_refused", said_no, no_why, e)
++        if second:
++            self._hold(x, s, "share_unasked", share, second, e)
++        if add.get("paid_not_posted"):
++            self._hold(x, s, "paid_not_posted", add["paid_not_posted"], "in part" if add.get("paid_posted") else "whole", e)
++
++    def _second(self, x: dict, s: Service, e: dict) -> str | None:
++        """What is known of the second insurer EMA names for a line whose share no answer or posting of its settles: 'never
++        asked', 'sent on by the first insurer, no answer' or 'claim sent, no answer'. None where there is no second insurer,
++        or it answered (an 835, or EMA's own posting of its answer, a $0 one too)."""
++        name = str(e["second"] or "").strip()
++        if not name or name.lower().startswith(("patient", "self")) or s.asked_next or e["second_paper"]:
++            return None
++        if s.base is None or s.base.st in LATER_STATUS or s.base.bag()["other"] > 0:
++            return None                     # the answer on file is a later payer's own
++        if any(str(r[4] or "").upper() in ("S", "T") for r in x["sent"]):
++            return "claim sent, no answer"
++        return "sent on by the first insurer, no answer" if s.base.st in FORWARDED or s.base.fwd else "never asked"
++
++    def _short(self, x: dict, s: Service) -> None:
++        """The part of an allowed service's price cut that lies under what the payer usually allows (rate)."""
++        r = s.base
++        if r is None or s.parts["price"] <= 0 or r.bag()["level"] != 2 or s.taken or r.st in LATER_STATUS or not s.allowed:
++            return
++        rate, sure = self.rate(r, s.key[1], s.key[0][:4])
++        if not (rate and sure):
++            self.beside_price.add("no_record", s.parts["price"])        # nothing to compare with: said, never called right
++            return
++        self.beside_price.add("compared", s.parts["price"])
++        want = int(round(rate * s.units))
++        gap = want - s.allowed - s.refused
++        if gap < SHORT_MIN_CENTS or gap < SHORT_MIN_SHARE * want:
++            return
++        s.short = min(gap, s.parts["price"])
++        s.parts["price"] -= s.short
++        ratio = s.allowed / want
++        mods = set(re.findall(r"[A-Za-z0-9]{2}", str(r.mods or "").upper()))
++        if ("CO", "59") in r.adj or ("PI", "59") in r.adj or ("OA", "59") in r.adj:
++            s.short_why = "a later procedure of the day (reason 59)"
++        elif x["top"].get(s.key[0], ("", 0))[0] not in ("", s.key[1]) and any(abs(ratio - k) <= 0.02 for k in (0.5, 0.25, 0.425)):
++            s.short_why = "a later procedure of the day (half or a quarter)"
++        elif abs(ratio - 0.85) <= 0.01 or abs(ratio - 0.7225) <= 0.01:
++            s.short_why = "a PA's or NP's price"
++        elif mods & PRICED_MODS:
++            s.short_why = "a modifier with its own price"
++
++    # ------------------------------------------------------------------------------------------------ sent, never answered
++    def _unanswered(self, x: dict) -> None:
++        """The services EMA billed to an insurer, or a claim file sent, that no remittance of the bill answers."""
++        rows, sent = x["rows"], x["sent"]
++        answered = {s.key for s in x["services"]}
++        by_whole = any(s.key[1] == "" for s in x["services"])
++        files: dict[tuple, dict] = {}
++        for _b, ck, on, freq, _resp, payer, cfi, last, first, svc, code, charge, _pcn in sent:
++            if not code or freq == "8":
++                continue
++            f = files.setdefault((svc, str(code)), {"by": defaultdict(int), "on": "", "payer": payer, "cfi": cfi, "first": on, "who": ("", "")})
++            f["by"][ck] += int(charge)
++            if on >= f["on"]:
++                f.update(on=on, payer=payer, cfi=cfi)
++            f["first"] = min(f["first"] or on, on)
++            if last or first:
++                f["who"] = _name(last, first)
++        loose: Counter = Counter()                  # an answer under another code: the same day, the same charge
++        for s in x["services"]:
++            if s.key not in rows and s.key not in files and s.charge:
++                loose[(s.key[0], s.charge)] += 1
++        for k in sorted(set(rows) | set(files)):
++            if k in answered:
++                continue
++            e, f = rows.get(k), files.get(k)
++            if e is not None and e["charges"] > 0 >= e["ins_charges"] and f is None:
++                self.no_answer.add("patient_only", e["charges"])
++                continue
++            charge = e["charges"] if e and e["charges"] > 0 else max(f["by"].values()) if f else 0
++            if charge <= 0:
++                self.no_answer.add("no_charge", 0)
++                continue
++            if by_whole:
++                self.no_answer.add("claim_answered_whole", charge)
++                continue
++            if loose[(k[0], charge)]:
++                loose[(k[0], charge)] -= 1
++                self.no_answer.add("answered_other_code", charge)
++                continue
++            if e and (e["answers"] > 0 or e["ins_paid"] != 0):
++                self.no_answer.add("answered_on_paper", charge)
++                continue
++            if (e and e["void"]) or x["cancelled"]:
++                self.no_answer.add("cancelled", charge)
++                continue
++            part = "no_answer" if e is None or e["balance"] > 0 else "no_answer_closed"
++            left = charge
++            if e and e["pat_paid"] > 0:
++                t = min(left, e["pat_paid"])
++                self.no_answer.add("patient_paid", t)
++                left -= t
++                if left <= 0:
++                    continue
++            self.no_answer.add(part, left)
++            self._hold_unanswered(x, k, part, left, charge, e, f)
++
++    # ------------------------------------------------------------------------------------------------------- who holds it
++    def _entry(self, ln: dict) -> tuple[str | None, str | None, str | None]:
++        """(Who holds a line: a state of HOLDERS, the item, its signal), None when no item does."""
++        sc = self.sc
++        got = sc._line_entries(self.idx, ln)
++        best: tuple | None = None
++        order = ("work_now", "waiting", "accepted", "done", "cant_check", "expired", "other_item")
++        for e in got:
++            fid, wk, st, sig, _auto = e
++            if wk in sc.LISTED and st in sc.OPEN_STATUSES:
++                state = wk
++            elif sc._decided(e):
++                state = "accepted"
++            elif wk == "done" or st == "resolved":
++                state = "done"
++            elif wk in ("expired", "cant_check"):
++                state = wk
++            else:
++                state = "other_item"
++            cand = (order.index(state), str(fid), state, sig)
++            if best is None or cand < best:
++                best = cand
++        return (best[2], best[1], best[3]) if best else (None, None, None)
++
++    def _hold(self, x: dict, s: Service, part: str, cents: int, reason: str, e: dict | None) -> None:
++        r = s.nxt_best if part == "share_refused" else s.base
++        ln = {"key": "|".join((x["bill"], s.key[0], s.key[1])), "category": AUDIT_KIND[part], "payer_group": r.group}
++        if part == "share_refused" or (part == "refused" and r.st in LATER_STATUS):
++            ln["category"], ln["second_group"] = "second_payer_denied", r.group
++        if part in ("refused", "put_on_patient", "share_refused"):
++            ln["denied_on"] = r.day
++        elif part == "taken_back":
++            ln["taken_on"], ln["paid_on"] = s.taken_on or r.day, r.day
++        elif part == "paid_not_posted":
++            ln["tks"] = s.tks
++        elif part == "share_unasked":
++            ln["second_group"] = self.sc._group_kind(e["second"])[0]
++        value = self._value(r, s, part, cents)
++        self._held(x, ln, part, reason, cents, value, s.key, lambda: self._last_day(r, s, part, reason, e),
++                   {"group": r.group, "kind": r.kind, "on": max([r.day, *(str(q[2]) for q in x["sent"])]), "line_key": (r.lks or [None])[0], "claim_key": r.ck, "link": e["link"] if e else None,
++                    "charge": s.charge, "why": s.short_why if part == "short" else "", "mods": r.mods, "e": e})
++
++    def _hold_unanswered(self, x: dict, k: tuple, part: str, cents: int, charge: int, e: dict | None, f: dict | None) -> None:
++        payer, cfi = (e["payer"], None) if e and e["payer"] else (f["payer"], f["cfi"]) if f else (None, None)
++        group = e["group"] if e and e["group"] else self.sc._group_kind(payer, cfi)[0]
++        kind = e["kind"] if e and e["group"] else self.sc._group_kind(payer, cfi)[1]
++        ln = {"key": "|".join((x["bill"], k[0], k[1])), "category": AUDIT_KIND[part], "payer_group": group}
++        usual = self.usual.get((group, k[1]))
++        value = min(cents, int(usual)) if usual else None
++        first = (f["first"] if f and f["first"] else None) or (e["first_charge"] if e else None)
++        reason = "sent, no answer" if f else "billed in EMA, no claim file"
++
++        def last_day() -> str | None:
++            from .ema_checks import never_answered_dates
++            return never_answered_dates(group, kind, k[0] or None, payer, first, None, plan=e["plan"] if e else None)["last"]
++        self._held(x, ln, part, reason, cents, value, k, last_day,
++                   {"group": group, "line_key": None, "claim_key": None, "link": e["link"] if e else None, "charge": charge, "why": "", "e": e, "sent": (f or {}).get("on") or None, "first": first, "who": (f or {}).get("who"),
++                    "kind": kind, "twin": e["twin"] if e else None})
++
++    def _value(self, r: Reply, s: Service, part: str, cents: int) -> int | None:
++        """What an open part is worth at what the payer usually allows the code: never more than the part. None when the
++        store has no usual price for it (said apart, never $0)."""
++        if part in ("taken_back", "short", "share_unasked", "share_refused", "paid_not_posted"):
++            return cents
++        rate, _sure = self.rate(r, s.key[1], s.key[0][:4])
++        if not rate:
++            return None
++        return max(0, min(cents, int(round(rate * s.units)) - s.allowed))
++
++    def _held(self, x: dict, ln: dict, part: str, reason: str, cents: int, value: int | None, key: tuple,
++              last_day: Callable[[], str | None], m: dict) -> None:
++        state, fid, sig = self._entry(ln)
++        if state is None and key[1] in self.owners and part != "paid_not_posted":
++            state, sig = "accepted", "owner's rule for the code"
++        if state is not None:
++            self.open.add((part, state), cents)
++            self.states[(part, sig, state)] += 1
++            self._worth((part, state), value, cents)
++            return
++        why = self._proved(x, part, reason, cents, key, m)
++        if why is not None:
++            self.proved.add((part, why), cents)
++            self.proved_by.add((part, why, reason), cents)
++            self._worth((part, why), value, cents)
++            return
++        # dated now, and kept as a small row of its own: nothing of the bill stays in memory with it
++        try:
++            last = last_day()
++        except Exception as exc:          # noqa: BLE001  (a rule that cannot date the line: its deadline is not known)
++            self.sc._caught(exc, "every_dollar_deadline")
++            last = None
++        e = m["e"]
++        self.gap.append(_Gap(part, m["group"], reason, key[0], key[1], int(cents), value, last, x["bill"],
++                             x["who"] if any(x["who"]) else (m.get("who") or ("", "")), m["line_key"], m["claim_key"], m["link"],
++                             e["twin"] if e else None, e["svc"] if e else None,
++                             "not in EMA" if not e else "closed in EMA" if e["balance"] <= 0 else "open in EMA",
++                             bool(x["facility"]), _half(m.get("mods"))))
++
++    def _worth(self, k: tuple, value: int | None, cents: int) -> None:
++        v = self.values.setdefault(k, [0, 0, 0])
++        if value is None:
++            v[1] += 1
++            v[2] += cents
++        else:
++            v[0] += value
++
++    def _proved(self, x: dict, part: str, reason: str, cents: int, key: tuple, m: dict) -> str | None:
++        """A reason that needs no item, proved by the bill's own rows (PROVED); None when there is none."""
++        if m["charge"] <= self.sc.TOKEN_CHARGE_CENTS or TRACKING.match(key[1]) or key[1] in NO_FEE_CODES or reason.endswith("-246"):
++            return "no_charge"
++        if part in ("refused", "put_on_patient", "no_answer", "no_answer_closed") and (x["cancelled"] or (m["e"] and m["e"]["void"])):
++            return "cancelled"
++        if part == "put_on_patient":
++            from .states import PATIENT_DENIAL_CODES
++            code = reason.split("-")[-1]
++            # the owner's decision 2 (26 Nov 2026): the patient is billed for these; never a Medicaid member for a referral
++            return "patient_side" if code in PATIENT_DENIAL_CODES and not (code == "288" and m["kind"] == "medicaid") else None
++        if part == "short" and m["why"]:
++            return "price_rule"
++        if part == "share_unasked" and reason != "never asked" and (self.sc._add(m["on"], SECOND_WAIT_DAYS) or "") > self.today:
++            return "not_due"
++        if part in ("no_answer", "no_answer_closed"):
++            from .ema_checks import g8_due, sent_due
++            due = (sent_due(self.turn, m["group"], key[0] or None, m["sent"]) if m.get("sent")
++                   else g8_due(self.turn, m["group"], m["first"])[1]) if (m.get("sent") or m.get("first")) else None
++            if due and due > self.today:
++                return "not_due"
++        return None
++
++    def _last_day(self, r: Reply, s: Service, part: str, reason: str, e: dict | None) -> str | None:
++        """The last day an open part can still be worked, by the same window rules the audit and the items use."""
++        sc = self.sc
++        if part == "paid_not_posted":
++            return "none"
++        if part == "share_unasked":
++            return sc._second_end(self.conn, str(e["second"]), s.key[0] or None, r.day, r.group)
++        facts = sc._rule_facts(plan=r.plan, payer_name=r.payer, payer_id=r.pid, cfi=r.cfi,
++                               carc=reason.split("-")[-1] if "-" in reason else None, paid=part in ("short", "taken_back") or None)
++        on = (s.taken_on or r.day) if part == "taken_back" else r.day
++        k = (r.group, r.kind, on, s.key[0], part == "taken_back", tuple(sorted(facts.items())))
++        if k not in self._dead:
++            if len(self._dead) > 200_000:
++                self._dead.clear()
++            self._dead[k] = sc._appeal_end(r.group, r.kind, on, s.key[0] or None, taken_back=part == "taken_back", **facts)
++        return self._dead[k]
++
++    # -------------------------------------------------------------------------- the same service on another claim of the patient
++    def elsewhere(self) -> None:
++        """The gap's services that another claim of the same patient holds: paid, or answered with a share, under another bill
++        (a claim made again, or entered twice). One more read of the lines, for the patients of the gap only; then the other
++        EMA claim of the same patient, day and code (its twin)."""
++        conn, sc = self.conn, self.sc
++        want: dict[tuple, dict] = defaultdict(dict)
++        for i, g in enumerate(self.gap):
++            if all(g.who) and g.svc and g.code:
++                want[(*g.who, g.svc, g.code)].setdefault(g.bill, []).append(i)
++        found: dict[int, bool] = {}
++        if want:
++            pats = {(k[0], k[1]) for k in want}
++            seen: dict[tuple, list] = {}            # (the patient's service, its bill): [paid in all, allowed, charge in all]
++            for last, first, pcn, tk, svc, code, paid, allowed, charge, mods in _read(
++                    conn, f"""SELECT cl.patient_last, cl.patient_first, cl.patient_control_number, cl.transaction_key,
++                              {_line_day()}, COALESCE(l.original_procedure_code, l.procedure_code), COALESCE(l.paid_cents, 0),
++                              COALESCE(l.allowed_cents, 0), COALESCE(l.charge_cents, 0), l.modifiers
++                       FROM lines l JOIN claims cl ON cl.claim_key = l.claim_key"""):
++                p = _name(last, first)
++                if p not in pats:
++                    continue
++                k = (p[0], p[1], str(svc or "")[:10], str(code or ""))
++                if k not in want or self.t.get(tk, _NO_REMIT)[5]:
++                    continue
++                v = seen.setdefault((k, sc.bill_of(pcn), _half(mods), sc.is_facility(pcn)), [0, 0, 0])
++                v[0] += int(paid)
++                v[1] = max(v[1], int(allowed))
++                v[2] += int(charge)
++            for (k, b, half, fac), (paid, allowed, charge) in seen.items():
++                if paid > 0 or (allowed > 0 and charge > 0):        # (all of it reversed since: neither)
++                    for other, ids in want[k].items():
++                        if other != b:
++                            # the laboratory's half of a service never pays the reader's, nor the surgery center's claim the
++                            # practice's own
++                            found.update((i, True) for i in ids if half in ("", self.gap[i].half) and fac == self.gap[i].facility)
++        if sc._has_table(conn, "ema_lines"):
++            for i, g in enumerate(self.gap):
++                if i in found or g.twin is None:
++                    continue
++                r = conn.execute("SELECT COALESCE(ins_paid, 0), COALESCE(ins_answer_rows, 0), COALESCE(facility, 0) FROM ema_lines "
++                                 "WHERE link = ? AND svc = ? AND cpt = ?", (g.twin, g.ema_svc, g.code)).fetchone()
++                if r and bool(r[2]) == g.facility and (r[0] > 0 or (r[1] > 0 and g.part in ("no_answer", "no_answer_closed"))):
++                    found[i] = True
++        if found:
++            left = []
++            for i, g in enumerate(self.gap):
++                if found.get(i):
++                    self.proved.add((g.part, "another_bill"), g.cents)
++                    self.proved_by.add((g.part, "another_bill", g.reason), g.cents)
++                    self._worth((g.part, "another_bill"), g.value, g.cents)
++                else:
++                    left.append(g)
++            self.gap = left
++
++    # -------------------------------------------------------------------------------------------------------- the result
++    def result(self) -> dict:
++        self._checks()
++        lines, by = [], {}
++        for g in self.gap:
++            part, group, reason, svc, cents, value, last, asc, shut = (
++                g.part, g.group, g.reason, g.svc, g.cents, g.value, g.last, g.facility, g.ema)
++            when = "none" if last == "none" else "unknown" if not last else "inside" if str(last)[:10] >= self.today else "past"
++            k = (part, group, reason, when, asc)
++            v = by.setdefault(k, {"part": part, "payer_group": group, "reason": reason, "deadline": when, "facility": asc, "n": 0,
++                                  "cents": 0, "value_cents": 0, "unsized_n": 0, "unsized_cents": 0, "years": Counter(), "ema": Counter()})
++            v["n"] += 1
++            v["cents"] += cents
++            v["years"][(svc or "none")[:4]] += cents
++            v["ema"][shut] += cents
++            if value is None:
++                v["unsized_n"] += 1
++                v["unsized_cents"] += cents
++            else:
++                v["value_cents"] += value
++            lines.append({"part": part, "payer_group": group, "reason": reason, "deadline": when, "facility": asc,
++                          "last_day": None if when in ("none", "unknown") else str(last)[:10], "line_key": g.line_key, "claim_key": g.claim_key,
++                          "link": g.link, "svc": svc, "code": g.code, "cents": cents, "value_cents": value, "ema": shut})
++        rows = sorted(by.values(), key=lambda v: (-v["value_cents"], -v["cents"], v["part"], v["payer_group"], v["reason"]))
++        for v in rows:
++            v["years"], v["ema"] = dict(sorted(v["years"].items())), dict(v["ema"])
++        gone = Counter({k: v for k, v in self.diff.items() if v})
++        return {"version": VERSION, "today": self.today, "ema_as_of": self.as_of or None,
++                "counts": dict(self.counts), "charges": self._charges(),
++                "places": {k: tuple(self.places.d.get(k, (0, 0))) for k in (*PLACES, "claim_level")},
++                "years": {k: tuple(v) for k, v in self.years.d.items()},
++                "remits": {k: tuple(v) for k, v in self.remits.items()}, "plb": {k: tuple(v) for k, v in self.plb_t.d.items()},
++                "plb_at": {k: tuple(v) for k, v in self.plb_at.d.items()},
++                "beside": {k: tuple(v) for k, v in self.checks_t.d.items()},
++                "no_answer": {k: tuple(v) for k, v in self.no_answer.d.items()},
++                "open": {k: (*v, *self.values.get(k, (0, 0, 0))) for k, v in self.open.d.items()},
++                "proved": {k: (*v, *self.values.get(k, (0, 0, 0))) for k, v in self.proved.d.items()},
++                "price": {k: tuple(v) for k, v in self.beside_price.d.items()},
++                "proved_by": {k: tuple(v) for k, v in self.proved_by.d.items()}, "held_by": dict(self.states), "gap": rows, "gap_lines": lines, "checks": dict(gone)}
++
++    def _charges(self) -> dict:
++        """Every charge on file: the services', each once; the same service answered again; a claim's own beyond its lines."""
++        return {"services": (self.counts["services"], self.charged), "again": tuple(self.again.d.get("again", (0, 0))),
++                "undone": tuple(self.again.d.get("undone", (0, 0))), "whole": tuple(self.again.d.get("whole", (0, 0))),
++                "claim_level": tuple(self.places.d.get("claim_level", (0, 0))),
++                "on_file": (self.counts["lines"], self.claims_charge), "delivered_again": (self.old[0], self.old[1], self.old[2])}
++
++    def _checks(self) -> None:
++        """The remittances' own arithmetic, and the four accounts closed (self.diff: what does not close, by account)."""
++        remits: dict[str, list] = {k: [0, 0] for k in ("checks", "claims_paid", "adjustments", "off", "off_abs", "quiet", "again")}
++        by_tk = self.money.d
++        for tk, (_day, _payer, _pid, amount, quiet, old, plb) in self.t.items():
++            paid = by_tk.get(tk, (0, 0))[1]
++            if old:
++                remits["again"][0] += 1
++                remits["again"][1] += amount
++                continue
++            remits["checks"][0] += 1
++            remits["checks"][1] += amount
++            remits["claims_paid"][1] += paid
++            remits["adjustments"][1] += plb
++            d = amount - (paid - plb)
++            if d and quiet:
++                remits["quiet"][0] += 1
++                remits["quiet"][1] += d
++            elif d:
++                remits["off"][0] += 1
++                remits["off"][1] += d
++                remits["off_abs"][0] += 1
++                remits["off_abs"][1] += abs(d)
++        remits["claims_paid"][0] = sum(v[0] for v in by_tk.values())
++        remits["adjustments"][0] = len(self.plb_rows)
++        self.remits = remits
++        for code, ref, cents, _tk in self.plb_rows:
++            fee = _fee(code, ref)
++            if fee and cents > 0:
++                k = "fee"
++            elif code in ("WO", "FB", "J1") and not fee:
++                k = "recouped" if cents > 0 else "returned"
++            elif code == "L6":
++                k = "interest"
++            elif code in ("CS", "72") and not fee:
++                k = "adjustment"
++            else:
++                k = f"other {code}" if self.sc.PLB_CODE.match(code) else "other ?"
++            self.plb_t.add(k, cents)
++        for k, v in self.nameless.d.items():
++            self.plb_at.add(k, v[1], v[0])
++        lost = [c for c in self.net if c is not None]
++        if lost:
++            self.plb_at.add("names a claim not on file", sum(lost), len(lost))
++        self.diff["plb_at"] = self.plb_at.cents() - sum(c for code, ref, c, _tk in self.plb_rows
++                                                        if code in self.sc.LEDGER_NET_PLB and not _fee(code, ref))
++        self.diff["checks"] = (remits["checks"][1] - remits["claims_paid"][1] + remits["adjustments"][1]
++                               - remits["off"][1] - remits["quiet"][1])
++        self.diff["plb"] = remits["adjustments"][1] - self.plb_t.cents()
++        self.diff["claims_paid"] = self.claims_paid - remits["claims_paid"][1]
++        self.diff["charges"] = (self.claims_charge - self.charged - self.again.cents() - self.places.d.get("claim_level", (0, 0))[1])
++        self.diff["places"] = self.charged - sum(v[1] for k, v in self.places.d.items() if k != "claim_level")
++        held = sum(self.places.d.get(k, (0, 0))[1] for k in PAID_PLACES)
++        beside = {k: v[1] for k, v in self.checks_t.d.items()}
++        self.diff["payments"] = self.claims_paid - (held + beside.get("over_same", 0) + beside.get("over_next", 0) + beside.get("copies", 0)
++                                                    + beside.get("plb_taken", 0) + beside.get("unfiled", 0)
++                                                    + beside.get("paid_claim_level", 0))
++
++
++_NO_REMIT = ("", None, None, 0, False, True, 0)
++
++
++def _name(last: Any, first: Any) -> tuple[str, str]:
++    """A patient's name as two remittances spell it: letters only, in capitals. Read in memory, never kept or shown."""
++    return re.sub(r"[^A-Z]", "", str(last or "").upper()), re.sub(r"[^A-Z]", "", str(first or "").upper())
++
++
++def _half(mods: Any) -> str:
++    """The part of a service a line bills: '26' (the reading), 'TC' (the technical part), '' for the whole."""
++    got = {m for m in re.findall(r"[A-Z0-9]{2}", str(mods or "").upper()) if m in ("26", "TC")}
++    return got.pop() if len(got) == 1 else ""
++
++
++def _line_day() -> str:
++    from .archive import LINE_DAY_SQL
++    return LINE_DAY_SQL
++
++
++def _turns(replies: Iterable[Reply]) -> list[Reply]:
++    """A service's answers in one order, whatever order the files were read in; a reversal is one of status 22, or one whose
++    charge or payment is below zero."""
++    out = sorted(replies, key=lambda r: (r.day, r.ck))
++    for r in out:
++        r.rev = r.st == REVERSAL_STATUS or r.charge < 0 or (r.paid < 0 and r.charge <= 0)
++    return out
++
++
++def _reason(v: dict) -> str:
++    """The reason that holds most of an amount: 'CO-97' (group and code), or 'no reason given'."""
++    k = max((x for x in v if v[x] > 0), key=lambda x: (v[x], x), default=NO_REASON)
++    return "no reason given" if k == NO_REASON else f"{k[0]}-{k[1]}"
++
++
++def _ema_rows(ema: list, paper: set) -> dict[tuple, dict]:
++    """A bill's EMA lines by (day, code), the claims of one bill added; a voided claim's line counts only where no other
++    stands. `paper`: the lines on which EMA posted an answer of the second insurer."""
++    out: dict[tuple, dict] = {}
++    for (_b, link, svc, cpt, charges, ins_charges, ins_paid, balance, pat, answers, grp, kind, payer, second, cls, fac, charged,
++         twin, plan, _denied) in sorted(ema, key=lambda r: (str(r[14] or "") == "void", r[1] or 0)):
++        k = (str(svc or "")[:10], str(cpt or ""))
++        void = str(cls or "") == "void"
++        e = out.get(k)
++        if e is None:
++            out[k] = {"link": link, "svc": svc, "charges": int(charges), "ins_charges": int(ins_charges), "ins_paid": int(ins_paid),
++                      "balance": int(balance), "pat_paid": int(pat), "answers": int(answers), "group": grp, "kind": kind,
++                      "payer": payer, "second": second, "facility": bool(fac), "first_charge": str(charged or "")[:10] or None,
++                      "twin": twin, "plan": plan, "void": void, "second_paper": (link, svc, cpt) in paper}
++            continue
++        if void and not e["void"]:
++            e["ins_paid"] += int(ins_paid)              # money posted on the voided claim is still EMA's money
++            continue
++        for name, v in (("charges", charges), ("ins_charges", ins_charges), ("ins_paid", ins_paid), ("balance", balance),
++                        ("pat_paid", pat), ("answers", answers)):
++            e[name] += int(v)
++        e["second"] = e["second"] or second
++        e["second_paper"] = e["second_paper"] or (link, svc, cpt) in paper
++    return out
++
++
++def _cancelled(claims: Iterable[dict], sent: list) -> bool:
++    """Whether the practice's own last word on the bill is a void (837 frequency 8), sent after its last claim, or the payer's
++    newest answer is its answer to one (CLP09 8)."""
++    voids = {(r[2], r[12]) for r in sent if r[3] == "8"}
++    sends = {(r[2], r[12]) for r in sent if r[3] != "8"}
++    if voids:
++        on, _pcn = max(voids)
++        gone = {p for d, p in voids if d == on}
++        if not any(d > on or (d == on and p not in gone) for d, p in sends):
++            return True
++    rows = [c for c in claims if not c["old"] and c["st"] != REVERSAL_STATUS]
++    if not rows:
++        return False
++    newest = max(c["day"] for c in rows)
++    return all(c["freq"] == "8" for c in rows if c["day"] == newest) and not any(d > newest for d, _p in sends)
++
++
++def _top_allowed(services: list[Service]) -> dict[str, tuple]:
++    """{day: (the code its payer allowed most for, that amount)}: what a multiple-procedure cut is measured beside."""
++    out: dict[str, tuple] = {}
++    for s in services:
++        if s.allowed > out.get(s.key[0], ("", 0))[1]:
++            out[s.key[0]] = (s.key[1], s.allowed)
++    return out
++
++
++# --------------------------------------------------------------------------------------------------------- in plain words
++def usd(cents: int) -> str:
++    return f"-${-cents / 100:,.2f}" if cents < 0 else f"${cents / 100:,.2f}"
++
++
++def words(a: dict, top: int = 60) -> str:
++    """The account as text: counts and dollars by place, payer group and reason code only, no key of any line."""
++    out = [f"Every dollar, rules version {a['version']}, as of {a['today']} (EMA's reports reach {a['ema_as_of'] or 'none'}), {a['seconds']} s",
++           f"counts: {a['counts']}", "", "1. THE CHECKS (remittances not superseded)"]
++    for k, v in a["remits"].items():
++        out.append(f"  {k:28s} n {v[0]:>8,}  {usd(v[1]):>18s}")
++    out += ["  payment-level adjustments by kind:"]
++    out += [f"    {k:26s} n {v[0]:>8,}  {usd(v[1]):>18s}" for k, v in sorted(a["plb"].items())]
++    out += ["  where the recoupments, returns and adjustments went:"]
++    out += [f"    {k:42s} n {v[0]:>6,}  {usd(v[1]):>18s}" for k, v in sorted(a["plb_at"].items())]
++    out += ["", "2. THE CHARGES"]
++    for k, v in a["charges"].items():
++        out.append(f"  {k:28s} n {v[0]:>8,}  {usd(v[1]):>18s}" + (f"  paid {usd(v[2])}" if len(v) > 2 else ""))
++    out += ["", "3. WHERE EACH SERVICE'S CHARGE WENT"]
++    for k, v in a["places"].items():
++        out.append(f"  {k:18s} n {v[0]:>8,}  {usd(v[1]):>18s}  {PLACES.get(k, 'On the claim, on no line of it')}")
++    out += ["  beside the charges (the payments' account):"]
++    out += [f"    {k:26s} n {v[0]:>8,}  {usd(v[1]):>18s}" for k, v in sorted(a["beside"].items())]
++    out += ["", "4. SERVICES NO REMITTANCE ANSWERS"]
++    out += [f"  {k:28s} n {v[0]:>8,}  {usd(v[1]):>18s}" for k, v in sorted(a["no_answer"].items())]
++    for name, rows, named in (("HELD BY AN ITEM", a["open"], HOLDERS), ("NO ITEM, THE ROWS PROVE WHY", a["proved"], PROVED)):
++        out += ["", f"5. {name}: part, holder, count, at the charge, at the usual price (no usual price: count, charge)"]
++        for (part, k), v in sorted(rows.items()):
++            out.append(f"  {part:17s} {k:16s} n {v[0]:>7,}  {usd(v[1]):>16s}  {usd(v[2]):>16s}  ({v[3]:,}, {usd(v[4])})  {named.get(k, '')}")
++    out += ["", "   the proved reasons by the payer's own reason, the largest 60:"]
++    out += [f"     {p:17s} {w:14s} {r[:34]:34s} n {v[0]:>7,}  {usd(v[1]):>16s}" for (p, w, r), v in sorted(
++        a["proved_by"].items(), key=lambda kv: (-kv[1][1], kv[0]))[:60]]
++    out += ["", "   the cuts above the price that the payer's price record could be held against: " + ", ".join(
++        f"{k} n {v[0]:,} {usd(v[1])}" for k, v in sorted(a["price"].items()))]
++    out += ["", "   the items that hold them, by kind and state: " + ", ".join(
++        f"{p}/{s}/{st} {n:,}" for (p, s, st), n in sorted(a["held_by"].items(), key=lambda kv: -kv[1])[:40])]
++    out += ["", "6. THE MONEY NOBODY IS WORKING: by part and deadline"]
++    t: dict[tuple, list] = {}
++    for g in a["gap"]:
++        v = t.setdefault((g["part"], "surgery center" if g["facility"] else "practice", g["deadline"]), [0, 0, 0, 0, 0])
++        for i, k in enumerate(("n", "cents", "value_cents", "unsized_n", "unsized_cents")):
++            v[i] += g[k]
++    for k, v in sorted(t.items()):
++        out.append(f"  {k[0]:17s} {k[1]:14s} {k[2]:8s} n {v[0]:>7,}  {usd(v[1]):>16s}  {usd(v[2]):>16s}  ({v[3]:,}, {usd(v[4])})")
++    out += ["", f"   by payer and reason, the largest {top} by value (part, payer, reason, deadline, n, at the charge, at the usual price, "
++                "no usual price, by year, in EMA)"]
++    for g in a["gap"][:top]:
++        yrs = " ".join(f"{y}:{usd(c)}" for y, c in g["years"].items())
++        ema = " ".join(f"{k}:{usd(c)}" for k, c in g["ema"].items())
++        out.append(f"  {g['part']:15s} {g['payer_group'][:34]:34s} {g['reason'][:30]:30s} {g['deadline']:7s}{' ASC' if g['facility'] else ''} "
++                   f"n {g['n']:>5,} {usd(g['cents']):>14s} {usd(g['value_cents']):>14s} ({g['unsized_n']:,}, {usd(g['unsized_cents'])}) [{yrs}] [{ema}]")
++    out += ["", "7. DOES EVERY ACCOUNT CLOSE TO THE CENT? " + ("yes" if not a["checks"] else "NO: " + ", ".join(
++        f"{k} {usd(v)}" for k, v in a["checks"].items()))]
++    return "\n".join(out)
++
++
++def main(argv: list[str] | None = None) -> int:
++    """`python -m remitwatch.every_dollar <store.sqlite> [day]`: the account of a store file as counts and dollars by place,
++    payer and reason (no claim, patient or key), read only: nothing in the file changes."""
++    import sys
++    args = sys.argv[1:] if argv is None else argv
++    if not args:
++        print(main.__doc__)
++        return 2
++    conn = sqlite3.connect(f"file:{args[0]}?mode=ro", uri=True)
++    conn.row_factory = sqlite3.Row
++    try:
++        print(words(account(conn, args[1] if len(args) > 1 else None)))
++    finally:
++        conn.close()
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_every_dollar.py b/tests/test_every_dollar.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9890e2e28581609e96195d44eacb38f5adb558c
+--- /dev/null
++++ b/tests/test_every_dollar.py
+@@ -0,0 +1,888 @@
++"""
++Every dollar on the remittances, in one named place (remitwatch/every_dollar.py; plans/progress/every-dollar.md).
++
++The pass starts from the raw rows, so its tests write raw rows: each place, each holder, each proved reason and the gap,
++and a random book of invented claims whose four accounts must close to the cent whatever is in them. Every patient, claim,
++payer and amount is invented; each test runs on the server's file store and on the compact in-memory one.
++"""
++from __future__ import annotations
++
++import itertools
++import random
++
++import pytest
++
++from remitwatch import every_dollar as ed
++from remitwatch import selfcheck as sc
++from remitwatch.store import Store
++from tests import ema_fixtures as F
++
++TODAY = "2026-06-30"
++PAYER, SECOND, MEDICARE = "BLUE CROSS TEST", "TESTGAP SUPPLEMENT", "MEDICARE TEST"
++_N = itertools.count(1)
++
++
++@pytest.fixture(params=["file", "compact"])
++def store(request, tmp_path):
++    from remitwatch import detect
++    from remitwatch import ema_reports as er
++    from remitwatch import x12_837
++    s = Store(str(tmp_path / "store.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
++    er.ensure_schema(s.conn)
++    detect.ensure_schema(s.conn)
++    x12_837.ensure_schema(s.conn)
++    sc.ensure_tables(s.conn)
++    yield s
++    s.close()
++
++
++# ------------------------------------------------------------------------------------------------------- builders
++def ln(code="99213", charge=20000, paid=0, adj=(), *, svc="2026-01-05", units=1, mods=None, billed=None, allowed=None):
++    """One 835 service line, in cents; adjustments as (group, reason, cents)."""
++    return dict(code=code, charge=charge, paid=paid, adj=list(adj), svc=svc, units=units, mods=mods, billed=billed, allowed=allowed)
++
++
++def person(pcn) -> tuple[str, str]:
++    """An invented patient for each bill (the claims of one bill are one patient's)."""
++    bill = sc.bill_of(pcn)
++    return "TESTPATIENT", "ALPHA" if bill in (None, F.bill_id(1)) else "BETA" + "".join(chr(65 + int(d)) for d in bill[-4:])
++
++
++def claim(pcn, *lines, st="1", charge=None, paid=None, cadj=(), cfi="12", freq="1", icn=None, svc=None, name=None, pos="11"):
++    name = name or person(pcn)
++    return dict(pcn=pcn, lines=list(lines), st=st, charge=charge, paid=paid, cadj=list(cadj), cfi=cfi, freq=freq, icn=icn, svc=svc,
++                name=name, pos=pos)
++
++
++def remit(store, *claims, on="2026-02-01", payer=PAYER, plb=(), check=None, method="ACH", superseded=0) -> str:
++    """One 835 payment written straight into the store. plb: (reason, reference, cents). `check`: the check's own amount
++    where it is not what the claims and the adjustments make."""
++    c, n = store.conn, next(_N)
++    tk = f"EDX{n:06d}"
++    totals = [cl["paid"] if cl["paid"] is not None else sum(x["paid"] for x in cl["lines"]) for cl in claims]
++    amount = sum(totals) - sum(a for _r, _f, a in plb) if check is None else check
++    c.execute("INSERT INTO transactions (transaction_key, trace_number, payment_date, payer_name, superseded, payment_method, "
++              "claim_paid_total_cents, payment_amount_cents, plb_total_cents) VALUES (?,?,?,?,?,?,?,?,?)",
++              (tk, f"T{n}", on, payer, superseded, method, sum(totals), amount, sum(a for _r, _f, a in plb)))
++    for i, (cl, paid) in enumerate(zip(claims, totals)):
++        ck = f"{tk}-{i}"
++        svc = cl["svc"] or (cl["lines"][0]["svc"] if cl["lines"] else "2026-01-05")
++        charge = cl["charge"] if cl["charge"] is not None else sum(x["charge"] for x in cl["lines"])
++        c.execute("""INSERT INTO claims (claim_key, transaction_key, patient_control_number, patient_last, patient_first, payment_date,
++                     statement_from, claim_status_code, charge_cents, paid_cents, payer_name, claim_filing_indicator, claim_frequency_code,
++                     payer_claim_control_number, facility_type_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
++                  (ck, tk, cl["pcn"], *cl["name"], on, svc, cl["st"], charge, paid, payer, cl["cfi"], cl["freq"], cl["icn"], cl["pos"]))
++        for g, r, a in cl["cadj"]:
++            c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
++                      "VALUES (?,?,NULL,'claim',?,?,?)", (tk, ck, g, r, a))
++        for j, x in enumerate(cl["lines"]):
++            lk = f"{ck}-{j}"
++            c.execute("""INSERT INTO lines (line_key, claim_key, transaction_key, line_seq, procedure_code, original_procedure_code, modifiers,
++                         service_date, charge_cents, paid_cents, allowed_cents, paid_units, patient_control_number, payment_date, payer_name,
++                         claim_status_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
++                      (lk, ck, tk, j, x["code"], x["billed"], x["mods"], x["svc"], x["charge"], x["paid"], x["allowed"], x["units"],
++                       cl["pcn"], on, payer, cl["st"]))
++            for g, r, a in x["adj"]:
++                c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
++                          "VALUES (?,?,?,'line',?,?,?)", (tk, ck, lk, g, r, a))
++    for reason, ref, amt in plb:
++        c.execute("INSERT INTO plb (transaction_key, reason_code, reference, amount_cents, payer_name, payment_date) VALUES (?,?,?,?,?,?)",
++                  (tk, reason, ref, amt, payer, on))
++    c.commit()
++    return tk
++
++
++def ema(store, n, code="99213", *, svc="2026-01-05", charges=20000, ins_paid=0, pat=0, balance=None, answers=None, second=None,
++        group="Blue Cross Blue Shield", cls=None, first="2026-01-06", as_of="2026-06-28", ins_charges=None, link=None, twin=None, bill=None):
++    """One of EMA's own claim lines (the summary Production makes)."""
++    store.conn.execute(
++        """INSERT INTO ema_lines (link, svc, cpt, bill, payer_group, payer_kind, primary_payer, secondary_payer, charges, ins_charges,
++           ins_paid, pat_paid_joined, balance, ins_answer_rows, status_class, facility, first_charge_posted, as_of, twin_link)
++           VALUES (?,?,?,?,?,'commercial',?,?,?,?,?,?,?,?,?,0,?,?,?)""",
++        (link or F.link_no(n), svc, code, bill if bill is not None else F.bill_id(n), group, F.PAYERS["bcbs"], second, charges,
++         charges if ins_charges is None else ins_charges, ins_paid, pat, charges - ins_paid - pat if balance is None else balance,
++         (1 if ins_paid else 0) if answers is None else answers, cls, first, as_of, twin))
++    store.conn.commit()
++
++
++def send(store, pcn, *lines, on="2026-01-06", freq="1", payer=PAYER, resp="P", name=None):
++    """One claim of an 837 file: lines as (code, charge) on 5 January 2026."""
++    name = name or person(pcn)
++    k = f"EDS{next(_N):06d}"
++    store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_resp, "
++                       "patient_last, patient_first, service_date) VALUES (?,?,?,?,?,?,?,?, '2026-01-05')", (k, pcn, on, freq, payer, resp, *name))
++    for i, (code, charge) in enumerate(lines):
++        store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, charge_cents, "
++                           "service_date) VALUES (?,?,?,?,?,?, '2026-01-05')", (f"{k}-{i}", k, pcn, i, code, charge))
++    store.conn.commit()
++
++
++def item(store, pcn, code="99213", *, state="work_now", status="open", signal="DENIED_OTHER", category="denial", svc="2026-01-05",
++         auto=None, group="Blue Cross Blue Shield", **more):
++    fid = f"{next(_N):024x}"
++    cols = dict(finding_id=fid, signal=signal, category=category, patient_control_number=pcn, service_date=svc, procedure_code=code,
++                payer_group=group, status=status, work_state=state, auto_note=auto, stale=0, payment_date="2026-02-01", **more)
++    store.conn.execute(f"INSERT INTO findings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(cols.values()))
++    store.conn.commit()
++    return fid
++
++
++def look(store, **kw):
++    """The account, with every one of its four accounts closed."""
++    a = ed.account(store.conn, TODAY, **kw)
++    assert a["checks"] == {}, a["checks"]
++    raw_totals(store, a)
++    return a
++
++
++def raw_totals(store, a):
++    """The account's totals worked out again from the raw rows, by none of its code."""
++    q = lambda sql: store.conn.execute(sql).fetchone()[0] or 0      # noqa: E731
++    live = "JOIN transactions t ON t.transaction_key = c.transaction_key WHERE COALESCE(t.superseded, 0) = 0"
++    ch = a["charges"]
++    assert q(f"SELECT SUM(c.charge_cents) FROM claims c {live}") == sum(ch[k][1] for k in ("services", "again", "undone", "whole", "claim_level"))
++    assert ch["services"][1] == sum(v[1] for k, v in a["places"].items() if k != "claim_level")
++    paid = q(f"SELECT SUM(c.paid_cents) FROM claims c {live}")
++    assert a["remits"]["claims_paid"][1] == paid
++    assert a["remits"]["checks"][1] == paid - a["remits"]["adjustments"][1] + a["remits"]["off"][1] + a["remits"]["quiet"][1]
++    beside = {k: v[1] for k, v in a["beside"].items()}
++    assert paid == sum(a["places"][k][1] for k in ed.PAID_PLACES) + sum(
++        beside.get(k, 0) for k in ("over_same", "over_next", "copies", "plb_taken", "unfiled", "paid_claim_level"))
++
++
++def places(a) -> dict:
++    return {k: v[1] for k, v in a["places"].items() if v[1]}
++
++
++def gap(a) -> list:
++    return [(g["part"], g["reason"], g["cents"]) for g in a["gap"]]
++
++
++C1, C2 = F.claim_id(1), F.claim_id(1, 2)
++
++
++# ------------------------------------------------------------------------------------------------ one service, one answer
++def test_a_paid_service_is_split_into_its_places(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("CO", "253", 160), ("PR", "2", 2840)])))
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 8000, "price": 9000, "law": 160, "share_unknown": 2840}
++    assert a["gap"] == [] and a["charges"]["services"] == (1, 20000)
++
++
++def test_a_refused_service_is_money_nobody_is_working_until_an_item_holds_it(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    a = look(store)
++    assert places(a) == {"refused": 20000}
++    assert gap(a) == [("refused", "CO-197", 20000)]
++    assert a["gap"][0]["payer_group"] == sc._group_kind(PAYER, "12")[0]
++    assert a["gap_lines"][0]["line_key"].startswith("EDX") and a["gap_lines"][0]["claim_key"]
++    item(store, C1)
++    a = look(store)
++    assert a["gap"] == [] and a["open"][("refused", "work_now")][:2] == (1, 20000)
++
++
++@pytest.mark.parametrize("state, status, auto, holder", [
++    ("work_now", "open", None, "work_now"), ("waiting", "open", None, "waiting"), ("waiting", "appealed", None, "waiting"),
++    ("accepted", "open", None, "accepted"), ("done", "dismissed", None, "accepted"), ("done", "resolved", None, "accepted"),
++    ("done", "resolved", "closed by itself", "done"), ("done", "open", None, "done"), ("expired", "open", None, "expired"),
++    ("cant_check", "open", None, "cant_check")])
++def test_who_holds_a_refusal_is_the_items_own_state(store, state, status, auto, holder):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    item(store, C1, state=state, status=status, auto=auto)
++    a = look(store)
++    assert {k: v[:2] for k, v in a["open"].items()} == {("refused", holder): (1, 20000)} and a["gap"] == []
++
++
++def test_the_item_with_work_left_names_the_holder_where_a_service_has_several(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    item(store, C1, state="expired")
++    item(store, C1, state="waiting")
++    item(store, C1, state="done", status="resolved", auto="x")
++    assert list(look(store)["open"]) == [("refused", "waiting")]
++
++
++def test_an_item_about_another_service_holds_nothing(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    item(store, C1, code="11102")
++    item(store, F.claim_id(2))
++    item(store, C1, svc="2026-01-06")
++    assert gap(look(store)) == [("refused", "CO-197", 20000)]
++
++
++def test_a_cut_on_a_paid_line_is_refused_money_and_the_price_is_not(store):
++    remit(store, claim(C1, ln(paid=5000, adj=[("CO", "45", 9000), ("CO", "97", 6000)])))
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 5000, "price": 9000, "refused": 6000}
++    assert gap(a) == [("refused", "CO-97", 6000)]
++
++
++def test_a_whole_charge_called_above_the_price_is_a_refusal(store):
++    remit(store, claim(C1, ln(adj=[("CO", "45", 20000)])))
++    assert gap(look(store)) == [("refused", "CO-45", 20000)]
++
++
++def test_a_refusal_put_on_the_patient_is_the_patients_only_for_the_reasons_the_owner_named(store):
++    remit(store, claim(C1, ln(adj=[("PR", "204", 20000)])))
++    a = look(store)
++    assert places(a) == {"put_on_patient": 20000}
++    assert a["gap"] == [] and a["proved"][("put_on_patient", "patient_side")][:2] == (1, 20000)
++    # another insurer covers it, a missing referral of a Medicaid member (never billed): work, not the patient's
++    remit(store, claim(F.claim_id(2), ln(charge=7000, adj=[("PR", "22", 7000)])))
++    remit(store, claim(F.claim_id(3), ln(charge=3000, adj=[("PR", "288", 3000)]), cfi="MC"), payer="MEDICAID TEST")
++    assert sorted(gap(look(store))) == [("put_on_patient", "PR-22", 7000), ("put_on_patient", "PR-288", 3000)]
++
++
++def test_a_line_whose_figures_do_not_add_up_is_a_visible_row_both_ways(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000)])),
++          claim(F.claim_id(2), ln(paid=8000, adj=[("CO", "45", 14000)])))
++    a = look(store)
++    assert places(a)["unexplained"] == 3000 - 2000
++    assert a["beside"]["services_off_less"] == (1, 3000) and a["beside"]["services_off_more"] == (1, 2000)
++
++
++def test_nothing_paid_and_no_reason_given_is_refused_with_no_reason(store):
++    remit(store, claim(C1, ln(), st="4"))
++    assert gap(look(store)) == [("refused", "no reason given", 20000)]
++
++
++# ---------------------------------------------------------------------------------------------------- answered several times
++def test_a_service_answered_again_is_counted_once_and_the_paid_answer_stands(store):
++    remit(store, claim(C1, ln(adj=[("CO", "16", 20000)])), on="2026-02-01")
++    remit(store, claim(C2, ln(paid=11000, adj=[("CO", "45", 9000)])), on="2026-03-01")
++    remit(store, claim(C2, ln(adj=[("CO", "18", 20000)])), on="2026-03-10")
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 11000, "price": 9000} and a["gap"] == []
++    assert a["charges"]["services"] == (1, 20000) and a["charges"]["again"][1] == 40000
++
++
++def test_the_newest_refusal_is_the_payers_word_but_never_a_refusal_of_a_copy(store):
++    remit(store, claim(C1, ln(adj=[("CO", "16", 20000)])), on="2026-02-01")
++    remit(store, claim(C2, ln(adj=[("CO", "197", 20000)])), on="2026-03-01")
++    remit(store, claim(C2, ln(adj=[("OA", "18", 20000)])), on="2026-04-01")
++    assert gap(look(store)) == [("refused", "CO-197", 20000)]
++
++
++def test_a_reversal_and_its_redo_leave_the_redo(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
++          claim(C1, ln(paid=9500, adj=[("CO", "45", 10500)])), on="2026-03-01")
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 9500, "price": 10500}
++    assert a["charges"]["undone"][1] == 0 and a["charges"]["again"][1] == 0
++
++
++def test_a_payment_reversed_with_nothing_in_its_place_is_taken_back(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"), on="2026-03-01")
++    a = look(store)
++    assert places(a) == {"taken_back": 8000, "price": 12000}
++    assert gap(a) == [("taken_back", "reversal", 8000)]
++
++
++def test_a_payment_reversed_and_then_refused_is_refused(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
++          claim(C1, ln(adj=[("CO", "50", 20000)])), on="2026-03-01")
++    a = look(store)
++    assert places(a) == {"refused": 20000} and gap(a) == [("refused", "CO-50", 20000)]
++
++
++def test_a_reversal_of_a_payment_not_on_file_takes_nothing_from_what_is(store):
++    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
++          claim(F.claim_id(2), ln(paid=5000, adj=[("CO", "45", 15000)])))
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 5000, "price": 15000}
++    assert a["beside"]["unfiled"] == (1, -8000) and a["charges"]["undone"][1] == -20000
++
++
++def test_a_recoupment_naming_the_claim_takes_its_payment_back(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01", plb=[("WO", C1, 8000)])
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 9000, "price": 23000, "taken_back": 8000}
++    assert gap(a) == [("taken_back", "PLB", 8000)]
++    assert a["beside"]["plb_taken"] == (1, 8000) and a["plb"]["recouped"] == (1, 8000)
++    assert a["plb_at"]["taken off a payment on file"] == (1, 8000)
++
++
++def test_every_recoupment_is_placed_once_whatever_it_names(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)]), icn="TESTICN0001"), on="2026-02-01")
++    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01",
++          plb=[("WO", f"{C1} TESTICN0001", 5000), ("WO", "TESTICN0001", 4500), ("WO", F.claim_id(9), 700), ("FB", "", 60), ("WO", "", -60)])
++    a = look(store)
++    assert places(a)["taken_back"] == 8000                  # 95.00 asked of a payment of 80.00
++    assert {k: v[1] for k, v in a["plb_at"].items() if v[1]} == {
++        "taken off a payment on file": 8000, "more than the claim's payments on file": 1500, "names a claim not on file": 700}
++
++
++def test_a_recoupment_of_what_a_reversal_already_took_is_one_takeback(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
++          claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)])), on="2026-03-01")
++    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-04-01", plb=[("WO", C1, 8000)])
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 16000, "price": 24000} and a["gap"] == []
++
++
++def test_a_recoupment_the_payer_cancels_itself_takes_nothing(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01",
++          plb=[("WO", C1, 8000), ("WO", C1, -8000)])
++    assert places(look(store)) == {"paid_ema_silent": 17000, "price": 23000}
++
++
++def test_two_payers_the_second_pays_the_share_the_first_left(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "2", 3000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(paid=2500, adj=[("OA", "23", 17000), ("PR", "2", 500)]), st="2"), on="2026-02-20", payer=SECOND)
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 10500, "price": 9000, "share_unknown": 500}
++    assert a["gap"] == [] and a["charges"]["again"][1] == 20000
++
++
++def test_a_second_payers_payment_settles_a_first_payers_refusal(store):
++    remit(store, claim(C1, ln(adj=[("CO", "22", 20000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(paid=9000, adj=[("CO", "45", 10000), ("PR", "3", 1000)])), on="2026-03-01", payer=MEDICARE)
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 9000, "price": 10000, "share_unknown": 1000} and a["gap"] == []
++
++
++def test_the_same_payer_paying_twice_is_money_beyond_the_charge(store):
++    remit(store, claim(C1, ln(paid=20000)), on="2026-02-01")
++    remit(store, claim(C2, ln(paid=20000)), on="2026-03-01")
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 20000} and a["beside"]["over_same"] == (1, 20000)
++
++
++def test_a_line_answered_in_parts_is_one_service(store):
++    remit(store, claim(C1, ln(charge=14000, paid=6000, adj=[("CO", "45", 8000)]), ln(charge=6000, adj=[("CO", "B13", 6000)])))
++    a = look(store)
++    assert a["charges"]["services"] == (1, 20000)
++    assert places(a) == {"paid_ema_silent": 6000, "price": 8000, "refused": 6000}
++
++
++def test_a_second_lesion_refused_on_a_claim_of_its_own_is_counted_when_ema_billed_both(store):
++    remit(store, claim(C1, ln("11102", 15000, 9000, [("CO", "45", 6000)])), on="2026-02-01")
++    remit(store, claim(C2, ln("11102", 15000, 0, [("CO", "97", 15000)])), on="2026-02-08")
++    a = look(store)
++    assert gap(a) == []                     # one charge, answered twice: the paid answer stands
++    ema(store, 1, "11102", charges=30000, ins_paid=9000)
++    a = look(store)
++    assert gap(a) == [("refused", "CO-97", 15000)] and a["charges"]["services"] == (1, 30000)
++
++
++def test_a_remittance_delivered_again_counts_nothing_twice(store):
++    for old in (1, 0):
++        remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), superseded=old)
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 8000, "price": 12000}
++    assert a["charges"]["delivered_again"] == (1, 20000, 8000) and a["remits"]["again"] == (1, 8000)
++
++
++def test_a_notice_that_moved_no_money_repeats_a_payment_and_adds_none(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-02", check=0, method="NON")
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 8000, "price": 12000}
++    assert a["beside"]["copies"] == (1, 8000) and a["remits"]["quiet"] == (1, -8000)
++
++
++def test_a_check_of_zero_whose_reversal_and_redo_even_out_is_a_payment_not_a_notice(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
++          claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-03-01", check=0)
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 8000, "price": 12000} and a["gap"] == [] and "copies" not in a["beside"]
++
++
++def test_a_payment_only_a_notice_shows_is_named_so(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), check=0, method="NON")
++    assert places(look(store)) == {"paid_notice": 8000, "price": 12000}
++
++
++# ---------------------------------------------------------------------------------------------------- the claim's own level
++def test_a_claim_with_no_lines_is_a_service_of_its_own(store):
++    remit(store, claim(C1, st="4", charge=30000, paid=0, cadj=[("CO", "16", 30000)]))
++    a = look(store)
++    assert gap(a) == [("refused", "CO-16", 30000)] and a["charges"]["services"] == (1, 30000)
++
++
++def test_a_claim_refused_whole_and_then_paid_by_its_lines_is_the_same_services(store):
++    remit(store, claim(C1, st="4", charge=30000, paid=0, cadj=[("CO", "16", 30000)]), on="2026-02-01")
++    remit(store, claim(C2, ln(charge=20000, paid=20000), ln("11102", 10000, 10000)), on="2026-03-01")
++    a = look(store)
++    assert a["gap"] == [] and places(a) == {"paid_ema_silent": 30000} and a["charges"]["whole"][1] == 30000
++
++
++def test_a_whole_claims_reversal_takes_back_each_of_its_services(store):
++    remit(store, claim(C1, ln(charge=20000, paid=8000, adj=[("CO", "45", 12000)]), ln("11102", 10000, 6000, [("CO", "45", 4000)])))
++    remit(store, claim(C1, st="22", charge=-30000, paid=-14000, cadj=[("CO", "45", -16000)]), on="2026-03-01")
++    a = look(store)
++    assert places(a) == {"taken_back": 14000, "price": 16000}
++    assert sorted(g["cents"] for g in a["gap_lines"]) == [6000, 8000]
++
++
++def test_a_reason_written_on_the_claim_goes_to_the_lines_it_explains(store):
++    remit(store, claim(C1, ln(charge=20000), ln("11102", 10000), paid=0, cadj=[("PI", "22", 30000)]))
++    a = look(store)
++    assert gap(a) == [("refused", "PI-22", 30000)] and a["gap"][0]["n"] == 2
++
++
++def test_money_kept_at_the_claims_level_comes_off_its_lines_payments(store):
++    remit(store, claim(C1, ln(charge=20000, paid=8000, adj=[("CO", "45", 12000)]), paid=3000, cadj=[("PI", "22", 5000)]))
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 3000, "price": 12000, "refused": 5000}
++    assert gap(a) == [("refused", "PI-22", 5000)]
++
++
++def test_interest_paid_on_the_claim_is_beside_its_lines(store):
++    remit(store, claim(C1, ln(charge=20000, paid=20000), paid=20123, cadj=[("CO", "225", -123)]))
++    a = look(store)
++    assert places(a) == {"paid_ema_silent": 20000} and a["beside"]["paid_claim_level"] == (1, 123)
++
++
++def test_a_claims_charge_its_lines_do_not_hold_is_a_row(store):
++    remit(store, claim(C1, ln(charge=20000, paid=20000), charge=26000, paid=20000))
++    a = look(store)
++    assert a["places"]["claim_level"] == (1, 6000) and a["beside"]["claims_off"] == (1, 6000)
++
++
++# ---------------------------------------------------------------------------------------------------- the checks
++def test_every_adjustment_of_a_payment_has_a_kind_and_a_check_that_does_not_add_up_is_a_row(store):
++    remit(store, claim(C1, ln(paid=20000)), plb=[("CS", "CHECK FEE", 150), ("L6", "", -75), ("FB", "BALANCE", -4000), ("90", "", 10)])
++    remit(store, claim(F.claim_id(2), ln(paid=20000)), check=19000)
++    a = look(store)
++    assert a["plb"] == {"fee": (1, 150), "interest": (1, -75), "returned": (1, -4000), "other 90": (1, 10)}
++    assert a["remits"]["off"] == (1, -1000) and a["remits"]["checks"][1] == 20000 - 150 + 75 + 4000 - 10 + 19000
++
++
++# ---------------------------------------------------------------------------------------------------- beside EMA's own lines
++def test_a_payment_is_posted_or_not_or_newer_than_emas_report(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
++    ema(store, 1, ins_paid=8000)
++    assert places(look(store)) == {"paid_posted": 8000, "price": 12000}
++    store.conn.execute("UPDATE ema_lines SET ins_paid = 3000, balance = 5000")
++    a = look(store)
++    assert places(a) == {"paid_posted": 3000, "paid_not_posted": 5000, "price": 12000}
++    assert gap(a) == [("paid_not_posted", "in part", 5000)] and a["gap"][0]["deadline"] == "none"
++    store.conn.execute("UPDATE transactions SET payment_date = '2026-06-20'")
++    assert places(look(store)) == {"paid_posted": 3000, "paid_too_new": 5000, "price": 12000}
++
++
++def test_a_payment_posted_on_another_line_of_the_claim_is_posted(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)]), ln("11102", 10000, 6000, [("CO", "45", 4000)])))
++    ema(store, 1, ins_paid=0)
++    ema(store, 1, "11102", charges=10000, ins_paid=14000, balance=-4000)
++    assert places(look(store)) == {"paid_posted": 14000, "price": 16000}
++
++
++def test_the_payment_never_posted_is_held_by_its_payments_item(store):
++    tk = remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])))
++    ema(store, 1)
++    fid = item(store, C1, code="", signal="REMIT_NOT_POSTED", category="info")
++    store.conn.execute("UPDATE findings SET transaction_key = ? WHERE finding_id = ?", (tk, fid))
++    a = look(store)
++    assert a["gap"] == [] and a["open"][("paid_not_posted", "work_now")][:2] == (1, 8000)
++
++
++@pytest.mark.parametrize("kw, want", [
++    (dict(ins_paid=8000, pat=3000), {"patient_paid": 3000}),
++    (dict(ins_paid=8000, pat=1000, balance=2000), {"patient_paid": 1000, "share_open": 2000}),
++    (dict(ins_paid=8000, balance=0), {"share_closed": 3000}),
++    (dict(ins_paid=10500, balance=500), {"paid_on_paper": 2500, "share_open": 500})])
++def test_the_patients_share_is_followed_in_ema(store, kw, want):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
++    ema(store, 1, **kw)
++    a = look(store)
++    assert places(a) == {"paid_posted": 8000, "price": 9000, **want} and a["gap"] == []
++
++
++def test_a_share_a_second_insurer_on_file_was_never_asked_for_is_a_gap(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
++    ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
++    a = look(store)
++    assert gap(a) == [("share_unasked", "never asked", 3000)] and a["gap"][0]["ema"] == {"open in EMA": 3000}
++    item(store, C1, signal="SECONDARY_NOT_BILLED")
++    a = look(store)
++    assert a["gap"] == [] and a["open"][("share_unasked", "work_now")][:2] == (1, 3000)
++
++
++def paper(store, n, code="99213", *, role="secondary", paid=0, svc="2026-01-05"):
++    """An insurer's answer EMA posted on a claim line, whatever the remittances here hold."""
++    store.conn.execute("INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, payer_group, role, ins_paid) "
++                       "VALUES (?,?,?,?, '2026-03-01', 'Testgap Supplement', 'Testgap Supplement', ?, ?)",
++                       (F.link_no(n), svc, code, F.check_no(next(_N)), role, paid))
++    store.conn.commit()
++
++
++@pytest.mark.parametrize("answered", ["835", "paid on paper", "refused on paper"])
++def test_a_second_insurer_that_answered_is_no_gap(store, answered):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
++    ema(store, 1, ins_paid=8000 + (3000 if answered == "paid on paper" else 0), balance=3000, second="Testgap Supplement")
++    if answered == "835":
++        remit(store, claim(C1, ln(adj=[("OA", "23", 17000), ("PR", "1", 3000)]), st="2"), on="2026-02-20", payer=SECOND)
++    elif answered == "refused on paper":
++        paper(store, 1)
++    a = look(store)
++    assert a["gap"] == [], gap(a)
++
++
++@pytest.mark.parametrize("how, reason", [("837", "claim sent, no answer"), ("19", "sent on by the first insurer, no answer"),
++                                         ("", "never asked")])
++def test_a_second_insurer_asked_and_silent_is_a_gap_once_its_answer_is_due(store, how, reason):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)]), st=how if how == "19" else "1"), on="2026-02-01")
++    ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
++    if how == "837":
++        send(store, C1, ("99213", 20000), payer=SECOND, resp="S", on="2026-02-10")
++    assert gap(look(store)) == [("share_unasked", reason, 3000)]
++    store.conn.execute("UPDATE transactions SET payment_date = '2026-06-01'")
++    if how != "837":
++        a = look(store)
++        assert (gap(a) == []) == (how == "19")          # sent on four weeks ago: not due yet; never asked: due at once
++
++
++def test_a_share_the_second_insurer_refused_is_a_gap_and_one_above_its_price_is_not(store):
++    first = ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])
++    remit(store, claim(C1, first), claim(F.claim_id(2), first), claim(F.claim_id(3), first))
++    remit(store, claim(C1, ln(adj=[("OA", "23", 17000), ("CO", "197", 3000)]), st="2"),
++          claim(F.claim_id(2), ln(adj=[("OA", "23", 17000), ("CO", "45", 3000)]), st="2"),
++          claim(F.claim_id(3), ln(paid=1000, adj=[("OA", "23", 17000), ("CO", "45", 500), ("PR", "2", 1500)]), st="2"),
++          on="2026-02-20", payer=SECOND)
++    a = look(store)
++    assert gap(a) == [("share_refused", "CO-197", 3000)]
++    assert places(a) == {"paid_ema_silent": 25000, "price": 27000, "share_refused": 3000, "share_priced": 3500, "share_unknown": 1500}
++    item(store, C1, group=sc._group_kind(SECOND, "12")[0])
++    a = look(store)
++    assert a["gap"] == [] and a["open"][("share_refused", "work_now")][:2] == (1, 3000)
++
++
++def test_an_earlier_payment_within_the_share_the_newest_answer_leaves_is_part_of_that_price(store):
++    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])), on="2026-02-01")
++    remit(store, claim(C1, ln(adj=[("CO", "45", 9000), ("PR", "1", 11000)])), on="2026-03-01")
++    assert places(look(store)) == {"paid_ema_silent": 8000, "price": 9000, "share_unknown": 3000}
++
++
++def test_a_refusal_paid_on_paper_or_by_the_patient_is_not_open(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    ema(store, 1, ins_paid=9000, pat=1000)
++    a = look(store)
++    assert places(a) == {"paid_on_paper": 9000, "patient_paid": 1000, "refused": 10000}
++
++
++# ---------------------------------------------------------------------------------------------------- sent, never answered
++def test_a_claim_sent_with_no_answer_is_a_gap_and_its_claim_item_holds_it(store):
++    send(store, C1, ("99213", 20000), ("11102", 10000))
++    ema(store, 1)
++    ema(store, 1, "11102", charges=10000)
++    a = look(store)
++    assert sorted(gap(a)) == [("no_answer", "sent, no answer", 30000)] and a["no_answer"]["no_answer"] == (2, 30000)
++    item(store, C1, code="99213", signal="NO_ANSWER")
++    a = look(store)
++    assert a["gap"] == [] and a["open"][("no_answer", "work_now")][:2] == (2, 30000)
++
++
++def test_a_line_emas_books_say_was_billed_and_no_file_answers_is_a_gap(store):
++    ema(store, 1)
++    assert gap(look(store)) == [("no_answer", "billed in EMA, no claim file", 20000)]
++
++
++@pytest.mark.parametrize("how, key", [
++    ("paper", "answered_on_paper"), ("void", "cancelled"), ("void_837", "cancelled"), ("patient", "patient_only"),
++    ("pat_paid", "patient_paid"), ("whole", "claim_answered_whole"), ("other_code", "answered_other_code"), ("zero", "no_charge")])
++def test_a_service_with_no_answer_of_its_own_has_a_named_place(store, how, key):
++    kw = {"paper": dict(ins_paid=5000), "void": dict(cls="void"), "patient": dict(ins_charges=0), "pat_paid": dict(pat=20000),
++          "zero": dict(charges=0), "whole": dict(ins_paid=20000), "other_code": dict(ins_paid=20000)}.get(how, {})
++    ema(store, 1, **kw)
++    if how == "void_837":
++        send(store, C1, ("99213", 20000), on="2026-01-06")
++        send(store, C1, ("99213", 20000), on="2026-01-20", freq="8")
++    elif how == "whole":
++        remit(store, claim(C1, st="1", charge=20000, paid=20000))
++    elif how == "other_code":
++        remit(store, claim(C1, ln("99212", 20000, 20000)))
++    a = look(store)
++    assert a["gap"] == [], gap(a)
++    assert a["no_answer"][key][0] == 1
++
++
++def test_a_claim_sent_last_week_is_not_due_yet(store):
++    send(store, C1, ("99213", 20000), on="2026-06-25")
++    store.conn.execute("UPDATE lines_837 SET service_date = '2026-06-24'")
++    a = look(store)
++    assert a["gap"] == [] and a["proved"][("no_answer", "not_due")][:2] == (1, 20000)
++
++
++def test_a_line_closed_in_ema_with_no_answer_is_a_gap_of_its_own(store):
++    ema(store, 1, balance=0)
++    assert gap(look(store)) == [("no_answer_closed", "billed in EMA, no claim file", 20000)]
++
++
++# ---------------------------------------------------------------------------------------------------- the proved reasons
++@pytest.mark.parametrize("line, why", [
++    (ln("3074F", 1, 0, [("CO", "96", 1)]), "no_charge"), (ln("99213", 100, 0, [("CO", "97", 100)]), "no_charge"),
++    (ln("99024", 5000, 0, [("CO", "97", 5000)]), "no_charge"), (ln("G9999", 5000, 0, [("CO", "246", 5000)]), "no_charge")])
++def test_a_code_that_only_reports_needs_no_item(store, line, why):
++    remit(store, claim(C1, line))
++    a = look(store)
++    assert a["gap"] == [] and list(a["proved"]) == [("refused", why)]
++
++
++def test_a_refusal_of_a_claim_the_practice_cancelled_needs_no_item(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    send(store, C1, ("99213", 20000), on="2026-01-06")
++    send(store, C1, ("99213", 20000), on="2026-03-06", freq="8")
++    a = look(store)
++    assert a["gap"] == [] and list(a["proved"]) == [("refused", "cancelled")]
++    send(store, C2, ("99213", 20000), on="2026-03-06")          # sent again the same day under a new claim id: it stands
++    assert gap(look(store)) == [("refused", "CO-197", 20000)]
++
++
++def test_a_service_paid_on_another_claim_of_the_patient_needs_no_item(store):
++    remit(store, claim(C1, ln(adj=[("CO", "18", 20000)])))
++    remit(store, claim(F.claim_id(7), ln(paid=9000, adj=[("CO", "45", 11000)]), name=person(C1)))
++    a = look(store)
++    assert a["gap"] == [] and list(a["proved"]) == [("refused", "another_bill")]
++    # the other claim's payment taken back since: it pays nothing
++    remit(store, claim(F.claim_id(7), ln(charge=-20000, paid=-9000, adj=[("CO", "45", -11000)]), st="22", name=person(C1)),
++          on="2026-04-01")
++    assert ("refused", "CO-18", 20000) in gap(look(store))
++
++
++def test_the_readers_half_is_not_paid_by_the_laboratorys(store):
++    remit(store, claim(C1, ln("88305", adj=[("CO", "197", 20000)], mods="26")))
++    remit(store, claim(F.claim_id(7), ln("88305", paid=9000, adj=[("CO", "45", 11000)], mods="TC"), name=person(C1)))
++    assert gap(look(store)) == [("refused", "CO-197", 20000)]
++    remit(store, claim(F.claim_id(8), ln("88305", paid=9000, adj=[("CO", "45", 11000)], mods="26"), name=person(C1)))
++    assert gap(look(store)) == []
++
++
++def test_the_surgery_centers_claim_proves_nothing_of_the_practices_own(store):
++    remit(store, claim(C1, ln("11102", adj=[("CO", "197", 20000)])))
++    remit(store, claim(F.claim_id(7, facility=True), ln("11102", paid=9000, adj=[("CO", "45", 11000)]), name=person(C1)))
++    a = look(store)
++    assert gap(a) == [("refused", "CO-197", 20000)] and not a["gap"][0]["facility"]
++    remit(store, claim(F.claim_id(8, facility=True), ln("11102", charge=5000, adj=[("CO", "197", 5000)])))
++    assert {(g["facility"], g["cents"]) for g in look(store)["gap"]} == {(False, 20000), (True, 5000)}
++
++
++def test_another_patients_claim_of_the_same_day_and_code_proves_nothing(store):
++    remit(store, claim(C1, ln(adj=[("CO", "18", 20000)])),
++          claim(F.claim_id(7), ln(paid=9000, adj=[("CO", "45", 11000)]), name=("TESTPATIENT", "BETA")))
++    assert gap(look(store)) == [("refused", "CO-18", 20000)]
++
++
++def test_the_twin_of_an_ema_claim_that_was_answered_needs_no_item(store):
++    ema(store, 1, link=F.link_no(1), twin=F.link_no(2))
++    ema(store, 2, link=F.link_no(2), twin=F.link_no(1), ins_paid=9000)
++    a = look(store)
++    assert a["gap"] == [] and a["proved"][("no_answer", "another_bill")][:2] == (1, 20000)
++
++
++# ---------------------------------------------------------------------------------------------------- the payer's usual price
++def usual(store, code="99213", cents=11000, *, share=0.9, n=40, year="2026"):
++    store.conn.execute("INSERT INTO payer_rates (payer_group, payer_kind, year, code, tier, mode_cents, median_cents, n, mode_share, pos_class) "
++                       "VALUES (?, 'commercial', ?, ?, 'unknown', ?, ?, ?, ?, 'office')",
++                       (sc._group_kind(PAYER, "12")[0], year, code, cents, cents, n, share))
++    store.conn.commit()
++
++
++def test_a_refusal_is_valued_at_what_the_payer_usually_pays(store):
++    usual(store)
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    g = look(store)["gap"][0]
++    assert (g["cents"], g["value_cents"], g["unsized_n"]) == (20000, 11000, 0)
++    remit(store, claim(F.claim_id(2), ln("11102", 9000, 0, [("CO", "197", 9000)])))
++    g = look(store)["gap"][0]
++    assert (g["cents"], g["value_cents"], g["unsized_n"], g["unsized_cents"]) == (29000, 11000, 1, 9000)
++
++
++def test_an_allowed_amount_below_the_usual_price_is_short_and_a_small_one_is_not(store):
++    usual(store)
++    remit(store, claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)])), claim(F.claim_id(2), ln(paid=10950, adj=[("CO", "45", 9050)])))
++    a = look(store)
++    assert gap(a) == [("short", "below the usual price", 4000)]
++    assert places(a) == {"paid_ema_silent": 17950, "short": 4000, "price": 18050}
++
++
++def test_a_price_no_record_can_be_held_against_is_counted_never_called_right(store):
++    usual(store, share=0.3)                     # the payer's own payments name no one price
++    remit(store, claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)])))
++    a = look(store)
++    assert a["gap"] == [] and a["price"] == {"no_record": (1, 13000)}
++
++
++def test_a_later_procedure_paid_half_is_the_price_rule(store):
++    usual(store, "11102")
++    usual(store, "17000", 30000)
++    remit(store, claim(C1, ln("17000", 40000, 30000, [("CO", "45", 10000)]), ln("11102", 20000, 5500, [("CO", "45", 14500)])))
++    a = look(store)
++    assert a["gap"] == [] and a["proved"][("short", "price_rule")][:2] == (1, 5500)
++
++
++# ---------------------------------------------------------------------------------------------------- deadlines
++def test_a_gap_is_inside_or_past_its_deadline(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])), on="2026-06-01")
++    remit(store, claim(F.claim_id(2), ln(adj=[("CO", "197", 5000)], charge=5000, svc="2024-01-05")), on="2024-02-01")
++    a = look(store)
++    assert {(g["deadline"], g["cents"]) for g in a["gap"]} == {("inside", 20000), ("past", 5000)}
++
++
++# ---------------------------------------------------------------------------------------------------- odd rows
++def test_odd_rows_never_stop_the_pass_nor_lose_a_cent(store):
++    big = 9 * 10 ** 11
++    remit(store, claim(None, ln(paid=0, adj=[("CO", "197", 20000)])), claim("", ln(paid=20000)),
++          claim("ZÜRICH-Ω", ln("", 100, 100, svc=None), name=("Ünïcode", "Ñame")),
++          claim(C1, ln(charge=0, paid=0), ln("11102", big, big - 1, [("CO", "45", 1)])),
++          claim(C1, ln(charge=0, paid=500), st="1"), claim(None, st="25", charge=0, paid=0))
++    a = look(store)
++    assert a["charges"]["services"][1] == 20000 + 20000 + 100 + big
++
++
++def test_two_claims_with_no_number_are_never_one_service(store):
++    remit(store, claim(None, ln(adj=[("CO", "197", 20000)])), claim(None, ln(paid=20000), name=("TESTPATIENT", "GAMMA")))
++    a = look(store)
++    assert a["charges"]["services"] == (2, 40000) and gap(a) == [("refused", "CO-197", 20000)]
++
++
++def test_an_empty_store_is_an_account_of_nothing(store):
++    a = look(store)
++    assert a["gap"] == [] and places(a) == {} and "NOBODY IS WORKING" in ed.words(a)
++
++
++def test_a_store_with_no_ema_and_no_837_tables_still_adds_up(tmp_path):
++    from remitwatch import detect
++    s = Store(str(tmp_path / "bare.sqlite"))
++    detect.ensure_schema(s.conn)
++    for t in ("ema_lines", "claims_837", "lines_837"):
++        s.conn.execute(f"DROP TABLE IF EXISTS {t}")
++    remit(s, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    assert gap(look(s)) == [("refused", "CO-197", 20000)]
++    s.close()
++
++
++def test_a_code_the_owner_never_pursues_is_the_owners_decision(store, monkeypatch):
++    from remitwatch import actions
++    monkeypatch.setattr(actions, "owner_codes", lambda conn: frozenset({"77600"}))
++    remit(store, claim(C1, ln("77600", adj=[("CO", "197", 20000)])))
++    a = look(store)
++    assert a["gap"] == [] and a["open"][("refused", "accepted")][:2] == (1, 20000)
++
++
++def test_the_command_reads_a_store_file_and_changes_nothing(tmp_path, capsys):
++    from remitwatch import detect
++    path = str(tmp_path / "one.sqlite")
++    s = Store(path)
++    detect.ensure_schema(s.conn)
++    remit(s, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    s.close()
++    before = open(path, "rb").read()
++    assert ed.main([path, TODAY]) == 0
++    out = capsys.readouterr().out
++    assert "CO-197" in out and "$200.00" in out and C1 not in out
++    assert open(path, "rb").read() == before
++    assert ed.main([]) == 2
++
++
++def test_the_words_hold_no_claim_id_name_or_key(store):
++    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
++    ema(store, 1)
++    send(store, F.claim_id(3), ("99213", 20000))
++    text = ed.words(look(store))
++    for secret in (C1, F.bill_id(1), F.bill_id(3), "TESTPATIENT", "ALPHA", "EDX", str(F.link_no(1)), "2026-01-05"):
++        assert secret not in text
++
++
++# ---------------------------------------------------------------------------------------------------- a random book
++def book(store, seed: int) -> None:
++    """An invented book of claims with everything a remittance can hold, in no order: resends, reversals, second payers, claims
++    with no lines, reasons on the claim, figures that do not add up, recoupments, notices, copies, EMA's lines, claim files."""
++    r = random.Random(seed)
++    codes = ["99213", "11102", "17000", "3074F", "99024", ""]
++    reasons = [("CO", "45"), ("CO", "97"), ("CO", "253"), ("PR", "1"), ("PR", "204"), ("OA", "23"), ("CO", "18"), ("PI", "22"), ("OA", "209"),
++               ("CO", "197"), ("CO", "237"), ("PR", "45")]
++    for n in range(1, 26):
++        lines = [(r.choice(codes), r.choice([0, 1, 100, 20000, 12345, 7])) for _ in range(r.randint(1, 4))]
++        told: list = []
++        for k in range(r.randint(0, 5)):
++            on = f"2026-{r.randint(1, 6):02d}-{r.randint(1, 28):02d}"
++            payer = r.choice([PAYER, PAYER, SECOND, MEDICARE])
++            pcn = r.choice([F.claim_id(n), F.claim_id(n, 2), F.claim_id(n, 1, facility=True), None if r.random() < 0.05 else F.claim_id(n)])
++            if told and r.random() < 0.3:
++                st, was, py = r.choice(told)
++                back = [dict(x, charge=-x["charge"], paid=-x["paid"], adj=[(g, c, -a) for g, c, a in x["adj"]]) for x in was["lines"]]
++                cl = dict(was, lines=back, st="22", cadj=[(g, c, -a) for g, c, a in was["cadj"]],
++                          charge=None if was["charge"] is None else -was["charge"], paid=None if was["paid"] is None else -was["paid"])
++                payer = py
++            else:
++                out = []
++                for code, charge in lines:
++                    left, adj = charge, []
++                    paid = r.choice([0, 0, charge // 2, charge, charge // 3])
++                    left -= paid
++                    while left > 0 and r.random() < 0.9:
++                        a = left if r.random() < 0.5 else r.randint(1, left)
++                        adj.append((*r.choice(reasons), a))
++                        left -= a
++                    if r.random() < 0.1:
++                        adj.append((*r.choice(reasons), -r.randint(1, 500)))
++                    out.append(ln(code, charge, paid, adj, svc=r.choice(["2026-01-05", "2026-01-05", "2026-01-06", None])))
++                st = r.choice(["1", "1", "2", "4", "19", "3", "25"])
++                cl = claim(pcn, *out, st=st, icn=r.choice([None, f"ICN{n:04d}X"]), freq=r.choice(["1", "7", "8"]))
++                how = r.random()
++                total = sum(x["paid"] for x in out)
++                if how < 0.15:
++                    cl.update(lines=[], charge=sum(x["charge"] for x in out), paid=total, cadj=[(*r.choice(reasons), r.randint(1, 30000))])
++                elif how < 0.4:
++                    cl.update(paid=total - r.randint(-300, 5000), cadj=[(*r.choice(reasons), r.randint(-300, 5000))])
++                elif how < 0.45:
++                    cl.update(charge=sum(x["charge"] for x in out) + r.randint(-500, 500))
++                told.append((st, cl, payer))
++            plb = [(r.choice(["WO", "FB", "CS", "L6", "72", "J1", "AH", "ZZ"]), r.choice([F.claim_id(n), f"ICN{n:04d}X", "", "FEE", "SOME BALANCE"]),
++                    r.randint(-9000, 9000)) for _ in range(r.choice([0, 0, 0, 1, 2]))]
++            remit(store, cl, on=on, payer=payer, plb=plb, superseded=int(r.random() < 0.1), method=r.choice(["ACH", "CHK", "NON"]),
++                  check=r.choice([None, None, None, 0, 777]))
++        for code, charge in lines:
++            if r.random() < 0.6:
++                try:
++                    ema(store, n, code, charges=charge * r.choice([1, 1, 2]), ins_paid=r.choice([0, charge // 2, charge]), pat=r.choice([0, 0, charge // 4]),
++                        balance=r.choice([None, 0, 50]), second=r.choice([None, "Testgap Supplement"]), cls=r.choice([None, None, "void"]))
++                except Exception as exc:      # noqa: BLE001  (the same code twice on the claim: EMA keeps one line of it)
++                    assert "UNIQUE" in str(exc)
++        if r.random() < 0.6:
++            send(store, F.claim_id(n), *[(c, a) for c, a in lines if c], on=f"2026-0{r.randint(1, 5)}-06", freq=r.choice(["1", "1", "8"]),
++                 resp=r.choice(["P", "S"]))
++        if r.random() < 0.4:
++            item(store, F.claim_id(n), code=lines[0][0], state=r.choice(["work_now", "waiting", "done", "expired"]))
++
++
++@pytest.mark.parametrize("seed", range(12))
++def test_a_random_book_adds_up_to_the_cent(store, seed):
++    book(store, seed)
++    a = look(store)
++    # every open part is held, proved or in the gap: nothing between
++    parts = {"refused": "refused", "taken_back": "taken_back", "short": "short", "put_on_patient": "put_on_patient",
++             "share_unasked": "share_unasked", "paid_not_posted": "paid_not_posted"}
++    for part, place in parts.items():
++        held = sum(v[1] for (p, _k), v in [*a["open"].items(), *a["proved"].items()] if p == part)
++        assert held + sum(g["cents"] for g in a["gap"] if g["part"] == part) == a["places"][place][1], part
++    for part in ("no_answer", "no_answer_closed"):
++        held = sum(v[1] for (p, _k), v in [*a["open"].items(), *a["proved"].items()] if p == part)
++        assert held + sum(g["cents"] for g in a["gap"] if g["part"] == part) == a["no_answer"].get(part, (0, 0))[1], part
++    assert sum(g["cents"] for g in a["gap_lines"]) == sum(g["cents"] for g in a["gap"])
++
++
++def test_both_store_kinds_give_the_same_account(tmp_path):
++    from remitwatch import detect, x12_837
++    from remitwatch import ema_reports as er
++    got = []
++    for s in (Store(str(tmp_path / "a.sqlite")), Store(":memory:", compact=True)):
++        er.ensure_schema(s.conn)
++        detect.ensure_schema(s.conn)
++        x12_837.ensure_schema(s.conn)
++        global _N
++        _N = itertools.count(1)
++        book(s, 99)
++        a = look(s)
++        a.pop("seconds")
++        got.append(a)
++        s.close()
++    assert got[0] == got[1]
