@@ -40,9 +40,9 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second im-0 im-1 im-2 im-4 im-5 im-6 im-7 nx-locks a-tests rel-b b-rates b-second b-windows b-pages b-refused b-map rel-c c-contracts c-page c-moves c-signs c-center c-rates c-refund c-ask c-docs c-check d-over; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second im-0 im-1 im-2 im-4 im-5 im-6 im-7 nx-locks a-tests rel-b b-rates b-second b-windows b-pages b-refused b-map rel-c c-contracts c-page c-moves c-signs c-center c-rates c-refund c-ask c-docs c-check d-over e-list; do
   w="$WT/$name"; d="$HERE/$name"
-  case "$name" in r3-*) BASE=$BASE_R3 ;; q-*|im-*|nx-*|a-tests|rel-b|b-*|rel-c|c-*|d-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
+  case "$name" in r3-*) BASE=$BASE_R3 ;; q-*|im-*|nx-*|a-tests|rel-b|b-*|rel-c|[cde]-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   # q-owner's builders (22 Dec): q-owner takes their commits in as they come, so each is saved as what q-owner lacks
   not=(); from=$BASE
@@ -55,11 +55,11 @@ for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps
     a-tests|rel-b|b-*) not=(^q-owner ^im-6 ^nx-locks); from=$(git -C "$w" merge-base nx-locks HEAD) ;;     # (23 Dec: the rest of the list, made on nx-locks)
     rel-c) not=(^q-owner ^im-6 ^nx-locks ^rel-b); from=$(git -C "$w" merge-base rel-b HEAD) ;;     # (release C, the rest of the insurer map: made on rel-b)
     c-*) not=(^q-owner ^im-6 ^nx-locks ^rel-b ^rel-c); from=$(git -C "$w" merge-base rel-c HEAD) ;;     # (its builders: made on rel-c)
-    d-*) not=(^q-owner ^im-6 ^nx-locks ^rel-b ^rel-c); from=$(git -C "$w" merge-base rel-c HEAD) ;;     # (24 Dec: overpayments off the billers' list, made on rel-c)
+    d-*|e-*) not=(^q-owner ^im-6 ^nx-locks ^rel-b ^rel-c); from=$(git -C "$w" merge-base rel-c HEAD) ;;     # (24 Dec: overpayments off the billers' list, d-over, and the list read again, e-list: made on rel-c)
   esac
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD "${not[@]}")
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
-  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ] || [[ "$name" = q-* ]] || [[ "$name" = im-* ]] || [[ "$name" = nx-* ]] || [[ "$name" = a-tests ]] || [[ "$name" = rel-b ]] || [[ "$name" = b-* ]] || [[ "$name" = rel-c ]] || [[ "$name" = c-* ]]; then
+  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ] || [[ "$name" = q-* ]] || [[ "$name" = im-* ]] || [[ "$name" = nx-* ]] || [[ "$name" = a-tests ]] || [[ "$name" = rel-b ]] || [[ "$name" = b-* ]] || [[ "$name" = rel-c ]] || [[ "$name" = [cde]-* ]]; then
     # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then
