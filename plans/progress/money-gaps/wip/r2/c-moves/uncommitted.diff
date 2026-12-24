@@ -1,172 +1,98 @@
-diff --git a/remitwatch/insurer_moves.py b/remitwatch/insurer_moves.py
-index 1e0a1851d88798dda1ea4c85e22410f9e4b6c00e..65f6b8e85e704858e1370a6032e7ac85537d7af9 100644
---- a/remitwatch/insurer_moves.py
-+++ b/remitwatch/insurer_moves.py
-@@ -58,39 +58,45 @@
-     `now` is the price now. None where the lines do not fall into an earlier and a later part: SIDE_LINES lines on each side, SIDE_SHARE of
-     them at one amount, the two further apart than SAME_PRICE, and no more than one in WRONG_SIDE of either amount's lines where another was
-     paid. All lines of one day are on one side. `halves`: a code the multiple-procedure rule cuts (detect.is_surgical)."""
--    lines = [(day, per) for day, per in points if day and per > 0 and real_day(day)]
--    every = Counter(per for _day, per in lines)
-+    days: dict = {}                     # a day of service -> its lines by amount
-+    for day, per in points:
-+        if day not in days:
-+            days[day] = Counter() if day and real_day(day) else None
-+        if days[day] is not None and per > 0:
-+            days[day][per] += 1
-+    days = {day: days[day] for day in sorted(day for day in days if days[day])}
-+    every: Counter = Counter()
-+    for there in days.values():
-+        every.update(there)
-     faces = _faces(every)
--    if len(faces) < 2 or len(lines) < 2 * SIDE_LINES:
-+    if len(faces) < 2 or sum(every.values()) < 2 * SIDE_LINES:
-         return []
-     cut = set(full_rate(every, halves=halves)["half"])
-     price_of = {per: next((i for i, face in enumerate(faces) if _same(per, face)), None) for per in every}
--    lines = sorted((day, per) for day, per in lines if per not in cut)
--    days: dict[str, Counter] = defaultdict(Counter)
--    for day, per in lines:
--        if price_of[per] is not None:
--            days[day][price_of[per]] += 1
--    stretches = _stretches(days, len(faces))
--    while len(stretches) > 1:
--        sides = _sides(lines, price_of, stretches)
--        weak = next((j for j in reversed(range(len(sides))) if not sides[j][1]), None)
-+    if cut:
-+        days = {day: left for day, there in days.items() if (left := Counter({per: n for per, n in there.items() if per not in cut}))}
-+    sides = _sides(days, price_of, _stretches(days, price_of, len(faces)))
-+    while len(sides) > 1:
-+        weak = next((j for j in reversed(range(len(sides))) if not sides[j].cents), None)
-         if weak is None:
-             break
--        del stretches[weak]             # (its lines go to the stretch before it, the first one's to the one after)
--        stretches = [s for j, s in enumerate(stretches) if not j or s[0] != stretches[j - 1][0]]
--    if len(stretches) < 2:
--        return []
-+        gone = sides.pop(weak)          # (its lines go to the stretch before it, the first one's to the one after)
-+        at = max(weak - 1, 0)
-+        there = gone.there + sides[at].there
-+        if 0 < weak < len(sides) and sides[weak].price == sides[at].price:
-+            there += sides.pop(weak).there
-+        sides[at] = _side(sides[at].price, sides[at].day, there, price_of)
-     of, wrong = Counter(), Counter()    # a price's lines, and those of them in a stretch of another
--    for (price, _day), (_start, _told, there) in zip(stretches, sides):
--        for per, n in there.items():
-+    for side in sides:
-+        for per, n in side.there.items():
-             of[price_of[per]] += n
--            wrong[price_of[per]] += n if price_of[per] != price else 0
-+            wrong[price_of[per]] += n if price_of[per] != side.price else 0
-     out: list[Move] = []
--    for j in reversed(range(1, len(stretches))):
--        if any(WRONG_SIDE * wrong[p] > of[p] for p in (stretches[j - 1][0], stretches[j][0])):
-+    for j in reversed(range(1, len(sides))):
-+        before, now = sides[j - 1], sides[j]
-+        if any(WRONG_SIDE * wrong[p] > of[p] for p in (before.price, now.price)):
-             break                       # (what came before this one is not told either: the price now has to follow from the last)
--        (before, there), (start, now, here) = sides[j - 1][1:], sides[j]
--        out.append(Move(start, before, now, sum(there.values()), sum(here.values())))
-+        out.append(Move(now.day, before.cents, now.cents, sum(before.there.values()), sum(now.there.values())))
-     return out[::-1]
+diff --git a/remitwatch/alerts.py b/remitwatch/alerts.py
+index 68bcec9d93a18f886f28781068bc6cfdf3246b98..40ba6ce8ee3ac786a6ef2a0f5fd87fa4dc68e58c 100644
+--- a/remitwatch/alerts.py
++++ b/remitwatch/alerts.py
+@@ -15,8 +15,8 @@
+ PROVIDER_TARGETED  one provider is downcoded by a payer far more often than the rest of the practice
+ RATE_CUT           a payer's usual allowed amount for a code dropped
+ RATE_RISE          a payer's usual allowed amount for a code rose (for information)
+-NEW_PLAN           a plan with 11 patients or more paid for the first time in the last three months (for information; where the
+-                   insurer map is on file: remitwatch.insurer_moves)
++NEW_PLAN           a plan with 11 patients or more began to pay in the last three months (for information; on the server, where the
++                   insurer map is: remitwatch.insurer_moves)
+ NEW_REASON_CODE    a payer started using an adjustment reason code it never used before
+ DEADLINE           open appealable money that reaches its filing deadline in the next 30 days (one alert per payer per week)
+ STALE_FEED         no new remittance files have arrived
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index e2db265968c8f1f658d2b66a41dbacccddec3cfd..a7b5f2cf3d9bba7d64be3a968c8299b640eaa160 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -735,8 +735,8 @@
+     const top = causes.filter(x=>catOf[key].test(x.signal)).sort((a,c)=>c.cents90-a.cents90)[0];
+     if(top) (trend(top)==='rising' ? rising : steady).push(line('Fix once', `<b>${esc(top.label)}:</b> ${money(top.cents90)} in 90 days, ${trend(top)}. ${esc(OWNER_OF[top.work]||'Billing')}.`, '<a href="#wins" class="go-wins" data-anchor="wins-leaks">Bigger wins</a>'));
+   }
+-  // a payer behaving differently, in a few words; the alert has the detail
+-  const a = (state.alertsNew||[]).filter(x=>fam.includes(x.family) && x.kind!=='PROVIDER_TARGETED' && (x.cents_recent||0) >= ALERT_FLOOR)[0];
++  // a payer behaving differently, in a few words; the alert has the detail (a price that rose is no work, and stands on the Alerts page alone)
++  const a = (state.alertsNew||[]).filter(x=>fam.includes(x.family) && !['PROVIDER_TARGETED','RATE_RISE'].includes(x.kind) && (x.cents_recent||0) >= ALERT_FLOOR)[0];
+   if(a){
+     const what = typeof FAMILY_LABELS !== 'undefined' && FAMILY_LABELS[a.family] && CHANGE_WORDS[a.kind]
+       ? `${esc(a.payer_group||'A payer')}: ${esc(FAMILY_LABELS[a.family].toLowerCase())} ${CHANGE_WORDS[a.kind]}, worth ${money(a.cents_recent)}.`
+diff --git a/tests/test_price_alerts.py b/tests/test_price_alerts.py
+index cd09d00d56b6127e4e73928fc1fd179c1e1a71d6..306d402a9a00f13254d40f10045ae955141f6483 100644
+--- a/tests/test_price_alerts.py
++++ b/tests/test_price_alerts.py
+@@ -6,6 +6,8 @@
+ 
+ import json
+ import os
++import shutil
++import subprocess
+ import sys
+ from datetime import date, timedelta
+ 
+@@ -418,5 +420,26 @@
+     assert one(practice, "NEW_PLAN")["title"].endswith("22 patients were on it by the end of Nov 2026. " + words)
  
  
-@@ -112,30 +118,49 @@
-     return faces[:MOST_PRICES]
- 
- 
--def _stretches(days: dict[str, Counter], prices: int) -> list[tuple[int, str]]:
-+def _stretches(days: dict[str, Counter], price_of: dict[int, int | None], prices: int) -> list[tuple[int, str]]:
-     """The year cut into stretches of one price each, [(the price, the day it begins)]: the cut that leaves the fewest lines at another
-     price than their stretch's, a change counted as SWITCH lines."""
--    order = sorted(days)
--    best = [(0, ((p, order[0]),)) for p in range(prices)]
--    for day in order:
--        lines, (cost, path) = sum(days[day].values()), min(best, key=lambda b: b[0])
-+    best = None
-+    for day, there in days.items():
-+        at = [0] * prices
-+        for per, n in there.items():
-+            if price_of[per] is not None:
-+                at[price_of[per]] += n
-+        if not any(at):
-+            continue
-+        best = best or [(0, ((p, day),)) for p in range(prices)]
-+        lines, (cost, path) = sum(at), min(best, key=lambda b: b[0])
-         best = [((cost + SWITCH, (*path, (p, day))) if cost + SWITCH < best[p][0] else best[p]) for p in range(prices)]
--        best = [(cost + lines - days[day][p], path) for p, (cost, path) in enumerate(best)]
--    return list(min(best, key=lambda b: (b[0], len(b[1])))[1])
--
--
--def _sides(lines: list[tuple[str, int]], price_of: dict[int, int | None], stretches: list[tuple[int, str]]) -> list[tuple[str, int, Counter]]:
--    """Each stretch with the day of its first line at its own price, that price as its lines say it (0 where they say none: too few of them,
--    or too few that agree), and what its lines were allowed. The first begins with the year."""
--    starts = [next((day for day, per in lines if day >= begins and price_of[per] == price), "9") if j else ""
--              for j, (price, begins) in enumerate(stretches)]
--    out = []
--    for j, (price, _begins) in enumerate(stretches):
--        there = Counter(per for day, per in lines if starts[j] <= day < (starts[j + 1] if j + 1 < len(starts) else "9"))
--        read = full_rate(there, halves=False)
--        told = read and read["n"] >= SIDE_LINES and read["share"] >= SIDE_SHARE and price_of[read["mode"]] == price
--        out.append((starts[j], read["mode"] if told else 0, there))
--    return out
-+        best = [(cost + lines - at[p], path) for p, (cost, path) in enumerate(best)]
-+    return list(min(best, key=lambda b: (b[0], len(b[1])))[1]) if best else []
++# ---------------------------------------------------------------------------------------------------------------------------- on the pages
++def test_the_pages_have_words_for_each_and_a_rise_is_no_work(practice):
++    """The Alerts page's card, and the "Payer change" line above the worklist of underpayments: a cut stands there, a rise and a new plan never do."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    new_plan(practice)
++    said(practice)
++    shown = {r["kind"]: r | {"cents_recent": r["cents_recent"] and 100000} for r in rows(practice)}
++    here = os.path.dirname(os.path.abspath(__file__))
++    r = subprocess.run([node, os.path.join(here, "price_alert_page_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static")],
++                       input=json.dumps(list(shown.values())), capture_output=True, text=True, timeout=60)
++    assert r.returncode == 0, r.stderr
++    page = json.loads(r.stdout)
++    for kind, chip in (("RATE_CUT", "medium | Rate cut |"), ("RATE_RISE", "info | Rate rise |"), ("NEW_PLAN", "info | New plan |")):
++        card = page["cards"][kind]
++        assert card["words"].startswith(chip) and shown[kind]["title"] in card["words"] and shown[kind]["detail"]["note"] in card["words"]
++        assert card["buttons"] == ["Acknowledge"]
++    assert page["line"]["RATE_CUT"].startswith("Payer change | Humana cut its usual") and (page["line"]["RATE_RISE"], page["line"]["NEW_PLAN"]) == ("", "")
 +
 +
-+class _Side(NamedTuple):
-+    """A stretch: its price, the day of its first line at it, that price as its lines say it (0 where they say none: too few of them, or too
-+    few that agree), and what its lines were allowed."""
-+    price: int
-+    day: str
-+    cents: int
-+    there: Counter
-+
-+
-+def _side(price: int, day: str, there: Counter, price_of: dict[int, int | None]) -> _Side:
-+    read = full_rate(there, halves=False)
-+    told = read and read["n"] >= SIDE_LINES and read["share"] >= SIDE_SHARE and price_of[read["mode"]] == price
-+    return _Side(price, day, read["mode"] if told else 0, there)
-+
-+
-+def _sides(days: dict[str, Counter], price_of: dict[int, int | None], stretches: list[tuple[int, str]]) -> list[_Side]:
-+    """The stretches with their lines. The first begins with the year, each other with its first line at its own price."""
-+    left, out, there = list(stretches[1:]), [], Counter()
-+    (price, _day), begins = stretches[0], ""
-+    for day, of in days.items():
-+        if left and day >= left[0][1] and any(price_of[per] == left[0][0] for per in of):
-+            out.append(_side(price, begins, there, price_of))
-+            (price, _day), begins, there = left.pop(0), day, Counter()
-+        there.update(of)
-+    return [*out, _side(price, begins, there, price_of)]
- 
- 
- # ---------------------------------------------------------------------------------------------------------------- the two tables
-diff --git a/tests/test_insurer_moves.py b/tests/test_insurer_moves.py
-index e411080cd62d311fa9a8314ac44f87680aa85088..8234cff3ddcd5f4ded30ccddf74396b2de2766bd 100644
---- a/tests/test_insurer_moves.py
-+++ b/tests/test_insurer_moves.py
-@@ -113,6 +113,23 @@
-     assert found(on("2026-01-05", 40, 7200, 3), on("2026-07-06", 20, 6500, 3), on("2026-10-05", 3, 7200)) == [("2026-07-06", 7200, 6500, 40, 23)]
- 
- 
-+@pytest.mark.parametrize("lines, told", [
-+    ([7200] * 9 + [6500] * 2 + [7200] + [6500] * 2, (9, 5)),            # one late visit at the old price, among only five since
-+    ([7200] * 2 + [6500] + [7200] * 2 + [6500] * 9, (5, 9))])           # one early at the new price, among only five before
-+def test_one_stray_line_hides_no_change(lines, told):
-+    day = date(2026, 3, 2)
-+    (move,) = found([((day + timedelta(days=k)).isoformat(), per) for k, per in enumerate(lines)])
-+    assert move == ((day + timedelta(days=told[0])).isoformat(), 7200, 6500, *told)
-+
-+
-+def test_nothing_is_told_where_the_last_price_does_not_follow():
-+    """$72.00, $65.00 and $58.00, each in its own part of the year, but two of the fourteen at $58.00 are from before. What it pays now is then not
-+    sure, and the first change alone would be told as if it were the last."""
-+    first, second, third = on("2026-01-05", 15, 7200), on("2026-04-20", 15, 6500), on("2026-08-03", 12, 5800)
-+    assert [m[1:3] for m in found(first, second, third)] == [(7200, 6500), (6500, 5800)]
-+    assert found(first, second, third, [("2026-02-04", 5800), ("2026-05-20", 5800)]) == []
-+
-+
- def test_the_lines_of_one_day_are_on_one_side():
-     same_day = [("2026-07-06", 7200)]
-     assert found(on("2026-01-05", 20, 7200), same_day, on("2026-07-06", 12, 6500)) == [("2026-07-06", 7200, 6500, 20, 13)]
+ if __name__ == "__main__":
+     sys.exit(pytest.main([__file__, "-q"]))
+diff --git a/tests/price_alert_page_check.js b/tests/price_alert_page_check.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..5786e09b6526cdec0b85e170643d1e9805e40d2f
+--- /dev/null
++++ b/tests/price_alert_page_check.js
+@@ -0,0 +1,22 @@
++// A price's alerts and a new plan's on the pages (tests/test_price_alerts.py): the card of the Alerts page, and the "Payer change" line above the worklist of
++// underpayments. Usage: node price_alert_page_check.js <static dir> < the alerts as JSON. Prints {cards: {kind: {words, buttons}}, line: {kind: the line with
++// that alert alone}}. Invented figures only.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const html = read('index.html'), alerts = JSON.parse(fs.readFileSync(0, 'utf8'));
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const plansOf = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n')
++  + '\n' + grab(read('faxes.js'), /const FAX_KINDS = [^\n]*\n/);
++const ctx = { console, URLSearchParams, state: { brief: {}, filt: {}, meta: {}, lim: {} }, document: { querySelector: () => null, querySelectorAll: () => [] },
++  localStorage: { getItem: () => null, setItem: () => {} }, window: { scrollY: 0 } };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
++const text = h => String(h).replace(/<\/(td|tr|h2|li|div|span|button)>/g, ' | ').replace(/<[^>]*>/g, '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
++const cards = {}, line = {};
++for (const a of alerts) {
++  const card = ctx.alertCard(a);
++  cards[a.kind] = { words: text(card), buttons: (card.match(/<button[^>]*>[^<]*/g) || []).map(b => b.replace(/<[^>]*>/, '')) };
++  ctx.state.alertsNew = [a];
++  line[a.kind] = text(ctx.fixOnce('contracts', { contracts: {}, fees: {} }).line || '');
++}
++console.log(JSON.stringify({ cards, line }));
