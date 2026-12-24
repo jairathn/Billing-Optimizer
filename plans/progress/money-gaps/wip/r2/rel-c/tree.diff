@@ -265,7 +265,7 @@ index fc37dc1b0c87e2869790b5628c55021787d92330..c18c423d2e892933573ca2600a79dc7e
  api/index.py      Vercel entry point
  vercel.json       one function behind every address, one daily schedule (the fax line at 15:43 UTC); no analysis runs there on a schedule
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da110562a8 100644
+index e92447a3634259ebf884b8769f4bf27d98b1aa5a..08131dd7d6dc6346620a7ee810ed810265b284fd 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
 @@ -1232,8 +1232,9 @@
@@ -424,7 +424,7 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
  
  **The meeting sheet** has two halves, each with a print button of its own. "To hand over" holds your prices with that insurer beside
  Medicare's fee, this year's and next year's: no other insurer, no clinician, no price under 20 payments or 11 patients. It can also
-@@ -2202,15 +2240,276 @@
+@@ -2202,15 +2240,280 @@
  bring, and the codes where the plan already pays more. Nothing else on the page prints, since the rest can point at a clinician or
  at a few patients.
  
@@ -468,13 +468,15 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
 +- The modifier column is needed only where a fee is for the reading alone (26) or the technical part alone (TC). A row with another
 +  modifier is left out.
 +- One code in a row. A row for several codes, such as 99202-99205, is left out.
++- Only the rows of your own contract. Where a column says whom a fee is for, the rows for a PA or NP, another specialty, one state or one plan
++  are left out, and so are fees whose last day is before the others'. The percent for PAs and NPs is typed on the page.
 +- One fee column is enough where the fee is the same everywhere.
 +- Other columns can stay: a description, your charges, Medicare's fee, units. They are not used. But where one more column holds amounts and
 +  its heading does not say what they are, or two could be the fee, the page takes no fee and asks you which column it is. The rates of last
 +  year beside this year's are such a case.
 +- Amounts are whole dollars, or have a point before the cents: 72.50, not 72,50. A drug's fee under a dollar can have parts of a cent, as
 +  0.144: they are kept, though the pages show whole cents.
-+- Each fee is for one unit of the code.
++- Each fee is for one unit of the code. A row that says that its fee is for several units is left out.
 +- A file can hold several tables, one below the other or side by side, each with headings of its own. Where a title over the fees names one
 +  place alone ("Non-Facility Fee Schedule"), or other plans than another title does, the page asks before it takes them.
 +- At most 10 MB and 50,000 rows. Give only the pages or the sheet with the fees when it is larger.
@@ -519,7 +521,8 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
 +**What a check says.** Only payments at full price are checked: the insurer paying first, the first procedure of the day, no modifier that
 +changes the price. A payment is as agreed when it is within 1% of the fee, or of your own charge where you charge less than the fee,
 +because no insurer pays more than you charge. A payment for several units is held to that many fees, rounded to the cent once: 4 units at
-+$0.144 are $0.58. A PA or NP is held to their percent of the fee. Where the remittance does not say who gave the service, a payment is
++$0.144 are $0.58. The map keeps what was allowed for one unit in whole cents, so for a drug under a dollar given in many units the
++difference can be off by up to half a cent a unit. A PA or NP is held to their percent of the fee. Where the remittance does not say who gave the service, a payment is
 +short only when it is under the PA and NP fee too. It looks back 24 months at most.
 +
 +**What it does not say:**
@@ -652,7 +655,8 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
 +Only the plan can say whether a clinician is on its list, and since when. The page counts what it left out, and why: a refusal about a
 +referral, the place or the lab's certificate is not about the clinician, and a plan with fewer than 11 patients is not named. Nor is it about
 +one clinician where a plan refuses a service for its contract or the type of clinician (256, 170, 172, 8, N95), says so to two or more of
-+yours, and has paid it to none of them. That is the plan's own rule for everybody: a question for the contract.
++yours, and has paid it to none of them. That is the plan's own rule for everybody: a question for the contract. A plan that has never paid
++any of you for anything is different: it may have the whole practice wrong, so its refusals stay on the page.
 +
 +### The surgery center, on the Insurers tab
 +
@@ -706,7 +710,7 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
  
  ### The Calculator tab (owner only)
  
-@@ -2237,7 +2536,9 @@
+@@ -2237,7 +2540,9 @@
  | Started again | a payer that was quiet for the whole six months is doing it again |
  | New behavior | a payer and signal combination never seen before |
  | One provider singled out | a payer downcodes one provider's level 4 and 5 visits far more often than everyone else's |
@@ -717,7 +721,7 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
  | New reason code | a payer started using an adjustment reason it never used |
  | Deadlines | open appealable money reaching its filing deadline within 30 days |
  | Feed stopped | no new remittances |
-@@ -2246,6 +2547,8 @@
+@@ -2246,6 +2551,8 @@
  
  New alerts go to `REPORT_TO` by email and to `ALERT_WEBHOOK_URL` if set (Slack and Teams incoming webhooks both accept the format). An alert stays active until the pattern stops, then clears itself. If the pattern returns, it is raised and sent again. Acknowledge an alert in the Alerts tab to mark it as seen.
  
@@ -727,7 +731,7 @@ index e92447a3634259ebf884b8769f4bf27d98b1aa5a..67a5101cda9e7157f33d62ffba8133da
  
  ## 6. Appeal packets from the visit note
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
-index 32ab409cac7eb7b26d24a8998027bb684738a186..90de6bb3b52e3d534ae33ffa2c107a815ce66eeb 100644
+index 32ab409cac7eb7b26d24a8998027bb684738a186..65434728a9f4b2ca5133effe6d4f6fbef399afc3 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
 @@ -424,7 +424,8 @@
@@ -740,7 +744,7 @@ index 32ab409cac7eb7b26d24a8998027bb684738a186..90de6bb3b52e3d534ae33ffa2c107a81
  the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
  dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
  
-@@ -450,9 +451,91 @@
+@@ -450,9 +451,93 @@
  **A price or a percent on the Insurers page looks wrong.** Open the code on the plan's page: it shows how many payments the price was
  read on, and "the lines behind a price" lists them. The same amounts come from detection's own prices, so an item on the Worklist
  would be wrong in the same way: report the plan, the code and what the insurer's own letter or contract says. Compare months before
@@ -815,8 +819,10 @@ index 32ab409cac7eb7b26d24a8998027bb684738a186..90de6bb3b52e3d534ae33ffa2c107a81
 +are counted by reason with their row numbers, so look those up in the file. A row is left out for one of these:
 +
 +- The code: it has none, or several at once, or its code stands among other words. It has another modifier than 26 or TC.
-+- The words beside it: they say that the fee is for the reading or the technical part alone, or that it is a percent of another price. The
-+  row's place of service is not plainly the office or a facility.
++- The words beside it: they say that the fee is for the reading or the technical part alone, that it is a percent of another price, or that
++  it is for several units. The row's place of service is not plainly the office or a facility.
++- Whom it is for: another column gives the fee to some only, such as one specialty, a PA or NP, one state, one plan, or up to an earlier day
++  than the other fees. Give only the rows of your own contract.
 +- The amount: it is missing, zero, below zero, no number or over $100,000, or a line of text ends in a number without cents. The row has
 +  another number of amounts or columns than the others.
 +- The code stands there with two fees. Then neither is used.
@@ -3867,7 +3873,7 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +if __name__ == "__main__":
 +    sys.exit(main())
 diff --git a/remitwatch/alerts.py b/remitwatch/alerts.py
-index cb486deacb07a0c8e2c1dc051145fd208fd0f576..9661c712ac42173e538912e6608742ecd27f6fad 100644
+index cb486deacb07a0c8e2c1dc051145fd208fd0f576..358715088f89a41c846085b3363b11dc25204d64 100644
 --- a/remitwatch/alerts.py
 +++ b/remitwatch/alerts.py
 @@ -14,6 +14,9 @@
@@ -3983,7 +3989,7 @@ index cb486deacb07a0c8e2c1dc051145fd208fd0f576..9661c712ac42173e538912e6608742ec
              annual = sum(i["annual_cents"] for i in items)
              if annual < 25000:
                  continue
-@@ -635,16 +665,100 @@
+@@ -635,16 +665,101 @@
              since = min(i["since"] for i in items)
              follows_medicare = kinds.get(payer) in ("medicare", "medicare_advantage", "medicaid") and since[5:7] == "01"
              codes = sorted({i["code"] for i in items})
@@ -4086,14 +4092,15 @@ index cb486deacb07a0c8e2c1dc051145fd208fd0f576..9661c712ac42173e538912e6608742ec
 +        for p in plans:
 +            before = f"{p['was_patients']} of them were on {p['was']} before, so it may be that plan under a new name" if p["was"] else \
 +                f"Nothing from {p['insurer']} is on file before that month" if p["insurer_new"] else "It may be a plan you know under a new name"
-+            self._raise("NEW_PLAN", "info", f"New plan: {p['name']}. Its first payment came in {_month(p['first_month'])}, and {p['patients']} patients were "
-+                        f"on it by the end of {_month(until)}. {before}",
++            since = "are on it so far" if until and p["first_month"] > until else f"were on it by the end of {_month(until)}"
++            self._raise("NEW_PLAN", "info", f"New plan: {p['name']}. Its first payment came in {_month(p['first_month'])}, and {p['patients']} patients "
++                        f"{since}. {before}",
 +                        {"note": "If you know it, give it that name on the Insurers page. If you have a contract with it, check what it pays there.",
 +                         "mail": p["plan_key"]}, p["insurer"], None, None, None, None, p["patients"], None, key=(p["plan_key"],))
  
      def new_code_rule(self) -> None:
          seen: dict[tuple, list] = {}
-@@ -741,7 +855,8 @@
+@@ -741,7 +856,8 @@
              self.ramp_rules()
              self.rising_rule()
              self.provider_rule()
@@ -4103,7 +4110,7 @@ index cb486deacb07a0c8e2c1dc051145fd208fd0f576..9661c712ac42173e538912e6608742ec
              self.new_code_rule()
              self.deadline_rule()
              self.swing_rule()
-@@ -801,7 +916,12 @@
+@@ -801,7 +917,12 @@
          new_ids = []
          for aid, a in self.active.items():
              prev = existing.get(aid)
@@ -4511,7 +4518,7 @@ index 90be79277d2f560dc6e59bc0fcbd7599f6cea841..bae8cc1a4822265b50be35c20a64afcf
 +def insurer_name(body: dict = Body(...), user: str = Depends(_owner)):
 +    return changed(lambda conn: insurer_names.save(conn, str(body.get("plan") or ""), body.get("name"), user, body.get("was") or ""))
 diff --git a/remitwatch/ask_insurers.py b/remitwatch/ask_insurers.py
-index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc72a62b74 100644
+index a978447e0562ece2182a5402e11e086cd3f93981..192e8e70a17c9135271081714273a9451b507223 100644
 --- a/remitwatch/ask_insurers.py
 +++ b/remitwatch/ask_insurers.py
 @@ -1,6 +1,7 @@
@@ -4634,7 +4641,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
 +CENTER_CANNOT = ("Why a bill was denied, or why a balance is still open: the reasons are on the center's remittances, and those do not come here. What "
 +                 "the center's contracts say: these are the prices the insurers paid, not the prices they agreed to.")
 +NO_CENTER_NAME = "No insurer has enough patients at the center in this year to be shown."
-+NO_CENTER_UNDER = "No insurer named here that you can negotiate with pays under Medicare's fee"
++NO_CENTER_UNDER = "No insurer named here that you can negotiate with pays under Medicare's fee over all its codes"
 +NO_CENTER_LEAD = "No insurer you can negotiate with can be compared yet"
 +NO_CENTER_NAMED_LEAD, NO_CENTER_COMPARED = "No insurer named here that you can negotiate with can be compared yet", "No insurer can be compared yet"
 +NONE_COUNTED_OPEN = "Nothing that is counted here is open"
@@ -5203,7 +5210,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      listed = sorted((r for r in told if r[field] is not None), key=lambda r: (sign * r[field], -r["allowed_cents"]))
      # (drugs have a table of their own on the page, and no fee of Medicare's that an amount of theirs could be a percent of)
      several = sorted((r for r in several if r["group"] == "services"), key=lambda r: (lowest(r), -r["allowed_cents"]))
-@@ -946,15 +1175,461 @@
+@@ -946,15 +1175,470 @@
          not_in_this_order={"prices": rest, "words": why} if rest else None) | (
          _first("no_one_price", several, MOST_APART, price, "codes", "allowed_cents") if several else {}) | _kept(
          too_few_payments_for_a_price=_few(none, codes=len(none)),
@@ -5410,6 +5417,14 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
 +    return d, out
 +
 +
++AFTER = "All of them came after these months"
++
++
++def _after(d: dict, n: dict) -> bool:
++    """Whether a new plan has paid nothing in the months of the map: its first payment is of the month after them."""
++    return n["first_month"] > ((d["months"] or {}).get("to") or "9")
++
++
 +def _new_plans(d: dict, ids: list[str] | None, asked: dict) -> list[dict]:
 +    return [] if _what(asked) else [n for n in d["new_plans"] if ids is None or n["plan_id"] in ids]
 +
@@ -5447,7 +5462,8 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
 +
 +    def new(n: dict) -> dict:
 +        return _kept(plan=names.label[n["plan_id"]], insurer=n["insurer"], first_paid_in=n["first_month"], patients=n["patients"],
-+                     allowed=_usd(n["allowed_cents"]), its_patients_before=_was(names, n))
++                     allowed=None if _after(d, n) else _usd(n["allowed_cents"]), its_payments=AFTER + "." if _after(d, n) else None,
++                     its_patients_before=_was(names, n))
 +    out: dict = {"looks_back_to": d["since"]}
 +    if d["failed"]:
 +        return out | {"words": _moves_words(d, False)}
@@ -5668,7 +5684,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      """One map behind a whole answer, as the page's own address reads it: the store, what the map says of itself, its names and the plans
      the name asked for fits (None: no name was given). There are no names where there is no map to read."""
      if runtime.serverless():            # (the map is on the server's store alone: no copy of it is fetched to find that out)
-@@ -965,7 +1640,8 @@
+@@ -965,7 +1649,8 @@
          conn.execute("BEGIN")
          head = read.head(conn)
          names = _Names(conn) if head["ready"] else None
@@ -5678,7 +5694,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
          if ids == []:
              raise ToolError(names.unknown())
          yield conn, head, names, ids
-@@ -975,7 +1651,7 @@
+@@ -975,7 +1660,7 @@
  
  def tool_insurers(args: dict, ctx: dict) -> dict:
      view, asked = _asked(args)
@@ -5687,7 +5703,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
          if not head["ready"]:
              return _head(view, head)
          several = _several(ids, view, asked)
-@@ -984,10 +1660,27 @@
+@@ -984,10 +1669,27 @@
          if several:         # (each of its plans has prices of its own)
              body["words"] = (f"That name fits {len(ids):,} plans: these are their figures. For prices, ask again with one of them, or with a code or a service "
                               "to have it at each, or with view='prices' for the lowest of theirs. A document's insurers block with view='prices' writes every one.")
@@ -5717,7 +5733,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
  
  
  def _head(view: str, head: dict) -> dict:
-@@ -1022,6 +1715,11 @@
+@@ -1022,6 +1724,11 @@
      return None if cents is None else f"{'-' if cents < 0 else ''}${abs(cents) / 100:,.2f}"
  
  
@@ -5729,7 +5745,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
  def _n(n: int, one: str) -> str:
      return f"{n:,} {one}{'' if n == 1 else 's'}"
  
-@@ -1046,9 +1744,9 @@
+@@ -1046,9 +1753,9 @@
          first = ", ".join(f"{_money(x['per_cents'])} on {x['lines']:,}{' lines' if not n else ''}" for n, x in enumerate(a["rows"][:3]))
          return "no one price", first + (f", and {_n(a['n'] - 3, 'other amount')}. Half of the lines are between {_money(a['middle_from_cents'])} and "
                                          f"{_money(a['middle_to_cents'])}" if a["n"] > 3 else "")
@@ -5741,7 +5757,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
          f"{abs(off)}% {'under' if off < 0 else 'over'} the price list it shares" if off else None,
          f"its {r['price_year']} price: too few payments of {year} tell one" if r["price_year"] != year else None,
          FEW_PATIENTS.split(":")[0] if r["few_patients"] else None,
-@@ -1064,6 +1762,8 @@
+@@ -1064,6 +1771,8 @@
      """A price as a percent of what its column's head names. The row's own percent is of the practice's charge where that is lower (the note says so,
      and the gain goes up to it): under "Of Medicare's fee" it read higher than the price is."""
      against, percent = base
@@ -5750,7 +5766,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      named = r["others_cents"] if against == "others" else im.rounded(r["medicare_cents"] * percent, 100) if r["at_charge"] else None
      return _share(read._share(r["price_cents"], named) if r["at_charge"] else r["pct"])
  
-@@ -1092,8 +1792,9 @@
+@@ -1092,8 +1801,9 @@
          self.at = _compared_with(against) if against else ""
          self.rests = RESTS + (f", services of {self.year}" if self.year else "")
          self.of = f"Of {against['words']}, %" if against else ""
@@ -5762,7 +5778,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
  
      def of_year(self, more: int) -> str:
          return str(int(self.year) + more) if self.year else "last year" if more < 0 else ""
-@@ -1118,25 +1819,42 @@
+@@ -1118,25 +1828,42 @@
          paid = r["no_allowed_cents"] if not r["year_allowed_cents"] else None         # (an insurer that sends no allowed amounts)
          allowed = f"{_money(paid)} paid" if paid else _money(r["year_allowed_cents"])
          return [name, allowed, _share(r["share"]), _share(r["pct"]), *([] if others else [_share(r["others_pct"])]), _pct(r["change"]),
@@ -5808,7 +5824,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
  def _write_plan(conn, head: dict, names: _Names, ids: list[str], asked: dict) -> list[dict]:
      wanted, what, several = _wanted(asked), _what(asked), len(ids) > 1
      having = _paid_for(conn, ids, asked) if several else ids
-@@ -1151,12 +1869,16 @@
+@@ -1151,12 +1878,16 @@
  
      def compared(plan_id: str, r: dict) -> list:
          price, rests = _priced(r, h.year)
@@ -5828,7 +5844,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      first = [*(["Plan"] if several else []), "Code", "Service", "Where", "Clinician", "Units"]
      title = what if several else names.label[ids[0]]
      main, kept = rows("rows", compared), rows("apart", apart)
-@@ -1165,11 +1887,15 @@
+@@ -1165,11 +1896,15 @@
          # (the gain is of the whole plan: under one code's or one service's rows it would be read as theirs)
          out.append({"heading": title, "against": h.at, "rows": main, "words": None if main else _nothing(conn, names, ids, what),
                      "after": [] if what or several else _whose(answers[0]["plan"], h, "the insurer"),
@@ -5847,7 +5863,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      return out
  
  
-@@ -1202,7 +1928,7 @@
+@@ -1202,7 +1937,7 @@
                  _pct(read._change(c["medicare_cents"], c["medicare_last_cents"])), _money(c["year_allowed_cents"]),
                  _priced(c | {"amounts": None}, h.year)[1] + _its_own(own(c["plan_id"], c))]
      years = _two_years(h.year)
@@ -5856,7 +5872,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
               "above": ([f"{years[0].upper()}{years[1:]}."] if years else [])
               + ([f"{len(both):,} of {_n(compared['of_prices'], 'price')} can be compared with last year's. {TWO_YEARS}"] if moved else []),
               "unknown": ([f"Of {named}, {_n(alone['prices'], 'more price')} had no year before to compare with: {', '.join(alone['codes'])}."]
-@@ -1234,20 +1960,26 @@
+@@ -1234,20 +1969,26 @@
      prices = d["prices"]
  
      def against(clinician: str | None, c: dict) -> str | None:
@@ -5886,7 +5902,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
  
  
  def _write_payments(conn, head: dict, names: _Names, ids: list[str], asked: dict) -> list[dict]:
-@@ -1272,6 +2004,9 @@
+@@ -1272,6 +2013,9 @@
      if len(ids) > 1 and (len(insurers) > 1 or len(ids) < sum(p["insurer_id"] in insurers for p in names.rows)):
          raise ToolError(f"That name fits {len(ids):,} plans: {names.named(ids)}. A meeting sheet is of one plan, or of one insurer by its own "
                          "name. Ask again with one of them.")
@@ -5896,7 +5912,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      d = read.sheet_answer(conn, plan=ids[0]) if len(ids) == 1 else read.sheet_answer(conn, insurer=insurers.pop())
      h, months, parts = _Heads(head), head["months"], d["parts"]
  
-@@ -1314,22 +2049,27 @@
+@@ -1314,22 +2058,27 @@
      was told as one of these months."""
      m, base, show, plans, cells = _all_prices(conn, names, ids, asked)
      h, own, wanted = _Heads(head, read._against(m, base)), _own_payments(conn), _wanted(asked)
@@ -5927,7 +5943,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
              *_left_out(m, names, plans, wanted, h, codes=bool(asked["service"]), everyone=ids is None and show == "all")]
  
  
-@@ -1371,8 +2111,135 @@
+@@ -1371,8 +2120,136 @@
               "heads": ["Insurer", "Plan", "Why", "Codes", f"Payments, {h.months}", f"Allowed, {h.months}", f"Paid, {h.months}"]}] if rows else []
  
  
@@ -5992,7 +6008,8 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
 +    fresh = _new_plans(d, ids, asked)
 +    if fresh:
 +        out.append({"heading": "New plans", "heads": ["Insurer", "Plan", "First payment", "Patients", "Allowed", "Its patients before"], "words": NEW_IS,
-+                    "rows": [[n["insurer"], names.label[n["plan_id"]], n["first_month"], n["patients"], _money(n["allowed_cents"]), _was(names, n)] for n in fresh]})
++                    "rows": [[n["insurer"], names.label[n["plan_id"]], n["first_month"], n["patients"], AFTER if _after(d, n) else _money(n["allowed_cents"]), _was(names, n)]
++                             for n in fresh]})
 +    return out
 +
 +
@@ -6064,7 +6081,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
  
  
  def written(args: Any, room: int = MAX_ROWS) -> tuple[list[dict], dict]:
-@@ -1384,11 +2251,11 @@
+@@ -1384,11 +2261,11 @@
          raise ToolError("An insurers block takes the insurers tool's inputs, such as view and insurer.")
      _takes(args, PROPS, "An insurers block")
      view, asked = _asked(args, TAKES | MADE)
@@ -6078,7 +6095,7 @@ index a978447e0562ece2182a5402e11e086cd3f93981..9e0244d5e62a025f6e8137890ff028bc
      if not tables:
          raise ToolError(NOTHING_TO_PRINT)
      months, blocks, told = head["months"], [], []
-@@ -1402,13 +2269,13 @@
+@@ -1402,13 +2279,13 @@
          line = f"{of}{', compared with ' + t['against'] if t.get('against') else ''}." if of and t.get("months", True) else ""
          left = f"The first {len(rows):,} of {all_rows:,} rows." if len(rows) < all_rows else ""
          # the sheet is handed over as it is: a line on our own feeds, or on whose use this is for, has no place on it
@@ -6465,10 +6482,10 @@ index 0000000000000000000000000000000000000000..bb354705963a95bf6251782fbd9c83d8
 +            "listed": total - sum(g["n"] for g in groups)}
 diff --git a/remitwatch/contracts.py b/remitwatch/contracts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a47467c5a
+index 0000000000000000000000000000000000000000..d60d7aadca5aff6923365247fbe3ba13079573af
 --- /dev/null
 +++ b/remitwatch/contracts.py
-@@ -0,0 +1,1985 @@
+@@ -0,0 +1,2097 @@
 +"""The practice's contracts with insurers: the prices agreed, and whether each payment was what was agreed.
 +
 +A person gives a contract as a file of fees or as a percent of Medicare's fee, says whom it is for and from which day, sees how it fits
@@ -6796,6 +6813,9 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +NO_CENTS = "The number at the end of the line has no cents, so it may belong to the words before it. Write an amount as 72.00."
 +TOO_MUCH = f"The amount is over ${MAX_CENTS // 100:,}."
 +TWO_FEES = "The same code is there with two fees, so neither is used."
++FOR_SOME = ("A column of the file gives this fee to some only: one specialty or kind of clinician, one state, one plan, or up to an earlier day than the "
++            "other fees. Give only the rows that are your contract's.")
++SEVERAL_UNITS = "The row says that its fee is for several units. Give the fee of one unit."
 +OTHER_COUNT = "The row has another number of amounts or columns than the others, so nobody can tell which is which."
 +
 +DASHES, NO_FEE = ("-", "--", "\u2013"), ("N/A", "NA", "NONE", "BR", "$-")      # what a table prints where it has no fee, or no modifier
@@ -7119,12 +7139,17 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    before, after = rest[:amounts[0]] if amounts else rest, rest[amounts[-1] + 1:] if amounts else []
 +    if amounts and before and mark(before[-1]) in marks:
 +        mods.append(mark(before.pop()))
-+    why = _said_of(" ".join(before))
++    why = _said_of(" ".join(before)) or (A_PART if amounts and ENDS_A_PART.search(" ".join(before)) else None)
 +    why = None if mods and why == A_PART else why
++
++    def bare(i: int) -> bool:       # (a number with no cents, or one decimal, right beside the amounts: another column's fee in whole dollars?)
++        return 0 <= i < len(rest) and bool(re.fullmatch(rf"({WHOLE.pattern})(\.[0-9])?", rest[i])) and not _DAY.fullmatch(rest[i]) and not (
++            i and BINDS.fullmatch(rest[i - 1].lower())) and not (i + 1 < len(rest) and UNITS.match(rest[i + 1]))
++    beside = bool(amounts) and (bare(amounts[0] - 1) and not mods or bare(amounts[-1] + 1))
 +    if not amounts and len(rest) > 1 and re.fullmatch(rf"({WHOLE.pattern})(\.[0-9])?", rest[-1]) and not _DAY.fullmatch(rest[-1]) and not BINDS.fullmatch(rest[-2].lower()):
 +        why = NO_CENTS
 +    return ([words[0].rstrip(",;:"), " ".join(dict.fromkeys(mods)), *(rest[i] for i in amounts)],
-+            (bool(amounts) and amounts[-1] - amounts[0] >= len(amounts), any(re.search("[A-Za-z0-9]", w) for w in after)), why)
++            (bool(amounts) and amounts[-1] - amounts[0] >= len(amounts), any(re.search("[A-Za-z0-9]", w) for w in after), beside), why)
 +
 +
 +def _of_lines(over: list[tuple[int, str]], rows: list[tuple[int, list[str], bool]], title: frozenset[str], whole: bool) -> _Part:
@@ -7132,11 +7157,13 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    which, and the line that names the codes for which place one amount alone is. Where they say that an amount is another's fee or a part's, or do not name
 +    both amounts on one line, the person is asked. `rows`: (the number of a line, its words, whether they begin with a code)."""
 +    codes = [n for n, words in over if LINE_OF_CODES.match(words)]
-+    near = [(n, words) for n, words in over if not codes or any(abs(n - c) < 2 for c in codes)]
-+    marks = MODIFIERS if any(re.search(r"\bmod(ifiers?|s)?\b", words) for _n, words in near) else ("26", "TC")
++    # ("Professional fee schedule" is what a list of physicians' fees is called; over a column "Professional fee" is one part's)
++    near = [(n, words if n in codes else re.sub(r"\bprofessional (?=(?:fee|rate)s?\b)", "", words))
++            for n, words in over if not codes or any(abs(n - c) < 2 for c in codes)]
++    marks = MODIFIERS if any(re.search(r"\bmod(ifiers?|s)?[1-4]?\b", words) for _n, words in near) else ("26", "TC")
 +    cells, shapes, odd = [], {}, {}
 +    for n, words, coded in rows:
-+        one, shape, why = _line(words, whole, marks) if coded else ([" ".join(words)], (False, False), None)
++        one, shape, why = _line(words, whole, marks) if coded else ([" ".join(words)], (False, False, False), None)
 +        cells.append((n, one))
 +        if why:
 +            odd[n] = why
@@ -7147,8 +7174,13 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +        for k in (0, 1):        # (words between or after the amounts of a few lines: those amounts are another thing than the others)
 +            some = [n for n, shape in of if amounts != usual or shape[k]]
 +            odd.update(dict.fromkeys(some if amounts != usual or 2 * len(some) <= len(of) else [], OTHER_COUNT))
++    if not whole and 2 * sum(shape[1] for _n, shape in shapes.get(usual, ())) > len(shapes.get(usual, ())):
++        # (where most lines have more behind their amount, a number that stands alone behind a code can be that: 99213 72.00 1, and 99214 1)
++        odd |= {n: NO_CENTS for n, one in cells if len(one) == 3 and n not in odd and WHOLE.fullmatch(one[2])}
 +    says: dict[str, int] = {}
-+    if not any(_THEIRS.search(words) or _PARTS.search(words) for _n, words in near):
++    numbered = [shape[2] for _n, shape in shapes.get(usual, ())]
++    another = 2 * sum(numbered) > len(numbered) and not any(_COUNTS.search(words) or _MAY_COUNT.search(words) for _n, words in near)
++    if not another and not any(some.search(words) for _n, words in near for some in (_THEIRS, _SHARE, _PARTS, _IN_CENTS)):
 +        named = [(n in codes, tuple("office" if w[0] in "no" else "facility" for w in PLACES.findall(words))) for n, words in near]
 +        if usual == 1:
 +            own = {place for coded, places in named if coded for place in places}
@@ -7252,7 +7284,9 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +            raise CannotSave(NO_SHEET)
 +        for ws in book.worksheets:
 +            if ws.title == wanted or wanted is None and ws.sheet_state == "visible":
-+                title = _titled(ws.title) - (set() if NOT_OFFICE.search(ws.title) else {"office"})
++                # (a sheet "Office" beside a sheet "Facility", or "Hospital")
++                other = any("facility" in _titled(name) or _HOSPITAL.search(_norm(name)) for name in names if name != ws.title)
++                title = _titled(ws.title) - (set() if other or NOT_OFFICE.search(ws.title) else {"office"})
 +                table = _Table(_sheet_rows(ws, stop), title=frozenset(title), sheets=names, sheet=ws.title)
 +                if wanted or any(_gives(cells) or _with_commas(cells) for _n, cells in table.rows):
 +                    return table
@@ -7312,8 +7346,9 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +_DAY = re.compile(r"\b[0-9]{1,2}[/.-][0-9]{1,2}[/.-](?:[0-9]{2}){1,2}\b|\b(?:19|20)[0-9]{2}(?:-[0-9]{2}-[0-9]{2})?\b")       # (or a year alone)
 +_FEE = re.compile(_any("fees? rates? allowed allowable allowances? amounts? amts? prices? pricing payments? reimbursements? schedule").pattern + r"|\$")
 +_IN_WORDS = _any(r"desc\w* definition names? notes? comments? remarks? narrative")
-+_THEIRS = _any(r"billed charges? submitted medicare(?!~advantage) cms prior previous old limiting difference variance changes? discounts? adjust\w* savings withhold\w* tax\w*")
++_THEIRS = _any(r"billed charges? submitted medicare(?!~(?:advantage|hmo|ppo|plans?|replacement|risk|ma|mapd|products?|managed)\b) cms prior previous old limiting difference variance changes? discounts? adjust\w* savings withhold\w* tax\w*")
 +_SHARE = _any(r"co~?pay\w* co~?ins\w* deductible patients? members?")
++_IN_CENTS = _any(r"\w*rvus? factors? conversion gpci ratio weight multiplier percent pct")         # (numbers that look like amounts)
 +_COUNTS = _any(r"units days percent pct w?rvus? factors? conversion gpci anesthesia qty quantit\w*")
 +_MAY_COUNT = _any("unit per period hours? hrs? minutes? time ages? volume counts? frequency utilization claims? ratio weight multiplier limits? mue dosage doses? strength size")
 +_A_NUMBER = _any(r"ids? no nbr num numbers? indicators? npi phone fax zip pos rev revenue tin ndc seq sequence lines? rows? pages? year")
@@ -7325,10 +7360,20 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +PLACES = re.compile(r"\bnon ?fac\w*|\bnf\b|\boffice\b|\bfac(?:il(?:ity)?)?\b")
 +NOT_OFFICE = re.compile(r"\bnon[\s-]*fac(?:ility)?\b|\bnf\b", re.I)       # (in any sentence; "office" and "facility" can stand in an address)
 +PERCENT_OF = re.compile(r"(?:%|\bpercent\b|\bpct\b)\s*(?:of\s+)?(?:the\s+)?(?:billed|charges?|medicare|cms|allowed|allowable|awp|asp|wac|rbrvs)\b|"
-+                        r"\b(?:awp|asp|wac)\s*[-+]\s*[0-9.]+\s*%", re.I)
++                        r"\b(?:awp|asp|wac)\s*[-+]\s*[0-9.]+\s*%|^\s*(?:%|percent(?:age)?|pct|poc)\s*$", re.I)
 +PART_WORDS = re.compile(r"\b(?:professional|technical|prof|tech)\.?\s+(?:comp(?:onents?)?|portion|part|only)\b|\b(?:modifiers?|mod)\s*[/-]?\s*(?:26|TC)\b|"
 +                        r"(?:^|[\s(,/])(?:-26|\(26\)|/26|-?TC)(?=$|[\s),.;:-])", re.I)
++ENDS_A_PART = re.compile(r"(?<!\bcare )(?<!\bqualified )(?<!\bother )(?<!\bmedical )(?<!\blicensed )\b(?:prof(?:essional)?|tech(?:nical)?)\.?$", re.I)     # (right before the amount)
 +_PLACE, _HOSPITAL = _any("pos place site setting"), _any("fac(?:il(?:ity)?)? f hospital inpatient outpatient asc")
++_OF_ANOTHER_KIND = re.compile(r"\b(adjusted|discount(ed)?|withhold|special(ty|ists?))\b|\byear [0-9]|\b(next|this) year\b")
++_QUANTITY = _any(r"qty quantit\w* billing~units? units?~(?:priced|billed) (?:priced?|per)~units?")
++_WHOM = _any(r"specialt\w* specialists? taxonomy providers? clinicians? practitioners? physicians? degrees? credentials? line~of~business lob products? plans? networks? programs? markets? states? "
++             r"localit\w* regions? county billing~class ages?")
++_WHERE = _any(r"states? localit\w* regions? county markets?")
++_PLANS = _any("commercial medicare medicaid hmo ppo pos epo exchange marketplace advantage indemnity")
++_ENDS = _any(r"end ends ended ending term\w* expir\w* through thru")
++_PAS = _any("pa pas np nps pac aprns? mid~levels? npps? apps? extenders? non~physicians? physicians?~assistants? nurse~practitioners?")
++_PHYSICIANS = _any(r"mds? dos? physicians? doctors? dermatolog\w* professional")
 +_LINE_OF = _any("commercial(?!~(?:st|street|ave|avenue|rd|road|dr|drive|blvd|way|pkwy|plaza)) ppo hmo epo medicaid marketplace")
 +_A_NOTE = _any("not must may needs? requires? required valid see apply applies members? patients? except excluding includes? including")
 +_BESIDES = _any(r"codes? service svc billing mods? modifiers? and or of for per the in as from to thru through by with a on effective eff new current proposed total max\w* min\w* standard "
@@ -7340,6 +7385,7 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    """The words of a heading, without its days and years. (An "allowable charge" is no charge: it is what is allowed. POS 11 is the office.)"""
 +    words = " ".join(re.findall("[a-z0-9%$]+", _DAY.sub(" ", str(head).lower().replace("#", " no "))))
 +    words = re.sub(r"\bpos ([0-9]{2})\b", lambda m: "nf" if pos_class(m[1]) == "office" else "facility", words)
++    words = re.sub(r"\bnon ?office\b", "facility", words)
 +    return re.sub(r"\b(allow(?:ed|able)) charges?\b", r"\1", words)
 +
 +
@@ -7352,8 +7398,11 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    fee = max((m.end() for m in _FEE.finditer(words)), default=0)
 +    if _IN_WORDS.search(words):
 +        return "none"
-+    if re.search(r"\bmod(ifiers?|s)?\b", words):
++    if re.search(r"\bmod(ifiers?|s)?[1-4]?\b", words):
 +        return "?" if fee or re.search(r"\b(26|tc)\b", words) else "modifier"
++    # (a price at a percent of another one, or for others: 110%, ASP+6%, Rate, specialist, Locality adjusted, Rate year 2; the plan's part and the patient's)
++    if re.search("[0-9] ?%", words) or (fee or PLACES.search(words)) and _OF_ANOTHER_KIND.search(words) or _SHARE.search(words) and re.search(r"\ballow", words):
++        return "?"
 +    if "%" in words or _THEIRS.search(words) or _SHARE.search(words) or _COUNTS.search(words) or not fee and _MAY_COUNT.search(words):
 +        return "none"
 +    if not fee and _CODES.search(words):
@@ -7438,6 +7487,12 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    def fees(self, n: int) -> bool:
 +        """Whether it could be a column of fees: its amounts stand under a heading, or in more than half of the rows. (Else those rows have a cell too many.)"""
 +        return bool(self.money(n)) and (n in self.headed or 2 * len(self.of(n)) > len(self.rows))
++
++    def moved(self, n: int) -> bool:
++        """Whether amounts with cents fill it in most rows, but for the end of one cut at its comma (1 | 234.50). Under a heading of words or days, the cells
++        do not stand below their own headings then."""
++        return n in self.headed and 2 * sum(1 for cells in self.rows if n < len(cells) and _moved(cells[n]) and not (
++            n and isinstance(cells[n], str) and _CUT.fullmatch(f"{cells[n - 1]},{cells[n]}"))) > len(self.rows)
 +
 +    def marks(self, n: int) -> set[str]:
 +        """The modifiers of a column that holds nothing else."""
@@ -7625,7 +7680,7 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +                out["code"] = max(some, key=lambda n: (seen.codes(n), -n))
 +            break
 +    mods = [n for n in said if said[n] == "modifier" and n != out.get("code")] or [n for n in range(seen.width) if n != out.get("code") and (marks := seen.marks(n)) and (
-+        "TC" in marks or "component" in words.get(n, "") or said.get(n) is None and (any(m[0].isalpha() for m in marks) or any(str(v).strip() == "26" for v in seen.of(n))))]
++        "TC" in marks or "component" in words.get(n, "") or any(str(v).strip().lower() == "global" for v in seen.of(n)) or said.get(n) is None and (any(m[0].isalpha() for m in marks) or any(str(v).strip() == "26" for v in seen.of(n))))]
 +    if len(mods) == 1:
 +        out["modifier"] = mods[0]
 +    fees = {kind: [n for n in said if said[n] == kind and n not in mods] for kind in AMOUNTS}
@@ -7638,7 +7693,10 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +            out[kind] = of[0]
 +    if "office" in out and "facility" in out:
 +        out.pop("every", None)      # (it would stand for no place)
-+    if any(seen.fees(n) and said.get(n) != "none" for n in range(seen.width) if n not in out.values() and n not in mods):
++    more = [n for n, what in said.items() if what in (*AMOUNTS, "?") and n not in out.values() and n not in mods and not seen.of(n)]      # (a new fee on a few rows)
++    if any(seen.fees(n) and said.get(n) != "none" or seen.moved(n) and not _numbers(words.get(n, "")) for n in range(seen.width)
++           if n not in out.values() and n not in mods) or more and any(
++            n < len(cells) and _amount(cells[n]) for _n, cells in part.rows for n in more):
 +        out = {kind: n for kind, n in out.items() if kind not in AMOUNTS}
 +    return out
 +
@@ -7697,6 +7755,8 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    codes = [n for n in others if says[n] == "code" or says[n] is None and (not words[n] or len({str(v) for v in seen.of(n) if _code(v)}) > 1)]
 +    places = [n for n in others if _PLACE.search(words[n]) or _all_places(seen.of(n))]
 +    threes = {n for n in others if (of := seen.of(n)) and 2 * sum(1 for v in of if re.fullmatch("[0-9]{3}", str(v).strip())) >= len(of)}
++    counts, prices = [n for n in others if _QUANTITY.search(words[n])], used | {n for n in others if says[n] in (*AMOUNTS, "?")}
++    billed = [n for n in others if says[n] in (None, "none") and (of := {str(v).strip().upper() for v in seen.of(n)}) and "G" in of and {"G"} < of <= {"G", "P", "T"}]
 +
 +    def told(n: int, cells: list) -> tuple[str | None, str | None]:
 +        code = _code(cells[is_what["code"]]) if is_what.get("code", MAX_COLUMNS) < len(cells) else None
@@ -7704,10 +7764,69 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +            return SEVERAL, None
 +        if n in part.odd:
 +            return part.odd[n], None
-+        if table.text and _cut(cells, is_what, heads, threes, n in table.wide) or any(i < len(cells) and _moved(cells[i]) for i in moved):
++        if table.text and _cut(cells, is_what, heads, threes, prices, n in table.wide) or any(i < len(cells) and _moved(cells[i]) for i in moved):
 +            return OTHER_COUNT, None
++        if any(i < len(cells) and not _blank(cells[i]) and re.fullmatch(r"[0-9.]+", str(cells[i]).strip()) and float(cells[i]) != 1 for i in counts):
++            return SEVERAL_UNITS, None
++        if any(i < len(cells) and str(cells[i]).strip().upper() in ("P", "T") for i in billed):         # (global, professional, technical)
++            return A_PART, None
 +        said = {_place(cells[i]) for i in places if i < len(cells) and not _blank(cells[i])} - {"both"}
 +        return (OTHER_PLACE, None) if None in said or len(said) > 1 else (None, next(iter(said), None))
++    return told
++
++
++OURS, OF_PAS = "a physician", "a pa or np"
++
++
++def _whom(v, words: str) -> str:
++    """Whom a cell says that a fee is for: "" for everyone, OURS for physicians and dermatology, OF_PAS, else its own words. (`words`: its heading. PA and
++    MD are two states as well.)"""
++    said = " ".join(re.findall("[a-z0-9]+", str("" if v is None else v).lower()))
++    if re.fullmatch(r"|n a|na|none|both|y|n|yes|no|true|false|(all|any|every)(?! others?\b)( \w+)?", said):
++        return ""
++    if _WHERE.search(words):
++        return said
++    pas = _PAS.search(said)
++    return OURS if _PHYSICIANS.search(_PAS.sub(" ", said)) else OF_PAS if pas else said
++
++
++def _drugs(words: str, values: Iterable[str]) -> bool:
++    """Whether a column of products names drugs, and no plans."""
++    return not _WHOM.search(re.sub(r"\bproducts?\b", "", words)) and not any(_PLANS.search(_norm(v)) for v in values)
++
++
++def _last_day(v) -> str:
++    """The day a cell holds, as 2026-12-31; "" for none."""
++    said = v.strftime("%Y-%m-%d") if isinstance(v, date) else str("" if v is None else v).strip()
++    if m := re.match(r"([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4}|[0-9]{2})\b", said):
++        return f"{m[3] if len(m[3]) == 4 else '20' + m[3]}-{int(m[1]):02d}-{int(m[2]):02d}"
++    m = re.match(r"((?:19|20|21|99)[0-9]{2})-?([01][0-9])-?([0-3][0-9])\b", said)
++    return "-".join(m.groups()) if m else ""
++
++
++def _for_whom(part: _Part, used: set[int]):
++    """Whom the fee of a row is for, by the columns that say it (Specialty, Provider type, State, Line of business, the day it ends): a function that gives
++    "" for everyone's, OURS, OF_PAS, else what they say. A column says it only where its rows differ."""
++    rows, seen, says = [] if part.lines else [cells for _n, cells in part.rows if any(map(_code, cells))], _Seen(part), []
++    for n, head in enumerate(part.heads if rows else ()):
++        words = _norm(head) if isinstance(head, str) else ""
++        if n in used or _FEE.search(words) or not (_ENDS.search(words) or _WHOM.search(words)):
++            continue
++        here = {str(v): v for cells in rows for v in [cells[n] if n < len(cells) else None]}
++        if _ENDS.search(words) and (days := [day for v in here.values() if (day := _last_day(v))]):
++            last = max(days) if len(days) == len(here) else "9"
++            of = {said: "" if day in ("", last) else f"until {day}" for said, v in here.items() for day in [_last_day(v)]}
++        elif not _WHOM.search(words) or _drugs(words, here) or seen.money(n) and (re.search("[0-9]", words) or not _WHERE.search(words) and not re.search(r"\bspecial", words)
++                                                           or any(re.search("[.$]", str(v)) for v in seen.of(n))):
++            continue            # (a column of fees or of another number)
++        else:
++            of = {said: _whom(v, words) for said, v in here.items()}
++        if len(set(of.values())) > 1 or OF_PAS in of.values():
++            says.append((n, of))
++
++    def told(cells: list) -> str:
++        said = [who for n, of in says if (who := of.get(str(cells[n] if n < len(cells) else None), ""))]
++        return OF_PAS if OF_PAS in said else "; ".join(who for who in said if who != OURS) or (OURS if said else "")
 +    return told
 +
 +
@@ -7737,15 +7856,15 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    return isinstance(v, str) and bool(MONEY.fullmatch(v.strip())) or isinstance(v, float) and v != round(v)
 +
 +
-+def _cut(cells: list, is_what: dict[str, int], heads: dict[int, str], threes: set[int], wide: bool) -> bool:
++def _cut(cells: list, is_what: dict[str, int], heads: dict[int, str], threes: set[int], prices: set[int], wide: bool) -> bool:
 +    """Whether a fee was cut at its own comma: 17311,1,234.50 under CPT,Fee,Notes has no cell too many. The three digits right of a fee are another
-+    column's own where that holds such numbers: a fee or a charge not many times as high, or most of its values by a heading that says numbers. Never
-+    in a row that is wider than the others (`wide`)."""
++    column's own where that holds such numbers: another fee (`prices`) or a charge not many times as high, or most of its values by a heading that
++    says numbers. Never in a row that is wider than the others (`wide`)."""
 +    for n in (n for kind, n in is_what.items() if kind in AMOUNTS and n + 1 < len(cells)):
 +        head, tail = " ".join(str(cells[n]).split()).removeprefix("$").strip(), str(cells[n + 1] or "").strip()
 +        if re.fullmatch("[0-9]{1,3}", head) and re.fullmatch(r"[0-9]{3}(\.[0-9]+)?", tail):
 +            times, words = float(tail) / (float(head) or 1), _norm(heads.get(n + 1) or "")
-+            own = times < 5 if n + 1 in is_what.values() else times < 10 if _THEIRS.search(words) or _SHARE.search(words) else (
++            own = times < 5 if n + 1 in prices else times < 10 if _THEIRS.search(words) or _SHARE.search(words) else (
 +                _numbers(words) and n + 1 in threes and "." not in tail and float(head) >= 10)
 +            if wide or not own:
 +                return True
@@ -7766,10 +7885,11 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    for that table alone: the others go by their own headings, or are left out."""
 +    parts = _by_title(_laid_out(table) if table.parts is None else table.parts)
 +    main = _main(parts)
-+    left, given, amounts, rows_n = defaultdict(list), [], defaultdict(lambda: defaultdict(set)), 0
++    left, given, amounts, whose, rows_n = defaultdict(list), [], defaultdict(lambda: defaultdict(set)), defaultdict(set), 0
 +    for part in parts:
 +        is_what = chosen if chosen is not None and part is main else part.says
 +        apart, used = _apart(table, part, is_what), set(is_what.values())
++        whom = _for_whom(part, used)
 +        for n, cells in part.rows if part is main else [*part.head, *part.rows]:
 +            rows_n += 1
 +            why, place = apart(n, cells)
@@ -7780,10 +7900,19 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +            if way is None:
 +                left[got if got != NOT_SURE else part.asks if part is main else OTHER_TABLE].append(n)
 +                continue
-+            given.append((n, way, got))
-+            for where, cents in got.items():
-+                amounts[way][where].add(cents)
-+                amounts[way]["alone" if len(got) == 1 and not where else "placed" if "" not in got else "both"].add(cents)
++            given.append((n, way, got, whom(cells)))
++            whose[way].add(given[-1][3])
++
++    def anothers(way: tuple[str, str], who: str) -> bool:
++        """Whether a row's fee is for some only, and not the contract's for all the file says: a PA's; one beside a physician's own; one of a code that
++        only they have. (Where a code has the same fee for each of them it is everyone's, and with two fees it has none: `two`.)"""
++        return who == OF_PAS or who not in ("", OURS) and (OURS in whose[way] or len(whose[way] - {OF_PAS}) == 1)
++    left[FOR_SOME] += [n for n, way, _got, who in given if anothers(way, who)]
++    given = [(n, way, got) for n, way, got, who in given if not anothers(way, who)]
++    for _n, way, got in given:
++        for where, cents in got.items():
++            amounts[way][where].add(cents)
++            amounts[way]["alone" if len(got) == 1 and not where else "placed" if "" not in got else "both"].add(cents)
 +
 +    def two(of: dict[str, set[Fee]]) -> bool:
 +        """Whether a code has two fees for one place, or one for every place and another for some: which of them is the contract's?"""
@@ -7803,7 +7932,7 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +        if head or samples:
 +            columns.append({"n": n, "head": head or f"Column {n + 1}", "samples": samples, "column": what.get(n, "none")})
 +    return Reading(None, table.sheets, table.sheet, columns, rows_n, rows_n - sum(map(len, left.values())), fees,
-+                   sorted(({"why": why, "n": len(of), "rows": sorted(set(of))[:5]} for why, of in left.items()), key=lambda r: (-r["n"], r["why"])))
++                   sorted(({"why": why, "n": len(of), "rows": sorted(set(of))[:5]} for why, of in left.items() if of), key=lambda r: (-r["n"], r["why"])))
 +
 +
 +def _row(cells: list, is_what: dict[str, int], used: set[int], odd: str | None) -> tuple[tuple[str, str] | None, dict[str, Fee] | str]:
@@ -7823,7 +7952,7 @@ index 0000000000000000000000000000000000000000..723be913eabbe248e4d68175789e200a
 +    said = {*code[1], *_modifiers(cell("modifier"))}
 +    if said - {"26", "TC"} or len(said) > 1:
 +        return None, OTHER_MODIFIER
-+    if odd:
++    if odd and not (said and odd == A_PART):
 +        return None, odd
 +    why = next((of for n, v in enumerate(cells) if n not in used and isinstance(v, str) and (of := _said_of(v))), None)
 +    if why and not (said and why == A_PART):
@@ -8512,7 +8641,7 @@ index ca7e8e5e5cc835c7caef16fb7be2960e3370c90f..666062636e8974ddccb9d31083084fcd
                     "paid_as_allowed" if paid_after < PAID_SINCE_SHARE * before else None)
              if why:
 diff --git a/remitwatch/ema_ledger.py b/remitwatch/ema_ledger.py
-index e5a2e8e93bc57068f0b57a7f48377b18ce22878b..dc5878e8f24e5576b5a82cfe8ef51a7b12a8663c 100644
+index e5a2e8e93bc57068f0b57a7f48377b18ce22878b..1ebfacf9b49e8425fa6889c363d913fac09a6f62 100644
 --- a/remitwatch/ema_ledger.py
 +++ b/remitwatch/ema_ledger.py
 @@ -1290,8 +1290,8 @@
@@ -8568,8 +8697,8 @@ index e5a2e8e93bc57068f0b57a7f48377b18ce22878b..dc5878e8f24e5576b5a82cfe8ef51a7b
 +        said = any(r[0] > 0 and r[1] for r in rows)         # (beside an answer, a write-down that names another amount is none)
 +        rows = [(c, max(1, n), m, paying) for c, n, m, paying in rows if n or c <= 0 or not said]
 +        gone = money < 0 and held <= 0 and not any(r[2] > 0 for r in rows)
-+        # (beside a reversal of the same amount, the amount above zero is the new answer: a service sent to the deductible, say)
-+        own = [r for r in rows if r[0] > 0 and not (gone and not any(abs(r[0] + x[0]) <= 1 for x in rows))]
++        # (beside a reversal that names its amount below zero, the amount above zero is the new answer: a service sent to the deductible, say)
++        own = [r for r in rows if r[0] > 0 and not (gone and not any(x[0] < 0 for x in rows))]
 +        late = [r for r in rows if r[0] and r not in own and not taken(abs(r[0]), r[1], r[2], day)]
 +        for c, n, m, paying in own:
 +            again = next((a for a in reversed(stand) if abs(a[1] - c) <= 1), None) if not paying else None
@@ -8656,10 +8785,10 @@ index e5a2e8e93bc57068f0b57a7f48377b18ce22878b..dc5878e8f24e5576b5a82cfe8ef51a7b
      n_lines = _insert_select(conn, f"{W}.pa_full", {
 diff --git a/remitwatch/insurer_center.py b/remitwatch/insurer_center.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..0f89977c4e466f5f5581718dbad8ba2464b292d5
+index 0000000000000000000000000000000000000000..b48cf2a31f83f658684062b1973f5778e1f7a8a5
 --- /dev/null
 +++ b/remitwatch/insurer_center.py
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,639 @@
 +"""The surgery center's own fees, from EMA's books: a part of the insurer map (insurer_map.BESIDE).
 +
 +The remittances the app gets hold the surgeon's part of an operation at the center. The center's own bill goes to another payee, so its
@@ -8821,7 +8950,7 @@ index 0000000000000000000000000000000000000000..0f89977c4e466f5f5581718dbad8ba24
 +    elif near := [x for x in (max(once), sum(once), every) if abs(x - (charge - contractual)) <= CENT]:
 +        found = near[0]
 +    elif all(r[3] <= 1 for r in rows):
-+        found = every if units > 1 and every <= charge else max(once)
++        found = every if units == len(rows) and every <= charge else max(once)          # (100 units in two payments are not a payment each)
 +    return found if found and 0 < found <= charge else None
 +
 +
@@ -9133,7 +9262,8 @@ index 0000000000000000000000000000000000000000..0f89977c4e466f5f5581718dbad8ba24
 +    def said(i: dict) -> dict:
 +        return {f: i[f] for f in SHAPES["CenterSide"]}
 +    lowest, highest = those[0], max(those, key=lambda i: i["pct"])
-+    return {"compared": len(those), "under": said(lowest) if lowest["pct"] < 1 else None, "over": said(highest) if highest["pct"] > 1 else None}
++    return {"compared": len(those), "under": said(lowest) if round(lowest["pct"], 2) < 1 else None,         # (99.7% reads as 100%: neither under nor over)
++            "over": said(highest) if round(highest["pct"], 2) > 1 else None}
 +
 +
 +AGE_FIELDS = ("cents", "lines", "new_cents", "year_cents", "old_cents")
@@ -11353,10 +11483,10 @@ index 0000000000000000000000000000000000000000..7abf883cd06b98bd80fc95d122518259
 +    return {"plan_id": plan_id, "own_name": name or None}
 diff --git a/remitwatch/insurer_signs.py b/remitwatch/insurer_signs.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c708f4471eb8702ee6985c087d354720a597ee4
+index 0000000000000000000000000000000000000000..c33b74bf71448ac9a4e570463eb0789ae8a827f1
 --- /dev/null
 +++ b/remitwatch/insurer_signs.py
-@@ -0,0 +1,948 @@
+@@ -0,0 +1,953 @@
 +"""The signs that a clinician is not set up with a plan: a part of the insurer map (insurer_map.BESIDE).
 +
 +A plan that has a clinician wrong on its list refuses every claim of theirs until someone calls, so one call is worth making; and a
@@ -11878,7 +12008,8 @@ index 0000000000000000000000000000000000000000..6c708f4471eb8702ee6985c087d35472
 +
 +    def _the_plans_rules(self, by: dict[tuple, list[Refused]]) -> None:
 +        """Takes out, and counts, the services refused by a rule of the plan's own (RULE): of a code that it refused for such a reason to two or
-+        more clinicians, and has paid to nobody here on any remittance on file. (Not where it says something of the clinician's or the
++        more clinicians, and has paid to nobody here on any remittance on file. (Not where the plan has paid the practice for nothing at all: it
++        may have the whole practice wrong, which is worth a call. Nor where it says something of the clinician's or the
 +        practice's own record as well: that is worth the call. What a surgery center was paid says nothing of a clinician. A claim refused
 +        whole names no service, so nobody can tell whether the plan pays it.)"""
 +        to: dict[tuple, set[str]] = defaultdict(set)
@@ -11887,9 +12018,13 @@ index 0000000000000000000000000000000000000000..6c708f4471eb8702ee6985c087d35472
 +                if r.code and r.a_rule and who != NOBODY:
 +                    to[(*at, r.code)].add(who)
 +        rules = {at for at, whom in to.items() if len(whom) > 1}
++        plans, pays = {at[:-1] for at in rules}, set()
 +        for _i, l in self.b._numbered(self.lines) if rules else ():
-+            if (at := (*self.at[l.iprod], l.procedure_code)) in rules and self._paid(l) and not self._center(l.patient_control_number):
-+                rules.discard(at)
++            plan = (*self.at[l.iprod],)
++            if plan in plans and (plan not in pays or (*plan, l.procedure_code) in rules) and self._paid(l) and not self._center(l.patient_control_number):
++                pays.add(plan)
++                rules.discard((*plan, l.procedure_code))
++        rules = {at for at in rules if at[:-1] in pays}
 +        for key in list(by) if rules else ():
 +            stay = []
 +            for r in by.pop(key):
@@ -13000,10 +13135,10 @@ index 59360be6e0a658b2ed9f598ac01134d199c1c86b..552dad0b3246eb6008d04bdc885e5203
    const got = panelAnswers(id);
 diff --git a/remitwatch/static/insurer_center.js b/remitwatch/static/insurer_center.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f7a8536c403e98119e126bccbd83bcbca9d86fe
+index 0000000000000000000000000000000000000000..294b33500ef4cfd1bb5b465245ff6a7c9139b4eb
 --- /dev/null
 +++ b/remitwatch/static/insurer_center.js
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,126 @@
 +/* The surgery center's own fees, from EMA's books (insurer_center.py): what each insurer allows the center for a code, against
 +   Medicare's fee for a surgery center, and what EMA shows open on its bills.
 +   A page of the Insurers map: it adds its view, presses and box to the tables of insurers.js, and its button to the list where a
@@ -13028,7 +13163,8 @@ index 0000000000000000000000000000000000000000..8f7a8536c403e98119e126bccbd83bcb
 +    `A price is compared once at least 5 lines tell it and most of them agree. The table shows what each insurer allowed so far.${together}`);
 +  const on = s => `on ${plural(s.compared_operations, 'operation', 'operations')}`, open = s => imBtn('scpayer', `Its codes`, {payer: s.payer_id, lead: 1}, 'primary', ` aria-label="The codes of ${esc(s.name)}"`);
 +  const u = l.under, over = l.over ? ` Of those insurers, ${esc(l.over.name)} is furthest over it, at <b>${imPct(l.over.pct)}</b>, ${on(l.over)}.` : '';
-+  if(!u) return card("No insurer named here that you can negotiate with pays under Medicare's fee", `As far as prices can be read.${over}${together}`, l.over ? open(l.over) : '');
++  const some = d.insurers.filter(i => !i.fold && i.negotiable === 'yes' && i.below_cents > 0), less = some.length ? ` For some codes ${some.length === 1 ? esc(some[0].name) + ' pays' : 'some of them pay'} less: the table shows how much, where it pays less.` : '';
++  if(!u) return card("No insurer named here that you can negotiate with pays under Medicare's fee over all its codes", `As far as prices can be read.${over}${less}${together}`, l.over ? open(l.over) : '');
 +  const held = d.insurers.find(i => i.payer_id === u.payer_id), charge = held && held.codes.some(c => c.at_charge && c.pct != null) ? ', or of your own average charge where that is lower,' : '';
 +  const parts = u.above_cents ? ` That is ${imSigned(u.below_cents)} where it pays less, and ${imSigned(u.above_cents)} where it pays more.` : '';
 +  return card(`Of the insurers named here that you can negotiate with, ${esc(u.name)} is furthest under Medicare's fee`, `It allowed the center <b>${imPct(u.pct)}</b> of Medicare's surgery center fee${charge} in ${esc(d.year)}, ${on(u)}. At ${charge ? 'that' : "Medicare's fee"} those services would have been allowed <b>about ${imAbout(u.below_cents + u.above_cents)} more</b>, the patients' part included.${parts} This is a contract question: none of it can be appealed.${over}`, open(u));
@@ -13131,7 +13267,7 @@ index 0000000000000000000000000000000000000000..8f7a8536c403e98119e126bccbd83bcb
 +IM_VIEWS.list.html = im => { scAsk(); return scList(im); };
 diff --git a/remitwatch/static/insurer_moves.js b/remitwatch/static/insurer_moves.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d9f6357d331f26930aa36e175e41d42d8cd36bf
+index 0000000000000000000000000000000000000000..ba447f4d9126949cf8d304185a66364eeb1f882b
 --- /dev/null
 +++ b/remitwatch/static/insurer_moves.js
 @@ -0,0 +1,52 @@
@@ -13168,7 +13304,7 @@ index 0000000000000000000000000000000000000000..0d9f6357d331f26930aa36e175e41d42
 +}
 +function mvNew(d){
 +  if(!d.long_enough) return `<section class="mv-part"><h2>New plans</h2><p class="im-text">A plan can be told to be new once 12 full months of payments are on file.</p></section>`;
-+  const row = p => `<tr><td>${imPlanLink(p)}</td><td>${monthName(p.first_month)}</td>${imNum(n0(p.patients))}${imNum(money(p.allowed_cents))}<td>${
++  const row = p => `<tr><td>${imPlanLink(p)}</td><td>${monthName(p.first_month)}</td>${imNum(n0(p.patients))}${imNum(d.months && p.first_month > d.months.to ? '<span class="muted">All of them came after these months</span>' : money(p.allowed_cents))}<td>${
 +    p.was ? `${n0(p.was_patients)} of them were paid for by ${imPlanLink(p.was)} before.` : p.insurer_new ? `Nothing from ${esc(p.insurer)} is on file before that month.` : imNone}</td></tr>`;
 +  return `<section class="mv-part"><h2>New plans</h2>${d.new_plans.length ? `<p class="im-text">These plans paid you for the first time in the last months. It may be a plan you know under a new name. A plan with fewer than 11 patients is not named here.</p>${
 +    imTable(['Plan', 'First payment', '#Patients', `#Allowed, ${imTerm(d).n}`, 'Its patients before'], d.new_plans.map(row))}`
@@ -14243,10 +14379,10 @@ index 817cda7e45915f55e6aaa5d4decdff90aae1a22e..022e9efa5436c557bf00d954c4a59bc4
    ['data','Data','Whether the numbers can be trusted, and who fixes what.', 'mid-only'],
 diff --git a/tests/center_view_check.js b/tests/center_view_check.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..d4e3a757c04eeb8cfb44fcc51a7134aa55af0347
+index 0000000000000000000000000000000000000000..911a929cd21ab9589ad099c7bc4af8efc0c52244
 --- /dev/null
 +++ b/tests/center_view_check.js
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,161 @@
 +// The surgery center's page (remitwatch/static/insurer_center.js) as the whole site shows it in Chromium, from the answers that
 +// tests/test_insurer_center.py works out for an invented center. Run by it: node center_view_check.js <static dir> <answers.json>
 +// [a folder for a picture of each view]. It signs in with the owner's words, finds the page's button on the list (and only where a
@@ -14322,9 +14458,12 @@ index 0000000000000000000000000000000000000000..d4e3a757c04eeb8cfb44fcc51a7134aa
 +  const box = await p.evaluate(all => Object.fromEntries(Object.entries(all).map(([k, d]) => [k, scLead(d).replace(/<\/h2>/g, ' | ').replace(/<button.*<\/button>/g, '').replace(/<[^>]*>/g, '').trim()])), cases.leads);
 +  const is = (name, want) => ok('the_lead_' + name, box[name] === want, `${box[name]}\nand not: ${want}`), wait = 'A price is compared once at least 5 lines tell it and most of them agree. The table shows what each insurer allowed so far.';
 +  is('of_all_codes', "Of the insurers named here that you can negotiate with, Aetna is furthest under Medicare's fee | It allowed the center 86% of Medicare's surgery center fee in 2026, on 28 operations. At Medicare's fee those services would have been allowed about $4,510 more, the patients' part included. That is +$8,263 where it pays less, and -$3,749 where it pays more. This is a contract question: none of it can be appealed.");
-+  is('small_ones_under', "No insurer named here that you can negotiate with pays under Medicare's fee | As far as prices can be read. Of those insurers, Aetna is furthest over it, at 135%, on 12 operations. Small insurers together pay under Medicare's fee: Small commercial insurers (2), at 63%.");
-+  is('small_ones_over', "No insurer named here that you can negotiate with pays under Medicare's fee | As far as prices can be read. Of those insurers, Aetna is furthest over it, at 135%, on 12 operations.");
-+  is('at_the_fee', "No insurer named here that you can negotiate with pays under Medicare's fee | As far as prices can be read.");
++  is('small_ones_under', "No insurer named here that you can negotiate with pays under Medicare's fee over all its codes | As far as prices can be read. Of those insurers, Aetna is furthest over it, at 135%, on 12 operations. Small insurers together pay under Medicare's fee: Small commercial insurers (2), at 63%.");
++  is('small_ones_over', "No insurer named here that you can negotiate with pays under Medicare's fee over all its codes | As far as prices can be read. Of those insurers, Aetna is furthest over it, at 135%, on 12 operations.");
++  is('at_the_fee', "No insurer named here that you can negotiate with pays under Medicare's fee over all its codes | As far as prices can be read.");
++  const less = 'For some codes Aetna pays less: the table shows how much, where it pays less.';
++  is('at_the_fee_but_for_a_rounding', `No insurer named here that you can negotiate with pays under Medicare's fee over all its codes | As far as prices can be read. ${less}`);
++  is('over_it_with_a_code_under_it', `No insurer named here that you can negotiate with pays under Medicare's fee over all its codes | As far as prices can be read. Of those insurers, Aetna is furthest over it, at 141%, on 40 operations. ${less}`);
 +  is('nobody_to_negotiate_with', `No insurer you can negotiate with can be compared yet | ${wait}`);
 +  is('only_small_ones', `No insurer named here that you can negotiate with can be compared yet | ${wait} Small insurers together pay under Medicare's fee: Small commercial insurers (2), at 63%.`);
 +  is('a_mixed_row', `No insurer you can negotiate with can be compared yet | ${wait}`);
@@ -16767,10 +16906,10 @@ index ffb5c05fd83089e65198844a1aae145a3f6ce6fc..d7c753f177267eb0d669c983085dbc33
      out = [d for k, v in info().items() if k not in its_own for d in differences(kept.get(k), v, k)]
 diff --git a/tests/insurer_moves_view_check.js b/tests/insurer_moves_view_check.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..25b330bd2a7be290685707c467c66f4cc0b76599
+index 0000000000000000000000000000000000000000..e64f26f30472483a2c9e1153889acd4c6df48b42
 --- /dev/null
 +++ b/tests/insurer_moves_view_check.js
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,104 @@
 +// The page "Price changes" of the Insurers map (remitwatch/static/insurer_moves.js), drawn from the answer that tests/test_insurer_moves.py
 +// hands it: node insurer_moves_view_check.js <static dir> <answer.json> [layout [folder for pictures]]. Prints {checks, wrong}; exit 1 when one is
 +// wrong. With "layout" it is drawn in Chromium as wide as a laptop and a phone show it. Everything here is invented.
@@ -16837,9 +16976,10 @@ index 0000000000000000000000000000000000000000..25b330bd2a7be290685707c467c66f4c
 +  hasNot('failed_says_nothing_else', failed, 'No price that can be told moved', 'New plans');
 +  // new plans: what is known of each
 +  const plans = [{plan_id: 'b'.repeat(12), name: 'Cigna commercial HMO', insurer: 'Cigna', first_month: '2026-10', patients: 14, allowed_cents: 123400, was: {plan_id: one.plans[0].plan_id, name: one.plans[0].name}, was_patients: 12, insurer_new: false},
-+    {plan_id: 'c'.repeat(12), name: 'Oscar commercial EPO', insurer: 'Oscar', first_month: '2026-11', patients: 11, allowed_cents: 80000, was: null, was_patients: null, insurer_new: true}];
++    {plan_id: 'c'.repeat(12), name: 'Oscar commercial EPO', insurer: 'Oscar', first_month: '2026-11', patients: 11, allowed_cents: 80000, was: null, was_patients: null, insurer_new: true},
++    {plan_id: 'd'.repeat(12), name: 'Elevance commercial EPO', insurer: 'Elevance', first_month: '2099-01', patients: 12, allowed_cents: 0, was: null, was_patients: null, insurer_new: false}];
 +  has('new_plans', at(b => { b.new_plans = plans; }), 'It may be a plan you know under a new name.', 'Cigna commercial HMO Oct 2026 14 $1,234 12 of them were paid for by Humana commercial PPO before.',
-+    'Oscar commercial EPO Nov 2026 11 $800 Nothing from Oscar is on file before that month.');
++    'Oscar commercial EPO Nov 2026 11 $800 Nothing from Oscar is on file before that month.', 'Elevance commercial EPO Jan 2099 12 All of them came after these months');
 +  // many: the first are shown until all are asked for
 +  const many = (n, make) => b => { b.down = Array.from({length: n}, (_, i) => make(copy(one), i)); };
 +  const lists = many(12, (g, i) => { g.plans[0].name = 'Plan ' + i; return g; }), codes = b => { b.down[0].rows = Array.from({length: 9}, (_, i) => row(one.rows[0], {code: '1110' + i})); };
@@ -17635,10 +17775,10 @@ index 0000000000000000000000000000000000000000..b49d100ac34cbda3fb9bbd23cc910302
 +})().catch(e => { console.log(JSON.stringify({checks: Object.keys(out).length, wrong: {threw: [false, e.stack.slice(0, 1500)]}})); process.exit(1); });
 diff --git a/tests/test_ask_insurer_parts.py b/tests/test_ask_insurer_parts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b0def5d852444bd9aaf7a1f653ead5a33189959
+index 0000000000000000000000000000000000000000..5fbb8d9a2ba62577455adc04c399feb421406f4e
 --- /dev/null
 +++ b/tests/test_ask_insurer_parts.py
-@@ -0,0 +1,1390 @@
+@@ -0,0 +1,1395 @@
 +"""What Ask answers from the newer parts of the insurer map (remitwatch/ask_insurers.py): the practice's own contracts, the prices that moved and the
 +new plans, the clinicians a plan may not have set up, and the surgery center's fees. Each question a person asks of them is a tool call here, on an
 +invented practice, its answer worked out by hand and held to the page's own address; and each with nothing on file, where the answer is a sentence.
@@ -18355,6 +18495,11 @@ index 0000000000000000000000000000000000000000..5b0def5d852444bd9aaf7a1f653ead5a
 +    assert [n["plan"] for n in ask("moves", insurer="Zeta")["new_plans"]] == ["Zeta commercial PPO"]
 +    fresh = tables(made_of({"insurers": {"view": "moves"}})[1])[1]
 +    assert {r[1]: r[5] for r in fresh[1:]} == {name: n["its_patients_before"] for name, n in of.items()}
++    # in its first month nothing of it is in the months yet: no "allowed $0"
++    with_store(lambda conn: conn.execute("UPDATE imap_new_plans SET first_month = '2099-01'"))
++    late = ask("moves")["new_plans"]
++    assert {n["its_payments"] for n in late} == {"All of them came after these months."} and not any("allowed" in n for n in late)
++    assert {r[4] for r in tables(made_of({"insurers": {"view": "moves"}})[1])[1][1:]} == {"All of them came after these months"}
 +
 +
 +def test_a_change_on_few_payments_or_one_the_worklist_asks_for_says_so(bare):  # noqa: F811
@@ -18697,7 +18842,7 @@ index 0000000000000000000000000000000000000000..5b0def5d852444bd9aaf7a1f653ead5a
 +    for name, want in {
 +            "small_ones_under": {"words": no_one, "insurers_compared": 1, "over": over, "small_insurers_together_under_it": small},
 +            "small_ones_over": {"words": no_one, "insurers_compared": 1, "over": over},
-+            "at_the_fee": {"words": no_one, "insurers_compared": 1},
++            "at_the_fee": {"words": no_one, "insurers_compared": 1}, "at_the_fee_but_for_a_rounding": {"words": no_one, "insurers_compared": 1},
 +            "nobody_to_negotiate_with": {"words": AI.NO_CENTER_LEAD + "."},
 +            "only_small_ones": {"words": AI.NO_CENTER_NAMED_LEAD + ".", "small_insurers_together_under_it": small},
 +            "a_mixed_row": {"words": AI.NO_CENTER_LEAD + "."}, "nobody_compared": {"words": AI.NO_CENTER_COMPARED + "."}}.items():
@@ -22018,10 +22163,10 @@ index 0000000000000000000000000000000000000000..f7672ac1f2fa4fe5fa669cd3089df105
 +    assert [book.check(book.contracts[0], [p["plan_id"]])["half_n"] for p in a["rows"][0]["plans"]] == [1, 1]
 diff --git a/tests/test_contracts.py b/tests/test_contracts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7b3a4f053
+index 0000000000000000000000000000000000000000..5fee5f616c526f3403b5b0ac4e3800df298c07bd
 --- /dev/null
 +++ b/tests/test_contracts.py
-@@ -0,0 +1,1465 @@
+@@ -0,0 +1,1630 @@
 +"""The practice's contracts with insurers (remitwatch/contracts.py): how a file of fees is read, whom a contract holds and when, and each
 +payment of the invented practice (tests/imap_world.py) checked against it. What the check must say is worked out here a second time, line
 +by line, by plain rules that read none of the code they hold. Everything is invented."""
@@ -22825,6 +22970,15 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    assert got.fees == {("99213", "", ""): 11200} and left(got) == {contracts.OTHER_COUNT: 1}, "a semicolon cuts no amount"
 +
 +
++def test_amounts_under_a_heading_of_words_say_that_the_cells_have_moved():
++    """Rows with no cell for their description under a heading that has one: the amount below Fee is the charge."""
++    for heads in (["CPT", "Description", "Fee", "Charge"], ["CPT", "Effective Date", "Fee", "Charge"], ["CPT", "Status", "Fee", "Charge"]):
++        rows = [heads, ["99213", "72.00", "150.00"], ["17000", "60.00", "120.00"], ["17110", "90.00", "180.00"]]
++        for got in both_ways(rows):
++            assert got.fees == {} and left(got) == {contracts.NOT_SURE: 3}, heads
++        assert read_text(as_csv(rows), columns={"code": 0, "every": 1}).fees == a_fee("99213:72 17000:60 17110:90")
++
++
 +def test_a_table_with_columns_of_its_own_is_never_taken_for_such_a_list():
 +    """26 can be a fee as well: under a heading that says so, or beside other fees in whole dollars, no cell is put in."""
 +    got = read_text("CPT,Office fee,Facility fee\n99211,26,20\n17110,112\n")
@@ -22847,7 +23001,8 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +])
 +def test_what_a_heading_says_a_column_is(heads, want):
 +    values = {"code": "99213", "modifier": "", "office": "72.00", "facility": "50.00", "every": "72.00", "none": "60.00"}
-+    got = read_text(as_csv([heads, [values[w] for w in want], [{**values, "code": "99214"}[w] for w in want]]))
++    words = {"Description": "Visit", "Code Description": "Visit", "Effective Date": "1/1/2026"}
++    got = read_text(as_csv([heads, *([{**values, "code": code, **words}[h if h in words else w] for h, w in zip(heads, want)] for code in ("99213", "99214"))]))
 +    assert [c["column"] for c in got.columns] == want
 +    assert got.fees == {(code, "", place): cents for code in ("99213", "99214") for place, cents in (
 +        [("office", 7200), ("facility", 5000)] if "office" in want else [("", 7200)])}
@@ -22862,7 +23017,11 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    """Whichever of them says 26, the fee is the reading's and never the whole service's; one with 26 and another beside it is neither."""
 +    rows = [["99213", "", "", "72.00"], ["88305", "26", "", "20.00"], ["88312", "", "TC", "60.00"], ["17000", "50", "", "90.00"], ["88304", "26", "59", "15.00"]]
 +    want = {("99213", "", ""): 7200, ("88305", "26", ""): 2000, ("88312", "TC", ""): 6000}
-+    for heads in (["CPT", "Modifier 1", "Modifier 2", "Fee"], ["CPT", "Mod 1", "Mod 2", "Fee"]):
++    # (the first of them can stand below more rows than are looked at)
++    many = [[f"{11000 + k}", "", "", f"{50 + k / 4:.2f}"] for k in range(contracts.SEEN + 10)]
++    got = read_file(make([["CPT", "MOD1", "MOD2", "Fee"], *many, *rows]), "fees")
++    assert {key: fee for key, fee in got.fees.items() if key[0] in "99213 88305 88312"} == want and left(got) == {contracts.OTHER_MODIFIER: 2}
++    for heads in (["CPT", "Modifier 1", "Modifier 2", "Fee"], ["CPT", "Mod 1", "Mod 2", "Fee"], ["CPT", "MOD1", "MOD2", "Fee"], ["CPT", "Modifier1", "Modifier2", "Fee"]):
 +        got = read_file(make([heads, *rows]), "fees")
 +        assert got.fees == want and left(got) == {contracts.OTHER_MODIFIER: 2} and got.left[0]["rows"] == [5, 6]
 +        assert headed(got) == [("CPT", "code"), (f"{heads[1]}, {heads[2]}", "modifier"), ("Fee", "every")] and got.columns[1]["samples"] == ["26", "TC", "50"]
@@ -22904,6 +23063,15 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    (["CPT", "Tier 1", "Tier 2"], [[72, 70], [60, 58]]),
 +    (["CPT", "Fee", "Non-Facility", "Facility"], [[70, 72, 50], [58, 60, 40]]),
 +    (["CPT", dt.datetime(2025, 1, 1), dt.datetime(2026, 1, 1)], [[70, 72], [58, 60]]),
++    (["CPT", "Base Rate", "Adjusted Rate"], [[90, 99], [60, 66]]),
++    (["CPT", "Fee", "Fee after Withhold"], [[100, 98], [80, 78.4]]),
++    (["CPT", "Base Rate", "Rate Year 2"], [[100, 103], [80, 82.4]]),
++    (["CPT", "Rate - PCP", "Rate - Specialist"], [[80, 72], [66, 60]]),
++    (["CPT", "Commercial PPO Rate", "Medicare HMO Rate"], [[90, 72], [80, 60]]),
++    (["CPT", "RBRVS Allowable", "Contract Rate (110%)"], [[90, 99], [60, 66]]),
++    (["CPT", "Locality Fee", "115%"], [[90, 103.5], [60, 69]]),
++    (["CPT", "Plan Pays", "Total Allowed (Plan + Patient)"], [[72, 90], [48, 60]]),
++    (["CPT", "Insurance Rate", "Allowed incl. Member Share"], [[72, 90], [48, 60]]),
 +])
 +def test_two_columns_of_amounts_are_asked_about_unless_one_is_plainly_the_fee(heads, rows):
 +    """The old rate, a PA's or one part's fee was saved for every payment, and all that said so was "Not used" beside the other column."""
@@ -22915,6 +23083,19 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +        # and the person's word is taken for each of them
 +        for n in range(1, len(heads)):
 +            assert [*read_file(data, "fees", columns={"code": 0, "every": n}).fees.values()] == [round(r[n] * 100) for r in rows]
++
++
++def test_the_fee_at_a_percent_is_never_taken_for_the_one_it_is_a_percent_of():
++    """The adjusted fees stand under two lines of headings, and a new fee on some of the later rows alone: the ones beside them were taken."""
++    for got in both_ways([["", "Fee Schedule", "", "Locality Adjusted", ""], ["CPT", "Non-Facility", "Facility", "Non-Facility", "Facility"], ["99213", 90, 65, 86, 62], ["17000", 60, 45, 57, 43]]):
++        assert got.fees == {} and left(got) == {contracts.NOT_SURE: 2}
++    many = [[f"{11000 + k}", 50 + k / 4, ""] for k in range(contracts.SEEN + 10)]
++    for got in both_ways([["CPT", "Current Fee", "New Fee"], *many, ["99213", 70, 72]]):
++        assert got.fees == {} and left(got) == {contracts.NOT_SURE: len(many) + 1}
++    for got in both_ways([["CPT", "Current Fee", "New Fee"], *many, ["99213", 70, ""]]):
++        assert len(got.fees) == len(many) + 1 and left(got) == {}, "a column with nothing in it is no fee"
++    for got in both_ways([["CPT", "Fee", "Non-Office Fee"], ["99213", 90, 62.7], ["17000", 60, 41.8]]):
++        assert got.fees == a_fee("99213:90 17000:60 99213@facility:62.7 17000@facility:41.8"), "what is no office is a facility"
 +
 +
 +@pytest.mark.parametrize("heads, row, fee", [
@@ -23042,6 +23223,23 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +        assert got.fees == a_fee(IN_PLACES) and left(got) == {contracts.ABOVE: 1}
 +
 +
++def test_a_heading_is_found_below_a_long_title_and_above_a_long_note():
++    """The heading of this one names no column of codes, so it is looked for: among the fifty rows above the first fee."""
++    title, note = [[f"Line {n} of the letter"] for n in range(30)], [[f"Note {n}"] for n in range(12)]
++    for heads in (["CPT", "Non-Facility", "Facility"], ["Service", "Non-Facility", "Facility"]):
++        for got in both_ways([*title, heads, *note, *PLACED[1:]]):
++            assert got.fees == a_fee(IN_PLACES) and left(got) == {contracts.NO_CODE: 42} and headed(got)[1:] == [("Non-Facility", "office"), ("Facility", "facility")]
++
++
++def test_a_column_is_what_at_least_half_of_its_values_are():
++    for got in both_ways([["99213", 72], ["99214", "BR"]]):
++        assert got.fees == a_fee("99213:72") and left(got) == {contracts.NOT_A_NUMBER: 1}
++    for got in both_ways([["99213", 72], ["99214", "BR"], ["99215", "BR"]]):
++        assert got.fees == {} and headed(got) == [("Column 1", "code"), ("Column 2", "none")]
++    seen = contracts._Seen(contracts._Part([(1, ["99213", 72]), (2, ["Local", 60, "17000"])]))
++    assert (seen.codes(0), seen.money(1)) == (1, 2)
++
++
 +def test_a_title_says_where_the_fees_below_it_hold_and_for_which_plans():
 +    one, two = [["CPT", "Fee"], ["99213", 72], ["17000", 60]], [["99213", 50], ["17110", 70]]
 +    want = a_fee("99213@office:72 17000@office:60 99213@facility:50 17110@facility:70")
@@ -23079,7 +23277,7 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +
 +@pytest.mark.parametrize("rows, fees, out", [
 +    ([["CPT", "Fee"], ["99202-99205", 80], ["99211 - 99212", 40], ["99202-05", 80], ["99213, 99214", 72], ["99213\n99214", 72], ["17000", 60]], "17000:60", 5),
-+    ([["99211 - 99215", 70], ["17000", 60], ["17110", 90]], "17000:60 17110:90", 1),
++    ([["99211 - 99215", 70], ["17000", 60], ["17110", 90]], "17000:60 17110:90", 1), ([["99211 to 99215", "BR"], ["17000", 60], ["17110", 90]], "17000:60 17110:90", 1),
 +    ([["CPT From", "CPT To", "Rate"], ["99202", "99205", 80], ["17000", "17000", 60]], "17000:60", 1),
 +])
 +def test_a_row_for_several_codes_is_left_out_and_counted(rows, fees, out):
@@ -23103,8 +23301,53 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +        assert got.fees == a_fee("99213@office:72") and left(got) == {contracts.OTHER_PLACE: 1}
 +
 +
++@pytest.mark.parametrize("heads, rows, fees, out", [
++    (["CPT", "Specialty", "Fee"], [["99213", "Dermatology", 72], ["99213", "Internal Medicine", 80], ["99204", "Internal Medicine", 150], ["17000", "Dermatology", 60], ["17110", "", 90]],
++     "99213:72 17000:60 17110:90", {"FOR_SOME": 2}),
++    (["CPT", "Provider Type", "Fee"], [["99213", "MD", 72], ["99213", "NP/PA", 61.2], ["17000", "Physician", 60], ["11102", "PA", 38]], "99213:72 17000:60", {"FOR_SOME": 2}),
++    (["CPT", "Provider Type", "Fee"], [["99213", "", 72], ["11102", "Physician Assistant", 38], ["17000", "MD/DO/NP/PA", 60], ["17110", "All providers", 90]],
++     "99213:72 17000:60 17110:90", {"FOR_SOME": 1}),
++    (["CPT", "Provider Type", "Fee"], [["99213", "PA", 61.2], ["17000", "PA", 51]], "", {"FOR_SOME": 2}),
++    # (PA is a state too; a code with one fee in each of them has it everywhere)
++    (["CPT", "State", "Fee"], [["99213", "KY", 72], ["17000", "PA", 60], ["11102", "KY", 45], ["11102", "PA", 45]], "11102:45", {"FOR_SOME": 2}),
++    (["CPT", "State", "Fee"], [["99213", "KY", 72], ["17000", "KY", 60]], "99213:72 17000:60", {}),
++    (["CPT", "Locality", "Fee"], [["99213", 0, 72], ["17000", 5, 60]], "", {"FOR_SOME": 2}),
++    (["CPT", "Product", "Fee"], [["99213", "Commercial", 90], ["17000", "Commercial", 70], ["11102", "Medicare Advantage", 38]], "", {"FOR_SOME": 3}),
++    (["CPT", "Plan ID", "Fee"], [["99213", "P-1", 90], ["17000", "P-2", 70]], "", {"FOR_SOME": 2}),
++    (["CPT", "Product", "Fee"], [["99213", "", 90], ["99213", "Medicare Advantage", 72], ["17000", "", 70]], "17000:70", {"TWO_FEES": 2}),
++    (["CPT", "Effective", "Expires", "Fee"], [["99213", "1/1/2026", "", 72], ["17000", "1/1/2025", "12/31/2025", 58]], "99213:72", {"FOR_SOME": 1}),
++    (["CPT", "Term Date", "Fee"], [["99213", "12/31/9999", 72], ["17000", "2025-12-31", 58], ["17110", 20251231, 88], ["11102", int("9999" + "1231"), 45]], "99213:72 11102:45", {"FOR_SOME": 2}),
++    (["CPT", "End Date", "Fee"], [["99213", "12/31/2026", 72], ["17000", "12/31/2026", 58]], "99213:72 17000:58", {}),
++    # (what tells no two rows apart, and what is another number, says nothing)
++    (["CPT", "Physician RVU", "Provider Charge", "Fee"], [["99213", 1.3, 160, 72], ["17000", 0.61, 120, 60]], "99213:72 17000:60", {}),
++    (["HCPCS", "Product NDC", "Product Name", "Fee"], [["J3301", "ABC-12", "Kenalog", 1.9], ["J1100", "DEF-34", "Dexamethasone", 0.15]], "J3301:1.9 J1100:0.15", {}),
++    (["HCPCS", "Specialty Drug", "Special Notes", "Fee"], [["J3301", "N", "Per dose", 1.9], ["J1100", "Y", "", 0.15]], "J3301:1.9 J1100:0.15", {}),
++])
++def test_a_fee_for_some_only_is_not_the_contracts(heads, rows, fees, out):
++    """A PA's fee, another specialty's, another state's, or last year's: where the code had no other row, it was held against every payment."""
++    for got in both_ways([heads, *rows]):
++        assert got.fees == a_fee(fees) and left(got) == {getattr(contracts, why): n for why, n in out.items()}
++
++
++def test_a_day_of_a_workbook_ends_a_fee_too():
++    got = read_file(workbook({"Fees": [["CPT", "End Date", "Fee"], ["99213", dt.datetime(2026, 12, 31), 72], ["17000", dt.datetime(2025, 12, 31), 58]]}), "fees.xlsx")
++    assert got.fees == a_fee("99213:72") and left(got) == {contracts.FOR_SOME: 1}
++
++
 +def test_what_another_cell_says_of_the_fee():
 +    """The fee of one part is never the whole service's, and 45 percent of a charge is no 45 dollars."""
++    for heads in (["CPT", "Component", "Fee"], ["CPT", "Type", "Fee"], ["CPT", "Billing", "Fee"]):
++        for got in both_ways([heads, ["88305", "Global", 72], ["88312", "Prof", 27]]):
++            assert got.fees == a_fee("88305:72 88312-26:27") and left(got) == {}
++    for got in both_ways([["CPT", "Billing", "Fee"], ["88305", "G", 72], ["88312", "P", 27], ["88304", "T", 20]]):
++        assert got.fees == a_fee("88305:72") and left(got) == {contracts.A_PART: 2}
++    for got in both_ways([["CPT", "Mod", "Billing", "Fee"], ["88305", "", "G", 72], ["88312", "26", "P", 27], ["88304", "", "T", 20]]):
++        assert got.fees == a_fee("88305:72 88312-26:27") and left(got) == {contracts.A_PART: 1}, "the modifier says it as well"
++    for how in ("Percent", "PCT", "%", "POC", "percentage"):
++        for got in both_ways([["CPT", "Rate", "Rate Type"], ["99213", 72, "Flat"], ["J3301", 45, how]]):
++            assert got.fees == a_fee("99213:72") and left(got) == {contracts.A_PERCENT: 1}
++    for got in both_ways([["HCPCS", "Billing Units", "Fee"], ["J3301", 1, 1.9], ["J1100", 10, 1.5]]):
++        assert got.fees == a_fee("J3301:1.9") and left(got) == {contracts.SEVERAL_UNITS: 1}
 +    for got in both_ways([["CPT", "Component", "Fee"], ["88305", "Global", 72], ["88305", "Professional", 38.5], ["88305", "Technical", 33.5], ["88312", "Professional", 25]]):
 +        assert got.fees == a_fee("88305:72 88305-26:38.5 88305-TC:33.5 88312-26:25") and left(got) == {}
 +    for got in both_ways([["CPT", "Description", "Fee"], ["88305", "Tissue exam, professional component", 38.5], ["88312", "Special stains (TC)", 33.5], ["99213", "Office visit", 72]]):
@@ -23124,11 +23367,11 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +
 +@pytest.mark.parametrize("above", [
 +    ["Conversion factor: 38.50", "Code Description Fee"], ["Office visits and more"], ["Facility: Invented Dermatology"], ["Telephone and facsimile", "Code Fee"],
-+    ["Fees hold in the office and in a facility.", "CPT Description Rate"], ["Our office manager", "CPT Rate"],
++    ["Fees hold in the office and in a facility.", "CPT Description Rate"], ["Our office manager", "CPT Rate"], ["Professional Fee Schedule", "CPT Description Rate"],
 +])
 +def test_a_sentence_above_the_fees_says_no_place(above):
 +    """"Conversion factor" holds the letters "fac": every fee of such a file was a facility's alone, and no payment of an office had one."""
-+    for got in lines_read(*above, "99213 Established patient $72.00", "Office visits", "17000 Destruction $60.00", "Facility services 2 of 3"):
++    for got in lines_read(*above, "99213 Established patient $72.00", "Office visits", "Technical component charges", "17000 Destruction $60.00", "Facility services 2 of 3"):
 +        assert got.fees == a_fee("99213:72 17000:60") and set(left(got)) == {contracts.NO_CODE}
 +
 +
@@ -23179,6 +23422,8 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    for got in lines_read("99202 - 99205 New patient visits $80.00", "99211 99212 $40.00", "Visits 99213-99215 $90.00", "17000 First lesion 60.00, each additional 5.00", "17110 Destruction $90.00",
 +                          "11102 Biopsy $45.00"):
 +        assert got.fees == a_fee("17110:90 11102:45") and left(got) == {contracts.SEVERAL: 3, contracts.OTHER_COUNT: 1}
++    for got in lines_read("CPT Non-Facility Facility", "99213 72.00 50.00", "17000 60.00 40.00", "17003 5.00 each, up to 14 3.00", "11102 45.00 30.00 less half for the second"):
++        assert got.fees == a_fee(IN_PLACES) and left(got) == {contracts.NO_CODE: 1, contracts.OTHER_COUNT: 2}
 +
 +
 +def test_whole_dollars_and_decimal_commas():
@@ -23207,6 +23452,48 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +                    "99214 Office visit BR\nPage 1 of 2\n17000 Destruction $ 45.00\n")
 +    assert got.fees == {("99213", "", ""): 7200, ("11102", "26", ""): 4510, ("88305", "TC", ""): 103000, ("J3301", "", ""): 850, ("17000", "", ""): 4500}
 +    assert left(got) == {contracts.NO_CODE: 3, contracts.NO_AMOUNT: 1} and [c["column"] for c in got.columns] == ["code", "modifier", "every"]
++
++
++def test_a_number_in_whole_dollars_beside_the_amounts_is_another_fee():
++    """Two years of which one is in whole dollars: the other one was read as the fee, whichever year it was."""
++    for lines in (["CPT Description 2025 2026", "99213 Office visit 70 72.25", "99214 Office visit 100 104.25", "17000 Destruction 58.5 60.25", "17110 Destruction 85 88.75"],
++                  ["CPT Description PPO Exchange", "99213 Office visit 72.25 57", "17000 Destruction 60.25 48", "17110 Destruction 90.50 72"]):
++        for got in lines_read(*lines):
++            assert got.fees == {} and set(left(got)) <= {contracts.NOT_SURE, contracts.NO_CODE, contracts.OTHER_COUNT}
++    for got in lines_read("HCPCS Description Rate", "J3301 Triamcinolone 1.90 10 mg", "J1100 Dexamethasone 0.15 1 mg", "J0585 Botulinum toxin 6.15 1 unit"):
++        assert contracts.NOT_SURE not in left(got) and got.fees.get(("J3301", "", "")) in (None, 190), "a strength behind the amount is no fee"
++    for got in lines_read("HCPCS Description Units Rate", "J3301 Triamcinolone 10 mg 1 1.90", "J1100 Dexamethasone 1 mg 1 0.15", "17004 Destruction 15 or more lesions 160.00"):
++        assert got.fees == a_fee("J3301:1.9 J1100:0.15 17004:160"), "a count, and a number of the words"
++
++
++@pytest.mark.parametrize("heading, lines", [
++    ("CPT Description RVU Fee", ["99213 Office visit 2.61 72", "17000 Destruction 1.53 60", "17110 Destruction 3.10 90"]),
++    ("CPT Total RVU", ["99213 2.61", "17000 1.53"]), ("CPT GPCI Fee", ["99213 0.98 72", "17000 0.98 60"]), ("CPT Conversion Factor", ["99213 36.50", "17000 36.50"]),
++    ("CPT Pct Fee", ["99213 1.10 72", "17000 1.10 60"]), ("CPT Description Copay", ["99213 Office visit 20.00", "17000 Destruction 20.00"]),
++])
++def test_a_number_that_looks_like_an_amount_is_no_fee(heading, lines):
++    """99213 was held to its $2.61: the relative value units stood before a fee in whole dollars. The person is asked."""
++    for got in lines_read(heading, *lines):
++        assert got.fees == {} and left(got) == {contracts.NOT_SURE: len(lines), contracts.NO_CODE: 1}
++
++
++def test_a_count_alone_behind_a_code_is_no_fee():
++    for got in lines_read("CPT Fee Units", "99213 72.00 1", "17000 60.00 1", "99214 1", "17110 90.00 1"):
++        assert got.fees == a_fee("99213:72 17000:60 17110:90") and left(got) == {contracts.NO_CENTS: 1, contracts.NO_CODE: 1}
++
++
++def test_words_beside_the_amount_of_a_line():
++    """Behind the amount on half of the lines or fewer they say that it is another thing there; a part's name right before it is no whole fee."""
++    for got in lines_read("CPT Description Fee", "99213 Visit 72.00", "17000 Destruction 60.00", "17110 Destruction 90.00 per visit", "11102 Biopsy 45.00 each"):
++        assert got.fees == a_fee("99213:72 17000:60") and left(got)[contracts.OTHER_COUNT] == 2
++    for got in lines_read("CPT Description Fee", "88312 Special stains Professional 27.00", "88304 Tissue exam Tech 20.00", "G2012 Call by a qualified health care professional 14.50",
++                          "98970 Online service by a qualified professional 12.50", "98971 Service by another medical professional 24.50"):
++        assert got.fees == a_fee("G2012:14.5 98970:12.5 98971:24.5") and left(got)[contracts.A_PART] == 2
++
++
++def test_a_row_or_two_above_the_first_heading_are_no_fees():
++    for got in both_ways([["Example: 99213", 70], ["99214", 100], ["CPT", "Fee"], ["99213", 72], ["17000", 60]]):
++        assert got.fees == a_fee("99213:72 17000:60") and contracts.ABOVE in left(got)
 +
 +
 +def test_a_comma_after_the_modifier_does_not_make_a_line_the_whole_services():
@@ -23292,10 +23579,10 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +
 +
 +def test_a_workbook_by_the_sheet_named_else_the_first_that_holds_a_fee():
-+    book = workbook({"Read me": [["These are invented fees"], ["Page", "What"]], "Office": [["CPT", "Mod", "Fee"], [99213, None, 72.5], [88305.0, 26, "$20.00"], ["J3301", None, 0]],
++    book = workbook({"Read me": [["These are invented fees"], ["Page", "What"]], "Prices": [["CPT", "Mod", "Fee"], [99213, None, 72.5], [88305.0, 26, "$20.00"], ["J3301", None, 0]],
 +                     "Facility": [["CPT", "Fac Fee"], [99213, 50]]})
 +    got = read_file(book, "fees.xlsx")
-+    assert got.fees == {("99213", "", ""): 7250, ("88305", "26", ""): 2000} and got.sheets == ("Read me", "Office", "Facility") and got.sheet == "Office" and left(got) == {contracts.ZERO: 1}
++    assert got.fees == {("99213", "", ""): 7250, ("88305", "26", ""): 2000} and got.sheets == ("Read me", "Prices", "Facility") and got.sheet == "Prices" and left(got) == {contracts.ZERO: 1}
 +    got = read_file(book, "fees.xlsx", sheet="Facility")
 +    assert got.fees == {("99213", "", "facility"): 5000} and got.sheet == "Facility"
 +    assert read_file(book, "fees.xlsx", sheet="Read me").fees == {}, "the person's word, though it holds none"
@@ -23304,6 +23591,27 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    assert str(said.value) == contracts.NO_SHEET
 +    empty = read_file(workbook({"One": []}), "fees.xlsx")
 +    assert (empty.rows_n, empty.fees, empty.columns) == (0, {}, [])
++
++
++@pytest.mark.parametrize("one, other", [("Office", "Facility"), ("POS 11", "POS 22"), ("Office Rates", "Hospital Rates"), ("Non-Facility", "Facility"), ("Facility", "Office")])
++def test_a_sheet_beside_the_other_places_is_for_its_own_place(one, other):
++    """The office's fees were held against the visits at the facility too."""
++    book = workbook({one: [["CPT", "Fee"], ["99213", 72]], other: [["CPT", "Fee"], ["99213", 50]]})
++    got = read_file(book, "fees.xlsx")
++    assert got.sheet == one and got.fees == {} and left(got) == {contracts.ONE_PLACE: 1}
++    assert read_file(workbook({"Office": [["CPT", "Fee"], ["99213", 72]], "Summary": [["Fees"]]}), "fees.xlsx").fees == a_fee("99213:72"), "the name of an office"
++
++
++def test_a_hidden_sheet_is_read_only_where_it_is_named():
++    """Last year's fees, hidden in front of this year's."""
++    import openpyxl
++    book = openpyxl.load_workbook(io.BytesIO(workbook({"2025": [["CPT", "Fee"], ["99213", 70]], "2026": [["CPT", "Fee"], ["99213", 72]]})))
++    book["2025"].sheet_state = "hidden"
++    out = io.BytesIO()
++    book.save(out)
++    got = read_file(out.getvalue(), "fees.xlsx")
++    assert (got.sheet, got.fees, got.sheets) == ("2026", a_fee("99213:72"), ("2025", "2026"))
++    assert read_file(out.getvalue(), "fees.xlsx", sheet="2025").fees == a_fee("99213:70")
 +
 +
 +def test_a_formula_is_never_worked_out():
@@ -23383,7 +23691,7 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    start = time.process_time()
 +    assert len(read_file(as_csv(rows).encode()).fees) == contracts.MAX_ROWS and time.process_time() - start < 10
 +    with pytest.raises(CannotSave) as said:
-+        read_file(workbook({"Fees": rows + [["99999", 1]]}))
++        read_file(workbook({"Fees": rows + [["99998", 1]]}))
 +    assert str(said.value) == contracts.TOO_MANY
 +
 +
@@ -23446,7 +23754,8 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    "NOT_SURE": "Two columns could be the fee", "ONE_PLACE": "names one place of service alone", "WHOSE_FEES": "fees for different plans under titles of their own",
 +    "OTHER_TABLE": "in another table whose columns are not sure", "OTHER_PLANS": "under a title for other plans", "ABOVE": "above the headings of the fees",
 +    "NO_AMOUNT": "it is missing", "ZERO": "missing, zero", "BELOW_ZERO": "below zero", "NOT_A_NUMBER": "no number", "NO_CENTS": "a number without cents",
-+    "TOO_MUCH": f"over ${contracts.MAX_CENTS // 100:,}", "TWO_FEES": "with two fees", "OTHER_COUNT": "another number of amounts or columns"}
++    "TOO_MUCH": f"over ${contracts.MAX_CENTS // 100:,}", "TWO_FEES": "with two fees",
++    "FOR_SOME": "gives the fee to some only", "SEVERAL_UNITS": "for several units", "OTHER_COUNT": "another number of amounts or columns"}
 +
 +
 +def test_the_guide_tells_every_reason_a_row_of_a_file_gives_no_fee():
@@ -23474,7 +23783,8 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    ("2025 rate", True), ("PA rate", True), ("Professional fee", True), ("X", True)])
 +def test_what_beside_the_fee_makes_the_page_ask_is_as_the_guides_say(beside, asks):
 +    """docs/OPERATIONS.md and docs/TROUBLESHOOTING.md say which columns can stay beside the fees, and which make the page ask for the right one."""
-+    got = contracts.read_fees(None, f"Code,2026 rate,{beside}\n99213,100.00,45.00\n99214,140.00,60.00\n", None, {})
++    one, two = ("Visit", "Long visit") if beside == "Description" else ("45.00", "60.00")
++    got = contracts.read_fees(None, f"Code,2026 rate,{beside}\n99213,100.00,{one}\n99214,140.00,{two}\n", None, {})
 +    assert (got.fees == {}, [x["why"] for x in got.left]) == ((True, [contracts.NOT_SURE]) if asks else (False, []))
 +
 +
@@ -23489,7 +23799,7 @@ index 0000000000000000000000000000000000000000..f0439529c5c6600a69022d8ae0cd0af7
 +    assert [pct for pct in range(40, 61) if contracts.second(80 * pct, bare, "2026", fee, None, 1)] == list(range(low, high + 1))
 diff --git a/tests/test_contracts_answers.py b/tests/test_contracts_answers.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..359e9fe27c956b11d5696a13a16a36b9cd5c6d54
+index 0000000000000000000000000000000000000000..df18115e979e5bd0c915f5d68b14b4a57ad97e40
 --- /dev/null
 +++ b/tests/test_contracts_answers.py
 @@ -0,0 +1,315 @@
@@ -23788,7 +24098,7 @@ index 0000000000000000000000000000000000000000..359e9fe27c956b11d5696a13a16a36b9
 +    more = contracts.WITHOUT_MAX + 3
 +    for i in range(more):
 +        paid(conn, "humana", str(20000 + i), 10 ** 6 + i, "2026-05-05")
-+    got = one(conn, give(conn, whom("humana", "plan"), {"99999": 100}))
++    got = one(conn, give(conn, whom("humana", "plan"), {"99998": 100}))
 +    assert got["without_n"] > more and got["nowhere_n"] == got["without_n"] and len(got["without"]) == contracts.WITHOUT_MAX
 +    assert [r["code"] for r in got["without"]] == [str(20000 + i) for i in reversed(range(3, more))], "the most allowed first"
 +
@@ -23810,7 +24120,7 @@ index 0000000000000000000000000000000000000000..359e9fe27c956b11d5696a13a16a36b9
 +    assert (got["plan"]["at_charge_n"], got["plan"]["compared_codes"]) == (0, 1)
 diff --git a/tests/test_contracts_api.py b/tests/test_contracts_api.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e2478d81a1910ea04c54ee22bcf16a233a014e5
+index 0000000000000000000000000000000000000000..67d3b6ae8570ac24f06be254b0783d31ecfcdd58
 --- /dev/null
 +++ b/tests/test_contracts_api.py
 @@ -0,0 +1,310 @@
@@ -23929,7 +24239,7 @@ index 0000000000000000000000000000000000000000..8e2478d81a1910ea04c54ee22bcf16a2
 +    """Ten megabytes and one byte is refused with a sentence, not with the server's own error; a long text is read."""
 +    r = form(site, "read", text=None, file=("fees.csv", b"99213,72\n" * (contracts.MAX_BYTES // 9 + 1), "text/csv"))
 +    assert (r.status_code, r.json()["detail"]) == (400, contracts.TOO_LARGE)
-+    r = form(site, "read", text="".join(f"{10000 + i} Invented service {i} {i % 900 + 1}.00\n" for i in range(20_000)))
++    r = form(site, "read", text="".join(f"{10000 + i} Service {i} as invented {i % 900 + 1}.00\n" for i in range(20_000)))
 +    assert r.status_code == 200 and r.json()["fees_n"] == 20_000
 +    r = form(site, "read", text="99213 Visit 72.00\n" + "Invented words of a page\n" * 45_000)
 +    assert r.status_code == 200 and (r.json()["fees_n"], r.json()["rows_n"]) == (1, 45_001), "over a megabyte"
@@ -24241,10 +24551,10 @@ index 0000000000000000000000000000000000000000..133f233f144dfce3cd874fa20b7e09af
 +            "the same one comes back as you left it, and is not mailed again.") in page
 diff --git a/tests/test_ema_allowed_amount.py b/tests/test_ema_allowed_amount.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..37e0febb89ef2ebecc20d358107f5a3259dc5412
+index 0000000000000000000000000000000000000000..50fef965143031b24a6cf7635c722844d0fa0101
 --- /dev/null
 +++ b/tests/test_ema_allowed_amount.py
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,313 @@
 +"""
 +What a payer allowed on a claim line, as EMA's Production report shows it (ema_lines.allowed), and who reads it.
 +
@@ -24350,6 +24660,8 @@ index 0000000000000000000000000000000000000000..37e0febb89ef2ebecc20d358107f5a32
 +    # taken back and answered again for $0.00 on one day (all of it to the deductible): the new answer stands
 +    "answered again to the deductible": (lambda n: [charge(n)] + answer(n, 100, 80) + answer(n, -100, -80, posted=MAY, check="CHECK88002")
 +                                         + [pay(n, "CHECK88002", 0, svc=SVC, posted=MAY, allowed=100)], 100),
++    "answered again to the deductible for more": (lambda n: [charge(n)] + answer(n, 90, 45) + answer(n, -90, -45, posted=MAY, check="CHECK88002")
++                                                  + [pay(n, "CHECK88002", 0, svc=SVC, posted=MAY, allowed=100)], 100),
 +    # nothing allowed anywhere
 +    "no amount": (lambda n: [charge(n), pay(n, "CHECK88001", 80, svc=SVC, posted=APRIL)], None),
 +}
@@ -24571,10 +24883,10 @@ index 9e5fd144db7a4559703117c454336484c27fe4cd..e124aeda89dcf0dda7c5bcdbdd893b3e
      for col in ("written_off_source", "written_off_kind", "written_off_when", "ema_link", "ema_status", "ema_status_src", "ema_as_of",
 diff --git a/tests/test_insurer_center.py b/tests/test_insurer_center.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6584d1162929561e6e046094b1198c5b926f9c9e
+index 0000000000000000000000000000000000000000..95ee2c8425e817f3b4c0ac3ed7cd387ff321e9ef
 --- /dev/null
 +++ b/tests/test_insurer_center.py
-@@ -0,0 +1,961 @@
+@@ -0,0 +1,969 @@
 +"""The surgery center's own fees (remitwatch/insurer_center.py): its prices by insurer and code against Medicare's surgery center fees, and
 +what EMA shows open on its bills. Everything is from EMA's books, planted here: every patient, amount and day is invented."""
 +from __future__ import annotations
@@ -24895,6 +25207,7 @@ index 0000000000000000000000000000000000000000..6584d1162929561e6e046094b1198c5b
 +    assert once([("d", 400_00, 450_00, 1), ("e", 400_00, 450_00, 1)], 2, 3000_00, 0) == 900_00, "two units paid on two days"
 +    assert once([("d", 400_00, 450_00, 1), ("e", 400_00, 450_00, 1)], 1, 3000_00, 0) == 450_00
 +    assert once([("d", 400_00, 1600_00, 1), ("e", 400_00, 1600_00, 1)], 2, 3000_00, 0) == 1600_00, "added up, they are over the charge"
++    assert once([("d", 100_00, 120_00, 1), ("e", 20_00, 120_00, 1)], 100, 400_00, 0) == 120_00, "100 units of a drug in two payments"
 +    assert once([("d", 720_00, 900_00, 1)], 1, 3000_00, 0) == 900_00 and once([("d", 720_00, 900_00, 1)], 1, 0, 0) is None
 +    books.bills("Aetna", range(12), (FLAP, 900_00, {"pays": [(2700_00, 720_00, 3)]}))
 +    assert _code(_of(books.answer(), "Aetna"), FLAP)["price_cents"] == 900_00
@@ -25041,8 +25354,10 @@ index 0000000000000000000000000000000000000000..6584d1162929561e6e046094b1198c5b
 +    assert (row["price_cents"], row["pct"], row["against_cents"], row["note"]) == (200_00, None, None, im.NOTES["band"])
 +
 +
-+def test_at_medicares_fee_exactly_nobody_is_under_or_over_it(books):
-+    books.bills("Aetna", range(12), (FLAP, fee(FLAP)))
++@pytest.mark.parametrize("off", [0, -3_00, 3_00])
++def test_at_medicares_fee_nobody_is_under_or_over_it(books, off):
++    """Nor $3 away from $1,113.17, which the page shows as 100%: such an insurer was named as the furthest under it."""
++    books.bills("Aetna", range(12), (FLAP, fee(FLAP) + off))
 +    assert books.answer()["lead"] == {"compared": 1, "under": None, "over": None}
 +
 +
@@ -25058,13 +25373,16 @@ index 0000000000000000000000000000000000000000..6584d1162929561e6e046094b1198c5b
 +    assert under["pct"] == round(paid / (paid + less + over), 4) == 0.8594
 +
 +
-+@pytest.mark.parametrize("pins, side", [(9, "under"), (10, "over"), (30, "over")])
++@pytest.mark.parametrize("pins, side", [(8, "under"), (10, None), (30, "over")])
 +def test_only_an_insurer_under_the_fee_over_all_its_codes_is_named_as_under_it(books, pins, side):
-+    """Its flaps are $213.17 under the fee each, and the other code brings more than the fee: from the tenth on it is not under it."""
++    """Its flaps are $213.17 under the fee each, and the other code brings more than the fee: from the tenth on it is not under it (then at 100%)."""
 +    pin = center.asc_fee("2026", PLAIN)[0]
 +    books.bills("Aetna", range(12), (FLAP, 900_00))
 +    books.bills("Aetna", range(12, 12 + pins), (PLAIN, pin + 260_00))
 +    lead = books.answer()["lead"]
++    if side is None:
++        assert lead == {"compared": 1, "under": None, "over": None}
++        return
 +    assert lead[side]["below_cents"] == 12 * 213_17 and lead[side]["above_cents"] == -pins * 260_00
 +    assert lead["over" if side == "under" else "under"] is None and (lead[side]["pct"] < 1) is (side == "under")
 +
@@ -25451,6 +25769,8 @@ index 0000000000000000000000000000000000000000..6584d1162929561e6e046094b1198c5b
 +    "small_ones_under": [("Aetna", 12, (FLAP, 1500_00)), ("Cigna", 8, (FLAP, 700_00)), ("Humana", 8, (FLAP, 700_00))],
 +    "small_ones_over": [("Aetna", 12, (FLAP, 1500_00)), ("Cigna", 8, (FLAP, 1400_00)), ("Humana", 8, (FLAP, 1400_00))],
 +    "at_the_fee": [("Aetna", 12, (FLAP, 1113_17))],
++    "at_the_fee_but_for_a_rounding": [("Aetna", 12, (FLAP, 1110_00))],
++    "over_it_with_a_code_under_it": [("Aetna", 20, (FLAP, 700_00)), ("Aetna", 20, (PLAIN, 2600_00))],
 +    "nobody_to_negotiate_with": [("Medicare IN (WPS J8)", 12, (FLAP, 1100_00))],
 +    "only_small_ones": [("Medicare IN (WPS J8)", 12, (FLAP, 1100_00)), ("Cigna", 8, (FLAP, 700_00)), ("Humana", 8, (FLAP, 700_00))],
 +    "a_mixed_row": [("Medicare IN (WPS J8)", 12, (FLAP, 1100_00)), ("Cigna", 8, (FLAP, 700_00)), ("Tricare", 3, (FLAP, 700_00))],
@@ -25524,7 +25844,7 @@ index 0000000000000000000000000000000000000000..6584d1162929561e6e046094b1198c5b
 +                       capture_output=True, text=True, timeout=300)
 +    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
 +    out = json.loads(r.stdout)
-+    assert out["checks"] == 40 and out["wrong"] == {}
++    assert out["checks"] == 42 and out["wrong"] == {}
 +
 +
 +def test_the_pages_words_are_the_rules_own():
@@ -25854,10 +26174,10 @@ index 6e7bba9e7899b73bb7b735bc31340fc36b2ad7de..e3fd957e16452f46dc18b903df111686
      plan = m.plan("mine")
 diff --git a/tests/test_insurer_moves.py b/tests/test_insurer_moves.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb46ef00eff2fc2a4f98e245ba29b8b63ab8fce0
+index 0000000000000000000000000000000000000000..3debe042259693d63edb0fa216fb34ca028edd33
 --- /dev/null
 +++ b/tests/test_insurer_moves.py
-@@ -0,0 +1,1243 @@
+@@ -0,0 +1,1265 @@
 +"""Prices that moved and plans that are new (remitwatch/insurer_moves.py, and what the map's rows, its answers and its page say of a
 +price that changed inside a year).
 +
@@ -26587,6 +26907,14 @@ index 0000000000000000000000000000000000000000..fb46ef00eff2fc2a4f98e245ba29b8b6
 +    assert (row["units"], row["allowed_cents"], row["gain_cents"]) == (12, 12 * 5800, 12 * (FEE - 5800))
 +
 +
++def test_the_year_befores_price_goes_on_showing_where_the_plan_was_paid_it(w):
++    """As above, but three of MAPLE's visits were of 2025 and paid the list's $72.00: it was MAPLE's price then, and twelve payments are too few to say another."""
++    staff(w)
++    came(w, (900, 30, "2025-03-03", "72.00", OAK), (950, 3, "2025-03-04", "72.00", MAPLE), (1000, 40, "2026-01-05", "72.00", OAK), (1200, 12, "2026-03-02", "58.00", MAPLE))
++    run(w)
++    assert told(w, SMALL) == (7200, "list", 33, None, None) and cell(w, SMALL, code="99213")["price_year"] == "2025"
++
++
 +def test_a_plan_with_no_payment_before_its_list_moved_is_told_no_change(w):
 +    """MAPLE's six visits are all since August, at $65.00. Its price list moved in July, but on 18 payments since it has no price that counts:
 +    MAPLE's price is what its own say, and nobody ever paid it $72.00."""
@@ -26693,6 +27021,20 @@ index 0000000000000000000000000000000000000000..fb46ef00eff2fc2a4f98e245ba29b8b6
 +
 +
 +WART = {"code": "17110", "charge": "300.00"}            # insurers pay about half of its price where another procedure was done that day
++
++
++def test_second_procedures_do_not_say_whose_price_moved(w):
++    """A wart at $100.00 until June. Since July three at $80.00 are of Doctor One, and of plan OAK, who were paid the old price; so are three second
++    procedures of the day at half of it, and ten more are Doctor Two's, or of MAPLE, which began then. The price moved: those thirteen say nothing."""
++    staff(w)
++    types(w, (DOC2, "127.80", DR, 70))
++    for payer, at, before, new in ((ANTHEM, 1000, {}, TWO), (UNITED, 2000, OAK, MAPLE)):
++        came(w, (at, 40, "2026-01-05", "100.00", WART | before | {"every": 4}), (at + 100, 3, "2026-07-06", "80.00", WART | before | {"every": 14}),
++             (at + 200, 3, "2026-07-07", "40.00", WART | before | {"second": True}), (at + 300, 10, "2026-07-08", "40.00", WART | new | {"second": True}), payer=payer)
++    came(w, (2500, 12, "2026-02-02", "100.00", WART | {"cls": "ELDER PPO"}), payer=UNITED)
++    run(w)
++    assert told(w, code="17110") == (8000, "few", 3, "2026-07", 10000)
++    assert told(w, "UnitedHealth commercial PPO (ELDER PPO)", code="17110") == (None, "none", 0, "2026-07", 10000)
 +
 +
 +@pytest.mark.parametrize("known", [True, False])
@@ -27373,10 +27715,10 @@ index 0000000000000000000000000000000000000000..a6729cf717a89d98066456fa6610c46d
 +    assert got["checks"] == 9
 diff --git a/tests/test_insurer_signs.py b/tests/test_insurer_signs.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5fa546a30b2e68f38b2af2238926c17957a1a8a
+index 0000000000000000000000000000000000000000..317023530fc2599be11559fcc27852e148f24b77
 --- /dev/null
 +++ b/tests/test_insurer_signs.py
-@@ -0,0 +1,1650 @@
+@@ -0,0 +1,1663 @@
 +"""The signs that a clinician is not set up with a plan (remitwatch/insurer_signs.py): what counts as one and what never does, what was
 +paid later or since, the state each gets, the share patients pay, what the worklist already has of it, and the two answers of the page.
 +
@@ -28727,6 +29069,19 @@ index 0000000000000000000000000000000000000000..d5fa546a30b2e68f38b2af2238926c17
 +    assert {(s["who"], s["lines"]) for s in signs(w)} == {(DOC2, 3), (NP, 3)} and left(w) == {}
 +
 +
++def test_a_plan_that_never_paid_the_practice_anything_has_no_rule_of_its_own(w):
++    """It refuses every visit of three clinicians for their type: it can have the whole practice wrong, which is worth one call. A payment to the
++    surgery center says nothing of them."""
++    office(w)
++    w.remit(each(200, ONE, TWO, NURSE, n=5), LATE, *UNITED)
++    w.remit([visit(230, *FULL, **ONE).replace(f"CLP*{pcn(230)}", "CLP*FAB01ABCDEC01")], LATE, *UNITED)
++    run(w)
++    assert {(s["plan"], s["who"], s["lines"]) for s in signs(w)} == {("UnitedHealth commercial PPO", who, 5) for who in (DOC, DOC2, NP)} and left(w) == {}
++    w.remit([visit(240, *FULL, **ONE)], LATE, *UNITED)
++    run(w)
++    assert signs(w) == [] and left(w) == {"rule": (15, 15 * 6000)}, "one visit paid: the service is what it does not pay"
++
++
 +def test_each_plan_has_rules_of_its_own(w):
 +    """Refused by one plan for one clinician and by another for the next, and paid by a third: nothing one plan says is another's rule."""
 +    office(w)
@@ -29138,10 +29493,10 @@ index 0000000000000000000000000000000000000000..a656822ecada22ca94ab7150f895a158
 +    assert index.index("/static/insurers.js") < index.index("/static/rates.js") < index.index("/static/chat.js")      # it adds itself to that page's tables
 diff --git a/tests/test_price_alerts.py b/tests/test_price_alerts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..717043823f861392fa076ac681d7821332a88521
+index 0000000000000000000000000000000000000000..24fa68796faf715c2157977962ac052543608abd
 --- /dev/null
 +++ b/tests/test_price_alerts.py
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,492 @@
 +"""The alerts of a price (remitwatch/alerts.py): RATE_CUT and RATE_RISE, one rule both ways, and NEW_PLAN. What each says, which plans it names
 +where the insurer map is on file, and that no change is ever told twice: not on the next run, not after the alert ended and came back.
 +
@@ -29594,6 +29949,14 @@ index 0000000000000000000000000000000000000000..717043823f861392fa076ac681d78213
 +    new_plan(practice)
 +    said(practice)
 +    assert one(practice, "NEW_PLAN")["status"] == "acknowledged"
++
++
++def test_a_new_plan_whose_payments_all_came_after_the_maps_months(practice):
++    """In a plan's first month they were "on it by the end of" the month before."""
++    new_plan(practice)
++    practice.execute("UPDATE imap_new_plans SET first_month = '2026-12'")
++    said(practice)
++    assert one(practice, "NEW_PLAN")["title"].startswith(f"New plan: {CEDAR}. Its first payment came in Dec 2026, and 20 patients are on it so far. 12 of them")
 +
 +
 +@pytest.mark.parametrize("insurer_new, words", [(0, "It may be a plan you know under a new name"), (1, "Nothing from Humana is on file before that month")])

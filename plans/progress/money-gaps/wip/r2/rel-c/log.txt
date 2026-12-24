@@ -1,3 +1,43 @@
+c34e5094e357bdfa3a21c4e83c8492e6d60d3382 dfcf29143dbc933b7408956b9fa4d9709174cd69
+An invented last day in a test is written in two parts, so no scan takes it for a claim's number [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dfcf29143dbc933b7408956b9fa4d9709174cd69 34cccc065baf4ddda50071b28cff236a03c0360f
+A patch's leftover file is out, and two invented codes read otherwise [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34cccc065baf4ddda50071b28cff236a03c0360f bfab479e7f7011aa7ea97e6bdd29a4a7fc7376a5
+Six last mends of the insurer map's parts, each with a test [skip ci]
+
+- A drug at the surgery center paid in two parts was told at double its price: units and payments are told apart.
+- EMA's allowed amount of a line taken back and answered again on one day for another amount, all of it on the deductible,
+  is the new answer's; it was empty.
+- The center's first box: an insurer at 99.7 percent of Medicare's fee reads as 100 percent and is no longer named as the one
+  furthest under it. Where no insurer is under the fee over all its codes, the box says so in those words, and names one that
+  pays less for some codes. Ask says the same.
+- A new plan in its first month: the alert says how many patients are on it so far, and the page and Ask say that its payments
+  came after the months shown, not $0.
+- A service refused to two or more clinicians is the plan's own rule only where the plan has paid the practice for something.
+- A test's invented fee lines had a bare number right beside the amount, which the reader now asks about.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bfab479e7f7011aa7ea97e6bdd29a4a7fc7376a5 374651643250f8a2f42d48c85aedaf78d28f783e
+The fee schedule reader takes no fee that is another's: other kinds of clinicians, states, plans, years, parts and units; numbers that look like amounts [skip ci]
+
+A row for a PA or NP, one specialty, one state, one plan, or with a last day before the others' gave its fee to the whole contract where the code
+had no other row. So did a row for several units, a part of a service named in words, a sheet "Office" beside a sheet "Facility", and a column at a
+percent of another fee. In lines of text the relative value units, a conversion factor or a copay was taken for the fee before one in whole dollars.
+Each is left out with its reason, or the person is asked. Tests hold each rule, and three that nothing held before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 374651643250f8a2f42d48c85aedaf78d28f783e f27a476b7436870409712dee6926483b73eac781
 The price since a change is told by those who were paid the one before; second procedures are no change; a plan's own few payments come first; services are called services [skip ci]
 
