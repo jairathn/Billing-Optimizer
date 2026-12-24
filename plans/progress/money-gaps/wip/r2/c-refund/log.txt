@@ -1,7 +1,8 @@
-413dcf914381fbff9f5c9b026076bc2d8ad44948 ce5b0510ca0f4f3a9a16778b6a40ab1fbaac820b
-Tests for the parts of the withheld money rule that no test had noticed [skip ci]
+f07b1d5d022a78fb21bcb9d3b80af46e5456fe33 3d1e8542cc877dbb2f4620e71404bac479c8c156
+A first payer's one payment was owed, whatever its check withheld for an older debt [skip ci]
 
-Two payers that overpaid, a line of a claim, a withholding EMA holds only a part of, Medicare's day, a reading that fails.
+Where the 835s cannot size a credit, a payer the item names counts as the one that overpaid only while EMA registers the
+claim to another. A payment EMA posted twice, on a check kept for another debt, stays a credit to look at.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

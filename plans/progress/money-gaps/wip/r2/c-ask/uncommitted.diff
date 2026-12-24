@@ -1,26 +1,61 @@
-diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index 36153f9bc9f3e8208308e6ea1e34d489fae07fc4..954f4fc399203a32969d3ebd5682d3d79bb17bb9 100644
---- a/docs/OPERATIONS.md
-+++ b/docs/OPERATIONS.md
-@@ -1342,7 +1342,7 @@
- 
- What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
- (REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers, its plan's group, the
--notes people typed on an item (wherever the store keeps one again) or beside a contract and an item's evidence included, which can copy a Medicare
-+notes people typed on an item (wherever the store keeps one again), the note beside a contract, and an item's evidence included, which can copy a Medicare
- takeback's reference, and a typed name or id is masked before the model sees it:
- a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
- of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
 diff --git a/remitwatch/ask_insurers.py b/remitwatch/ask_insurers.py
-index 4063fd9b07d01bd0f5e09d87bf395c8db4aacd19..1206ab9c21262c5f0a93e6681fe896c9441c1192 100644
+index d0015ccb331d7a282452672612cbacc4f0798a8d..1a97ca6d2000180b09c8a7a86875da29380fc8c8 100644
 --- a/remitwatch/ask_insurers.py
 +++ b/remitwatch/ask_insurers.py
-@@ -1306,7 +1306,7 @@
-             out |= _first(name, rows, MOST_CHANGES if kind in ("down", "up") else MOST_APART, move, "prices")
-         if rows:
-             out[name + "_in_all"] = _kept(prices=len(rows), plans=len({i for r in rows for i in r["on"]}), **{worth: _usd(sum(r["year_cents"] for r in rows))},
--                                          words=ABOUT_MOVES.get(kind))
-+                                          words=None)
-     sums: dict[str, Counter] = defaultdict(Counter)
-     for kind in ("down", "up"):
-         for r in of[kind]:
+@@ -1312,20 +1312,24 @@
+     for r in rows:
+         for plan_id in r["group"]:
+             at[(plan_id, *_move_key(r))].append(r)
+-    for x in read._rows(conn, """SELECT c.plan_id, c.code, c.part, c.place, c.clinician, c.few_patients, c.price_year, c.medicare_years, c.medicare_cents,
+-                                        c.medicare_last_cents, m.month, m.inside, m.before_cents, m.now_cents, m.lines_before, m.lines_now, m.year_cents
++    for x in read._rows(conn, """SELECT c.cell_id, c.plan_id, c.code, c.part, c.place, c.clinician, c.few_patients, c.price_year, c.price_cents, c.moved_month,
++                                        c.moved_from_cents, c.medicare_years, c.medicare_cents, c.medicare_last_cents, m.month, m.inside, m.before_cents,
++                                        m.now_cents, m.lines_before, m.lines_now, m.year_cents
+                                  FROM imap_moves m JOIN imap_cells c ON c.cell_id = m.cell_id"""):
+         # (none: a change older than those the page shows, which the table may hold for another page. Two: Medicare's own fee moved another way at some of
+         # the plans, so the same change stands with those that moved as it did and with those that did not: a plan is of the row that has its own)
+         if of := at.get((x["plan_id"], *_move_key(x))):
+             min(of, key=lambda r: _off(r["medicare_change"], read._fee_moved(x, x["month"][:4])))["of"].append(x)
+     out: dict[str, list[dict]] = {kind: [] for kind in MOVES}
++    items = read._Map(conn) if ids is not None and any(r["asked"] for r in rows) else None
+     for r in rows:
+         own = [x for x in r["of"] if ids is None or x["plan_id"] in ids]
+         if ids is not None and not own:
+             continue
+         if ids is not None:
+-            r |= {k: sum(x[k] for x in own) for k in ("lines_before", "lines_now", "year_cents")} | {"few_patients": all(x["few_patients"] for x in own)}
++            r |= {k: sum(x[k] for x in own) for k in ("lines_before", "lines_now", "year_cents")} | {
++                "few_patients": all(x["few_patients"] for x in own),
++                "asked": r["asked"] and any(x["moved_month"] == x["month"] and items.asked(x) for x in own)}
+         on, every = {x["plan_id"] for x in own}, {x["plan_id"] for x in r["of"]}
+         out[r["kind"]].append(r | {"on": [i for i in r["group"] if i in on], "alike": [i for i in r["group"] if i in every - on]})
+     for of in out.values():
+diff --git a/tests/test_ask_insurer_parts.py b/tests/test_ask_insurer_parts.py
+index b48aeb37a1c0bd27f6f6a4ece23f831e8d30df67..3f94bc39ec6edc71dc23514adcdb5bba9efb7a1a 100644
+--- a/tests/test_ask_insurer_parts.py
++++ b/tests/test_ask_insurer_parts.py
+@@ -285,6 +285,24 @@
+     assert [r["code"] for r in ask("moves", insurer="Aetna EPO")["cuts"]] == ["11102"] and d["cuts_in_all"] == {"prices": 2, "plans": 2, "a_year": -400.0}
+ 
+ 
++def test_the_worklists_question_is_of_the_plan_asked_about(bare):  # noqa: F811
++    """Two plans on one price list, a visit $10.00 less since June at both. The Worklist asks for the difference on a payment of the one plan alone."""
++    def two(conn) -> None:
++        m = Map(conn)
++        for name in ("Aetna PPO", "Aetna EPO"):
++            plan = m.plan(name, on="One list")
++            cell = m.cell(plan, moved_month="2026-06", moved_from_cents=9000, medicare_years='{"2025": 9900, "2026": 10000}')
++            m.put("imap_moves", cell_id=cell, month="2026-06", inside=1, day="2026-06-02", before_cents=9000, now_cents=8000, lines_before=20, lines_now=30, year_cents=-10000)
++            m.line(cell, name, 8000, "2026-07-04")
++            if name == "Aetna PPO":
++                m.item(plan, 1000, key=conn.execute("SELECT line_key FROM imap_lines WHERE cell_id = ?", (cell,)).fetchone()[0])
++        conn.execute("UPDATE imap_lines SET day = (SELECT service_date FROM lines WHERE lines.line_key = imap_lines.line_key), units = 1, charge_cents = 16000")
++    with_store(two)
++    (both,), (one,), (other,) = ask("moves")["cuts"], ask("moves", insurer="Aetna PPO")["cuts"], ask("moves", insurer="Aetna EPO")["cuts"]
++    assert both["doubt"] == one["doubt"] == "the worklist asks for the difference" and "doubt" not in other
++    assert (other["plans"], other["moved_alike_at"], other["payments_since"]) == (["Aetna EPO"], ["Aetna PPO"], 30)
++
++
+ def test_each_kind_of_move_says_what_it_means(bare):  # noqa: F811
+     """A visit raised by 25%, one that moved by 5% as Medicare's fee did, and a drug that went down: each in its own part, with the page's words."""
+     def moved(conn) -> None:

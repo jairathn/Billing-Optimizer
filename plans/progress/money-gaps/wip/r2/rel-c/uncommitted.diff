@@ -1,155 +1,518 @@
-diff --git a/remitwatch/insurer_key.py b/remitwatch/insurer_key.py
-index e9ab09a56b04eafb20163145a9a57b3df1ad751e..6b9fceca599a04c07f05c02c33d675a0bd33aaa3 100644
---- a/remitwatch/insurer_key.py
-+++ b/remitwatch/insurer_key.py
-@@ -109,6 +109,8 @@
-                  "RETIREE", "DUAL", "SNP", "GATED")
- NAME_MIN_PATIENTS = 10      # a value this many patients carry is a plan's, never one member's number
- NAME_MAX_CHARS = 50         # X12 allows a REF value 50 characters: a longer one is no product's name
-+NUMBERS_MIN = 5             # numbers that came on so many payment days tell whether a payer numbers its payments there or its plans
-+NUMBERS_ONCE = 0.9          # this share of them on one payment day only: its payments
- EMPLOYER_POOL_MIN = 5       # a group number this long names one employer plan across the payers of one family
- 
- _SUPP = re.compile("|".join(SUPPLEMENT_WORDS))
-@@ -366,6 +368,24 @@
-     return {k: len(v) for k, v in seen.items()}
- 
- 
-+def payment_numbers(seen: Iterable[tuple[str | None, str | None, str | None]]) -> set[str]:
-+    """The payers whose numbers in the place of a contract class are those of their payments or claims, never a plan's. `seen`: the payer's name,
-+    the class and the payment day, of every line or claim. A plan's number comes again with the next payment; these come on one payment day only,
-+    all but one in ten (a claim answered again keeps its number). Told once they came on NUMBERS_MIN days, and never by a class in words."""
-+    days: dict[str, dict[str, set]] = {}
-+    for payer, cc, day in set(seen):
-+        n = normalize_cc(cc)
-+        if payer and n and is_number(n):
-+            days.setdefault(payer, {}).setdefault(n, set()).add(day)
-+    return {payer for payer, of in days.items() if len(set().union(*of.values())) >= NUMBERS_MIN
-+            and sum(len(d) == 1 for d in of.values()) >= NUMBERS_ONCE * len(of)}
+diff --git a/remitwatch/insurer_signs.py b/remitwatch/insurer_signs.py
+index adf16e3356dbf12d03b5d25fe9fb0ad8fa6692ba..da299586c1dcaa66e65e68baf17e41d8ded77f20 100644
+--- a/remitwatch/insurer_signs.py
++++ b/remitwatch/insurer_signs.py
+@@ -32,8 +32,9 @@
+         lines INTEGER, charge_cents INTEGER,                 -- services refused, each once; for a share, the visits at SHARE or more
+         claims INTEGER,                                      -- of them, whole claims refused with no service listed
+         answered INTEGER,                                    -- of them, paid later, or allowed later with all of it on the patient
+-        unpaid_cents INTEGER,                                -- what the others were charged
+-        worth_lines INTEGER, worth_cents INTEGER,            -- of the others, those the map has a price for, and what they are at it
++        elsewhere INTEGER DEFAULT 0,                         -- of the others, those another insurer paid (or left to the patient) since
++        unpaid_cents INTEGER,                                -- what the rest were charged
++        worth_lines INTEGER, worth_cents INTEGER,            -- of the rest, those the map has a price for, and what they are at it
+         worth_own INTEGER,                                   -- of those, at the plan's own price; the rest at its price list's
+         first_month TEXT, last_month TEXT,                   -- of the insurer's answers
+         before_n INTEGER, between_n INTEGER, since_n INTEGER,    -- visits the plan paid this clinician in full, by the day of the visit
+@@ -42,7 +43,7 @@
+     """CREATE TABLE IF NOT EXISTS imap_sign_lines (         -- the services behind each sign that a page lists
+         sign_id TEXT, line_key TEXT,                         -- a line's key; a claim's own where it was refused whole and lists none
+         newest TEXT,                                         -- the key of the service's newest refusal: its own, or this is an older one
+-        code TEXT, reason TEXT, said TEXT, charge_cents INTEGER, worth_cents INTEGER, worth_from TEXT, answered INTEGER,
++        code TEXT, reason TEXT, said TEXT, charge_cents INTEGER, worth_cents INTEGER, worth_from TEXT, answered INTEGER, elsewhere INTEGER DEFAULT 0,
+         PRIMARY KEY (sign_id, line_key)) WITHOUT ROWID""",
+     "CREATE TABLE IF NOT EXISTS imap_signs_left (why TEXT PRIMARY KEY, lines INTEGER, charge_cents INTEGER)",      # what is no sign (LEFT)
+ )
+@@ -142,6 +143,12 @@
+     answered: bool      # paid later, or allowed later with all of it on the patient
+     who: int            # the patient's number (0: not known)
+     older: tuple = ()   # the keys of its older refusals
++    elsewhere: bool = False     # not answered, but another insurer paid it since (or left it to the patient): nobody owes it. It says nothing
++    #                             of whether this plan has the clinician right, so no state goes by it
 +
-+
-+def is_number(cc: str | None) -> bool:
-+    """Whether a class (normalize_cc) is a number rather than a name: no plan is named with four digits in a row."""
-+    return bool(cc and _DIGIT_RUN.search(cc))
-+
-+
- # ------------------------------------------------------------------------------------------------------------ schedules
- def local_type(p: InsurerProduct) -> str | None:
-     """The product type whose local network fees a product's lines follow in its rate base: its own type, except for a
-diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
-index e6ab1eb36e144471ff62529f4f363e2127ba5c6e..a8302e6ac8e5142b87abff6acb62e9cd55afa9a2 100644
---- a/remitwatch/insurer_map.py
-+++ b/remitwatch/insurer_map.py
-@@ -592,12 +592,22 @@
-             seen.update(dict.fromkeys(says, min(numbers)))
-         self.who = array("i", (lowest(of_claim[l.claim_key]) for l in self.lines))
- 
-+    def _drop_payment_numbers(self) -> None:
-+        """Takes the contract class off the products whose payer puts the number of the payment or of the claim there: every payment run would
-+        be a plan of its own. (On the map only: detection reads a price list apart by a class where enough payments agree on one.)"""
-+        numbered = insurer_key.payment_numbers((l.payer_name, l.contract_class, l.payment_date or l.txn_payment_date) for l in self.lines)
-+        if numbered:
-+            self.products = list(self.products)
-+            for i in {l.iprod for l in self.lines if l.payer_name in numbered and insurer_key.is_number(insurer_key.normalize_cc(l.contract_class))}:
-+                self.products[i] = self.products[i]._replace(cc_label=None, named=None, named_kind=None)
-+
-     def _plans(self) -> None:
-         """Every line's plan, and the rows of the map. A plan is detection's own product of the line without its employer group:
-         insurer, line of business, product type, contract class and price list. (A group that pays prices of its own has a
-         price list of its own, so it is a plan of its own all the same.) One with fewer than MIN_PATIENTS is folded with
-         others, step by step (FOLDS), and what no step can fold has no row."""
-         from .calculator import _negotiable
-+        self._drop_payment_numbers()
-         det, products = self.det, self.products
-         lines_of = Counter(l.iprod for l in self.lines)
-         parts_of: dict[int, tuple] = {}
-diff --git a/tests/test_insurer_key.py b/tests/test_insurer_key.py
-index 4665669a6dfbe0c9c2135cf5fe80e666b0ae1571..b89657b00413572e82393801992aedbfc9678e6a 100644
---- a/tests/test_insurer_key.py
-+++ b/tests/test_insurer_key.py
-@@ -305,6 +305,27 @@
-     assert len(one) == 1
++    @property
++    def unpaid(self) -> bool:
++        return not self.answered and not self.elsewhere
  
  
-+@pytest.mark.parametrize("seen, runs", [
-+    ([(f"{k}4444-26", (k,)) for k in range(10, 15)], True),                                 # five numbers, each on a payment day of its own
-+    ([(f"{k}4444-26", (k,)) for k in range(10, 14)], False),                                # four: too few to tell
-+    ([(f"{k}4444-26", (10 + k % 4,)) for k in range(10, 30)], False),                       # twenty on four payment days: too few days
-+    ([(f"{k}4444-26", (10 + k % 5,)) for k in range(10, 30)], True),                        # on five
-+    ([(f"{k}4444-26", (k,)) for k in range(10, 19)] + [("994444-26", (11, 12))], True),     # nine of ten came once: a claim paid again
-+    ([(f"{k}4444-26", (k,)) for k in range(10, 18)] + [("984444", (11, 12)), ("994444", (11, 12))], False),         # eight of ten
-+    ([(f"{k}4444-26", (k, k + 1)) for k in range(10, 30)], False),                          # plans' own numbers: seen again
-+    ([(f"OAK {w} PPO", (k,)) for k, w in enumerate("ABCDEFGHIJ")], False),                  # words, not numbers
-+    ([(f"OAK {k} PPO", (k,)) for k in range(100, 110)], False),                             # a plan's name can hold a short number
-+    ([(None, (k,)) for k in range(10, 30)], False),                                         # no class at all
-+    ([], False)])
-+def test_whose_contract_class_is_the_number_of_a_payment(seen, runs):
-+    """A payer's numbers are those of its payments, not of its plans, where nine of ten came on one payment day only, on at least five days in
-+    all. One payer's say nothing of another's."""
-+    rows = [("OAK FUND", cc, f"2026-01-{day:02d}") for cc, days in seen for day in days]
-+    others = [("ASH FUND", f"{k}4444", f"2026-01-{day:02d}") for k in range(10, 16) for day in (k, k + 1)]
-+    assert ik.payment_numbers(rows + others) == ({"OAK FUND"} if runs else set())
-+    assert ik.payment_numbers(reversed(others + rows + rows)) == ({"OAK FUND"} if runs else set())
+ class Answer(NamedTuple):
+@@ -332,6 +339,20 @@
+         asked second, whatever claim status it gives. `by`: {insurer: the lines on which it answered it}."""
+         return min((self._day(self.lines[i]) for f, of in by.items() if f != family for i in of if self._paid(self.lines[i])), default="~")
+ 
++    def _elsewhere(self, held: list[Held], by: dict[str, list[int]], family: str) -> set[str]:
++        """The keys of the refusals of a service that another insurer paid for since: as many as it has units for, those the plan itself then
++        paid its part of first. (All of them came before that payment: _asked_first. Two insurers' payments are of the same units: the second
++        one pays what the first left. A payment delivered twice is one: Detector._answer_copies.)"""
++        det, copies = self.det, self.det.__dict__.get("answer_copies") or ()
++        units = max((sum(det.paid_units_of(l) for l in map(self.lines.__getitem__, of) if self._paid(l) and l.line_key not in copies)
++                     for f, of in by.items() if f != family), default=0)
++        out = set()
++        for h in sorted(held, key=lambda h: not h.paid):
++            if units > 0 and not h.paid:
++                out.add(h.answer.key)
++            units -= h.answer.units
++        return out
 +
-+
- def test_the_employer_group_the_835s_before_sbr03_and_none_for_medicare_or_a_states_medicaid():
-     x = p("ANTHEM", "12", None, GROUP, sbr03="G0000002")
-     assert x.employer_label == ik.split_label("g", GROUP)
-diff --git a/tests/test_insurer_map.py b/tests/test_insurer_map.py
-index 5c905963bc184dc49683f3542ad7a62df36bc50b..4cbb191797ada6fe8acd75befb01d55d03c5ca56 100644
---- a/tests/test_insurer_map.py
-+++ b/tests/test_insurer_map.py
-@@ -1242,6 +1242,53 @@
-         assert sum(r["paid_cents"] for r in got(w.store.conn, "imap_uses") if r["plan_id"] in ids) == by_insurer[insurer]
+     def _answers(self, of: list[int], refusals: dict[int, tuple[str, str]]) -> list[Answer]:
+         """The lines `of` as answers to their service."""
+         out, det = [], self.det
+@@ -363,21 +384,23 @@
+                     self._leave("second", lines[i].charge_cents)
+                     del mine[i]
+                 at = {lines[i].line_key: i for i in mine}
+-                for h in that_stand(self._answers([i for i in of if i in mine or i not in refusals], mine), self._leave) if mine else ():
++                held = that_stand(self._answers([i for i in of if i in mine or i not in refusals], mine), self._leave) if mine else []
++                elsewhere = self._elsewhere(held, answers[key], family)
++                for h in held:
+                     i = at[h.answer.key]
+-                    l, (reason, said) = lines[i], mine[i]
++                    l, (reason, said), theirs = lines[i], mine[i], h.answer.key in elsewhere
+                     bills.add((key[0], family))
+                     out[(*self.at[l.iprod], self._who(l))].append(Refused(
+                         l.line_key, l.procedure_code or "", reason, said, l.service_date or self._day(l), h.first, self._day(l), l.charge_cents,
+-                        None if h.paid else self._worth(l), h.paid, self.b.who[i], h.older))
++                        None if h.paid or theirs else self._worth(l), h.paid, self.b.who[i], h.older, theirs))
+         self._whole_claims(out, bills)
+         return out
+ 
+     def _whole_claims(self, out: dict[tuple, list[Refused]], bills: set[tuple]) -> None:
+         """Adds the claims refused whole with no service listed, by the same rule (that_stand). The same answer twice on one day is one; a
+-        payment of any service of the bill pays it; and where a service of the bill was refused on a line of its own (`bills`), it is
+-        counted there. Its plan is that of the lines with the same insurer, line of business, product type and contract class: of its own
+-        employer group, which can have prices and so a plan of its own, else the plan most of them are on."""
++        payment of any service of the bill pays it, another insurer's too; and where a service of the bill was refused on a line of its
++        own (`bills`), it is counted there. Its plan is that of the lines with the same insurer, line of business, product type and
++        contract class: of its own employer group, which can have prices and so a plan of its own, else the plan most of them are on."""
+         det, refused, seen = self.det, {}, set()
+         of: dict[tuple, list[Answer]] = defaultdict(list)
+         plans: dict[tuple, Counter] = {}
+@@ -423,6 +446,7 @@
+             if (bill := bill_of(l.patient_control_number)) in wanted:
+                 by[bill][self.b.products[l.iprod].family].append(i)
+         held: list[Held] = []
++        elsewhere: set[str] = set()
+         for (bill, family), answers in of.items():
+             first_paid = self._asked_first(by[bill], family)
+             asked = [a for a in answers if a.what == "back" or a.day < first_paid]
+@@ -430,7 +454,9 @@
+                 if a not in asked:
+                     self._leave("second", a.cents)
+             paid = [a._replace(units=len(answers)) for a in self._answers(by[bill][family], {}) if a.what == "paid"]
+-            held += that_stand(asked + paid, self._leave)
++            stand = that_stand(asked + paid, self._leave)
++            held += stand
++            elsewhere |= {h.answer.key for h in stand if not h.paid and first_paid != "~"}
+         # (the practice's own claim names whom the remittance does not, by the same rule as for the lines: insurer_map._Build._clinicians)
+         nameless = [{"patient_control_number": refused[h.answer.key]["patient_control_number"], "line_key": h.answer.key} for h in held
+                     if refused[h.answer.key]["npi"] not in self.b.persons]
+@@ -438,7 +464,8 @@
+         for h in held:
+             r = refused[h.answer.key]
+             out[(*r["at"], r["npi"] if r["npi"] in self.b.persons else sent.get(h.answer.key, NOBODY))].append(Refused(
+-                h.answer.key, "", *r["says"], r["statement_from"] or r["day"], h.first, r["day"], h.answer.cents, None, h.paid, 0, h.older))
++                h.answer.key, "", *r["says"], r["statement_from"] or r["day"], h.first, r["day"], h.answer.cents, None, h.paid, 0, h.older,
++                h.answer.key in elsewhere))
+ 
+     @staticmethod
+     def _parts(p) -> tuple:
+@@ -528,29 +555,31 @@
+         for key, refused in by.items():
+             state, stuck = state_of(refused, paid[key], self.lately)
+             first, last = min(r.visit for r in refused), max(r.visit for r in refused)
+-            waits = [r for r in refused if not r.answered]
++            waits = [r for r in refused if r.unpaid]
+             worth = [r.worth for r in waits if r.worth]
+             count = Counter(r.code for r in refused if r.code)
+             sign = self._id(key, "refused")
+             signs.append((
+                 sign, key[0].plan_id, key[3], "refused", state, len(refused), sum(r.charge for r in refused), sum(1 for r in refused if not r.code),
+-                len(refused) - len(waits), sum(r.charge for r in waits), len(worth), sum(cents for cents, _from in worth), sum(1 for _cents, of in worth if of == "plan"), min(r.first for r in refused)[:7],
++                sum(1 for r in refused if r.answered), sum(1 for r in refused if r.elsewhere), sum(r.charge for r in waits),
++                len(worth), sum(cents for cents, _from in worth), sum(1 for _cents, of in worth if of == "plan"), min(r.first for r in refused)[:7],
+                 max(r.day for r in refused)[:7], sum(1 for day, _c in paid[key] if day < first), sum(1 for day, _c in paid[key] if first <= day < last),
+                 sum(1 for day, _c in paid[key] if day >= last), int(len({r.who for r in refused} - {0}) < im.MIN_PATIENTS),
+                 json.dumps({"reasons": dict(Counter(r.reason for r in refused)), "codes": {c: count[c] for c in stuck or count}}, sort_keys=True)))
+             if state != "old":
+-                behind += [(sign, key_, r.key, r.code, r.reason, r.said, r.charge, *(r.worth or (None, None)), int(r.answered)) for r in refused for key_ in (r.key, *r.older)]
++                behind += [(sign, key_, r.key, r.code, r.reason, r.said, r.charge, *(r.worth or (None, None)), int(r.answered), int(r.elsewhere))
++                           for r in refused for key_ in (r.key, *r.older)]
+         for key, s in self._shares().items():
+             lines = [self.lines[x[1]] for x in s["high"]]
+             newest = max(self._day(l) for l in lines)[:7]
+             state = "settled" if s["since"] >= SHARE_LINES else "now" if newest >= self.lately else "untold"
+             sign = self._id(key, "share")
+             signs.append((
+-                sign, key[0].plan_id, key[3], "share", state, len(lines), sum(l.charge_cents or 0 for l in lines), 0, 0, 0, 0, 0, 0,
++                sign, key[0].plan_id, key[3], "share", state, len(lines), sum(l.charge_cents or 0 for l in lines), 0, 0, 0, 0, 0, 0, 0,
+                 min(self._day(l) for l in lines)[:7], newest, 0, 0, s["since"], int(len({self.b.who[x[1]] for x in s["high"]} - {0}) < im.MIN_PATIENTS),
+                 json.dumps({"codes": dict(Counter(l.procedure_code for l in lines)), "seen": s["seen"], "others": s["others"], "theirs": s["theirs"],
+                             "allowed_cents": sum(l.allowed_cents for l in lines), "patient_cents": sum(x[2] for x in s["high"])}, sort_keys=True)))
+-            behind += [(sign, l.line_key, l.line_key, l.procedure_code, "share", "2", l.charge_cents, None, None, 0) for l in lines]
++            behind += [(sign, l.line_key, l.line_key, l.procedure_code, "share", "2", l.charge_cents, None, None, 0, 0) for l in lines]
+         return {"imap_signs": sorted(signs), "imap_sign_lines": sorted(behind, key=lambda r: r[:2]),
+                 "imap_signs_left": sorted((why, *n) for why, n in self.left.items())}
+ 
+@@ -581,7 +610,9 @@
+   claims              count       of them, whole claims refused with no service listed
+   charge_cents        cents       what they were charged
+   answered            count       of them, paid later, or allowed later with all of it on the patient
+-  unpaid              count       the others
++  elsewhere           count       of the others, those another insurer paid since, or allowed and left to the patient: nobody owes them, and they
++                                  do not say that this plan has put the clinician right
++  unpaid              count       the rest: neither
+   unpaid_cents        cents       what those were charged
+   worth_lines         count       of those, the ones the map has a price for (COMPARED_FROM)
+   worth_cents         cents       and what they would be allowed at it
+@@ -614,7 +645,7 @@
+   open_cents          cents       what they ask for
+   waiting_n           count       that wait for an answer
+   closed_n            count       done, accepted, expired or not to be checked
+-  unlisted_n          count       services not paid later that no item names
++  unlisted_n          count       unpaid services that no item names
+ SignsLeft
+   why                 sign_left
+   words               text
+@@ -636,9 +667,10 @@
+   patient_cents       cents       what the remittance put on the patient
+   said                text        the reasons as the remittance has them: "B7, N570"; '' for a share
+   words               text        what the one that counts says; '' for a share
+-  worth_cents         cents?      as Sign.worth_cents; null once it is answered, or without a price
++  worth_cents         cents?      as Sign.worth_cents; null where it is not unpaid, or without a price
+   worth_from          worth_from? plan: at the plan's own price; list: at its price list's
+   answered            flag
++  elsewhere           flag        as Sign.elsewhere
+   finding_id          text?       the worklist's item for it: an open one first
+   item_state          item_state?
+ """
+@@ -679,12 +711,12 @@
+     plans, people = {p["plan_id"]: p for p in read._plans(conn)}, read._people(conn)
+     where, params = "".join(f" AND s.{column} = ?" for column in only), tuple(only.values())
+     rows = read._rows(conn, f"SELECT s.* FROM imap_signs s WHERE s.state <> 'old'{where}", params)
+-    services = read._rows(conn, f"""SELECT l.sign_id, l.line_key, l.newest, l.code, l.answered FROM imap_sign_lines l JOIN imap_signs s ON s.sign_id = l.sign_id
+-                                    WHERE s.kind = 'refused'{where}""", params)
++    services = read._rows(conn, f"""SELECT l.sign_id, l.line_key, l.newest, l.code, l.answered, l.elsewhere
++                                    FROM imap_sign_lines l JOIN imap_signs s ON s.sign_id = l.sign_id WHERE s.kind = 'refused'{where}""", params)
+     items = _items(conn, services)
+-    waits, listed = defaultdict(set), defaultdict(dict)          # sign -> its services not paid later; and its items, each once
++    waits, listed = defaultdict(set), defaultdict(dict)          # sign -> its unpaid services; and its items, each once
+     for s in services:
+-        if not s["answered"]:
++        if not s["answered"] and not s["elsewhere"]:
+             waits[s["sign_id"]].add(s["newest"])
+     for (sign, _newest), of in items.items():
+         listed[sign].update({f["finding_id"]: f for f in of})
+@@ -696,10 +728,11 @@
+         asks = dict.fromkeys(SAYS[code][0] for code, _n in said) if refused else ("share",)
+         mine = listed[r["sign_id"]].values()
+         out.append({
+-            **{k: r[k] for k in ("sign_id", "plan_id", "who", "lines", "claims", "charge_cents", "answered", "unpaid_cents", "worth_lines", "worth_cents", "worth_own",
+-                                 "first_month", "last_month", "before_n", "between_n", "since_n")},
++            **{k: r[k] for k in ("sign_id", "plan_id", "who", "lines", "claims", "charge_cents", "answered", "elsewhere", "unpaid_cents", "worth_lines",
++                                 "worth_cents", "worth_own", "first_month", "last_month", "before_n", "between_n", "since_n")},
+             "plan": plans[r["plan_id"]]["name"], "name": read._name(people, who), "clinician": people.get(who, {}).get("clinician"),
+-            "sign_kind": r["kind"], "sign_state": r["state"], "state_words": STATES[r["state"]], "unpaid": r["lines"] - r["answered"] if refused else 0,
++            "sign_kind": r["kind"], "sign_state": r["state"], "state_words": STATES[r["state"]],
++            "unpaid": r["lines"] - r["answered"] - r["elsewhere"] if refused else 0,
+             "says": [{"code": code, "words": SAYS[code][1], "lines": n} for code, n in said],
+             "ask": [ASK[k].format(who=WHO[who != NOBODY]) for k in asks],
+             "codes": [{"code": code, "family": read._family(code), "lines": n} for code, n in most(detail["codes"])],
+@@ -711,7 +744,8 @@
+                       "closed_n": sum(1 for f in mine if f["state"] not in read.OPEN),
+                       "unlisted_n": sum(1 for newest in waits[r["sign_id"]] if not items.get((r["sign_id"], newest)))} if refused else None})
+     order = list(STATES)
+-    return sorted(out, key=lambda s: (order.index(s["sign_state"]), -(s["unpaid_cents"] or s["charge_cents"]), s["plan"], s["name"], s["sign_id"])), items
++    dollars = lambda s: s["charge_cents"] if s["share"] else s["unpaid_cents"]         # noqa: E731   (a share has nothing unpaid)
++    return sorted(out, key=lambda s: (order.index(s["sign_state"]), -dollars(s), -s["charge_cents"], s["plan"], s["name"], s["sign_id"])), items
  
  
-+RUNS = ("20251112", "20251210", "20260114", "20260211", "20260311", "20260415")        # six days a payer paid on
-+NUMBER = "7" * 8                                                                       # what a payer's own number looks like
+ @read._answer
+@@ -738,7 +772,7 @@
+     if not found:
+         raise read.NotOnFile
+     rows = read._rows(conn, """
+-        SELECT s.line_key, s.code, s.reason, s.said, s.charge_cents, s.worth_cents, s.worth_from, s.answered, l.line_key AS here, c.claim_key AS whole,
++        SELECT s.line_key, s.code, s.reason, s.said, s.charge_cents, s.worth_cents, s.worth_from, s.answered, s.elsewhere, l.line_key AS here, c.claim_key AS whole,
+                COALESCE(l.patient_control_number, c.patient_control_number) AS claim, COALESCE(l.service_date, c.statement_from) AS service_date,
+                COALESCE(l.payment_date, c.payment_date, t.payment_date) AS payment_date, COALESCE(l.allowed_cents, 0) AS allowed_cents
+         FROM imap_sign_lines s LEFT JOIN lines l ON l.line_key = s.line_key AND s.code <> ''
+@@ -759,6 +793,6 @@
+         out.append({"bill": r["bill"], "service_date": r["service_date"], "payment_date": r["payment_date"], "code": r["code"] or None,
+                     "charge_cents": r["charge_cents"], "allowed_cents": r["allowed_cents"], "patient_cents": on_patient[r["line_key"]],
+                     "said": "" if r["reason"] == "share" else r["said"], "words": SAYS[r["reason"]][1] if r["reason"] in SAYS else "",
+-                    "worth_cents": r["worth_cents"], "worth_from": r["worth_from"], "answered": bool(r["answered"]), "finding_id": item and item["finding_id"],
+-                    "item_state": item and item["state"]})
++                    "worth_cents": r["worth_cents"], "worth_from": r["worth_from"], "answered": bool(r["answered"]), "elsewhere": bool(r["elsewhere"]),
++                    "finding_id": item and item["finding_id"], "item_state": item and item["state"]})
+     return {"sign": found[0], "archived": len(rows) - len(listed), "page": page, "pages": max(1, -(-len(listed) // im.LINES_PAGE)), "rows": out}
+diff --git a/remitwatch/static/insurer_signs.js b/remitwatch/static/insurer_signs.js
+index 785edec50b0e1f09dbe062a5ef01445109886b1b..9d58e20e4f9627d0284e1a6ed373a2040c1038f5 100644
+--- a/remitwatch/static/insurer_signs.js
++++ b/remitwatch/static/insurer_signs.js
+@@ -38,6 +38,7 @@
+   const [open, more] = sgList(s), before = [s.before_n ? `${n0(s.before_n)} before` : '', s.between_n ? `${n0(s.between_n)} between` : ''].filter(Boolean).join(', ');
+   return `<div class="im-figs">${imFig('Refused', n0(s.lines), `${s.lines === 1 ? 'service' : 'services'}, ${money(s.charge_cents)} charged, ${sgMonths(s)}`)}${
+     imFig('Put right later', n0(s.answered), s.answered ? 'paid, or left to the patient' : 'none of them so far')}${
++    s.elsewhere ? imFig('Paid by another insurer', n0(s.elsewhere), 'after the refusal, or left to the patient') : ''}${
+     imFig('Still unpaid', money(s.unpaid_cents), s.unpaid ? `${sgServices(s.unpaid)}; ${sgWorth(s)}` : 'nothing')}${
+     imFig('Paid in full since', n0(s.since_n), `${s.since_n === 1 ? 'visit' : 'visits'}${before ? `; ${before}` : '; none before'}`)}${
+     imFig('On the worklist', open, more)}</div>`;
+@@ -54,7 +55,7 @@
+ // one that looks settled: a row; its first button opens its services
+ const sgRow = s => `<tr class="im-go"><td>${imBtn('signlines', esc(s.name), {sign: s.sign_id})}<span class="sub">${imPlanLink({plan_id: s.plan_id, name: s.plan})}</span></td><td>${
+   s.share ? `Patients paid 40% or more on ${n0(s.lines)} of ${plural(s.share.visits, 'visit', 'visits')}` : sgSaid(s).map(x => `<div>${x}</div>`).join('')}</td>${
+-  s.share ? `${imNum(imNone)}${imNum(imNone)}${imNum(imNone)}` : `${imNum(n0(s.lines))}${imNum(n0(s.answered))}${imNum(`${money(s.unpaid_cents)}<span class="sub">${sgServices(s.unpaid)}</span>`)}`}${
++  s.share ? `${imNum(imNone)}${imNum(imNone)}${imNum(imNone)}` : `${imNum(n0(s.lines))}${imNum(n0(s.answered))}${imNum(`${money(s.unpaid_cents)}<span class="sub">${sgServices(s.unpaid)}</span>${s.elsewhere ? `<span class="sub">${n0(s.elsewhere)} paid by another insurer</span>` : ''}`)}`}${
+   imNum(n0(s.since_n))}<td>${sgMonths(s)}</td></tr>`;
+ 
+ function sgHtml(im){
+@@ -68,8 +69,9 @@
+     + (left ? `<div class="sec-head"><h2>Left out, and why (${sgServices(left)})</h2></div>${imTable(['Why', '#Services', '#Charged'], d.left.map(r => `<tr><td>${esc(r.words)}</td>${imNum(n0(r.lines))}${imNum(money(r.charge_cents))}</tr>`), 'pvt sg-left')}` : '')
+     + '<p class="im-text sg-end">Only the plan can say whether a clinician is on its list, and since when. The remittances say what it refused, why, and what it paid. Nothing on this page changes your worklist.</p>';
+ }
+-// where one refused service stands: on the worklist, put right since, or on no list
+-const sgStands = r => `${r.answered ? 'Put right later' : ''}${r.finding_id ? `${r.answered ? '. ' : ''}${imBtn('item', SG_ITEM[r.item_state] || esc(r.item_state), {id: r.finding_id})}` : r.answered ? '' : 'On no list'}`;
++// where one refused service stands: put right since, paid by another insurer since, on the worklist, or on no list
++const sgStands = r => [r.answered ? 'Put right later' : r.elsewhere ? 'Paid by another insurer since' : '',
++  r.finding_id ? imBtn('item', SG_ITEM[r.item_state] || esc(r.item_state), {id: r.finding_id}) : ''].filter(Boolean).join('. ') || 'On no list';
+ function sgLinesHtml(im){
+   const d = im.now.data, s = d.sign, page = (words, n, ok) => imBtn('page', words, {page: n}, 'small', ok ? '' : ' disabled');
+   const day = r => `<td>${r.service_date ? dayName(r.service_date) : imNone}</td>`, claim = r => `<td>${imBtn('claim', 'Open the claim', {bill: r.bill})}</td>`, hear = '<span class="sr-only">Claim</span>';
+@@ -103,7 +105,8 @@
+   if(!now.sg || now.sg.of !== d) sgAsk(now, now.sg = {of: d, data: now.sg && now.sg.data});       // (what it said last stays until then)
+   const got = now.sg.data, rows = got && got.ready !== false ? got.signs.filter(s => ['now', 'some'].includes(s.sign_state)) : [];
+   if(!rows.length) return got && got.failed ? `<p class="im-line">${esc(got.message)}</p>` : '';
+-  const what = s => s.share ? `patients pay 40% or more on ${n0(s.lines)} of the visits with ${esc(s.name)}` : `${sgServices(s.unpaid)} of ${s.who === 'unattributed' ? 'a clinician it does not name' : esc(s.name)} refused and unpaid, ${money(s.unpaid_cents)}`;
++  const what = s => s.share ? `patients pay 40% or more on ${n0(s.lines)} of the visits with ${esc(s.name)}` : `${sgServices(s.unpaid || s.lines)} of ${s.who === 'unattributed' ? 'a clinician it does not name' : esc(s.name)} refused${
++    s.unpaid ? ` and unpaid, ${money(s.unpaid_cents)}` : ', none of them still unpaid'}`;
+   return `<p class="im-line sg-line"><b>It may have a clinician wrong on its list:</b> ${rows.slice(0, 3).map(what).join('; ')}${rows.length > 3 ? `; and ${n0(rows.length - 3)} more` : ''}. ${
+     imBtn('signs', 'See what to ask', {plan: d.plan.plan_id, name: d.plan.name})}</p>`;
+ }
+diff --git a/tests/signs_view_check.js b/tests/signs_view_check.js
+index a814eefe23fb3c192931a57427c557302976d28c..dbb6561b27cfcb6650868730db47b9490757e00e 100644
+--- a/tests/signs_view_check.js
++++ b/tests/signs_view_check.js
+@@ -22,7 +22,7 @@
+ const code = (c, family, lines) => ({code: c, family, lines});
+ const sign = over => Object.assign({sign_id: id(1), plan_id: MAPLE, plan: 'Aetna commercial PPO (MAPLE PPO)', who: '1000000011', name: 'Ash, Ada', clinician: 'physician', sign_kind: 'refused', sign_state: 'now',
+   state_words: 'Still happening', says: [{code: 'B7', words: 'The plan says this clinician was not approved', lines: 7}, {code: 'N570', words: 'The plan says its approval is missing', lines: 2}], ask: [LIST],
+-  codes: [code('99213', 'Established patient visits', 6), code('11102', 'Biopsies', 2)], lines: 9, claims: 1, charge_cents: 143000, answered: 1, unpaid: 8, unpaid_cents: 127000, worth_lines: 7, worth_cents: 52200, worth_own: 7,
++  codes: [code('99213', 'Established patient visits', 6), code('11102', 'Biopsies', 2)], lines: 9, claims: 1, charge_cents: 143000, answered: 1, elsewhere: 0, unpaid: 8, unpaid_cents: 127000, worth_lines: 7, worth_cents: 52200, worth_own: 7,
+   first_month: '2026-09', last_month: '2026-10', before_n: 0, between_n: 0, since_n: 0, few_patients: true, share: null, items: {open_n: 6, open_cents: 52200, waiting_n: 1, closed_n: 2, unlisted_n: 1}}, over);
+ const share = over => sign(Object.assign({sign_id: id(2), plan: 'Cigna commercial PPO', plan_id: CIGNA, sign_kind: 'share', says: [], ask: ['Ask the plan how it has this clinician on its list.'], codes: [code('99213', 'Established patient visits', 6)],
+   lines: 6, claims: 0, charge_cents: 96000, answered: 0, unpaid: 0, unpaid_cents: 0, worth_lines: 0, worth_cents: 0, worth_own: 0, share: {visits: 8, others: 12, others_high: 0, allowed_cents: 60000, patient_cents: 30000}, items: null}, over));
+@@ -31,14 +31,15 @@
+     says: [{code: '170', words: 'The plan does not pay this type of clinician', lines: 3}], codes: [code('88305', 'Pathology and lab', 3)], unpaid_cents: 60000, charge_cents: 60000, worth_lines: 2, worth_own: 1, worth_cents: 9000, before_n: 4, between_n: 2, since_n: 5,
+     items: {open_n: 0, open_cents: 0, waiting_n: 0, closed_n: 0, unlisted_n: 3}}),
+   sign({sign_id: id(4), sign_state: 'untold', state_words: 'Long ago, and nothing paid since to tell', first_month: '2025-02', last_month: '2025-02', worth_lines: 0, worth_own: 0, worth_cents: 0,
+-    codes: ['11102', '11104', '11106', '17000', '17110', '99213', '99214', '99203'].map(c => code(c, 'Invented', 1))}),
+-  sign({sign_id: id(5), name: 'Birch, Bo', clinician: 'pa_np', sign_state: 'settled', state_words: 'Looks settled', since_n: 40}), share({sign_id: id(6), sign_state: 'settled', state_words: 'Looks settled', since_n: 9})],
++    answered: 0, elsewhere: 2, unpaid: 7, unpaid_cents: 111000, codes: ['11102', '11104', '11106', '17000', '17110', '99213', '99214', '99203'].map(c => code(c, 'Invented', 1))}),
++  sign({sign_id: id(5), name: 'Birch, Bo', clinician: 'pa_np', sign_state: 'settled', state_words: 'Looks settled', elsewhere: 2, unpaid: 6, unpaid_cents: 95000, since_n: 40}), share({sign_id: id(6), sign_state: 'settled', state_words: 'Looks settled', since_n: 9})],
+   left: [{why: 'again', words: 'The same service refused again: counted once', lines: 12, charge_cents: 192000}, {why: 'near', words: 'About a missing referral', lines: 1, charge_cents: 16000}]});
+ const line = over => Object.assign({bill: 'CB200', service_date: '2026-09-07', payment_date: '2026-10-02', code: '99213', charge_cents: 16000, allowed_cents: 0, patient_cents: 0, said: 'B7', words: 'The plan says this clinician was not approved', worth_cents: 7200,
+-  worth_from: 'plan', answered: false, finding_id: 'f'.repeat(24), item_state: 'work_now'}, over);
++  worth_from: 'plan', answered: false, elsewhere: false, finding_id: 'f'.repeat(24), item_state: 'work_now'}, over);
+ const LINES = Object.assign({}, head, {sign: SIGNS.signs[0], archived: 2, page: 1, pages: 3, rows: [line(), line({bill: 'CB201', worth_from: 'list', finding_id: null, item_state: null}),
+   line({bill: 'CB202', code: null, worth_cents: null, worth_from: null, item_state: 'cant_check'}), line({bill: 'CB203', answered: true, worth_cents: null, worth_from: null, item_state: 'done'}),
+-  line({bill: 'CB204', answered: true, worth_cents: null, worth_from: null, finding_id: null, item_state: null, service_date: null})]});
++  line({bill: 'CB204', answered: true, worth_cents: null, worth_from: null, finding_id: null, item_state: null, service_date: null}),
++  line({bill: 'CB205', elsewhere: true, worth_cents: null, worth_from: null, finding_id: null, item_state: null}), line({bill: 'CB206', elsewhere: true, worth_cents: null, worth_from: null, item_state: 'done'})]});
+ const SHARED = Object.assign({}, head, {sign: SIGNS.signs[1], archived: 0, page: 1, pages: 1, rows: [line({allowed_cents: 10000, patient_cents: 5000, said: '', words: '', worth_cents: null, worth_from: null, finding_id: null, item_state: null})]});
+ const ofPlan = Object.assign({}, SIGNS, {plan_id: MAPLE, left: [], signs: SIGNS.signs.filter(s => s.plan_id === MAPLE)});
+ const FAILED = Object.assign({}, head, {failed: true, message: 'The last analysis could not work out these signs (KeyError).', plan_id: null, lately: '2026-07', signs: [], left: []});
+@@ -118,7 +119,7 @@
+   has('a_button_on_the_list', s.html, /<p class="im-more no-print"><button[^>]*data-im="signs"[^>]*>Clinicians not set up<\/button><\/p>/);
+   await s.press('data-im="signs"');
+   ok('its_address', s.asked.pop() === '/api/insurers/signs', s.asked);
+-  const at = w => s.said.indexOf(w), order = ['Still happening (2, $1,270 still unpaid)', 'Other services are paid, these are still refused (1, $600 still unpaid)', 'Long ago, and nothing paid since to tell (1, $1,270 still unpaid)', 'Looks settled (2, $1,270 still unpaid)', 'Left out, and why (13 services)'];
++  const at = w => s.said.indexOf(w), order = ['Still happening (2, $1,270 still unpaid)', 'Other services are paid, these are still refused (1, $600 still unpaid)', 'Long ago, and nothing paid since to tell (1, $1,110 still unpaid)', 'Looks settled (2, $950 still unpaid)', 'Left out, and why (13 services)'];
+   ok('what_still_happens_first', order.every((w, i) => at(w) > (i ? at(order[i - 1]) : -1)), order.map(at) + s.said);
+   has('what_each_state_means', s.said, 'It happened in Jul 2026 or later, and nothing since says it was put right. Worth a call.', 'it refused these services 3 times or more and has not paid them since.', 'The last time was before Jul 2026',
+     'ask the plan to correct the first day it has for the clinician and to work those claims again.');
+@@ -131,9 +132,11 @@
+   hasNot('a_share_is_no_refusal', cards[1], 'Refused', 'worklist');
+   has('nobody_named_and_paid_for_other_work', cards[2], 'No clinician named at Aetna', 'On the call ' + LIST + ' ' + TYPE, 'about $90 at the price list it shares (1) and the plan\'s own price (1), with no price for 1', 'Paid in full since 5 visits; 4 before, 2 between',
+     'On the worklist none to work now; 3 services on no list', 'Still refused: 88305 Pathology and lab (3).');
+-  has('no_price_and_many_codes', cards[3], '8 services; no price here for them', '99213 Invented (1), and 2 other codes; and 1 claim');
++  has('no_price_and_many_codes', cards[3], '7 services; no price here for them', '99213 Invented (1), and 2 other codes; and 1 claim');
++  has('what_another_insurer_paid', cards[3], 'Put right later 0 none of them so far Paid by another insurer 2 after the refusal, or left to the patient Still unpaid $1,110 7 services');
++  hasNot('no_word_of_another_insurer_where_none_paid', cards[0] + cards[2], 'another insurer');
+   const settled = rowsOf(s.html).filter(r => /im-go/.test(r)).map(text);
+-  ok('what_looks_settled_is_a_row', settled.length === 2 && settled[0] === 'Birch, Bo Aetna commercial PPO (MAPLE PPO) The plan says this clinician was not approved (B7, 7 services) The plan says its approval is missing (N570, 2 services) 9 1 $1,270 8 services 40 Sep to Oct 2026'
++  ok('what_looks_settled_is_a_row', settled.length === 2 && settled[0] === 'Birch, Bo Aetna commercial PPO (MAPLE PPO) The plan says this clinician was not approved (B7, 7 services) The plan says its approval is missing (N570, 2 services) 9 1 $950 6 services 2 paid by another insurer 40 Sep to Oct 2026'
+     && settled[1].startsWith('Ash, Ada Cigna commercial PPO Patients paid 40% or more on 6 of 8 visits – – – 9'), settled.join('\n'));
+   has('left_out', s.said, 'The same service refused again: counted once 12 $1,920', 'About a missing referral 1 $160', 'Only the plan can say whether a clinician is on its list', 'Nothing on this page changes your worklist.');
+   has('never_on_paper', s.html, 'class="secs im-page no-print"', 'im-on-paper');
+@@ -148,7 +151,9 @@
+   const rows = rowsOf(s.html).slice(1).map(text);
+   ok('the_services', JSON.stringify(rows) === JSON.stringify(['Sep 7, 2026 Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 $72.00 Open the claim Work now',
+     'Sep 7, 2026 Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 $72.00 from its price list Open the claim On no list', "Sep 7, 2026 Oct 2, 2026 the whole claim The plan says this clinician was not approved (B7) $160.00 – Open the claim Can't be checked",
+-    'Sep 7, 2026 Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 – Open the claim Put right later. Done', '– Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 – Open the claim Put right later']), rows.join('\n'));
++    'Sep 7, 2026 Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 – Open the claim Put right later. Done', '– Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 – Open the claim Put right later',
++    'Sep 7, 2026 Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 – Open the claim Paid by another insurer since',
++    'Sep 7, 2026 Oct 2, 2026 99213 The plan says this clinician was not approved (B7) $160.00 – Open the claim Paid by another insurer since. Done']), rows.join('\n'));
+   await s.row(1); await s.press('data-im="item"');
+   ok('a_row_opens_its_claim_and_a_state_its_item', JSON.stringify(s.opened) === JSON.stringify([['claim', 'CB201'], ['item', 'f'.repeat(24)]]), JSON.stringify(s.opened));
+   await s.press('data-im="page"', 'data-page="2"');
+@@ -175,6 +180,9 @@
+     const q = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: Object.assign({}, ofPlan, {signs})})); await q.open(); await q.press('data-im="plan"', MAPLE); await q.wait();
+     hasNot(`no_line_for_${name}_sign`, q.said, 'It may have'); has(`the_page_as_it_was_with_${name}_sign`, q.said, 'These are the prices this plan paid.');
+   }
++  // all of it paid by another insurer: the line says so, and asks for no money
++  const paid = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: Object.assign({}, ofPlan, {signs: [sign({answered: 0, elsewhere: 9, unpaid: 0, unpaid_cents: 0, worth_lines: 0, worth_cents: 0, worth_own: 0})]})})); await paid.open(); await paid.press('data-im="plan"', MAPLE); await paid.wait();
++  has('a_line_with_nothing_unpaid', paid.said, 'It may have a clinician wrong on its list: 9 services of Ash, Ada refused, none of them still unpaid. See what to ask');
+   const four = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: Object.assign({}, ofPlan, {signs: [1, 2, 3, 4].map(n => n === 2 ? share({name: 'Two'}) : sign({name: 'N' + n}))})})); await four.open(); await four.press('data-im="plan"', MAPLE); await four.wait();
+   has('three_of_them_named', four.said, 'refused and unpaid, $1,270; patients pay 40% or more on 6 of the visits with Two; 8 services of N3', '; and 1 more. See'); hasNot('not_the_fourth', four.said, 'N4');
+   const lost = site(answers({[`/api/insurers/signs?plan=${MAPLE}`]: {status: 500}})); await lost.open(); await lost.press('data-im="plan"', MAPLE); await lost.wait();
+diff --git a/tests/test_insurer_signs.py b/tests/test_insurer_signs.py
+index 6628c09ea1e7b967ac4117ad9a2cc7716820710b..23f6b486110f5c5432abd4d80d564c3dabe9df57 100644
+--- a/tests/test_insurer_signs.py
++++ b/tests/test_insurer_signs.py
+@@ -236,12 +236,56 @@
+ 
+ 
+ def test_the_insurer_asked_first_is_no_second_one(w):
+-    """Refused by one insurer, then paid by another: the refusal came first, and is a sign."""
++    """Refused by one insurer, then paid by another: the refusal came first, and is a sign. But nobody owes the visit."""
+     office(w)
+     w.remit([refused(200, **TWO)], LATE, *ANTHEM)
+     w.remit([visit(200, *FULL, dos="20260301", **TWO)], "20260420", *UNITED)
+     run(w)
+-    assert one(w)["lines"] == 1 and one(w)["answered"] == 0
++    s = one(w)
++    assert (s["sign_state"], s["lines"], s["answered"], s["elsewhere"], s["unpaid"], s["unpaid_cents"]) == ("now", 1, 0, 1, 0, 0)
 +
 +
-+def test_the_number_of_a_payment_run_is_no_plan(w):
-+    """Where most payers name the plan (REF*CE), some put the number of the payment run. Each run was a plan of its own on the page, with one
-+    month of payments, and a new plan every few weeks. They are one plan: the prices, the money and the patients are together."""
-+    staff(w)
-+    for k, day in enumerate(RUNS):
-+        w.remit(many(1000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}-2026"), day, "OAK MINERS FUND", "OAKMF")
-+        w.remit(many(2000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k % 2}{NUMBER}-2026"), day, "ASH FUND", "ASHFD")
-+    det = run(w)
-+    rows = [r for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund"]
-+    assert [(r["name"], r["patients"], r["fold"], r["first_month"], r["last_month"]) for r in rows] == \
-+        [("Oak Miners Fund indemnity", 72, "", "2025-11", "2026-04")]
-+    assert {(r["price_cents"], r["price_lines"], r["few_patients"]) for r in cells(w, rows[0]["name"], code="99213")} == {(7200, 72, 0)}
-+    assert got(w.store.conn, "imap_new_plans") == []
-+    # (another payer's numbers are its plans', and what detection reads a line by is left as it was)
-+    assert [r["patients"] for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Ash Fund"] == [36, 36]
-+    assert len({p.cc_label for p in det.products if p.family == "Oak Miners Fund"}) == 6
-+    assert NUMBER not in json.dumps(tables(w.store.conn, mine=True))
-+
-+
-+def test_a_plans_own_number_stays_a_plan(w):
-+    """A plan can be named by a number too. The same number comes on one payment after another, so each stays a plan of its own; so does the
-+    first payment of a plan that is new, and a class in words beside such numbers."""
-+    staff(w)
-+    n = 1000
-+    for k in range(6):
-+        for day in RUNS[k // 2:]:
-+            w.remit(many(n, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}"), day, "OAK MINERS FUND", "OAKMF")
-+            n += 20
-+    w.remit(many(n, 12, *FULL, cfi="15", cls=f"99{NUMBER}"), PAID, "OAK MINERS FUND", "OAKMF")
++def test_what_another_insurer_paid_since_is_not_unpaid(w):
++    """200 and 201 were paid by another insurer after the plan refused them, 202 allowed by it and left to the patient, 203 by nobody; and of two
++    claims refused whole it paid 210. Those four are not unpaid, have no worth and are missing from no list. The state is what it was: the plan
++    itself has not put the clinician right."""
++    office(w)
++    w.remit([refused(200 + k, **TWO) for k in range(4)] + [whole(210 + k, **TWO) for k in range(2)], LATE, *ANTHEM)
 +    run(w)
-+    assert len([r for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund" and not r["fold"]]) == 7
-+
-+
-+def test_a_class_in_words_stays_beside_the_numbers_of_payments(w):
-+    staff(w)
-+    for k, day in enumerate(RUNS):
-+        w.remit(many(1000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}"), day, "OAK MINERS FUND", "OAKMF")
-+    w.remit(many(2000, 12, *FULL, cfi="15", cls="RETIREE PLAN"), PAID, "OAK MINERS FUND", "OAKMF")
++    s = one(w)
++    assert (s["sign_state"], s["lines"], s["elsewhere"], s["unpaid"], s["unpaid_cents"], s["worth_lines"], s["worth_cents"]) == ("now", 6, 0, 6, 96000, 4, 28800)
++    w.remit([visit(i, CODE, CHARGE, "80.00", dos="20260301", **TWO) for i in (200, 201, 210)] + [on_patient(202, "80.00", **TWO)], "20260420", *UNITED)
 +    run(w)
-+    assert {(r["name"], r["patients"]) for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund"} == {
-+        ("Oak Miners Fund indemnity", 72), ("Oak Miners Fund indemnity (RETIREE PLAN)", 12)}
++    w.store.conn.execute("UPDATE findings SET stale = 1")            # (no item names any of them)
++    s = one(w)
++    assert (s["sign_state"], s["lines"], s["charge_cents"], s["answered"], s["elsewhere"], s["unpaid"], s["unpaid_cents"]) == ("now", 6, 96000, 0, 4, 2, 32000)
++    assert (s["worth_lines"], s["worth_cents"], s["worth_own"], s["since_n"], s["items"]["unlisted_n"]) == (1, 7200, 1, 0, 2)
++    assert {r["bill"]: (r["answered"], r["elsewhere"], r["worth_cents"]) for r in lines(w, s)["rows"]} == {
++        **{bill(i): (False, True, None) for i in (200, 201, 202, 210)}, bill(203): (False, False, 7200), bill(211): (False, False, None)}
++    # and where the other insurer took its money back, the visit is unpaid again
++    w.remit([reversal(200, CODE, CHARGE, "80.00", dos="20260301", **TWO)], "20260428", *UNITED)
++    run(w)
++    assert (one(w)["elsewhere"], one(w)["unpaid"], one(w)["unpaid_cents"]) == (3, 3, 48000)
 +
 +
- def test_an_insurers_small_plans_of_one_kind_are_of_that_kind(w):
-     """BlueCard and the Federal Employee Program are lines of business of their own, and both are commercial plans. "Raise the rates"
-     adds up an insurer's commercial plans, so it leaves out no money that the Insurers page counts. Of two kinds, a fold is of none."""
++def test_another_insurers_payment_covers_as_many_services_as_it_has_units(w):
++    """Two lines of one code refused, and paid for one unit elsewhere, by one insurer on two checks of one day and by a second one: one unit all
++    the same, so one service is unpaid. That unit is the one the plan then paid its part of, if it did; two units leave nothing unpaid."""
++    office(w)
++    two = claim(200, sv(CODE, CHARGE, "0.00", None, "1", f"CAS*CO*B7*{CHARGE}~", "20260301") * 2, "320.00", "0.00", dos="20260301", **TWO)
++    w.remit([two], "20260310", *ANTHEM)
++    for payer in (UNITED, UNITED, ("CIGNA", "CIGNA")):
++        w.remit([visit(200, *FULL, dos="20260301", **TWO)], "20260320", *payer)
++    run(w)
++    figures = lambda: tuple(one(w)[k] for k in ("lines", "answered", "elsewhere", "unpaid", "unpaid_cents"))        # noqa: E731
++    assert figures() == (2, 0, 1, 1, 16000)
++    w.remit([visit(200, CODE, CHARGE, "14.40", dos="20260301", status="2", **TWO)], LATE, *ANTHEM)
++    run(w)
++    assert figures() == (2, 1, 0, 1, 16000)
++    both = claim(200, sv(CODE, "320.00", "144.00", "144.00", "2", "CAS*CO*45*176.00~", "20260301"), "320.00", "144.00", dos="20260301", **TWO)
++    w.remit([both], "20260420", "HUMANA", "HUMAN")
++    run(w)
++    assert figures() == (2, 1, 1, 0, 0)
+ 
+ 
+ def test_a_refusal_paid_later_as_a_second_insurer_is_answered(w):
+@@ -680,6 +724,10 @@
+         (PPO, NP, "now", 32000), (PPO, DOC2, "now", 16000), (plan(w, "UnitedHealth commercial PPO")["name"], DOC, "settled", 80000)]
+     of_one = answer(w, plan(w, PPO)["plan_id"])
+     assert of_one["signs"] == signs(w)[:2] and of_one["left"] == [] and of_one["plan_id"] == plan(w, PPO)["plan_id"]
++    # with nothing unpaid it comes after those with something, however much was charged
++    w.remit([visit(210 + k, *FULL, dos="20260301", npi=NP, prov="1*NURSE*PRAC") for k in range(2)], "20260420", *UNITED)
++    run(w)
++    assert [(s["who"], s["sign_state"], s["charge_cents"], s["unpaid_cents"]) for s in signs(w)][:2] == [(DOC2, "now", 16000, 16000), (NP, "now", 32000, 0)]
+ 
+ 
+ # ================================================================================================================== what it is worth
+@@ -940,15 +988,20 @@
+ 
+ # ===================================================================================================== the figures, counted a second time
+ def _second_count(visits: list[dict], lately: str) -> dict[tuple, tuple]:
+-    """{(plan, clinician): figures} by a plain reading of each visit's own answers, one visit at a time."""
++    """{(plan, clinician): figures} by a plain reading of each visit's own answers, one visit at a time. What "another" insurer answered is no
++    answer of the plan's; a refusal after it, of a plan asked second, is none either."""
+     of: dict[tuple, dict] = defaultdict(lambda: {"refused": [], "paid": []})
+     for v in visits:
+-        at, said = of[v["plan"], v["who"]], [what for _day, what in v["answers"]]
+-        is_paid, days = said[-1] in ("paid", "patient"), [day for day, what in v["answers"] if what == "refused"]
++        theirs = next((day for day, what in v["answers"] if what == "another"), None)
++        said = [(day, what) for day, what in v["answers"] if what != "another" and not (theirs and what == "refused" and day >= theirs)]
++        if not said:
++            continue
++        at, last = of[v["plan"], v["who"]], said[-1][1]
++        is_paid, days = last in ("paid", "patient"), [day for day, what in said if what == "refused"]
+         if is_paid:
+             at["paid"].append(v["dos"])
+-        if days and said[-1] != "taken back":
+-            at["refused"].append((v["dos"], days[0], days[-1], is_paid))
++        if days and last != "taken back":
++            at["refused"].append((v["dos"], days[0], days[-1], is_paid, bool(theirs)))
+     out = {}
+     for key, x in of.items():
+         if not x["refused"]:
+@@ -959,8 +1012,8 @@
+         if len(days) < 3 and not new:
+             continue
+         # (one code only: it cannot be paid since and still be refused at once)
+-        state = "settled" if since or not waits else "now" if new else "untold"
+-        out[key] = (state, len(days), len(days) - len(waits), 16000 * len(waits), sum(1 for d in x["paid"] if d < days[0]),
++        state, elsewhere = "settled" if since or not waits else "now" if new else "untold", sum(1 for r in waits if r[4])
++        out[key] = (state, len(days), len(days) - len(waits), elsewhere, 16000 * (len(waits) - elsewhere), sum(1 for d in x["paid"] if d < days[0]),
+                     sum(1 for d in x["paid"] if days[0] <= d < days[-1]), since)
+     return out
+ 
+@@ -968,7 +1021,7 @@
+ @pytest.mark.parametrize("seed", range(6))
+ def test_the_figures_against_a_second_count(w, seed):
+     """An invented practice made by chance: three plans, three clinicians, visits refused, refused again, taken back, paid or left to
+-    the patient, in any order the remittances could have. The answer is what one visit after another gives."""
++    the patient, by the plan or by another insurer, in any order the remittances could have. The answer is what one visit after another gives."""
+     draw = random.Random(seed)
+     who = {DOC: "1*DOCTOR*ONE", DOC2: DR2, NP: "1*NURSE*PRAC"}
+     plans = {"Anthem commercial PPO": (ANTHEM, None), "Anthem commercial PPO (OAK PPO)": (ANTHEM, "OAK PPO"), "UnitedHealth commercial PPO": (UNITED, None)}
+@@ -982,14 +1035,14 @@
+         name, npi, dos = draw.choice(list(plans)), draw.choice(list(who)), draw.choice(days)
+         payer, cls = plans[name]
+         story = draw.choice([["refused"], ["refused"], ["refused", "refused"], ["refused", "paid"], ["refused", "taken back", "paid"], ["refused", "refused", "patient"],
+-                             ["refused", "taken back"], ["paid"], ["patient"]])
++                             ["refused", "taken back"], ["paid"], ["patient"], ["refused", "another"], ["refused", "refused", "another"], ["another", "refused"]])
+         kw = {"npi": npi, "prov": who[npi], "cls": cls, "dos": dos}
+         made = {"refused": lambda: refused(i, **kw), "taken back": lambda: taken_back(i, **kw), "paid": lambda: visit(i, *FULL, **kw),       # noqa: B023
+-                "patient": lambda: on_patient(i, **kw)}                                                                              # noqa: B023
++                "patient": lambda: on_patient(i, **kw), "another": lambda: visit(i, *FULL, npi=npi, prov=who[npi], dos=dos)}          # noqa: B023
+         answers = []
+         for n, what in enumerate(story):
+             day = f"{int(dos[:4]):04d}{int(dos[4:6]):02d}{min(20 + 3 * n, 28)}"
+-            by_day[day, payer].append(made[what]())
++            by_day[day, ("HUMANA", "HUMAN") if what == "another" else payer].append(made[what]())
+             answers.append((day, what))
+         visits.append({"plan": name, "who": npi, "dos": dos, "answers": answers})
+     by_day["20260412", ANTHEM].append(refused(1100, dos="20260327", cls="OAK PPO", **TWO))         # (one at least that still happens)
+@@ -997,9 +1050,10 @@
+     for (day, payer), claims in sorted(by_day.items()):
+         w.remit(claims, day, *payer)
+     run(w)
+-    said = {(s["plan"], s["who"]): (s["sign_state"], s["lines"], s["answered"], s["unpaid_cents"], s["before_n"], s["between_n"], s["since_n"]) for s in signs(w)}
++    said = {(s["plan"], s["who"]): (s["sign_state"], s["lines"], s["answered"], s["elsewhere"], s["unpaid_cents"], s["before_n"], s["between_n"], s["since_n"])
++            for s in signs(w)}
+     want = _second_count(visits, "202512")
+-    assert said == want and len(want) >= 5 and len({state for state, *_ in want.values()}) >= 2
++    assert said == want and len(want) >= 5 and len({state for state, *_ in want.values()}) >= 2 and any(figures[3] for figures in want.values())
+ 
+ 
+ # ===================================================================================================================== the page

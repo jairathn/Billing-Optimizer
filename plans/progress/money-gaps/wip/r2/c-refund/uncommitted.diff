@@ -1,13 +1,146 @@
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 7a6a8ef54b50f888eb3aa8b58234f600faff11b4..ccadbac88c8e2e8ea929f3385f3cc314625ca80e 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3239,7 +3239,7 @@
+     """Money a payer kept back by an adjustment of a whole payment that does not say whose debt it was (KEPT_PLB, above zero):
+     read from the remittances alone, one reading for everyone who asks (the item states, C4's payments made twice, the weekly
+     self-audit). Returns {'on': {transaction key: {'cents', 'whole', 'booked', 'reason'}}, 'named': [[transaction key, reason,
+-    cents, what of them stands, the claim ids it names]], 'loose': [[transaction key, day, cents]]}.
++    cents, what of them stands, its reference, the claim ids it names]], 'loose': [[transaction key, day, cents]]}.
+ 
+     'on': the remittances that prove whose money was kept. 'whole': the check was $0, and what its paid claims add up to (each
+     claim id's own sum, with the interest the payer added) is exactly what was withheld: all of each claim's money was kept.
+@@ -3349,7 +3349,7 @@
+                 pool[who] = [x for x in pool[who] if x[4] > 0]          # (what is settled is asked no more)
+     on: dict[str, dict] = {}
+     for tk, d in by_tk.items():
+-        out["named"] += [[tk, e[2], e[3], e[4], sorted(e[1])] for e in d["took"] if e[1] and e[2] in KEPT_PLB]
++        out["named"] += [[tk, e[2], e[3], e[4], e[0], sorted(e[1])] for e in d["took"] if e[1] and e[2] in KEPT_PLB]
+         left = sum(e[4] for e in d["mine"])
+         if left <= 0:
+             continue
+@@ -3603,7 +3603,7 @@
+         if not kept_read:
+             got = kept_on_checks(conn)
+             by_t: dict[str, list] = defaultdict(list)
+-            for t_, rc, _c, stands, claims in got["named"]:
++            for t_, rc, _c, stands, _ref, claims in got["named"]:
+                 by_t[t_].append((rc, stands, {_bill(x) for x in claims}))
+             kept_read.append((got["on"], by_t))
+         on, by_t = kept_read[0]
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index b43b9bfe694f6e86945f71c1b8f004e2fdecca1b..feefd7ac8d499110253cabd2d96b2888b2c227b1 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -757,7 +757,7 @@
+     try:
+         got = kept_on_checks(conn)
+         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+-                     (KEPT_KEY, json.dumps({"on": got["on"], "named": [r[:4] for r in got["named"]]}, sort_keys=True)))
++                     (KEPT_KEY, json.dumps({"on": got["on"], "named": [r[:5] for r in got["named"]]}, sort_keys=True)))
+         conn.commit()
+     except sqlite3.Error as exc:
+         from . import runlog
+@@ -1047,7 +1047,7 @@
+         _drop(conn, "st_lk", "st_ck")
+     plb_by_bill: dict[str, list] = {}
+     kept = _kept_read(conn)
+-    nth: dict[tuple, int] = {}          # (remittance, reason, cents) -> how many adjustments naming a claim were read so far
++    nth: dict[tuple, int] = {}          # (remittance, reason, cents, reference) -> how many such adjustments were read so far
+     if _table(conn, "plb") and "reference" in _cols(conn, "plb"):
+         pcns = sorted({r[2] for rs in rows_by_bill.values() for r in rs if r[2]})
+         # a payer's own claim number that names one claim of a bill: a recoupment written 'WO:<that number>' names that claim
+@@ -1077,8 +1077,8 @@
+                 if hit:
+                     # 'tk' and 'trace': the check that carries it, kept only to pair it with a reversal on that check (never shown).
+                     # 'stands': of a J1 or an FB, what stays kept (ema_checks.kept_on_checks); nothing where no run has read it
+-                    at, left = (ptk, rc, amt or 0), kept.get("named", {}).get((ptk, rc, amt or 0)) or ()
+-                    nth[at] = nth.get(at, 0) + 1
++                    at = (ptk, rc, amt or 0, text.strip(" "))
++                    left, nth[at] = kept.get("named", {}).get(at) or (), nth.get(at, 0) + 1
+                     plb_by_bill.setdefault(bill_of(hit), []).append({"reason": rc, "cents": amt or 0, "date": paid_on, "payer": payer,
+                                                                       "check_tail": tail(tr), "claim_id": hit, "tk": ptk, "trace": tr,
+                                                                       "stands": left[nth[at] - 1] if len(left) >= nth[at] else 0})
+@@ -1134,8 +1134,8 @@
+ 
+ 
+ def _kept_read(conn: sqlite3.Connection) -> dict:
+-    """What save_kept_on_checks kept: {'on': {transaction key: ...}, 'named': {(transaction key, reason, cents): [what stands
+-    of each such adjustment, in their order]}}, {} where no run has read it yet. The row is read each time and parsed once."""
++    """What save_kept_on_checks kept: {'on': {transaction key: ...}, 'named': {(transaction key, reason, cents, reference): [what
++    stands of each such adjustment]}}, {} where no run has read it yet. The row is read each time and parsed once."""
+     try:
+         got = conn.execute("SELECT value FROM meta WHERE key = ?", (KEPT_KEY,)).fetchone()
+     except sqlite3.Error as exc:
+@@ -1149,8 +1149,8 @@
+     if raw != was:
+         row = json.loads(raw)
+         named: dict[tuple, list] = {}
+-        for tk, rc, amt, cents in row.get("named") or ():
+-            named.setdefault((tk, rc, amt), []).append(cents)
++        for tk, rc, amt, cents, ref in row.get("named") or ():
++            named.setdefault((tk, rc, amt, ref), []).append(cents)
+         read = {"on": row.get("on") or {}, "named": named}
+         _KEPT_READ[0] = (raw, read)
+     return read
 diff --git a/tests/test_unposted_offsets.py b/tests/test_unposted_offsets.py
-index 7073adcd6bb499490750d170804aac76f2beb0cf..2c9848cfba1636c8cda1bf858302fbc6f705113e 100644
+index 398b75033065c7088596734657ede77990dd30d4..9fa1f1b0a1b2da676aecfee491dc5c360ca21655 100644
 --- a/tests/test_unposted_offsets.py
 +++ b/tests/test_unposted_offsets.py
-@@ -354,7 +354,7 @@
+@@ -211,6 +211,18 @@
+     assert all("kept $" not in panel(credit(store, n)[2]) for n in (13, 14, 15, 17))
+ 
+ 
++def test_two_balances_of_one_amount_on_one_check_are_told_apart_by_the_claims_they_name(world, tmp_path):
++    """One check paid claims 1 and 2 again and carried $80.00 of each forward; a week later the payer gave claim 2's back.
++    Claim 1's is still kept: no refund there, and one to decide on claim 2, whichever the remittance names first."""
++    store, lg = world
++    rows = twice(store, 1, plb=[("FB", F.claim_id(2), 80), ("FB", F.claim_id(1), 80)], others=[answer(2, icn="02")])
++    remit(store, trace="PAID0021", paid_on=day(20).isoformat(), claims=[answer(2)])
++    remit(store, trace="BACK0002", paid_on=day(47).isoformat(), claims=[answer(3)], plb=[("FB", F.claim_id(2), -80)])
++    rows += visit(2, ("PAID0021", 80, 22), ("PAID0012", 80, 42)) + visit(3, ("BACK0002", 80, 49))
++    settle(store, lg, tmp_path, rows, 1, 2, 3)
++    assert sizes(store, 1, 2, 3) == {1: (POSTING, 8000, 0), 2: (REAL, 8000, 8000), 3: None}
++
++
+ def test_what_the_patient_overpaid_is_theirs_whatever_the_payer_kept(world, tmp_path):
+     """Claim 18 was paid once and right, on a check kept whole for an older debt; the patient paid $40.00 of a $20.00 share:
+     their $20.00 goes back to them. Claim 19 was paid twice as well, the second payment kept: only the patient's part is
+@@ -389,6 +401,27 @@
+     assert r["payer_kind"] == "medicare" and "refund it to them" in r["state_basis"] and "Medicare expects" not in r["state_basis"]
+ 
+ 
++def test_the_dashboards_copy_says_what_the_analysis_said(world, tmp_path):
++    """The pages read a copy that holds the listed items' own bills. Whose money a check kept is told by every claim it paid
++    (claim 24 is on no list), so the copy carries the analysis' own reading."""
++    from remitwatch import cloud
++    store, lg = world
++    settle(store, lg, tmp_path, twice(store, 4, plb=[("FB", None, 160)], others=[answer(24)]) + visit(24, ("PAID0042", 80, 42)), 4, 24)
++    r, st, ex = credit(store, 4)
++    path = str(tmp_path / "serving.sqlite")
++    cloud.build_serving(store.conn, path)
++    copy = sqlite3.connect(path)
++    copy.row_factory = sqlite3.Row
++    try:
++        assert copy.execute("SELECT COUNT(*) FROM claims WHERE patient_control_number = ?", (F.claim_id(24),)).fetchone()[0] == 0
++        f = dict(copy.execute("SELECT * FROM findings WHERE finding_id = ?", (r["finding_id"],)).fetchone())
++        there = states.state_of(copy, f, today=TODAY)
++        assert (there["rule"], there["state_basis"], there["evidence"]) == (POSTING, st["state_basis"], st["evidence"])
++        assert story.explain(copy, r["finding_id"], today=TODAY)["next_step"] == ex["next_step"]
++    finally:
++        copy.close()
++
++
+ def test_a_reading_that_fails_keeps_the_last_one(world, tmp_path, monkeypatch):
+     """The reading of the remittances fails in the store: the last run's stands, so no refund comes back on the list."""
      store, lg = world
-     twice(store, 84, plb=[("J1", None, 80)])
-     rows = visit(84, ("PAID0841", 80, 22), ("PAID0842", 50, 42))
--    for n, plb, new, posted in ((85, ("J1", 80), 120, 100), (86, ("J1", 120), 100, 100), (87, ("FB", 80), 120, 120)):
-+    for n, plb, new, posted in ((85, ("J1", 80), 120, 100), (86, ("J1", 120), 100, 100), (87, ("FB", 60), 120, 120)):
-         remit(store, trace=f"PAID{n:03d}1", paid_on=day(20).isoformat(), claims=[answer(n)])
-         remit(store, trace=f"PAID{n:03d}2", paid_on=day(40).isoformat(), plb=[(plb[0], F.claim_id(n), plb[1])],
-               claims=[answer(n, status="22", sign=-1), answer(n, paid=new, icn="02", adj=(("CO", "45", 30),))])
+@@ -635,7 +668,7 @@
+         k = ec.kept_on_checks(store.conn)
+         got.append({"on": {name[tk]: (x["cents"] / 100, x["whole"]) for tk, x in k["on"].items()},
+                     "loose": {name[tk]: c / 100 for tk, _d, c in k["loose"]},
+-                    "named": sorted((name[tk], a / 100, c / 100) for tk, _r, a, c, _claims in k["named"])})
++                    "named": sorted((name[tk], a / 100, c / 100) for tk, _r, a, c, _ref, _claims in k["named"])})
+         store.close()
+     assert got[0] == got[1]
+     return got[0]

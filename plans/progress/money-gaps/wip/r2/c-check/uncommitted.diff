@@ -1,8 +1,28 @@
+diff --git a/plans/tools/insurer_map/README.md b/plans/tools/insurer_map/README.md
+index 0815be24b16c831f2c385edc733826312cc469d2..757b16b26edac2c090e3a5aec59ae766cf24989a 100644
+--- a/plans/tools/insurer_map/README.md
++++ b/plans/tools/insurer_map/README.md
+@@ -27,7 +27,12 @@
+ 
+ What it cannot see: whether a payer's name was read as the right insurer. Look at the names under each insurer on the page.
+ 
++A price can move inside a year of service. The function `changes` finds that from the payments alone: it cuts a year by its days
++into stretches of one price, passes over a short stretch that does not agree, and takes two prices paid side by side all year for
++no change. The price of a row is then what the plan's own payments since say, or what its price list has paid since, where the
++plan went with its list. The check compares the month, the price before, the money allowed before, and the map's own list of the
++prices that moved in the last 12 months (`imap_moves`). It does not check the map's list of new plans (`imap_new_plans`).
++
+ When the map changes: raise `MAP_VERSION` and write the new rule here from its words, not from its code. The check refuses a
+-map of another version. The place for a rule on a price that moved inside the year is the method `_says_the_price`. The tests
+-are in `tests/test_check_insurer_map.py`: they plant one mistake at a time in the map of an invented practice, and each has to
+-be noticed.
++map of another version. The tests are in `tests/test_check_insurer_map.py`: they plant one mistake at a time in the map of an
++invented practice, and each has to be noticed.
 diff --git a/plans/tools/insurer_map/check_insurer_map.py b/plans/tools/insurer_map/check_insurer_map.py
-index e5493934f89b233969dc6fc914dc6c83e025d9d5..8de2d72ea170549cd1f50f700c4ee9b920094e68 100644
+index e5493934f89b233969dc6fc914dc6c83e025d9d5..46280f1472b71ed743f95451d024dfc3114bfa4e 100644
 --- a/plans/tools/insurer_map/check_insurer_map.py
 +++ b/plans/tools/insurer_map/check_insurer_map.py
-@@ -652,10 +652,10 @@
+@@ -652,32 +652,32 @@
      # (of two cuts as good in both, the one that says the change sooner), and the price of each
      best = {price: (0, 1, ("",), (price,)) for price in prices}
      for day, of in by_day.items():
@@ -15,5 +35,277 @@ index e5493934f89b233969dc6fc914dc6c83e025d9d5..8de2d72ea170549cd1f50f700c4ee9b9
 +            way = min(best[price], (cost + MOVE_WORTH, n + 1, (*begun, day), (*at, price))) if of[price] else best[price]
 +            best[price] = way[0] + sum(of.values()) - of[None] - of[price], *way[1:]
      _cost, _n, begun, at = min(best.values())
-     stretches = list(zip(at, begun))
-     while True:
+-    stretches = list(zip(at, begun))
+-    while True:
+-        ends = [*(begin for _price, begin in stretches[1:]), "9999-99"]
+-        sides = [Counter(per for day, per in lines if begin <= day < end) for (_price, begin), end in zip(stretches, ends)]
+-        silent = [i for i, (side, (price, _begin)) in enumerate(zip(sides, stretches)) if not (
++    stretches = [(price, begin, Counter(per for day, per in lines if begin <= day < end)) for price, begin, end in zip(at, begun, (*begun[1:], "9999-99"))]
++
++    def join(i: int, price: int) -> None:               # (a stretch and the one after it, at the price of one of the two)
++        stretches[i:i + 2] = [(price, stretches[i][1], stretches[i][2] + stretches[i + 1][2])]
++    while len(stretches) > 1:
++        silent = [i for i, (price, _begin, side) in enumerate(stretches) if not (
+             sum(side.values()) >= FEW_LINES and side[usual(side)] >= PRICE_SHARE * sum(side.values()) and near(usual(side), price))]
+-        if not silent or len(stretches) == 1:
++        if not silent:
+             break
+-        if silent[-1]:
+-            del stretches[silent[-1]]
+-        else:
+-            stretches[:2] = [(stretches[1][0], "")]
+-        stretches = [s for i, s in enumerate(stretches) if not i or s[0] != stretches[i - 1][0]]
+-    told: list[Change] = []
++        i = max(silent[-1] - 1, 0)                      # (joined to the one before it, and the year's first to the one after)
++        join(i, stretches[i if silent[-1] else 1][0])
++        if i + 1 < len(stretches) and stretches[i][0] == stretches[i + 1][0]:
++            join(i, stretches[i][0])
+ 
+     def lines_at(price: int, elsewhere: bool = False) -> int:           # (elsewhere: in the stretches of another price)
+-        return sum(k for side, (at, _begin) in zip(sides, stretches) if not (elsewhere and at == price) for a, k in side.items() if price_of[a] == price)
+-    for i in range(len(stretches) - 1, 0, -1):
+-        if any(MOVE_ASTRAY * lines_at(price, elsewhere=True) > lines_at(price) for price in (stretches[i - 1][0], stretches[i][0])):
++        return sum(k for at, _begin, side in stretches if not (elsewhere and at == price) for a, k in side.items() if price_of[a] == price)
++    told: list[Change] = []
++    for (was, _begin, before), (now, day, since) in reversed(list(itertools.pairwise(stretches))):
++        if any(MOVE_ASTRAY * lines_at(price, elsewhere=True) > lines_at(price) for price in (was, now)):
+             break
+-        told.insert(0, Change(stretches[i][1], usual(sides[i - 1]), usual(sides[i]), sum(sides[i - 1].values()), sum(sides[i].values())))
++        told.insert(0, Change(day, usual(before), usual(since), sum(before.values()), sum(since.values())))
+     return told
+ 
+ 
+@@ -1636,8 +1636,9 @@
+             return out | {"price_lines": sum(l.per is not None and l.year == self.year for l in self.on_row[cell["cell_id"]])}
+         of, before = (cell["plan_id"], service_of(cell), cell["clinician"]), str(int(self.year) - 1)
+         got = {y: self.steps(*of, y) for y in (self.year, before)}
+-        year = self.year if self.moved(*of, self.year) else next((y for y, sources in ((self.year, ("plan", "list", "differ")), (before, ("plan", "list")), (self.year, ("few",)),
+-                                          (before, ("few",)), (before, ("differ",))) if got[y][0] in sources), None)
++        year = self.year if self.moved(*of, self.year) else next((y for y, sources in (
++            (self.year, ("plan", "list", "differ")), (before, ("plan", "list")), (self.year, ("few",)), (before, ("few",)), (before, ("differ",)))
++            if got[y][0] in sources), None)
+         if year is None:
+             return out | {"price_lines": got[self.year][2]}
+         source, cents, n, share = got[year]
+diff --git a/tests/test_check_insurer_map.py b/tests/test_check_insurer_map.py
+index 9900d2dc08a049ed4c1b57946ff66e0342898db9..ea08a1426df14c88ad4096e48ca311b5e57d755b 100644
+--- a/tests/test_check_insurer_map.py
++++ b/tests/test_check_insurer_map.py
+@@ -607,6 +607,13 @@
+     ("a row of three patients that does not say so", "a row not marked as resting on fewer than 11 patients", on_cell(BIRCH, "few_patients = 0", "17000")),
+     ("a row said to rest on few patients", "a row marked as resting on few patients, with 11 or more", on_cell(MAPLE, "few_patients = 1")),
+     ("a drug among the services", "a code in the wrong group (services, drugs, skin substitutes, radiation)", on_cell(MAPLE, "group_name = 'services'", "J3301", "any")),
++    # a price that moved inside the year
++    ("the month before the one it moved in", A_PRICE, on_cell(HUMANA, "moved_month = '2026-06'", "11102")),
++    ("the price now for the one before it moved", A_PRICE, on_cell(HUMANA, "moved_from_cents = price_cents", "11102")),
++    ("no money allowed before it moved", A_PRICE, on_cell(HUMANA, "year_moved_cents = 0", "11102")),
++    ("a year read together, though the price moved", A_PRICE,
++     on_cell(HUMANA, "price_from = 'differ', price_cents = NULL, price_lines = 24, price_share = NULL, moved_month = NULL, moved_from_cents = NULL, year_moved_cents = 0", "11102")),
++    ("no list of the prices that moved", "a price that moved, and the map's list of them says another thing", "DELETE FROM imap_moves"),
+     ("another number of plans on a list", "a price list that says another number of plans", "UPDATE imap_lists SET plans = 2 WHERE base = 'Aetna'"),
+     ("a list that is not there", "a plan on a price list that is not there", "DELETE FROM imap_lists WHERE base = 'Humana'"),
+     ("a plan without its price list", "a plan with no price list, though its payer group is one company's", on_plan(MAPLE, "list_id = NULL")),
+@@ -897,35 +904,67 @@
+ 
+ 
+ def a_price_that_moves_inside_a_year(w) -> None:
+-    """Anthem's price for a visit goes from $72.00 to $78.00 on March 2. One plan's many payments say so. Of the other plans on that price list, which
+-    have few: MAPLE and ELDER were paid the old price and go with it, the one with three payments since, the other with none; ALDER has only payments
+-    since, at the new price; OAK was paid another price before; CEDAR was paid the old price five times since; FIR four times, so nothing says what
+-    it is paid now. United pays two prices side by side all year. Each plan has 12 patients more, for the screen to name it. Two visits name nobody:
+-    each was paid the physicians' price of its day."""
++    """Anthem's price for a visit goes from $72.00 to $78.00 on March 2, and one plan's many payments say so. The other plans on that price list have few.
++    MAPLE and ELDER were paid the old price and go with it, the one with three payments since, the other with none. ALDER and BEECH have payments
++    since alone, at the new price and at another one. OAK was paid another price before. HAZEL was paid the old price five times since; FIR four
++    times, so nothing says what it is paid now. PINE's own price moved two weeks later. United pays two prices side by side all year. Each plan has
++    12 patients more, for the screen to name it. Two visits name nobody: each was paid the physicians' price of its day."""
+     made.staff(w)
+     of = lambda name: {"cls": f"{name} PPO"}            # noqa: E731
+     w.remit([*visits(100, 40, "72.00", "2026-01-05"), *visits(140, 40, "72.00", "2026-01-06"), *visits(180, 22, "78.00", "2026-03-02"),
+              made.nobody(205, "72.00", dos="20260120"), made.nobody(206, "78.00", dos="20260320"),
+              *visits(210, 6, "72.00", "2026-01-06", **of("MAPLE")), *visits(220, 3, "78.00", "2026-03-10", **of("MAPLE")),
+              *visits(230, 6, "72.00", "2026-01-06", **of("ELDER")), *visits(240, 3, "78.00", "2026-03-10", **of("ALDER")),
++             *visits(246, 4, "65.00", "2026-03-10", **of("BEECH")), *visits(600, 3, "65.00", "2026-03-14", **of("BEECH")),
+              *visits(250, 6, "65.00", "2026-01-06", **of("OAK")), *visits(260, 2, "78.00", "2026-03-10", **of("OAK")),
+-             *visits(270, 6, "72.00", "2026-01-06", **of("CEDAR")), *visits(280, 5, "72.00", "2026-03-10", **of("CEDAR")),
++             *visits(270, 6, "72.00", "2026-01-06", **of("HAZEL")), *visits(280, 5, "72.00", "2026-03-10", **of("HAZEL")),
+              *visits(290, 6, "72.00", "2026-01-06", **of("FIR")), *visits(300, 4, "72.00", "2026-03-10", **of("FIR")),
+-             *(v for k, name in enumerate(("MAPLE", "ELDER", "ALDER", "OAK", "CEDAR", "FIR"))
++             *visits(610, 6, "72.00", "2026-01-06", **of("PINE")), *visits(620, 2, "72.00", "2026-03-04", **of("PINE")),
++             *visits(630, 6, "78.00", "2026-03-16", **of("PINE")),
++             *(v for k, name in enumerate(("MAPLE", "ELDER", "ALDER", "OAK", "HAZEL", "FIR", "BEECH", "PINE"))
+                for v in visits(320 + 20 * k, 12, "92.00", "2026-01-12", "11305", **of(name)))], made.PAID, *made.ANTHEM)
+     w.remit(visits(500, 15, "72.00", "2026-01-05", every=5) + visits(520, 15, "80.00", "2026-01-07", every=5), made.PAID, *made.UNITED)
+     made.run(w)
+ 
+ 
+ def a_list_that_other_plans_joined(w) -> None:
+-    """Anthem pays one plan $72.00 for a visit until the end of February, and then a new one, OAK, $78.00: more payments than before, and none of a plan
+-    that ever saw another price. The price list did not move, so MAPLE, with six payments at $72.00, does not either."""
++    """Anthem pays one plan $72.00 for a visit until the end of February. From March on nearly all payments are of OAK, at $78.00: a price list's price
++    did not move where the plans it paid before did not see it, so MAPLE's six payments at $72.00 are at the price of now. OAK's own price moved
++    twice, from $65.00 to $70.00 to $78.00. Two plans too small to name are shown together, the one paid in January and the other in March, each its
++    own price: that is no change of a plan's."""
+     made.staff(w)
+-    w.remit([*visits(100, 30, "72.00", "2026-01-05"), *visits(130, 2, "72.00", "2026-03-20"), *visits(140, 24, "78.00", "2026-03-02", cls="OAK PPO"),
+-             *visits(170, 6, "72.00", "2026-01-06", cls="MAPLE PPO"), *visits(180, 12, "92.00", "2026-01-12", "11305", cls="MAPLE PPO")], made.PAID, *made.ANTHEM)
++    w.remit([*visits(100, 30, "72.00", "2026-01-05"), *visits(130, 30, "72.00", "2026-01-06"), *visits(160, 2, "72.00", "2026-03-20"),
++             *visits(170, 6, "65.00", "2026-01-05", cls="OAK PPO"), *visits(180, 6, "70.00", "2026-01-15", cls="OAK PPO"),
++             *visits(190, 24, "78.00", "2026-03-02", cls="OAK PPO"), *visits(220, 6, "72.00", "2026-01-06", cls="MAPLE PPO"),
++             *visits(230, 12, "92.00", "2026-01-12", "11305", cls="MAPLE PPO"), *visits(250, 6, "72.00", "2026-01-07", cls="ASH PPO"),
++             *visits(260, 6, "78.00", "2026-03-10", cls="FERN PPO")], made.PAID, *made.ANTHEM)
+     made.run(w)
+ 
+ 
++def a_change_that_only_the_known_physicians_show(w) -> None:
++    """Anthem's known physicians were paid $72.00 for a visit ten times and $78.00 ten times since March 2. Seven visits on each side that name nobody
++    were paid something else each, so all together say neither price. United's known physicians were paid the same, but nine visits on each side name
++    nobody: with them the 20 payments since agree on no price, so the change is not taken, and the year stays one whose payments do not agree."""
++    made.staff(w)
++    some = lambda at, n, since, *paid: [made.nobody(at + k, paid[k], dos=f"{date.fromisoformat(since) + timedelta(k):%Y%m%d}") for k in range(n)]  # noqa: E731
++    w.remit([*visits(100, 10, "72.00", "2026-01-05"), *some(120, 7, "2026-01-05", *(f"{40 + 2 * k}.00" for k in range(7))),
++             *visits(140, 10, "78.00", "2026-03-02"), *some(160, 7, "2026-03-02", *(f"{41 + 2 * k}.00" for k in range(7)))], made.PAID, *made.ANTHEM)
++    w.remit([*visits(200, 10, "72.00", "2026-01-05"), *some(220, 9, "2026-01-05", *(f"{40 + 2 * k}.00" for k in range(9))),
++             *visits(240, 11, "78.00", "2026-03-02"), *some(260, 9, "2026-03-02", *(f"{41 + 2 * k}.00" for k in range(9)))], made.PAID, *made.UNITED)
++    made.run(w)
++
++
++def a_price_that_moved_in_a_year_the_archive_took_bills_of(w) -> None:
++    """The archive has taken bills of 2026, so detection keeps what it knew of the whole year, and the lines on file no longer say when the price list's
++    price moved. It stays $72.00, and MAPLE's few payments with it. The plan whose own many payments say $78.00 since March has that price."""
++    made.staff(w)
++    w.remit([*visits(100, 30, "72.00", "2026-01-05"), *visits(130, 30, "72.00", "2026-01-06"), *visits(160, 24, "78.00", "2026-03-02"),
++             *visits(200, 6, "72.00", "2026-01-06", cls="MAPLE PPO"), *visits(210, 12, "92.00", "2026-01-12", "11305", cls="MAPLE PPO")], made.PAID, *made.ANTHEM)
++    det = made.run(w)
++    w.store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('archive:locked_years', '[\"2026\"]')")
++    made.build(det)
++
++
+ def last_years_price_moved(w) -> None:
+     """Anthem's price goes from $60.00 to $66.00 in November 2025, with eight payments since, and is $70.00 this year: last year's price is $66.00,
+     the plan's own, though eight payments say it. United's does the same with twelve payments in that year: too few to be a price of its own."""
+@@ -937,13 +976,13 @@
+ 
+ 
+ def a_pas_price_moves_with_the_list(w) -> None:
+-    """Anthem pays a PA or NP 85 percent. Its price for a visit goes from $100.00 to $110.00 on March 2, and with it theirs, from $85.00 to $93.50: MAPLE's
+-    NP, who was paid the old one six times, is paid the new one now. United's own NPs' price goes up alone, from $85.00 to $90.00, beside a
++    """Anthem pays a PA or NP 85 percent. Its price for a visit goes from $100.00 to $110.00 on March 2, and with it theirs, from $85.00 to $93.50, though
++    only three payments say that yet: MAPLE's NP, who was paid the old one six times, is paid the new one now. United's own NPs' price goes up alone, from $85.00 to $90.00, beside a
+     physician's of $100.00 all year: ten payments say it, of ten patients."""
+     made.staff(w)
+     np = {"npi": made.NP, "prov": made.NR}
+     w.remit([*visits(100, 40, "100.00", "2026-01-05"), *visits(150, 24, "110.00", "2026-03-02"), *visits(200, 12, "85.00", "2026-01-05", **np),
+-             *visits(220, 6, "93.50", "2026-03-04", **np), *visits(230, 6, "85.00", "2026-01-05", cls="MAPLE PPO", **np),
++             *visits(220, 3, "93.50", "2026-03-04", **np), *visits(230, 6, "85.00", "2026-01-05", cls="MAPLE PPO", **np),
+              *visits(240, 12, "92.00", "2026-01-12", "11305", cls="MAPLE PPO")], made.PAID, *made.ANTHEM)
+     w.remit([*visits(300, 60, "100.00", "2026-01-05"), *visits(400, 12, "85.00", "2026-01-05", **np), *visits(420, 10, "90.00", "2026-03-02", **np)],
+             made.PAID, *made.UNITED)
+@@ -1016,9 +1055,10 @@
+ OLDER, BEYOND = "a row whose money at an earlier year's price is not that of its lines", "the money paid or taken at claims themselves is not the store's"
+ LONGER = "a list's price read on another number of lines"
+ A_MOVE = "a price that moved, and the map's list of them says another thing"
+-CEDAR, FIR = (f"Anthem commercial PPO ({n} PPO)" for n in ("CEDAR", "FIR"))
+-WENT = ("price_from = 'list', price_cents = 7800, price_lines = 40, price_share = 0.775, moved_month = '2026-03', moved_from_cents = 7200, "
+-        "year_moved_cents = 43200")                         # a row that goes with its price list, from $72.00 to $78.00 in March
++HAZEL, FIR, BEECH = (f"Anthem commercial PPO ({n} PPO)" for n in ("HAZEL", "FIR", "BEECH"))
++OTHERS = "Small plans of Anthem, commercial"
++TOGETHER = "the list reads the lines of every clinician not known to be a PA or NP together"
++MOVE = ("cell_id", "month", "inside", "day", "before_cents", "now_cents", "lines_before", "lines_now", "year_cents")
+ STAYED = "moved_month = NULL, moved_from_cents = NULL, year_moved_cents = 0"
+ MEDICARE = "Medicare KY (CGS J15) Part B"
+ OTHER_NAME = "older lines under a payer's name that no row shows: taken as the plan's own, they give the map's price"
+@@ -1027,6 +1067,12 @@
+ NO_PRICE = "a payment taken back, listed again later or paid as second insurer is no price on the list"
+ REVIEWS = "reviews of several claims: the plan with most of their lines is taken as the map gives it"
+ NO_MEDICARE = "no row of Medicare's has a price to set beside its fee: nothing here shows that units, state, place and clinician are read right"
++def went(lines: int, share: float, before: int = 6 * 7200) -> str:
++    """A row that goes with its price list, from $72.00 to $78.00 in March."""
++    return (f"price_from = 'list', price_cents = 7800, price_lines = {lines}, price_share = {share}, moved_month = '2026-03', moved_from_cents = 7200, "
++            f"year_moved_cents = {before}")
++
++
+ def on_move(plan: str, change: str, *of: str) -> str:
+     return f"UPDATE imap_moves SET {change} WHERE cell_id = {cell(plan, *of)}"
+ 
+@@ -1087,7 +1133,7 @@
+         ("an NP at 85 percent, by an insurer that pays them in full", A_LIST, on_list(BCBS, "pa_np_cents = 7650", "11102")),
+         ("no price for an NP, though the insurer's rule gives one", A_LIST, on_list(BCBS, "pa_np_cents = NULL", "11102"))]),
+     # who saw the patient, by the practice's own claims; and a visit that names nobody goes by its price
+-    ("whom_the_837s_name_for_a_line", {"the list reads the lines of every clinician not known to be a PA or NP together", REVIEWS}, [
++    ("whom_the_837s_name_for_a_line", {TOGETHER, REVIEWS}, [
+         ("nobody, where the claim's replacement names an NP", NOT_THE_CLAIMS, named_on(200, None)),
+         ("the clinician of the first claim, not of its replacement", NOT_THE_CLAIMS, named_on(200, made.DOC)),
+         ("the clinician of a void sent later", NOT_THE_CLAIMS, named_on(201, made.DOC)),
+@@ -1151,9 +1197,10 @@
+         ("another month of the change", A_PRICE, on_cell(ANTHEM, "moved_month = '2026-02'")),
+         ("another price before it", A_PRICE, on_cell(ANTHEM, "moved_from_cents = 7000")),
+         ("other money allowed before it", A_PRICE, on_cell(ANTHEM, "year_moved_cents = 0")),
+-        ("no change, though the year's payments say one", A_PRICE, on_cell(ANTHEM, "price_from = 'plan', price_cents = 7200, price_lines = 104, " + STAYED)),
+-        ("a plan paid the old price five times since, gone with its list", A_PRICE, on_cell(CEDAR, WENT)),
+-        ("a plan paid another price before, gone with its list", A_PRICE, on_cell(OAK, WENT)),
++        ("no change, though the year's payments say one", A_PRICE,
++         on_cell(ANTHEM, "price_from = 'plan', price_cents = 7200, price_lines = 104, price_share = 0.7788, " + STAYED)),
++        ("a plan paid the old price five times since, gone with its list", A_PRICE, on_cell(HAZEL, went(55, 0.6727))),
++        ("a plan paid another price before, gone with its list", A_PRICE, on_cell(OAK, went(55, 0.6727, 6 * 6500))),
+         ("a plan paid the list's price before and since, left behind", A_PRICE,
+          on_cell(MAPLES, "price_from = 'few', price_cents = 7200, price_lines = 9, price_share = 0.6667, " + STAYED)),
+         ("one with no payment since, left behind", A_PRICE, on_cell(ELDER, "price_from = 'few', price_cents = 7200, price_lines = 6, price_share = 1, " + STAYED)),
+@@ -1162,15 +1209,29 @@
+         ("no price and no word of the change", A_PRICE, on_cell(FIR, STAYED)),
+         ("two prices side by side all year, told as a change", A_PRICE,
+          on_cell(UNITED, "price_from = 'few', price_cents = 8000, price_lines = 15, price_share = 1, moved_month = '2026-02', moved_from_cents = 7200")),
++        ("a plan's own later change, told on the day of its list's", A_MOVE, on_move("Anthem commercial PPO (PINE PPO)", "day = '2026-03-02'")),
+         ("a change left off the map's list of them", A_MOVE, f"DELETE FROM imap_moves WHERE cell_id = {cell(MAPLES)}"),
+-        ("one that is none, on that list", A_MOVE, f"UPDATE imap_moves SET cell_id = {cell(CEDAR)} WHERE cell_id = {cell(ELDER)}"),
++        ("a plan with no payment before the change and another price since, gone with its list", A_PRICE, on_cell(BEECH, "moved_month = '2026-03', moved_from_cents = 7200")),
++        ("a change that is none, on that list", A_MOVE,
++         f"INSERT INTO imap_moves SELECT {cell(HAZEL)}, {', '.join(MOVE[1:])} FROM imap_moves WHERE cell_id = {cell(ELDER)}"),
+         ("one of another day", A_MOVE, on_move(ANTHEM, "day = '2026-03-10'")),
+         ("one with another count of payments since", A_MOVE, on_move(MAPLES, "lines_now = 4")),
+         ("one with another count of payments before", A_MOVE, on_move(ANTHEM, "lines_before = 80")),
+         ("one with other dollars a year", A_MOVE, on_move(ANTHEM, "year_cents = 0")),
+         ("one in another month than its day's", "a price that moved in another month than its day's", on_move(ANTHEM, "month = '2026-02'"))]),
+-    (a_list_that_other_plans_joined, set(), [
+-        ("a plan gone where another plan's payments went", A_PRICE, on_cell(MAPLES, WENT))]),
++    (a_list_that_other_plans_joined, {REVIEWS}, [
++        ("a plan gone where another plan's payments went", A_PRICE, on_cell(MAPLES, went(32, 0.9375))),
++        ("a plan's own change, not told, because its list stays", A_PRICE, on_cell(OAK, "price_lines = 36, price_share = 0.6667, " + STAYED)),
++        ("the first of two changes, for the last", A_PRICE, on_cell(OAK, "moved_month = '2026-01', moved_from_cents = 6500")),
++        ("two small plans shown together, told as one whose price moved", A_PRICE,
++         on_cell(OTHERS, "price_from = 'few', price_cents = 7800, price_lines = 6, price_share = 1, moved_month = '2026-03', moved_from_cents = 7200, year_moved_cents = 43200"))]),
++    (a_change_that_only_the_known_physicians_show, {
++        TOGETHER, TOGETHER + "; the list leaves out payments at half or at 85 percent, takes the higher of two amounts as common, and shows none under five lines"}, [
++        ("a change that only the known physicians' payments show, not told", A_PRICE, on_cell(ANTHEM, "price_from = 'none', price_cents = NULL, " + STAYED)),
++        ("one of theirs, told though all the payments since agree on no price", A_PRICE,
++         on_cell(UNITED, "price_lines = 20, moved_month = '2026-03', moved_from_cents = 7200"))]),
++    (a_price_that_moved_in_a_year_the_archive_took_bills_of, {"prices of a year the archive has taken lines of: detection keeps them as they were"}, [
++        ("a plan gone with a list that such a year says no change of", A_PRICE, on_cell(MAPLES, went(24, 1)))]),
+     (last_years_price_moved, set(), [
+         ("last year's price from before it moved", A_PRICE, on_cell(ANTHEM, "last_cents = 6000")),
+         ("no price of last year, though the plan's many payments said it moved", A_PRICE, on_cell(ANTHEM, "last_cents = NULL")),
+@@ -1402,9 +1463,11 @@
+     # which amounts can be a price
+     ("an amount of 2 lines is out of place nowhere", "01-01:52x4 01-05:72.72x1 01-06:80x1 01-08=72x2 01-08=80x1 01-09:80x1", ("01-06", 52, 80, 5, 5)),
+     ("within 1 percent it is the same price", "01-05:72x8 03-02:72.50x8"),
+-    ("the 8 most common ones, of two as common the higher",
+-     "01-01:50x5 01-06:55x8 01-14:60x8 01-22:65x8 01-30:70x8 02-07:75x8 02-15:80x8 02-23:85x8 03-03:90x5",
+-     ("01-14", 55, 60, 13, 8), ("01-22", 60, 65, 8, 8), ("01-30", 65, 70, 8, 8), ("02-07", 70, 75, 8, 8), ("02-15", 75, 80, 8, 8), ("02-23", 80, 85, 8, 8),
++    ("1 percent of the more common of the two: here the lower one, and 55 cents are more", "01-05:55x8 03-02:54.45x9", ("03-02", 55, 54.45, 8, 9)),
++    ("and here the higher one, and they are not", "01-05:55x9 03-02:54.45x8"),
++    ("the 8 most common ones, of two as common the higher, and none for one within 1 percent of another",
++     "01-01:50x5 01-06=55x20 01-07=55.30x6 01-14:60x8 01-22:65x8 01-30:70x8 02-07:75x8 02-15:80x8 02-23:85x8 03-03:90x5",
++     ("01-14", 55, 60, 31, 8), ("01-22", 60, 65, 8, 8), ("01-30", 65, 70, 8, 8), ("02-07", 70, 75, 8, 8), ("02-15", 75, 80, 8, 8), ("02-23", 80, 85, 8, 8),
+      ("03-03", 85, 90, 8, 5)),
+     # the cut that counts
+     ("a stretch begins at its own price", "01-05:72x5 02-01:95x1 03-02:78x5", ("03-02", 72, 78, 6, 5)),
+@@ -1416,6 +1479,9 @@
+     ("the year's first to the one after", "01-01:90x3 02-01:72x8 03-01:78x8", ("03-01", 72, 78, 11, 8)),
+     ("and two neighbours of one price become one", "01-01:72x14 02-01:90x5 02-06:61x1 02-07:62x1 02-08:63x1 02-09:64x1 03-01:72x8 04-01:78x8",
+      ("04-01", 72, 78, 31, 8)),
++    ("one at another amount than its price says nothing either: here the ninth amount, which is no price",
++     "01-01:72x80 04-01:78x20 05-01:90x3 05-04:55x5 01-03=90x1 01-06=90x1 " + " ".join(
++         f"{date(2026, 1, 2) + timedelta(3 * k):%m-%d}={61 + k % 5}x1" for k in range(25)), ("04-01", 72, 78, 107, 28)),
+     # two prices paid side by side
+     ("1 of 9 lines of the old price after it: no change", "01-01:80x8 01-13:50x1 01-14:80x1 01-15:50x4"),
+     ("1 of 10 is one", "01-01:80x9 01-13:50x1 01-14:80x1 01-15:50x4", ("01-13", 80, 50, 9, 6)),
