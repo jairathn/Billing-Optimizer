@@ -845,6 +845,233 @@ index 32ab409cac7eb7b26d24a8998027bb684738a186..65434728a9f4b2ca5133effe6d4f6fbe
  
  **The Data tab says "The self-checks could not be read just now"** in "Running on its own" while the other panels show.
  The stored self-check summary could not be read; the error is logged under the step `ops:selfcheck` with its stack.
+diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
+index 45a4028be1d2d313ef30c01c6805ad86e189dddd..0de2aa7b570424fac4cdde64af2720e094c733b1 100644
+--- a/plans/HANDOFF.md
++++ b/plans/HANDOFF.md
+@@ -5,7 +5,7 @@
+ Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
+ plan, briefs and research.
+ 
+-Last updated: 23 Dec 2026, 23:55 UTC (the "Now" block: the rest of the owner's list).
++Last updated: 24 Dec 2026, 09:00 UTC (the "Now" block: the rest of the insurer map).
+ 
+ ## 00. Two sessions take turns (read this first, every time you resume)
+ 
+@@ -32,7 +32,166 @@
+   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
+   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
+ 
+-### Now (23 Dec 2026, 23:55 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the owner's list
++### Now (24 Dec 2026, 09:00 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the insurer map
++
++**Start here.** The owner, 23 Dec: "I'd just like the entire to do list to be done, including the insurer map. I want it done right." The lists' half (the
++next block) is live since 23:50 UTC on 23 Dec, as `f138ef93`. This is the map's half, one commit on top. /api/health says whether the server runs it. The next session reads this
++block, then `plans/progress/money-gaps.md` on the work branch (its newest "Resume here").
++
++**What the Insurers page has now that it did not** (the map is version 3; the first analysis after the release makes it):
++1. *Your contracts* (`contracts.py`, `api_contracts.py`, `static/contracts.js`; tables `contract_schedules`, `contract_fees`). The owner uploads a fee schedule
++   (Excel, CSV, a PDF that holds text, or pasted text) or types a percent of Medicare's fee, says which plan, price list or line of business it is for and from
++   which day, sees what was read and what was not, and puts it to use. The reader never guesses: a fee for another kind of clinician, state, plan, year, part or
++   number of units is left out with its reason, and where a column could be something else (RVUs, a percent, a drug's units) the page asks.
++   Each payment at full price is then held to the lower of the agreed fee and the charge, within 1 percent. A payment beside another procedure of the day at
++   about half (`contracts.second`, `detect.HALF_BAND`) is a second procedure: counted apart, never called short. It is a comparison of its own on the list and
++   on each plan ("your contract"). It makes no item: nothing on the Worklist rests on a contract yet.
++2. *Price changes* (`insurer_moves.py`; tables `imap_moves`, `imap_new_plans`). A price that an insurer changed inside a year is the price since the change
++   (five payments on each side, 60 percent of each at one amount, more than 1 percent apart, at most one in ten on the wrong side). The map read the whole year
++   before and could call the older price the price now. Half a price, a price that only clinicians new to it get, one that others are paid while those who
++   were paid the price before still get another, and a list's price a plan was never paid are no change. The page lists the changes of the last 12 months and the plans that began to pay in the last three. The Alerts tab tells of a price that went
++   down or up, of a year's $250 or more, and of a new plan, each once.
++3. *Clinicians not set up* (`insurer_signs.py`; tables `imap_signs`, `imap_sign_lines`, `imap_signs_left`). One card for each plan and clinician refused for a
++   credential or network reason, or paid at an out-of-network share where the plan's other clinicians are not. Still happening, settled, once or twice.
++   Everything the plan said of the clinician and of the practice is told, a wrong specialty code (taxonomy) among it. What was left out and why is counted on
++   the page: a service that a plan pays to nobody here, while it pays the practice for others, is its own rule and no sign.
++4. *Surgery center* (`insurer_center.py`). The center's fees from EMA's Production report beside Medicare's surgery center fees (`ascfs.py`), and what
++   EMA shows open there. The center's own remittances do not come to RemitWatch, so it says nothing of what was refused.
++5. *One place for prices.* The averages by payer and code are a page of Insurers (`static/rates.js`), open to everyone signed in; #rates still opens it.
++   The Payers & rates page is called "Findings by payer and clinician". The owner's contract questions are one row for each price list on the
++   Worklist and on Contracts (`desk.js`, `cqRow`), opening to their codes.
++6. *Ask* has a tool for each of these, and reads the new tables except what design 5.1 bars.
++7. *What one plan is.* Some insurers write the number of the payment where others write the plan (`insurer_key.payment_numbers`: five or more such
++   numbers, nine in ten of them seen on one payment day alone). That is no plan: UMWA was 78 plans and is one, with its total unchanged.
++8. *The independent check* (`plans/tools/insurer_map`) works out all of the above but the new plans a second time, with none of the map's code.
++
++**What changed on the lists** (detection's rules are 2.16):
++- No item comes, goes or changes its amount: the same items, states and dollars as before on the private copy.
++- EMA's allowed amount of a service (`ema_lines.allowed`) is one insurer's newest answer, net of its reversal. It was the sum of the rows EMA posted the
++  answer in, three to five times too high on most lines. The ledger's summaries are made again once after the release (`ema_ledger.KEEP_RULE` 6). It is why detection's
++  rules have a new number (2.16) and the weekly check's too (version 8).
++- *What comes next, as a change of its own: how credits are shown.* New rules for the Worklist's credit items were written with this release. Two readers
++  proved mistakes in them, so they were taken out again whole (branch `c-credits`, kept in the work branch's save with the readers' findings). The change after
++  this one does them again. An item that only asks to post a takeback or a payment in EMA is no overpayment and stays as it is.
++
++**What it measured** (the private world of 11 Dec; what was live, then this release):
++- The lists: the same 17,537 items as what is live, none new and none gone, each state with the same count and dollars (Work now 3,145 items). No failed step,
++  nothing held, every self-check passed. 129 items now say in words what a remark code of the payer asks for, where they showed the bare code (five codes: N95,
++  N257, N290, N767, MA120).
++- EMA's allowed amounts, on 204,359 lines: 174,713 lower, 29,630 as before, 16 higher. Together about $25.9 million where it said $96.9 million: an answer is posted in
++  several rows, each with the whole allowed amount, and they had been added up. 24 lines still show more allowed than was charged.
++- The map: 155 plans on 38 price lists, 8,116 rows of codes, made in 45 seconds. The total allowed by insurer is what it was. UMWA's 78 plans are one.
++  The independent check agrees on every row, on 1,489 list prices and on all 591 price changes; its 5 differences are the known ones (four of Medicare's own
++  prices beside its published fee, and that a copy has no record of its run).
++- The last look before the release, at the largest price change the page told, straight from the payments, proved it wrong: one clinician's own price, where the
++  others are paid as before. The rule is mended in the map and in the check, in both cases it can happen in; on the private copy that one row changed.
++- Trial contracts (typed percents, none of them the practice's own): 11,042 payments of one insurer held to 100 percent of Medicare's fee (85 for PAs and NPs) in
++  under a tenth of a second, 1,948 as agreed, 9,039 under, 55 over, 111 second procedures counted apart. A second calculation of 474 made-up contracts agreed on all of its 2,174 figures.
++- Clinicians not set up: 16 signs still happening, $52,573 still unpaid; 11 settled. Left out and counted on the page: 1,250 services.
++- The surgery center: 653 lines counted for 2026 and 699 for 2025; 141 more of 2026 the first insurer paid nothing on; $189,933 open in EMA on 568 lines.
++
++**The checks:** the whole suite (31,105 tests) in the four environments on GitHub's machines, on the code of this release (this file
++is all that changed after). 3.13, 3.12 and the pinned libraries
++gave the same: 31,054 passed, 50 skipped, one expected failure, none failed. On 3.11 with SQLite 3.40.0 the tests that make a store image cannot run,
++because that build has no `Connection.serialize`: 428 fail at that call, each one's own failure read, and the rest are skipped. Readers who had not built it went through every part. What they
++proved is mended, each with a test, except the new rules for credits: those were taken out whole, and come next. The rules of the fee schedule
++reader (50) and the last mends (39) were broken on purpose, each seen by a test. A whole analysis on the private copy, started from the store the
++code before it had left: no failed step, nothing held, every self-check passed. The map worked out again by the independent check, which knows the
++rule for a price that moved now: every one of 265,564 lines behind the rows, 8,116 rows, 1,489 list prices and 591 price changes agree but for the
++few rows of Medicare's own named under "The map" below. The check itself had to learn first (an insurer's older payer name, a refused or second
++insurer's answer beside a procedure, half of a new price), and it proved one mark of the map wrong: a procedure said to be beside another because
++of an answer the insurer had replaced since. The new pages were opened on that copy at 1280 and 390 pixels: no error, nothing wider than the
++screen. The docs tests and the privacy scans on the release tree: clean.
++
++**Known, and left:**
++- *Refused shares.* A payer that answers "as if first" with OA-23, pays one of two lesions and refuses the other as a duplicate: no item for the
++  second. A refusal of claim status 1 with CO-16 is listed only where EMA's reports are on file. Two next payers that both refuse give two items.
++  One plan that pays under two names of different payer groups reads as two payers. A whole refused claim whose first payer only EMA knows is
++  listed as the claim's own item, without an amount.
++- *Several units and rates.* A line put wholly on the patient is not held to the price (`detect.ON_PATIENT_RATE`, a switch held off: nobody can be
++  asked to pay more there). When a payer's usual amount moves so that a listed line is no longer short, no rule names why the item leaves and
++  the self-check keeps it. Four helpers still read second payers' amounts (`_type_clinicians`, `_sibling_size`, `_own_product_share`,
++  `_plan_amounts`). `_second_payers_answer` calls a payer's own reworked answer with reason 23 a second payer's share when a real second payer
++  answered later. `_own_product_amount` mixes the lines of PAs and physicians whose remittance names nobody. A refusal of a physician's visit by
++  an insurer that names no clinician is still sized at the lower price. A payment short of the price for one unit that its payer takes back
++  because another insurer comes first, and that the other insurer then pays, stays in Work now for its whole price (`archive_rules`, "Replaced
++  by a new answer"; it was so before). A line whose claim names a PA or NP and whose remittance leaves the units out can ask for about 15
++  percent too much. Lines of part of a unit, and units put on the patient (PR-204), are neither listed nor counted. Only 17003 holds a most
++  that one claim can bill (`codes.CODE_MAX_UNITS`).
++- *The weekly check.* It reads short payments of one unit only. It calls a payment missed that was taken back and paid again at half, the price of
++  a second procedure: its rule is wrong there, not the list. A supplement's shares after Medicare's corrected answer are on no list (few lines).
++- *The map.* A line whose claim as sent names nobody we know, paid 15 percent under the price, stands on its own row. Medicare's own payments differ
++  from its published fee by up to half a percent on a few rows (later corrections of cents, and the higher factor of some clinicians).
++- *Takebacks.* A remittance that takes part of a payment back names the claim, not the service: it is put on the payment or the answer that adds up
++  to it, a payment made again first (`Detector._place_takes`). Where none adds up, the part is put on the claim's largest payment (an overpaid
++  service of the claim explains it first), and the item's step says so. A service paid in two parts, one of them taken back whole,
++  can keep the short payment's item on the payment that is gone. Money given back in part makes the item smaller and counts as recovered when
++  the item closes. Results counts no takeback among the money recovered (`results.RETURN_CATEGORIES`), and the weekly check judges no takeback
++  a remittance names under its provider adjustments (PLB). Safe mode puts the items back, not the ledger's two tables. A take of a second
++  insurer's payment is counted on the Data tab, not listed. An item whose takebacks EMA posted, every one, and whose money a person then posted
++  again stays done and names the gap: the remittances say the insurer has the money, the books say it was paid (two services of one claim on the
++  private copy, $889). Whether such a gap should go to the owner's list is a question for the owner. EMA's postings are weighed for all services
++  of a takeback together, so one posted twice could hide another posted never. A payment short of the usual price, then a second payment, then
++  one takeback of both can ask for the first shortfall twice. An item a person worked on a payment the takeback is no longer counted on stays
++  beside the right services' items until the person closes it. `once.person_net` reads slowly where thousands of lines share one code and day.
++- *Medicaid second.* A whole claim Medicaid refuses without naming a service stays an item without an amount. A plan's name that does not say
++  Medicaid ("WellCare of Kentucky", "Molina Healthcare of Kentucky") reads as a commercial plan; this practice's EMA names all of its Medicaid
++  plans so. The list and the weekly check work out Medicaid's usual price each in its own way, and can differ by a little.
++- *Longer windows.* All marks today are Aetna's: its two years for a fully insured plan, commercial plans only (Aetna Medicare Advantage is left
++  out on purpose; the owner can decide). Not marked: an expired item with an A/R note RemitWatch could not read, or whose follow-up day in EMA
++  passed; one another product of the payer answered again; one already in the archive. An item found first after the shorter window closed is
++  never made for a rate question (`detect.RATE_SIGNALS`). Results counts a marked item as lost at the shorter window, and Today's quiet line and
++  the Write-off policy page say only "expired". On the Fees and takebacks tab a marked takeback shows its day only under All takebacks. Several
++  lines of one claim that are each short by less than a dollar are let go one by one.
++- *The figures.* On a phone the tables of Who & what and Findings by payer and clinician scroll sideways inside their own box. The Worklist's
++  filter "Window still open" and "Still appealable" on the figure pages go by our own target date, Progress's "Window open" by the last day the
++  money can be asked for. An item sent to the insurer whose last day has passed counts as a closed window. Today's follow-ups do not leave
++  out what the skin substitute policy holds (the policy is off). A duplicate refusal paid on a later remittance leaves the list with no
++  recovery recorded. A run that was killed on another machine is called dead after 3 hours and 10 minutes. The list under a figure shows "open" as the status
++  of an item the Worklist calls Done or Accepted. The type and payer boxes of the list under a figure on Findings by payer and clinician offer what the
++  page's own year and status hold. The EMA page's upper bound (`api_ema._upper_bound`) still counts items of any state. The panel counts
++  its place in a list with the owner's items, the line above the list without them.
++- *Payments not in EMA.* Of three equal payments of one line, one reversed by the payer itself and one more recouped, the reversed one is asked to be
++  posted even where the books already hold what the payer left (`ema_checks._final_word_gap` does not count a recoupment; it was so before). A
++  payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
++  earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
++  items for the one service (the first price and the new one).
++- *Contracts.* A contract changes no item: detection does not judge a payment by one, and whether it should is the owner's question. A payment held to a
++  contract is one at full price for a code it has a fee for, by the plan, the day of service, the place and the clinician's type; what no fee fits is
++  counted and named. A second procedure of the day at about half its price is counted apart, never called short. A PDF is read where it holds text; a
++  picture of a page and a locked file are refused, and the page says so. No real fee schedule has been read yet: compare a few codes by hand with the first of
++  each kind before "Use this contract". A drug under a dollar given in many units can be off by up to half a cent a unit, because the map keeps the allowed
++  amount of one unit in whole cents.
++- *Price changes.* A change shows after five payments on each side. Three or four since are told as few, and no change. A drug's price is
++  apart: it moves every quarter. Two plans of one price list are one row, so the page's dollars are the list's. An alert reads all of a payer's payments
++  together, so patients who moved from one of its plans to another can look like a rate cut (the page tells it plan by plan). A clinician
++  whom a plan pays less than the others for the same service has no list of its own yet: it shows where a price is opened (who is paid what). One such case was
++  found by hand and is with the owner; a list of them, by money, is the next thing worth building on the map. A price that went down and came
++  back still stands under "Paid less than before". Where some of a year's services have a third price, the dollars of a year can be 5 percent off. Where a
++  price moved in one month for physicians and in another for PAs and NPs, one month is named.
++- *Clinicians not set up.* A refusal after another insurer paid is counted as left out: a second insurer's refusals for the same reason are
++  not shown beside the sign (its card stands on the first insurer's alone). A referral or authorization the network did not give (243) is no sign. Where a
++  price list moved twice in one year, a clinician's larger patient share is read against the newest price alone (`insurer_signs`).
++- *The surgery center.* EMA's Production report names a payment's insurer and not its plan, so its page goes by insurer, not by plan. Its own refusals
++  are on no list: its remittances do not come to RemitWatch.
++- *EMA's allowed amount.* On a line of several units an answer that brings no money is not another unit's own amount. On about a dozen of 200,000
++  lines of the private copy it was (a second lesion all on the deductible), and the amount reads as one unit's. A drug paid in two parts on one line can
++  still read at double (`ema_ledger.allowed_standing`, `ema_checks.FIRST_ALLOWED_SQL`; by reading the code only, none was seen; the surgery center's own
++  reader has it right).
++- *Credits.* As before this release: money a payer withheld on the very remittance that paid it (a PLB J1 or FB) and EMA never took off is not taken off a credit
++  (`states.unposted_takebacks` reads WO and 72). One such credit on the private copy ($36) asks for a refund to Medicare and is the patient's own money: do not
++  send it to Medicare. The credits change, which comes next, does these again.
++- *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
++  closed", and the filing date filter calls it closed, until the next analysis.
++
++**What waits on the owner:**
++- The contracts' fee schedules, to upload (Insurers, "Your contracts"), and then their word on whether detection should judge payments by them.
++- The surgery center's own remittances (they do not come through TriZetto today).
++- Their word when the Vercel site can be switched off (docs/VERCEL_SETUP.md has the steps); its parts can then leave the code.
++- The three things for a person named with the release before: Medicare's 20 payments ($1,003, one call), Humana's $889, and the questions kept by id in
++  plans/progress/money-gaps.md.
++
++### Earlier, 23 Dec (23:50 UTC, same session): the rest of the owner's list
+ 
+ **Start here.** The owner, 23 Dec: "Fix it all. Finish your to do list." The first half (the next block) is live since 17:15 UTC, as
+ `f2461d21`. This is the second half, one commit on top. It changes the lists: detection's rules are 2.15 and the weekly check's are version 7.
+@@ -107,15 +266,16 @@
+ - The last mends came after this measure. On a copy of the live store they changed one item: a payment of $29 that EMA's books already hold is no
+   longer asked to be posted.
+ 
+-**The checks:** the whole suite (28,700 tests) in the four environments on the code of this release. (The counts of the four runs.) On 3.11 with SQLite 3.40.0 the
+-433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. Two
+-independent readers went through the last fixes: what they proved is mended, each with a table of cases, and what they found and this release
+-leaves is named below. The parts of those last two rules were broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a
+-test now. 436 small worlds of one service paid two or three times, reversed and recouped, with every way of posting them in EMA, were run
+-through this code and through the code before it: nothing that was right before is wrong now, and 39 are right that were wrong. A whole analysis
+-on the private copy, started from the store the code before it had left: no failed step, nothing held, every self-check passed. The map worked
+-out again by the independent check: no new difference. Every page was opened on that copy, and each of Progress's five cards opened the
+-list of its own number. The docs tests and the privacy scans on the release tree: clean.
++**The checks:** the whole suite (28,732 tests) in the four environments on the code of this release. 3.13, 3.12 and the pinned libraries gave the
++same: 28,689 passed, 42 skipped, one expected failure, none failed. On 3.11 with SQLite 3.40.0 the 443 tests that make a store image cannot run,
++because that build has no `Connection.serialize`; each one's own failure was read. Two independent readers went through the last fixes: what they
++proved is mended, each with a table of cases, and what they found and this release leaves is named below. The parts of those last two rules were
++broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a test now. 990 small worlds of one service paid up to three
++times, reversed, recouped or withheld, with many ways of posting that in EMA, were run through this code and through the code before it: nothing
++that was right before is wrong now, and 59 are right that were wrong. A whole analysis on the private copy, started from the store the code
++before it had left: no failed step, nothing held, every self-check passed. The map worked out again by the independent check: no new difference.
++Every page was opened on that copy, and each of Progress's five cards opened the list of its own number. The docs tests and the privacy scans on
++the release tree: clean.
+ 
+ **Known, and left:**
+ - *Refused shares.* A payer that answers "as if first" with OA-23, pays one of two lesions and refuses the other as a duplicate: no item for the
+@@ -170,11 +330,18 @@
+   payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
+   earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
+   items for the one service (the first price and the new one).
++- *Credits.* Money a payer withheld on the very remittance that paid it (a PLB J1 or FB) and EMA never took off is not taken off a credit either:
++  `states.unposted_takebacks` reads WO and 72. Such a credit asks for a refund nobody is owed. One on the private copy ($36, Medicare): do not
++  send that refund. It was so before this release; the next one mends it.
+ - *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
+   closed", and the filing date filter calls it closed, until the next analysis.
+ 
+ **Next:**
+-- The practice's contract fee schedules, when the owner has them: until then the app shows what is paid, not what was agreed.
++- The rest of the insurer map, which the owner asked for on 23 Dec ("I'd just like the entire to do list to be done, including the insurer
++  map"): a place for the practice's contracts (a fee list, or a percent of Medicare's fee) with what is paid beside what was agreed; the owner's
++  own names for coded plans; alerts of a plan's price cut, price rise and first payments; the signs that a clinician is not set up with a plan;
++  the surgery center's own fees against Medicare's (from EMA's books: no remittance this app reads carries them); the older rate pages folded in.
++- With it: the credit named under "Known, and left", and `ema_lines.allowed`, which adds the allowed amount once for each posting of a line.
+ - When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
+ 
+ ### Earlier on 23 Dec (17:15 UTC, same session): Ask answers better, and nobody's saving costs an analysis a step
 diff --git a/plans/tools/README.md b/plans/tools/README.md
 index 4d10c4fede48196d2b05791b4cc33e72d7b44ab9..253fd6312cf9ef47c2f14bced4a2cbc98d2dd8a9 100644
 --- a/plans/tools/README.md

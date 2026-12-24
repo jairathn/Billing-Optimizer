@@ -1,3 +1,9 @@
+02599bbac9bf0f3417a87dd2e830d0084eb9fa53 6f2d9405cc882e0f9df16a2c137f37426c174255
+Hand-over: the rest of the insurer map [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 6f2d9405cc882e0f9df16a2c137f37426c174255 e793b1f370c1dc57ff9d715d4baa5f8e501a2800
 Map: no price moved where those who were paid the one before are paid another still [skip ci]
 
