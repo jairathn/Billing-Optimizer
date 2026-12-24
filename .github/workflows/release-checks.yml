@@ -31,7 +31,9 @@ jobs:
           set -eu
           REF=$(head -1 plans/progress/money-gaps/ci/ref.txt | tr -d '[:space:]')
           n=0
-          for b in plans/progress/money-gaps/wip/r2/*/*.bundle; do
+          # (ci/ref.bundle holds the one commit under test, on top of main; the saved worktrees' bundles need one another)
+          [ ! -f plans/progress/money-gaps/ci/ref.bundle ] || git fetch -q plans/progress/money-gaps/ci/ref.bundle "+refs/heads/*:refs/bundles/ci/*"
+          git cat-file -e "$REF^{commit}" 2>/dev/null || for b in plans/progress/money-gaps/wip/r2/*/*.bundle; do
             n=$((n+1)); git fetch -q "$b" "+refs/heads/*:refs/bundles/$n/*" || echo "not read: $b"
           done
           git cat-file -e "$REF^{commit}"
