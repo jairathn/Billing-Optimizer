@@ -1,0 +1,69 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 1966629782a0f117cdfceb514bb78c11a92a4db9..86bd329417abb9e30ecfbda5bdca9ac59d30e410 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -22287,7 +22287,9 @@
+             nets = [(g, p, int(c or 0)) for g, p, c in self.conn.execute(
+                 """SELECT payer_group, payer, SUM(COALESCE(ins_paid,0)) FROM ema_line_payments WHERE link=?
+                    GROUP BY payer_group, payer ORDER BY 3 DESC, 1, 2""", (lk,))]
+-            owed = once.patient_share(self, line_keys.get(lk, []), nets)
++            owed = once.patient_share(self, line_keys.get(lk, []), self.conn.execute(
++                """SELECT payer_group, payer, SUM(COALESCE(ins_paid,0)), trace_key FROM ema_line_payments WHERE link=?
++                   GROUP BY payer_group, payer, trace_key ORDER BY 1, 2, 4""", (lk,)).fetchall())
+             known = owed is not None
+             share, share_left = owed or (0, 0)
+             ins_over = min(credit, max(0, ins - max(0, chg - contr - nonc - share_left)))
+diff --git a/remitwatch/once.py b/remitwatch/once.py
+index c5883fd9024282695a3671033475dc9710f4b05e..0177fb494397aeb7b6780cfed22cee3c3fd65c98 100644
+--- a/remitwatch/once.py
++++ b/remitwatch/once.py
+@@ -1520,7 +1520,9 @@
+     """What the patient owes of a claim by the payers' 835s, for a credit the 835s do not size (credit_by_835 gave None): (the
+     share the first payer's newest answer left them on the claim's services, what is left of it after the money EMA holds of
+     the other insurers), or None where it is not known. `keys`: the services (bill, day, code) of the claim's EMA lines;
+-    `held`: (payer group, payer, cents) of the insurers' money EMA holds on it.
++    `held`: (payer group, payer, cents, the key of the 835 payment it came on or None) of the insurers' money EMA holds on it.
++    EMA can name a payer otherwise than its 835s do, so an EMA name is the payer whose 835 a payment under it came on; and a
++    claim has one traditional Medicare, whatever its contractor is called.
+ 
+     Until 24 Dec 2026 the share was the largest one any answer had left, the second insurer's payment never coming off it, so
+     money a patient paid beside that insurer, or above a share the payer had since made smaller, was read as an insurer's.
+@@ -1538,14 +1540,16 @@
+     whole = getattr(det, "claim_adj", None) or {}
+     answers: dict[tuple, dict[tuple, list]] = defaultdict(lambda: defaultdict(list))     # service -> (company, claim key) -> lines
+     undone: dict[tuple, str] = {}                      # (service, company) -> the day of its last reversal
++    sent_on: dict[str, str] = {}                       # an 835 payment's key -> the company that sent it
+     for b in sorted({k[0] for k in keys}):
+         for l in idx.get(b, ()):
++            sent_on.setdefault(str(l.get("transaction_key") or ""), _medicare_is_one(l.get("payer_group"), l.get("payer_name")))
+             day = str(l.get("service_date") or "")[:10]
+             k = next(((b, day, c) for c in (str(l.get("procedure_code") or ""), str(l.get("original_procedure_code") or ""))
+                       if (b, day, c) in keys), None)
+             if k is None:
+                 continue
+-            comp = _company_of(l.get("payer_group"), l.get("payer_name"))
++            comp = _medicare_is_one(l.get("payer_group"), l.get("payer_name"))
+             if l.get("claim_status_code") == "22":
+                 undone[(k, comp)] = max(undone.get((k, comp), ""), _when(l))
+             elif l.get("claim_status_code") in ("1", "19"):
+@@ -1576,10 +1580,19 @@
+         if best[3] not in claims:
+             claims.add(best[3])
+             share += best[4]
+-    others = sum(int(c or 0) for g, p, c in held if _company_of(g, p) not in firsts)
++    held = [(_medicare_is_one(g, p), int(c or 0), sent_on.get(str(tk or ""))) for g, p, c, tk in held]
++    called = {comp: by for comp, _c, by in held if by in firsts}          # EMA's name -> the first payer whose 835 came under it
++    others = sum(c for comp, c, _by in held if called.get(comp, comp) not in firsts)
+     return share, max(0, share - max(0, others))
+ 
+ 
++def _medicare_is_one(group: Any, payer: Any) -> str:
++    """_company_of, with traditional Medicare's contractors as one payer: EMA can hold a claim's Medicare money under another
++    contractor's name than the 835 carries, and no claim has two of them."""
++    name, g, kind = payer_label(group, payer)
++    return "=medicare" if kind == "medicare" and re.match(r"(?:Railroad )?Medicare\b", str(g or name or "")) else _company_of(group, payer)
++
++
+ def _group_kind(group: Any, payer: Any) -> str:
+     """The kind of payer (medicare, supplement, commercial...) of EMA's payer group, from the payer table; by its name where
+     the group is not one of the table's (a group's label is never read as a payer's name: 'Medicare Supplement carriers'

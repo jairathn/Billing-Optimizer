@@ -1,3 +1,19 @@
+61015b0431acc513ba9d991e6d41440887c2d47b 7511c4075048079f8e60e35e89d55a0b4e575087
+Work in progress: whose money a payment made twice and a line in credit is, and each overpaid dollar once [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7511c4075048079f8e60e35e89d55a0b4e575087 6c8d12a92f867bc271ea2ad32eeb9b55ee1b5001
+Credits: a credit the remittances size is split by whose money it is [skip ci]
+
+A credit sized from the payers' 835s now reads whose money each part is: insurers' own money alone is done with nothing to
+send, beside a posting that differs the posting alone is the work, and a government program's or the patient's part is the
+refund to decide, sized at what goes back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 6c8d12a92f867bc271ea2ad32eeb9b55ee1b5001 a6cfa0e02d5d2673c943def71d63e744bca6b653
 Work in progress: whose money an overpayment is, the state rules [skip ci]
 
