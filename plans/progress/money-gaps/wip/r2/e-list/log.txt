@@ -1,3 +1,25 @@
+31d456c987c8f00ade721fa1b8e460110bcd97eb f3dc09cbc4ddd23401d32d12394085799a5ee1c0
+Which payer paid a closed line is read from the remittances on file, and asked only when they cannot say [skip ci]
+
+A line EMA shows settled was handed to a biller as 'find which payer paid', though every payment on it was on a remittance on file.
+Each payment EMA posted is now told apart: the claim's other line of the code, on the wrong line, taken back since, another payer's
+part, or money nobody can explain (still a question, which names the payment). Tests on both store kinds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f3dc09cbc4ddd23401d32d12394085799a5ee1c0 349ebc2e88ad5f1aa120e7e12e51fad4337ad09b
+Work in progress: the first payer's part and a takeback EMA never posted, read from the remittances [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+349ebc2e88ad5f1aa120e7e12e51fad4337ad09b 34bf1ad761e05e768fc16700a86f63f48a80f154
+Work in progress: which payer paid is read from the remittances on file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 34bf1ad761e05e768fc16700a86f63f48a80f154 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
 A claim Medicare returned as unprocessable has no window to dispute or reopen [skip ci]
 

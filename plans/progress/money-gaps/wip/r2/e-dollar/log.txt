@@ -1,3 +1,21 @@
+ffee35254d89f4ad632c63ac83cbe9e2cfc1260f 40421b8454e32042f8f5e3dddfc4acbe2eb67d48
+Every dollar: a code the payer never pays is proved by its own answers; a short payment is held to that very plan's price from the insurer map [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+40421b8454e32042f8f5e3dddfc4acbe2eb67d48 386773da5664e3786af62c38b6e71d039c3fe06b
+Every dollar: a reversal undoes the older payment, never the answer that came with it; a payment made again for less is a place of its own [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+386773da5664e3786af62c38b6e71d039c3fe06b 9f81ee66bb0d9da290c51e5fc3d184d5ccfee429
+Every dollar: one payer's takeback never touches another's payment; the design note brought up to date [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 9f81ee66bb0d9da290c51e5fc3d184d5ccfee429 d53c0a185b1ac91ce583fef3af9c3938191ffa5d
 Every dollar: the second insurer's own word on a share, each recoupment placed once, a command to read a store
 

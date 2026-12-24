@@ -1,3 +1,40 @@
+aebda669e32ed234f517e1db74f4f07ff8fbd8f2 82a3b408b8c7583ae9e79313fdfefa8025006e8f
+The letter for a coverage policy argues that policy, and the new module counts in the rules' version [skip ci]
+
+- A dispute of a refusal under a coverage policy says the diagnosis, the indication and the findings meet the policy cited;
+  never "a covered benefit under the member's plan" with an invitation to bill the patient.
+- answer_steps.py is among the files whose rules a run applies (its titles are stored), and in the documents' lists.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+82a3b408b8c7583ae9e79313fdfefa8025006e8f 47c46f6cae119f4a099b8409c154bc43244b3a83
+A lapsed coverage, a payment taken back and a write-off nobody else called late say what they are [skip ci]
+
+- Coverage not in effect (26, 27) while EMA holds another plan: find the plan that covered the day and bill it, never
+  "another plan pays first"; where the refused claim itself went to the plan EMA holds, the page does not send it there again.
+- A payment taken back is told in any order and in parts, with the day and the amount, and has one last day.
+- A line written off as filed late, though no remittance says so, is worked by the payer's own refusal while that can still be
+  answered; no proof of timely filing is asked for.
+- Stored titles, the rows, the item's box and the claim's page name a refusal by its payer's own answer (a coverage policy, the
+  wrong payer, no coverage that day), and a denial only EMA posted says its reason.
+- A corrected claim's own last day is said beside how it is sent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+47c46f6cae119f4a099b8409c154bc43244b3a83 34bf1ad761e05e768fc16700a86f63f48a80f154
+The step an item shows is the one its payer's own answer asks for [skip ci]
+
+A refusal under a coverage policy, a claim Medicare returned, a claim sent to the wrong payer, coverage that
+was not in effect, a diagnosis remark, a hospice refusal, a document asked for, a payment taken back, a slide
+paid to the facility and a modifier left off each say their own one instruction, on both hosts, with what the
+remark asks for in plain words (remitwatch/answer_steps.py). A corrected claim's last day is never the
+dispute's, and an item sent again says how often it was refused the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 34bf1ad761e05e768fc16700a86f63f48a80f154 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
 A claim Medicare returned as unprocessable has no window to dispute or reopen [skip ci]
 

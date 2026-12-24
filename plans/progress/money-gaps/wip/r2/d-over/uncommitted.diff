@@ -1,490 +1,151 @@
-diff --git a/remitwatch/api.py b/remitwatch/api.py
-index ba45450b41678bb46a19bf5ed5b1fbfd9fc9d99e..ab5de3dc873cac31e2c0bf686011e3cee2b814f2 100644
---- a/remitwatch/api.py
-+++ b/remitwatch/api.py
-@@ -4122,8 +4122,10 @@
+diff --git a/tests/test_paid_too_much.py b/tests/test_paid_too_much.py
+index 76a25a8a0b0bf572309c62d052e4665e630a58b0..f052468589075cfbf8cc474a579f674dcfdc126c 100644
+--- a/tests/test_paid_too_much.py
++++ b/tests/test_paid_too_much.py
+@@ -23,9 +23,9 @@
  
- def _settled() -> str:
-     """The analysis found that an item asks for no work: done (paid or settled) or accepted (let go), as the lists name them. Its
--    status can still be Open, since no person closed it: a page that went by the status alone counted it as money to ask for."""
--    return f"COALESCE({_state_expr(_columns())},'') IN ('done','accepted')"
-+    status can still be Open, since no person closed it: a page that went by the status alone counted it as money to ask for.
-+    Nor is money paid too much money to ask for (24 Dec 2026, remitwatch.refunds): an item on the refunds list counts here."""
-+    cols = _columns()
-+    return f"(COALESCE({_state_expr(cols)},'') IN ('done','accepted')" + (f" OR {refunds.aside_sql()})" if "state_rule" in cols else ")")
+ import pytest
  
+-from remitwatch import refunds, states
++from remitwatch import actions, refunds
+ from tests import ema_fixtures as F
+-from tests.test_guard_ci import brief, credit_item, items
++from tests.test_guard_ci import brief, items
+ from tests.test_guard_unposted_claims import _env, charge, kind, ln, load, pay, remit, run, world  # noqa: F401
  
- def _gone() -> str:
-diff --git a/remitwatch/archive.py b/remitwatch/archive.py
-index fc2f815f1cdd46d2589dfbcc6f49bd17e67db0b0..13a37c8ac908d91e8fc719bc5a77666f489b2530 100644
---- a/remitwatch/archive.py
-+++ b/remitwatch/archive.py
-@@ -87,6 +87,8 @@
- from datetime import date, datetime, timedelta, timezone
- from typing import Any, Callable, Iterable, Iterator, Sequence
- 
-+from .refunds import INSURER_ASKS
-+
- # ------------------------------------------------------------------------------------------------------------ constants
- FORMAT = "remitwatch-archive"
- FORMAT_VERSION = 1
-@@ -833,19 +835,22 @@
- 
- def _held_bills(conn: sqlite3.Connection, today: str) -> dict[str, str]:
-     """Bills that stay hot whatever their age, with the reason: an open item (an expired one too while a longer window of its
--    payer's may still cover it: states.longer_mark), a worked or open pattern listing one of their lines, a never-answered claim
-+    payer's may still cover it: states.longer_mark; and what an insurer paid too much and has to ask for: remitwatch.refunds), a
-+    worked or open pattern listing one of their lines, a never-answered claim
-     counted unseen, a recent reopening, a reopening asked for, EMA's reports still listing the bill."""
-     held: dict[str, str] = {}
-     if _have(conn, "findings"):
-         fcols = set(_cols(conn, "findings"))
-         sel = ", ".join(c if c in fcols else f"NULL AS {c}" for c in
-                         ("finding_id", "patient_control_number", "claim_key", "status", "work_state", "stale", "notes",
--                         "appealed_at", "evidence", "line_key", "transaction_key", "longer_until"))
-+                         "appealed_at", "evidence", "line_key", "transaction_key", "longer_until", "state_rule"))
-         need_claims: list[str] = []
-         pattern_lines: list[str] = []
-         remits: list[str] = []
--        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn, longer in conn.execute(f"SELECT {sel} FROM findings"):
--            is_open = _is_open(status, ws, stale) or (ws == "expired" and not stale and str(longer or "") >= today)
-+        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn, longer, rule in conn.execute(f"SELECT {sel} FROM findings"):
-+            # (what an insurer paid too much is done, and its bill stays: the takeback that comes one day is checked against it)
-+            is_open = _is_open(status, ws, stale) or (ws == "expired" and not stale and str(longer or "") >= today) \
-+                or (rule == INSURER_ASKS and not stale and str(status or "open") in ACTIVE_STATUSES)
-             if is_open and txn and not ck and not lk:
-                 remits.append(txn)          # a remittance-level item (a payment EMA never posted): its remittance stays whole
-             if ev and '"line_keys"' in ev and not pcn and not ck:
-diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
-index 96bf5713bd1bfeb7481250c79196edd135835a46..45431d3be58eb4f9740433f3814e28798b9f690b 100644
---- a/remitwatch/archive_rules.py
-+++ b/remitwatch/archive_rules.py
-@@ -3015,7 +3015,7 @@
- ANY_PAYER = "*"
- OWED_BACK_SIGNALS = frozenset({"CREDIT_BALANCE", "REMIT_NOT_POSTED"})
- OWED_BACK_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "credit_posting_gap", "possible_overpayment", "post_payment",
--                             "patient_paid_co"})
-+                             "patient_paid_co", "overpaid_wait", "overpaid_refund", "patient_side_credit", "insurer_has_to_ask"})
- # an item about one code that names it nowhere else (a payer's G2211 denials, counted per year)
- SIGNAL_CODES = {"G2211_DENIED": "G2211"}
- _CODE_SHAPE = re.compile(r"[A-Z0-9]{3,7}")
-diff --git a/remitwatch/refunds.py b/remitwatch/refunds.py
-index a2f1c3f191d1e0b885bfbe86457dedb944c85f60..fdb16315187cf2fa0e092780b7a2bd22581173f7 100644
---- a/remitwatch/refunds.py
-+++ b/remitwatch/refunds.py
-@@ -286,13 +286,15 @@
-     total holds it. `lead`: what was found, ending before the payer's name ('EMA shows a credit of $10.00 on this claim')."""
-     got = asked_of(asks)
-     many = len({n for n, _c in asks}) > 1
-+    # one insurer's amount is named where the lead does not name it already (EMA's credit can hold a posting beside it)
-+    more = "more than" if many or usd(got["cents"]) in lead else f"{usd(got['cents'])} more than"
-     res["credit_cents"], res["insurer_asks"] = got["cents"], got
-     res["size_cents"], res["size_by"] = got["cents"], INSURER_ASKS
-     no_clock(res)
-     # the fullest words that fit the 300 characters a state keeps
--    said = [f"{lead}: {names_of(asks, amounts=many)} paid more than {'they were' if many else 'it was'} owed. Nothing to send: "
-+    said = [f"{lead}: {names_of(asks, amounts=many)} paid {more} {'they were' if many else 'it was'} owed. Nothing to send: "
-             f"{'each' if many else 'it'} has to ask for it, or take it out of a later payment. {WHEN_IT_DOES}",
--            f"{lead}: {names_of(asks)} paid more than {'they were' if many else 'it was'} owed. Nothing to send: "
-+            f"{lead}: {names_of(asks)} paid {more} {'they were' if many else 'it was'} owed. Nothing to send: "
-             f"{'each' if many else 'it'} has to ask for it. {WHEN_IT_DOES}",
-             f"{lead}: insurers paid more than they were owed. Nothing to send: each has to ask for it. {WHEN_IT_DOES}"]
-     return put("done", INSURER_ASKS, next((x for x in said if len(x) <= 300), said[-1][:300]), rows)
-diff --git a/remitwatch/results.py b/remitwatch/results.py
-index c1d5b8c3bfc189cd04bb0a49e28827eb7108833e..f82c7a317b7f1fd21eafc475e12b3f87cdba341b 100644
---- a/remitwatch/results.py
-+++ b/remitwatch/results.py
-@@ -79,6 +79,8 @@
- from datetime import date, datetime, timedelta, timezone
- from typing import Any, Callable, Iterable, Iterator, Sequence
- 
-+from . import refunds
-+
- VERSION = "5"                               # the attribution rules: every figure and snapshot records it (2: money
-                                             # taken back and paid again, bookkeeping, every counted dollar, rv2; 3: the
-                                             # owner's work out of lost to deadlines, on a line of its own, 1 Dec 2026; 4:
-@@ -968,7 +970,8 @@
-         d["item"] = _json(d.get("item"))
-         d["item"]["finding_id"] = d["finding_id"]
-         d["flag_info"] = _json(d.get("flag_info"))
--        d["returnable"] = d.get("category") in RETURN_CATEGORIES or d.get("signal") == "REMIT_NOT_POSTED"
-+        # (a payment the payer made twice is category 'refund': money that goes back, or that the payer asks for, never money found)
-+        d["returnable"] = d.get("category") in RETURN_CATEGORIES or (d.get("signal") == "REMIT_NOT_POSTED" and d.get("category") != "refund")
-         out[d["finding_id"]] = d
-     return out
- 
-@@ -1627,7 +1630,8 @@
-     the amount posted beyond what EMA had posted when the item was first flagged, at most what was unposted then, dated by
-     EMA's newest posting of those checks (after the flag)."""
-     out: dict[str, list[dict]] = {}
--    rnp = {fid: r for fid, r in items.items() if r.get("signal") == "REMIT_NOT_POSTED" and r["item"].get("transaction_key")}
-+    rnp = {fid: r for fid, r in items.items() if r.get("signal") == "REMIT_NOT_POSTED" and r["item"].get("transaction_key")
-+           and r.get("category") != "refund"}       # posting a payment the payer made twice brings the practice nothing it is owed
-     if not rnp or not _table(conn, "ema_checks") or "trace_key" not in _cols(conn, "ema_checks"):
-         return out
-     by_tk: dict[str, list] = defaultdict(list)
-@@ -2459,10 +2463,12 @@
-     ws, st = f.get("work_state"), f.get("status")
-     basis = str(f.get("state_basis") or "").lower()
-     outcome = str(f.get("ema_outcome") or "")
-+    rule = str(f.get("state_rule") or "")
-     if ws in OPEN_STATES or ws == "cant_check" or ws is None:
-         if f.get("stale"):
-             return "paid" if money > 0 else "gone"
--        return None
-+        # paid too much (24 Dec 2026, remitwatch.refunds): on the refunds list or a posting to fix, nothing left to get back
-+        return "overpaid" if rule in OVERPAID_RULES else None
-     if str(f.get("state_rule") or "") in REPORT_RULES:
-         # a person said it was listed by mistake (remitwatch.mistakes): counted apart, never paid, let go or lost. A payment
-         # that came after a waiting report closed it as Paid on the run's own proof (auto_closed): that one is paid
-@@ -2482,7 +2488,8 @@
-         return "let_go" if st in ("dismissed", "lost") and "hidden by the rule" not in basis else "policy"
-     if ws == "expired":
-         return "expired"
--    rule = str(f.get("state_rule") or "")
-+    if rule in OVERPAID_RULES:
-+        return "overpaid"       # its words can name the patient or another payer: whose money it is, never who settled it
-     if rule == "share_written_off_in_ema":
-         # the patient's share EMA's posting rule wrote off with nobody's decision (states.patient_side_in_ema): given up, never
-         # "moved to the patient" (its words name the patient's share)
-@@ -2503,7 +2510,10 @@
- # write-off a person posted, a charge removed, a decision not to appeal in the billing note), written out here as REPORT_RULES
- # are (tests/test_sweep_fix.py holds the two lists equal)
- STAFF_DECISION_RULES = ("staff_writeoff", "patient_share_written_off", "charge_removed", "decided_no_appeal")
-+# the state rules of money paid too much, on any list (remitwatch.refunds)
-+OVERPAID_RULES = frozenset(refunds.REFUND_RULES + refunds.POSTING_RULES + (refunds.INSURER_ASKS,))
- CLOSURE_LABELS = {"reported": "Listed by mistake (a person said it was already worked or paid)",
-+                  "overpaid": "Paid too much (nothing left to get back)",
-                   "paid": "Paid", "patient": "Moved to the patient", "patient_paid": "Paid by the patient after billing",
-                   "done": "Marked done by a person", "secondary": "Settled by another payer", "policy": "Owner policy or hide rule",
-                   "given_up": "Written off in EMA with no decision (counted as given up without a decision)",
-@@ -2660,18 +2670,23 @@
- 
- 
- def _credits(conn: sqlite3.Connection, today: str) -> dict:
--    """Credits to refund (CREDIT_BALANCE items): open, settled, and the Medicare ones open more than 60 days (compliance)."""
-+    """Credits (CREDIT_BALANCE items): open (to send back, or a posting to fix), settled, the Medicare ones open more than 60 days
-+    (compliance), and what insurers have to ask for themselves (24 Dec 2026, remitwatch.refunds: neither open nor settled)."""
-     if not _fx(conn):
-         return {}
--    out = {"open_n": 0, "open_cents": 0, "settled_n": 0, "settled_cents": 0, "medicare_overdue_n": 0}
-+    out = {"open_n": 0, "open_cents": 0, "settled_n": 0, "settled_cents": 0, "medicare_overdue_n": 0, "insurers_n": 0, "insurers_cents": 0}
-     fc = _cols(conn, "findings")
-     ws = "work_state" if "work_state" in fc else "NULL"
-     # #674: Medicare's 60 days are the clock detection set (Medicare named, or its money nothing clears), never the kind
-     # alone: a Medicare its own 835s clear, or a credit that is only a takeback EMA never posted, owes nothing back
-     clock = "appeal_deadline" if "appeal_deadline" in fc else "NULL"
--    for st, wst, kind, cents, first, due in conn.execute(f"""SELECT status, {ws}, payer_kind, shortfall_cents, first_seen, {clock}
--                                                              FROM findings WHERE signal='CREDIT_BALANCE' AND COALESCE(stale,0)=0"""):
--        if st == "resolved" or wst == "done":
-+    rule = "state_rule" if "state_rule" in fc else "NULL"
-+    for st, wst, kind, cents, first, due, why in conn.execute(f"""SELECT status, {ws}, payer_kind, shortfall_cents, first_seen, {clock}, {rule}
-+                                                                   FROM findings WHERE signal='CREDIT_BALANCE' AND COALESCE(stale,0)=0"""):
-+        if why == refunds.INSURER_ASKS and st in ("open", "in_progress", "appealed"):
-+            out["insurers_n"] += 1
-+            out["insurers_cents"] += int(cents or 0)
-+        elif st == "resolved" or wst == "done":
-             out["settled_n"] += 1
-             out["settled_cents"] += int(cents or 0)
-         elif st not in ("dismissed", "lost"):
-@@ -2904,13 +2919,15 @@
-     from .detect import OWNER_OPEN_STATES, owner_open_sql, owner_work_sql
-     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
-     scope = ",".join(f"'{c}'" for c in STATE_CATEGORIES)
-+    paid_back = f" AND NOT {refunds.aside_sql('f.')}" if cols is None or "state_rule" in cols else ""
-     if key.startswith("state:"):
-         st = key.split(":", 1)[1]
-         if st not in STATE_LABELS:
-             raise KeyError(key)
-         # an open state (Work now, Waiting) counts the billers' items: the owner's open questions are the owner_work figure.
-         # A closed state keeps every item, so each item is in exactly one figure
--        billers = f" AND NOT {owner_work_sql('f.')}" if st in OWNER_OPEN_STATES else ""
-+        # ... and money paid too much, whatever the item's own category, is on the refunds list, never in the billers' work
-+        billers = f" AND NOT {owner_work_sql('f.')}{paid_back}" if st in OWNER_OPEN_STATES else ""
-         return f"f.category IN ({scope}) AND COALESCE(f.stale,0)=0 AND f.work_state=?{billers}", [st]
-     if key == "owner_work":
-         # the owner's open questions (a contract question, a payment vendor's fees), said once on a line of their own
-@@ -2920,7 +2937,7 @@
-         # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1). A biller's
-         # money: the owner's work closing then is the owner's (owner_work), never at risk here
-         return (f"f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND f.work_state='work_now' AND {last} >= ? "
--                f"AND {last} <= ? AND NOT {owner_work_sql('f.')}", [today, _add(today, AT_RISK_DAYS)])
-+                f"AND {last} <= ? AND NOT {owner_work_sql('f.')}{paid_back}", [today, _add(today, AT_RISK_DAYS)])
-     if key in ("given_up", "given_up:recoverable", "given_up:past", "given_up:weeks", "given_up:skin"):
-         from .states import SKIN_POLICY, SKIN_RULE
-         # the owner's skin substitute policy: a write-off EMA made on a day the policy was in force carries owner_policy
-@@ -3506,9 +3523,11 @@
-         from .mistakes import in_force_sql
-         rep = (f"AND NOT EXISTS (SELECT 1 FROM item_reports r WHERE r.finding_id = f.finding_id AND {in_force_sql('r.', 'f.')}) "
-                if _table(conn, "item_reports") else "")
-+        # the day on money paid too much is the day it is due back (remitwatch.refunds), never a window that closed on money owed
-+        back_sql = f"AND NOT {refunds.refund_sql('f.')} AND NOT {refunds.aside_sql('f.')} " if {"state_rule", "category"} <= set(fc) else ""
-         rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status
-                                 FROM findings f WHERE (f.category IN ({scope}) OR f.signal IN ({sigs})) AND COALESCE(f.stale,0)=0
--                                  AND {op} <> '{SKIN_POLICY}' {rep}
-+                                  AND {op} <> '{SKIN_POLICY}' {back_sql}{rep}
-                                   AND ((f.work_state='expired' AND f.status IN ('open','in_progress'))
-                                        OR f.status IN ('dismissed','lost','appealed')
-                                        OR (f.status='resolved' AND {sr}='person_done'))""").fetchall()
-diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 30e5c9c753788129c7afcfcbb324d62f10ff1e31..90d2aa39aa9bd31c06418710801c1940b5e9c3ad 100644
---- a/remitwatch/selfcheck.py
-+++ b/remitwatch/selfcheck.py
-@@ -87,6 +87,7 @@
- from datetime import date, datetime, timedelta, timezone
- from typing import Any, Callable, Iterable, Sequence
- 
-+from . import refunds
- from .archive import LINE_DAY_SQL      # an 835 line's day as detection reads it (its period or its claim's, NA10)
- 
- VERSION = "1"                       # this rule set's version (the history and the decision log name it)
-@@ -136,9 +137,10 @@
- RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
- # the item states whose only work is a posting in EMA (states.py: a takeback EMA never posted, nothing owed back): worth 0
- # to recover, whatever the denial's dollars
--POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
--# the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
--OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
-+POSTING_ONLY_RULES = frozenset(refunds.POSTING_RULES)    # (remitwatch.once C03)
-+# the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, or an insurer's own money,
-+# which it has to ask for (remitwatch.refunds): worth 0 to recover
-+OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund", "possible_overpayment", refunds.INSURER_ASKS})
- # the item states that are a check a person makes first, sized at $0 on purpose while the payer's rate stays the item's
- # expected amount (states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE: their sizes are in states.RATE_KEPT_SIZES): worth 0
- # to recover until a person decides them, never the rate they keep (the release review's critic-1)
-@@ -1494,6 +1496,12 @@
-     return out
- 
- 
-+def _not_paid_back(cols: Iterable[str], a: str = "") -> str:
-+    """Leaves money paid too much out of a count or a check of the billers' items, whatever the item's own category (a denial
-+    whose service was paid twice): it is on the refunds list, with no window and nothing to get back (remitwatch.refunds)."""
-+    return f"AND NOT {refunds.aside_sql(a)} " if "state_rule" in cols else ""
+ D = dt.date
+@@ -393,3 +393,134 @@
+     assert ("Medicaid expects it back by Jul 19, 2026." in r["state_basis"]) == bool(due), r["state_basis"]
+     assert (r["deadline_basis"] or "").startswith("Medicaid expects its overpayment ($74.00) back") == bool(due), r["deadline_basis"]
+     w.store.close()
 +
 +
- def _work_now_money(conn: sqlite3.Connection, where: str = "", args: Sequence = ()) -> list[dict]:
-     cols = _findings_ok(conn)
-     want = ["finding_id", "signal", "category", "status", "patient_control_number", "service_date", "procedure_code",
-@@ -1502,7 +1510,8 @@
-             "state_basis", "carc", "claim_key", "evidence", "payer_kind", "first_seen", "appeal_block", "modifiers", "closes_on"]
-     sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in want)
-     cur = conn.execute(f"""SELECT {sel} FROM findings WHERE COALESCE(stale, 0) = 0 AND status = 'open'
--                           AND work_state = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment') {where}""",
-+                           AND work_state = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment')
-+                           {_not_paid_back(cols)}{where}""",
-                        tuple(args))
-     names = [d[0] for d in cur.description]
-     return [dict(zip(names, r)) for r in cur.fetchall()]
-@@ -1617,7 +1626,7 @@
-     basis = "deadline_basis" if "deadline_basis" in cols else "NULL"
-     rows = conn.execute(f"""SELECT finding_id, COALESCE(shortfall_cents, 0), signal FROM findings
-                             WHERE COALESCE(stale, 0) = 0 AND status IN ('open','in_progress','appealed') AND work_state = 'work_now'
--                              AND category IN ('denial','bundling','downcoding','underpayment')
-+                              AND category IN ('denial','bundling','downcoding','underpayment') {_not_paid_back(cols)}
-                               AND (appeal_deadline IS NULL OR {basis} IS NULL OR {basis} = '')""").fetchall()
-     by_signal = Counter(s for _f, _c, s in rows)
-     return _result("deadline_basis", [(f, c, f) for f, c, _s in rows], info={"by_signal": dict(by_signal.most_common(15))})
-@@ -4142,7 +4151,7 @@
-             # a contract question nobody posts or works in EMA
-             from .detect import owner_work_sql
-             n, cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings
--                                       WHERE COALESCE(stale, 0) = 0 AND {ws}
-+                                       WHERE COALESCE(stale, 0) = 0 AND {ws} {_not_paid_back(cols)}
-                                          AND category IN ('denial','bundling','downcoding','underpayment') AND NOT {owner_work_sql()}""").fetchone()
-             for key, label, as_of, d in stale:
-                 sources.append({"source": key, "since": as_of, "days": d, "cents": cents, "items": n, "about": False,
-@@ -4210,7 +4219,7 @@
-     cols = set(_cols(conn, "findings"))
-     ws = "work_state = 'work_now'" if "work_state" in cols else "status = 'open'"
-     risk = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0 AND {ws}
--                            AND category IN ('denial','bundling','downcoding','underpayment')
-+                            {_not_paid_back(cols)}AND category IN ('denial','bundling','downcoding','underpayment')
-                             AND appeal_deadline >= ? AND appeal_deadline <= ?""", (t, _add(t, 14))).fetchone() \
-         if "appeal_deadline" in cols else (0, 0)
-     gu = meta_get(conn, K_GIVEN_UP, {}) or {}
-@@ -4829,13 +4838,13 @@
-     if dollars <= 0 and item.get("expected_cents"):
-         dollars = max(0, int(item.get("expected_cents") or 0) - int(item.get("paid_cents") or 0))
-     cat, sig = item.get("category"), item.get("signal")
--    if cat == "refund" or sig == "CREDIT_BALANCE":
--        return 0, 0.0, "Money owed back, not money to recover", None
-     if item.get("state_rule") in POSTING_ONLY_RULES:
-         # its state says what is left is a posting in EMA (a takeback EMA never posted: K9 of the review of 2026-12-01 ranked
-         # one at the denial's dollars times a recovery rate): nothing to recover, so it never ranks above money to get back
--        return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover", None
--    if item.get("state_rule") in OWED_BACK_RULES:
-+        return 0, 0.0, "A posting in EMA, not money to recover", None
-+    if item.get("state_rule") == refunds.INSURER_ASKS:
-+        return 0, 0.0, "Money an insurer paid too much, not money to recover", None
-+    if cat == "refund" or sig == "CREDIT_BALANCE" or item.get("state_rule") in OWED_BACK_RULES:
-         return 0, 0.0, "Money owed back, not money to recover", None
-     if item.get("state_rule") == "listed_under":
-         # it waits under the item that carries the same money (remitwatch.once): counted there, once
-@@ -5073,6 +5082,12 @@
-     link_bill = _link_bills(conn)
-     cols = set(_cols(conn, "findings"))
-     ws = "work_state" if "work_state" in cols else "NULL"
-+    if {"work_state", "state_rule"} <= cols:
-+        # money an insurer has to ask for (24 Dec 2026, remitwatch.refunds) is done by the owner's decision, not by a reading
-+        # that it was settled: its item holds its line as every pattern the owner accepts does (_decided), while the rules
-+        # still raise it
-+        ws = (f"CASE WHEN state_rule = '{refunds.INSURER_ASKS}' AND COALESCE(stale, 0) = 0 AND work_state = 'done' "
-+              "AND status IN ('open', 'in_progress', 'appealed') THEN 'accepted' ELSE work_state END")
-     link = "ema_link" if "ema_link" in cols else "NULL"
-     auto = "auto_note IS NOT NULL" if "auto_note" in cols else "0"
-     tkc = "transaction_key" if "transaction_key" in cols else "NULL"
-@@ -5819,6 +5834,7 @@
-     cols = set(_cols(conn, "findings"))
-     ws = "work_state" if "work_state" in cols else "NULL"
-     wn_n, wn_cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0
-+                                      {_not_paid_back(cols)}
-                                       AND {ws} = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
-     nl_n, nl_cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0
-                                       AND COALESCE({ws}, '') NOT IN ('work_now', 'waiting')
-@@ -13837,10 +13853,11 @@
-     lines hold more than $1 more than they were owed, on the claim as a whole and on one line at least (a line's credit
-     another line of the claim absorbs is a posting to the wrong line, not money owed back), the surgery center's claims
-     aside: one line per claim, keyed by its EMA claim number (never a service), worth the credit, money owed back (beside
--    the money on the table, never in it: recoverable $0). Medicare's is due back 60 days after the report that shows it
--    (42 CFR 401.305); another payer's has no deadline (the owner's choice 7). Held by a credit item on the claim: listed in
--    Work now or Waiting, decided by a person; one RemitWatch set aside by itself, or none, is a gap. One pass over EMA's
--    lines, grouped by claim."""
-+    the money on the table, never in it: recoverable $0). Medicare's and Medicaid's are due back 60 days after the report that
-+    shows it (42 U.S.C. 1320a-7k(d); 42 CFR 401.305 for Medicare); another payer's has no deadline (the owner's choice 7). Held
-+    by a credit item on the claim: listed in Work now or Waiting, decided by a person, or an insurer's own money, which it has
-+    to ask for (the owner's decision of 24 Dec 2026: _item_index); one RemitWatch set aside by itself, or none, is a gap. One
-+    pass over EMA's lines, grouped by claim."""
-     conn = facts.conn
-     if not _has_table(conn, "ema_lines"):
-         return []
-@@ -13851,10 +13868,9 @@
-                HAVING SUM(COALESCE(balance, 0)) < -100 AND MIN(COALESCE(balance, 0)) < -100""", (SERVICE_FROM,)):
-         if fac:
-             continue
--        medicare = str(kind or "") == "medicare"
-         out.append({"key": f"{CREDIT_KEY}{int(link)}", "category": "credit_owed_back", "reason": "credit_balance",
-                     "payer_group": grp, "month": str(svc or "")[:7], "cents": -int(bal),
--                    "deadline": _add(as_of, 60) if medicare and as_of else None,
-+                    "deadline": refunds.due_on(str(kind or ""), as_of),
-                     "held": _covered(idx["credit_link"].get(int(link)))})
-     return out
- 
-diff --git a/remitwatch/states.py b/remitwatch/states.py
-index 41ede93f171697c2dfc7e0f0eecc9ff0ecc0a93c..bf3d154235f1fcb1cdd0e058f0cadf23cbc47a80 100644
---- a/remitwatch/states.py
-+++ b/remitwatch/states.py
-@@ -320,7 +320,7 @@
- # patient is refunded; not pursuing the appeal leaves the refund owed; patient_side_credit: the patient paid more than the
- # charge on a claim no payer answered, a credit to refund or apply, the release review's critic-4)
- SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "credit_posting_gap", "possible_overpayment", "post_payment", "patient_paid_co",
--                            "overpaid_wait", "overpaid_refund", PATIENT_SIDE_CREDIT_RULE})
-+                            "overpaid_wait", "overpaid_refund", PATIENT_SIDE_CREDIT_RULE, refunds.INSURER_ASKS})
- # C04 of the review of 2026-12-01: money a payment's claims show paid too much (paid twice, or backed out of EMA by a person)
- # waits this long from the day it was known for the payer to take it back, then is listed as a refund to decide. The owner's
- # question (whether a person's backing out always means a refund is sent) is open: this is the default until answered
-@@ -7609,6 +7609,7 @@
-     """The item's state (_decide) with the route its next step takes, and, for a work-now item whose route is not an
-     appeal, the appeal_block that keeps it out of a bulk appeal."""
-     res = _decide(fx, today)
-+    _insurers_beside(fx, res, today)
-     _global_part(fx, res)
-     _skin_policy(fx, res)
-     if res.get("longer_window") and not longer_applies(fx, res):
-@@ -7628,6 +7629,20 @@
-     return res
- 
- 
-+def _insurers_beside(fx: dict, res: dict, today: str) -> None:
-+    """A credit a person marked Sent (a refund on its way): what insurers paid too much beside it stays in their one total, and the
-+    item at what was sent, so no dollar is on two lists (24 Dec 2026, remitwatch.refunds)."""
-+    f = fx["item"]
-+    if f.get("signal") != "CREDIT_BALANCE" or f.get("status") != "appealed" or res.get("work_state") not in ("work_now", "waiting"):
-+        return
-+    rw = fx.get("rw") or {}
-+    auto = _decide(dict(fx, item=dict(f, status="open"),
-+                        rw=dict(rw, events=[e for e in rw.get("events") or [] if e.get("kind") != "manual"], report=None)), today)
-+    if auto.get("insurer_asks") and auto.get("rule") != refunds.INSURER_ASKS and auto.get("size_cents") is not None:
-+        res["insurer_asks"] = auto["insurer_asks"]
-+        _size(res, auto["size_cents"], auto.get("size_by"))
++# ------------------------------------------------------------------------------------------------ nobody named, or EMA's posting
++def three(store, n, third, *, second=20, amount=30, contractual=20):
++    """Claim n: BCBS pays its $60.00 and leaves $20.00; Aetna pays `second` of it and `third` pays `amount`."""
++    rows, ar = visit(store, n, BCBS, (60,), second=AETNA, second_paid=second, contractual=contractual)
++    remit(store, trace=f"85{n:04d}00", paid_on=on(35).isoformat(), payer=third[0], claims=[
++        {"pcn": F.claim_id(n), "icn": f"TC{n}", "status": "3", "cfi": third[2],
++         "lines": [ln("99213", 100, amount, [("OA", "23", 100 - amount)], svc=SVC.isoformat())]}])
++    rows.append(pay(F.link_no(n), f"85{n:04d}00", amount, "99213", svc=SVC, posted=on(37), payer=third[1], primary=BCBS[1], secondary=AETNA[1]))
++    return rows, ar
 +
 +
- def _global_part(fx: dict, res: dict) -> None:
-     """JLM follow-up 2: a claim the global service answered only in part on another claim (remitwatch.stakes' global_part:
-     88305-26 answered, 88312-26 not) stays on the state the usual rules gave it, for the codes still owed. What it is worth
-@@ -7875,14 +7890,17 @@
- # EMA (post it again only if no refund went to the payer) and a payment whose EMA charge was voided (reinstate and post, or
- # refund). A person's Started on one is the check under way: the item keeps the check (_started_check), never the signal's
- # own step at full dollars (the release review's critic-3). A check whose finding leads to the item's own work keeps the
--# Started as the way to it (hindsight's put-back item: "a person who finds nothing settled it presses Started")
--STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_RULE, PATIENT_SIDE_CREDIT_RULE})
-+# Started as the way to it (hindsight's put-back item: "a person who finds nothing settled it presses Started"). Money paid too
-+# much, and the posting of it, keep whose money it is, their amount and what insurers have to ask for beside it the same way (24
-+# Dec 2026, remitwatch.refunds: a Started credit went back to EMA's whole credit, the insurers' part in it a second time)
-+STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_RULE, *refunds.REFUND_RULES, *refunds.POSTING_RULES})
- 
- 
- def _started_check(fx: dict, today: str) -> dict | None:
-     """The state the automatic rules give an item a person Started, read as To do as the person's newest To do left it (their
-     status lines up to that To do, none after it; with no To do, none at all), when it is a check of STARTED_KEEPS_CHECK in
--    Work now (its words, its size, its proof rows); else None, and the person's Started decides as before. Nothing of the
-+    Work now (its words, its size, its proof rows), or money an insurer has to ask for (refunds.INSURER_ASKS, which _decide says
-+    beside the Started); else None, and the person's Started decides as before. Nothing of the
-     person's is overwritten: the item stays Started, in Work now, and says so. A person's Sent or Billed, or a fax sent
-     through the app, after their newest To do (any, with no To do) ends the check (the docs: it holds until the person
-     sends the corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check
-@@ -7911,8 +7929,8 @@
-     auto = _decide(dict(fx, item=dict(f, status="open"),
-                         rw=dict(rw, events=[e for i, e in enumerate(events) if e.get("kind") != "manual" or i <= cut], report=None)),
-                    today)
--    if auto.get("work_state") == "work_now" and auto.get("rule") in STARTED_KEEPS_CHECK:
--        return auto
-+    if auto.get("work_state") == "work_now" and auto.get("rule") in STARTED_KEEPS_CHECK or auto.get("rule") == refunds.INSURER_ASKS:
-+        return auto             # (money an insurer has to ask for: _decide says so beside the person's Started)
-     return None
- 
- 
-@@ -8140,6 +8158,14 @@
-         base = f"Started by {who} on {day(when)}"
-         started_rows = [e for e in ev if e["kind"] == "started"][-1:]
-         chk = _started_check(fx, today)
-+        if chk is not None and chk.get("rule") == refunds.INSURER_ASKS:
-+            # money an insurer has to ask for, that somebody started on (24 Dec 2026): their work stays in front of whoever does it,
-+            # with whose money it is. It is on their list alone, never in the insurers' one total as well
-+            refunds.no_clock(res)
-+            res["asks_only"] = chk.get("insurer_asks")
-+            body = (chk.get("state_basis") or "").rstrip(" .")
-+            return put("work_now", "person_started", _fit(*(f"{lead}. {body}." for lead in (base, f"Started by {who}", "Started"))),
-+                       list(chk.get("evidence") or []) + started_rows)
-         if chk is not None:
-             # a check whose outcome is not the item's own first step (STARTED_KEEPS_CHECK): the person's Started is the check
-             # under way, so the item keeps the check's words, route and size, the Started named on top (the release review's
-diff --git a/remitwatch/story.py b/remitwatch/story.py
-index fe92b58ee02d616e58e710256a1cae646e5a6b86..6fe57e4778d64d80ab67afee8e677ee69245b6f8 100644
---- a/remitwatch/story.py
-+++ b/remitwatch/story.py
-@@ -3959,6 +3959,16 @@
-     listing = "; ".join(f"{usd(p['cents'])} from {p['payer'] or 'insurance'} posted {day(p['posted'])}" for p in pays[:6])
-     who_paid = (f"Who paid: {listing}" + (f", against an allowed amount of {usd(allowed)}" if allowed else "") + "." if listing else
-                 "Who paid: open the claim's payments in EMA (none is tied to this line here).")
-+    asks_only = st.get("asks_only") or {}
-+    if asks_only.get("by"):
-+        # an insurer's own money somebody started to send back (states: person_started with whose money it is)
-+        by, many = asks_only["by"], len({n for n, _c in asks_only["by"]}) > 1
-+        who = refunds.names_of(by, amounts=many)
-+        action = (f"{who[:1].upper()}{who[1:]} paid {'' if many else usd(asks_only.get('cents')) + ' '}too much. Nothing to send: "
-+                  f"{'each' if many else 'it'} has to ask for it. If nothing went out yet, set this back to To do; if a refund did, post it in EMA.")
-+        steps = [who_paid, "Nothing went out yet: set this back to To do. It leaves this list and stays in the total of what insurers have to ask for.",
-+                 "A refund already went out: post it in EMA so the credit clears."]
-+        return action, steps, "Billing lead; owner decides", None, "No due date: the insurer has to ask for its money"
-     if rule == "possible_overpayment":
-         hint = S._archive_hint(f) or {}
-         over = st.get("credit_cents") or int(hint.get("possible_overpayment_cents") or 0)
-@@ -4001,7 +4011,7 @@
-                       + " Do not appeal or ask for more on this line.")
-             steps = [who_paid, f"Look up {who_paid_it}: the patient's insurance card in EMA says what kind of plan it is, or call the number on it.",
-                      "A Medicare Advantage or Medicaid plan: decide whether to refund it or let it recoup, and post what was done in EMA.",
--                     "Any other insurer: nothing to send. Press Done, and check the amount if it asks for it or takes it back later."]
-+                     "Any other insurer: nothing to send. Let this go with that reason, and check the amount if it asks for it later."]
-         else:
-             # #676: the part the patient paid above their share is refunded to them, never recouped by a payer
-             action = (f"Overpaid by {usd(credit)}: decide whether to refund "
++CIGNA = ("CIGNA TEST", "Cigna", "12")
++
++
++def test_where_no_one_payer_can_be_named_the_careful_plan_decides_and_no_day_is_given_to_nobody(world, tmp_path):
++    """Two insurers beside the first payer hold more than the share between them, and nothing shows which one paid too much. Where
++    each has to ask for its own money, which one it was is its own to say: done, under both names. Where one of them is Medicaid
++    it is a refund to look into, and since nobody is named, no day."""
++    store, lg = world
++    load_all(store, lg, tmp_path, [three(store, 1, CIGNA), three(store, 2, MEDICAID)])
++    run(store, today="2026-07-03")
++    r, ev = of(store, 1)
++    assert (r["work_state"], r["state_rule"], r["shortfall_cents"], r["appeal_deadline"]) == ("done", refunds.INSURER_ASKS, 3000, None), r["state_basis"]
++    assert ev["insurer_asks"]["cents"] == 3000 and "BCBS" not in r["payer_name"] and {"Aetna", "Cigna"} == set(r["payer_name"].split(" or ")), \
++        (r["payer_name"], ev["insurer_asks"])
++    r, ev = of(store, 2)
++    assert (r["work_state"], r["state_rule"], r["shortfall_cents"], r["appeal_deadline"]) == ("work_now", "credit_refund", 3000, None), r["state_basis"]
++    assert not ev.get("insurer_asks") and "check who overpaid" in r["state_basis"], (ev.get("insurer_asks"), r["state_basis"])
++
++
++def test_emas_own_posting_beside_an_insurers_overpayment_is_the_posting_alone_to_fix(world, tmp_path):
++    """EMA wrote $25.00 more off than the payer's answer did, and the second insurer paid $25.00 above the share: EMA shows $50.00. The
++    posting is the work, at its own $25.00; the insurer has to ask for the other $25.00; nobody is owed the $50.00."""
++    store, lg = world
++    load_all(store, lg, tmp_path, [visit(store, 1, BCBS, (60,), second=AETNA, second_paid=45, contractual=45)])
++    run(store, today="2026-07-03")
++    r, ev = of(store, 1)
++    assert said(store, 1) == ("work_now", "credit_posting_gap", 25, None, "Aetna", {"Aetna": 25}), (said(store, 1), r["state_basis"])
++    assert ev["credit_cents"] == 5000 and "nobody is owed that" in r["state_basis"], r["state_basis"]
++
++
++# ------------------------------------------------------------------------------ other work on a claim that was paid too much
++def denied_then_paid_over(store, n, second, *, paid=130, more=()):
++    """Claim n: BCBS refuses the $100.00 visit for information (CO-16) and `second` pays `paid` on it. `more`: another service, on the
++    same claim, that BCBS refuses the same way and nobody pays (code, dollars)."""
++    cid, link, day = F.claim_id(n), F.link_no(n), SVC.isoformat()
++    names = {"primary": BCBS[1], "secondary": second[1]}
++    refused = [ln("99213", 100, 0, [("CO", "16", 100)], svc=day)] + [ln(c, d, 0, [("CO", "16", d)], svc=day) for c, d in more]
++    remit(store, trace=f"88{n:04d}00", paid_on=on(12).isoformat(), payer=BCBS[0], claims=[
++        {"pcn": cid, "icn": f"PC{n}", "cfi": BCBS[2], "status": "4", "lines": refused}])
++    remit(store, trace=f"89{n:04d}00", paid_on=on(25).isoformat(), payer=second[0], claims=[
++        {"pcn": cid, "icn": f"SC{n}", "cfi": second[2], "status": "2", "lines": [ln("99213", 100, paid, (), svc=day)]}])
++    rows = [charge(link, "99213", 100, svc=SVC, **names), *(charge(link, c, d, svc=SVC, **names) for c, d in more),
++            pay(link, f"88{n:04d}00", 0, "99213", svc=SVC, posted=on(14), payer=BCBS[1], **names),
++            pay(link, f"89{n:04d}00", paid, "99213", svc=SVC, posted=on(27), payer=second[1], **names)]
++    return rows, [F.ar_row(claim=cid, link=link, svc=SVC, current=0, aging=on(60))]
++
++
++def test_a_denial_whose_service_an_insurer_paid_too_much_for_never_comes_back_as_money_to_get(world, tmp_path):
++    """BCBS refused the visit and another payer paid $30.00 more than its charge. Whoever that payer is, the denial is no work: with
++    an insurer's money the credit is done and the denial leaves the lists with it; with Medicaid's it waits under the refund."""
++    store, lg = world
++    load_all(store, lg, tmp_path, [denied_then_paid_over(store, 1, AETNA), denied_then_paid_over(store, 2, MEDICAID)])
++    for today in ("2026-07-03", "2026-07-04"):           # and it stays so on the next run
++        run(store, today=today)
++        assert said(store, 1) == ("done", refunds.INSURER_ASKS, 30, None, "Aetna", {"Aetna": 30}), said(store, 1)
++        assert said(store, 2)[:3] == ("work_now", "credit_refund", 30), said(store, 2)
++        others = [r for r in items(store) if r["signal"] != "CREDIT_BALANCE" and r["patient_control_number"] in (F.claim_id(1), F.claim_id(2))]
++        assert not [r for r in others if r["work_state"] == "work_now"], brief(others)
++
++
++def test_a_service_of_the_claim_that_nobody_paid_stays_the_billers_work_beside_an_insurers_overpayment(world, tmp_path):
++    """BCBS refused two services; another insurer paid $30.00 too much for the first and nothing for the second ($150.00). What was
++    paid too much is done, and the second service is still money to get, at its own amount: nothing is lost with the credit."""
++    store, lg = world
++    load_all(store, lg, tmp_path, [denied_then_paid_over(store, 1, AETNA, more=[("11102", 150)])])
++    run(store, today="2026-07-03")
++    assert said(store, 1) == ("done", refunds.INSURER_ASKS, 30, None, "Aetna", {"Aetna": 30}), said(store, 1)
++    work = [r for r in items(store) if r["signal"] != "CREDIT_BALANCE" and r["work_state"] == "work_now"
++            and r["patient_control_number"] == F.claim_id(1)]
++    assert [r["shortfall_cents"] for r in work] == [15000], (brief(items(store)), [r["state_basis"] for r in items(store)])
++
++
++# ------------------------------------------------------------------------------------------------------- a person's work on it
++def mark(store, n, status, at, signal="CREDIT_BALANCE", **kw):
++    r, _ev = of(store, n, signal)
++    actions.apply_status(store.conn, r["finding_id"], status, actor="Casey", at=at, **kw)
++    store.conn.commit()
++
++
++def test_an_overpayment_a_person_started_stays_with_them_and_says_whose_money_it_is(world, tmp_path):
++    """A person pressed Started on three credits before this change. The insurer's own stays on the refunds list, in front of whoever
++    does it, and says nothing has to be sent; its dollars are not in the insurers' total as well. Medicare's keeps its amount and
++    its day. Set back to To do, the insurer's is done like any other."""
++    store, lg = world
++    load_all(store, lg, tmp_path, [visit(store, 1, BCBS, (60, 60), patient=20), visit(store, 2, MEDICARE, (60, 60), patient=20),
++                                   visit(store, 3, MEDICARE, (60, 60), second=SUPP, second_paid=45)])
++    run(store, today="2026-07-03")
++    for n in (1, 2, 3):
++        store.conn.execute("UPDATE findings SET work_state='work_now', state_rule='credit_refund' WHERE finding_id=?", (of(store, n)[0]["finding_id"],))
++        mark(store, n, "in_progress", "2026-07-06T14:00:00+00:00")
++    run(store, today="2026-07-07")
++    r, ev = of(store, 1)
++    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"], r["appeal_deadline"]) == \
++        ("in_progress", "work_now", "person_started", 6000, None), (r["state_rule"], r["state_basis"])
++    assert r["state_basis"].startswith("Started by Casey") and "Nothing to send: it has to ask for it" in r["state_basis"], r["state_basis"]
++    assert not ev.get("insurer_asks"), "counted once: on the list of whoever started it"
++    r, ev = of(store, 2)
++    assert (r["work_state"], r["state_rule"], r["shortfall_cents"], r["appeal_deadline"]) == ("work_now", "credit_refund", 6000, DUE), r["state_basis"]
++    assert r["state_basis"].startswith("Started by Casey") and "Medicare expects it back by Aug 29, 2026." in r["state_basis"], r["state_basis"]
++    r, ev = of(store, 3)
++    assert (r["shortfall_cents"], ev["insurer_asks"]["cents"]) == (6000, 2500), "each part once, Started or not"
++    mark(store, 1, "open", "2026-07-08T14:00:00+00:00")
++    run(store, today="2026-07-09")
++    assert said(store, 1) == ("done", refunds.INSURER_ASKS, 60, None, BCBS_SAID, {BCBS_SAID: 60}), said(store, 1)
++
++
++def test_a_refund_a_person_sent_or_closed_is_theirs(world, tmp_path):
++    """Sent waits for its follow-up day, and Paid closes it with nothing recovered; no later run opens either again."""
++    store, lg = world
++    load_all(store, lg, tmp_path, [visit(store, n, MEDICARE, (60, 60), patient=20) for n in (1, 2)])
++    run(store, today="2026-07-03")
++    mark(store, 1, "appealed", "2026-07-06T14:00:00+00:00")
++    mark(store, 2, "recovered", "2026-07-06T14:00:00+00:00", recovered_cents=0)
++    run(store, today="2026-07-08")
++    r, _ev = of(store, 1)
++    assert (r["status"], r["work_state"]) == ("appealed", "waiting") and r["follow_up_on"] > "2026-07-08", (r["state_rule"], r["follow_up_on"])
++    r = next(r for r in items(store, "CREDIT_BALANCE") if r["patient_control_number"] == F.claim_id(2))
++    assert (r["status"], r["work_state"], r["recovered_cents"]) == ("recovered", "done", 0), (r["work_state"], r["state_rule"])

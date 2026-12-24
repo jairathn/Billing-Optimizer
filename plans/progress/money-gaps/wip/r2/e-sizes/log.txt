@@ -1,3 +1,47 @@
+044ff4a92476774828f77ede50ac5256d8f0a50f b7fd110fd73bb1287ef3188990657df48ee8bc19
+A visit or procedure refused for another surgery of the patient names that surgery and the modifier it asks for [skip ci]
+
+Modifier 57 is called wrong only when no 90-day surgery was done that day or the next on any bill of the patient, answered or
+only sent; with one there 57 stays, and 25 goes beside it for a same-day minor procedure. A visit inside an earlier surgery's
+follow-up period names the surgery and asks for 24.
+
+A procedure refused with M144 or N525 where an earlier surgery is on file, or where the payer paid no procedure that day, is a
+follow-up-period refusal: the change to 79 (or the 58 or 78 a paid line of the claim carries) comes first, the appeal only where
+that is refused. B15 on a code that is no add-on beside such a line is the same refusal.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b7fd110fd73bb1287ef3188990657df48ee8bc19 f6785eeef5dea5a27eef92c8696c3dff3f9cd95d
+A line refused as a copy of another line of its own claim is the second or third lesion, not a hunt for a first payment [skip ci]
+
+The item names what became of the claim's other lines of that code, whatever modifier each carries, counts them in "n of m
+units paid", and leads with the note: separate sites get the line paid by a request that sets the lines apart (59, XS, 76, or
+one line with units), a reopening or a redetermination at Original Medicare and a corrected claim elsewhere; one site only ends
+it. The day's pathology is named as proof where it read as many specimens. A supplement's payment of the paid lines' share is
+no longer shown as a payment that may be this line's. A whole claim called a copy keeps the step it had.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f6785eeef5dea5a27eef92c8696c3dff3f9cd95d f262e4ea9c0c22f048201ae00828294e09795674
+Two refused lines of one code rank as the day's first and second, and a half payment of the first one leaves its other half listed [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f262e4ea9c0c22f048201ae00828294e09795674 34bf1ad761e05e768fc16700a86f63f48a80f154
+A refused procedure is sized at its place in the patient's day, for every refusal reason [skip ci]
+
+A payer pays the day's first procedure in full and the others at its share for a later procedure. A refused procedure is now
+worth what the day's right total would be with it, less what the payer already allowed: half beside a dearer one (paid,
+refused too, or only on a claim as sent), and its full price less the half the payer then takes off the other where it is the
+dearer one. The basis, the hint and the drawer say so in words. The same size measures a later payment: a second procedure
+paid later at half is settled, and the day's first one paid at half keeps its other half, with the reason.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 34bf1ad761e05e768fc16700a86f63f48a80f154 02599bbac9bf0f3417a87dd2e830d0084eb9fa53
 A claim Medicare returned as unprocessable has no window to dispute or reopen [skip ci]
 

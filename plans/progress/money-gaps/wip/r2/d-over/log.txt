@@ -1,3 +1,67 @@
+d4b20a93d7631c79cd07ad1a7ac47b6760d6381e 7fd3148adbc8c3d956846c04ffc2b08078ae19b7
+Work in progress: money paid too much has its own day or none, never the window to appeal; tests of whose money it is [skip ci]
+
+A payment Medicare Advantage, TRICARE or any program with no date of its own made twice, a line a payer paid twice, and a
+patient's credit kept the payer's window to dispute its payment as if it were the day the money is due back. They have none
+now; Medicare's and Medicaid's have 60 days from the remittance that shows it.
+
+tests/test_paid_too_much.py is new: whose money a payment is, by the payer's name, then its remittance; a credit by whose
+money each part is; payments made twice; takebacks EMA never posted; the 60 days counted from the first report that showed
+the credit; the patient's own money.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7fd3148adbc8c3d956846c04ffc2b08078ae19b7 2f51be451a4313ec741b282de61aee36b0f54fdd
+Work in progress: a credit several insurers paid is told apart by whose money it is [skip ci]
+
+Where the payers' 835s could not size a credit, one payer was named for all of it: Medicare for its own double payment and
+the supplement's beside it, or a commercial plan for its own and what Medicaid paid too much. once.credit_split now gives each
+its part: what EMA holds of the named payer above what its newest answers paid is that payer's, the rest the others'; a
+program that pays after a member's other insurance (Medicaid, TRICARE) comes first where another plan paid too; and no part
+is more than EMA holds of that payer's money. A payer's name on an item is read as the label it is (once.company_shown), so a
+takeback EMA never posted comes off the right payer's part.
+
+tests/test_guard_credit.py: the Medicare control changed. EMA held $80.00 more of Medicare's money than its 835s, which the
+reversal EMA never posted explains: Medicare is owed nothing there (the item said $100.00, with a day).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2f51be451a4313ec741b282de61aee36b0f54fdd eaf620fd09134eeb7fe397a984fa1f67d167a676
+The tests of money paid too much read whose money it is; a reversal undoes only the answer it names [skip ci]
+
+Existing tests changed because the behaviour changed: an insurer's own overpayment is that insurer's to ask for (rule
+insurer_has_to_ask: done, no day, on no list of work, counted in the insurers' total), where it was a refund to decide or a
+wait for a takeback. test_guard_ci, test_guard_credit, test_a_payment_taken_back_in_part, test_guard_b_ema_side,
+test_guard_unposted_claims, test_review_sf3_a, test_sweep_fix3, test_states, test_story and test_detect_unposted_more. The old
+rules (credit_refund, overpaid_wait, overpaid_refund, possible_overpayment) stay held with a program's money: Medicare,
+Medicaid and TRICARE twins beside each. What a second insurer paid now comes off the patient's share (test_guard_credit p3).
+
+Code: once.patient_share undoes only the answer whose payer claim number a reversal carries (a payer that paid twice and
+reversed the second payment lost the patient's share); a credit's proof shows what each payer took back in EMA, and what an
+insurer paid too much beside a posting to fix; a done step on an insurer's money says whose it is, never the one payment the
+proof opens with.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+eaf620fd09134eeb7fe397a984fa1f67d167a676 7165c83abc0291f10579babb5bd1925bf21fffcd
+Work in progress: Ask knows the three lines of money paid too much, and a started refund closes like any other [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7165c83abc0291f10579babb5bd1925bf21fffcd 03ed027d9c3e24fc875ed680b3f6bac6fe03317d
+Work in progress: overpayments out of Results, the weekly check and the weekly summary's open work [skip ci]
+
+A refund's due date is never money at risk or lost to a deadline, a payment made twice is never money found, and an
+insurer's own money, which it has to ask for, holds its line in the weekly check. A refund a person started or sent keeps
+whose money it is, its amount and the insurers' part beside it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 03ed027d9c3e24fc875ed680b3f6bac6fe03317d 9c23b521180d69aa44b10fabda5d134c0d81937f
 Work in progress: the refunds, the postings and the insurers' total are three lists of their own [skip ci]
 
