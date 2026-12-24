@@ -1,0 +1,526 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index d1637b5b..4e0f7a47 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -22246,13 +22246,17 @@ class Detector:
+             runlog.caught(exc, "detect.837_later_sends", level="warning")
+         return out
+ 
+-    def _newest_share(self, keys: list[tuple]) -> int | None:
++    def _newest_share(self, keys: list[tuple]) -> tuple[int, int | None] | None:
+         """What the payers' newest answers leave the patient of an EMA claim's services (`keys`: (bill, day, code)): the group PR
+         amounts of the newest first payer's answer of each (a copy's refusal is no answer), less what the next payers paid of it
+         and still hold. None where a service has no first payer's answer. (The share `patient_share_835_cents` reads is the
+-        largest any answer set; a payer that answered again may have taken it off the patient.)"""
++        largest any answer set; a payer that answered again may have taken it off the patient.)
++        With it, what those services allow: the most any first payer's answer paid and put on the patient (a second payer's
++        answer sent as a first one says less); None where the answers of one allow nothing: another insurer's money on it is
++        then no proof of money paid too much."""
+         from . import once
+-        total = 0
++        total, allowed = 0, 0
++        put = lambda ls: sum(a or 0 for l in ls for g, _rc, a in self.adj.get(l["line_key"], ()) if g == "PR")      # noqa: E731
+         for bill, svc, code in set(keys):
+             answers: dict[str, list] = defaultdict(list)
+             for l in self._bills_index().get(bill, ()):
+@@ -22267,8 +22271,10 @@ class Detector:
+                 if ls[0].get("claim_status_code") in ("2", "3", "20", "21"):
+                     after[once._company_of(ls[0].get("payer_group"), ls[0].get("payer_name"))].append(ls)
+             held = sum(once._standing_of(self.standing, l) for many in after.values() for l in newest(many))
+-            total += max(0, sum(a or 0 for l in newest(first) for g, _rc, a in self.adj.get(l["line_key"], ()) if g == "PR") - held)
+-        return total if keys else None
++            total += max(0, put(newest(first)) - held)
++            most = max(put(ls) + sum(int(l.get("paid_cents") or 0) for l in ls) for ls in first)
++            allowed = allowed + most if allowed is not None and most > 0 else None
++        return (total, allowed) if keys else None
+ 
+     def run_credit_balances(self) -> None:
+         """Credit balances (C8 as items): an EMA claim whose lines hold more than they were owed after every payment and
+@@ -22392,7 +22398,10 @@ class Detector:
+                   "days_since_last_posting": age,
+                   # the share by the payers' newest answers, where they could not size the credit: what the patient paid above it
+                   # is theirs, whatever a payer took back or kept of its own money (states._patients_own)
+-                  **({} if by835 or shared or now is None else {"patient_share_now_cents": now}),
++                  **({} if by835 or shared or now is None else {"patient_share_now_cents": now[0]}),
++                  # and everyone's money in EMA above what the payers' answers allowed: EMA's credit is less than that where its
++                  # write-off is short of the payer's (states._still_over)
++                  **({} if by835 or shared or now is None or now[1] is None else {"held_over_allowed_cents": ins + pat - now[1]}),
+                   "next_step": ("A refund or a recoupment is the owner's decision (with the compliance lead): check the payments, "
+                                 "then refund the payer, or let it take the money back from a later payment.")}
+             if over:
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index ab624e50..9bb697a4 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -13854,7 +13854,8 @@ def _cov_credits(facts: _Facts, idx: dict) -> list[dict]:
+     Work now or Waiting, decided by a person; one RemitWatch set aside by itself, or none, is a gap. What of a credit is
+     money its payer took back or kept that EMA never posted (_takebacks_in_credits) is a posting to fix and no one's to refund:
+     the line keeps it and says how much it is ('not_owed'). What the patient paid above their share is theirs, whatever the
+-    payer took back. The 60 days run only where more than that is left. One pass over EMA's lines, grouped by claim."""
++    payer took back, and so is what the takebacks leave of everyone's money above what the payers allowed, whoever's it is. The
++    60 days run only where more than the patient's is left. One pass over EMA's lines, grouped by claim."""
+     conn = facts.conn
+     if not _has_table(conn, "ema_lines"):
+         return []
+@@ -13865,9 +13866,9 @@ def _cov_credits(facts: _Facts, idx: dict) -> list[dict]:
+            HAVING SUM(COALESCE(balance, 0)) < -100 AND MIN(COALESCE(balance, 0)) < -100""", (SERVICE_FROM,)) if not r[6]]
+     parts = _takebacks_in_credits(facts, {int(r[0]): r[7] or facts.bill_of_link.get(int(r[0])) for r in rows})
+     for link, svc, bal, grp, kind, as_of, _fac, _bill in rows:
+-        back, patients = parts.get(int(link), (0, 0))
++        back, patients, still = parts.get(int(link), (0, 0, 0))
+         medicare, patients = str(kind or "") == "medicare", min(-int(bal), patients)
+-        not_owed = min(-int(bal) - patients, back)
++        not_owed = min(-int(bal) - max(patients, min(-int(bal), still)), back)
+         ln = {"key": f"{CREDIT_KEY}{int(link)}", "category": "credit_owed_back", "reason": "credit_balance",
+               "payer_group": grp, "month": str(svc or "")[:7], "cents": -int(bal),
+               "deadline": _add(as_of, 60) if medicare and as_of and -int(bal) - not_owed - patients > 100 else None,
+@@ -13878,9 +13879,10 @@ def _cov_credits(facts: _Facts, idx: dict) -> list[dict]:
+     return out
+ 
+ 
+-def _takebacks_in_credits(facts: _Facts, bills: dict[int, str | None]) -> dict[int, tuple[int, int]]:
++def _takebacks_in_credits(facts: _Facts, bills: dict[int, str | None]) -> dict[int, tuple[int, int, int]]:
+     """Of the money EMA holds too much on each of these claims (`bills`: {EMA claim: its bill}): (what its payers took back or
+-    kept that EMA never posted, what the patient paid above their share), in cents, {} for a claim with neither.
++    kept that EMA never posted, what the patient paid above their share, what those takebacks leave of everyone's money above
++    what the payers' answers allowed: _held_over), in cents, {} for a claim with none.
+ 
+     The payers' part, by payer, on the claim's own answers: what EMA holds of the payer's money beyond what its remittances
+     left on the claim, up to what they took. What they took: its reversals, or the adjustments of whole payments naming the
+@@ -13942,7 +13944,7 @@ def _takebacks_in_credits(facts: _Facts, bills: dict[int, str | None]) -> dict[i
+         if bill in want:
+             named[bill].append((_group_kind(payer)[0], code, tk, int(amt or 0)))
+     on = facts.kept_checks()["on"]
+-    out: dict[int, tuple[int, int]] = {}
++    out: dict[int, tuple[int, int, int]] = {}
+     for link, bill in bills.items():
+         groups, done, fix = paid.get(str(bill), {}), [], 0
+         for grp in groups:
+@@ -13990,8 +13992,9 @@ def _takebacks_in_credits(facts: _Facts, bills: dict[int, str | None]) -> dict[i
+             have = sum(c for g, c in held[link].items() if _same_payer(g, grp))
+             fix += max(0, min(back + more + spot, have - (left - more - spot)))
+         patients = _patient_over(lines.get(link, ()), groups, copies)
++        still = _held_over(lines.get(link, ()), groups, copies, sum(held[link].values())) - fix if fix else 0
+         if fix or patients:
+-            out[link] = (fix, patients)
++            out[link] = (fix, patients, still if still > 100 else 0)
+     return out
+ 
+ 
+@@ -14034,6 +14037,24 @@ def _patient_over(lines: Iterable[tuple], groups: dict, copies: set) -> int:
+     return own - share if own - share > 100 else 0
+ 
+ 
++def _held_over(lines: Iterable[tuple], groups: dict, copies: set, insurers: int) -> int:
++    """Everyone's money in EMA on a claim (`insurers`, and the patient's payments of `lines`) above what the payers' answers allow
++    of its services: the most any first payer's answer of each paid and put on the patient. EMA's credit is less than that where
++    it wrote off less than the payer did, and a takeback then seems to explain all of it. 0 where an answer of a service allows
++    nothing or none is on file, or the payments cover several claims. (`lines`, `groups`, `copies`: as _patient_over's.)"""
++    allowed, own, seen = 0, 0, set()
++    for k, cents, several, charged in lines:
++        own += cents
++        most = max((a[0] + a[5] for svcs in groups.values() for a in svcs.get(k, {}).values()
++                    if a[4] in ("1", "19") and not copies.issuperset(a[6])), default=0)
++        if several or charged and most <= 0:
++            return 0
++        if k not in seen:
++            seen.add(k)
++            allowed += max(0, most)
++    return max(0, insurers + own - allowed)
++
++
+ def _plb_fee(code: str, ref: Any) -> bool:
+     """Whether an adjustment of a whole payment is a fee: AH, or CS, 72 or J1 whose reference says so."""
+     return code == "AH" or (code in ("CS", "72", "J1") and "FEE" in str(ref or "").upper())
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 3d45c132..442098ce 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -4975,9 +4975,9 @@ def _paid_over(fx: dict, who: str) -> int:
+ def kept_here(fx: dict, checks: list[dict] | None = None, ask: bool = False) -> list[dict]:
+     """What a payer kept of its own overpayment of the item's claim on the very remittances that paid it (_kept_of), newest
+     first. Never more than that payer paid too much: by the payers' 835s where they size the credit (once.credit_by_835),
+-    else what they show of it service by service (_paid_over), within the insurers' part of the credit. A claim paid once is
+-    paid, whatever its check then withheld for an older debt, and what the patient paid too much is theirs whatever the payer
+-    kept. 'of': all it kept of the claim there.
++    else what they show of it service by service (_paid_over). A claim paid once is paid, whatever its check then withheld for
++    an older debt. More than EMA's credit is no less kept (EMA wrote off less than the payer, say): what somebody is owed all
++    the same is asked apart (_patients_own, _still_over). 'of': all it kept of the claim there.
+     What EMA took back under that check on other claims was those claims' money, not this one's. Of an item of one line, no
+     more than the check paid the line. `ask`: what it kept by an adjustment whose reference is no claim on file instead
+     ('asked'), within what the certain leaves of the overpayment: a fact beside the item, never taken off it (asked_rows)."""
+@@ -4989,12 +4989,11 @@ def kept_here(fx: dict, checks: list[dict] | None = None, ask: bool = False) ->
+     e, whole = _ev(fx["item"]), fx["item"].get("signal") == "CREDIT_BALANCE"
+     by = e["by_835"].get("payer_over") or {} if isinstance(e.get("by_835"), dict) else None
+     neg, room, out = _beside_reversals(fx, checks), {}, []
+-    over = int(e["insurance_over_cents"]) if whole and e.get("insurance_over_cents") is not None else None
+     for p, sure in [(p, True) for p in reversed(kept)] + [(p, False) for p in reversed(asked)]:
+         who = _grp_kind(p["payer"])[0]
+         k = next((k for k in by if k == p["payer"] or same_company(k, who)), "") if by is not None else who
+         if k not in room:
+-            room[k] = int(by.get(k) or 0) if by is not None else _paid_over(fx, who) if over is None else min(_paid_over(fx, who), over)
++            room[k] = int(by.get(k) or 0) if by is not None else _paid_over(fx, who)
+         here = -sum(n["cents"] or 0 for n in neg if _under(n, p))
+         cents = min(p["cents"], room[k], p["withheld"] - max(0, p["booked"] - here))
+         if not whole:
+@@ -5191,8 +5190,8 @@ def _payer_money(fx: dict, checks: list[dict], ask: bool = False) -> list[dict]:
+     accounts for: plb_unposted's netting over every takeback, booked in EMA or not, and less what it kept of an overpayment on
+     the very remittance that paid it: kept_here), and what EMA holds of its money (each
+     posting under the company of the 835 check it was posted under, else of EMA's payer group or name; a takeback EMA
+-    posted under a number no 835 carries is left out: _ema_negs_elsewhere). `ask`: what it kept under a reference that is no
+-    claim on file taken off too (asked_rows)."""
++    posted under a number no 835 carries is left out of it and told apart, 'sent': _ema_negs_elsewhere). `ask`: what it kept
++    under a reference that is no claim on file taken off too (asked_rows)."""
+     cos: list[dict] = []
+ 
+     def co(name: Any) -> dict | None:
+@@ -5200,7 +5199,7 @@ def _payer_money(fx: dict, checks: list[dict], ask: bool = False) -> list[dict]:
+             return None
+         hit = _co_of(name, cos)
+         if hit is None:
+-            hit = {"payer": name, "paid": 0, "ema": 0}
++            hit = {"payer": name, "paid": 0, "ema": 0, "sent": 0}
+             cos.append(hit)
+         return hit
+     for d in checks:
+@@ -5217,13 +5216,13 @@ def _payer_money(fx: dict, checks: list[dict], ask: bool = False) -> list[dict]:
+         d = by_tk.get(p.get("trace_key")) if p.get("trace_key") else None
+         if d is None and p.get("check"):
+             d = next((d for d in checks if d.get("trace") and _same_check(p["check"], d["trace"])), None)
+-        if d is None and (p["cents"] or 0) < 0 and id(p) not in away:
+-            continue        # money that went back outside the 835s (a refund the practice sent): not EMA's booking of a takeback
++        # money that went back outside the 835s (a refund the practice sent): not EMA's booking of a takeback
++        sent = d is None and (p["cents"] or 0) < 0 and id(p) not in away
+         names = ([d["group"]] if d is not None else [away[id(p)]["company"]] if id(p) in away
+                  else [p.get("group"), _grp_kind(p.get("payer"))[0] if p.get("payer") else None])
+         c = next((x for x in (_co_of(n, cos) for n in names) if x is not None), None)
+         if c is not None:
+-            c["ema"] += p["cents"] or 0
++            c["sent" if sent else "ema"] += -p["cents"] if sent else p["cents"] or 0
+     return cos
+ 
+ 
+@@ -5605,6 +5604,24 @@ def _patients_own(f: dict, whole: int) -> int:
+     return min(whole, own) if share is not None and own > 100 else 0
+ 
+ 
++def _still_over(fx: dict, f: dict, whole: int, tb: dict) -> int:
++    """The part of a credit (`whole`) the payers' 835s could not size that somebody is owed though the takebacks EMA never posted
++    (`tb`) come to as much: everyone's money in EMA above what the payers' answers allowed (Detector._newest_share), once those
++    takebacks are posted, each as far as EMA holds that payer's money. EMA's own credit says less where it wrote off less than
++    the payer did: $80.00 a payer kept hid the $10.00 another insurer's paper check paid too much. Nothing within the dollar."""
++    over = _ev(f).get("held_over_allowed_cents")
++    if over is None or not tb["cents"]:
++        return 0
++    money = _payer_money(fx, check_money(fx))
++    for r in tb["rows"]:
++        m = _co_of(r.get("group") or (_grp_kind(r.get("payer"))[0] if r.get("payer") else None), money)
++        part = r["cents"] if m is None else min(r["cents"], max(0, m["ema"] - m["sent"] - max(0, m["paid"])))
++        over -= part
++        if m is not None:
++            m["ema"] -= part
++    return min(whole, over) if over > 100 else 0
++
++
+ def credit_share(f: dict, st: dict) -> int | None:
+     """The share of the patient a credit's words name: the 835s' that sized it, else the payers' newest answers' where what
+     the patient paid above it is what they are owed (_patients_own), or where no answer set another; else the largest any
+@@ -8652,9 +8669,10 @@ def _decide(fx: dict, today: str) -> dict:
+         e, spot = _less_kept(e, fx, whole), any(r.get("spot") for r in tb["rows"])
+         by = e.get("by_835") if isinstance(e.get("by_835"), dict) else None
+         # what a payer or the patient is owed all the same: by the payers' 835s, once the money kept on the spot is taken off, or
+-        # what the patient paid above the share they set. No takeback makes that nobody's: it stays owed back, with its day,
+-        # and what EMA never posted is said beside it
+-        owed = max(int(by.get("payer_over_cents") or 0), int(by.get("patient_over_cents") or 0)) if by else _patients_own(f, whole)
++        # what the patient paid above the share they set, or what the takebacks leave of everyone's money above what the payers
++        # allowed. No takeback makes that nobody's: it stays owed back, with its day, and what EMA never posted is said beside it
++        own = 0 if by else _patients_own(f, whole)
++        owed = max(int(by.get("payer_over_cents") or 0), int(by.get("patient_over_cents") or 0)) if by else max(own, _still_over(fx, f, whole, tb))
+         if tb["cents"] and owed <= 100 and (not left or spot and by):
+             res["takeback"], res["credit_cents"] = tb, 0
+             # #674: nothing is owed back, so no clock or last day stands (Medicare's 60 days, the Work page's due date): the
+@@ -8703,8 +8721,8 @@ def _decide(fx: dict, today: str) -> dict:
+         payer = e.get("overpaid_by")
+         payer = None if payer in (None, "", "check who overpaid") else payer
+         # #676: the patient's money goes back to them, never recouped; only a payer's part is refunded or recouped
+-        if tb["cents"] and owed > credit_parts(f, res)[1]:
+-            res["patient_over_cents"] = owed
++        if tb["cents"] and own > credit_parts(f, res)[1]:
++            res["patient_over_cents"] = own
+         theirs, mine = credit_parts(f, res)
+         if tb["cents"] and mine and not theirs:
+             due = _no_payers_day(res)
+diff --git a/tests/test_unposted_offsets.py b/tests/test_unposted_offsets.py
+index f8698bbd..a40d1dcd 100644
+--- a/tests/test_unposted_offsets.py
++++ b/tests/test_unposted_offsets.py
+@@ -294,8 +294,8 @@ def test_what_a_payer_kept_is_measured_by_what_it_overpaid_and_by_what_ema_poste
+     """Who overpaid, and how much of the withholding EMA has: a second insurer paid claim 71 as if it were the first and kept
+     it all ($60.00 too much); EMA posted $30.00 of the $80.00 kept from claim 72, and all of claim 73's under another number,
+     beside a posting of its own; an FB naming claim 74 was given back but for $30.00; a payer reversed claim 76, paid it anew
+-    and withheld as much as it had reversed, and EMA posted the reversal; EMA posted claim 79's takeback under the later
+-    check that recovered it."""
++    and withheld as much as it had reversed, and EMA posted the reversal, and of claim 138, the same, $20.00 of the
++    withholding too; EMA posted claim 79's takeback under the later check that recovered it."""
+     store, lg = world
+     rows = twice(store, 72, plb=[("J1", None, 80)]) + twice(store, 73, plb=[("J1", None, 80)])
+     remit(store, trace="PAID0711", paid_on=day(20).isoformat(), claims=[answer(71)])
+@@ -306,24 +306,26 @@ def test_what_a_payer_kept_is_measured_by_what_it_overpaid_and_by_what_ema_poste
+              charge(F.link_no(73), "99213", 0, patient=1, svc=svc(73), contractual=50, posted=day(44))]
+     rows += twice(store, 74, plb=[("FB", F.claim_id(74), 80)])
+     remit(store, trace="BACK0074", paid_on=day(47).isoformat(), claims=[], plb=[("FB", F.claim_id(74), -50)], deposit=50)
+-    remit(store, trace="PAID0761", paid_on=day(20).isoformat(), claims=[answer(76)])
+-    remit(store, trace="PAID0762", paid_on=day(40).isoformat(), plb=[("J1", F.claim_id(76), 80)],
+-          claims=[answer(76, status="22", sign=-1), answer(76, paid=120, icn="02", adj=(("CO", "45", 10), ("PR", "2", 20)))])
+-    rows += visit(76, ("PAID0761", 80, 22), ("PAID0762", 120, 42), ("PAID0762", -80, 42))
++    for n in (76, 138):
++        remit(store, trace=f"PAID{n:03d}1", paid_on=day(20).isoformat(), claims=[answer(n)])
++        remit(store, trace=f"PAID{n:03d}2", paid_on=day(40).isoformat(), plb=[("J1", F.claim_id(n), 80)],
++              claims=[answer(n, status="22", sign=-1), answer(n, paid=120, icn="02", adj=(("CO", "45", 10), ("PR", "2", 20)))])
++        rows += visit(n, (f"PAID{n:03d}1", 80, 22), (f"PAID{n:03d}2", 120, 42), (f"PAID{n:03d}2", -80, 42))
++    rows += [pay(F.link_no(138), "PAID1382", -20, "99213", patient=138 % 4, svc=svc(138), posted=day(43))]
+     rows += twice(store, 79)
+     remit(store, trace="UNDO0079", paid_on=day(50).isoformat(), claims=[answer(79, icn="02", status="22", sign=-1)], plb=[("FB", F.claim_id(79), -80)])
+     remit(store, trace="LATE0079", paid_on=day(60).isoformat(), claims=[answer(82)], plb=[("FB", F.claim_id(79), 80)])
+     rows += visit(82, ("LATE0079", 80, 62)) + [pay(F.link_no(79), "LATE0079", -80, "99213", patient=3, svc=svc(79), posted=day(62)),
+                                                 charge(F.link_no(79), "99213", 0, patient=3, svc=svc(79), contractual=50, posted=day(64))]
+-    settle(store, lg, tmp_path, rows, 71, 72, 73, 74, 76, 79, 82)
++    settle(store, lg, tmp_path, rows, 71, 72, 73, 74, 76, 79, 82, 138)
+     gap = "credit_posting_gap"
+-    assert sizes(store, 71, 72, 73, 74, 76, 82) == {71: (POSTING, 6000, 0), 72: (POSTING, 5000, 0), 73: (gap, 5000, 0), 74: (REAL, 5000, 5000),
+-                                                   76: (POSTING, 4000, 0), 82: None}
+-    assert owed(store, 71, 72, 74, 76) == {71: (0, None), 72: (0, None), 74: (50, None), 76: (0, None)}
+-    took = {n: [e["text"] for e in credit(store, n)[1]["evidence"] if e["kind"] == "takeback"] for n in (71, 72, 74, 76)}
++    assert sizes(store, 71, 72, 73, 74, 76, 82, 138) == {71: (POSTING, 6000, 0), 72: (POSTING, 5000, 0), 73: (gap, 5000, 0), 74: (REAL, 5000, 5000),
++                                                        76: (POSTING, 4000, 0), 82: None, 138: (POSTING, 2000, 0)}
++    assert owed(store, 71, 72, 74, 76, 138) == {71: (0, None), 72: (0, None), 74: (50, None), 76: (0, None), 138: (0, None)}
++    took = {n: [e["text"] for e in credit(store, n)[1]["evidence"] if e["kind"] == "takeback"] for n in (71, 72, 74, 76, 138)}
+     assert "Aetna kept $80.00" in took[71][0] and "$60.00 of it is still to post in EMA" in took[71][0], took
+     assert "kept $80.00 on" in took[72][0] and took[72][0].endswith("$50.00 of it is still to post in EMA"), took
+-    assert "kept $30.00 on" in took[74][0] and "J1" in took[76][0], took
++    assert "kept $30.00 on" in took[74][0] and "J1" in took[76][0] and "$60.00 of it is still to post in EMA" in took[138][0], took
+     store.conn.row_factory = sqlite3.Row
+     fx, = states.facts_of(store.conn, [dict(credit_row(store, 79))], today=TODAY).values()
+     store.conn.row_factory = None
+@@ -334,7 +336,7 @@ def test_a_payment_no_835_carries_leaves_the_payers_part_to_what_it_paid_again(w
+     """Where EMA holds an insurer's payment no 835 carries, the 835s do not size the credit. Claim 77 was paid once, on a
+     check kept whole for another debt, and a paper check paid $80.00 more: that is still to look at ($60.00). Claim 78 was
+     paid twice, the second payment kept, beside a paper check of $10.00 and EMA's contractual $30.00 short; the patient paid
+-    $20.00 too much: that is theirs, however much the payer kept."""
++    $20.00 too much: that is theirs, however much the payer kept, and the paper check's $10.00 is owed back too."""
+     store, lg = world
+     remit(store, trace="PAID0771", paid_on=day(20).isoformat(), claims=[answer(77)], plb=[("J1", None, 80)])
+     paper = lambda n, cents: pay(F.link_no(n), f"PAPER{n}", cents, "99213", patient=n % 4, svc=svc(n), posted=day(30), payer="Aetna Test Plan")      # noqa: E731
+@@ -342,29 +344,77 @@ def test_a_payment_no_835_carries_leaves_the_payers_part_to_what_it_paid_again(w
+     twice(store, 78, plb=[("J1", None, 80)])
+     rows += visit(78, ("PAID0781", 80, 22), ("PAID0782", 80, 42), patient=40, contractual=20) + [paper(78, 10)]
+     settle(store, lg, tmp_path, rows, 77, 78)
+-    assert sizes(store, 77, 78) == {77: (REAL, 6000, 6000), 78: (REAL, 2000, 2000)}
+-    assert owed(store, 77, 78) == {77: (60, None), 78: (20, None)}
++    assert sizes(store, 77, 78) == {77: (REAL, 6000, 6000), 78: (REAL, 3000, 3000)}
++    assert owed(store, 77, 78) == {77: (60, None), 78: (30, None)}
++    r, st, ex = credit(store, 78)
++    assert states.credit_parts(dict(credit_row(store, 78)), st) == (1000, 2000)
++    # what EMA never posted is the $80.00 the payer kept, not the part of it that fits in EMA's credit
++    assert "Nobody is owed the other $50.00: EMA never posted $80.00 kept on the very remittance that paid it." in r["state_basis"], r["state_basis"]
++    assert any("post the $80.00 Anthem / BCBS kept" in x for x in ex["next_step"]["steps"]), ex["next_step"]["steps"]
++
++
++def test_a_write_off_ema_has_short_hides_no_money_owed_back(world, tmp_path):
++    """The payer paid each claim twice and kept the second payment, EMA wrote off $30.00 less than the payer's answer, and so
++    EMA's credit is less than what was paid too much. Claim 131: another insurer's paper check paid $10.00 beside it, and that
++    $10.00 is owed back though the $80.00 kept is more than EMA's credit. Claim 132 is the same of Medicare's: its day stays.
++    Of claim 133 (no paper check) and 134 (EMA's write-off as the payer's) nothing more is hidden. Claim 135 was paid a third
++    time and that was kept too, and EMA booked $50.00 of the $160.00 under a number of its own: the paper check's $10.00 is owed
++    back there too. The payer refused claim 136's second service, which another insurer paid on paper: what that service allows
++    nobody on file says, so nothing is read against it. A second payer sent claim 141's $20.00 share as a first payer's answer:
++    it says nothing of what the visit allows, and nobody is owed."""
++    store, lg = world
++    paper = lambda n, cents, code="99213": pay(F.link_no(n), f"PAPER{n}", cents, code, patient=n % 4, svc=svc(n), posted=day(30), payer="Aetna Test Plan")      # noqa: E731
++    two = lambda n: ((f"PAID{n:03d}1", 80, 22), (f"PAID{n:03d}2", 80, 42))      # noqa: E731
++    for n in (131, 133, 134, 135, 141):
++        twice(store, n, plb=[("J1", None, 80)])
++    remit(store, trace="PAID1353", paid_on=day(50).isoformat(), claims=[answer(135, icn="03")], plb=[("J1", None, 80)])
++    remit(store, trace="NEXT0141", paid_on=day(50).isoformat(), claims=[answer(141, paid=20, icn="S1", adj=(("CO", "45", 130),))], payer=OTHER)
++    twice(store, 132, plb=[("J1", None, 80)], payer=MEDICARE)
++    rows = visit(131, *two(131), contractual=20) + [paper(131, 10)] + medicare(visit(132, *two(132), contractual=20)) + [paper(132, 10)]
++    rows += visit(133, *two(133), contractual=20) + visit(134, *two(134)) + [paper(134, 10)]
++    rows += visit(135, *two(135), ("PAID1353", 80, 52)) + [
++        paper(135, 10), pay(F.link_no(135), "HANDPOST135", -50, "99213", patient=135 % 4, svc=svc(135), posted=day(43))]
++    rows += visit(141, *two(141), patient=0) + [
++        pay(F.link_no(141), "NEXT0141", 20, "99213", patient=141 % 4, svc=svc(141), posted=day(52), payer="Aetna Test Plan")]
++    refused = lambda icn: dict(answer(136, icn=icn), lines=[*answer(136)["lines"], ln("11102", 200, 0, [("CO", "22", 200)], svc=svc(136).isoformat())])      # noqa: E731
++    remit(store, trace="PAID1361", paid_on=day(20).isoformat(), claims=[refused("01")])
++    remit(store, trace="PAID1362", paid_on=day(40).isoformat(), claims=[refused("02")], plb=[("J1", None, 80)])
++    rows += visit(136, *two(136)) + [charge(F.link_no(136), "11102", 200, patient=0, svc=svc(136), contractual=140), paper(136, 60, "11102")]
++    settle(store, lg, tmp_path, rows, *range(131, 137), 141)
++    assert sizes(store, 131, 133, 134, 135, 136, 141) == {131: (REAL, 1000, 1000), 133: (POSTING, 5000, 0), 134: (REAL, 1000, 1000),
++                                                          135: (REAL, 1000, 1000), 136: (POSTING, 8000, 0), 141: (POSTING, 8000, 0)}
++    assert owed(store, *range(131, 137), 141) == {131: (10, None), 132: (10, "2026-08-09"), 133: (0, None), 134: (10, None), 135: (10, None),
++                                                 136: (0, None), 141: (0, None)}
++    r, st, ex = credit(store, 131)
++    assert "Nobody is owed the other $50.00: EMA never posted the $80.00 Anthem / BCBS kept" in r["state_basis"], r["state_basis"]
++    assert ex["next_step"]["action"].startswith("Overpaid by $10.00"), ex["next_step"]["action"]
++    assert on_the_copy(store, tmp_path, *range(131, 137), 141) == {131: 10, 132: 10, 133: 0, 134: 10, 135: 10, 136: 0, 141: 0}
+ 
+ 
+ def test_an_item_of_one_line_takes_that_lines_part_of_what_was_kept(world, tmp_path):
+-    """Two services paid twice, the second time on a check kept whole ($180.00): the office visit's part of it is $80.00."""
++    """Two services paid twice, the second time on a check kept whole ($180.00): the office visit's part of it is $80.00. So it
++    is of claim 137, paid a third time too: the visit was then paid $160.00 too much, and that check paid it $80.00."""
+     store, lg = world
+-    two = lambda icn: dict(answer(80, icn=icn), lines=[*answer(80)["lines"], ln("11102", 200, 100, [("CO", "45", 100)], svc=svc(80).isoformat())])      # noqa: E731
+-    remit(store, trace="PAID0801", paid_on=day(20).isoformat(), claims=[two("01")])
+-    remit(store, trace="PAID0802", paid_on=day(40).isoformat(), claims=[two("02")], plb=[("J1", None, 180)])
+-    link = F.link_no(80)
+-    rows = visit(80, ("PAID0801", 80, 22), ("PAID0802", 80, 42)) + [charge(link, "11102", 200, patient=0, svc=svc(80), contractual=100)]
+-    rows += [pay(link, check, 100, "11102", patient=0, svc=svc(80), posted=day(n)) for check, n in (("PAID0801", 22), ("PAID0802", 42))]
+-    settle(store, lg, tmp_path, rows, 80)
+-    assert sizes(store, 80) == {80: (POSTING, 18000, 0)} and owed(store, 80) == {80: (0, None)}
+-    key, = store.conn.execute("""SELECT l.line_key FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key
+-                                 WHERE t.trace_number = 'PAID0802' AND l.procedure_code = '99213'""").fetchone()
+-    line = {"finding_id": "one-line", "signal": "UNDERPAID", "category": "underpayment", "line_key": key, "patient_control_number": F.claim_id(80),
+-            "service_date": svc(80).isoformat(), "procedure_code": "99213", "payer_name": PAYER, "payer_group": "Anthem / BCBS"}
+-    store.conn.row_factory = sqlite3.Row
+-    fx = states.facts_of(store.conn, [line], today=TODAY)["one-line"]
+-    store.conn.row_factory = None
+-    assert [r["cents"] for r in states.plb_rows(fx)] == [8000]
++    rows = []
++    for n, checks in ((80, 2), (137, 3)):
++        link, who = F.link_no(n), dict(patient=n % 4, svc=svc(n))
++        rows += visit(n) + [charge(link, "11102", 200, contractual=100, **who)]
++        for i in range(1, checks + 1):
++            two = dict(answer(n, icn=f"0{i}"), lines=[*answer(n)["lines"], ln("11102", 200, 100, [("CO", "45", 100)], svc=svc(n).isoformat())])
++            remit(store, trace=f"PAID{n:03d}{i}", paid_on=day(20 * i).isoformat(), claims=[two], plb=[("J1", None, 180)] if i == 2 else [])
++            rows += [pay(link, f"PAID{n:03d}{i}", cents, code, posted=day(20 * i + 2), **who) for code, cents in (("99213", 80), ("11102", 100))]
++    settle(store, lg, tmp_path, rows, 80, 137)
++    assert sizes(store, 80, 137) == {80: (POSTING, 18000, 0), 137: (REAL, 18000, 18000)}
++    assert owed(store, 80, 137) == {80: (0, None), 137: (180, None)}
++    for n in (80, 137):
++        key, = store.conn.execute("""SELECT l.line_key FROM lines l JOIN transactions t ON t.transaction_key = l.transaction_key
++                                     WHERE t.trace_number = ? AND l.procedure_code = '99213'""", (f"PAID{n:03d}2",)).fetchone()
++        line = {"finding_id": "one-line", "signal": "UNDERPAID", "category": "underpayment", "line_key": key, "patient_control_number": F.claim_id(n),
++                "service_date": svc(n).isoformat(), "procedure_code": "99213", "payer_name": PAYER, "payer_group": "Anthem / BCBS"}
++        store.conn.row_factory = sqlite3.Row
++        fx = states.facts_of(store.conn, [line], today=TODAY)["one-line"]
++        store.conn.row_factory = None
++        assert [r["cents"] for r in states.plb_rows(fx)] == [8000], n
+ 
+ 
+ def test_a_reversal_ema_posted_under_the_check_is_no_posting_of_what_was_kept(world, tmp_path):
+@@ -510,7 +560,9 @@ def test_money_a_claim_adjustment_gave_back_is_owed_back(world, tmp_path):
+     second payment on the spot; two weeks later a CS below zero gave it back: naming the claim (83 beside a J1, 84 beside an
+     FB), or under the J1's own reference (85). What a CS gave back of a later recoupment was not taken either (86: a WO), and
+     a CS that names a claim gives back what that claim's whole check kept, though the J1 names none (87). A CS that names
+-    neither the claim nor the reference gives nothing back (88)."""
++    neither the claim nor the reference gives nothing back (88). One that gave back a recoupment gave back nothing else (143:
++    the $80.00 kept stays kept), and one of $60.00 gave back the $30.00 a J1 naming claim 142 kept, then $30.00 of the $80.00
++    recouped later: with the $80.00 of its second payment kept, the payer has $130.00 of the $160.00 it paid too much."""
+     store, lg = world
+     one = {n: F.claim_id(n) for n in range(83, 89)}
+     rows = twice(store, 83, plb=[("J1", one[83], 80)]) + twice(store, 84, plb=[("FB", one[84], 80)]) + twice(store, 85, plb=[("J1", "NOTE85", 80)])
+@@ -518,8 +570,17 @@ def test_money_a_claim_adjustment_gave_back_is_owed_back(world, tmp_path):
+     remit(store, trace="TOOK0086", paid_on=day(50).isoformat(), claims=[answer(40)], plb=[("WO", one[86], 80)])
+     for n, ref in ((83, one[83]), (84, one[84]), (85, "NOTE85"), (86, one[86]), (87, one[87]), (88, "NOTE88")):
+         remit(store, trace=f"BACK{n:04d}", paid_on=day(54).isoformat(), claims=[], plb=[("CS", ref, -80)])
+-    settle(store, lg, tmp_path, rows + visit(40, ("TOOK0086", 80, 52)), *one, 40)
+-    assert owed(store, *one) == {83: (80, None), 84: (80, None), 85: (80, None), 86: (80, None), 87: (80, None), 88: (0, None)}
++    rows += visit(40, ("TOOK0086", 80, 52)) + twice(store, 142, plb=[("J1", None, 80)]) + twice(store, 143, plb=[("J1", None, 80)])
++    remit(store, trace="PAID1423", paid_on=day(46).isoformat(), claims=[answer(142, icn="03")], plb=[("J1", F.claim_id(142), 30)])
++    rows += [pay(F.link_no(142), "PAID1423", 80, "99213", patient=142 % 4, svc=svc(142), posted=day(48))]
++    for n, other, back in ((142, 41, 60), (143, 42, 80)):
++        remit(store, trace=f"TOOK0{n}", paid_on=day(50).isoformat(), claims=[answer(other)], plb=[("WO", F.claim_id(n), 80)])
++        remit(store, trace=f"BACK0{n}", paid_on=day(54).isoformat(), claims=[], plb=[("CS", F.claim_id(n), -back)])
++        rows += visit(other, (f"TOOK0{n}", 80, 52))
++    settle(store, lg, tmp_path, rows, *one, 142, 143, 40, 41, 42)
++    assert owed(store, *one, 142, 143) == {83: (80, None), 84: (80, None), 85: (80, None), 86: (80, None), 87: (80, None), 88: (0, None),
++                                          142: (30, None), 143: (0, None)}
++    assert {n: credit(store, n)[1]["takeback"]["cents"] for n in (142, 143)} == {142: 13000, 143: 8000}
+     for n in (83, 84, 85, 86, 87):
+         r, st, ex = credit(store, n)
+         assert st["takeback"] is None and "kept $" not in panel(ex) and "never posted" not in r["state_basis"], r["state_basis"]
+@@ -563,15 +624,17 @@ def test_no_payers_day_runs_on_what_is_the_patients(world, tmp_path):
+     """Medicare kept the money of claim 27 by a J1 naming it and the patient paid $60.00 of their $20.00: $40.00 is theirs.
+     It paid claim 29 twice and kept the second payment by a J1 naming none, and the patient paid $40.00: the run's own sizing
+     has $80.00 for Medicare with its 60 days, and what is left once that is kept is the patient's $20.00, on no day of Medicare's.
+-    The same beside a paper check of $10.00 the 835s cannot size, where EMA's contractual is $10.00 short (33)."""
++    The same where the 835s cannot size the credit: Medicare reversed claim 33's $80.00, paid $100.00 anew, left the patient
++    nothing and withheld $20.00 by a J1 naming the claim, so the $20.00 the patient paid is theirs."""
+     store, lg = world
+     remit(store, trace="PAID0271", paid_on=day(20).isoformat(), claims=[answer(27)], plb=[("J1", F.claim_id(27), 80)], payer=MEDICARE)
+     twice(store, 29, plb=[("J1", None, 80)], payer=MEDICARE)
+     rows = visit(27, ("PAID0271", 80, 22), patient=60) + visit(29, ("PAID0291", 80, 22), ("PAID0292", 80, 42), patient=40)
+-    twice(store, 33, plb=[("J1", None, 80)], payer=MEDICARE)
+-    rows += visit(33, ("PAID0331", 80, 22), ("PAID0332", 80, 42), patient=40, contractual=40)
+-    paper = pay(F.link_no(33), "PAPER33", 10, "99213", patient=33 % 4, svc=svc(33), posted=day(30), payer="Humana Test Plan")
+-    settle(store, lg, tmp_path, medicare(rows) + [paper], 27, 29, 33)
++    remit(store, trace="PAID0331", paid_on=day(20).isoformat(), claims=[answer(33)], payer=MEDICARE)
++    remit(store, trace="PAID0332", paid_on=day(40).isoformat(), plb=[("J1", F.claim_id(33), 20)], payer=MEDICARE,
++          claims=[answer(33, status="22", sign=-1), answer(33, paid=100, icn="02", adj=(("CO", "45", 50),))])
++    rows += visit(33, ("PAID0331", 80, 22), ("PAID0332", 100, 42), ("PAID0332", -80, 42))
++    settle(store, lg, tmp_path, medicare(rows), 27, 29, 33)
+     assert owed(store, 27, 29, 33) == {27: (40, None), 29: (20, None), 33: (20, None)}
+     for n in (27, 29, 33):
+         r, st, ex = credit(store, n)
+@@ -670,7 +733,7 @@ def test_the_weekly_check_reads_a_credit_as_its_item_does(world, tmp_path):
+ 
+ def test_the_patients_part_is_said_only_where_their_share_is_known():
+     """The weekly check's reading alone: a service no first payer answered, and payments that cover several claims, leave the
+-    share unknown; a service EMA charged nothing for asks for none."""
++    share unknown; a service EMA charged nothing for asks for none. So it is of everyone's money above what the payers allowed."""
+     visit_, other = ("2026-03-02", "99213"), ("2026-03-02", "11102")
+     groups = {"Anthem / BCBS": {visit_: {"A": [8000, "2026-03-22", "T1", "C", "1", 2000, ["L1"]]}}}
+     over = lambda *lines, copies=frozenset(): selfcheck._patient_over(lines, groups, set(copies))      # noqa: E731
+@@ -680,6 +743,12 @@ def test_the_patients_part_is_said_only_where_their_share_is_known():
+     assert over((visit_, 6000, False, True), (other, 0, False, False)) == 4000
+     assert over((visit_, 6000, True, True)) == 0
+     assert over((visit_, 6000, False, True), copies={"L1"}) == 0
++    # the insurers hold $170.00 and the patient paid $20.00, of $100.00 allowed
++    held = lambda *lines, copies=frozenset(): selfcheck._held_over(lines, groups, set(copies), 17000)      # noqa: E731
++    assert held((visit_, 2000, False, True)) == held((visit_, 1500, False, True), (visit_, 500, False, True)) == 9000
++    assert held((visit_, 2000, False, True), (other, 0, False, False)) == 9000
++    assert held((visit_, 2000, False, True), (other, 0, False, True)) == 0
++    assert held((visit_, 2000, True, True)) == 0 and held((visit_, 2000, False, True), copies={"L1"}) == 0
+ 
+ 
+ def test_medicares_sixty_days_run_for_what_it_gave_back(world, tmp_path):
+@@ -713,6 +782,12 @@ def test_two_adjustments_of_one_amount_keep_each_to_its_own_claim(world, tmp_pat
+     settle(store, lg, tmp_path, rows, 1, 2, 5, 6, 10, 13, 14)
+     assert owed(store, 2, 6, 10, 14) == {2: (80, None), 6: (80, None), 10: (80, None), 14: (0, None)}
+     assert on_the_copy(store, tmp_path, 2, 6, 10, 14) == {2: 80, 6: 80, 10: 80, 14: 0}
++    # what was given back is nothing to post: said of claim 14 alone, of its own adjustment
++    for n in (2, 6, 10, 14):
++        r, st, ex = credit(store, n)
++        took = [e["text"] for e in st["evidence"] if e["kind"] == "takeback"]
++        words = r["state_basis"] + ex["next_step"]["action"] + " ".join(ex["next_step"]["steps"] + took)
++        assert len(took) == (n == 14) and ("never posted" in words) == (n == 14) and ("negative payment" in words) == (n == 14), (n, words)
+ 
+ 
+ def test_a_payment_made_twice_kept_and_given_back_is_still_an_overpayment(world, tmp_path):
+@@ -728,6 +803,16 @@ def test_a_payment_made_twice_kept_and_given_back_is_still_an_overpayment(world,
+     assert not_posted(store) == {"PAID0482": ("overpaid_refund", 8000), "PAID0492": ("overpaid_refund", 8000)}
+ 
+ 
++def test_money_ema_took_back_of_another_claim_under_the_check_was_not_kept_of_this_one(world, tmp_path):
++    """EMA holds the first of two payments of claim 139, and the second one's check was kept whole by an adjustment naming none.
++    EMA booked that takeback under the check on claim 140: it was that claim's debt, so claim 139 was paid twice after all."""
++    store, lg = world
++    twice(store, 139, plb=[("J1", None, 80)])
++    remit(store, trace="PAID1401", paid_on=day(20).isoformat(), claims=[answer(140)])
++    settle(store, lg, tmp_path, visit(139, ("PAID1391", 80, 22)) + visit(140, ("PAID1401", 80, 22), ("PAID1392", -80, 42)), 139, 140)
++    assert not_posted(store) == {"PAID1392": ("overpaid_refund", 8000)}
++
++
+ def test_a_withholding_under_a_reference_that_is_no_claim_on_file_leaves_the_credit_owed(world, tmp_path):
+     """Each claim was paid twice and money was kept on the second remittance under a reference that is letters and digits and no
+     claim on file: it may be this claim's own debt, or one the archive does not hold, and then all of the credit is owed back.
+@@ -993,6 +1078,9 @@ def test_a_claim_adjustment_below_zero_gives_back_what_names_its_claim(tmp_path)
+     # what it gave back of money kept under a reference that is no claim on file is not asked about, nor counted as not placed
+     assert read(tmp_path / "asked", ("A", 9, [(2, 80)], [("J1", "PRIOR", 80)]), ("B", 16, [(6, 60)], [("CS", two, -30)])) == dict(
+         NONE, asked={"A": (80, True)}, back={"A": 30}, loose={"A": 50}, named=[("B", -30, 0)])
++    # a fee paid back is no money of the claim it names
++    assert read(tmp_path / "fee", ("A", 9, [(1, 80)], [("J1", one, 80)]), ("B", 16, [(6, 60)], [("CS", f"FEE {one}", -80)])) == dict(
++        NONE, named=[("A", 80, 80)])
+     # and all of it, of the one claim a remittance paid: nothing is kept there any more
+     assert read(tmp_path / "all", ("A", 9, [(2, 80)], [("J1", None, 80)]), ("B", 16, [(6, 60)], [("CS", two, -80)])) == dict(NONE, named=[("B", -80, 0)])
+ 

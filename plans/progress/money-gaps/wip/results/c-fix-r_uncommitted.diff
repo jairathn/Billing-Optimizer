@@ -1,0 +1,269 @@
+diff --git a/remitwatch/contracts.py b/remitwatch/contracts.py
+index 723be913..a7f4fd65 100644
+--- a/remitwatch/contracts.py
++++ b/remitwatch/contracts.py
+@@ -598,15 +598,25 @@ def _in_step(rows: list[tuple[int, list]], commas: bool) -> tuple[list[tuple[int
+     return [(n, [row[0], "", row[1]] if len(row) == 2 and row[1].strip().upper() not in alone else row) for n, row in out], frozenset(odd)
+ 
+ 
+-def _amounts(words: list[str], whole: bool) -> list[bool]:
+-    """Which words of a line, those after its code, are amounts. A whole number is one where nothing else stands there, and at the end of a line where the
+-    list is in whole dollars (`whole`): but for a year, and a number that belongs to the word before it ("level 3")."""
+-    found = [bool(MONEY.fullmatch(w) or COMMA.fullmatch(w)) and not (i + 1 < len(words) and UNITS.match(words[i + 1])) for i, w in enumerate(words)]
++def _amounts(words: list[str], whole: int) -> list[bool]:
++    """Which words of a line, those after its code, are amounts. A whole number is one where nothing else stands there; in a list with amounts in whole
++    dollars (`whole`, by _in_dollars) also right after the code, at the end of the line and right beside an amount, or (2) anywhere: but for a year, and a
++    number of the words ("level 3", "10 mg", "15 or more")."""
++    def number(i: int) -> bool:
++        return bool(WHOLE.fullmatch(words[i])) and not _DAY.fullmatch(words[i]) and not (i and BINDS.fullmatch(words[i - 1].lower())) and not (
++            i + 1 < len(words) and (UNITS.match(words[i + 1]) or MORE.fullmatch(words[i + 1])))
++    found = [bool(MONEY.fullmatch(w) or COMMA.fullmatch(w)) and not (i + 1 < len(words) and UNITS.match(words[i + 1])) or whole == 2 and number(i)
++             for i, w in enumerate(words)]
+     if whole or len(words) == 1:
+         at = len(words)
+-        while at and WHOLE.fullmatch(words[at - 1]) and not _DAY.fullmatch(words[at - 1]) and not (at > 1 and BINDS.fullmatch(words[at - 2].lower())):
++        while at and number(at - 1):
+             at -= 1
+         found = [one or i >= at for i, one in enumerate(found)]
++    if whole:
++        for i in range(len(words)):
++            found[i] = found[i] or (not i or found[i - 1]) and number(i)
++        for i in range(len(words) - 2, -1, -1):
++            found[i] = found[i] or found[i + 1] and number(i)
+     for i, w in enumerate(words):       # what a table prints for no fee, beside a fee: it keeps the others in their places
+         found[i] = found[i] or w.upper() in (*DASHES, *NO_FEE) and i > 0 and found[i - 1]
+     for i in range(len(words) - 2, -1, -1):     # (a dash right after the code only parts the two)
+@@ -614,16 +624,31 @@ def _amounts(words: list[str], whole: bool) -> list[bool]:
+     return found
+ 
+ 
++def _in_dollars(pieces: list[list[str]]) -> int:
++    """Whether at least half of the lines (their words after the code) hold an amount in whole dollars: a number at the end of one or right after the code,
++    without cents anywhere in the list, or a number free of the words where the ones with cents can be another thing (99213 2.61 72: RVUs, then the fee).
++    2 where at least half of them have more such numbers, which could be the amount as well."""
++    plain, some, every = ([_amounts(words, how) for words in pieces] for how in (0, 1, 2))
++    cents = [any(one and not WHOLE.fullmatch(w) for w, one in zip(words, of)) for words, of in zip(pieces, plain)]
++
++    def free(words: list[str], was: list[bool], of: list[bool]) -> bool:
++        return any(one and not two and len(w) > 1 and w.lstrip("0") not in DAYS_AFTER and w not in MODIFIERS for w, two, one in zip(words, was, of))
++    if any(cents) and 2 * sum(has and free(*of) for has, *of in zip(cents, pieces, plain, every)) < sum(cents) or not any(cents) and 2 * sum(map(any, some)) < len(pieces):
++        return 0
++    return 2 if 2 * sum(a != b for a, b in zip(some, every)) >= len(pieces) else 1
++
++
+ def _pieces(words: list[str]) -> list[list[str]]:
+     """The words of a line from each of its codes on: the one that begins the line, and one between two amounts (tables that stand side by side). Where
+-    no code begins it, the one code with nothing but its modifier and amounts behind it, with the words before it put after it (Office visit 99213 $72.00)."""
++    no code begins it, the one code with nothing but its modifier and amounts behind it, with the words before it put after the two (Office visit 99213 26 $72.00)."""
+     codes = [i for i, w in enumerate(words) if _code(w.rstrip(",;:"))]
+     money = [i for i, w in enumerate(words) if MONEY.fullmatch(w)]
+     if not codes:
+         return []
+     if at := codes[0]:
+         alone = len(codes) == 1 and money and all(i in money or words[i].upper() in ("26", "TC", *DASHES, *NO_FEE) for i in range(at + 1, len(words)))
+-        return [[words[at], *words[:at], *words[at + 1:]]] if alone else []
++        end = next((i for i in range(at + 1, len(words)) if words[i].upper() not in ("26", "TC")), len(words))
++        return [[*words[at:end], *words[:at], *words[end:]]] if alone else []
+     at = [0]
+     for i in codes[1:]:
+         if money and money[-1] > i and CODE.fullmatch(words[i].rstrip(",;:").upper()) and any(at[-1] < m < i for m in money):
+@@ -631,19 +656,26 @@ def _pieces(words: list[str]) -> list[list[str]]:
+     return [words[a:b] for a, b in zip(at, [*at[1:], len(words)])]
+ 
+ 
+-def _line(words: list[str], whole: bool, marks: Iterable[str]) -> tuple[list[str], tuple[bool, bool], str | None]:
++def _line(words: list[str], whole: int, marks: Iterable[str]) -> tuple[list[str], tuple[bool, bool], str | None]:
+     """(the code of a line, its modifier and its amounts; whether words stand between the amounts, and after them; why it gives no fee, or None).
+-    A modifier is the word after the code, or the one before the first amount: there 26 or TC, and any where the heading names a column of them (`marks`)."""
++    A modifier is the word after the code, or the one right before the first amount or right after one: there 26 or TC, and any where the heading names a
++    column of them (`marks`)."""
+     rest, mods = words[1:], []
+ 
+     def mark(w: str) -> str:
+         return w.strip("-,;:().").upper()
++
++    def counts(i: int) -> bool:         # (26 lesions, 50 or more)
++        return i + 1 < len(rest) and bool(UNITS.match(rest[i + 1]) or MORE.fullmatch(rest[i + 1]))
+     if len(rest) > 1 and rest[0] in DASHES and mark(rest[1]) in MODIFIERS:
+         rest = rest[1:]
+-    while rest and mark(rest[0]) in MODIFIERS and not (len(rest) > 1 and (UNITS.match(rest[1]) or MORE.fullmatch(rest[1]))) and not (
+-            whole and len(rest) == 1 and rest[0].isdigit() and rest[0] != "26"):
++    while rest and mark(rest[0]) in MODIFIERS and not counts(0) and not (whole and len(rest) == 1 and rest[0].isdigit() and rest[0] != "26"):
+         mods.append(mark(rest.pop(0)))
+     found = _amounts(rest, whole)
++    behind = [i for i in range(1, len(rest)) if found[i - 1] and not found[i] and mark(rest[i]) in marks and not counts(i)]
++    mods += [mark(rest[i]) for i in behind]         # (72.00 26 50.00)
++    for i in reversed(behind):
++        del rest[i], found[i]
+     amounts = [i for i, one in enumerate(found) if one]
+     before, after = rest[:amounts[0]] if amounts else rest, rest[amounts[-1] + 1:] if amounts else []
+     if amounts and before and mark(before[-1]) in marks:
+@@ -656,12 +688,14 @@ def _line(words: list[str], whole: bool, marks: Iterable[str]) -> tuple[list[str
+             (bool(amounts) and amounts[-1] - amounts[0] >= len(amounts), any(re.search("[A-Za-z0-9]", w) for w in after)), why)
+ 
+ 
+-def _of_lines(over: list[tuple[int, str]], rows: list[tuple[int, list[str], bool]], title: frozenset[str], whole: bool) -> _Part:
++def _of_lines(over: list[tuple[int, str]], rows: list[tuple[int, list[str], bool]], title: frozenset[str], whole: int) -> _Part:
+     """A table of lines. `over`: the number and the words of each line of its heading. One line of them that names both places says which of two amounts is
+     which, and the line that names the codes for which place one amount alone is. Where they say that an amount is another's fee or a part's, or do not name
+     both amounts on one line, the person is asked. `rows`: (the number of a line, its words, whether they begin with a code)."""
+     codes = [n for n, words in over if LINE_OF_CODES.match(words)]
+-    near = [(n, words) for n, words in over if not codes or any(abs(n - c) < 2 for c in codes)]
++    # ("Professional fee schedule" is what a list of physicians' fees is called; over a column "Professional fee" is one part's)
++    near = [(n, words if n in codes else re.sub(r"\bprofessional (?=(?:fee|rate)s?\b)", "", words))
++            for n, words in over if not codes or any(abs(n - c) < 2 for c in codes)]
+     marks = MODIFIERS if any(re.search(r"\bmod(ifiers?|s)?\b", words) for _n, words in near) else ("26", "TC")
+     cells, shapes, odd = [], {}, {}
+     for n, words, coded in rows:
+@@ -676,8 +710,11 @@ def _of_lines(over: list[tuple[int, str]], rows: list[tuple[int, list[str], bool
+         for k in (0, 1):        # (words between or after the amounts of a few lines: those amounts are another thing than the others)
+             some = [n for n, shape in of if amounts != usual or shape[k]]
+             odd.update(dict.fromkeys(some if amounts != usual or 2 * len(some) <= len(of) else [], OTHER_COUNT))
++    if not whole and 2 * sum(shape[1] for _n, shape in shapes.get(usual, ())) > len(shapes.get(usual, ())):
++        # (where most lines have more behind their amount, a number that stands alone behind a code can be that: 99213 72.00 1, and 99214 1)
++        odd |= {n: NO_CENTS for n, one in cells if len(one) == 3 and n not in odd and WHOLE.fullmatch(one[2])}
+     says: dict[str, int] = {}
+-    if not any(_THEIRS.search(words) or _PARTS.search(words) for _n, words in near):
++    if not any(some.search(words) for _n, words in near for some in (_THEIRS, _SHARE, _PARTS, _IN_CENTS)):
+         named = [(n in codes, tuple("office" if w[0] in "no" else "facility" for w in PLACES.findall(words))) for n, words in near]
+         if usual == 1:
+             own = {place for coded, places in named if coded for place in places}
+@@ -704,9 +741,7 @@ def _lines_table(lines: list[str]) -> _Table:
+             read.append((n, words, _pieces(words)))
+         if len(read) > MAX_ROWS + 1:
+             raise CannotSave(TOO_MANY)
+-    pieces = [words[1:] for _n, _words, of in read for words in of]
+-    cents = any(one and not WHOLE.fullmatch(w) for words in pieces for w, one in zip(words, _amounts(words, False)))
+-    whole = not cents and 2 * sum(any(_amounts(words, True)) for words in pieces) >= len(pieces)        # (a list in whole dollars)
++    whole = _in_dollars([words[1:] for _n, _words, of in read for words in of])
+     tables: dict[tuple, tuple[list, list]] = {}
+     over, loose, title, named, now, old = [], [], frozenset(), set(), None, False       # (as in _tables; `old`: the heading is that of the table above)
+     for n, words, of in read:
+@@ -844,6 +879,7 @@ _IN_WORDS = _any(r"desc\w* definition names? notes? comments? remarks? narrative
+ _THEIRS = _any(r"billed charges? submitted medicare(?!~advantage) cms prior previous old limiting difference variance changes? discounts? adjust\w* savings withhold\w* tax\w*")
+ _SHARE = _any(r"co~?pay\w* co~?ins\w* deductible patients? members?")
+ _COUNTS = _any(r"units days percent pct w?rvus? factors? conversion gpci anesthesia qty quantit\w*")
++_IN_CENTS = _any(r"\w*rvus? factors? conversion gpci ratio weight multiplier")         # (numbers that look like amounts)
+ _MAY_COUNT = _any("unit per period hours? hrs? minutes? time ages? volume counts? frequency utilization claims? ratio weight multiplier limits? mue dosage doses? strength size")
+ _A_NUMBER = _any(r"ids? no nbr num numbers? indicators? npi phone fax zip pos rev revenue tin ndc seq sequence lines? rows? pages? year")
+ _THAT = _any(r"flags? address types? status category group dates? source basis localit\w* special\w* taxonomy state county start end term\w* place site setting diagnos\w* dx icd\w*")
+@@ -968,6 +1004,12 @@ class _Seen:
+         """Whether it could be a column of fees: its amounts stand under a heading, or in more than half of the rows. (Else those rows have a cell too many.)"""
+         return bool(self.money(n)) and (n in self.headed or 2 * len(self.of(n)) > len(self.rows))
+ 
++    def moved(self, n: int) -> bool:
++        """Whether amounts with cents fill it in most rows, but for the end of one cut at its comma (1 | 234.50). Under a heading of words or days, the cells
++        do not stand below their own headings then."""
++        return n in self.headed and 2 * sum(1 for cells in self.rows if n < len(cells) and _moved(cells[n]) and not (
++            n and isinstance(cells[n], str) and _CUT.fullmatch(f"{cells[n - 1]},{cells[n]}"))) > len(self.rows)
++
+     def marks(self, n: int) -> set[str]:
+         """The modifiers of a column that holds nothing else."""
+         said = {m for v in self.of(n) for m in _modifiers(v)}
+@@ -1167,7 +1209,7 @@ def _layout(part: _Part) -> dict[str, int]:
+             out[kind] = of[0]
+     if "office" in out and "facility" in out:
+         out.pop("every", None)      # (it would stand for no place)
+-    if any(seen.fees(n) and said.get(n) != "none" for n in range(seen.width) if n not in out.values() and n not in mods):
++    if any(seen.fees(n) and said.get(n) != "none" or seen.moved(n) and not _numbers(words.get(n, "")) for n in range(seen.width) if n not in out.values() and n not in mods):
+         out = {kind: n for kind, n in out.items() if kind not in AMOUNTS}
+     return out
+ 
+@@ -1176,8 +1218,9 @@ def _laid_out(table: _Table) -> list[_Part]:
+     """The tables of a sheet or a CSV, each with what its columns are."""
+     out = []
+     for part in _tables(table):
+-        lengths = Counter(len(cells) for _n, cells in part.rows[:SEEN])
+-        most = max(max(lengths.items(), key=lambda x: x[::-1], default=(0, 0))[0], max((n + 1 for n, h in enumerate(part.heads) if not _blank(h)), default=0))
++        lengths, named = Counter(len(cells) for _n, cells in part.rows if any(map(_code, cells))), max((n + 1 for n, h in enumerate(part.heads) if not _blank(h)), default=0)
++        most, n = max(lengths.items(), key=lambda x: x[::-1], default=(0, 0))
++        most = max(most, named) if not named or 10 * n >= 9 * lengths.total() else named        # (nearly all of them: a column with no name)
+         odd = {n: OTHER_COUNT for n, cells in part.rows if n in table.odd or table.text and len(cells) > most}
+         out += [of._replace(says=_layout(of)) for of in map(_as_one, _beside(part._replace(odd=odd)))]
+     return out
+diff --git a/tests/test_contracts.py b/tests/test_contracts.py
+index 7f79dce9..234d9841 100644
+--- a/tests/test_contracts.py
++++ b/tests/test_contracts.py
+@@ -801,6 +801,15 @@ def test_a_fee_over_a_thousand_in_a_list_of_fees():
+     assert got.fees == {("99213", "", ""): 11200} and left(got) == {contracts.OTHER_COUNT: 1}, "a semicolon cuts no amount"
+ 
+ 
++def test_amounts_under_a_heading_of_words_say_that_the_cells_have_moved():
++    """Rows with no cell for their description under a heading that has one: the amount below Fee is the charge."""
++    for heads in (["CPT", "Description", "Fee", "Charge"], ["CPT", "Effective Date", "Fee", "Charge"], ["CPT", "Status", "Fee", "Charge"]):
++        rows = [heads, ["99213", "72.00", "150.00"], ["17000", "60.00", "120.00"], ["17110", "90.00", "180.00"]]
++        for got in both_ways(rows):
++            assert got.fees == {} and left(got) == {contracts.NOT_SURE: 3}, heads
++        assert read_text(as_csv(rows), columns={"code": 0, "every": 1}).fees == a_fee("99213:72 17000:60 17110:90")
++
++
+ def test_a_table_with_columns_of_its_own_is_never_taken_for_such_a_list():
+     """26 can be a fee as well: under a heading that says so, or beside other fees in whole dollars, no cell is put in."""
+     got = read_text("CPT,Office fee,Facility fee\n99211,26,20\n17110,112\n")
+@@ -823,7 +832,8 @@ def test_a_table_with_columns_of_its_own_is_never_taken_for_such_a_list():
+ ])
+ def test_what_a_heading_says_a_column_is(heads, want):
+     values = {"code": "99213", "modifier": "", "office": "72.00", "facility": "50.00", "every": "72.00", "none": "60.00"}
+-    got = read_text(as_csv([heads, [values[w] for w in want], [{**values, "code": "99214"}[w] for w in want]]))
++    words = {"Description": "Visit", "Code Description": "Visit", "Effective Date": "1/1/2026"}
++    got = read_text(as_csv([heads, *([{**values, "code": code, **words}[h if h in words else w] for h, w in zip(heads, want)] for code in ("99213", "99214"))]))
+     assert [c["column"] for c in got.columns] == want
+     assert got.fees == {(code, "", place): cents for code in ("99213", "99214") for place, cents in (
+         [("office", 7200), ("facility", 5000)] if "office" in want else [("", 7200)])}
+@@ -1018,6 +1028,23 @@ def test_each_table_of_a_file_is_read_by_its_own_heading():
+         assert got.fees == a_fee(IN_PLACES) and left(got) == {contracts.ABOVE: 1}
+ 
+ 
++def test_a_heading_is_found_below_a_long_title_and_above_a_long_note():
++    """The heading of this one names no column of codes, so it is looked for: among the fifty rows above the first fee."""
++    title, note = [[f"Line {n} of the letter"] for n in range(30)], [[f"Note {n}"] for n in range(12)]
++    for heads in (["CPT", "Non-Facility", "Facility"], ["Service", "Non-Facility", "Facility"]):
++        for got in both_ways([*title, heads, *note, *PLACED[1:]]):
++            assert got.fees == a_fee(IN_PLACES) and left(got) == {contracts.NO_CODE: 42} and headed(got)[1:] == [("Non-Facility", "office"), ("Facility", "facility")]
++
++
++def test_a_column_is_what_at_least_half_of_its_values_are():
++    for got in both_ways([["99213", 72], ["99214", "BR"]]):
++        assert got.fees == a_fee("99213:72") and left(got) == {contracts.NOT_A_NUMBER: 1}
++    for got in both_ways([["99213", 72], ["99214", "BR"], ["99215", "BR"]]):
++        assert got.fees == {} and headed(got) == [("Column 1", "code"), ("Column 2", "none")]
++    seen = contracts._Seen(contracts._Part([(1, ["99213", 72]), (2, ["Local", 60, "17000"])]))
++    assert (seen.codes(0), seen.money(1)) == (1, 2)
++
++
+ def test_a_title_says_where_the_fees_below_it_hold_and_for_which_plans():
+     one, two = [["CPT", "Fee"], ["99213", 72], ["17000", 60]], [["99213", 50], ["17110", 70]]
+     want = a_fee("99213@office:72 17000@office:60 99213@facility:50 17110@facility:70")
+@@ -1055,7 +1082,7 @@ def test_tables_that_stand_side_by_side_are_each_read():
+ 
+ @pytest.mark.parametrize("rows, fees, out", [
+     ([["CPT", "Fee"], ["99202-99205", 80], ["99211 - 99212", 40], ["99202-05", 80], ["99213, 99214", 72], ["99213\n99214", 72], ["17000", 60]], "17000:60", 5),
+-    ([["99211 - 99215", 70], ["17000", 60], ["17110", 90]], "17000:60 17110:90", 1),
++    ([["99211 - 99215", 70], ["17000", 60], ["17110", 90]], "17000:60 17110:90", 1), ([["99211 to 99215", "BR"], ["17000", 60], ["17110", 90]], "17000:60 17110:90", 1),
+     ([["CPT From", "CPT To", "Rate"], ["99202", "99205", 80], ["17000", "17000", 60]], "17000:60", 1),
+ ])
+ def test_a_row_for_several_codes_is_left_out_and_counted(rows, fees, out):
+@@ -1100,11 +1127,11 @@ def lines_read(*lines: str, **about):
+ 
+ @pytest.mark.parametrize("above", [
+     ["Conversion factor: 38.50", "Code Description Fee"], ["Office visits and more"], ["Facility: Invented Dermatology"], ["Telephone and facsimile", "Code Fee"],
+-    ["Fees hold in the office and in a facility.", "CPT Description Rate"], ["Our office manager", "CPT Rate"],
++    ["Fees hold in the office and in a facility.", "CPT Description Rate"], ["Our office manager", "CPT Rate"], ["Professional Fee Schedule", "CPT Description Rate"],
+ ])
+ def test_a_sentence_above_the_fees_says_no_place(above):
+     """"Conversion factor" holds the letters "fac": every fee of such a file was a facility's alone, and no payment of an office had one."""
+-    for got in lines_read(*above, "99213 Established patient $72.00", "Office visits", "17000 Destruction $60.00", "Facility services 2 of 3"):
++    for got in lines_read(*above, "99213 Established patient $72.00", "Office visits", "Technical component charges", "17000 Destruction $60.00", "Facility services 2 of 3"):
+         assert got.fees == a_fee("99213:72 17000:60") and set(left(got)) == {contracts.NO_CODE}
+ 
+ 
+@@ -1155,6 +1182,8 @@ def test_no_line_with_several_codes_or_a_second_fee_is_read_for_one():
+     for got in lines_read("99202 - 99205 New patient visits $80.00", "99211 99212 $40.00", "Visits 99213-99215 $90.00", "17000 First lesion 60.00, each additional 5.00", "17110 Destruction $90.00",
+                           "11102 Biopsy $45.00"):
+         assert got.fees == a_fee("17110:90 11102:45") and left(got) == {contracts.SEVERAL: 3, contracts.OTHER_COUNT: 1}
++    for got in lines_read("CPT Non-Facility Facility", "99213 72.00 50.00", "17000 60.00 40.00", "17003 5.00 each, up to 14 3.00", "11102 45.00 30.00 less half for the second"):
++        assert got.fees == a_fee(IN_PLACES) and left(got) == {contracts.NO_CODE: 1, contracts.OTHER_COUNT: 2}
+ 
+ 
+ def test_whole_dollars_and_decimal_commas():

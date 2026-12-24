@@ -1,0 +1,105 @@
+From 99ed7b91ac81301495d22a19fd7e16ea6f8149db Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 03:47:48 +0000
+Subject: [PATCH] A price list that moved passes on no old price to a nurse
+ practitioner [skip ci]
+
+A price list went from 72.00 to 65.00 for the doctors in July. Where the year has
+too few payments to nurse practitioners to say what percent of the doctors' price
+the list pays them, what it pays them since is not known, and the map went on
+telling its price from before July as their price now. The list has moved for them
+too: a plan paid the price before goes with it, and without enough payments since
+its row has no price now, with the month and the price before, as a doctor's row
+always did. Payments since at the price before keep that price.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/insurer_map.py   | 13 +++++++------
+ tests/test_insurer_moves.py | 25 ++++++++++++++++++++++---
+ 2 files changed, 29 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
+index c90bfd80..026a6463 100644
+--- a/remitwatch/insurer_map.py
++++ b/remitwatch/insurer_map.py
+@@ -450,9 +450,9 @@ class _Price(NamedTuple):
+ 
+ 
+ class _ListMove(NamedTuple):
+-    """A price list's price that moved inside a year, for one type of clinician: the last change (insurer_moves.Move), the list's record read
+-    on the payments since, whether on known physicians' alone, and whose payments those are, by type of clinician (MIN_PATIENTS of each at
+-    most)."""
++    """A price list's price that moved inside a year, for one type of clinician: the last change (insurer_moves.Move; `now` 0 where the doctors'
++    price moved and what the list pays a PA since is not known), the list's record read on the payments since, whether on known physicians'
++    alone, and whose payments those are, by type of clinician (MIN_PATIENTS of each at most)."""
+     move: tuple
+     record: dict
+     alone: bool
+@@ -941,13 +941,14 @@ class _Build:
+                 if of_theirs and now and not _same_price(now, found.now):
+                     found = None                # (what most lines since were paid is not the price the change was found on: neither is told)
+                     continue
+-                old = found.before if of_theirs else was and self._list_price(key, was, kind)
+-                if now and old and not _same_price(now, old):
++                # (what it pays a PA since may not be known. It moved all the same: the price before is no price now)
++                old = found.before if of_theirs else next((cents for r in (was, self.records.get(key)) if r and (cents := self._list_price(key, r, kind))), None)
++                if old and not (now and _same_price(now, old)):
+                     people: dict[str, set[int]] = defaultdict(set)
+                     for i in every:
+                         if lines[i].service_date >= found.day and self.who[i] and len(people[kind_of[i]]) < MIN_PATIENTS:
+                             people[kind_of[i]].add(self.who[i])
+-                    self.list_moves[key, kind] = _ListMove(found._replace(before=old, now=now), record, alone, people)
++                    self.list_moves[key, kind] = _ListMove(found._replace(before=old, now=now or 0), record, alone, people)
+ 
+     def _read_on(self, code: str, numbers: list[int]) -> tuple[dict | None, bool]:
+         by: dict[str, Counter] = defaultdict(Counter)
+diff --git a/tests/test_insurer_moves.py b/tests/test_insurer_moves.py
+index 44fb9308..2852207a 100644
+--- a/tests/test_insurer_moves.py
++++ b/tests/test_insurer_moves.py
+@@ -446,6 +446,23 @@ def test_a_price_list_that_moved_for_the_doctors_and_the_nurse_practitioners_of_
+     assert told(w, SMALL, clinician="pa_np") == (5525, "list", 58, "2026-07", 6120)
+ 
+ 
++@pytest.mark.parametrize("doctors, before, since, says", [
++    (60, 7, [(200, 2, "2026-08-05", "55.25")], (None, "none", 2, "2026-07", 6120)),     # (two payments since say no price)
++    (60, 4, [(200, 2, "2026-08-05", "55.25")], (None, "none", 2, "2026-07", 6120)),     # (four before say none of the list's: the year's six do)
++    (30, 7, [(200, 2, "2026-08-05", "55.25")], (None, "none", 2, "2026-07", 6120)),     # (and where most of the doctors' are since, those before do)
++    (60, 7, [], (None, "none", 0, "2026-07", 6120)),
++    (60, 7, [(200, 2, "2026-08-05", "61.20")], (6120, "few", 9, None, None)),           # (paid the price before, so it stands)
++])
++def test_a_price_list_that_moved_for_the_doctors_passes_on_no_old_price_to_a_nurse_practitioner(w, doctors, before, since, says):
++    """The list went from $72.00 to $65.00 in July. A nurse practitioner on MAPLE was paid $61.20 on each visit before. With under ten payments to them in
++    the year nobody can tell what percent of the doctors' price the list pays them, so not what it pays them since: $61.20 is no price now."""
++    staff(w)
++    nurse = MAPLE | {"npi": NP, "prov": NR}
++    came(w, (1000, doctors, "2026-01-05", "72.00", OAK | {"every": 3}), THE_LISTS[1], (300, 12, "2026-01-06", "72.00", MAPLE), (100, before, "2026-01-07", "61.20", nurse), *((*of, nurse) for of in since))
++    run(w)
++    assert told(w, SMALL, clinician="pa_np") == says and [m for m in saved(w, SMALL) if m[2] == 6120] == []
++
++
+ def months_of(w: World) -> list[tuple]:
+     """imap_moves: whose change, its month, and the month its price list's price moved so, where the plan went with it."""
+     names = {c["cell_id"]: next(p["name"] for p in got(w.store.conn, "imap_plans", "plan_id = ?", c["plan_id"])) for c in got(w.store.conn, "imap_cells")}
+@@ -660,12 +677,14 @@ def test_a_price_list_read_without_its_second_procedures(w):
+ 
+ def test_a_price_list_is_never_told_to_have_gone_to_half(w):
+     """Warts at $108.00, six at $101.00 in summer and thirty at $53.00 since. That is about half, and for such a code a price that went to half looks as
+-    second procedures do: no change is told, not of the list to $53.00 either, and MAPLE, with no visit since, is not said to be paid that."""
++    second procedures do: no change is told, not of the list to $53.00 either, and MAPLE, with no visit since, is not said to be paid that, nor is a
++    nurse practitioner there 85 percent of it."""
+     staff(w)
+     came(w, (100, 40, "2026-01-05", "108.00", WART | OAK | {"every": 5}), (200, 6, "2026-07-27", "101.00", WART | OAK | {"every": 2}),
+-         (300, 30, "2026-08-10", "53.00", WART | OAK | {"every": 2}), (400, 12, "2026-01-06", "108.00", WART | MAPLE | {"every": 14}))
++         (300, 30, "2026-08-10", "53.00", WART | OAK | {"every": 2}), (400, 12, "2026-01-06", "108.00", WART | MAPLE | {"every": 14}), (500, 12, "2026-01-07", "91.80", WART | MAPLE | {"npi": NP, "prov": NR}))
+     run(w)
+-    assert saved(w) == [] and [told(w, n, code="17110")[::3] for n in (OLD_PLAN, SMALL)] == [(10800, None)] * 2
++    assert saved(w) == [] and [told(w, n, code="17110", clinician=who)[::3] for n, who in ((OLD_PLAN, "physician"), (SMALL, "physician"), (SMALL, "pa_np"))] == [
++        (10800, None), (10800, None), (9180, None)]
+ 
+ 
+ def test_a_plan_at_the_old_price_whose_second_procedures_are_many(w):
+-- 
+2.43.0
+

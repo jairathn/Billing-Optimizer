@@ -27,7 +27,12 @@ the limit, and the last review proved figures that have to be mended first. Tell
    (_same_clinicians); b. the alert reads second procedures of the day as a cut or a rise (rate_rule: skip is_surgical and about_half);
    c. a plan with 5 to 19 own payments at another price is told last year's list price (newest).
    d. the independent check's case: a price list whose price since stands on 3 or 4 full payments keeps the old price for its other plans.
-3. The two other reviewers (contracts; signs, center, names): read their results in the run's journal, or their transcripts.
+3. Signs, center, names (agent a283ee6b, in rc/r3_findings.txt): one to mend: the signs' page counts services and calls them visits.
+4. Contracts (agent adc2d021): stopped before it reported, about 20 minutes in. Read the end of its transcript, or start the run again with
+   resumeFromRunId wf_0402e8cd-c25 (the three finished ones come from the cache).
+The six older fixers and the two agents of the center and of the independent check were stopped as well; what they had committed is in rel-c,
+but for c-fix-m 99ed7b91. c-fix-g (4 files) and c-fix-r (2 files) hold changes never committed: read them, they may be a rule broken on purpose.
+The agent of the center had just reproduced a finding of its own in the app (a contract's form saved over a newer one): see c-fix-c.
 The findings marked "next" go into the hand-over's list of what is left.
 
 ## Then
