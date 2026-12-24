@@ -1,3 +1,108 @@
+3f4eb6126bf2e79ed293d5994a333073a1c709ed 46bfbf76e04d3c31d0b4378ecc2afaf486fb0e68 6cefcc40f9d089985258108043708daaa9ee780a
+Joined: c-fix-k, saved before a pause, its tests still to run here [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+46bfbf76e04d3c31d0b4378ecc2afaf486fb0e68 94e8708057d86ee9cd33e5b7f408f49e9e9feefd 0b8f9a7ad699254482a3469732a80c471e6a5638
+Joined: c-fix-x, saved before a pause, its tests still to run here [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+94e8708057d86ee9cd33e5b7f408f49e9e9feefd 49e4410552d5fb3ebfa7498e5e871c14ccccf02f
+UNFINISHED: a payment recouped on the check that made it, and money kept and released later, are no refund and no takeback [skip ci]
+
+Two of three mends are in: once.credit_by_835 counts the recoupments the ledger could not place, and ema_checks.kept_on_checks
+gives a release to the claim it names. Still to write: another payer's double payment stays owed where a takeback of the first
+payer explains the credit (test_money_kept_and_released_later_was_not_kept fails for claim 8 until then).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0b8f9a7ad699254482a3469732a80c471e6a5638 6d44a6e1ae944348c6e1c6f4c1a3a8a505fa2d33
+The insurer map's check: every change of both years, and the procedures Medicare halves [skip ci]
+
+The list of prices that moved is compared row by row, for the price's own year
+of service and the one before, with the month the price list moved in where the
+plan went with it. A plan with no payment of the year before its list moved is
+told the list's change if its last payments before were at the list's price,
+and no change at all if it was never paid before.
+
+A second procedure of the day at 40 to 60 percent is left out wherever one
+price is held against another. No change is told between a price and about half
+of it; at 40 to 60 percent only where at least half of the payments at the
+lower price are for the procedure alone. Where 3 or 4 payments say one price in
+full, those at half of it make up the 5.
+
+How many patients are behind a price that moved is counted on the payments that
+say it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6cefcc40f9d089985258108043708daaa9ee780a 5a4a920573edf025653949f5e4649f49720e7530
+A trailing blank taken out of a test [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5a4a920573edf025653949f5e4649f49720e7530 3781d9617ffbe929bb8158a79558f7df68fccf4c
+Ask answers about prices that moved again: the last join had mixed two ways to match a plan with its row [skip ci]
+
+Two branches had changed the same few lines, and what the join made of them failed on every question about moved prices. A plan is
+now of the row of its kind, by the page's own rule (insurer_map_read._move_kind), and each has one such row.
+
+The guides say how a drug's fee under a dollar is held (its parts of a cent count for every unit, and the line is rounded once), and
+the test on what is no change of a price goes by the two shares the finder has now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3781d9617ffbe929bb8158a79558f7df68fccf4c e645936b090337cfb33da9c65b7665f331a55364 49e4410552d5fb3ebfa7498e5e871c14ccccf02f
+Merge branch 'rel-c' into c-fix-k [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+49e4410552d5fb3ebfa7498e5e871c14ccccf02f 3fe69af67628a3d363a11187f6adf57bd8a97449 2d4a0fd156affcf1e31990ae4de58df93ac55463
+Joined: c-fix-m (a price list goes only to the price its change was found on; the finder counts each amount once) [skip ci]
+
+Two invented amounts of the tests are others now: the privacy scan knows them as figures of the practice's own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e645936b090337cfb33da9c65b7665f331a55364 2b4c9d3601073602d04daab02323d13ef83fdb53 3fe69af67628a3d363a11187f6adf57bd8a97449
+Merge branch 'rel-c' into c-fix-k [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2b4c9d3601073602d04daab02323d13ef83fdb53 ed3a293610390f76686954e6650997ab1ff661f3
+Two more tests of Ask on prices that moved: another month is another change, and the worklist's question is one plan's [skip ci]
+
+Breaking the code on purpose once more after the last changes showed two rules that no test held any longer.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2d4a0fd156affcf1e31990ae4de58df93ac55463 5fbfab1fe76aceaeb42fae47a0e5f8d869ddb05a
+A price list goes only to the price its change was found on, and the finder counts each amount once [skip ci]
+
+A list paid 108.00, then 101.00 for a few weeks, then 53.00: the change to
+101.00 was found, 53.00 beside it read as second procedures, and the list was
+then told to have gone to 53.00, about half, which is never told for such a
+code. Where most lines since say another price than the change was found on,
+neither is told.
+
+The finder looked at every amount again for every amount about twice as high.
+On a code paid in a thousand different amounts that took a second and more. It
+now counts each once: the same answers on 40,000 invented histories.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 3fe69af67628a3d363a11187f6adf57bd8a97449 ba96142d8c73aa5a0a869ff986fc6b3e676f8d88 ed3a293610390f76686954e6650997ab1ff661f3
 Joined: c-fix-k [skip ci]
 
