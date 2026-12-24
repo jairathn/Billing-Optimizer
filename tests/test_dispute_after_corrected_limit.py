@@ -95,7 +95,8 @@ def test_past_the_corrected_claim_limit_a_modifier_denial_is_disputed_never_corr
     assert nxt["action"].startswith("Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on May 31, 2026 (an "
                                     "estimate, not confirmed for this practice: if the participation agreement allows a corrected claim "
                                     "later, send one instead). Its window to dispute the answer is open until Apr 6, 2027"), nxt["action"]
-    assert "Dispute it with UHC Medicare Advantage" in nxt["action"] and "99215-57" in nxt["action"], nxt["action"]
+    # 57 is right beside the 90-day flap; what the visit lacks is 25 for the Mohs stage of the day (the read of 24 Dec 2026)
+    assert "Dispute it with UHC Medicare Advantage" in nxt["action"] and "99215 with modifier 25 added beside 57" in nxt["action"], nxt["action"]
     assert "frequency 7" not in nxt["action"] and "send it now" not in words and "safe date passed" not in words, words
     # the plan's limit stands in for its participation agreement's own (codes.CORRECTED_RULES 'agreement'): the only corrected
     # claim the step names is the one its first step sends if the agreement's own limit has not passed (list/states' review
@@ -124,7 +125,7 @@ def test_inside_the_corrected_claim_limit_the_same_denial_is_still_a_corrected_c
     assert f["closes_on"] == "2027-04-06"
     assert _kind(f) == "fix"
     nxt = story.next_step(w.store.conn, f["finding_id"], today=EARLY)
-    assert nxt["route"] == "corrected" and nxt["action"].startswith("Add or correct the modifier on 99215"), nxt["action"]
+    assert nxt["route"] == "corrected" and nxt["action"].startswith("Add modifier 25 beside 57 on 99215, and keep 57"), nxt["action"]
     assert "frequency 7" in nxt["action"] and "Dispute" not in nxt["action"], nxt["action"]
     w.store.close()
 
@@ -264,10 +265,11 @@ def test_the_lists_counts_and_export_put_a_late_dispute_under_the_note(host, tmp
 
 
 @pytest.mark.parametrize("today, disputed", [(LATE, True), (EARLY, False)])
-def test_the_packet_is_a_dispute_as_billed_past_the_limit_and_the_correction_inside_it(tmp_path, today, disputed):
-    """The appeal packet the step builds: past the corrected-claim limit it is a dispute of the answer, asking for the line
-    as billed, with no correction instructions (the payer no longer takes a corrected claim); inside the limit the packet
-    still carries the correction instead of an appeal, as before."""
+def test_the_packet_is_a_dispute_past_the_limit_and_the_correction_inside_it(tmp_path, today, disputed):
+    """The appeal packet the step builds: past the corrected-claim limit it is a dispute of the answer, asking for the change
+    the corrected claim would have made (25 beside 57, for the day's Mohs stage), with no correction instructions (the payer
+    no longer takes a corrected claim); inside the limit the packet still carries the correction instead of an appeal, as
+    before."""
     from remitwatch import appeals
     w = World(tmp_path, "file")
     _surgery_day(w)
@@ -277,10 +279,11 @@ def test_the_packet_is_a_dispute_as_billed_past_the_limit_and_the_correction_ins
     if disputed:
         assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
         assert "Claim payment dispute: 99215-57 denied (16" in p["letter"], p["letter"][:400]
-        assert "We ask that the line be reprocessed as billed and paid." in p["letter"]
-        assert "reprocess CPT 99215-57 as billed" in p["letter"]
+        assert "We ask that CPT 99215 be reprocessed with modifier 25 added beside 57 and paid." in p["letter"]
+        assert "14040" in p["letter"] and "17311" in p["letter"] and "as billed" not in p["letter"], p["letter"]
     else:
-        assert "corrected claim (frequency code 7)" in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
+        assert "corrected claim (frequency code 7" in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
+        assert "Add modifier 25 beside 57 on 99215" in p["corrected_claim_instructions"]
     w.store.close()
 
 
@@ -582,12 +585,19 @@ def test_inside_the_limit_a_post_op_visits_packet_and_what_to_do_say_24_never_25
     f = _item(w, "EM_BUNDLED_NO_MODIFIER")
     assert (f["actionable"], f["work_state"], f["state_rule"]) == ("correct_and_resubmit", "work_now", "open"), f["state_basis"]
     medicare = payer is MEDICARE
-    want = appeals.MEDICARE_POSTOP_24_NEXT if medicare else appeals.POSTOP_24_NEXT
-    assert appeals.next_step(f) == want, appeals.next_step(f)
-    assert "modifier 24" in want and "unrelated to the earlier surgery" in want and "25" not in want, want
+    said = appeals.next_step(f)
+    if medicare:
+        # the surgery by its code and day, as the step has it (surgery_days)
+        assert "a problem unrelated to the 10060 of Mar 1, 2026" in said and "a reopening to add 24 to 99214" in said and "25" not in said, said
+    else:
+        assert said == appeals.POSTOP_24_NEXT, said
+        assert "modifier 24" in said and "unrelated to the earlier surgery" in said and "25" not in said, said
     nxt = story.next_step(w.store.conn, f["finding_id"], today=EARLY)
     if medicare:
-        assert nxt["action"] == want, nxt["action"]
+        # the same request as the box's, with the surgery it is about by its code and day (surgery_days)
+        assert "shows a problem unrelated to the 10060 of Mar 1, 2026, whose 10-day follow-up period this day falls in, ask " in nxt["action"], nxt["action"]
+        assert "for a reopening to add 24 to 99214" in nxt["action"] and "takes no corrected claims" in nxt["action"], nxt["action"]
+        assert "25" not in nxt["action"], nxt["action"]
     else:
         assert "with modifier 24 and the note only if the note shows a problem unrelated to that surgery" in nxt["action"], nxt["action"]
     p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
@@ -641,13 +651,15 @@ def test_each_hosts_export_of_a_post_op_visit_past_the_limit_says_24_as_the_item
 
 
 # ------------------------------------------------- Humana Medicare Advantage and UnitedHealthcare (list/states' own tests)
-# a visit with modifier 57 denied for a missing or wrong modifier (CO-16 N822), beside a procedure the same day that the
-# payer paid
+# a visit with modifier 57 denied for a missing or wrong modifier (CO-16 N822), beside a flap (90 days) and a Mohs stage of
+# the same day that the payer paid: 57 is right for the flap, and the visit lacks 25 for the Mohs stage, so a corrected
+# claim is its first route (with the flap alone nothing is missing, and it is disputed as billed: tests/test_followup.py)
 HUMANA_DOS = "20250312"
 PAY = "20250402"
 HUMANA_VISIT = svc("99215", "305.00", "0.00", None, "CAS*CO*16*305.00~", dos=HUMANA_DOS, mods="57") + "LQ*HE*N822~"
 REPAIR = svc("14040", "840.00", "575.00", None, "CAS*CO*45*265.00~", dos=HUMANA_DOS)
-CLAIM = claim(300, HUMANA_VISIT + REPAIR, cfi="16", plan="", dos=HUMANA_DOS)
+MOHS = svc("17311", "640.00", "420.00", None, "CAS*CO*45*220.00~", dos=HUMANA_DOS)
+CLAIM = claim(300, HUMANA_VISIT + REPAIR + MOHS, cfi="16", plan="", dos=HUMANA_DOS)
 BOOK = clean_visits(1, 25, "99215", "312.40", "131.45", cfi="16", plan="", dos=HUMANA_DOS)
 INSIDE = "2026-02-20"           # inside Humana's corrected-claim year (Mar 12, 2026)
 PAST = "2026-05-20"             # past it, inside the 18-month dispute (Oct 2, 2026)
@@ -793,7 +805,7 @@ def test_a_corrected_claim_limit_that_stands_in_for_the_agreements_is_checked_be
     agreement's limit first: still open, the corrected claim goes with the fix; passed, the dispute goes."""
     from remitwatch import story
     book = clean_visits(1, 25, "99215", "312.40", "131.45", cfi="CI", dos=HUMANA_DOS)
-    got = _run(tmp_path, compact, book + [claim(300, HUMANA_VISIT + REPAIR, cfi="CI", dos=HUMANA_DOS)], PAY, "UNITEDHEALTHCARE", "87726", today=UHC_PAST)
+    got = _run(tmp_path, compact, book + [claim(300, HUMANA_VISIT + REPAIR + MOHS, cfi="CI", dos=HUMANA_DOS)], PAY, "UNITEDHEALTHCARE", "87726", today=UHC_PAST)
     store = got.pop("_store")
     try:
         f = got["DENIED_MISSING_MODIFIER"]

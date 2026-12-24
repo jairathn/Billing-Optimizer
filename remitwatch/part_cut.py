@@ -161,7 +161,7 @@ def _pair(det: Any, l: Mapping, code: str, cents: int, reason: str) -> dict:
         out["with"] = {"code": x["procedure_code"], "modifiers": ",".join(mods), "allowed": x.get("allowed_cents") or 0,
                        "bill": x.get("patient_control_number"), "same_bill": bill_of(x.get("patient_control_number")) == mine}
         paid_on = _answered(x)
-        if paid_on and paid_on < _answered(l):
+        if paid_on and paid_on != _answered(l):
             out["with"]["paid_on"] = paid_on
         now, fix = _since(det, l, x), missing(code, l.get("modifiers_list"), x["procedure_code"], mods)
         if now is None:
@@ -420,6 +420,12 @@ def hold(det: Any) -> None:
                 c["held"] = stakes.em25_hold(det, l, c["allowed"], min(rate, l.get("charge_cents") or rate), r, None, thin=thin)
 
 
+def _bonus_and_withheld(adj: Iterable) -> tuple[int, int]:
+    """(a bonus the payer added to the line's payment: CO-144 below zero; what it kept of the payment as sequestration, CO-253), in cents."""
+    rows = list(adj)
+    return (-sum(a for _g, rc, a in rows if rc == "144" and (a or 0) < 0), sum(a for g, rc, a in rows if g in ("CO", "OA") and rc == "253" and (a or 0) > 0))
+
+
 def settle(det: Any) -> None:
     """After the line rules and the day's order of procedures: the item of each line cut in part as bundled, or none where what was
     left is what the line was owed. It asks for all that is missing: the cut, and what the price before it was short of by the
@@ -451,6 +457,12 @@ def settle(det: Any) -> None:
             place = max(place, 2)
         ev = dict(_pair(det, l, code, cents, c["reason"]), price=price)
         w = ev.get("with")
+        bonus, withheld = _bonus_and_withheld(det.adj.get(lk) or ())
+        if c["under"] and bonus:
+            # a payer's bonus shown apart on the line (a negative CO-144) is on the amounts its usual price is read on, never money the
+            # line's price is short of (24 Dec 2026): what is missing is the cut
+            left = c["under"] - bonus
+            c["under"] = left if left > 0 and short_enough(left, price + left, 0 if to_pt else None) else 0
         if c["under"]:
             expected, basis = price + c["under"], c["under_basis"]
         else:
@@ -463,6 +475,11 @@ def settle(det: Any) -> None:
             if due and due - back < expected:
                 expected, basis = due - back, f"{basis}, less {_usd(back)} the payer paid the day's other procedures above their places"
         short = expected - allowed
+        off = int(round(short * withheld / allowed)) if short > 0 and withheld else 0
+        if off:
+            # the 2 percent Medicare (and a Medicare Advantage plan that does as it does) keeps of what it pays comes off this money too
+            short, expected, ev["withheld"] = short - off, expected - off, off
+            basis = f"{basis}, less the 2 percent the payer keeps of what it pays (sequestration)"
         if not short_enough(short, expected, 0 if to_pt else None):
             none(c, "part_cut_at_usual")
             continue
@@ -507,6 +524,15 @@ def still_open(f: Mapping, today: str) -> bool:
     reopens a claim for a year; another payer's corrected-claim limit), so it is an item as one found in time is."""
     from .states import windows
     return f.get("signal") == SIGNAL and any(x["date"] >= today for x in windows(dict(f)))
+
+
+def reopened_from(f: Mapping) -> str | None:
+    """The day a reopening's year runs from, where the claim to reopen is not the cut line's own: the missing modifier belongs on the
+    other service, on a claim Medicare answered on another day. None where it is the line's own claim, or the other was corrected since."""
+    fix, w = of(f).get("fix") or {}, of(f).get("with") or {}
+    if not fix or fix.get("done") or w.get("same_bill") or str(fix.get("to")) != str(w.get("code")) or str(fix.get("to")) == str(f.get("procedure_code")):
+        return None
+    return w.get("paid_on")
 
 
 def _mode(f: Mapping, late: str | None) -> str:
@@ -693,7 +719,8 @@ def step(f: Mapping, usd: Any, day: Any, portal: str, late: str | None = None, s
     if mode == "reopening":
         steps.append("A reopening corrects a clerical error, such as a missing modifier. It takes no records, and Medicare gives it a year."
                      + (f" The year runs from the {code}'s own remittance." if fix.get("done") else
-                        f" The year runs from each claim's own remittance, and the {w['code']}'s came first, on {day(w['paid_on'])}."
+                        f" The year runs from each claim's own remittance, and the {w['code']}'s came "
+                        f"{'first' if w['paid_on'] < str(f.get('payment_date') or '') else 'later'}, on {day(w['paid_on'])}."
                         if w.get("paid_on") else ""))
         steps.append("Write the reopening's reference number in Mark sent.")
     buttons = ([] if mode in ("reopening", "corrected claim", "claim again") or mode.startswith("modifier only") else ["build_packet"]) + [

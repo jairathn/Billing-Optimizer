@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import codes, runlog
+from . import codes, followup, new_patient, runlog, twin_lines
 
 TABLE_PATH = Path(__file__).with_name("payer_routes.json")
 FALLBACK = "No checked route for this payer yet. Use its provider portal, then note what worked."
@@ -254,6 +254,25 @@ def _days(a: str | None, b: str | None) -> int | None:
         return None
 
 
+def _filing_proof(f: dict, st: dict, today: str) -> str | None:
+    """Why the proof of timely filing goes beside the status request of a claim no payer has answered: its first-filing limit
+    is near or past. None while it is not. A payer whose limit nobody knows is dated by the longest common one, a year from
+    the visit, so that a guess never closes the item (codes.filing_rule); its plan can allow only the shortest, 90 days,
+    and past those a claim sent again is turned away without the proof, so the shortest decides here."""
+    ff = _first_filing(f, st)
+    if not ff:
+        return None
+    left = _days(today, ff["date"])
+    if left is not None and left <= NEAR_FILING_DAYS:
+        return "The first-filing limit is near: have the proof that the claim reached the payer in time."
+    early = codes.filing_rule(f.get("payer_group"), f.get("payer_kind"), **codes.rule_facts(f)).get("earliest")
+    gone = _days(f.get("service_date"), today) if early else None
+    if gone is not None and early - gone <= NEAR_FILING_DAYS:
+        return (f"This payer's first-filing limit is not known and can be {early} days: have the proof that the claim reached the payer "
+                "in time.")
+    return None
+
+
 def _medicare_first(f: dict, route: str) -> tuple[str, str]:
     """(the first request Original Medicare takes for this item, why): a payment fixed by reopening the claim, a clerical
     error reopened, an unprocessable claim sent again as a new claim, else the redetermination. An item whose route is now
@@ -302,12 +321,14 @@ def _after_no(first: dict, f: dict, route: str, medicare: bool) -> tuple[str, st
 
 
 def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today: str) -> dict:
-    """{'request', 'why', 'also' (a second request to show beside it), 'after' (what the payer turned down, when the request
-    follows it), 'first' (_first_level)}; request None when the item's work goes to no payer."""
-    none = {"request": None, "why": "", "also": None, "after": None, "first": None}
+    """{'request', 'why', 'also' (a second request to show beside it), 'also_why', 'after' (what the payer turned down, when
+    the request follows it), 'first' (_first_level)}; request None when the item's work goes to no payer."""
+    none = {"request": None, "why": "", "also": None, "also_why": "", "after": None, "first": None}
     route = nx.get("route") or st.get("route") or ""
-    if not route or route in NO_CARD:
-        return none
+    fixed = bool(twin_lines.of(f) or new_patient.of(f))
+    if not route or (route in NO_CARD and not (route == "decide" and fixed)):
+        return none             # (a copy of its own claim's other line, or a new-patient code of a patient seen before: the note
+        #                          first, then the request its card describes)
     if f.get("signal") in NEVER_REACHED:
         # the claim never reached the payer: it is fixed and sent again from EMA as a new claim, and the payer's own
         # corrected-claim route (a replacement of a claim it has, frequency 7 with its claim number) does not apply
@@ -318,8 +339,8 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
     carcs = _carcs(conn, f)
     timely = f.get("signal") == "DENIED_TIMELY_FILING" or "29" in carcs
 
-    def out(request: str, why: str, also: str | None = None, first: dict | None = None) -> dict:
-        return {"request": request, "why": why, "also": also, "first": first,
+    def out(request: str, why: str, also: str | None = None, first: dict | None = None, also_why: str = "") -> dict:
+        return {"request": request, "why": why, "also": also, "also_why": also_why, "first": first,
                 "after": (first or {}).get("sent") or (_own_first(f, route, medicare) if first else None)}
     if route == "refund":
         from . import states as S_
@@ -331,12 +352,9 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
         nxt = _after_no(first, f, route, medicare)
         if nxt:
             return out(*nxt, first=first)
-        also = None
-        ff = _first_filing(f, st)
-        left = _days(today, ff["date"]) if ff else None
-        if left is not None and left <= NEAR_FILING_DAYS:
-            also = "timely_filing_proof"
-        return out("claim_status_or_reprocess", "Ask the payer where the claim stands, or to reprocess it.", also)
+        proof = _filing_proof(f, st, today)
+        return out("claim_status_or_reprocess", "Ask the payer where the claim stands, or to reprocess it.",
+                   "timely_filing_proof" if proof else None, also_why=proof or "")
     if route in ("eob_first", "cob"):
         return out("claim_status_or_reprocess", "Get the payer's answer first." if route == "eob_first" else
                    "Have the payer update which plan pays first, then reprocess.")
@@ -347,9 +365,15 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
         nxt = _after_no(first, f, route, medicare)
         if nxt:
             return out(*nxt, first=first)
+    if route == "appeal" and followup.lead(f):
+        # refused as part of a surgery's follow-up period without the modifier that says it was not: the change first, the appeal
+        # only where that is refused (followup.argument)
+        why = "The line lacks the modifier that takes it out of the earlier surgery's follow-up period."
+        return (out("medicare_reopening", why, "medicare_redetermination", also_why="Only if Medicare turns the reopening down.") if medicare
+                else out("corrected_claim", why))
     if medicare:
         return out(*_medicare_first(f, route))
-    if route == "corrected":
+    if route == "corrected" or (fixed and f.get("late_kind") != "appeal"):
         return out("corrected_claim", "A corrected claim replaces the one the payer has.")
     return out("reconsideration_or_first_appeal", "Ask the payer to reprocess the payment (a payment dispute)." if route in ("rate", "repricing")
                else "The payer's first-level review of its decision.")
@@ -1382,5 +1406,5 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
         if extra_block:
             base["also"] = {k: extra_block[k] for k in ("request", "request_label", "best", "others", "not_accepted", "time_limit",
                                                         "time_limit_verified", "copy_all")}
-            base["also"]["why"] = "The first-filing limit is near: have the proof that the claim reached the payer in time."
+            base["also"]["why"] = req["also_why"]
     return base

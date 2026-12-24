@@ -168,8 +168,8 @@ def test_r1_2_a_later_decision_on_the_period_row_wins_and_a_later_one_on_the_who
 # =============================================================================================================
 def test_r1_3_an_ema_only_denial_of_a_never_payable_pair_is_led_by_the_rule(estore, eledger, tmp_path):
     """Three 2026 Optum 77600 denials only EMA saw (CO-96, no remittance on file): their next step leads with "Not payable
-    under Optum (UHC)'s published rule", the EOB check kept after it as the only conditional way on; no appeal is
-    offered."""
+    under Optum (UHC)'s published rule", the look at the EOB for the reason's remark code kept after it as the only conditional
+    way on; no appeal is offered."""
     from remitwatch import story
     from tests import ema_fixtures as F
     from tests.test_ema_wiring import D, P, adj, charge, denial_world, items, run
@@ -187,7 +187,7 @@ def test_r1_3_an_ema_only_denial_of_a_never_payable_pair_is_led_by_the_rule(esto
     nx = x["next_step"]
     assert (nx["route"], nx["payer_rule"]) == ("eob_first", "never_payable")
     assert nx["action"].startswith("Not payable under Optum (UHC)'s published rule"), nx["action"]
-    assert any(s.startswith("Only if the check finds what the rule allows: Get the EOB") for s in nx["steps"]), nx["steps"]
+    assert any(s.startswith("Only if the check finds what the rule allows: Get the remark code from Optum (UHC)'s EOB") for s in nx["steps"]), nx["steps"]
     assert nx["appeal_ok"] is False and not {"build_packet", "fax_payer"} & set(nx["buttons"])
     assert got[0]["appeal_block"] in ("eob_first", "never_payable")      # a stored block: no bulk appeal takes it
 

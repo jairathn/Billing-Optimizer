@@ -92,8 +92,9 @@ def test_a_plans_highest_valued_procedure_cut_as_the_second_one_names_the_plan(t
     five other claims billing both, the payer ranked the biopsy first, so the full rate was due. The title names the plan."""
     w, _det = world(tmp_path, kind, [two(950 + k, "112.74", "36.73") for k in range(5)] + [two(960, "45.10", "58.76", **PLAN)])
     assert titles(w) == {("UNDERPAID_VS_OWN_RATE", pcn(960)): (
-        9019, 4509, "11102 allowed $45.10 vs usual $90.19 (Anthem commercial PPO): cut as a second procedure although it is "
-                    "the highest-valued one on the claim")}, titles(w)
+        # (with the biopsy paid first the destruction takes the half: $45.09 more less $29.38, as on a day of two claims below)
+        9019, 1571, "11102 allowed $45.10 vs usual $90.19 (Anthem commercial PPO): cut as a second procedure although it is "
+                    "the highest-valued one on the claim; $15.71 net with the other procedure")}, titles(w)
     w.store.close()
 
 

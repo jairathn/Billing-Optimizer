@@ -97,8 +97,9 @@ def test_another_payers_authorization_denial_only_ema_shows_takes_the_same_decis
     assert nx["steps"][0].startswith("No EOB is needed first") and "veteran" not in " ".join(nx["steps"]), nx["steps"]
 
 
-def test_a_denial_only_ema_shows_for_another_reason_still_starts_with_the_eob(tmp_path, _ema_env):
-    """A real one stays: CO-50 (medical necessity) is read on the payer's EOB first."""
+def test_a_denial_only_ema_shows_for_another_reason_gets_that_reasons_step_and_names_the_eob(tmp_path, _ema_env):
+    """A real one stays: CO-50 (medical necessity) is no authorization work. Its step is the one a remittance's CO-50 gets, and it
+    says that the EOB is still to be fetched (the read of 24 Dec 2026: "read the reason on the EOB" stood where EMA held it)."""
     s, lg, f = _item(tmp_path, F.PAYERS["commercial"], "CO-50", codes=(("17110", 90),))
     try:
         nx = story.next_step(s.conn, f["finding_id"], ledger=lg, today=TODAY)
@@ -107,7 +108,8 @@ def test_a_denial_only_ema_shows_for_another_reason_still_starts_with_the_eob(tm
     finally:
         lg.close()
         s.close()
-    assert nx["route"] == "eob_first" and "Get the EOB" in nx["action"], nx["action"]
+    assert nx["route"] == "eob_first" and "Get the EOB" not in nx["action"] and "authorization" not in nx["action"], nx["action"]
+    assert "17110" in nx["action"] and any("Download the EOB from" in x for x in nx["steps"]), (nx["action"], nx["steps"])
 
 
 @pytest.mark.parametrize("signal", ["EMA_DENIED", "CLAIM_DENIED_UNPAID"])

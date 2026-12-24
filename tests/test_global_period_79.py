@@ -22,6 +22,7 @@ runs detection on the server's store file and on the compact in-memory store the
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -129,9 +130,10 @@ def test_without_a_paid_twin_line_carrying_79_it_stays_a_bundled_procedure(tmp_p
     f = _item(w)
     assert f["signal"] == "PROCEDURE_BUNDLED" and "global_79" not in json.loads(f["evidence"]), (case, f["signal"])
     # whatever its argument, the earlier surgery's own payment of the code (Mar 2, inside whose global period this day
-    # falls) is never cited as the payer paying it
+    # falls) is never cited as the payer paying it: that day is named only as the surgery whose period this is (surgery_days)
     words = _words(story.next_step(w.store.conn, f["finding_id"], today=TODAY))
-    assert "with nothing different" not in words and "Mar 2, 2026" not in words, (case, words)
+    assert "with nothing different" not in words and not re.search(r"paid \S+ (?:for|on|of)[^.:;]*Mar 2, 2026", words), (case, words)
+    assert words.count("Mar 2, 2026") == words.count("15220 of Mar 2, 2026"), (case, words)
     w.store.close()
 
 
@@ -151,12 +153,13 @@ def test_the_dashboards_copy_gives_the_same_reopening_step(tmp_path):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("payer, how", [(MEDICARE, "ask in the redetermination for 79, with the operative note"),
-                                        (PLAN, "send a corrected claim with 79 or appeal with the note")])
+@pytest.mark.parametrize("payer, how", [(MEDICARE, "file a redetermination with both notes by Aug 17, 2026"),
+                                        (PLAN, "send a corrected claim with 79; only if it is refused, appeal with the operative note")])
 def test_a_global_period_denial_with_no_twin_argues_79_and_never_cites_the_earlier_surgerys_payment(tmp_path, kind, payer, how):
     """With no paid line carrying 79, the item stays an appeal of a bundled procedure. M144, like N525, puts the line
     inside another surgery's global period: the argument is modifier 79, never NCCI, and the earlier surgery's payment of
-    the same code (the day whose global period covers this one) is no evidence that the payer pays this line."""
+    the same code (the day whose global period covers this one) is no evidence that the payer pays this line. The step names that
+    surgery and leads with the change of the modifier; the appeal comes only where that is refused (the read of 24 Dec 2026)."""
     w = World(tmp_path, kind)
     _graft_days(w, payer, graft_mods="")
     w.run(today=TODAY)
@@ -165,9 +168,16 @@ def test_a_global_period_denial_with_no_twin_argues_79_and_never_cites_the_earli
     nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
     words = _words(nxt)
     assert nxt["route"] == "appeal", nxt["route"]
-    assert "CO-97 with M144 puts 15002 inside another surgery's global period" in nxt["action"], nxt["action"]
-    assert "the right modifier is 79" in words and how in words, words
-    assert "NCCI" not in words and "with nothing different" not in words and "Mar 2, 2026" not in words, words
+    if payer is MEDICARE:
+        # the surgery whose period it is, by its code and day, and the modifier by what the two notes show (surgery_days)
+        assert "Compare the note of Mar 10, 2026 with the note of the 15220 of Mar 2, 2026" in nxt["action"], nxt["action"]
+        assert "adds 79 to 15002 if it had nothing to do with that surgery" in nxt["action"] and "CO-97 with M144" in nxt["action"], nxt["action"]
+        assert words.count("Mar 2, 2026") == words.count("15220 of Mar 2, 2026"), words
+    else:
+        assert "CO-97 with M144 puts 15002 inside another surgery's global period" in nxt["action"], nxt["action"]
+        assert "the right modifier is 79" in words and "appeal only if it is refused" in nxt["action"], nxt["action"]
+        assert "the 15220 of Mar 2, 2026 (90-day follow-up period" in nxt["action"], nxt["action"]
+    assert how in words and "NCCI" not in words and "with nothing different" not in words, words
     w.store.close()
 
 
@@ -438,13 +448,18 @@ def test_the_letter_of_a_global_period_denial_argues_79_never_ncci(tmp_path, kin
     assert "CPT 15002 was unrelated to that surgery" in letter, letter
     assert "Modifier 79, an unrelated procedure by the same physician during the postoperative period, applies to it" in letter, letter
     assert "We ask that CPT 15002 be reprocessed with modifier 79 and paid." in letter, letter
-    assert ("CPT 15220 on 2026-03-02, whose 90-day global period covers the date of service" in letter) == (remark == "M144"), letter
+    assert "CPT 15220 on 2026-03-02, whose 90-day global period covers the date of service" in letter, letter     # (N525 too: followup)
     assert "Operative note for the date of service, signed" in p["attachments"], p["attachments"]
     issue = notes.dispute_context({"finding": dict(f, evidence=json.loads(f["evidence"])), "lines": []})["issue"]
     assert "separate lesion" not in issue and "unrelated to that surgery (modifier 79)" in issue, issue
-    want = appeals.GLOBAL_PERIOD_MEDICARE_NEXT if payer is MEDICARE else appeals.GLOBAL_PERIOD_NEXT
     for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
-        assert appeals.next_step(row) == want, appeals.next_step(row)
+        said = appeals.next_step(row)
+        if payer is MEDICARE:
+            # as the step has it (surgery_days): the two notes decide between 79 and 58, asked for as a reopening
+            assert said.startswith("Compare the two notes, then ask Medicare KY (CGS J15) for a reopening by ") and "adds 79 to 15002" in said, said
+            assert "NCCI" not in said and "59" not in said, said
+        else:
+            assert said == appeals.GLOBAL_PERIOD_NEXT, said
     w.store.close()
 
 

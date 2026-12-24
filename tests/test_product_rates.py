@@ -221,7 +221,7 @@ def test_the_lines_derived_values_are_pinned():
     assert detect.LINE_DERIVED == ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan",
                                    "month", "provider_tier", "surg_rank", "surg_count", "clean", "office_837", "iprod",
                                    "rate_base")
-    assert detect.DETECT_RULES == "2.16"
+    assert detect.DETECT_RULES == "2.17"
 
 
 def test_each_line_carries_its_product_and_rate_base(tmp_path, kind):
@@ -388,15 +388,17 @@ def test_a_named_product_is_read_on_the_lines_no_employer_plan_read_apart_holds(
 
 def test_a_group_number_of_four_characters_is_not_one_plan_across_payers(tmp_path, kind):
     """The same plan under a 4-character group number: too short to be one employer's across two payers (a short number
-    repeats between payers), and too few lines in either payer alone. Nothing is read apart; its lines are short against
-    each payer's network fees."""
+    repeats between payers), and too few lines in either payer alone. Nothing is read apart. Wausau's six lines are short
+    against its network fees. UMR runs employers' own plans, so its eight are held to that employer's payments (24 Dec 2026,
+    remitwatch/plan_price.py): 80 percent is its price, or nobody knows it, and they are counted, not listed."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     w.remit(network(100) + at_share(500, (3, 3, 2), 0.8, group="G001"), "20260601", payer="UMR", payer_id="UMRTEST")
     w.remit(network(1000) + at_share(600, (2, 2, 2), 0.8, group="G001"), "20260601", payer="WAUSAU", payer_id="WAUTEST")
     det = w.run(today="2026-06-15")
     assert splits(det) == {}
-    assert len(items(w)) == 14, items(w)
+    assert sorted(items(w)) == [pcn(i) for i in range(600, 606)], items(w)
+    assert det.ema_counts.get("short_at_plan_price", 0) + det.ema_counts.get("short_no_plan_price", 0) == 8, dict(det.ema_counts)
     w.store.close()
 
 

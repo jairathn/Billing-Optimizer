@@ -28,7 +28,7 @@ sys.path.insert(0, ROOT)
 
 from remitwatch import detect as det_mod  # noqa: E402
 from tests.test_review_rates import claim  # noqa: E402
-from tests.test_rv_check_pattern_dates import FEP, SHORT, _both, _claims_listed, _clock, _env, _listed, kind  # noqa: E402,F401
+from tests.test_rv_check_pattern_dates import FEP, SHORT, _both, _claims_listed, _clock, _env, _listed, kind, one_by_one  # noqa: E402,F401
 from tests.test_sizes_and_rates import World  # noqa: E402
 
 
@@ -68,7 +68,7 @@ def test_a_claim_new_to_a_review_on_file_and_past_its_due_date_is_left_out_as_it
     for mode in ("pattern", "one_off"):
         with monkeypatch.context() as m:
             if mode == "one_off":
-                m.setattr(det_mod, "SECOND_RATE_MIN_LINES", 10 ** 6)
+                one_by_one(m)
             (tmp_path / mode).mkdir()
             w = World(tmp_path / mode, kind)
             w.remit([claim(100 + i, "99214", "223.65", "117.60", dos="20241101") for i in range(25)], "20241201")

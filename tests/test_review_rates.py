@@ -156,12 +156,12 @@ def test_R3_one_plan_on_three_of_ten_lines_explains_all_ten(tmp_path):
 
 
 # ======================================================================= patterns that grow after someone worked them
-def _plan_pattern(tmp_path, first_ids, dos="20260401", pay="20260415"):
+def _plan_pattern(tmp_path, first_ids, dos="20260401", pay="20260415", plan="HMO GOLD"):
     med = [claim(i, "99214", "223.65", "127.80", cfi="MB") for i in range(1, 26)]
     store = build_store(tmp_path, med, payer="KY MEDICARE")
     store.close()
     claims = [claim(100 + i, "99214", "223.65", "117.60") for i in range(25)]
-    claims += [claim(i, "99214", "223.65", "90.00", plan="HMO GOLD", dos=dos) for i in first_ids]
+    claims += [claim(i, "99214", "223.65", "90.00", plan=plan, dos=dos) for i in first_ids]
     return build_store(tmp_path, claims, pay_date=pay)
 
 
@@ -208,7 +208,8 @@ def test_G2_lines_paid_after_a_pattern_was_appealed_join_the_appealed_finding(tm
 # ======================================================================= deadlines of the pattern's claims
 def _deadline_store(tmp_path, today: date):
     """Aetna (180-day window). Usual $700.00 for Mohs 17311 on 25 visits in January, then $400.00 on 8 visits: four paid
-    170 days before `today` (window closes in 10 days) and four paid 30 days before (closes in 150)."""
+    170 days before `today` (window closes in 10 days) and four paid 30 days before (closes in 150). A visit since was paid the
+    usual $700.00 again, so $400.00 is no new price of the payer's (remitwatch/plan_price.py)."""
     early_pay, late_pay = today - timedelta(days=170), today - timedelta(days=30)
     early_dos, late_dos = early_pay - timedelta(days=14), late_pay - timedelta(days=14)
     assert early_dos.year == late_dos.year, "pick another day to run this"
@@ -222,7 +223,8 @@ def _deadline_store(tmp_path, today: date):
     store.close()
     store = build_store(tmp_path, [claim(200 + i, "17311", "1200.00", "400.00", dos=f(early_dos)) for i in range(4)], payer="AETNA", pay_date=f(early_pay))
     store.close()
-    return build_store(tmp_path, [claim(300 + i, "17311", "1200.00", "400.00", dos=f(late_dos)) for i in range(4)], payer="AETNA", pay_date=f(late_pay))
+    return build_store(tmp_path, [claim(300 + i, "17311", "1200.00", "400.00", dos=f(late_dos)) for i in range(4)]
+                       + [claim(400, "17311", "1200.00", "700.00", dos=f(late_dos + timedelta(days=1)))], payer="AETNA", pay_date=f(late_pay))
 
 
 def test_D1_claims_whose_window_closes_in_ten_days_leave_every_deadline_view(tmp_path, monkeypatch):
@@ -523,16 +525,17 @@ def test_P5_the_takeback_dispute_and_fee_opt_out_letters_are_gone_from_the_page(
 
 
 def test_G3_next_years_underpaid_lines_join_last_years_dismissed_pattern(tmp_path, monkeypatch):
-    """2026: a plan pattern the manager dismissed ("that plan's 2026 contract rate"). January 2027: this payer has too few
+    """2026: a pattern the manager dismissed ("the 2026 contract rate"). January 2027: this payer has too few
     clean 2027 lines for a 2027 baseline, so 2027 lines are measured against 2026's, and three 2027 visits underpaid at
-    the same amount are grouped into the dismissed 2026 pattern: not open, and not under the 2027 year filter."""
-    store = _plan_pattern(tmp_path, range(200, 206))
+    the same amount are grouped into the dismissed 2026 pattern: not open, and not under the 2027 year filter. (The visits name no
+    plan: at the amount one plan was allowed on all its visits they would be paid at its own price, remitwatch/plan_price.py.)"""
+    store = _plan_pattern(tmp_path, range(200, 206), plan=None)
     Detector(store, run_id="one").run()
     [p] = findings(store, "signal='SECOND_RATE'")
-    apply_status(store.conn, p["finding_id"], "dismissed", "HMO GOLD 2026 contract rate", actor="manager")
+    apply_status(store.conn, p["finding_id"], "dismissed", "2026 contract rate", actor="manager")
     store.conn.commit()
     store.close()
-    store = build_store(tmp_path, [claim(700 + i, "99214", "223.65", "90.00", plan="HMO GOLD", dos="20270110") for i in range(3)], pay_date="20270125")
+    store = build_store(tmp_path, [claim(700 + i, "99214", "223.65", "90.00", dos="20270110") for i in range(3)], pay_date="20270125")
     Detector(store, run_id="two").run()
     rows = findings(store, "category IN ('underpayment','contract')")
     for r in rows:
@@ -652,7 +655,8 @@ def test_V1_two_deadline_rules_in_one_pattern_keep_each_claims_own_date(tmp_path
 
 def test_V2_grouping_keeps_the_dollars_of_the_one_offs_it_replaces(tmp_path, monkeypatch):
     claims = [claim(100 + i, "99214", "223.65", "117.60") for i in range(25)]
-    claims += [claim(200 + i, "99214", "223.65", "90.00", plan="HMO GOLD") for i in range(6)] + [claim(300, "99214", "223.65", "95.00")]
+    # (no plan of their own: $90.00 on six bills of one plan is that plan's price, no item, remitwatch/plan_price.py)
+    claims += [claim(200 + i, "99214", "223.65", "90.00") for i in range(6)] + [claim(300, "99214", "223.65", "95.00")]
     store = build_store(tmp_path, claims)
     monkeypatch.setattr(det_mod, "SECOND_RATE_MIN_LINES", 10 ** 6)
     Detector(store, run_id="a").run()

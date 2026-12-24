@@ -19,7 +19,7 @@ import json
 
 import pytest
 
-from remitwatch import actions, insights, states, story
+from remitwatch import actions, insights, stakes, states, story
 from tests import ema_fixtures as F
 from tests.test_sweep_fix3 import _env, brief, items, kind, ln, remit, run, state_now, world  # noqa: F401
 
@@ -65,11 +65,24 @@ def visit_item(store, pcn):
     return got[0]
 
 
-def test_p1_a_visit_with_57_on_a_surgery_the_same_clinician_planned_at_a_biopsy_is_a_check_of_the_note(world):
+def started(store, pcn, day=TODAY):
+    """Biller One presses Started on the closed visit: it is on the list again after the next run, as a check of the note."""
+    r = visit_item(store, pcn)
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("done", "preop_visit", 0), brief([r])
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, "Biller One", at=f"{day}T14:00:00+00:00")
+    store.conn.commit()
+    run(store, day)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), brief([r])
+    return r
+
+
+def test_p1_a_visit_with_57_on_a_surgery_the_same_clinician_planned_at_a_biopsy_is_closed_at_nothing(world):
     """The judges' case: the same clinician's new-patient visit with a biopsy about six weeks (40 days) before the surgery day,
-    and the 99215 billed with 57 beside the 90-day repair denied as bundled. Listed before as an appeal of the visit's
-    rate; now Work now as "Check the note first", sized $0 in the list and the drawer alike, its proof the biopsy, its step
-    "let it go unless the note shows a separate new problem (then 25)". Never in a bulk appeal, never a packet."""
+    and the 99215 billed with 57 beside the 90-day repair denied as bundled. Listed once as an appeal of the visit's rate, then in
+    Work now at $0 as "Check the note first"; read by hand on 24 Dec 2026, each of the 74 such rows on the billers' list was not
+    owed, so it is done: $0 in the list and the drawer alike, its proof the biopsy, and Started puts it back as the check of the
+    note, whose step is "let it go unless the note shows a separate new problem (then 25)". Never in a bulk appeal, never a packet."""
     store, _lg = world
     pcn = p1_world(store, n=21)
     run(store, TODAY)
@@ -79,9 +92,16 @@ def test_p1_a_visit_with_57_on_a_surgery_the_same_clinician_planned_at_a_biopsy_
     assert ev["preop"]["kind"] == "biopsy" and ev["preop"]["codes"] == ["11104"], ev.get("preop")
     assert ev["preop"]["date"] == (SURGERY - dt.timedelta(days=40)).isoformat() and ev["preop"]["days_before"] == 40, ev["preop"]
     assert "planned at the biopsy" in r["title"], r["title"]
-    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "preop_visit", 0), brief([r])
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("done", "preop_visit", 0), brief([r])
     assert r["expected_cents"] == 11000, r["expected_cents"]     # the visit's rate stays its expected amount
     assert r["appeal_block"] is not None, r["appeal_block"]
+    assert "pre-op care" in r["state_basis"] and "press Started" in r["state_basis"] and len(r["state_basis"]) <= 300, r["state_basis"]
+    proof = states.state_of(store.conn, r, today=TODAY)["evidence"]
+    assert any(x["kind"] == "proof" and "11104" in x["text"] and "40 days before" in x["text"] for x in proof), proof
+    store.conn.row_factory = None
+    closed = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
+    assert closed["action"].startswith("Nothing to do") and "build_packet" not in closed["buttons"], closed
+    r = started(store, pcn)
     assert "Check the note first" in r["state_basis"] and "pre-op care" in r["state_basis"], r["state_basis"]
     store.conn.row_factory = None
     out = story.explain(store.conn, r["finding_id"], today=TODAY)
@@ -100,14 +120,14 @@ def test_p1_a_mohs_session_of_the_same_series_or_a_visit_with_24_and_57_too(worl
     """The same clinician biopsied the patient 47 days before and did a Mohs session 19 days before (17313, the same series):
     the session planned it as well. The judges' visit was billed 24,57 (inside the earlier surgery's global period, and the
     decision modifier). Another clinician's biopsy 52 days before, before the same clinician's own biopsy 31 days before,
-    leaves that biopsy the decision. Each a check of the note, at $0."""
+    leaves that biopsy the decision. Each is closed at $0."""
     store, _lg = world
     pcn = {"mohs_series": lambda: p1_world(store, n=22, before=19, before_code="17313", more=((47, NPI_A, "11104"),)),
            "with_24": lambda: p1_world(store, n=22, mods=("24", "57")),
            "other_clinician_before_the_series": lambda: p1_world(store, n=22, before=31, more=((52, NPI_B, "11106"),))}[case]()
     run(store, TODAY)
     r = visit_item(store, pcn)
-    assert (r["signal"], r["state_rule"], r["shortfall_cents"]) == ("EM_BUNDLED_MOD57_MAJOR", "preop_visit", 0), brief([r])
+    assert (r["signal"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("EM_BUNDLED_MOD57_MAJOR", "done", "preop_visit", 0), brief([r])
     pre = json.loads(r["evidence"])["preop"]
     assert pre["kind"] == ("mohs" if case == "mohs_series" else "biopsy"), pre
     assert pre["days_before"] == {"mohs_series": 19, "with_24": 40, "other_clinician_before_the_series": 31}[case], pre
@@ -178,7 +198,7 @@ def test_p1_the_check_of_the_note_is_worth_nothing_in_the_ranking_never_the_visi
     store, _lg = world
     pcn = p1_world(store, n=21)
     run(store, TODAY)
-    r = visit_item(store, pcn)
+    r = started(store, pcn)
     assert (r["state_rule"], r["shortfall_cents"], r["expected_cents"]) == ("preop_visit", 0, 11000), brief([r])
     assert (r["expected_value_cents"], r["recovery_rate"]) == (0, None), (r["expected_value_cents"], r["recovery_basis"])
     assert r["recovery_basis"].startswith("A check at $0"), r["recovery_basis"]
@@ -193,7 +213,7 @@ def test_p1_the_check_of_the_note_is_worth_nothing_in_the_ranking_never_the_visi
     nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
     assert nxt["expected_cents"] == 0 and not nxt["ranked_cents"], (nxt["expected_cents"], nxt["ranked_cents"])
 def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
-    """The release review's critic-3. A person presses Started on the check of the note (starting to read it). The next run
+    """The release review's critic-3. A person presses Started on the closed visit (starting to read its note). The next run
     kept the Started but dropped the check: the visit's $110.00 at stake again, "Appeal to ...: Modifier 57: the decision
     ... was made at this visit", the packet and Mark sent, which is what the check found unlikely. A person's Started
     keeps the check: $0 in the list and the drawer, its words and its choices (Let go, or a corrected claim with 25, or the
@@ -202,16 +222,14 @@ def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
     pcn = p1_world(store, n=25)
     run(store, TODAY)
     r = visit_item(store, pcn)
+    assert (r["work_state"], r["state_rule"]) == ("done", "preop_visit"), brief([r])
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, "Biller One",
+                                at=dt.datetime.now(dt.timezone.utc).isoformat())
+    store.conn.commit()
+    # at once, before the next run, the drawer has the check
     store.conn.row_factory = None
     before = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
-    assert r["state_rule"] == "preop_visit" and before["route"] == "decide", brief([r])
-    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, "Biller One",
-                                at=f"{TODAY}T15:00:00+00:00")
-    store.conn.commit()
-    # at once, before the next run, the drawer keeps the check
-    store.conn.row_factory = None
-    now = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
-    assert (now["route"], now["action"], now["expected_cents"]) == ("decide", before["action"], 0), now["action"]
+    assert (before["route"], before["expected_cents"]) == ("decide", 0) and before["action"].startswith("Check the note first"), before["action"]
     nxt_day = (dt.date.fromisoformat(TODAY) + dt.timedelta(days=1)).isoformat()
     run(store, nxt_day)
     r = visit_item(store, pcn)
@@ -332,8 +350,8 @@ def test_p1_a_persons_started_on_the_check_keeps_its_words_whole(world, who, lea
     pcn = p1_world(store, n=27)
     run(store, TODAY)
     r = visit_item(store, pcn)
-    todo = r["state_basis"]
-    assert r["state_rule"] == "preop_visit" and todo.endswith("unless the note shows a separate new problem"), todo
+    todo = f"Check the note first: {stakes.preop_step(r)}. Let it go with that reason unless the note shows a separate new problem"
+    assert (r["work_state"], r["state_rule"]) == ("done", "preop_visit"), brief([r])
     later = "2026-09-12"
     assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, who,
                                 at=f"{later}T15:00:00+00:00")

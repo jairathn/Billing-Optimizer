@@ -1237,6 +1237,28 @@ def test_a_claim_sent_again_takes_its_earlier_chase_off_the_list_without_a_keep(
     assert van["info"]["routes"].get("sent_again") == 1
 
 
+def test_a_claim_sent_after_emas_last_word_on_it_is_sent_again_whenever_its_item_was_first_listed(store):
+    """EMA called claims 1 to 3 Rejected on March 2; the claim files show 1 sent again on April 13, six weeks later, 2 on
+    February 27, before that word, and 3 never. The items were first listed in June, after all of it, and name no send of
+    their own. The run lets all three go: 1 waits for the answer to its new send, so nothing puts the old rejection back on
+    the list; 2 and 3 are kept. Before, a send was compared with the day the item was first listed, and 1 was put back on
+    Work now every run."""
+    from remitwatch import x12_837
+    c = store.conn
+    x12_837.ensure_schema(c)
+    for n, day in ((1, "2026-04-13"), (2, "2026-02-27")):
+        c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created) VALUES (?, ?, ?)", (f"k{n}", f"ZZ00T000{n}C017", day))
+    c.commit()
+    for n in (1, 2, 3):
+        add_item(c, f"F-{n}", signal="REJECTED_PRE_PAYER", category="denial", line_key=None, claim_key=None, patient_control_number=f"ZZ00T000{n}C017",
+                 first_seen="2026-06-01T12:00:00+00:00", evidence=json.dumps({"ema_status": "Rejected", "status_as_of": "2026-03-02"}))
+    run(c, None, "r1")
+    out = run(c, lambda cn: cn.execute("DELETE FROM findings WHERE finding_id LIKE 'F-%'"), "r2")
+    van = check_of(sc.meta_get(c, sc.K_LAST)["checks"], "vanished")
+    assert out["kept"] == 2 and set(van["examples"]) == {"F-2", "F-3"}, van
+    assert van["info"]["routes"].get("sent_again") == 1, van["info"]["routes"]
+
+
 def test_an_old_decision_on_the_same_line_does_not_excuse_a_vanished_item(store):
     """Only an item this run produced for the line carries it on, never one a person let go long ago (finding 1b)."""
     c = store.conn

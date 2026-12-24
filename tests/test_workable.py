@@ -388,7 +388,8 @@ def test_each_claim_is_chased_once_at_its_own_size_and_closed_ones_show_as_writt
     assert not any(h["key"] == "ema_handling" for h in brief.get("health", []))     # no remittance, so no ERA row can describe them
     rej = {"signal": "REJECTED_PRE_PAYER", "payer_kind": "medicare", "actionable": "correct_and_resubmit", "deadline_basis": "42 CFR 424.44"}
     from remitwatch.appeals import next_step
-    assert next_step(rej) is None and next_step(dict(rej, signal="DENIED_MISSING_INFO")).startswith("Send Medicare a redetermination")
+    assert next_step(rej).startswith("Open the clearinghouse's rejection of this claim in EMA, fix what it names") and next_step(
+        dict(rej, signal="DENIED_MISSING_INFO")).startswith("Send Medicare a redetermination")
 
 
 def test_the_work_on_an_unanswered_claim_follows_it_when_the_payer_answers(tmp_path):
@@ -501,7 +502,8 @@ def test_the_payers_answer_starts_to_do_with_the_notes_and_never_inherits_sent_o
 
 
 def test_the_work_waits_for_the_claim_sent_again_a_run_later(tmp_path):
-    """A rejected claim is fixed and sent again as C024; C024 is due only weeks later. Its notes are there when it comes due."""
+    """A rejected claim is fixed and sent again as C024; C024 is due only weeks later. Until then the rejection waits for that
+    send's answer, off Work now (the hand read of 24 Dec 2026); its notes are there when C024 comes due."""
     from remitwatch.actions import apply_status
     s = build_store(tmp_path, clean_visits(1, 25, "99214", "223.65", "117.60"), pay_date="20261110")
     c = s.conn
@@ -512,11 +514,12 @@ def test_the_work_waits_for_the_claim_sent_again_a_run_later(tmp_path):
     c.commit()
     ema(c, "CB0000R01C024")
     ema(c, "CB0000R01C024", family="claim_status", claim_status="Submitted", claim_submission_date="2026-10-21")
-    assert chased(s) == {}                                                       # C024 is not due yet: nothing to chase
-    kept = s.query("SELECT status, stale FROM findings WHERE finding_id=?", (fid,))
-    assert [(x["status"], x["stale"]) for x in kept] == [("open", 1)]           # kept, not deleted, waiting for its bill
+    waits = chased(s)                                                            # C024 is not due yet: nothing to chase
+    assert [(k, x["finding_id"], x["status"], x["work_state"], x["state_rule"]) for k, x in waits.items()] == [
+        ("CB0000R01C017", fid, "open", "waiting", "claim_sent_again")], {k: (x["work_state"], x["state_basis"]) for k, x in waits.items()}
     s.conn.execute("UPDATE ema_rows SET claim_submission_date='2026-10-01' WHERE claim_id='CB0000R01C024'")   # now it is due
     found = chased(s)
+    assert list(found) == ["CB0000R01C024"], sorted(found)
     assert found["CB0000R01C024"]["status"] == "open" and "member id corrected" in found["CB0000R01C024"]["notes"]
     # the earlier item stays (stale, out of every list) with its own notes, should its claim id be listed again
     assert [(x["stale"], x["notes"]) for x in s.query("SELECT stale, notes FROM findings WHERE finding_id=?", (fid,))] == [(1, "member id corrected, resending")]
@@ -697,7 +700,7 @@ def test_a_claim_sent_again_and_answered_takes_the_notes_and_the_earlier_one_sta
     c.commit()
     ema(c, "CB0000R51C024")
     ema(c, "CB0000R51C024", family="claim_status", claim_status="Submitted", claim_submission_date="2026-10-21")
-    assert chased(s) == {}                                                       # C024 not due yet
+    assert {k: (x["finding_id"], x["work_state"]) for k, x in chased(s).items()} == {"CB0000R51C017": (fid, "waiting")}      # C024 not due yet
     den = claim(0, svc("99214", "223.65", "0.00", None, "CAS*CO*29*223.65~", dos="20260914"), dos="20260914").replace("CB0000000C017", "CB0000R51C024")
     p = pathlib.Path(s.db_path).parent / "c024.RMT"
     p.write_bytes(remit(den, "0.00", seg_count=99, isa_ctrl="000000083", pay_date="20261118"))
@@ -880,7 +883,9 @@ def test_the_progress_snapshot_leaves_out_what_is_stale(tmp_path):
     c.commit()
     ema(c, "CB0000Z01C024")
     ema(c, "CB0000Z01C024", family="claim_status", claim_status="Payment Pending", claim_submission_date="2026-10-25")
-    assert chased(s) == {}                                          # C024 is not due yet; C017's item waits, stale
+    assert {k: x["work_state"] for k, x in chased(s).items()} == {"CB0000Z01C017": "waiting"}       # C024 is not due yet
+    c.execute("UPDATE ema_rows SET claim_submission_date='2026-10-01' WHERE claim_id='CB0000Z01C024'")
+    assert list(chased(s)) == ["CB0000Z01C024"]                     # now it is due, with the notes; C017's item stays, stale
     Detector(s, run_id="snap").run()
     assert [(x["status"], x["stale"]) for x in s.query("SELECT status, stale FROM findings WHERE finding_id=?", (fid,))] == [("open", 1)]
     snap = {(r["category"], r["status"]): r["n"] for r in s.query("SELECT category, status, n FROM progress_snapshots WHERE run_id='snap'")}

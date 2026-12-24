@@ -19,8 +19,7 @@ alone keeps the target, for both kinds. A pattern past its shown date and inside
 as the day to act by, as a one-off does (9e4ea8e).
 
 On the same Federal Employee Program claims (180 days used as a safe date, two years the last day, "not confirmed"),
-grouped as a routine-rate review and as one-off items (SECOND_RATE_MIN_LINES raised, as tests/test_review_rates.py's V2
-does), these tests show the two agree on: what is listed, the dates shown, what is at risk in the next 14 days, what the
+grouped as a routine-rate review and as one-off items (one_by_one), these tests show the two agree on: what is listed, the dates shown, what is at risk in the next 14 days, what the
 skin substitute policy holds that can still be recovered, the day the items expire, the act-by words, the "Filing
 windows" words, the "valid" filter, and the page's own drawer and What to do box (in node). Every name, number and
 amount here is invented. Both store kinds (the server's file store and the compact image the serverless cycle holds in
@@ -81,6 +80,15 @@ def _clock(m, day: str) -> None:
     m.setattr(runtime, "_utc_now", lambda: at)
 
 
+def one_by_one(m) -> None:
+    """The same lines as one-off items: the review's least number of lines out of reach (as tests/test_review_rates.py's V2), and
+    the rule that a payment at the plan's own price is no short payment switched off (remitwatch/plan_price.py, 24 Dec 2026).
+    Every visit of the plan here was allowed $100.00, so that is its price: since then no line of it is a biller's item, and the
+    owner's review of it stays. What these tests compare is how the two kinds are dated and counted, which needs both."""
+    m.setattr(det_mod, "SECOND_RATE_MIN_LINES", 10 ** 6)
+    m.setattr(det_mod.plan_price, "settle", lambda _det: None)
+
+
 def _both(tmp_path, kind: str, monkeypatch, days: list[str], probe, second: bool = False, code: str = "99214",
           skin: bool = False) -> dict:
     """The same claims grouped as a routine-rate review ('pattern') and as one-off items ('one_off'), each analysed on
@@ -90,7 +98,7 @@ def _both(tmp_path, kind: str, monkeypatch, days: list[str], probe, second: bool
     for mode in ("pattern", "one_off"):
         with monkeypatch.context() as m:
             if mode == "one_off":
-                m.setattr(det_mod, "SECOND_RATE_MIN_LINES", 10 ** 6)
+                one_by_one(m)
             (tmp_path / mode).mkdir()
             w = World(tmp_path / mode, kind)
             if skin:
@@ -124,6 +132,23 @@ def _claims_listed(rows: list[dict]) -> list[str]:
         else:
             out.append(r["patient_control_number"])
     return sorted(out)
+
+
+def test_a_visit_at_the_plans_own_price_is_the_owners_question_and_no_billers_item(tmp_path, kind, monkeypatch):
+    """The rule one_by_one switches off, on the same claims: all five visits of the plan were allowed $100.00, so the owner's review
+    lists them, and a run that makes no review lists none of them as a short payment (the read of every item, 24 Dec 2026)."""
+    got = {}
+    for lines in (5, 10 ** 6):
+        with monkeypatch.context() as m:
+            m.setattr(det_mod, "SECOND_RATE_MIN_LINES", lines)
+            (tmp_path / str(lines)).mkdir()
+            w = World(tmp_path / str(lines), kind)
+            _feed(w)
+            _clock(m, "2025-01-15")
+            w.run(today="2025-01-15")
+            got[lines] = [r["signal"] for r in _listed(w)]
+            w.store.close()
+    assert got == {5: ["SECOND_RATE"], 10 ** 6: []}, got
 
 
 def test_a_new_pattern_and_one_offs_of_the_same_claims_are_listed_alike(tmp_path, kind, monkeypatch):

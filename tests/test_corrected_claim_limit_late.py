@@ -220,9 +220,12 @@ def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tm
     w.run(today=LATE_DISPUTE)
     c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
-    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
-    assert [(r["File by"], r["What to do"]) for r in table] == [
-        ("2027-04-06", appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT)], table
+    # (57 is right for that day's 90-day surgery and 25 is what the visit lacks for the Mohs beside it; the plan's corrected-claim
+    # limit is not confirmed for this practice, and the words say so)
+    (r,) = table
+    said = r["What to do"]
+    assert r["File by"] == "2027-04-06" and said.startswith(appeals.LATE_DISPUTE_NEXT.split(". ")[0] + ". Dispute its answer"), r
+    assert "Add modifier 25 beside 57" in said and said.endswith(appeals.UNCONFIRMED_LIMIT_NEXT), said
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -237,7 +240,10 @@ def test_a_procedure_inside_an_earlier_surgerys_global_period_past_the_appeal_wi
     w.run(today="2026-07-01")
     f = _item(w, "PROCEDURE_BUNDLED")
     inside = story.next_step(w.store.conn, f["finding_id"], today="2026-07-01")
-    assert inside["route"] == "appeal" and "the right modifier is 79 (not 59 or XS)" in inside["action"], inside["action"]
+    # (the change goes first, the appeal only where it is refused: the read of the list of 24 Dec 2026)
+    assert inside["route"] == "appeal" and "a corrected claim that adds modifier 79 to 11305, and appeal only if it is refused" in inside["action"], \
+        inside["action"]
+    assert "the 13132 of Mar 25, 2026" in inside["action"], inside["action"]
     w.run(run_id="r2", today=LATE)
     f = _item(w, "PROCEDURE_BUNDLED")
     assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]

@@ -103,7 +103,7 @@ EMA_ONLY = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT", "REMIT_
 NOT_A_DENIAL = ("CREDIT_BALANCE", "REMIT_NOT_POSTED", "EMA_DENIAL_AS_CONTRACTUAL", "SECONDARY_NOT_BILLED", "FORWARDED_TO_CARRIER")
 # the "nobody has worked it" openings of states.py's automatic work-now basis (states._open_basis), used where the store
 # keeps no state_rule column yet
-OPEN_BASIS = ("Not paid and nobody has worked it", "No answer from the payer on file", "Never reached the payer",
+OPEN_BASIS = ("Not paid and nobody has worked it", "Not paid; ", "No answer from the payer on file", "Never reached the payer",
               "Never left EMA", "Denied in EMA, no remittance on file", "Nothing from ")
 # CARCs a payer uses for its routine reductions and the patient's share: never a denial
 ROUTINE_CARCS = frozenset({"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1", "42", "B6"})
@@ -1919,8 +1919,10 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
             rt["regrouped"] += 1                # a pattern whose lines this run lists one by one again
         elif lk and lk in again:
             rt["delivered_again"] += 1          # one answer delivered twice is one item: the other delivery keeps it (T-I3)
-        elif a is None and fid in gone_by_rule:
-            rt["retired:" + gone_by_rule[fid]] += 1     # retired by its rule on purpose, its dollars in that counter
+        elif (a is None and fid in gone_by_rule) or gone_by_rule.get(fid) == "sent_again_answered":
+            # retired by its rule on purpose, its dollars in that counter. An item that waited for its claim's next send, once
+            # a payer has answered that send, whoever had worked it: the answer's own items hold what is left
+            rt["retired:" + gone_by_rule[fid]] += 1
         elif r.get("signal") == "REMIT_NOT_POSTED" and gone_by_rule.get(fid) in ("unposted_explained", "unposted_copy"):
             # a payment to post a person worked (detection kept it as a stale row) that C4 judged this run and found
             # nothing left to post on by its own claims (ema_checks: EMA holds it under the check, under a split check's
@@ -2031,7 +2033,13 @@ def _sent_again(conn: sqlite3.Connection, items: list[dict]) -> set[str]:
                         break
                 if found:
                     break
-        own = str(_ev(r.get("evidence")).get("sent") or "")[:10]
+        ev = _ev(r.get("evidence"))
+        own = str(ev.get("sent") or "")[:10]
+        if r.get("signal") in ("NOT_SENT", "REJECTED_PRE_PAYER") or ev.get("never_reached"):
+            # an item about EMA's word that the claim never reached its payer speaks of the day EMA said so: a send after that
+            # day answers it, whenever the item was first listed (the hand read of 24 Dec 2026: a claim rejected, sent again
+            # six weeks later and first listed after both was put back on Work now every run)
+            own = max(own, str(ev.get("status_as_of") or "")[:10])
         since = practice_date(str(r.get("first_seen") or ""))
         if not found and pcn and (own or since) and resent:
             # the same claim id sent again (a rejected claim fixed and sent, or an unanswered one sent again, with no new
@@ -6060,8 +6068,10 @@ ON_TABLE_KINDS = ("collect", "post")
 # decision of 23 Dec 2026: such a bill was left out before). A line worth less than a dollar is counted apart from then on.
 # 8: a service EMA wrote off by itself (or refused whole under CO-42 or B6) whose payer's allowed amount EMA posted in several
 # rows: the ledger's column added the rows up until its keep rule 6, so the patient seemed to owe what the payer had refused.
+# 9: a claim that went out on time and that no payer answered is dated until it can no longer go again with proof of that send
+# (codes.unanswered_until), later than the payer's window to dispute an answer: such a claim was past its window before.
 # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
-AUDIT_VERSION = "8"
+AUDIT_VERSION = "9"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
                    "3": "claims denied as a whole, a second payer's denial, each lesion of one code denied, money a payer paid "
@@ -6100,7 +6110,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                    "7": "a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to "
                         "Medicaid's own usual price)",
                    "8": "a service EMA wrote off by itself where the payer's allowed amount was counted once for each row EMA "
-                        "posted it in (the patient seemed to owe the difference)"}
+                        "posted it in (the patient seemed to owe the difference)",
+                   "9": "a claim sent on time that no payer answered counted for as long as it can go again with proof of its "
+                        "first send (it was past its window before)"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
@@ -6120,7 +6132,8 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # the 'voided' lines above, whose charge is still on them), a claim whose answer is not yet due by detection's own clock, no
 # item listing it (waiting: its charge where no usual payment sizes it), a claim's line that copies one a payer answered on
 # another of EMA's claims (copy: EMA's balance), a G2211 denied under its payer's G2211 policy that detection never lists
-# and no item or decision holds (g2211_policy: its usual payment, and the charge of one no usual payment sizes), a denied or
+# and no item or decision holds (g2211_policy: its usual payment, and the charge of one no usual payment sizes), a visit
+# refused as part of a surgery that names no other problem (in_surgery: the same two figures), a denied or
 # taken back line its payer answered again at another price (repriced: what that leaves of the usual payment, or what was
 # taken), a denial of a service the same payer answered on another of its claims, or answered whole or in parts on another
 # bill (answered: its usual payment, and the charge of one no usual payment sizes), a
@@ -6143,7 +6156,8 @@ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_char
                 "bonus_n", "bonus_cents",
                 "withdrawn_n", "withdrawn_cents",
                 "withdrawn_charge_cents", "waiting_n", "waiting_cents", "waiting_charge_cents", "copy_n", "copy_cents",
-                "g2211_policy_n", "g2211_policy_cents", "g2211_policy_charge_cents", "repriced_n", "repriced_cents",
+                "g2211_policy_n", "g2211_policy_cents", "g2211_policy_charge_cents", "in_surgery_n", "in_surgery_cents",
+                "in_surgery_charge_cents", "repriced_n", "repriced_cents",
                 "answered_n", "answered_cents", "answered_charge_cents", "second_zero_n", "second_zero_cents",
                 "second_zero_held_n", "second_zero_held_cents", "second_zero_past_n", "second_zero_past_cents", "rule_blind_n",
                 "rule_blind_cents", "on_patient_n", "on_patient_cents", "part_cut_n", "part_cut_cents", "part_cut_low_n",
@@ -8344,6 +8358,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     # what the payers paid for each denied service on the patient's other bills after its denial (a claim made again under
     # a new bill, or sent to the right payer), for a code paid once per patient and date: money that came in (DN4)
     elsewhere = _paid_elsewhere(facts, latest)
+    # the refused visits a surgery's own payment holds, by the diagnoses EMA billed
+    in_surgery = _in_surgery_payment(facts, latest, said)
     # the money lines of the denied services that were processed after another payer's (a share: _shares_beside)
     after = {lk for lk, _ck in _after_other_payer(conn, {(r[14], r[9]) for key in latest if key in answers for r in answers[key].rows
                                                          if r[2] and r[7] not in LATER_ANSWER})}
@@ -8513,6 +8529,15 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
                 facts.denials_closed["|".join(key)].append((payer, pid, grp, "gone"))
                 settled_first.add(key)
                 continue
+        if ln["held"] is None and key in in_surgery:
+            # pre-op or follow-up care of a surgery the payer allowed, or the decision for a small procedure: nothing is owed,
+            # and detection's item of it is done. Counted apart inside its window, and closed for the rules that read the same
+            # denial after this one
+            if deadline >= facts.today:
+                facts.note("denial_in_window", in_surgery_n=1, in_surgery_cents=cents, in_surgery_charge_cents=0 if exp else int(charge))
+            facts.denials_closed["|".join(key)].append((payer, pid, grp, "gone"))
+            settled_first.add(key)
+            continue
         if (key[2] == "G2211" and ln["held"] is None and deadline >= facts.today
                 and not facts.g2211_listed(denied_lks.get((key, str(paid_on), ck)) or ())):
             # detection lists a G2211 denial only as a claim to correct (missing or invalid information, at a payer that
@@ -8532,6 +8557,141 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         if ln:
             out.append(ln)
     return out + _second_denials(facts, idx, later, set(latest) - settled_first, said, seen, answers, denied_lks)
+
+
+# the reasons of a visit refused as part of a surgery; a refusal of the modifier 57 itself says the same (4, 16)
+IN_SURGERY_CARCS = frozenset({"97", "236", "234", "231", "B10", "M15"})
+MODIFIER_57_CARCS = frozenset({"4", "16"})
+BIOPSY_PLANNED_DAYS = 60
+
+
+def _marks_in(marks) -> set[str]:
+    """The modifiers of a line as the store keeps them ('["LT", "59"]', or 'LT,59')."""
+    return set(re.findall(r"\b[A-Z0-9]{2}\b", str(marks or "").upper()))
+
+
+def _side(marks: set[str]) -> set[str]:
+    """The sides of the body they name: 50 is both."""
+    return {"LT", "RT"} if "50" in marks else marks & {"LT", "RT"}
+
+
+def _in_surgery_payment(facts: _Facts, latest: dict, said: dict) -> set[tuple]:
+    """The refused office visits and straps ({(bill, day, code)} of `latest`) that a surgery's own payment holds, by the audit's own
+    reading of the diagnoses EMA billed (detection's is remitwatch.surgery_package; only the lists of codes are shared): the visit
+    names at least one diagnosis, and each is one that a procedure of the patient a payer allowed treated, or names no problem. The
+    procedures that count: a 10- or 90-day one whose follow-up period covers the day; a 90-day one of that day or the next that the
+    same clinician planned before (their biopsy in the 60 days before; or, inside the follow-up period of their earlier surgery, 58 on
+    this one, or the same diagnosis and no 79); and, with no 90-day one, the day's small ones, for the diagnosis each was billed for
+    first. A skin cancer of no named site is the surgery's own of the same kind. Beside a small procedure alone, a history or
+    screening code is a reason for the visit (a full skin exam). A visit with no diagnosis on file is never one: its line stays a gap
+    when no item lists it."""
+    from .codes import EM_CODES, GLOBAL_DAYS
+    from .detect import STRAP_RE, bill_of, patient_keys
+    from .stakes import BIOPSY_CODES
+    from .surgery_package import MEDICARE_RULES, NO_PROBLEM, SKIN_EXAM, TROUBLE, codes_in, same_cancer
+    conn = facts.conn
+    want = {}
+    for key, row in latest.items():
+        why = said.get((key, str(row[0]), row[9])) or {str(row[3] or "")}
+        if key[2] in EM_CODES and (why & IN_SURGERY_CARCS or (why & MODIFIER_57_CARCS and "57" in _marks_in(row[8]))) or \
+                STRAP_RE.match(str(key[2])) and why & (IN_SURGERY_CARCS | {"96"}):
+            want[key] = row
+    if not want or not {"claim_id", "service_date", "cpt", "icd10", "family"} <= set(_cols(conn, "ema_rows")):
+        return set()
+    cks = {str(row[9]) for row in want.values()}
+    first = lambda v: "".join(ch for ch in str(v or "").upper() if ch.isalnum())      # noqa: E731
+    rows = conn.execute("SELECT claim_key, patient_id, patient_last, patient_first, patient_control_number, rendering_provider_npi "
+                        "FROM claims").fetchall()
+    names = {first(x[3]) for x in rows if str(x[0]) in cks}
+    person, about, people = {}, {}, defaultdict(set)
+    for ck, pid, last, fn, pcn, npi in rows:
+        if first(fn) in names:
+            who = patient_keys(pid, last, fn)[0]
+            if who:
+                person[str(ck)] = who
+                about[str(ck)] = (bill_of(pcn), npi)
+                people[who].add(str(ck))
+    del rows
+    mine = {person[ck] for ck in cks if ck in person}
+    claims = {ck for who in mine for ck in people[who]}
+    if not claims:
+        return set()
+    has_npi = "rendering_provider_npi" in set(_cols(conn, "lines"))
+    conn.execute("DROP TABLE IF EXISTS temp.sc_people")
+    conn.execute("CREATE TEMP TABLE sc_people (claim_key TEXT PRIMARY KEY) WITHOUT ROWID")
+    conn.executemany("INSERT INTO temp.sc_people VALUES (?)", [(ck,) for ck in sorted(claims)])
+    # each service of those patients: what its answers allowed in all (a payment taken back leaves nothing), and who did it
+    days: dict[str, dict] = defaultdict(dict)
+    try:
+        for ck, code, day, st, paid, allowed, marks, npi in conn.execute(
+                f"""SELECT l.claim_key, l.procedure_code, l.service_date, l.claim_status_code, COALESCE(l.paid_cents, 0),
+                           COALESCE(l.allowed_cents, 0), COALESCE(l.modifiers, ''), {'l.rendering_provider_npi' if has_npi else 'NULL'}
+                    FROM lines l CROSS JOIN temp.sc_people p ON p.claim_key = l.claim_key
+                    WHERE l.procedure_code IS NOT NULL AND l.service_date IS NOT NULL"""):
+            bill, whole = about[str(ck)]
+            x = days[person[str(ck)]].setdefault((bill, str(day)[:10], code), {"got": 0, "marks": set(), "npi": npi or whole})
+            x["got"] += -max(abs(paid), abs(allowed), 1) if str(st) == "22" else max(paid, allowed)
+            x["marks"] |= _marks_in(marks)
+    finally:
+        conn.execute("DROP TABLE IF EXISTS temp.sc_people")
+    bills = {about[ck][0] for ck in claims} | {key[0] for key in want}
+    dx: dict[tuple, set] = defaultdict(set)
+    lead: dict[tuple, set] = defaultdict(set)       # the diagnosis each charge was billed for first
+    for cid, day, code, text in conn.execute("SELECT claim_id, service_date, cpt, icd10 FROM ema_rows WHERE family = 'charge_lines' AND "
+                                             "icd10 IS NOT NULL AND claim_id IS NOT NULL"):
+        bill = bill_of(cid)
+        if bill in bills and codes_in(text):
+            dx[(bill, str(day or "")[:10], code)].update(codes_in(text))
+            lead[(bill, str(day or "")[:10], code)].add(codes_in(text)[0])
+
+    def since(a: str, b: str) -> int | None:
+        try:
+            return (date.fromisoformat(b) - date.fromisoformat(a)).days
+        except ValueError:
+            return None
+    out = set()
+    for key, row in want.items():
+        who, names_ = person.get(str(row[9])), dx.get((key[0], str(key[1])[:10], key[2])) or set()
+        if not who or not names_:
+            continue
+        day, npi = str(key[1])[:10], about[str(row[9])][1]
+        major, after, small, planned = [], [], [], False
+        that = [(k, x) for k, x in days[who].items() if GLOBAL_DAYS.get(k[2]) == 90 and since(k[1], day) in (0, -1)]
+        staged = any("58" in x["marks"] and x["npi"] == npi for _k, x in that)
+        cancer = {c for k, x in that if "79" not in x["marks"] for c in dx.get(k, ()) if not c.startswith(NO_PROBLEM)}
+        for (bill, at, code), x in days[who].items():
+            g, n = GLOBAL_DAYS.get(code), since(at, day)
+            if n is None or (bill, at, code) == (key[0], day, key[2]):
+                continue
+            if x["npi"] == npi and code not in EM_CODES and (1 <= n <= BIOPSY_PLANNED_DAYS and code in BIOPSY_CODES
+                                                             or g and 1 <= n <= g and (staged or cancer & dx.get((bill, at, code), set()))):
+                planned = True
+            if x["got"] <= 0 or code in EM_CODES or "26" in x["marks"] or g not in (0, 10, 90):
+                continue
+            (major if g == 90 and -1 <= n <= 0 else small if n == 0 else after if g and 1 <= n <= g else []).append((bill, at, code))
+        strap = key[2] not in EM_CODES
+        major = [k for k in major if k[1] == day] if strap else major       # (a strap decides no surgery)
+        if major and not strap and not planned:
+            continue                    # nothing planned that surgery before: the visit may be its decision (57)
+        around = [*major, *after, *small]
+        held = {c for k in around for c in dx.get(k, ())}
+        if not around or (not major and not after and not held) or (strap and not names_ & held):
+            continue
+        side = _side(_marks_in(row[8])) if strap else set()
+        if side and all(_side(days[who][k]["marks"]) and not side & _side(days[who][k]["marks"]) for k in around):
+            continue                    # a strap on the other side of the body
+        kind = _group_kind(row[1], row[2])[1]
+        # (beside small procedures alone a visit has to share a diagnosis with them, and a skin exam's code is its own reason)
+        alone = not (major or after or strap)
+        left = [c for c in names_ if c not in held and not same_cancer(c, held) and not (
+                after and kind in MEDICARE_RULES and c.startswith(TROUBLE))
+                and not (c.startswith(NO_PROBLEM) and not (alone and (c.startswith(SKIN_EXAM) or not names_ & held)))]
+        first = {c for k in small for c in lead.get(k, ())}
+        if alone and not (names_ & first or any(same_cancer(c, first) for c in names_)):
+            continue                    # it shares only what the small procedure was billed for second: the note decides
+        if not left:
+            out.add(key)
+    return out
 
 
 def _ema_settled(e: dict) -> bool:
@@ -9482,7 +9642,7 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
         # year, its other plans for 90 days), as the audit read them before it dated its lines by G8's call: G8 reads the
         # payer's name only, so an item it ends early shows here as a gap held as expired, never as money lost
         deadline = never_answered_dates(grp, kind, key[1], e["payer"], sent[0] if sent else fc, due or None,
-                                        reached=reached, plan=e.get("plan"))["last"]
+                                        reached=reached, plan=e.get("plan"), sent=bool(sent))["last"]
         usual = facts.usual.get((e["group"], key[2]))
         amount = min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"])
         cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
@@ -10848,6 +11008,50 @@ def _paid_on_claims_other_line(facts: _Facts, e: dict, named: list, second_group
     return cents - sum(_needed_there(facts, e, named, at, written.get(at, 0)) for at in paid_on) >= mine
 
 
+def _held_on_claim(facts: _Facts, e: dict, named: list, second_group: Any) -> int:
+    """What the patient paid on the claim's other lines beyond what those lines' own shares still needed, less what other
+    open lines of the claim need: money that already covers this line's share, as the state reads it when it closes
+    detection's item done (second_payer.covered, the read of 24 Dec 2026: the patient paid a deductible the payer moved to
+    another line since, or EMA holds the visit's money as a credit on the claim's other line). A line counts only where EMA
+    shows a credit on it or the first payer's newest answer there left less than an earlier one: a patient who simply paid
+    more, with neither, is no proof. Read only for a line every other rule counts (a few), by the tables' own keys."""
+    from .ema_checks import _same_payer
+    from .ema_reports import payer_group_of
+    if not facts.has_835:
+        return 0
+    conn, bill = facts.conn, named[0][0]
+    more, seen = 0, set(named)
+    for lk in sorted({int(x) for x in e["links"]}):
+        for svc, cpt in conn.execute("SELECT DISTINCT svc, cpt FROM ema_lines WHERE link = ?", (lk,)).fetchall():
+            at = (bill, str(svc)[:10], cpt)
+            other = facts.ema.get(at)
+            if other is None or at in seen:
+                continue
+            seen.add(at)
+            left: dict[str, int] = {}
+            for payer, cfi, on, share in conn.execute("""SELECT s.payer, s.cfi, s.paid_on, COALESCE(p.snb, 0) FROM temp.sc_svc s
+                                                         LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
+                                                         WHERE s.bill = ? AND s.svc = ? AND s.code = ? AND s.st IN ('1', '19')""", at):
+                if _own_payer(*_group_kind(payer, cfi), e["group"], e["kind"]):
+                    left[str(on or "")[:10]] = left.get(str(on or "")[:10], 0) + int(share)
+            if not left:
+                continue
+            now = max(0, left[max(left)])
+            second = sum(int(c) for link in other["links"] for payer, grp, c in conn.execute(
+                """SELECT payer, payer_group, ins_paid FROM ema_line_payments WHERE link = ? AND svc = ? AND cpt = ?
+                   AND COALESCE(role, '') <> 'primary' AND COALESCE(ins_paid, 0) > 0""", (link, svc, cpt)).fetchall()
+                if _same_payer(grp or payer_group_of(conn, payer)[0], second_group))
+            pat = max(0, int(other["pat_paid"] or 0))
+            over = pat + second - now
+            over = min(over, pat)           # (the second payer's own posting there is _paid_on_claims_other_line's to read)
+            credit = -min(0, int(other["balance"] or 0))
+            if over > 0 and (credit or max(left.values()) > now + 100):
+                more += min(over, credit) if credit else over
+            elif over < 0 and int(other["balance"] or 0) > 0:
+                more += over
+    return max(0, more)
+
+
 def _needed_there(facts: _Facts, e: dict, named: list, at: tuple, written: int) -> int:
     """What another line of a claim (`at`: EMA claim, date, code) needed from the second payer for itself
     (ema_checks.next_payer_need): the share the first payer's own 835 answers to it left (PR 1-3 net of PR-187), under
@@ -10985,7 +11189,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
     patient cannot be billed for it; it may go to a next payer) counts even when EMA's balance is $0 (written off):
     reason 209_to_second_payer, worth the 209 money (hole 3). A share the second payer paid with the whole claim's in
     one posting on another line of the claim is settled, as the state closes detection's item done
-    (_paid_on_claims_other_line: SB5, OB3); and a payment by another payer on the patient's other EMA claim of the date
+    (_paid_on_claims_other_line: SB5, OB3), and so is one that money already paid on the claim's other lines covers
+    (_held_on_claim); and a payment by another payer on the patient's other EMA claim of the date
     and code (the same name and birth date) answers the line, as detection reads one (_paid_for_person: SB11, OB4,
     SB20). A share EMA wrote off (its balance $1 or less, as detection reads 'EMA wrote the share off') is counted worth
     the share less what the patient paid, and the 209 money beside it, never capped by the balance EMA wrote off: reason
@@ -11125,6 +11330,9 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
         if e["balance"] > 0 and _paid_on_claims_other_line(facts, e, named, sgrp, paid_on):
             # the second payer paid the whole claim's share in one posting on another line of the claim (SB5, OB3): settled,
             # as the state closes detection's item done (states._second_paid_on_claim)
+            continue
+        if e["balance"] > 0 and ans and 0 < _share_left(facts, named, ans, e) <= _held_on_claim(facts, e, named, sgrp) + 100:
+            # what was paid on the claim's other lines beyond their own shares covers it: settled, as the state closes it
             continue
         # a crossover: the first payer sent the claim on to the next payer itself, as detection reads one: a status 19 on
         # the service, or a payment on a remittance that names the carrier it went to (NM1*TT) whatever its status (any
@@ -11379,6 +11587,22 @@ SHORT_PAY_FROM = """lines l JOIN claims c ON c.claim_key = l.claim_key JOIN tran
                    LEFT JOIN temp.sc_mppr m ON m.line_key = l.line_key"""
 SHORT_PAY_WHERE = """COALESCE(t.superseded, 0) = 0 AND l.claim_status_code IN ('1','19') AND COALESCE(l.paid_cents, 0) > 0
                      AND l.service_date >= ?"""
+# the payments that say what a plan pays for a code (_plans_own_prices): the same lines, and those the payer priced and left whole
+# to the patient (temp.sc_left), with the claim each is on and the clinician who gave the service
+OWN_PRICE_SQL = f"""SELECT l.patient_control_number, l.service_date, l.procedure_code, l.payer_name, c.claim_filing_indicator,
+                          {ALLOWED_SQL}, l.modifiers, c.contract_class, NULLIF(TRIM(c.group_number), ''), l.payer_id,
+                          COALESCE(NULLIF(c.facility_type_code, ''), p.pos), m.rk, l.claim_key, l.rendering_provider_npi,
+                          COALESCE(l.charge_cents, 0)
+                   FROM {SHORT_PAY_FROM}
+                   WHERE COALESCE(t.superseded, 0) = 0 AND l.claim_status_code IN ('1','19') AND l.service_date >= ?
+                     AND (COALESCE(l.paid_cents, 0) > 0 OR l.line_key IN (SELECT line_key FROM temp.sc_left))
+                     AND COALESCE(l.paid_units, 1) = 1 AND l.procedure_code GLOB '[0-9][0-9][0-9][0-9][0-9]'"""
+# the lines a payer priced and paid nothing on, their whole allowed amount the patient's (a deductible, a coinsurance, a copay)
+LEFT_SQL = """CREATE TEMP TABLE sc_left AS SELECT a.line_key AS line_key FROM adjustments a
+              WHERE a.group_code = 'PR' AND a.line_key IN (
+                  SELECT line_key FROM lines WHERE claim_status_code IN ('1','19') AND COALESCE(paid_cents, 0) = 0
+                     AND COALESCE(allowed_cents, 0) > 0 AND service_date >= ?)
+              GROUP BY a.line_key HAVING SUM(a.amount_cents) >= (SELECT allowed_cents - 5 FROM lines WHERE line_key = a.line_key)"""
 SHORT_PAY_SQL = f"""SELECT {SHORT_PAY_COLS} FROM {SHORT_PAY_FROM}
                    WHERE {SHORT_PAY_WHERE} AND COALESCE(l.paid_units, 1) = 1
                      AND l.procedure_code GLOB '[0-9][0-9][0-9][0-9][0-9]'"""
@@ -11504,6 +11728,23 @@ class _Plans:
         p = self._product(name, cfi, cc, None, pid)[0]
         return p.rate_kind if p else _group_kind(name, cfi)[1]
 
+    def federal(self, name, cfi, cc, pid) -> bool:
+        """Whether a line is the Federal Employee Program's, which pays Medicare's fee for a retired member without Part B (plan_price)."""
+        p = self._product(name, cfi, cc, None, pid)[0]
+        return bool(p) and p.lob == "fep"
+
+    def type_of(self, name, cfi, cc, grp_no, pid) -> str | None:
+        """The plan type a line's product is priced as (insurer_key.local_type), None where nothing says."""
+        p = self._product(name, cfi, cc, grp_no, pid)[0]
+        return self.ik.local_type(p) if p else None
+
+    def price_list(self, name, cfi, cc, grp_no, pid, network: dict) -> tuple:
+        """The plan whose price list a line follows, as detection tells them apart (plan_price.plan_key; `network`: each rate base's
+        commonest plan type)."""
+        from .plan_price import plan_key
+        p = self._product(name, cfi, cc, grp_no, pid)[0]
+        return plan_key(p, network.get(p.rate_base)) if p else (self.base(name, cfi, cc, pid),)
+
     def keys(self, pcn, name, cfi, cc, grp_no, pid) -> tuple:
         p, sk = self._product(name, cfi, cc, grp_no, pid)
         st = self.states.get(pcn or "") if self.states and p else None
@@ -11625,10 +11866,11 @@ def _at_published_fee(plans: _Plans, x: tuple, mppr: frozenset) -> bool:
     """Whether a payer that prices by Medicare's fee schedule (FEE_SCHEDULE_KINDS) allowed a line (_short_pay_lines' row) the
     published Medicare fee of its own year in its own office's state, within a cent (mpfs.py; either state's where no 837 says
     which), or a known cut of it (the 85 percent of a PA or NP; a later procedure's share): paid right, whatever the payer's
-    other lines were allowed (another state's fee, or last year's)."""
+    other lines were allowed (another state's fee, or last year's). The Federal Employee Program is read as one: the law holds it to
+    Medicare's fee for a retired member of 65 or older without Part B."""
     from .mpfs import MPFS, medicare_amount
     pcn, svc, code, _on, name, cfi, allowed, cc, _pid, _charge, _grp_no, lpid, _rate, setting, _unrated, share, _thin, placed = x[:18]
-    if plans.kind(name, cfi, cc, lpid) not in FEE_SCHEDULE_KINDS:
+    if plans.kind(name, cfi, cc, lpid) not in FEE_SCHEDULE_KINDS and not plans.federal(name, cfi, cc, lpid):
         return False
     yr, st = str(svc)[:4], (plans.states or {}).get(pcn or "")
     places = (True,) if setting == "facility" else (False,) if placed else (False, True)
@@ -11809,26 +12051,32 @@ LOCATION_MIN_CLAIMS, LOCATION_SHARE = 20, 0.9
 def _pos_table(conn: sqlite3.Connection) -> None:
     """temp.sc_pos: the place of service of each claim id whose remittance may name none, as detection fills it
     (_fill_setting), for SHORT_PAY_SQL: the one its latest 837 names (POS_837_SQL), else, for a claim id no 837 places, the
-    one its EMA location's claims name where the location is one setting (LOCATION_SQL, LOCATION_VOTES_SQL). Grouped
+    one its EMA location's claims name where the location is one setting (LOCATION_SQL, LOCATION_VOTES_SQL), else the surgery
+    center where EMA holds its own bill for a service of the claim (plan_price.center_bills). Grouped
     passes over the 837s, the EMA rows and the claims, kept by claim id (its primary key indexes it); empty where the
-    store holds neither. Dropped by its caller, with temp.sc_loc."""
+    store holds none of them. Dropped by its caller, with temp.sc_loc."""
     for tb in ("sc_pos", "sc_loc"):
         conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
     conn.execute("CREATE TEMP TABLE sc_pos (pcn TEXT PRIMARY KEY, pos TEXT)")
     if POS_837_COLS <= set(_cols(conn, "claims_837")):
         conn.execute(f"INSERT INTO temp.sc_pos (pcn, pos) {POS_837_SQL}")
-    if not {"claim_id", "location"} <= set(_cols(conn, "ema_rows")):
-        return
-    conn.execute("CREATE TEMP TABLE sc_loc (pcn TEXT PRIMARY KEY, location TEXT)")
-    conn.execute(f"INSERT INTO temp.sc_loc (pcn, location) {LOCATION_SQL}")
-    votes: dict[str, Counter] = defaultdict(Counter)
-    for loc, pos, n in conn.execute(LOCATION_VOTES_SQL):
-        votes[loc][pos] += n
-    for loc, v in sorted(votes.items()):
-        top, n = min(v.items(), key=lambda kv: (-kv[1], str(kv[0])))
-        if sum(v.values()) >= LOCATION_MIN_CLAIMS and n >= LOCATION_SHARE * sum(v.values()):
-            # an 837's place of service is never replaced by its location's (OR IGNORE keeps the row already there)
-            conn.execute("INSERT OR IGNORE INTO temp.sc_pos (pcn, pos) SELECT pcn, ? FROM temp.sc_loc WHERE location = ?", (top, loc))
+    if {"claim_id", "location"} <= set(_cols(conn, "ema_rows")):
+        conn.execute("CREATE TEMP TABLE sc_loc (pcn TEXT PRIMARY KEY, location TEXT)")
+        conn.execute(f"INSERT INTO temp.sc_loc (pcn, location) {LOCATION_SQL}")
+        votes: dict[str, Counter] = defaultdict(Counter)
+        for loc, pos, n in conn.execute(LOCATION_VOTES_SQL):
+            votes[loc][pos] += n
+        for loc, v in sorted(votes.items()):
+            top, n = min(v.items(), key=lambda kv: (-kv[1], str(kv[0])))
+            if sum(v.values()) >= LOCATION_MIN_CLAIMS and n >= LOCATION_SHARE * sum(v.values()):
+                # an 837's place of service is never replaced by its location's (OR IGNORE keeps the row already there)
+                conn.execute("INSERT OR IGNORE INTO temp.sc_pos (pcn, pos) SELECT pcn, ? FROM temp.sc_loc WHERE location = ?", (top, loc))
+    from .plan_price import CENTER_POS, center_bills
+    bills = {b for b, _day in center_bills(conn)}
+    if bills:
+        conn.executemany("INSERT OR IGNORE INTO temp.sc_pos (pcn, pos) VALUES (?, ?)",
+                         [(pcn, CENTER_POS) for (pcn,) in conn.execute("SELECT DISTINCT patient_control_number FROM claims "
+                                                                       "WHERE patient_control_number IS NOT NULL") if bill_of(pcn) in bills])
 
 
 # the lines a payer can have cut as a later procedure, as detection ranks a claim's reducible procedures (detect.load,
@@ -12057,7 +12305,8 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     in that setting (SHORT_PAY_BACKED: those with no modifier and those under one that does not price them apart, such as
     25 beside a procedure, 59 or RT), 60% of them at the rate (SHORT_PAY_SHARE). A line short of a rate they do not prove
     is counted apart, with what it falls short of that rate (the row's note, inside its window), never a line, so the edge
-    stays named on the page and never sends anyone after money no rule can show."""
+    stays named on the page and never sends anyone after money no rule can show. Last, the lines no item holds are read
+    against their own plan's payments, as the lists read theirs (_plans_own_prices, remitwatch/plan_price.py)."""
     conn = facts.conn
     if not facts.has_835:
         return []
@@ -12074,7 +12323,7 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
 
 
 # the temporary tables SHORT_PAY_SQL reads beside the store (_short_pay_tables), dropped once the rule has run
-SHORT_PAY_TABLES = ("sc_b6", "sc_pos", "sc_loc", "sc_mppr", "sc_mppr_codes", "sc_cut", "sc_cut_days")
+SHORT_PAY_TABLES = ("sc_b6", "sc_pos", "sc_loc", "sc_mppr", "sc_mppr_codes", "sc_cut", "sc_cut_days", "sc_left")
 
 
 def _short_pay_tables(conn: sqlite3.Connection, mppr) -> None:
@@ -12377,11 +12626,13 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
     lists: dict[tuple, dict] = defaultdict(dict)
     home: dict[tuple, str] = {}
     spans: dict[tuple, dict] = defaultdict(dict)        # {(base or plan, code, year, setting): {amount: [first, last day]}}
+    types: dict[str, Counter] = defaultdict(Counter)    # {base: its plan types' payments}: the commonest is its own network's
     for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
          lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
         base = plans.base(name, cfi, cc, lpid)
         if allowed <= 0 or base not in bases or (mods and mods not in ("[]", "") and _priced_apart(mods, priced)):
             continue            # (a modifier that does not price a line apart leaves it evidence of its plan's price)
+        types[base][plans.type_of(name, cfi, cc, grp_no, lpid)] += 1
         yr, setting = str(svc)[:4], pos_class(pos)
         needed = (code, yr, setting) in want
         theirs = rates.get((base, code, yr, setting)) if rk is None else None
@@ -12403,7 +12654,6 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
             if same or other:
                 seen = lists[k].setdefault(code, [0, 0, 0])
                 seen[0 if same else 1 if _small_gap(abs(allowed - theirs), theirs) else 2] += 1
-    del rates
     # the prices such plans pay the codes these lines need: a line of the same payer allowed exactly one of them was priced on
     # that list under a plan the audit cannot name (an employer renumbered, a group too new), as detect._own_plan_amount
     # reads it
@@ -12413,6 +12663,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
         if price is not None:
             listed_prices[(home[k], code, yr, setting)].update((price, int(round(price * 0.85))))
     told: set[tuple] = set()            # the claims whose lines of a code were counted together (_left_by_all)
+    asked: list[tuple] = []             # the lines no item holds, for what their own plan pays (_plans_own_prices)
     for x in short:
         (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
          _placed, lk, paid) = x
@@ -12487,9 +12738,127 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
                 facts.note("short_vs_payer_rate", unsure_price_n=1, unsure_price_cents=int(gap))
             continue
         ln = facts.dated(ln)
-        if ln:
+        if ln and ln.get("held") is None and share is None:
+            asked.append((ln, x, rate, exp))
+        elif ln:
             out.append(ln)
+    out += _plans_own_prices(facts, plans, rates, {b: cnt.most_common(1)[0][0] for b, cnt in types.items() if cnt}, asked, priced)
     return _part_cut_lines(facts, idx, due, under, lacked) + out
+
+
+def _plans_own_prices(facts: _Facts, plans: _Plans, rates: dict, network: dict, asked: list[tuple], priced: dict) -> list[dict]:
+    """The lines no item holds that are short of what their payer usually allows, once their own plan's payments have been read as
+    detection reads them (remitwatch/plan_price.py, 24 Dec 2026): `asked` is [(line, its row of _short_pay_lines, the price it was held
+    to, what it was owed)]. One the plan's newest payments, or its own price, explain was paid right; one whose plan has too few
+    payments of the code to say, and pays its other codes no price of the company's, is counted apart (own_prices); one the plan pays by
+    a lower price of its own is money up to that price; and a visit billed from a surgery center or a hospital is held to that place's
+    price, counted apart where none is known (no_facility_rate). What the payer pays the line's own PA or NP, and Medicare's fees behind a
+    federal employees' claim of a year whose fees are not on file, are read as detection reads them too. `rates` is the payers' usual
+    prices, `network` each rate base's commonest plan type. One more pass of the payments, for the codes, plans, PAs and NPs of these
+    lines alone."""
+    if not asked:
+        return []
+    from . import plan_price
+    from .codes import component_of, pos_class
+    from .detect import professional_service
+    from .mpfs import medicare_amount
+    conn = facts.conn
+    fac: set = set()
+    if any(str(x[2]).startswith("99") for _l, x, _r, _e in asked):
+        sent = dict(conn.execute(POS_837_SQL)) if POS_837_COLS <= set(_cols(conn, "claims_837")) else {}
+        bills = {b for b, _day in plan_price.center_bills(conn)}
+        fac = {pcn for pcn, pos in sent.items() if pos_class(pos) == "facility"} \
+            | {x[0] for _l, x, _r, _e in asked if x[0] not in sent and bill_of(x[0]) in bills}
+    rows = []                   # (line, its row, price, owed, base, plan, setting)
+    for ln, x, rate, exp in asked:
+        base, plan = plans.base(x[4], x[5], x[7], x[11]), plans.price_list(x[4], x[5], x[7], x[10], x[11], network)
+        rows.append((ln, x, rate, exp, base, plan, "facility" if str(x[2]).startswith("99") and x[0] in fac else x[13]))
+    codes = {(r[4], r[1][2]) for r in rows}
+    lists = {r[5] for r in rows if r[5] != (r[4],)}
+    conn.execute("DROP TABLE IF EXISTS temp.sc_left")
+    conn.execute(LEFT_SQL, (SERVICE_FROM,))
+    nps = {n for n, t in conn.execute("SELECT npi, tier FROM provider_tiers") if t == "nonphysician"} if _has_table(conn, "provider_tiers") else set()
+    points: dict[tuple, list] = defaultdict(list)
+    follow: dict[tuple, dict] = {}
+    bases = {r[4] for r in rows}
+    keys = {r[1][18] for r in rows}
+    claims = {lk: (ck, npi) for lk, ck, npi in (conn.execute("SELECT line_key, claim_key, rendering_provider_npi FROM lines WHERE line_key = ?",
+                                                            (lk,)).fetchone() for lk in sorted(keys))}
+    whose = {npi for _ck, npi in claims.values() if npi in nps}         # the PAs and NPs of these lines
+    levels: dict[tuple, list] = defaultdict(list)                       # what each payer pays each of them, in each state, of its usual price
+    of_fee: dict[tuple, list] = defaultdict(list)                       # the same of Medicare's own fee, for a plan that prices from it
+    states = _office_states(conn)
+    whole: dict[str, dict] = {}                                         # a federal employees' claim: the share of each charge allowed
+
+    def medicare_fee(name: Any, cfi: Any, cc: Any, lpid: Any, pcn: Any, svc: Any, code: str, place: str) -> int | None:
+        """Medicare's fee for a Medicare Advantage plan's line (plan_price.medicare_fee)."""
+        st = states.get(pcn)
+        return medicare_amount(str(svc)[:4], st, code, facility=place == "facility") \
+            if st and plans.kind(name, cfi, cc, lpid) == "medicare_advantage" else None
+    for pcn, svc, code, name, cfi, allowed, mods, cc, grp_no, lpid, pos, rk, claim, npi, charge in conn.execute(OWN_PRICE_SQL, (SERVICE_FROM,)):
+        base = plans.base(name, cfi, cc, lpid)
+        if allowed <= 0 or base not in bases or (mods and mods not in ("[]", "") and _priced_apart(mods, priced)):
+            continue
+        plan = plans.price_list(name, cfi, cc, grp_no, lpid, network)
+        needed, theirs = (base, code) in codes, npi in whose
+        if not needed and not theirs and plan not in lists:
+            continue
+        place = "facility" if str(code).startswith("99") and pcn in fac else pos_class(pos)
+        full = rates.get((base, code, str(svc)[:4], place)) or (rates.get((base, code, str(svc)[:4], "office")) if str(code).startswith("99") else None)
+        share, np = (allowed / full if full else None), npi in nps
+        if needed:
+            for k in (plan, plan_price.everyone(base), *([(base, "clinician", npi, states.get(pcn) or "")] if theirs else [])):
+                points[(k, code, place)].append(plan_price.Point(str(svc)[:10], allowed, claim, share, np))
+        if theirs and (rk or 0) < 2 and professional_service(code):
+            k = (base, "clinician", npi, states.get(pcn) or "")
+            if share is not None:
+                levels[k].append((str(svc)[:10], claim, share))
+            fee = medicare_fee(name, cfi, cc, lpid, pcn, svc, code, place) if not component_of(mods) else None
+            if fee:
+                of_fee[k].append((str(svc)[:10], claim, allowed / fee))
+        if plan[1:] == ("fep",) and charge > 0 and (rk or 0) < 2:
+            whole.setdefault(claim, {})[code] = allowed / charge
+        if plan in lists and share is not None and (rk or 0) < 2:
+            seen = follow.setdefault(plan, {}).setdefault(code, [set(), set()])
+            seen[0 if abs(share - 1) <= plan_price.SAME or (np and abs(share - plan_price.NP_SHARE) <= plan_price.SAME) else 1].add(claim)
+    out = []
+    for ln, x, rate, exp, base, plan, place in rows:
+        pcn, svc, code, allowed, charge = x[0], str(x[1])[:10], x[2], x[6], x[9]
+        claim, npi = claims.get(x[18]) or (x[18], None)
+        full, moved = rates.get((base, code, svc[:4], x[13])) or rate, place != x[13]
+        at = points.get((plan, code, place), ())
+        own_key = (base, "clinician", npi, states.get(pcn) or "")
+        fee = medicare_fee(x[4], x[5], x[7], x[11], pcn, svc, code, place) if npi in nps else None
+        if npi in nps and not moved and allowed >= plan_price.LEVEL_MIN * full and (
+                plan_price.own_level(levels.get(own_key, ()), svc, claim, allowed / full)
+                or (fee and plan_price.own_level(of_fee.get(own_key, ()), svc, claim, allowed / fee))
+                or plan_price.judge(points.get((own_key, code, place), ()), svc, allowed, rate, claim, True, rate / full)[0] in ("price", "new")):
+            continue                            # what the payer pays this PA or NP
+        if plan[1:] == ("fep",) and not plan_price.fee_on_file(svc[:4], code) and plan_price.one_list(whole, claim, code):
+            continue                            # Medicare's fees behind the claim
+        if moved:           # a visit billed from a facility whose remittance names an office: every plan's price for that place
+            at = [p for k in (plan, plan_price.everyone(base)) for p in points.get((k, code, place), ())]
+        verdict, own = plan_price.judge(at, svc, allowed, rate, claim, npi in nps, None if moved else rate / full,
+                                        base=not moved and plan == (base,))
+        if verdict in ("price", "new"):
+            continue
+        if verdict == "unknown" and moved:
+            st = states.get(pcn) or "KY"
+            office, there = medicare_amount(svc[:4], st, code), medicare_amount(svc[:4], st, code, facility=True)
+            if not (office and there and abs(allowed / rate - there / office) <= plan_price.FACILITY_SAME):
+                facts.note("short_vs_payer_rate", no_facility_rate_n=1, no_facility_rate_cents=ln["cents"])
+            continue
+        if verdict == "unknown" and not plan_price.pays_alike(follow.get(plan, {}), code, plan):
+            facts.note("short_vs_payer_rate", own_prices_n=1, own_prices_cents=ln["cents"])
+            continue
+        if verdict == "short" and own:
+            owed = _expected(own, charge, None)
+            left = ln["cents"] - (exp - owed)
+            if not _short_gap(owed - allowed, own) or left <= 0:
+                continue
+            ln = dict(ln, cents=int(left))
+        out.append(ln)
+    return out
 
 
 # money paid again off the 835 feed (a check no 835 on file carries: _ema_paid_back) settles a takeback at this share of
@@ -14445,6 +14814,11 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
                    "RemitWatch lists a G2211 denial only as a claim to correct, where the payer usually pays G2211 and asked for "
                    "missing or wrong information beside an office visit it answered that day, billed without modifier 25. The "
                    "owner's G2211 question covers a payer that denies most of them. Not counted.")
+    if r.get("in_surgery_n"):
+        out.append(f"{_lines_word(r['in_surgery_n'])} of office visits (and straps) refused as part of a surgery, for nothing but what that surgery "
+                   f"treated ({_late_words(r['in_surgery_n'], r['in_surgery_cents'], r['in_surgery_charge_cents'], 'lines with none')}): "
+                   "the surgery's own payment holds a visit that only prepares or follows it, so nothing is owed. A visit that names "
+                   "another problem is counted as any other line. Not counted.")
     if r.get("voided_n"):
         out.append(f"{_lines_word(r['voided_n'])} written off on claims EMA shows as voided while the charge stays on the line "
                    f"({_late_words(r['voided_n'], r['voided_cents'], r['voided_charge_cents'], 'lines with none')}): no item lists "
@@ -14517,7 +14891,8 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
     if r.get("own_prices_n"):
         one = r["own_prices_n"] == 1
         out.append(f"{_lines_word(r['own_prices_n'])} of {'a plan that pays' if one else 'plans that pay'} by a price list of "
-                   f"{'its' if one else 'their'} own: up to {_dollars(r['own_prices_cents'])} below what the payer's other plans pay. "
+                   f"{'its' if one else 'their'} own, or paid the code too few times to say what {'it pays' if one else 'they pay'}: up to "
+                   f"{_dollars(r['own_prices_cents'])} below what the payer's other plans pay. "
                    f"Nothing on file proves {'that plan pays' if one else 'those plans pay'} more for the code: not counted.")
     if r.get("unsure_price_n"):
         one = r["unsure_price_n"] == 1

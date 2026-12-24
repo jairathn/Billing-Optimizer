@@ -115,13 +115,15 @@ def test_p1_control_a_denial_with_no_price_of_the_payers_keeps_the_usual_rate(tm
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_p1_a_price_above_the_usual_rate_never_raises_the_item(tmp_path, kind):
-    """The payer priced the biopsy above its usual rate on this answer ($150.00): the item stays at the usual rate, as the
-    drawer reads it (never more than the payer's own price, never raised to it)."""
+def test_p1_a_price_above_the_usual_rate_on_this_very_answer_is_what_the_item_is_worth(tmp_path, kind):
+    """The payer priced the biopsy above its usual rate on this answer ($150.00): its own word on this very line comes before what
+    it usually allows, on the list and in the drawer (the hand read of 24 Dec 2026: the usual price was read on other plans)."""
     s = _priced_visit(tmp_path, kind, "CAS*CO*45*60.00~CAS*CO*197*150.00~")
     Detector(s, run_id="t", today="2026-11-24").run()
     got = _priced_item(s)
-    assert (got["signal"], got["expected_cents"], got["shortfall_cents"]) == ("DENIED_AUTH", 12000, 12000)
+    assert (got["signal"], got["expected_cents"], got["shortfall_cents"]) == ("DENIED_AUTH", 15000, 15000)
+    nxt = story.explain(s.conn, got["finding_id"], today="2026-11-24")["next_step"]
+    assert nxt["expected_cents"] == 15000, nxt["expected_cents"]
     s.close()
 
 
@@ -152,15 +154,15 @@ def _medicare_days() -> list[str]:
             + [claim(400 + i, _lesion(before) + _lesion(before, cut=True), cfi="MB", dos=before) for i in range(20)])
 
 
-def _send_twice(s, mods: str = "") -> None:
-    """The bill's claim file: the lesion code on two lines of one send (two lesions)."""
+def _send_twice(s, mods: str = "", codes: tuple = (LESION, LESION)) -> None:
+    """The bill's claim file: the lesion code on two lines of one send (two lesions), or the `codes` given, a line each."""
     s.conn.executescript(DDL_837)
     s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id, "
                    "total_charge_cents, service_date, line_count) VALUES (?,?,?,?,?,?,?,?,?)",
                    ("s720", SPLIT, _l_day(3, iso=True), "1", "KY MEDICARE", "MCRKY", 58000, _l_day(0, iso=True), 2))
     s.conn.executemany("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
                        "charge_cents, units, service_date) VALUES (?,?,?,?,?,?,?,?,?)",
-                       [(f"s720-{i}", "s720", SPLIT, i + 1, LESION, mods, 29000, 1, _l_day(0, iso=True)) for i in range(2)])
+                       [(f"s720-{i}", "s720", SPLIT, i + 1, c, mods, 29000, 1, _l_day(0, iso=True)) for i, c in enumerate(codes)])
     s.conn.commit()
 
 
@@ -170,12 +172,12 @@ def _half(lines: str, paid: str, n: int, split: bool = True, status: str = "1") 
             f"NM1*82*2*TEST PROVIDER*****XX*{NPI}~{'MOA***MA15~' if split else ''}DTM*232*{L_DOS}~{lines}")
 
 
-def _split_visit(tmp_path, kind: str, *, mods: str = "", other: str | None = None, split: bool = True):
-    """The baseline, the claim file, Medicare's duplicate denial of one line on one half (day 12) and its payment of the
-    other line on the other half (day 20; `other` replaces that half's lines)."""
+def _split_visit(tmp_path, kind: str, *, mods: str = "", other: str | None = None, split: bool = True, codes: tuple = (LESION, LESION)):
+    """The baseline, the claim file (`codes`, a line each), Medicare's duplicate denial of one line on one half (day 12) and
+    its payment of the other line on the other half (day 20; `other` replaces that half's lines)."""
     s = _store(tmp_path, kind)
     _add(s, tmp_path, _medicare_days(), pay_date=_l_day(-2), **MEDICARE_KY)
-    _send_twice(s, mods)
+    _send_twice(s, mods, codes)
     denied = svc(LESION, L_CHARGE, "0.00", None, f"CAS*OA*18*{L_CHARGE}~", dos=L_DOS, mods=mods)
     _add(s, tmp_path, [_half(denied, "0.00", 1, split)], pay_date=_l_day(12), **MEDICARE_KY)
     _add(s, tmp_path, [_half(other if other is not None else _lesion(L_DOS, mods=mods), "117.60", 2, split)], pay_date=_l_day(20),
@@ -208,26 +210,40 @@ def test_p2_the_lesion_denied_on_one_half_of_a_split_claim_is_the_days_second_pr
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_p2_control_a_cheaper_procedure_on_the_other_half_leaves_the_lesion_first(tmp_path, kind):
-    """The other half paid a cheaper procedure (a $60.00 shave) besides the second lesion's line being the one denied: the
-    denied lesion is still the day's first procedure, at the full rate. (The claim file still bills the lesion twice, so
-    the duplicate denial is listed.)"""
+@pytest.mark.parametrize("codes, worth", [((LESION, "11300"), 12000), ((LESION, LESION, "11300"), 7500)], ids=["one lesion", "two lesions"])
+def test_p2_control_a_cheaper_procedure_on_the_other_half_leaves_the_lesion_first(tmp_path, kind, codes, worth):
+    """The other half paid a cheaper procedure (a $60.00 shave, in full): the denied lesion is still the day's first
+    procedure, at the full rate, $150.00, less the $30.00 Medicare then takes off the shave it paid as the first. Where the
+    claim as sent bills the lesion on two lines and no answer to the other one is on file, the denied one is counted as the
+    second of the two (24 Dec 2026: the other answer is still to come, or is an item of its own): $75.00."""
     shave = svc("11300", "120.00", "47.04", "60.00", "CAS*CO*45*60.00~CAS*CO*253*0.96~CAS*PR*2*12.00~", dos=L_DOS)
-    s = _split_visit(tmp_path, kind, other=shave)
+    s = _split_visit(tmp_path, kind, other=shave, codes=codes)
     Detector(s, run_id="t", today=_l_day(60, iso=True)).run()
     got = _dup(s)
-    assert (got["expected_cents"], got["shortfall_cents"]) == (15000, 15000)
+    assert (got["expected_cents"], got["shortfall_cents"]) == (worth, worth), json.loads(got["evidence"])["basis"]
     s.close()
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_p2_control_two_answers_of_one_claim_with_no_split_are_not_ranked_together(tmp_path, kind):
-    """Guard: the same two answers with no MA15 (no split on either claim): the rule leaves them as before (the full rate),
-    so a payer's second answer of the same line is never read as another procedure of the day."""
+def test_p2_two_answers_of_one_claim_with_no_split_are_two_lesions_only_where_the_claim_billed_two(tmp_path, kind):
+    """The same two answers with no MA15 (no split on either claim). The claim as sent bills the lesion on two lines: the
+    one paid in full is the day's first and the one denied its second, $75.00 (24 Dec 2026: before, a line of the same
+    claim answered on another remittance was not part of the day, and the denied one was sized at the full rate)."""
     s = _split_visit(tmp_path, kind, split=False)
     Detector(s, run_id="t", today=_l_day(60, iso=True)).run()
     got = _dup(s)
-    assert (got["expected_cents"], got["shortfall_cents"]) == (15000, 15000)
+    assert (got["expected_cents"], got["shortfall_cents"]) == (7500, 7500)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_p2_control_a_payers_second_answer_of_the_only_line_is_no_other_procedure(tmp_path, kind):
+    """Guard: the claim as sent bills the lesion once. The two answers are about the one line: the duplicate denial repeats a
+    payment that stands, and no item is left."""
+    s = _split_visit(tmp_path, kind, split=False, codes=(LESION,))
+    Detector(s, run_id="t", today=_l_day(60, iso=True)).run()
+    got = s.query("SELECT signal, status FROM findings WHERE patient_control_number=? AND COALESCE(stale,0)=0 AND status='open'", (SPLIT,))
+    assert got == [], got
     s.close()
 
 

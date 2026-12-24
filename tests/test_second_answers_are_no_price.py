@@ -137,8 +137,9 @@ def test_an_answer_that_names_no_allowed_amount_never_was_a_price(w):
 def test_a_products_own_amount_is_read_on_the_payers_own_answers(w):
     """Anthem's HMO (claim filing indicator HM): a line of its own allowed $60.00, and nine lines Cigna had paid first at the same
     $60.00. The nine are no price of the product, so the one line is short of Anthem's $100.00 (it was passed over as the product's own
-    amount)."""
-    w.remit(many(100, 24, "11102", "200.00", "100.00"), "20260420")
+    amount). The HMO pays its visits Anthem's price, so its shave is held to Anthem's too."""
+    w.remit(many(100, 24, "11102", "200.00", "100.00") + many(130, 24, "99213", "150.00", "90.00")
+            + many(160, 3, "99213", "150.00", "90.00", cfi="HM"), "20260420")
     second(w, 200, 9, "11102", "200.00", "90.00", "60.00", cfi="HM")
     w.remit([visit(900, "11102", "200.00", "60.00", cfi="HM")], "20260520")
     det = w.run(today=TODAY)

@@ -642,14 +642,24 @@ def test_an_answer_to_the_practices_work_that_billed_the_patient_reads_ema_at_wh
 # ===================================================================== the category's rules, in one constant
 def _rule_literals() -> set[str]:
     """Every state rule the code can give: the second argument of each put(...) call (and the rule an EMA reading hands
-    on) in the modules that decide states."""
+    on) in the modules that decide states, written out or by its constant in that module (second_payer.py names its rules so)."""
     out: set[str] = set()
-    for name in ("states.py", "settled.py", "once.py", "stakes.py"):
+    for name in ("states.py", "settled.py", "once.py", "stakes.py", "second_payer.py"):
         tree = ast.parse(open(os.path.join(HERE, "remitwatch", name), encoding="utf-8").read())
+        names: dict[str, str] = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                pairs = zip(node.targets[0].elts, node.value.elts) if isinstance(node.targets[0], ast.Tuple) and isinstance(node.value, ast.Tuple) \
+                    else [(node.targets[0], node.value)]
+                names.update({t.id: v.value for t, v in pairs if isinstance(t, ast.Name) and isinstance(v, ast.Constant) and isinstance(v.value, str)})
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("put", "_put"):
-                if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
-                    out.add(node.args[1].value)
+            call = getattr(node.func, "id", getattr(node.func, "attr", "")) if isinstance(node, ast.Call) else ""
+            at = {"put": 1, "_put": 1, "_set": 2}.get(call)         # (_set names the result it changes first)
+            if at and len(node.args) > at:
+                got = node.args[at]
+                rule = got.value if isinstance(got, ast.Constant) else names.get(getattr(got, "id", ""))
+                if isinstance(rule, str):
+                    out.add(rule)
     return out
 
 

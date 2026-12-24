@@ -583,15 +583,28 @@ def test_p3_c2_a_line_the_newest_ar_shows_back_on_another_coverage_is_never_bill
     assert (x["work_state"], x["rule"]) == ("work_now", "open"), (x["rule"], x["state_basis"])
 
 
-@pytest.mark.parametrize("case", ["primary", "rejected", "own_claim", "zero", "before_answer", "other_payer"])
-def test_p3_d_what_is_not_the_second_payers_claim_pending_stays_never_billed(store, ledger, tmp_path, case):
-    """Controls, each 'never billed' as before: the share on the Primary coverage; a Secondary row EMA showed Rejected from
-    the start; a Secondary row on the first payer's own claim (C001: EMA's next bucket, no claim of the second payer's
-    own); a $0 balance; a Secondary row of an A/R older than Medicare's answer; another payer named on it. Never billed
-    means waiting for the practice's usual time to bill the second payer (states.SECOND_BILL_DAYS after Medicare's
-    payment of day 29), then open on Work now."""
+def test_p3_d_a_second_claim_rejected_from_the_start_is_fixed_and_sent_again_at_once(store, ledger, tmp_path):
+    """EMA's first A/R of UMR's claim shows it Rejected. The share was billed, so it is no bill to wait for (it waited out the usual
+    time to bill, then read 'never billed', until the read of every item of 24 Dec 2026): work on the day the A/R shows it, until UMR
+    pays. Payment Pending on a later A/R waits for UMR's answer as any claim sent does."""
     p3_item(store)
-    row = {"primary": sec_row(coverage="Primary"), "rejected": sec_row(status="Rejected"), "own_claim": sec_row(sub=1),
+    p3_ema(store, ledger, tmp_path, ar=[sec_row(status="Rejected")])
+    for day in (50, 29 + states.SECOND_BILL_DAYS):
+        x = st(store, d(day))
+        assert (x["work_state"], x["rule"], x["route"], x["follow_up_on"]) == ("work_now", "second_rejected", "bill_secondary", None), (day, x["rule"], x["state_basis"])
+        assert "EMA shows UMR's claim rejected" in x["state_basis"] and "send it again for $35.81" in x["state_basis"], x["state_basis"]
+    load(store, ledger, tmp_path, [later(posted=dd(75))], ar_rows=[sec_row(aging=dd(75))])
+    assert st(store, d(77))["rule"] == "second_pending_in_ema"
+
+
+@pytest.mark.parametrize("case", ["primary", "own_claim", "zero", "before_answer", "other_payer"])
+def test_p3_d_what_is_not_the_second_payers_claim_pending_stays_never_billed(store, ledger, tmp_path, case):
+    """Controls, each 'never billed' as before: the share on the Primary coverage; a Secondary row on the first payer's own
+    claim (C001: EMA's next bucket, no claim of the second payer's own); a $0 balance; a Secondary row of an A/R older than
+    Medicare's answer; another payer named on it. Never billed means waiting for the practice's usual time to bill the
+    second payer (states.SECOND_BILL_DAYS after Medicare's payment of day 29), then open on Work now."""
+    p3_item(store)
+    row = {"primary": sec_row(coverage="Primary"), "own_claim": sec_row(sub=1),
            "zero": sec_row(balance=0.0), "before_answer": sec_row(aging=dd(20)), "other_payer": sec_row(second="AETNA TEST")}[case]
     p3_ema(store, ledger, tmp_path, ar=[row])
     x = st(store, d(50))

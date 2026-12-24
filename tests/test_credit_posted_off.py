@@ -124,14 +124,15 @@ def test_controls_a_credit_beyond_the_adjustment_money_in_above_the_charge_or_an
 def test_the_work_list_and_the_drawer_name_a_posting_credit_a_posting_problem_in_ema():
     """The Work list's row, the drawer's head and the panel's head read the item's rule: a CREDIT_BALANCE whose rule is a
     posting rule (a takeback EMA never posted, EMA's own posting) is labelled "Posting problem in EMA", never the refund
-    signal's label."""
+    signal's label. That comes before anything else a row says of itself: since the read of 24 Dec 2026 any other row's own words
+    (`said`, tests/said_row_check.js) are laid over its signal's label."""
     today_js = (STATIC / "today.js").read_text()
     assert "const POSTING_CREDIT = new Set(['credit_unposted_takeback', 'credit_posting_gap']);" in today_js
     assert "short: 'Posting problem in EMA'" in today_js
     # an item with no next step of its own still says what to do (the independent check of 4 Dec 2026)
     assert "next: 'Fix the posting in EMA as the item shows. Nobody is owed the credit: do not refund it.'};" in today_js
     assert ("function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL "
-            ": labelOf(b, r.signal); }") in today_js
+            ": Object.assign({}, labelOf(b, r.signal), r.said || {}); }") in today_js
     desk = (STATIC / "desk.js").read_text()
     assert "const lb = rowLabelOf(b, r), ws = r.work_state," in desk and "${esc(lb.short || lb.label)}`}</span>" in desk
     assert "rowLabelOf(state.brief, f).label : f.title;" in (STATIC / "index.html").read_text()

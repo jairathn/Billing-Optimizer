@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 24 Dec 2026, 09:00 UTC (the "Now" block: the rest of the insurer map).
+Last updated: 24 Dec 2026, 23:00 UTC (the "Now" block: the worklist after a read of every claim on it).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,63 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (24 Dec 2026, 09:00 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the insurer map
+### Now (24 Dec 2026, 23:00 UTC, session on `claude/epic-davinci-imb6tj`): the worklist after a read of every claim on it
+
+**Start here.** The owner, 24 Dec: "I want you to work every claim. All 2300." "Each by hand." And: "Are you encoding all the new patterns to look for, so this
+doesn't happen again when you're not here to check? The software should be able to find all of these." So every claim on the billers' list was read against its
+raw rows, every mistake found became a fixed rule with a test, and the list was built again by the rules alone (no AI) and compared with the read, claim by claim.
+This release is that. Two changes follow it the same evening, on top of it: the check that accounts for every dollar of every remittance, and the overpayments
+that leave the billers' list. /api/health says which commit the server runs. The next session reads this block, then `plans/progress/money-gaps.md` on the work branch.
+
+**What the read found** (2,643 rows, 2,132 claims, $222,240, on a copy of 24 Dec with the remittances to 11 Dec and EMA's reports of 22 Nov):
+
+| | Rows | Dollars |
+|---|---|---|
+| Right as listed | 1,566 | $130,300 |
+| The next step wrong or too vague | 639 | $61,919 |
+| The amount wrong | 109 | $14,215 |
+| Should not be on the list | 252 | $9,639 |
+| Cannot be settled from the files | 77 | $6,166 |
+
+**After the rules** (the same copy, analysed again with AI off, compared row by row): 56 rows ($3,734) that should not be listed are left of the 252, none of them
+new. Of the first 200 rows, 5 (one of them already worked; it stays because a person has to read its note first); of the first 20, none. No row that was right left the list.
+Ten of the 56 leave with the overpayments change; eight are matters of judgment and stay on purpose. The money rows in Work now went from 2,671 ($225,385) to 2,518 ($222,361):
+203 left ($6,279), 50 came ($5,034, mostly claims sent on time that can still go again with proof of that send), 120 changed their amount.
+
+**Where the new rules are** (all in `remitwatch/`, all in detect.RULE_FILES):
+- `surgery_package.py`: a visit or a strap that is a surgery's own care, by the diagnoses billed: follow-up care, and the visit before a surgery already planned.
+- `answer_steps.py`: which kind of refusal it is and what its own answer asks for. `surgery_days.py`: which modifiers a refused visit's day calls for, and which surgery
+  each answers (25 beside 57 where the day has a Mohs with a flap or graft). `followup.py`, `twin_lines.py`, `new_patient.py`, `patient_days.py`: the same for a follow-up
+  period, two equal lines and a new-patient visit. `answer_steps.led_elsewhere` is the one place that says whose words lead.
+- `second_payer.py`: which insurer has the share, how it was sent on, what to ask it. `unanswered.py`: where a claim nobody answered stands. `ema_only.py`: a refusal only EMA holds.
+- `plan_price.py`, `refused_day.py`: a payment held to the price of the line itself (the plan's own list, its price for PAs and NPs, the surgery center, its limit of units).
+- `once.py`: one piece of work listed once. `settled.py`, `stakes.py`: work a person did in EMA, and money that is no longer owed.
+Detection's rules are 2.17 and the weekly check's 9: the first analysis after the release reads every claim again (about 11 minutes on a machine like the server's; about 7 before).
+
+**Checks:** the whole suite (34,018 tests) in the four environments on GitHub's machines, on the code of this release (this file is all
+that changed after). 3.13, 3.12 and the pinned libraries gave the same: 33,967 passed, 50 skipped, one expected failure, none failed. On 3.11 with
+SQLite 3.40.0 the tests that make a store image cannot run, because that build has no `Connection.serialize`: 434 stop at that call, each one's own
+failure read, and no other test fails. The outside run before it found eight older tests that still held the former steps, and two small faults behind
+them; all are answered. The new rules were broken on purpose, one by one. Five of the last fifteen breaks were seen by no test (all in two small rules:
+what a second insurer paid of the patient's share, and the first answer after a forwarded claim); their tests come with the next change. The six page
+checks (node) found nothing wrong. A whole analysis on the private copy, AI off, started from the store the live code had left: no failed step, nothing
+held, and the comparison with the read above. The docs tests and the privacy scans on the release tree: clean.
+
+**Known and left, in the order they matter** (next to the older list under "Earlier on 24 Dec"):
+1. Claims still listed that another answer settles: the second insurer's remittance that carries the first one's result (OA-23); EMA's $0 posting of a claim whose patient
+   paid nearly all of it; a refusal whose earlier answer, since taken back, put the price on a patient who paid it; a whole claim refused as a duplicate of one the payer has answered.
+2. A strap over the day's surgical wound with no diagnosis on file; a follow-up visit whose only diagnosis is an uncertain growth; the visit before a planned surgery where only EMA holds the refusal.
+3. A refusal only EMA holds counts its last day from the claim's send, not from the day EMA posted the refusal.
+4. The step of a refused add-on names its main code's modifier only where a remittance shows that code; a visit sent again with the right modifier and refused as a duplicate still asks for a corrected claim.
+5. `detect.ON_PATIENT_RATE` (off): it would hold a line put wholly on the patient's deductible to the plan's price. It adds about 18 items ($584) on the private copy and moves six contract questions; it needs the owner's yes.
+6. A list of clinicians a plan pays less than its others (25 cases, about $3,262, nearly all of 2024 and 2025); 22 open short payments of PAs and NPs ($292) that sit at 85 percent of the plan's usual price.
+7. The words `BULK_PAUSED` (api.py) and the same sentence in the runbooks and .env.example still say that sending many appeals waits for "the next update".
+
+**The owner's part:** remittances that never reached Dropbox (Humana's Saturday and Sunday payments since 13 Sep, two weeks of Anthem's), fresh A/R and Production reports from EMA
+(the newest there are of 22 Nov), whether six late-filing write-offs of the staff ($488) should leave the list, the contracts' fee schedules, the surgery center's own remittances, and the
+Vercel project's deletion (its parts can leave the code after that).
+
+### Earlier on 24 Dec (09:00 UTC, same session): the rest of the insurer map
 
 **Start here.** The owner, 23 Dec: "I'd just like the entire to do list to be done, including the insurer map. I want it done right." The lists' half (the
 next block) is live since 23:50 UTC on 23 Dec, as `f138ef93`. This is the map's half, one commit on top. /api/health says whether the server runs it. The next session reads this

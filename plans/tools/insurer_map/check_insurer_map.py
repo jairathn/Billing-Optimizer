@@ -124,7 +124,8 @@ def _spans(text: str) -> set[str]:
 
 
 WITH_A_FEE = {code for states in mpfs.MPFS.values() for fees in states.values() for code in fees}
-HALVED = _spans(HALVED_SPANS) & WITH_A_FEE | set(HALVED_NO_FEE.split())
+# (96405 and 96406, a lesion injected with a chemotherapy drug: Medicare's fee schedule gives both the multiple-procedure indicator 2)
+HALVED = _spans(HALVED_SPANS) & WITH_A_FEE | set(HALVED_NO_FEE.split()) | {"96405", "96406"}
 ZERO_DAY = _spans(ZERO_DAY_SPANS) & WITH_A_FEE | set(ZERO_DAY_NO_FEE.split())
 _DOSE = re.compile(r"J\d{4}|Q4\d{3}|A2\d{3}|C9\d{3}")                   # its units are doses, not services
 _ONE_FIELD = re.compile(r"(?:HC:)?([A-Z0-9]{5})(?:[ :,/-]+[A-Z0-9]{2})*")     # a code, which some insurers send with its modifiers in one field

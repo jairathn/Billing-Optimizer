@@ -134,7 +134,14 @@ Analysis (rules only)
 - detect.py: the detection run, in the order of the design's amendment 4.5; its save keeps people's work. archive_rules.py:
   what the 835 archive alone proves. part_cut.py: a paid line with a part cut as "bundled", its rule and its words.
   ema_checks.py: what EMA's reports add. states.py: the one place an item's state is
-  decided (work now, waiting, done, accepted, expired, can't check). story.py: each item's story, verdict and next step.
+  decided (work now, waiting, done, accepted, expired, can't check). second_payer.py: what the files can show of a share a
+  second payer owes, and its words. story.py: each item's story, verdict and next step.
+  answer_steps.py: what a refusal is and the step its payer's own answer asks for, in plain words. surgery_days.py: the
+  surgeries around a refused visit or procedure and the modifiers they call for. ema_only.py: a refusal only EMA holds.
+  surgery_package.py, followup.py, new_patient.py, twin_lines.py: a refusal read beside what else was done for the patient
+  (patient_days.py): in a surgery's own payment, in an earlier surgery's follow-up period, a patient seen within three years,
+  a copy of another line. refused_day.py: what a refused procedure is worth beside the day's others. plan_price.py: a payment
+  that looks short and is the plan's own price. unanswered.py: a claim no payer answered, where it stands and its step.
   insurer_map.py: what every insurer and plan pays for each code, made from the finished detection run (server only), and
   the parts beside it (its BESIDE), each with tables of its own: insurer_moves.py (prices that moved, plans that are new),
   insurer_signs.py (clinicians a plan may not have set up), insurer_center.py (the surgery center's fees, from EMA's

@@ -969,12 +969,15 @@ def test_SB15_the_patient_named_as_the_second_payer_and_neither_side_counts_it(w
 
 def test_SB15_on_a_crossover_self_pay_as_the_next_payer_is_no_open_balance(w):
     """OB8's mirror: Medicare crossed the claim over with $18 coinsurance while EMA names self pay as the second payer.
-    After the crossover's 45 days neither side counts it."""
+    After the crossover's 45 days the audit, which reads the second payer from EMA, counts nothing. Detection lists the share
+    under the insurer Medicare's remittance names: that one has the claim (the read of 24 Dec 2026)."""
     medicare_crossed(w, 10)
     w.load(ema_medicare(10, second="SELF PAY") + [late(D(2026, 5, 23))],
            [ar(10, second="SELF PAY", current=18, primary=P["medicare"])])
     w.run("2026-05-25")
-    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
+    assert [x[:2] + (x[4],) for x in w.snb()] == [("work_now", "open", 1800)] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
+    title, = [f["title"] for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
+    assert title.startswith("99213: crossed over to ") and "SELF PAY" not in title.upper(), title
     got, _ = w.audit("2026-05-25")
     assert got == EMPTY, got
 
@@ -1978,7 +1981,7 @@ def test_SB19_the_second_payers_claim_item_holds_both_lines_end_to_end(w, status
 def test_SB19_with_the_first_payers_835_the_lines_follow_the_claim_items_state(w, status):
     """NEW1's world end to end: the first payer's 835 is on file and EMA's lines are flagged (a patient's row on the claim's
     link). The state no longer closes the claim item for Cigna on the first payer's own payment (NEW1), and detection lists
-    the 99213's $30 on a flagged line too (SB10): both items stay in Work now, as the detection group holds them, and the
+    the 99213's $30 on a flagged line too (SB10): both items stay listed, as the detection group holds them, and the
     audit counts each line once. The G2211, which gets no second payer item, is listed by the claim item. Without the second
     payer item the claim item lists both, and the lines follow its state: closed by RemitWatch, as NEW1's wrong closure
     left it, it holds neither, and both are gaps."""
@@ -1994,7 +1997,9 @@ def test_SB19_with_the_first_payers_835_the_lines_follow_the_claim_items_state(w
     w.run(TODAY)
     sig = "NOT_SENT" if status.startswith("Batched") else "REJECTED_PRE_PAYER"
     made = sorted((f["signal"], f["procedure_code"], f["work_state"]) for f in w.items("COALESCE(stale,0)=0"))
-    assert made == sorted([(sig, "99213", "work_now"), ("SECONDARY_NOT_BILLED", "99213", "work_now")]), made
+    # (a rejected claim to Cigna and the share it asks for are one row: the share waits under the claim, 24 Dec 2026)
+    assert made == sorted([(sig, "99213", "work_now"),
+                           ("SECONDARY_NOT_BILLED", "99213", "waiting" if status == "Rejected" else "work_now")]), made
     both = [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000),
             ("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)]
     got, _ = w.audit(TODAY)

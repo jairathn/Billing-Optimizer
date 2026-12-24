@@ -162,16 +162,20 @@ PLANS_OTHERS = {
 def test_a_small_difference_is_listed_only_where_the_plan_does_not_say_otherwise(tmp_path, store_kind, case, plan):
     """One visit allowed $90.50 of the payer's usual $94.00: $3.50, 3.7 percent. It is an item unless the visit's own plan (its
     group number or its contract class) shows a price of its own: another visit at that amount, other visits at a lower one, or its
-    other codes a few percent under the usual amounts. Two slips in a plan that mostly pays the usual amount are both listed."""
+    other codes a few percent under the usual amounts. Two slips in a plan that mostly pays the usual amount are both listed. A plan
+    with a contract class of its own and no other payment has no price anyone knows (24 Dec 2026, the hand read): counted by that name."""
+    from remitwatch.plan_price import NO_PRICE
     w = World(tmp_path, store_kind)
     others, listed = PLANS_OTHERS[case]
+    unknown = case == "no_other_bill" and "cls" in plan
+    listed = 0 if unknown else listed
     w.remit(many(100, 40, "99213", "156.00", "94.00") + many(200, 40, "99214", "220.00", "130.00")
             + [x for i, (code, billed, amount, n) in enumerate(others) for x in many(300 + 10 * i, n, code, billed, amount, **plan)]
             + [visit(1, "99213", "156.00", "90.50", **plan)], "20260415")
     det = w.run(TODAY)
     got = [(r["signal"], r["shortfall_cents"], r["expected_cents"]) for r in w.rows(RATE_ITEMS)]
     assert got == [("UNDERPAID_VS_OWN_RATE", 350, 9400)] * listed, (case, got)
-    left = det.ema_counts.get("small_short_plan_price", 0)
+    left = det.ema_counts.get(NO_PRICE if unknown else "small_short_plan_price", 0)
     assert (left > 0) == (listed == 0), (case, dict(det.ema_counts))
 
 
@@ -1268,8 +1272,8 @@ def test_a_line_of_a_plan_with_a_price_list_of_its_own_is_counted_apart(kind, ca
     apart = (r.get("own_prices_n") or 0, r.get("own_prices_cents") or 0)
     assert (apart, r["listed_n"]) == {"no_item_holds_it": ((1, 1400), 0), "an_item_holds_it": ((0, 0), 1),
                                       "past_its_window": ((0, 0), 0)}[case], (case, r)
-    said = ("1 line of a plan that pays by a price list of its own: up to $14 below what the payer's other plans pay. Nothing on "
-            "file proves that plan pays more for the code: not counted.")
+    said = ("1 line of a plan that pays by a price list of its own, or paid the code too few times to say what it pays: up to $14 "
+            "below what the payer's other plans pay. Nothing on file proves that plan pays more for the code: not counted.")
     assert (said in words) == (case == "no_item_holds_it"), words
 
 

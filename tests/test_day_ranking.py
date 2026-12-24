@@ -519,7 +519,9 @@ def test_a_cut_day_with_nothing_else_that_day_is_the_mohs_alone(tmp_path, kind):
 
 def test_a_zero_or_negative_answer_on_the_day_ranks_nothing(tmp_path, kind):
     """Edge: the surgery center's 14041 answered $0 (denied) on one claim and reversed (a negative answer) on another: neither
-    is a procedure the payer paid that day, so the Mohs at half was the day's first procedure and is short its half."""
+    is a procedure the payer paid that day. Beside the reversal alone the Mohs at half was the day's first procedure and is short
+    its half. The denied 14041 is worth more and is on the list at its whole price: it is the one asked for, and the Mohs beside
+    it was paid right (24 Dec 2026: only one of the two can be got in full)."""
     from tests.test_plan_rates import reversal
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
@@ -527,12 +529,16 @@ def test_a_zero_or_negative_answer_on_the_day_ranks_nothing(tmp_path, kind):
             + many(240, 5, "14041", "1800.00", "663.88", cfi="16", pos="24", dos="20250105"), "20250201", **HUM)
     den = claim(801, sv("14041", "1800.00", "0", None, "1", "CAS*CO*197*1800.00~", "20250813"), "1800.00", "0", pat=800, cfi="16",
                 dos="20250813", pos="24")
-    w.remit([visit(800, "17311", "900.00", "287.50", cfi="16", pat=800, dos="20250813"), den,
+    w.remit([visit(800, "17311", "900.00", "287.50", cfi="16", pat=800, dos="20250813"),
              reversal(802, "14041", "1800.00", "331.94", cfi="16", pat=800, dos="20250813", pos="24")], "20250910", **HUM)
     w.run(today="2026-06-15")
     got = short_items(w)
     assert ("UNDERPAID_VS_OWN_RATE", pcn(800), "17311", 57499, 28749) in got, got
     assert not [g for g in got if g[2] == "14041" and g[0] == "UNDERPAID_VS_OWN_RATE"], got
+    w.remit([den], "20250911", **HUM)
+    w.run(today="2026-06-15")
+    assert not [g for g in short_items(w) if g[0] == "UNDERPAID_VS_OWN_RATE"], short_items(w)
+    assert [r["shortfall_cents"] for r in w.rows("category='denial'") if r["patient_control_number"] == pcn(801)] == [66388]
     w.store.close()
 
 

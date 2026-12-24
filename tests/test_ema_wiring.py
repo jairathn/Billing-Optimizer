@@ -169,7 +169,7 @@ def one(store, where="1=1", *args):
 
 # ------------------------------------------------------------------------------------------------- the run itself
 def test_the_rules_version_the_hashed_files_and_the_new_columns():
-    assert DETECT_RULES == "2.16"           # refunds nobody owes, and EMA's allowed amount (2.12: push 2's EMA reports, which this file tests)
+    assert DETECT_RULES == "2.17"           # the read of every claim, 24 Dec 2026 (2.12: push 2's EMA reports, which this file tests)
     for name in ("ema_reports.py", "ema_ledger.py", "ema_checks.py", "states.py", "story.py", "archive_rules.py"):
         assert name in RULE_FILES
     for col in ("written_off_source", "written_off_kind", "written_off_when", "ema_link", "ema_status", "ema_status_src", "ema_as_of",
@@ -1228,11 +1228,14 @@ def test_the_highest_valued_procedure_cut_as_the_second_one_is_an_underpayment(s
     """PM case C28: the payer cut the 17311 to half and paid the 14040 in full, although on its other claims billing both it
     paid the 17311 in full and cut the 14040. Ranked by what was allowed, the 17311 looked like the second procedure, so its
     cut read as the multiple-procedure rule (23 truth-listed lines, $6,190 missed on real data). The payer's own ranking
-    says the full rate was due."""
+    says the full rate was due. Priced right, the 14040 is the one cut to half, so the claim brings the difference of the two
+    alone (24 Dec 2026, the hand read): $292.56 less $225.00."""
     det = _two_procedures(store, history="17311")
     f = one(store, "patient_control_number=? AND procedure_code='17311'", F.claim_id(53))
-    assert f["signal"] == "UNDERPAID_VS_OWN_RATE" and f["shortfall_cents"] == 29256, (f["signal"], f["shortfall_cents"])
-    assert json.loads(f["evidence"])["highest_valued"] is True and "highest-valued" in f["title"]
+    assert f["signal"] == "UNDERPAID_VS_OWN_RATE" and f["shortfall_cents"] == 6756, (f["signal"], f["shortfall_cents"])
+    ev = json.loads(f["evidence"])
+    assert ev["highest_valued"] is True and "highest-valued" in f["title"] and "net with the other procedure" in f["title"], f["title"]
+    assert (ev["net_cents"], ev["back_cents"]) == (6756, 22500), ev
     assert det.ema_counts["mppr_highest_cut"] == 1
 
 

@@ -984,14 +984,27 @@ def test_the_second_payers_payment_posted_on_another_line_of_the_claim_settles_t
     assert [r["kind"] for r in x["evidence"]] == ["proof"] and x["evidence"][0]["source"] == "production", x["evidence"]
 
 
-@pytest.mark.parametrize("case", ["own_share_only", "before_the_answer", "another_payer", "patient_credit"])
+def test_what_the_patient_paid_for_both_shares_on_another_line_leaves_nothing_to_ask(store, ledger, tmp_path):
+    """The patient paid $50.00, both lines' shares, and EMA holds all of it on the 11102 line, whose own share is $30.00: its credit of
+    $20.00 is this line's $20.00, and the claim has nothing open. A control here until 24 Dec 2026 kept the bill to the supplement
+    listed, for the supplement had paid nothing. The owner's decision of 22 Dec 2026 counts what the patient paid as paid, wherever EMA
+    posted it, and the read of every item found this shape listed beside its own credit (second_payer.covered). Done, by the
+    patient's payment: never as money the supplement paid, and nothing is counted as recovered."""
+    second = second_on_another_line(store, ledger, tmp_path, sec=0, extra=[patient_pay(50, cpt="11102", posted=D(2026, 4, 20))])
+    x = st(store, "2026-06-01")
+    assert (x["work_state"], x["rule"]) == ("done", "share_covered_on_claim"), (x["work_state"], x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("Nothing is open: EMA shows $50.00 paid by the patient on the claim's 11102 line") and second not in x["state_basis"], x["state_basis"]
+    assert x["proof"]["cents"] == 0 and x["proof"]["payer"] is None, x["proof"]
+
+
+@pytest.mark.parametrize("case", ["own_share_only", "patients_own_share_only", "before_the_answer", "another_payer"])
 def test_a_payment_that_does_not_cover_this_line_never_settles_it(store, ledger, tmp_path, case):
     """Controls. own_share_only: the supplement paid only the 11102 share ($30.00); this line's $20.00 is still open on the
-    claim. before_the_answer: the posting is dated before Blue Cross's answer, so it cannot be the supplement paying the
-    share Blue Cross left. another_payer: the $50.00 came from a payer that is not the second payer. patient_credit: the
-    claim nets to nothing only because the patient paid $50.00 on the 11102 line; the supplement paid nothing."""
+    claim. patients_own_share_only: the patient did. before_the_answer: the posting is dated before Blue Cross's answer, so it
+    cannot be the supplement paying the share Blue Cross left. another_payer: the $50.00 came from a payer that is not the
+    second payer."""
     kw = {"own_share_only": {"sec": 30.0}, "before_the_answer": {"sec_posted": D(2026, 3, 20)}, "another_payer": {"sec_payer": "optum"},
-          "patient_credit": {"sec": 0, "extra": [patient_pay(50, cpt="11102", posted=D(2026, 4, 20))]}}[case]
+          "patients_own_share_only": {"sec": 0, "extra": [patient_pay(30, cpt="11102", posted=D(2026, 4, 20))]}}[case]
     second_on_another_line(store, ledger, tmp_path, **kw)
     x = st(store, "2026-06-01")
     assert x["rule"] != "second_payer_paid" and listed(x, "2026-06-01"), (x["work_state"], x["rule"], x["state_basis"])
@@ -1159,8 +1172,10 @@ def test_k1_a_write_off_posted_as_the_answer_came_with_its_kind_of_reason_is_tha
     visit off as bundled in EMA on Sep 1; EMA posted the answer on Sep 8. An ERA reaches the practice a day or three before
     the payment date it carries, so the write-off was made on that answer: that person's decision, with the answer as
     proof. A write-off four days before, one of another kind of reason, or one with another payment EMA posted between it
-    and the answer stays on the billers' list."""
-    denial(store)
+    and the answer stays on the billers' list. (The payer's first answer was another refusal, no authorization: a whole
+    charge written off after a refusal the payer only repeats is that person's whatever the days say,
+    tests/test_a_line_a_person_closed.py.)"""
+    denial(store, reason=("CO", "197"), signal="DENIED_AUTH", cat="denial")
     remit(store, trace=F.check_no(2), paid_on="2026-09-04", claims=[{"pcn": F.claim_id(1), "received": "2026-08-20",
                                                                     "lines": [ln("99213", 150, 0, [("CO", "97", 150)], lcn="1")]}])
     rows = [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31)),

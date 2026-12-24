@@ -85,7 +85,7 @@ def p5x_world(store, lg, tmp_path, *, n, ema, payer="BLUE CROSS TEST", cfi="12",
                    after the service (the denial's $0 is posted on day 62): nothing open, the patient paid nothing
                    (p5_world's patient_paid, with the share paid by the second insurer)
     cfi and plan: the claim filing indicator and the plan (contract class) on every claim of the payer's 835s.
-    group and reason: the denial that stands (CO-129 by default; PR-227 puts the share on the patient, the one answer under
+    group and reason: the denial that stands (CO-129 by default; PR-242 puts the share on the patient, the one answer under
     which P5 may bill the patient since the mend of 3 Dec 2026).
     cover (with ema 'none'): 'all' (EMA's Production report on file covers the visit's date), 'later' (it covers only
     services 45 days after the visit) or 'ar_only' (no Production report on file: the serverless site reads the A/R only);
@@ -144,7 +144,7 @@ def _p5_items(store, cid):
     return [r for r in items(store) if r["patient_control_number"] == cid and r["category"] in ("denial", "bundling")]
 
 
-@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "242")])
 def test_p5_a_patient_who_paid_the_whole_share_is_never_billed_0(world, tmp_path, group, reason):
     """The patient paid the $98.00 the payer's own reversed answer put on the deductible; EMA never posted the first
     answer's CO-45 $92.00, so $92.00 shows open. The patient owes nothing: the item is never on Work now as a bill to the
@@ -153,8 +153,8 @@ def test_p5_a_patient_who_paid_the_whole_share_is_never_billed_0(world, tmp_path
     the merge _reversed_share_state cuts the share to $0 and still lists it: work_now, bill_patient, 'bill the patient
     $0.00', and the step's action is 'Bill the patient $0.00' with a Billed the patient button.
     Run under the contractual denial that stands (CO-129) and under a standing answer that puts the share on the
-    patient (PR-227): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
-    PR-227 case shows that this check holds on its own."""
+    patient (PR-242): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
+    PR-242 case shows that this check holds on its own."""
     store, lg = world
     cid = p5x_world(store, lg, tmp_path, n=81, ema="paid_open", group=group, reason=reason)
     run(store, TODAY_P5)
@@ -168,15 +168,15 @@ def test_p5_a_patient_who_paid_the_whole_share_is_never_billed_0(world, tmp_path
         assert not nxt["action"].startswith("Bill the patient $0.00"), nxt["action"]
 
 
-@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "242")])
 def test_p5_with_no_ema_line_of_the_claim_the_patient_is_never_billed_on_a_guess(world, tmp_path, group, reason):
     """The reversed deductible answer, and EMA (its reports current) holds no line of the claim: what the patient paid, and
     whether the share is still open, cannot be seen. Guard A never bills a patient then ('the patient's side shows only on
     EMA's line of the service: never a bill on a guess', and the decisions round's blind-billing fix). On the merge
     _reversed_share_state has no such check: with no EMA line it lists 'bill the patient $98.00', route bill_patient.
     Run under the contractual denial that stands (CO-129) and under a standing answer that puts the share on the
-    patient (PR-227): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
-    PR-227 case shows that this check holds on its own. Under PR-227 the release's own rule for an answer that puts the
+    patient (PR-242): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
+    PR-242 case shows that this check holds on its own. Under PR-242 the release's own rule for an answer that puts the
     charge on the patient decides (rule 8, bill_patient_denial, in its own words): P5 never bills."""
     store, lg = world
     cid = p5x_world(store, lg, tmp_path, n=82, ema="none", group=group, reason=reason)
@@ -191,12 +191,12 @@ def test_p5_with_no_ema_line_of_the_claim_the_patient_is_never_billed_on_a_guess
 
 
 @pytest.mark.parametrize("cover", ["later", "ar_only"])
-@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "242")])
 def test_p5_with_no_ema_line_and_no_report_covering_the_visit_is_never_billed(world, tmp_path, group, reason, cover):
     """The reversed deductible answer; EMA holds no line of the claim and no Production report on file covers the visit
     (the one on file starts 45 days after it, or none is on file and the A/R lists the claim at $190.00): what the
     patient paid cannot be seen. Never a bill to the patient, never the share on a guess (the independent check of the
-    merge, A4: P5 billed $98.00 here). Under PR-227 the release's rule for an answer that puts the charge on the patient
+    merge, A4: P5 billed $98.00 here). Under PR-242 the release's rule for an answer that puts the charge on the patient
     decides, and it cannot check (decisions round r1-1: cant_check, Check the patient's account in EMA before billing)."""
     store, lg = world
     cid = p5x_world(store, lg, tmp_path, n=83, ema="none", group=group, reason=reason, cover=cover)
@@ -214,7 +214,22 @@ def test_p5_with_no_ema_line_and_no_report_covering_the_visit_is_never_billed(wo
             assert "bill the patient" not in (r["state_basis"] or "").lower(), r["state_basis"]
 
 
-@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+@pytest.mark.parametrize("cover", ["later", "ar_only"])
+def test_p5_a_plan_that_waits_for_the_patients_answer_is_worked_and_never_billed(world, tmp_path, cover):
+    """PR-227: the plan asked the patient something and pays once it knows. The read of every claim on 24 Dec 2026 found it billed to the
+    patient, or held as "check the patient's account": it is work now, and its step is to have the patient answer the plan."""
+    store, lg = world
+    cid = p5x_world(store, lg, tmp_path, n=83, ema="none", group="PR", reason="227", cover=cover)
+    run(store, TODAY_P5)
+    got = _p5_items(store, cid)
+    assert got, brief(items(store))
+    for r in got:
+        assert (r["work_state"], r["state_rule"]) == ("work_now", "open"), (r["work_state"], r["state_rule"], r["state_basis"])
+        said = _story(store, r["finding_id"], TODAY_P5)
+        assert "patient" in said["action"] and "answer" in said["action"] and "Bill the patient" not in " ".join([said["action"], *said["steps"]]), said
+
+
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "242")])
 def test_p5_a_member_of_a_medicaid_plan_named_by_the_remittance_is_never_billed(world, tmp_path, group, reason):
     """The control test_p5_control_a_medicaid_plans_reversed_answer_never_makes_a_bill_to_its_member, with the Medicaid
     plan named the way a commercial company's Medicaid product often is: the payer is Blue Cross, the claim filing
@@ -222,8 +237,8 @@ def test_p5_a_member_of_a_medicaid_plan_named_by_the_remittance_is_never_billed(
     and guard A never bills such a member ('a Medicaid plan's member owes nothing'). On the merge _reversed_share_state
     asks only payer_kind == 'medicaid' (here 'commercial'): it lists 'bill the patient $98.00' for a Medicaid member.
     Run under the contractual denial that stands (CO-129) and under a standing answer that puts the share on the
-    patient (PR-227): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
-    PR-227 case shows that this check holds on its own."""
+    patient (PR-242): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
+    PR-242 case shows that this check holds on its own."""
     store, lg = world
     cid = p5x_world(store, lg, tmp_path, n=83, ema="open", cfi="HM", plan="SAMPLE MEDCAID PLAN", group=group, reason=reason)
     run(store, TODAY_P5)
@@ -238,7 +253,7 @@ def test_p5_a_member_of_a_medicaid_plan_named_by_the_remittance_is_never_billed(
         assert r["state_rule"] not in ("bill_patient", "payer_share_was_patients"), (r["work_state"], r["state_rule"], r["state_basis"])
 
 
-@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "227")])
+@pytest.mark.parametrize("group,reason", [("CO", "129"), ("PR", "242")])
 def test_p5_a_share_the_patients_second_insurer_paid_is_never_billed_to_the_patient(world, tmp_path, group, reason):
     """The reversed deductible answer ($98.00 on the patient's deductible), and the patient's second insurer (EMA's
     secondary on the line) paid that $98.00 after the payer's denial was posted (day 70; the denial's $0 on day 62). EMA
@@ -250,8 +265,8 @@ def test_p5_a_share_the_patients_second_insurer_paid_is_never_billed_to_the_pati
     $98.00 (EMA's posting rule wrote it off on ..., CO-45, with nobody's decision)', the $92.00 contractual named as the
     share written off, so the step puts it back on the line and bills the patient.
     Run under the contractual denial that stands (CO-129) and under a standing answer that puts the share on the
-    patient (PR-227): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
-    PR-227 case shows that this check holds on its own."""
+    patient (PR-242): since the mend of 3 Dec 2026 the contractual denial alone keeps P5 from billing, so only the
+    PR-242 case shows that this check holds on its own."""
     store, lg = world
     cid = p5x_world(store, lg, tmp_path, n=84, ema="second_paid", second_on=70, group=group, reason=reason)
     run(store, TODAY_P5)

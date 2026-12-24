@@ -102,6 +102,7 @@ HANDLED_KINDS: frozenset = frozenset({"ema_contractual", "next_payer_billed"})
 # the kinds that bring money in: a settlement needs one of them since the listing (_settled)
 MONEY_KINDS = ("payer_paid", "ema_payment", "patient_payment")
 
+NOT_ITS_MONEY = ("sister", "misposted", "back")      # insurance money on EMA's line that pays nothing of the item (states.ema_money)
 PATIENT_GROUPS = ("PR",)                            # EMA's group of a reason that moves money to the patient
 NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED",)      # items whose work is billing the next payer
 SIGNALS_SKIPPED = ("CREDIT_BALANCE", "EMA_DENIAL_AS_CONTRACTUAL", "MIPS_ADJUSTMENT", "SEQUESTRATION")
@@ -239,6 +240,8 @@ def _touches(fx: dict) -> list[dict]:
             continue
         if not same_service(x.get("svc"), x.get("code"), x.get("ocode")):
             continue
+        if S.other_line(fx, x):
+            continue            # the answer of the code's other line that day (a second lesion) is nothing done on this one
         paid = int(x.get("paid") or 0)
         add("payer_paid" if paid > 0 and x.get("status") != "22" else "payer_answer", x["date"], "835",
             cents=paid, payer=x.get("payer") or "", status=str(x.get("status") or ""),
@@ -262,14 +265,28 @@ def _touches(fx: dict) -> list[dict]:
     post = _posting_day(fx, base)
     own_traces = [x.get("trace") for x in S.own_rows(fx) if x.get("trace")] if f.get("payment_date") else []
     seen_days: set = set()
-    for p in fx["ema"]["pays"]:
+    # money on EMA's line that is no payment of this service, by the remittances on file (states.ema_money): the code's other
+    # line's, on the wrong line, or taken back since. What is left of a payment taken back in part still counts
+    not_its: dict[int, int] = defaultdict(int)
+    for m in S.ema_money(fx):
+        if m["kind"] in NOT_ITS_MONEY:
+            not_its[m["n"]] += m["cents"]
+    for n, p in enumerate(fx["ema"]["pays"]):
         d = _day10(p.get("posted"))
         if not d or d <= post or any(S._same_check(p.get("check"), t) for t in own_traces):
             continue
         cents = int(p.get("cents") or 0)
+        if not_its.get(n):
+            cents -= not_its[n]
+            seen_days.add(d)
+            if cents <= 0:
+                continue
         add("ema_reversal" if cents < 0 else "ema_payment", d, "ema", cents=cents, payer=p.get("payer") or "")
         seen_days.add(d)
-    answers = _answers_posted(fx)
+    # a second payer's share: what the first payer left of it, for the item's own amount has already come down by an adjustment
+    # that took a part of the share
+    ev, answers = S._ev(f), _answers_posted(fx)
+    owed = max(int(f.get("shortfall_cents") or 0), int(ev.get("patient_share_cents") or 0) - max(0, int(ev.get("ema_patient_paid_cents") or 0)))
     for z in fx["ema"]["reasons"]:
         d = _day10(z.get("last"))
         if not d or d <= post:
@@ -277,6 +294,10 @@ def _touches(fx: dict) -> list[dict]:
         kind, cents = _reason_kind(z)
         if kind == "ema_contractual" and _posting_of_answer(z, cents, answers):
             continue            # EMA's posting of a payer's answer on file, its own pricing: that answer, never work on the item
+        if kind == "ema_contractual" and f.get("signal") in NEXT_PAYER_SIGNALS and owed and S._ema_line_totals(fx)["balance"] >= owed:
+            # a share the second payer owes, all of it still open in EMA after that adjustment (the first payer's write-down
+            # posted twice and taken back): nobody worked the share (the read of 24 Dec 2026)
+            continue
         grp = str(z.get("grp") or "").upper()
         add(kind, d, "ema", cents=cents, code=f"{grp}-{z.get('code')}" if grp else str(z.get("code") or ""))
         seen_days.add(d)

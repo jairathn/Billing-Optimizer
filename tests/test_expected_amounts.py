@@ -31,6 +31,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from remitwatch.mpfs import medicare_amount  # noqa: E402
 from remitwatch.detect import Detector  # noqa: E402
 from remitwatch.store import Store  # noqa: E402
 from tests.review3.r3helpers import clm, sv  # noqa: E402
@@ -491,18 +492,19 @@ def test_a_second_procedure_sized_by_the_payers_few_own_amounts_stays_at_its_sha
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("member,last,first,other,why", [
-    ("Q99887766A", "OTHERPERSON", "JOHN", ("14021", "2500.00", "900.00"), "another person's claim that day"),
-    ("Q99887766A", "SAMPLE", "MARY", ("14021", "2500.00", "900.00"), "the same name under another member number: two people"),
-    ("XQZ482913570", "SAMPLE", "MARY", ("11102", "250.00", "100.00"), "the other procedure is worth less"),
+@pytest.mark.parametrize("member,last,first,other,worth,why", [
+    ("Q99887766A", "OTHERPERSON", "JOHN", ("14021", "2500.00", "900.00"), 66000, "another person's claim that day"),
+    ("Q99887766A", "SAMPLE", "MARY", ("14021", "2500.00", "900.00"), 66000, "the same name under another member number: two people"),
+    ("XQZ482913570", "SAMPLE", "MARY", ("11102", "250.00", "100.00"), 61000, "the other procedure is worth less"),
 ])
-def test_a_denied_procedure_keeps_its_full_rate_when_it_is_the_days_highest(tmp_path, kind, member, last, first, other, why):
-    """Controls: the 17311 keeps Anthem's full $660.00 when the other claim is another person's, or when the patient's
-    other procedure that day is worth less (an 11102 at $100.00)."""
+def test_a_denied_procedure_keeps_its_full_rate_when_it_is_the_days_highest(tmp_path, kind, member, last, first, other, worth, why):
+    """Controls: the 17311 keeps Anthem's full $660.00 when the other claim is another person's. When the patient's other
+    procedure that day is worth less (an 11102, $100.00 already paid in full), the 17311 is still the day's first, at its
+    full price; paying it, Anthem takes half off the 11102 it paid as the first: the day is short $660.00 less $50.00."""
     w = World(tmp_path, kind)
     _anthem_day(w, member=member, last=last, first=first, other=other)
     w.run()
-    assert _office_denial(w)["shortfall_cents"] == 66000, why
+    assert _office_denial(w)["shortfall_cents"] == worth, why
     w.store.close()
 
 
@@ -634,22 +636,29 @@ def test_an_unanswered_np_claim_is_priced_at_the_rate_of_the_state_of_the_visit(
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_payer_with_no_remittance_and_nothing_in_ema_has_no_yardstick(tmp_path, kind):
+@pytest.mark.parametrize("code, listed", [("99213", True), ("J3490", False)], ids=["on Medicare's price list", "on no list"])
+def test_a_payer_with_no_remittance_and_nothing_in_ema_has_no_yardstick(tmp_path, kind, code, listed):
     """A claim to a payer no remittance of which is on file, with no EMA postings of its answers: no amount of its own
-    prices it, so the item says it has no yardstick and ranks last (rule 4). Before: other commercial plans' typical
-    amount for the code sized it as if it were this payer's."""
+    prices it. Medicare's price list does where it has the code, and the item says so (the hand read of 24 Dec 2026: a claim is
+    named with what the store knows best of it). A code no list prices has no yardstick, and ranks last (rule 4). Before both:
+    other commercial plans' typical amount for the code sized it as if it were this payer's."""
     from tests.test_837_sends import _remits, _store
     s = _store(tmp_path, kind)
     others = [claim(800 + i, svc("99213", "156.66", "75.00", "75.00", "CAS*CO*45*81.66~")) for i in range(12)]
     _remits(s, tmp_path, others + _visits(), "20261110")
-    send(s, tmp_path, [clm837("CB0000P30C017", [("99213", "156.66", "20260914")], payer=("ZEPHYR TEST PLAN", "ZT001"))], "20260915")
+    send(s, tmp_path, [clm837("CB0000P30C017", [(code, "156.66", "20260914")], payer=("ZEPHYR TEST PLAN", "ZT001"))], "20260915")
     found = _chased(s, "t1")
     r = found.get("CB0000P30C017")
     assert r is not None, "a claim no payer answered stays listed whatever its size"
     print(r["expected_cents"], r["shortfall_cents"], ev(r).get("line_basis"), r.get("recovery_basis"))
-    assert r["expected_cents"] is None and r["shortfall_cents"] is None
-    assert any("no yardstick" in b for b in ev(r)["line_basis"]), ev(r)["line_basis"]
-    assert "no yardstick" in (r.get("recovery_basis") or "").lower(), r.get("recovery_basis")
+    if listed:
+        fee = medicare_amount("2026", "KY", code)
+        assert (r["expected_cents"], r["shortfall_cents"]) == (fee, fee) and fee != 7500, (r["expected_cents"], fee)
+        assert any("no price of" in b and "Medicare's price list (2026)" in b for b in ev(r)["line_basis"]), ev(r)["line_basis"]
+    else:
+        assert r["expected_cents"] is None and r["shortfall_cents"] is None
+        assert any("no yardstick" in b or "no price for J3490 on file" in b for b in ev(r)["line_basis"]), ev(r)["line_basis"]
+        assert "no yardstick" in (r.get("recovery_basis") or "").lower(), r.get("recovery_basis")
     s.close()
 
 
@@ -755,8 +764,8 @@ def test_a_procedure_no_yardstick_prices_still_takes_its_place_in_the_days_ranki
     multiple-procedure ranking, so the 17311 was priced as the day's first, at its full rate. The payer ranks every
     procedure by its own fees, which are not on file for the 14060: the claim's procedures are ranked on one scale those
     fees follow, Medicare's fee schedule, else the charges, and a procedure neither places ranks first (its size is not
-    known, so the priced line is held to the smaller, later share). The 14060 stays unpriced; its basis and the 17311's
-    say why."""
+    known, so the priced line is held to the smaller, later share). Since 24 Dec 2026 the 14060 is worth what the store knows
+    best of it, Medicare's price for its place in the day; a code no list prices (15824) stays unpriced. Each basis says why."""
     w = _ema_world(tmp_path, kind)
     c = w.store.conn
     net = "Ridgeway Test Network"
@@ -771,7 +780,11 @@ def test_a_procedure_no_yardstick_prices_still_takes_its_place_in_the_days_ranki
                                      ema={"person": ("p", 55), "group": net}, bases=bases)
     print(got, bases)
     by, why = {x[0]: x[3] for x in got}, {x[0]: b for x, b in zip(got, bases)}
-    assert by[other] is None and "no yardstick" in why[other]
+    fee = medicare_amount("2026", "KY", other)
+    if fee:
+        assert by[other] == (fee if first == other else round(fee * 0.5)) and "Medicare's price list (2026)" in why[other], (by, why)
+    else:
+        assert by[other] is None and "no yardstick" in why[other], (by, why)
     assert by["17311"] == (66000 if first == "17311" else 33000)
     if first == "17311":
         assert "rank" not in why["17311"], why["17311"]
@@ -782,8 +795,8 @@ def test_a_procedure_no_yardstick_prices_still_takes_its_place_in_the_days_ranki
 
 def _unsized_claim_world(tmp_path, kind: str, monkeypatch):
     """EMA's postings, and no remittance of Testcare Health on file: the patient's earlier visit (EMA claim 7, January 5),
-    a 17311 Testcare allowed $660.00 and paid $528.00; then claim 8 (March 2), a 14060 charged $1,500.00 and a 17311
-    charged $1,400.00, never answered. Nothing prices Testcare's 14060."""
+    a 17311 Testcare allowed $660.00 and paid $528.00; then claim 8 (March 2), a 15824 charged $1,500.00 and a 17311
+    charged $1,400.00, never answered. Nothing prices the 15824, not Medicare's list either."""
     from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er
     from tests import ema_fixtures as F
     from tests.test_ema_wiring import adj, charge, denial_world, pay
@@ -805,7 +818,7 @@ def _unsized_claim_world(tmp_path, kind: str, monkeypatch):
     rows = [charge(F.link_no(7), amount=1400, posted=D(2026, 1, 6), **first, **kw),
             pay(F.link_no(7), "PAPER-7", 528, posted=D(2026, 1, 20), allowed=660, **first, **kw),
             adj(F.link_no(7), "CO-45", 740, posted=D(2026, 1, 20), contractual=True, **first, **kw)]
-    for code, amount in (("14060", 1500), ("17311", 1400)):
+    for code, amount in (("15824", 1500), ("17311", 1400)):
         rows.append(charge(F.link_no(8), cpt=code, amount=amount, patient=2, svc=D(2026, 3, 2), posted=D(2026, 3, 4),
                            status="Payment Pending", **kw))
     # Testcare's answers to another patient reach April 20 in EMA's postings: claim 8 was due an answer by then
@@ -817,10 +830,10 @@ def _unsized_claim_world(tmp_path, kind: str, monkeypatch):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_unanswered_claim_sized_in_part_says_so_and_is_ranked_by_the_part_it_can_size(tmp_path, kind, monkeypatch):
-    """The checker's finding on this unit (2026-12-02, ee491fbf), through the whole run: the claim's 14060 has no yardstick.
+    """The checker's finding on this unit (2026-12-02, ee491fbf), through the whole run: the claim's 15824 has no yardstick.
     Its line keeps no amount (never $0.00, which reads as nothing owed), the evidence names it with its charge (a visible
     gap, rule 1), the 17311 beside it is the day's later procedure ($330.00), and the item's rank says it was sized in part
-    (rule 4: ranked by the part it can size, with the basis shown). Before: the 14060 at $0.00, the 17311 at its full
+    (rule 4: ranked by the part it can size, with the basis shown). Before: the 15824 at $0.00, the 17311 at its full
     $660.00, and a rank that read as if the claim were fully sized."""
     s, F = _unsized_claim_world(tmp_path, kind, monkeypatch)
     Detector(s, run_id="t1", today="2026-05-08").run()
@@ -832,11 +845,11 @@ def test_an_unanswered_claim_sized_in_part_says_so_and_is_ranked_by_the_part_it_
     f = got[0]
     e = ev(f)
     print(f["expected_cents"], e["lines"], e.get("line_basis"), e.get("unsized_lines"), f["recovery_basis"])
-    assert sorted(tuple(x[:4]) for x in e["lines"]) == [("14060", "2026-03-02", 150000, None), ("17311", "2026-03-02", 140000, 33000)]
+    assert sorted(tuple(x[:4]) for x in e["lines"]) == [("15824", "2026-03-02", 150000, None), ("17311", "2026-03-02", 140000, 33000)]
     assert f["expected_cents"] == 33000
-    assert e["unsized_lines"] == [["14060", "2026-03-02", 150000]]
+    assert e["unsized_lines"] == [["15824", "2026-03-02", 150000]]
     basis = f["recovery_basis"] or ""
-    assert basis.startswith("Sized in part") and "14060" in basis and "$1,500.00" in basis and "\u2014" not in basis, basis
+    assert basis.startswith("Sized in part") and "15824" in basis and "$1,500.00" in basis and "\u2014" not in basis, basis
     assert f["expected_value_cents"] == 33000
     s.close()
 
@@ -1191,17 +1204,17 @@ def test_a_line_paid_its_own_products_amount_is_no_underpayment(tmp_path, kind):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_product_of_two_lines_is_no_schedule_of_its_own(tmp_path, kind):
-    """Edge: the HMO product shows $511.54 on one other line only: two lines are too few to be its schedule, so both HMO
-    lines are short."""
-    from tests.test_plan_rates import DR, many, pcn, types, visit
+    """Edge: the HMO product shows $511.54 on one other line only: two lines are too few to be its schedule, and nothing else of it
+    is on file. Nobody knows its price (24 Dec 2026, remitwatch/plan_price.py), so both are counted with their dollars, not listed."""
+    from tests.test_plan_rates import DR, many, types, visit
     from tests.test_sizes_and_rates import DOC
     w = _pworld(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     w.remit(many(100, 25, "17311", "1500.00", "660.00") + many(200, 1, "17311", "1500.00", "511.54", cfi="HM"), "20260420")
     w.remit([visit(800, "17311", "1500.00", "511.54", cfi="HM")], "20260425")
-    w.run(today="2026-06-15")
-    got = {r["patient_control_number"]: r["shortfall_cents"] for r in w.rows("signal='UNDERPAID_VS_OWN_RATE'")}
-    assert got == {pcn(200): 14846, pcn(800): 14846}, got
+    det = w.run(today="2026-06-15")
+    assert w.rows("signal='UNDERPAID_VS_OWN_RATE'") == []
+    assert (det.ema_counts.get("short_no_plan_price"), det.ema_counts.get("short_no_plan_price_cents")) == (2, 2 * 14846), dict(det.ema_counts)
     w.store.close()
 
 

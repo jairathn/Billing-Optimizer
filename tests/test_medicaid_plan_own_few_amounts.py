@@ -430,9 +430,9 @@ def test_a_medicare_advantage_priced_plan_filed_mc_keeps_its_own_middle_before_m
 def test_the_gated_lines_rank_is_read_against_the_figure_that_sizes_it(tmp_path, compact):
     """A denied procedure is ranked among the day's by its own rate (Detector._unpaid_rank, kept per line and code). The gated
     copy of a Medicaid line can be sized by another figure than the line itself (the other year's 40.00 before the year's
-    middle of 80.00), so its rank is kept apart: a biopsy worth 80.00 beside a 60.00 destruction is the day's first, the
-    same biopsy at 40.00 the second, at half. Detection, or any other caller, reading the line first must not leave the
-    gate the rank of the other figure."""
+    middle of 80.00), so its rank is kept apart: a biopsy worth 80.00 beside a 60.00 destruction paid in full is the day's
+    first (less the 30.00 the plan then takes off the destruction, 24 Dec 2026), the same biopsy at 40.00 the second, at
+    half. Detection, or any other caller, reading the line first must not leave the gate the rank of the other figure."""
     from remitwatch import archive_rules as ar
     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
     paid = [claim(100 + i, svc("11102", "200.00", a, a, f"CAS*CO*45*{200 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
@@ -449,7 +449,7 @@ def test_the_gated_lines_rank_is_read_against_the_figure_that_sizes_it(tmp_path,
                     and not (x.get("allowed_cents") or 0) and x.get("service_date", "").replace("-", "") == DOS)
         # the line itself, as detection and every other caller reads it: the year's middle, the day's first
         exp, basis = det.expected_allowed(line, "11102")
-        assert exp == 8000 and "own 2026 median" in basis and "rank" not in basis, (exp, basis)
+        assert exp == 5000 and "own 2026 median" in basis and "rank" not in basis and "less the $30.00" in basis, (exp, basis)
         # then the gate: the other year's amount, the day's second
         cents, why, _units = ar._det_rate(det).by_line(line["claim_key"], line["line_key"], "11102")
         assert cents == 2000 and "own 2025 amount" in why and "rank 2" in why, (cents, why)

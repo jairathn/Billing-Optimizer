@@ -41,7 +41,9 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Sequence
 
+from . import unanswered
 from .archive_rules import WRONG_PAYER_CARCS as _ARCHIVE_WRONG_PAYER_CARCS
+from . import twin_lines        # a line refused as a copy of another line of its own claim
 from .actions import OWNER_RULE_NOTE
 from .runtime import practice_date
 
@@ -171,7 +173,8 @@ COVERAGE_LAPSE_CODES = frozenset({"26", "27", "200"})
 # (tests/test_bill_patient_in_ema.py fails when a rule of the category is missing), and none of them is put in Work now
 # before what EMA's own reports hold is read (patient_side_in_ema): only money EMA still holds on the insurance side is
 # work. A person's own decision (their Billed the patient and its unpaid follow-up, patient_unpaid there) is never re-read
-BILL_PATIENT_RULES = frozenset({"bill_patient", "bill_patient_denial", "patient_unpaid", "second_pays_nothing"})
+BILL_PATIENT_RULES = frozenset({"bill_patient", "bill_patient_denial", "patient_unpaid", "second_pays_nothing",
+                                "second_skips_deductible"})
 # what EMA's reports showed instead, each done with its dated proof (patient_side_in_ema): an insurance payment after the
 # denial left nothing open, nothing written off beside it (insurance_paid_after_denial); EMA's newest A/R holds the balance
 # on the patient's own account (patient_billed_in_ema); EMA's posting rule wrote the patient's share off the day it posted
@@ -207,16 +210,25 @@ NOTHING_SENT_RULE = "follow_up_nothing_sent"
 # a Medicaid member's missing referral (PR-288), never billed to the member: worth what the plan pays for the service once
 # the referral is on the claim (its rate), not the charge the plan put on the member
 MEDICAID_REFERRAL_SIZE = "medicaid_referral_rate"
-# an authorization or referral denial whose claim was sent again unchanged (resend_unchanged) and not answered by its day:
-# the denial's own work (the authorization or referral, then a corrected claim), never a call about the resend
+# a refused claim sent again unchanged (resend_unchanged) and not answered by its day, or refused as a duplicate: the
+# refusal's own work (the authorization or referral, the modifier, the dispute), never a call about the copy
 RESEND_UNCHANGED_RULE = "resend_unchanged"
+# refusals whose fix shows on the claim's own lines (a modifier, the units), or that only a dispute answers: the same lines
+# sent again as an original fix nothing (the read of the whole list, 24 Dec 2026). A refusal that asks for something the 837
+# reader does not keep by line (a diagnosis, a drug's number, a certificate, another payer's answer) is not among them: such
+# a copy may carry the fix unseen
+COPY_FIXES_NOTHING = frozenset({"EM_BUNDLED_MOD25", "EM_BUNDLED_MOD24", "EM_BUNDLED_MOD57_MAJOR", "EM_BUNDLED_MOD57_MINOR",
+                                "EM_BUNDLED_NO_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "DENIED_MISSING_MODIFIER",
+                                "DENIED_DUPLICATE_UNPAID"})
+COPY_FIXES_NOTHING_CARCS = frozenset({"4", "18", "97", "151", "222", "231", "234", "236", "B10"})
+COPY_FIXES_NOTHING_RARCS = frozenset({"N822", "N823", "N519", "N362", "M53"})
 # the practice's corrected claim (or the claim sent again) denied again the same way by the item's own answer
 # (corrected_denied_again): worked, the denial upheld, a person's decision whether to dispute it
 CORRECTED_AGAIN_RULE = "corrected_denied_again"
 # sizes that are what is left of the item's money whatever its state: the save stores them as the item's shortfall and
 # keeps its expected amount (the payer's rate for it), so the item's panel works the same rest out again from that rate
 # (detect._set_states)
-RATE_KEPT_SIZES = frozenset({CORRECTED_REST, QMB_SIZE, "preop", "patient_credit", "rest_still_missing"})
+RATE_KEPT_SIZES = frozenset({CORRECTED_REST, QMB_SIZE, "preop", "patient_credit", "rest_still_missing", "left_on_claim"})
 # a short payment part of which others have paid (rest_missing: the next insurer, the patient, another line of the claim): worth
 # what is still missing, the payer's usual amount kept as its expected amount
 REST_MISSING_SIZE = "rest_still_missing"
@@ -248,13 +260,16 @@ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, NOTHING_SENT
 # hindsight's two kept their signal's appeal route and went out in bulk)
 CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
-              "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
+              "new_claim_denied_in_ema", CORRECTED_SHORT_RULE,
+              # the second payer has answered and paid this line nothing (remitwatch.second_payer): its answer is what to work
+              "second_answered_zero", "second_left_this_line")
 DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
                 "touched_unsettled", "touched_answered", CORRECTED_AGAIN_RULE, "post_backed_out", "post_charge_voided",
                 "preop_visit", "patient_side_credit")
 # a visit with 57 on a surgery the same clinician planned at an earlier biopsy or surgery (stakes.preop_of): pre-op care the
-# payer owes nothing for unless the note shows a separate new problem, which the rules cannot read (the judges' read of 11 Dec
-# 2026). Work now as a check of the note, sized at $0, the visit's rate kept as its expected amount (RATE_KEPT_SIZES)
+# payer owes nothing for (the judges' read of 11 Dec 2026, and the read of every claim of 24 Dec: 74 of 74 not owed). Done at $0,
+# the visit's rate kept as its expected amount (RATE_KEPT_SIZES). Whether the note shows a separate new problem the rules cannot
+# read: a person's Started or To do has it in Work now as a check of the note
 PREOP_RULE = "preop_visit"
 PREOP_SIZE = "preop"
 # The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
@@ -267,7 +282,7 @@ PREOP_SIZE = "preop"
 # were all $0 (second_pays_nothing) is a bill to the patient at its follow-up: a check first too, its words the state's
 # own ("Bill the patient ... Do not call"), its route still bill_patient (ROUTE_BLOCKS), never "Bill the second payer",
 # the work done weeks before (the critic's review of 14 Dec 2026).
-PATIENT_AGAIN_RULES = ("second_pays_nothing",)
+PATIENT_AGAIN_RULES = ("second_pays_nothing", "second_skips_deductible")
 WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"},
                               **{r: "check" for r in PATIENT_AGAIN_RULES}}
 # The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
@@ -1259,10 +1274,12 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them);
             # 'trace_835': the 835 it paired the check with (by its number, exactly or loosely, or a misnumbered check's pair)
             kcols = _cols(conn, "ema_checks")
-            kok = {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
-            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged, COALESCE(ck.trace_key, ck.pair_trace)",
+            # 'trace_cents': what the claims of the 835 of its number were paid in all, before anything the payer held back
+            # (None when no 835 has its number): a check that brought less than the money is not where the money came from
+            kok = {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace", "trace_paid_cents"} <= kcols
+            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged, COALESCE(ck.trace_key, ck.pair_trace), ck.trace_paid_cents",
                               "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
-                             if kok else ("NULL, NULL, NULL, NULL", ""))
+                             if kok else ("NULL, NULL, NULL, NULL, NULL", ""))
             # 'trace_date': the date of the 835 whose number the posting's check carries, exactly (in_835) or loosely (dashes,
             # letters' case, leading zeros, a long trace's last 10 characters: ema_checks keeps that 835 as its trace_key),
             # never a misnumbered check's pair, which is a guess. By the 835's primary key, kept in a compact store too. So a
@@ -1271,7 +1288,7 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = "
                              + ("COALESCE(y.trace_key, ck.trace_key)" if kok else "y.trace_key"))
                             if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd, kt in conn.execute(
+            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd, kt, kp in conn.execute(
                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
                                {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
@@ -1281,7 +1298,7 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
                                                            "trace_key": tk, "trace_date": td, "match": km,
                                                            # a number a spreadsheet damaged is read as ema_checks reads it
                                                            "cause": "damaged" if kd and kc != "misnumbered" else kc,
-                                                           "trace_835": tk or kt})
+                                                           "trace_835": tk or kt, "trace_cents": kp})
         if _table(conn, "ema_line_reasons"):
             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
@@ -2125,19 +2142,22 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
                                                                  "read_version"))
     has_auth = "prior_auth" in ccols
     has_ref = "referral" in ccols
+    # the place the claim gave the payer it went to (SBR01: P first, S or T a later one), where the store keeps it
+    resp = "c.payer_resp" if "payer_resp" in ccols else "NULL"
     lcols = _cols(conn, "lines_837") if has_lines else set()
     lmore = ", ".join(f"l.{c}" if c in lcols else "NULL" for c in ("modifiers", "units"))
     for part in _chunks(sorted(want)):
         _temp(conn, "st_8b", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
         sends: dict[str, dict] = {}
-        for b, key, cid, bht, freq, pid, pname, oname, opaid, auth, ref, rv in conn.execute(
+        for b, key, cid, bht, freq, pid, pname, oname, opaid, auth, ref, rv, place in conn.execute(
                 f"""SELECT b.bill, c.claim_837_key, c.patient_control_number, c.bht_created, TRIM(COALESCE(c.frequency_code, '')),
-                          c.payer_id, c.payer_name, {cob}
+                          c.payer_id, c.payer_name, {cob}, {resp}
                    FROM temp.st_8b b JOIN claims_837 c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi"""):
             if bill_of(cid) != b or not bht:
                 continue
             sends[key] = {"bill": b, "key": key, "claim_id": cid, "date": str(bht)[:10], "freq": freq, "payer_id": pid, "payer": pname,
                           "services": set(), "other_payer": oname, "other_paid": opaid, "lines": [],
+                          "resp": str(place or "").strip().upper(),
                           **({"auth": str(auth or "").strip()} if has_auth else {}),
                           **({"referral": str(ref or "").strip(), "read_version": int(rv or 0)} if has_ref else {})}
         if has_lines and sends:
@@ -2233,6 +2253,53 @@ def _known_ids(fx: dict, raw: str | None, recv: str | None, mine: str, *, voids:
     return {s["payer_id"] for s in upto if s["payer_id"] == pick or not _837_elsewhere(s, mine)}
 
 
+LATER_PLACES = ("S", "T")       # SBR01 of a claim to a payer after the first (the 837's: P first, S second, T third)
+
+
+def _names_another_payer(f: dict) -> bool:
+    """A reason or remark that says the claim is another payer's, or that another payer's answer is missing (N479, MA04:
+    coordination of benefits): a bill to another payer, or in another place, is the work it asks for (K7)."""
+    from .detect import COB_RARCS
+    carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
+    rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
+    return bool(carcs & OTHER_PAYER_CARCS or rarcs & (WRONG_PAYER_RARCS | frozenset(COB_RARCS)))
+
+
+def refused_first(fx: dict) -> bool:
+    """The item is a refusal its payer gave as the FIRST payer, for a reason that names no other payer: what the same
+    company answers later as the second payer (the patient's second plan is often one of its own) says nothing about it.
+    The place is the one the newest claim file of the claim gave that payer by the day it had the claim (SBR01: a file to
+    another plan of the company that gave an answer of its own is that plan's), else a claim every file of which gives a
+    later place, else EMA's second payer once another plan answered the service, else how the answer itself reads
+    (as_second_payer)."""
+    f = fx["item"]
+    if f.get("signal") == "SECONDARY_NOT_BILLED" or f.get("category") not in ("denial", "bundling") or _names_another_payer(f):
+        return False
+    from .detect import payer_company
+    ans, pcn, group = str(f.get("payment_date") or "")[:10], f.get("patient_control_number"), f.get("payer_group")
+    by = answered_received(fx, ans) or ans
+    others = {row_group(x)[0] for x in fx["r835"]["rows"] if x["status"] != "22"} - {group, None}
+    sent = sorted((s for s in fx.get("s837") or [] if s.get("claim_id") == pcn and s.get("freq") != "8" and s.get("resp") and s["date"] <= by),
+                  key=lambda s: s["date"])
+    named = [(s, _837_payer(s)) for s in sent]
+    got = [s for s, (g, _c) in named if g == group] or [s for s, (g, c) in named if c == payer_company(group) and g not in others]
+    if got:
+        return got[-1]["resp"] not in LATER_PLACES
+    if sent and all(s["resp"] in LATER_PLACES for s in sent):
+        return False            # (the file names the second payer another way: a state's Medicaid for the plan that runs it)
+    if others and (f.get("payer_kind") == "medicaid"
+                   or any(_grp_kind(ln.get("secondary_payer"))[0] == group and _grp_kind(ln.get("primary_payer"))[0] != group
+                          for ln in fx["ema"]["lines"] if ln.get("secondary_payer"))):
+        return False            # the claim went to the first payer alone, which passed it on; and Medicaid pays last, always
+    return not as_second_payer(fx)
+
+
+def second_plan_answer(x: dict) -> bool:
+    """An 835 answer worked out after another payer's: its claim status says second or third payer, or CARC 23 (the first
+    payer's part) stands on it."""
+    return x.get("status") in SECOND_STATUS or any(c == "23" and g != "PR" for g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or []))
+
+
 def _resends_837(fx: dict) -> list[dict]:
     """The bill sent again electronically after this item's remittance (the 837s; the catch-up trace's T-I4: 45 items on
     Work now were resends EMA's exports do not show), as work on the item: to the denying payer (the payer id of the
@@ -2246,12 +2313,7 @@ def _resends_837(fx: dict) -> list[dict]:
     from .detect import payer_company
     keys = set(_service_keys(f))
     mine = payer_company(f.get("payer_group"))
-    carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
-    rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
-    # a reason or remark that says the claim is another payer's, or that another payer's answer is missing (N479, MA04:
-    # coordination of benefits): a bill to another payer is the work it asks for (K7: a rebill to Medicare after N479)
-    from .detect import COB_RARCS
-    elsewhere = bool(carcs & OTHER_PAYER_CARCS or rarcs & (WRONG_PAYER_RARCS | frozenset(COB_RARCS)))
+    elsewhere = _names_another_payer(f)         # (K7: a rebill to Medicare after N479)
     # the payer's first answer of the service with the same reason: a bill to another payer after it answers that denial
     # though the payer repeated it since (its answer to a resend of its own, K7)
     since = first_same_denial(fx) or after
@@ -2286,15 +2348,25 @@ def _resends_837(fx: dict) -> list[dict]:
     answered |= before          # the claim the payer received, though its 837 is dated the day after an answer that day
     last = max((str(x.get("date") or "")[:10] for x in fx["r835"]["rows"] if x.get("pcn") == pcn and x.get("status") != "22"
                 and str(x.get("date") or "")[:10] < ans), default="")
+    # the read of the whole list (24 Dec 2026): a patient's two plans can be one company's, and the bill to the second one,
+    # for the share the first left, was read as the refused claim sent again and waited for. A claim that gives its payer a
+    # later place is no resend of a claim refused by the first payer
+    first_place = refused_first(fx)
+    # the read of the whole list (24 Dec 2026): a claim Medicare returned as unprocessable (MA130) was never decided, and its
+    # one remedy is a new claim. The practice's own new claim for it, sent since to the insurer that is first (the other
+    # Medicare contractor, the plan the patient has), is that remedy done: it waits for that insurer, whatever the remarks say
+    returned = unprocessable(f)
     out = []
     for s in sends:
         if s["freq"] == "8":
             continue
         if keys and s["services"] and not (keys & s["services"]):
             continue
+        if first_place and s.get("resp") in LATER_PLACES:
+            continue
         grp, company = _837_payer(s)
         same = (s.get("payer_id") in answered) or (bool(company) and company == mine)
-        if not same and not elsewhere:
+        if not same and not elsewhere and not (returned and s.get("resp") == "P" and company):
             continue
         if same and recv and s["claim_id"] == pcn and s["date"] <= recv:
             continue        # the claim the payer received (dated the day after, answered that day: answered_received)
@@ -2396,6 +2468,10 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
     # analysis read (save_span_837), so its rules read the feed as the run did (the review of 11 Dec 2026, L3: the copy's
     # drawer never asked to check EMA's claim history first where the server's did, note_of_answered_send)
     ctx["span_837"] = span_837(conn)
+    # how each second payer's payments reach the files (with a remittance or in EMA alone) and how long they take, measured
+    # once a run from EMA's postings (second_payer.save)
+    from . import second_payer
+    ctx["second_pay"] = second_payer.ways(conn)
     # guard A (remitwatch.settled): the owner's switches, and the days EMA posted a reason in bulk (no person's decision)
     from . import settled
     ctx["switches"] = settled.switches(conn)
@@ -2584,7 +2660,7 @@ def _evidence(fx: dict) -> list[dict]:
                 if work:
                     words = " and ".join(WORK_WORDS.get(x, x) for x in work)
                     out.append({"date": when, "kind": work[0], "kinds": work, "source": "ar", "dated_by": by, "confirmed": False,
-                                "wait_days": a.get("note_wait"),
+                                "wait_days": a.get("note_wait"), "note_by": a.get("note_by"),
                                 "text": f"A/R billing note about {words}" + dated
                                 + (f"; it says to allow {a['note_wait']} days" if a.get("note_wait") else "")})
                 if "no_appeal" in kinds or "write_off" in kinds:
@@ -2623,9 +2699,12 @@ def _evidence(fx: dict) -> list[dict]:
                             "set_on": set_on, "follow_up": str(a["follow_up"])[:10],
                             "text": f"EMA follow-up date set for {day(a['follow_up'])} (first on the A/R of {day(a.get('as_of'))})"})
     # the payer received a corrected or new claim for the same services after this item's remittance
+    first_place = refused_first(fx)
     for x in fx["r835"]["rows"]:
         if not x.get("received") or not after or x["status"] == "22":
             continue
+        if first_place and second_plan_answer(x) and _same_payer(row_group(x)[0], f.get("payer_group")):
+            continue            # the patient's second plan with the same company: no claim sent again (refused_first)
         # the payer received the claim again after this item's remittance (a payer reprocessing on its own keeps the first
         # received date): a corrected or new claim somebody sent. Another payer counts only when it processed the claim as
         # primary (a rebill to the payer that pays first); a second payer's processing (crossover, OA-23) is not that work
@@ -2633,6 +2712,12 @@ def _evidence(fx: dict) -> list[dict]:
             same = _same_payer(row_group(x)[0], f.get("payer_group"))
             if not same and x["status"] not in ("1", "4", "19"):
                 continue
+            # (a cut or a refusal over the claim's codes is the first payer's to change: what the visit's second payer says of the claim,
+            # whatever place its remittance names, is no answer to it: the read of 24 Dec 2026)
+            if not same and f.get("category") == "bundling" and not (x.get("paid") or 0):
+                from . import second_payer
+                if second_payer.answers_second(fx, x):
+                    continue
             who = f.get("payer_group") if same else row_group(x)[0]
             # traditional Medicare sent the claim on itself (a crossover): nobody rebilled it, and the words never say so
             xover = not same and _crossover(fx, x)
@@ -3183,9 +3268,13 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
         # the same payer under any group of its company (a Medicare Advantage product answered under the company's own
         # group, K7)
         return not groups or not group or any(same_company(group, g) for g in groups)
+    # a refusal given as the first payer is not answered by what the same company says as the second one (refused_first)
+    first_place = not only and refused_first(fx)
     out = []
     for x in fx["r835"]["rows"]:
         if (x["date"] or "") > since and ours(row_group(x)[0]):
+            if first_place and second_plan_answer(x) and same_company(row_group(x)[0], f.get("payer_group")):
+                continue
             out.append({"date": x["date"], "source": "835", "paid": x["paid"] or 0, "status": x["status"], "payer": x["payer"],
                         "group": row_group(x)[0], "kind": row_group(x)[1], "claim_key": x.get("claim_key"),
                         "codes": [f"{g}-{c}" for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE]})
@@ -3213,7 +3302,10 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
             # EMA's posting of a remittance whose 835 is on file repeats that 835's answer (posted days or weeks later)
             if p.get("in_835") and (p.get("trace_key") in tks or any(0 <= (_days(d, p["posted"]) or 99) <= 14 for d in days_835)):
                 continue
-            if p.get("role") not in (None, "", "primary") and not ours(p.get("group")):
+            # (a refusal given as the first payer: a posting of the plan EMA bills second, or of another plan of the company, is
+            # no answer to it. The refusing payer's own, under a name EMA's claim does not hold, is: its takeback)
+            if p.get("role") not in (None, "", "primary") and (not ours(p.get("group")) or (
+                    first_place and (p["role"] == "secondary" or p.get("group") != f.get("payer_group")))):
                 continue
             if only and not ours(p.get("group") or (_grp_kind(p["payer"])[0] if p["payer"] else None)):
                 continue            # the first payer's own later payment is no answer of the payer the claim was billed to (D1)
@@ -3449,7 +3541,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
       a Medicare reopening, one year from the remittance, where the fix can be clerical (medicare_reopening): a code or
           modifier, a diagnosis (a medical-necessity denial, C24), a remark naming a missing or invalid code (C59); never a
           medical-necessity decision made on the records or on Medicare's review of a claim it had paid (K6)
-      the first-filing limit of a claim no payer answered
+          (a claim Medicare returned as unprocessable has neither a dispute window nor a reopening: unprocessable)
+      the first-filing limit of a claim no payer answered, and, for one sent on time, the time to send it again with proof
+          of that send (codes.unanswered_until): none of the payer's own windows has started
     The item expires the day after the latest of them (no grace in the work queue). 'longer' on one of them: a longer window its
     rule names and the remittance cannot confirm (codes.longer_window). It is no window of the item and moves no date; decide
     marks an expired item with it."""
@@ -3502,7 +3596,8 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
         r = codes.appeal_rule(grp, kind, **facts)
         # a payer that takes no appeal of an ordinary denial (Kentucky Medicaid, 907 KAR 1:671) has no dispute window for it:
         # its corrected or new claim's limit is the window
-        no_appeal = bool(r.get("no_appeal")) and sig != "TAKEBACK"
+        # A claim traditional Medicare returned as unprocessable has none either: no determination was made (unprocessable)
+        no_appeal = (bool(r.get("no_appeal")) or unprocessable(f)) and sig != "TAKEBACK"
         start = first_denial(fx, r) if fx is not None else None
         start = start if start and start < str(pay)[:10] else pay
         # the claim sent again and denied again by a payer whose window runs from each remittance: from that answer, by the
@@ -3549,13 +3644,25 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
                 out.append({"what": "the corrected-claim limit", "date": d, "basis": cr["label"], "process": "corrected", "own": False,
                             **named(cr, pay)})
         if medicare_reopening(f, fx):
-            out.append({"what": "a Medicare reopening", "date": _add(pay, REOPENING_DAYS), "process": "reopening", "own": False,
-                        "basis": "Medicare reopening of a clerical error, within one year of the remittance (42 CFR 405.980)"})
+            # the year runs from the answer of the claim that is reopened: a modifier that belongs on the day's other claim is asked
+            # for there (24 Dec 2026)
+            other = None
+            if sig == "BUNDLED_IN_PART":
+                other = part_cut.reopened_from(f)
+            out.append({"what": "a Medicare reopening", "date": _add(other or pay, REOPENING_DAYS), "process": "reopening", "own": False,
+                        "basis": "Medicare reopening of a clerical error, within one year of the remittance (42 CFR 405.980)"
+                                 + (f". The claim to reopen is the other one, answered on {day(other)}" if other else "")})
     if sig in CLAIM_SIGNALS and f.get("service_date"):
         r = codes.filing_rule(grp, kind, **facts)
         d = _later(codes.window_end(f["service_date"], r), codes.legal_deadline(f["service_date"], r)) or _add(f["service_date"], r["days"])
         out.append({"what": "the first-filing limit", "date": d, "basis": r["label"], "process": "first_filing", "own": False,
                     **named(r, f["service_date"])})
+        if sig == "NO_ANSWER" and _ev(f).get("file_by") and not _ev(f).get("never_reached"):
+            # it went out on time, by a send on file (detect._open_claim_dates keeps 'file_by' for no other claim), and reached
+            # the payer as far as anyone knows
+            d = codes.unanswered_until(f["service_date"], codes.appeal_rule(grp, kind, **facts))
+            if d:
+                out.append({"what": codes.UNANSWERED_WHAT, "date": d, "basis": codes.UNANSWERED_BASIS, "process": "first_filing", "own": False})
     seen, uniq = set(), []
     for w in sorted((w for w in out if w.get("date")), key=lambda w: (w["date"], not w["own"])):
         if (w["what"], w["date"]) not in seen:
@@ -3747,14 +3854,24 @@ def post_payment_review(fx: dict | None) -> bool:
                and _same_payer(row_group(x)[0], grp) for x in fx["r835"]["rows"])
 
 
+def unprocessable(f: dict) -> bool:
+    """Whether the item is a claim traditional Medicare returned as unprocessable, dated by its new claim's limit (detection
+    reads MA130 on the line and on its claim: codes.CORRECTED_RULES). Medicare made no determination on such a claim (42 CFR
+    405.926(s)): there is nothing to redetermine or reopen, only a new claim within a year of the service. The read of 24
+    Dec 2026: a service refused that way seven times stood in Work now two months past that year, under a dispute window
+    it never had."""
+    return f.get("payer_kind") == "medicare" and "MA130" in str(f.get("deadline_basis") or "")
+
+
 def medicare_reopening(f: dict, fx: dict | None = None) -> bool:
     """Whether a Medicare reopening of a clerical error (42 CFR 405.980, a year from the remittance) can fix the item: a code
     or modifier (MEDICARE_CLERICAL_SIGNALS, the claim-level CARCs), a remark naming a missing or invalid code or diagnosis
     (CLERICAL_RARCS, C59), and a medical-necessity denial whose cause can be a wrong diagnosis (C24). Never a medical-
     necessity denial decided on the records (RECORDS_REVIEW_RARCS, RECORDS_REVIEW_CARCS) or on Medicare's review of a claim
-    it had paid (post_payment_review): a reopening takes no records, so only the redetermination fits those (K6)."""
+    it had paid (post_payment_review): a reopening takes no records, so only the redetermination fits those (K6). Never a
+    claim Medicare returned as unprocessable (unprocessable): it is corrected by a new claim alone."""
     from . import codes
-    if f.get("payer_kind") != "medicare":
+    if f.get("payer_kind") != "medicare" or unprocessable(f):
         return False
     sig, carc = f.get("signal") or "", str(f.get("carc") or "")
     rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
@@ -4114,6 +4231,288 @@ def _taken_note(rows: list[dict]) -> str:
     return f"; {x['payer'] or 'the payer'} took {usd(min(x['taken'], abs(x['paid'] or 0)))} of it back later, worked {where}"
 
 
+def as_second_payer(fx: dict) -> bool:
+    """The item's own answer was given as the second payer: detection sized it as the share the first payer left (DN7), its
+    claim status says so (2, 3, 20, 21), it was worked out after another payer's (CARC 22 or 23), or EMA holds the payer as
+    the claim's second and another as its first."""
+    f = fx["item"]
+    if isinstance(_ev(f).get("second_share"), dict):
+        return True
+    if any(x["status"] in SECOND_STATUS or _after_other_payer(x) for x in own_rows(fx) if x["status"] != "22"):
+        return True
+    denier = f.get("payer_group") or _grp_kind(f.get("payer_name"))[0]
+    name = str(f.get("payer_name") or "").strip().lower()
+
+    def mine(who: Any) -> bool:
+        return (bool(name) and str(who or "").strip().lower() == name) or _same_payer(_grp_kind(who)[0], denier)
+    lines = [ln for ln in fx["ema"]["lines"] if ln.get("primary_payer") and ln.get("secondary_payer")]
+    return bool(lines) and all(not mine(ln["primary_payer"]) and mine(ln["secondary_payer"]) for ln in lines)
+
+
+def charged_once(fx: dict) -> bool:
+    """EMA charged the item's service once that day: one line of it, whose charge is the item's own line's, on no more units.
+    The practice did it once, so another 835 line of the code on the bill is the same service sent again, whatever its line
+    control number (the read of 24 Dec 2026: a pathology slide sent twice in two days, both paid and the second payment taken
+    back, stood in Work now as the claim's other slide)."""
+    own = [x for x in own_rows(fx) if x.get("line_key") and x["status"] != "22"]
+    lines = fx["ema"]["lines"]
+    if len(own) != 1 or len(lines) != 1 or not (own[0].get("charge") or 0):
+        return False
+    units, mine = lines[0].get("units"), abs(own[0].get("ounits") or own[0].get("units") or 1)
+    return (lines[0].get("charges") or 0) == abs(own[0]["charge"]) and (units is None or 0 < units <= mine)
+
+
+def other_line(fx: dict, x: dict) -> bool | None:
+    """Whether an 835 line of the item's code and day is another line than the item's own: True when it is on the item's own
+    claim beside it, or both carry a line control number (EMA keeps it across submissions) and they differ; False when it
+    is the item's own line, or the code is on the bill once that day (code_once); None when nothing says which of the code's
+    lines it answers."""
+    own = own_rows(fx)
+    if not own:
+        return False if code_once(fx) else None
+    if any(x is y or (x.get("line_key") and x.get("line_key") == y.get("line_key")) for y in own):
+        return False
+    lcns = {y.get("lcn") for y in own if y.get("lcn")}
+    if lcns and x.get("lcn") in lcns and x.get("pcn") == own[0].get("pcn"):
+        return False
+    if x.get("claim_key") == own[0].get("claim_key"):
+        return True
+    if code_once(fx):
+        return False
+    return True if lcns and x.get("lcn") else None
+
+
+def ema_money(fx: dict) -> list[dict]:
+    """Each insurance payment EMA posted on the item's lines, and what it is for the item's denial by the remittances on
+    file: [{'kind', 'cents', 'payer', 'group', 'posted', 'check_tail', 'date', 'n'}] ('n': the payment's place in
+    fx['ema']['pays']), kept on fx for the run. The kinds:
+    'back': the payer took it back since (it reversed that answer, or a recoupment the 835s name took it): nothing is paid;
+    'sister': its remittance paid another line of the same code that day, and not the item's own (EMA keeps one line for a
+    claim's code and day, so the two show as one);
+    'misposted': its remittance is on file, brought at least this money, and paid nothing on this service: EMA holds the
+    money on the wrong line;
+    'own': the item's payer's own payment of this very line on another answer;
+    'next': the second payer's part, beside the first payer's denial;
+    'first': the first payer's payment, beside the second payer's denial of what it left;
+    'unknown': no remittance on file carries it, the one of its number brought less (a refusal's own $0 remittance: it cannot
+    be where the money came from), or nothing says which line it paid: only a person can tell (settled_in_ema's question).
+    The read of the first 200 rows of the billers' list (24 Dec 2026): 33 items asked a biller to 'find which payer paid' a
+    line whose every payment was on a remittance RemitWatch holds."""
+    if "_ema_money" in fx:
+        return fx["_ema_money"]
+    f = fx["item"]
+    out: list[dict] = []
+    fx["_ema_money"] = out
+    denier = f.get("payer_group") or _grp_kind(f.get("payer_name"))[0]
+    second, beside = as_second_payer(fx), _refused_beside(fx, _ema_line_totals(fx))
+    bill = fx["r835"].get("bill_rows") or fx["r835"]["rows"]
+    from .settled import same_company
+    for n, p in enumerate(fx["ema"]["pays"]):
+        cents = int(p.get("cents") or 0)
+        if cents <= 0:
+            continue
+        group = p.get("group") or _grp_kind(p.get("payer"))[0]
+        same = _same_payer(group, denier)
+        m = {"n": n, "cents": cents, "payer": p.get("payer") or "", "group": group, "posted": p.get("posted"),
+             "check_tail": p.get("check_tail"), "date": None, "in_835": bool(p.get("in_835"))}
+        t = _ema_pay_taken(fx, p)
+        back = min(cents, t["gone"] + t["listed"])
+        if back > 0:
+            if t["rows"]:
+                m["payer"] = m["group"] = row_group(t["rows"][0])[0]
+            out.append(dict(m, kind="back", cents=back, date=t["date"], back_on=_taken_on(fx, p, t["rows"])))
+            cents -= back
+            if cents <= 0:
+                continue
+            m["cents"] = cents
+        remit = [x for x in bill if x.get("line_key") and x["status"] != "22"
+                 and ((p.get("trace_key") and x.get("tk") == p["trace_key"])
+                      or (p.get("check") and x.get("trace") and _same_check(p["check"], x["trace"])))]
+
+        def of_line(x: dict, p: dict = p) -> bool:
+            return p.get("cpt") in (x["code"], x["ocode"]) and (not p.get("svc") or not x["svc"] or str(x["svc"])[:10] == str(p["svc"])[:10])
+        if not remit:
+            # no remittance of that check number: the company's one remittance that paid this service exactly the amount EMA
+            # posted is the one it posts (a check EMA keyed another way, or under the company's other plan)
+            by: dict[Any, list[dict]] = {}
+            for x in bill:
+                if x.get("line_key") and x["status"] != "22" and of_line(x) and same_company(row_group(x)[0], group):
+                    by.setdefault(x.get("tk"), []).append(x)
+            fits = [xs for xs in by.values() if sum(x["paid"] or 0 for x in xs) == cents]
+            remit = fits[0] if len(fits) == 1 else []
+        svc = [x for x in remit if of_line(x)]
+        paid = [x for x in svc if (x["paid"] or 0) > 0]
+        m["date"] = min((x["date"] or "" for x in remit), default="") or None
+        if remit:
+            # the remittance's own payer: EMA may hold the check under the company's other plan
+            m["payer"] = m["group"] = row_group((paid or svc or remit)[0])[0]
+            same = _same_payer(m["group"], denier)
+        if remit and not paid:
+            brought = p.get("trace_cents")
+            if brought is not None and brought < cents:
+                out.append(dict(m, kind="unknown", payer=p.get("payer") or "", group=group, date=None))
+            else:
+                out.append(dict(m, kind="misposted"))
+            continue
+        if not same:
+            # another payer's money: its part as second payer never answers the first payer's denial, and the first payer's
+            # payment never answers the second payer's denial of what it left
+            as_next = any(x["status"] in SECOND_STATUS or _after_other_payer(x) for x in paid) if paid else p.get("role") == "secondary"
+            first = second or _paid_first(fx, m)
+            kind = "first" if first and not as_next else "next" if as_next and not second else "unknown"
+        elif not paid:
+            # EMA names its payer, the item's own, and no remittance on file does: a part payment of the line (under what a
+            # payment needs to settle the item) says who paid and what; more than that may have settled it, so a person looks
+            kind = "own" if beside or (code_once(fx) and cents < _threshold(f)) else "unknown"
+        else:
+            says = [other_line(fx, x) for x in paid]
+            kind = "own" if any(v is False for v in says) else "sister" if all(says) else "unknown"
+        out.append(dict(m, kind=kind))
+    return out
+
+
+def _paid_first(fx: dict, m: dict) -> bool:
+    """A payment on the item's lines by the payer EMA names first on them, posted before the item's own payer (another company)
+    refused: the item is a later payer's refusal of what that payment left, whatever name EMA gives the later payer. A payment
+    after the refusal may be the claim billed again to the right payer (paid_proof), so it says nothing here."""
+    from .settled import same_company
+    f = fx["item"]
+    lines, day_ = fx["ema"]["lines"], f.get("payment_date") or ""
+    return bool(lines) and bool(m.get("posted")) and bool(day_) and str(m["posted"])[:10] < str(day_)[:10] and all(
+        ln.get("primary_payer") and same_company(_grp_kind(ln["primary_payer"])[0], m["group"])
+        and not same_company(_grp_kind(ln["primary_payer"])[0], f.get("payer_group") or _grp_kind(f.get("payer_name"))[0]) for ln in lines)
+
+
+def _refused_beside(fx: dict, tot: dict) -> bool:
+    """A denial known to EMA alone whose refused money still stands on the line as that denial, beside what was paid: the
+    charge is the payments, the reductions, the refused part and what is open, to the cent. So nothing paid on the line paid
+    the refused part, and which payer paid the rest is no question."""
+    f = fx["item"]
+    if f.get("signal") != "EMA_DENIED" or tot["several"]:
+        return False
+    carc = str(f.get("carc") or "")
+    refused = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in fx["ema"]["reasons"]
+                  if str(z.get("code") or "") == carc and z.get("grp") not in ("", "PR", None))
+    whole = tot["ins_paid"] + tot["contractual"] + tot["noncontractual"] + tot["pat_paid"] + tot["pat_adj"] + tot["balance"]
+    return tot["charges"] == whole and refused > 0 and refused >= (f.get("shortfall_cents") or 0)
+
+
+def paid_before_open(fx: dict) -> bool:
+    """Whether 'EMA shows the line paid before this denial' is still a person's question: yes, unless the remittances say that
+    the money was no payment of this denial (ema_money: taken back since, the code's other line's, on the wrong line, another
+    payer's part)."""
+    if (fx.get("outcome") or {}).get("outcome") != "paid_before" or _refused_beside(fx, _ema_line_totals(fx)):
+        return False
+    got = ema_money(fx)
+    return not got or any(m["kind"] in ("unknown", "own") for m in got)
+
+
+def _taken_on(fx: dict, p: dict, rows: list[dict]) -> str | None:
+    """The day the payer took a payment EMA posted back, when one day says so: its reversal's, else the newest recoupment
+    the 835s name for the claim after it; None when none is dated."""
+    keys = {x.get("reversed_by") for x in rows if x.get("reversed_by")}
+    days = {str(x["date"])[:10] for x in fx["r835"]["rows"] if keys and x.get("date") and (x.get("line_key") in keys or x.get("claim_key") in keys)}
+    if len(days) == 1:
+        return days.pop()
+    since = min((str(x["date"])[:10] for x in rows if x.get("date")), default=str(p.get("posted") or "")[:10])
+    pcns = {x.get("pcn") for x in rows}
+    took = [str(q["date"])[:10] for q in fx["r835"].get("plb") or [] if q.get("reason") in TAKEBACK_REASONS and (q.get("cents") or 0) > 0
+            and str(q.get("date") or "")[:10] >= since and (not pcns or q.get("claim_id") in pcns)]
+    return max(took) if took else None
+
+
+def unexplained_money(fx: dict, tot: dict | None = None) -> tuple[int, list[dict]]:
+    """What of the insurance money on the item's EMA lines no remittance on file explains (ema_money's 'unknown'), net of
+    what EMA posted back, and the payments it is. EMA's own postings of a takeback come off the money taken back first. A
+    total of EMA's with no payment behind it (an older report's line) is unexplained too."""
+    tot = tot or _ema_line_totals(fx)
+    got = ema_money(fx)
+    unknown = [m for m in got if m["kind"] == "unknown"]
+    back = sum(m["cents"] for m in got if m["kind"] == "back")
+    listed = sum(int(p.get("cents") or 0) for p in fx["ema"]["pays"])
+    minus = sum(-int(p.get("cents") or 0) for p in fx["ema"]["pays"] if int(p.get("cents") or 0) < 0)
+    net = sum(m["cents"] for m in unknown) - max(0, minus - back) + max(0, tot["ins_paid"] - listed)
+    return max(0, net), unknown
+
+
+def takeback_not_posted(fx: dict, share: dict) -> dict | None:
+    """The payment of the item's payer that the payer took back since (ema_money 'back') and EMA still shows on a line it has
+    closed: {'cents', 'on'}. EMA then bills nobody, so what the payer put on the patient is billed only once the takeback is
+    posted. None when EMA already shows the patient's part open or paid."""
+    tot = _ema_line_totals(fx)
+    if not tot["n"] or tot["balance"] + tot["pat_paid"] + 100 >= int(share.get("cents") or 0):
+        return None
+    ms = [m for m in ema_money(fx) if m["kind"] == "back"]
+    if not ms:
+        return None
+    days = {m.get("back_on") for m in ms}
+    return {"cents": sum(m["cents"] for m in ms), "on": next(iter(days)) if len(days) == 1 else None}
+
+
+def ema_money_words(fx: dict) -> str:
+    """What the insurance money EMA shows on an unpaid line is, in one short sentence for a biller, or '' when EMA shows none
+    or the remittances do not say (ema_money): without it, a line with a payment and $0 open in EMA reads as paid."""
+    f = fx["item"]
+    code = f.get("procedure_code") or "code"
+    by: dict[str, list[dict]] = {}
+    for m in ema_money(fx):
+        by.setdefault(m["kind"], []).append(m)
+    said: list[tuple[int, str]] = []
+    for kind, ms in by.items():
+        cents = sum(m["cents"] for m in ms)
+        who = " and ".join(sorted({m["payer"] or m["group"] or "the payer" for m in ms}))
+        on = sorted({str(m["date"] or m["posted"] or "")[:10] for m in ms} - {""})
+        when = f" on {day(on[0])}" if len(on) == 1 else ""
+        if kind == "sister":
+            said.append((cents, f"the {usd(cents)} EMA shows on it paid the other {code} of that day, not this one"))
+        elif kind == "misposted":
+            said.append((cents, f"the {usd(cents)} EMA shows on it is from {who}'s check{when}, which paid nothing on this service: "
+                                "move it to its own line in EMA"))
+        elif kind == "back":
+            took = {m.get("back_on") for m in ms}
+            since = f" on {day(next(iter(took)))}" if len(took) == 1 and None not in took else " since"
+            said.append((cents, f"{who} paid {usd(cents)}{when} and took it back{since}"))
+        elif kind == "own":
+            said.append((cents, f"{who} paid {usd(cents)} of it{when}"))
+        elif kind == "next":
+            said.append((cents, f"the {usd(cents)} EMA shows on it is {who}'s part as second payer"))
+        elif kind == "first":
+            said.append((cents, f"{who} paid its {usd(cents)} as first payer, and this is the part it left"))
+    return "; ".join(t for _c, t in sorted(said, key=lambda z: -z[0])[:2])
+
+
+TO_PATIENT_CARC = "100"                                     # payment made to the patient, the insured or the responsible party
+
+
+def _paid_to_patient(fx: dict, answers: list[dict], tot: dict, others: Sequence[dict] = ()) -> dict | None:
+    """The denying payer's later standing answers of the item's line that sent its payment to the patient (reason 100), which
+    with what it paid the practice and the patient's own share reach what the service brings: the payer has paid it, and the
+    patient holds the practice's money. Settled (moved_to_patient) where EMA's line is closed on the patient's payment of at
+    least the payer's part sent to them; else the patient is billed what they were sent and their share (moved_to_patient_open), less
+    what the next payer has paid of that share since (`others`: the other payers' standing answers of the line; the read of 24 Dec 2026).
+    None when the answers sent the patient nothing, or too little."""
+    x = max((y for y in answers if any(c == TO_PATIENT_CARC and a > 0 for _g, c, a in y["adj"])),
+            key=lambda y: (y["date"] or "", y.get("line_key") or ""), default=None)
+    if x is None:
+        return None
+    sent = sum(a for _g, c, a in x["adj"] if c == TO_PATIENT_CARC and a > 0)
+    share, need = _share_left(x), int(fx["item"].get("expected_cents") or 0)
+    if need > 0 and (sent + share + (x["paid"] or 0)) * 5 < need * 4:
+        return None
+    text = (f"{row_group(x)[0]} answered it again on {day(x['date'])} and sent its {usd(sent)} to the patient"
+            + (f", whose own share is {usd(share)}" if share else ""))
+    next_paid = [y for y in others if (y["paid"] or 0) > 0 and (y["date"] or "") >= (x["date"] or "")]
+    if share and next_paid:
+        had = min(share, sum(y["paid"] for y in next_paid))
+        share -= had
+        text += f"; {row_group(next_paid[-1])[0]} has paid " + ("it" if not share else f"{usd(had)} of it")
+    base = {"cents": 0, "date": x["date"], "payer": x["payer"], "check_tail": x["check_tail"], "source": "835", "patient_cents": sent + share}
+    if tot["n"] and not tot["several"] and tot["balance"] <= 0 and tot["pat_paid"] + tot["pat_adj"] + 100 >= sent:
+        return dict(base, rule="moved_to_patient", text=f"{text}; EMA shows {usd(tot['pat_paid'])} paid by the patient and the line closed")
+    left = tot["balance"] if tot["n"] and not tot["several"] and tot["balance"] > 0 else max(0, sent + share - (tot["pat_paid"] if tot["n"] else 0))
+    return dict(base, rule="moved_to_patient_open", patient_open=left, text=text)
+
+
 def paid_proof(fx: dict) -> dict | None:
     """Proof the item's money arrived or was settled, or None: {'rule', 'cents', 'date', 'payer', 'text', 'source',
     'watch'}. In order: a later EMA payment no 835 carries (same payer, or another payer when EMA shows the line
@@ -4137,7 +4536,7 @@ def paid_proof(fx: dict) -> dict | None:
     # the later EMA payments this branch and the next count, less what the payer took back of each since on the 835s (EMA
     # posts the payment and seldom the recoupment: a payment recouped since pays nothing, m1-fx-ledger-5)
     later_gone, later_rows = 0, []
-    if oc in ("paid_after", "paid_after_other"):
+    if oc in ("paid_after", "paid_after_other", "paid_after_partial"):
         for p in fx["ema"]["pays"]:
             if (p["posted"] or "") > mine and (p["cents"] or 0) > 0:
                 t = _ema_pay_taken(fx, p)
@@ -4150,6 +4549,19 @@ def paid_proof(fx: dict) -> dict | None:
                 "text": f"Paid later: {usd(net)} by {fp.get('payer') or 'the payer'} on a check with no 835 "
                         f"({day(fp.get('date'))}" + (f", check ending {fp['check_tail']})" if fp.get("check_tail") else ")")
                         + _taken_note(later_rows)}
+    # the same payer's later check with no 835, small because the rest is the patient's (a copay), and the patient paid it: the
+    # two together reach what a later payment on an 835 needs with the patient's part (80%, as detect.later_payment), and EMA's
+    # line is closed on them. The read of 24 Dec 2026: $14.99 and a $50.00 copay for a visit worth $60.00 stood in Work now
+    if (oc in ("paid_after", "paid_after_partial") and cat in ("denial", "bundling") and tot["n"] and not tot["several"]
+            and tot["balance"] <= 0 < tot["pat_paid"]):
+        net, need = (o.get("paid_after_same") or 0) - later_gone, int(f.get("expected_cents") or 0)
+        if net > 0 and need > 0 and code_once(fx) and (net + tot["pat_paid"]) * 5 >= need * 4:
+            return {"rule": "paid_later_ema", "cents": net, "date": fp.get("date"), "payer": fp.get("payer"),
+                    "check_tail": fp.get("check_tail"), "source": "production",
+                    "text": f"Paid later: {usd(net)} by {fp.get('payer') or 'the payer'} on a check with no 835 ({day(fp.get('date'))}"
+                            + (f", check ending {fp['check_tail']})" if fp.get("check_tail") else ")")
+                            + f" and {usd(tot['pat_paid'])} by the patient, of the {usd(need)} this service usually brings; EMA shows the "
+                            "line closed" + _taken_note(later_rows)}
     # another payer's later payment settles the line only when it paid as a payer that pays first (rebilled to the right
     # one); the second payer on file paying its share (the coinsurance) leaves the primary's denial standing. A short payment
     # is paid by the first payer already, so another payer's money settles it only where all of EMA's money on the line
@@ -4354,6 +4766,13 @@ def paid_proof(fx: dict) -> dict | None:
                 return {"rule": "paid_later_835", "cents": paid, "date": x["date"], "payer": x["payer"], "check_tail": x["check_tail"],
                         "source": "835", "text": f"Paid on a later remittance: {usd(paid)} by {x['payer']} on {day(x['date'])} "
                                                  f"(check ending {x['check_tail']})" + _taken_note(prim)}
+    # the payer answered the line again and sent its payment to the patient (reason 100, "payment made to the patient"): the
+    # practice's money is with the patient
+    if cat in ("denial", "bundling"):
+        got = _paid_to_patient(fx, [x for x in stand if (x["date"] or "") > after and _same_payer(row_group(x)[0], denier) and same_line(x)], tot,
+                               [x for x in stand if not _same_payer(row_group(x)[0], denier) and same_line(x)])
+        if got:
+            return got
     # paid under another claim id (the corrected claim) on a check EMA posted to this service's own line, at the payer's rate
     # for the item (the owner's order of 8 Dec 2026). Short of that rate it is no proof: _decide keeps the rest listed
     if cat in ("denial", "bundling"):
@@ -4426,6 +4845,7 @@ def paid_proof(fx: dict) -> dict | None:
             x = max(before, key=lambda r: r["date"] or "")
             same = _same_payer(row_group(x)[0], denier)
             settled = not tot["n"] or tot["balance"] <= 0
+            from . import second_payer
             # another plan's answer owes nothing only when it processed the claim as primary after another plan paid as
             # primary (two plans each taking itself for primary: the right one paid); a second payer's denial of the
             # coinsurance after the primary paid can still be owed. A payment processed after another payer's (CARC 22 or
@@ -4433,8 +4853,9 @@ def paid_proof(fx: dict) -> dict | None:
             if not same and settled and as_primary and x["status"] in ("1", "19") and not _after_other_payer(x):
                 return {"rule": "paid_before_other_payer", "cents": x["paid"], "date": x["date"], "payer": x["payer"],
                         "check_tail": x["check_tail"], "source": "835",
-                        "text": f"Already paid: {usd(x['paid'])} by {x['payer']} on {day(x['date'])}, before this denial; the "
-                                f"{denier} denial is another plan's answer and owes nothing" + _taken_note([x])}
+                        "text": f"Already paid: {usd(x['paid'])} by {x['payer']} on {day(x['date'])}, before this denial; "
+                                + (second_payer.allows_less(fx, own, x) or f"the {denier} denial is another plan's answer and owes nothing")
+                                + _taken_note([x])}
             # a payment whose takeback is worked on an item of its own: EMA's open balance may be that takeback, posted (the
             # restatement of the payment is not the takeback's work: fx-ledger-r1-1)
             listed_back = bool(x.get("taken_listed")) and tot["balance"] <= min(x.get("taken") or 0, x["paid"] or 0)
@@ -4454,7 +4875,7 @@ def paid_proof(fx: dict) -> dict | None:
             # code is on the claim once; a second unit or lesion billed on its own line is never closed by the first one's
             # payment
             twin = [y for y in before if _same_payer(row_group(y)[0], denier)
-                    and ((lcns and y.get("lcn") in lcns) or (not lcns and not y.get("lcn") and once))]
+                    and ((lcns and y.get("lcn") in lcns) or (not lcns and not y.get("lcn") and once) or (once and charged_once(fx)))]
             x = max(twin, key=lambda r: r["date"] or "") if twin else x
             # (never for a second payer's denial of the share the first payer left, DN7: what it had paid of the share by then is
             # under half of it, and the item is sized at what that payment left)
@@ -4480,8 +4901,15 @@ def paid_proof(fx: dict) -> dict | None:
                     named += t["rows"]
             posted_back = sum(-(p["cents"] or 0) for p in fx["ema"]["pays"] if (p["cents"] or 0) < 0)
             left = o["paid_before"] - max(0, gone - posted_back)
+            if gone and left > 0:
+                # the first payer's payment is gone, and what stands of EMA's money is the second payer's part beside it: that part
+                # never paid the service (ema_money)
+                left -= min(left, sum(m["cents"] for m in ema_money(fx) if m["kind"] == "next"))
             same = _same_payer(_grp_kind(pb.get("payer"))[0], denier) if pb.get("payer") else True
-            if left > 0 and (not same or carc in DUP_CARCS or replacement):
+            # a second payer's refusal of the share is no other plan's answer: what the first payer paid does not pay it (the
+            # read of 24 Dec 2026). Medicaid as the last payer pays only up to its own price, below what was paid: closed as before
+            share_owed = not same and not as_primary and f.get("payer_kind") != "medicaid"
+            if left > 0 and not share_owed and (not same or carc in DUP_CARCS or replacement):
                 return {"rule": "paid_before_other_payer" if not same else "paid_before_duplicate", "cents": left,
                         "date": pb.get("date"), "payer": pb.get("payer"), "check_tail": pb.get("check_tail"), "source": "production",
                         "watch": same,
@@ -5388,8 +5816,9 @@ def patient_denial(f: dict) -> bool:
     PR-49 or PR-204 (never CO-147, a contractual reason, and never the patient's cost share)."""
     group = str(f.get("carc_group") or _ev(f).get("carc_group") or "").upper()
     carc = str(f.get("carc") or "")
-    if (f.get("signal") or "") == "CLAIM_DENIED_UNPAID" and group == "PR" and carc and carc not in PATIENT_SHARE:
-        # K11: a claim-level answer that put every line on the patient (PR-200 a lapse in coverage, PR-242, PR-27): rule 8
+    if (f.get("signal") or "") == "CLAIM_DENIED_UNPAID" and group == "PR" and carc and carc not in PATIENT_SHARE | {"227"}:
+        # K11: a claim-level answer that put every line on the patient (PR-200 a lapse in coverage, PR-242, PR-27): rule 8. Not
+        # PR-227: the plan waits for the patient's answer to its question, and pays once it has it (the read of 24 Dec 2026)
         return True
     if (f.get("signal") or "") not in PATIENT_DENIAL_SIGNALS or carc not in PATIENT_DENIAL_CODES:
         return False
@@ -6032,11 +6461,29 @@ def paid_on_patient_side(fx: dict) -> dict | None:
     return {"text": text, "rows": rows, "proof": proof, "credit": credit, "paid": pp, "charge": ch, "adjusted": pa, "what": what}
 
 
+def settled_question(se: dict) -> str:
+    """The basis of a line EMA shows settled with money no remittance on file explains (settled_in_ema): the payment, who made
+    it, the day and the check's end, and what a person has to tell. A line with only a total in EMA names what it has."""
+    who = se.get("who") or []
+    tail_ = f"; the patient paid {usd(se['pat'])}" if se.get("pat") else ""
+    if not who:
+        return (f"EMA shows this line settled: insurance paid {usd(se['ins'])}, the patient paid {usd(se['pat'])}, {usd(se['open'])} "
+                "open: find which payer paid and whether it settles this service")
+    said = " and ".join(f"{usd(m['cents'])} from {m['payer'] or 'an insurer'} on {day(m['posted'])}"
+                        + (f" (check ending {m['check_tail']})" if m.get("check_tail") else "") for m in who[:2])
+    more = f" and {len(who) - 2} more" if len(who) > 2 else ""
+    return (f"EMA shows this line settled with {said}{more}, and no remittance on file says what it paid{tail_}: look at that payment in "
+            "EMA. If it paid this service, close this as Paid; if not, work the denial")
+
+
 def settled_in_ema(fx: dict) -> dict | None:
     """A denial that EMA shows settled with money on the line, while the denying payer paid nothing on its 835 and no rule
     proves who paid: {'kind': 'insurer' (insurance money: find which payer paid), 'patient_pr' (the patient paid a share
     the payer put on the patient), 'patient_co' (the patient paid what the payer put on the practice: refund or appeal),
-    'ins', 'pat', 'open', 'group'}, else None. EMA's line, never its claim status (C02, H6)."""
+    'ins', 'pat', 'open', 'group'}, else None. EMA's line, never its claim status (C02, H6). Insurance money whose payer and
+    line the remittances on file give (ema_money: it paid the other line of the code, the payer took it back, it is another
+    payer's part, EMA holds it on the wrong line) is no question: the denial is worked, with those words (ema_money_words).
+    'who': the payments nobody can tell, for the question's words."""
     f = fx["item"]
     if f.get("category") not in ("denial", "bundling") or f.get("signal") in OWN_RULES or str(f.get("carc") or "") in COB_CARCS:
         return None             # a coordination-of-benefits denial is a task to find the first payer, whatever EMA shows
@@ -6063,9 +6510,19 @@ def settled_in_ema(fx: dict) -> dict | None:
         # what the patient paid is off the item already, so only another insurer's money may have settled the share
         tot = dict(tot, ins_paid=tot["ins_paid"] - sum(p["cents"] or 0 for p in fx["ema"]["pays"]
                                                        if _same_payer(p.get("group"), share.get("first_payer"))))
-        return dict(out, kind="insurer") if tot["ins_paid"] > 0 else None
     if tot["ins_paid"] > 0:
-        return dict(out, kind="insurer")
+        if _refused_beside(fx, tot):
+            return None
+        loose, who = unexplained_money(fx)
+        if loose > 0:
+            return dict(out, kind="insurer", loose=min(loose, tot["ins_paid"]),
+                        who=[{k: m.get(k) for k in ("payer", "cents", "posted", "check_tail", "in_835")} for m in who])
+        if any(m["kind"] in ("sister", "own", "first") for m in ema_money(fx)):
+            # the money is the code's other line's, or the line's own part payment, or the first payer's: what the patient paid
+            # is their part of that, never of the denied money
+            return None
+    if isinstance(share, dict):
+        return None
     owed = _owed(f, fx)
     if f.get("signal") in CLAIM_SIGNALS and not f.get("carc") and not own_rows(fx):
         # no payer's answer is on file (a claim no payer answered, or one that never reached the payer): no denial put
@@ -6075,6 +6532,13 @@ def settled_in_ema(fx: dict) -> dict | None:
         # Less than that leaves the payer's share unanswered: the claim is chased as never answered
         if not tot["several"] and tot["pat_paid"] > 0 and tot["pat_paid"] + 100 >= owed:
             return dict(out, kind="patient_paid", why="no_answer")
+        zero, part = _ev(f).get("ema_bare_zero"), tot["pat_paid"] + tot["pat_adj"]
+        if (isinstance(zero, dict) and not tot["several"] and tot["balance"] == 0 and part > 0 and abs(part - owed) <= 100
+                and all("PAID" in str(ln.get("status") or "").upper() for ln in fx["ema"]["lines"])):
+            # the payer's $0 answer is posted in EMA (no remittance on file carries it), and what the line left on the patient,
+            # paid or taken off their balance, is the payer's own price to the dollar, with nothing open and EMA's status
+            # Resolved/Paid: the plan put its price on the patient, and that was settled (the hand read of 24 Dec 2026)
+            return dict(out, kind="patient_paid", why="zero_posted", adj=tot["pat_adj"], zero=zero)
         return None
     if not tot["several"] and tot["pat_paid"] > 0 and (tot["pat_paid"] * 2 >= owed or (adjusted and tot["pat_paid"] + tot["pat_adj"] >= owed)):
         # the patient's payment is the patient's share when a later answer of the line put it on the patient (the payer
@@ -6224,8 +6688,11 @@ def qmb_share(fx: dict) -> dict | None:
     the deductible had cut the size by the deductible's part). None when no such line, when another payer paid on them (a
     second payer may cover the patient's share), or when the payer paid all it allowed less them."""
     f = fx["item"]
-    if f.get("category") not in ("denial", "bundling") or f.get("payer_kind") not in ("medicare", "medicare_advantage") \
-            or int(f.get("paid_cents") or 0) > 0:
+    if f.get("payer_kind") not in ("medicare", "medicare_advantage"):
+        return None
+    if f.get("category") in ("underpayment", "downcoding"):
+        return _qmb_short(fx)
+    if f.get("category") not in ("denial", "bundling") or int(f.get("paid_cents") or 0) > 0:
         return None
     base = int(f.get("expected_cents") or 0) or int(f.get("shortfall_cents") or 0)
     own = own_rows(fx)
@@ -6242,20 +6709,55 @@ def qmb_share(fx: dict) -> dict | None:
            and not _same_payer(row_group(x)[0], f.get("payer_group")) for x in bill):
         return None             # another payer paid on those services: the patient's share may be covered as second payer
 
-    def allowed_of(x: dict) -> int:
-        # a deductible or a copay on the paid line is taken once (QMB_ONCE_PR): never part of the share the payer keeps
-        once = sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" and str(c) in QMB_ONCE_PR)
-        if x.get("allowed"):
-            return int(x["allowed"]) - once
-        # the allowed amount from the answer itself: the payment, the patient's share and the sequestration
-        return int(x.get("paid") or 0) + sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" or (g == "CO" and c == "253")) - once
-    paid = sum(int(x.get("paid") or 0) for x in qmb)
-    allowed = sum(allowed_of(x) for x in qmb)
-    if allowed <= 0 or paid >= allowed:
+    return _payers_share(base, qmb, qmb)
+
+
+def _qmb_allowed(x: dict) -> int:
+    """What the payer allowed on a paid line, a deductible or a copay on it left out: each is taken once (QMB_ONCE_PR), never part of the
+    share the payer keeps."""
+    once = sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" and str(c) in QMB_ONCE_PR)
+    if x.get("allowed"):
+        return int(x["allowed"]) - once
+    # the allowed amount from the answer itself: the payment, the patient's share and the sequestration
+    return int(x.get("paid") or 0) + sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" or (g == "CO" and c == "253")) - once
+
+
+def _payers_share(base: int, lines: list[dict], named: list[dict]) -> dict | None:
+    """`base` at the share of its allowed amount the payer paid on `lines`; None where it paid all of it. `named`: the lines whose remarks
+    say the patient is a Qualified Medicare Beneficiary."""
+    paid, allowed = sum(int(x.get("paid") or 0) for x in lines), sum(_qmb_allowed(x) for x in lines)
+    if allowed <= 0 or paid <= 0 or paid >= allowed:
         return None
     ratio = paid / allowed
-    codes = sorted({str(c).strip().upper() for x in qmb for c in list(x.get("rmk") or []) + list(x.get("crmk") or [])} & QMB_RARCS)
+    codes = sorted({str(c).strip().upper() for x in named for c in list(x.get("rmk") or []) + list(x.get("crmk") or [])} & QMB_RARCS)
     return {"cents": int(round(base * ratio)), "ratio": ratio, "paid": paid, "allowed": allowed, "codes": codes}
+
+
+def _qmb_short(fx: dict) -> dict | None:
+    """qmb_share for a payment that is short, a visit answered at a lower level or a line cut in part: the patient's 20 percent of what is
+    missing cannot be billed to a Qualified Medicare Beneficiary, so the item is worth what the payer itself would pay of it, at the
+    share it paid of the line's own allowed amount (a Medicare Advantage plan's 2 percent sequestration off too, where the line shows
+    it): the read of 24 Dec 2026. None without the remark on the line or its claim, where the line was paid nothing, or where another
+    payer paid on the service (a second payer may cover the patient's share)."""
+    f = fx["item"]
+    own = [x for x in standing_rows(own_rows(fx)) if x.get("line_key") and (x.get("paid") or 0) > 0]
+    claims = {x.get("claim_key") for x in own if x.get("claim_key")}
+    if not own or not claims:
+        return None
+    bill = [x for x in standing_rows(list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or [])) if x.get("line_key")]
+    named = [x for x in own + bill if x.get("claim_key") in claims
+             and QMB_RARCS & {str(c).strip().upper() for c in list(x.get("rmk") or []) + list(x.get("crmk") or [])}]
+    if not named:
+        return None
+    mine = {(x.get("svc"), x.get("code")) for x in own}
+    if any((x.get("svc"), x.get("code")) in mine and x.get("claim_key") not in claims and (x.get("paid") or 0) > 0
+           and not _same_payer(row_group(x)[0], f.get("payer_group")) for x in bill):
+        return None
+    base = int(f.get("shortfall_cents") or 0)
+    if f.get("signal") == "BUNDLED_IN_PART":
+        from . import part_cut
+        base += int(part_cut.of(f).get("withheld") or 0)        # (the 2 percent is in the payer's share already: taken off once)
+    return _payers_share(base, own, named) if base > 0 else None
 
 
 def _size(res: dict, cents: int, by: str) -> None:
@@ -7212,15 +7714,21 @@ def units_short(f: dict) -> dict | None:
     """A line of several units paid short (detect._settle_several_units): the units billed, the whole units allowed (None where the
     amount is no whole number of them at the price), the payer's price a unit, whether the line's charge caps what is due, what is still
     due where another payment covered part of the difference (else None), and the most units of the code it has paid on one line on file
-    where that is fewer than billed. None for every other item: those speak of one unit."""
+    where that is fewer than billed; `held`: the units the payer's system held on the one line, where its amount is that many (9.99:
+    plan_price.units_held). None for every other item: those speak of one unit."""
     ev = _ev(f)
     billed, price, paid, most = (ev.get(k) for k in ("units_billed", "unit_price_cents", "units_allowed", "most_units_paid"))
     if f.get("signal") != "UNDERPAID_VS_OWN_RATE" or not isinstance(billed, int) or not isinstance(price, int):
         return None
     due, left = f.get("expected_cents") or 0, f.get("shortfall_cents") or 0
+    limit = ev.get("unit_limit")
+    if isinstance(limit, int) and 0 < limit < billed:
+        # the payer allows at most that many units of the code in a day (plan_price.unit_limit): nothing past them is asked for
+        return {"billed": billed, "allowed": paid if isinstance(paid, int) else None, "price": price, "capped": limit * price > due,
+                "rest": None, "most": None, "limit": limit, "held": None}
     return {"billed": billed, "allowed": paid if isinstance(paid, int) else None, "price": price, "capped": billed * price > due,
             "rest": left if 0 < left < due - (f.get("allowed_cents") or due) else None,
-            "most": most if isinstance(most, int) and most < billed else None}
+            "most": most if isinstance(most, int) and most < billed else None, "held": ev.get("units_priced")}
 
 
 def units_ask(f: dict) -> str | None:
@@ -7234,8 +7742,16 @@ def units_ask(f: dict) -> str | None:
     verb = "allow" if _ev(f).get("to_patient") else "pay"
     if u["rest"]:
         return f"{verb} the {usd(u['rest'])} still due on the {u['billed']} units of {code} billed, {at}{cap}"
+    if u["held"]:
+        return f"reprocess the line for all {u['billed']} units of {code}, not {u['held']}, {at} ({usd(f.get('shortfall_cents'))} more{cap})"
+    if u["allowed"] is None and u.get("limit"):
+        return f"reprocess {u['limit']} units of {code}, the most it allows in a day, {at} ({usd(f.get('expected_cents'))}{cap})"
     if u["allowed"] is None:
         return f"reprocess all {u['billed']} units of {code} {at} ({usd(f.get('expected_cents'))}{cap})"
+    if u.get("limit"):
+        n = max(u["limit"] - u["allowed"], 0)
+        return (f"{verb} {n} more unit{'' if n == 1 else 's'} of {code}, up to the {u['limit']} it allows in a day, {at} "
+                f"({usd(f.get('shortfall_cents'))}{cap})")
     n = u["billed"] - u["allowed"]
     return f"{verb} the {n} unit{'' if n == 1 else 's'} of {code} it left out, {at} ({usd(f.get('shortfall_cents'))}{cap})"
 
@@ -7255,15 +7771,26 @@ def units_most(f: dict) -> str | None:
     return f"the most units of {f.get('procedure_code')} it has paid on one line on file is {u['most']}" if u and u["most"] else None
 
 
+def cut_twice(f: dict) -> str | None:
+    """'17000 was paid at 25% of its usual price; as a second procedure it is due 50%': a later procedure the remittance shows
+    paid well under the share a later one is paid (detect's MPPR_EXCESS). None for every other item."""
+    ev = _ev(f)
+    paid, due = ev.get("pct_of_usual"), ev.get("policy_pct")
+    if f.get("signal") != "MPPR_EXCESS" or not isinstance(paid, (int, float)) or not isinstance(due, (int, float)) or not 0 < paid < due:
+        return None
+    return f"{f.get('procedure_code')} was paid at {paid:.0%} of its usual price; as a second procedure it is due {due:.0%}"
+
+
 def short_check(conn: sqlite3.Connection | None, fx: dict) -> dict | None:
     """Why a short payment may be right: a higher-valued procedure the same day (the payer pays the second procedure at a
     reduced rate) or a surgery-center day (the payer pays its lower facility rate for the professional service), or why
-    it is not (the day's highest-valued procedure was cut as if it were a second one). {'kind': 'reduced' | 'top_cut',
-    'text'} or None. Memoized on the facts; the same-day lines are looked up only where a cut of about half, or a facility
+    it is not (the day's highest-valued procedure was cut as if it were a second one: top_cut; a second one was paid under its own
+    share: cut_twice). {'kind': 'reduced' | 'top_cut' | 'cut_twice', 'text'} or None. Memoized on the facts; the same-day lines are looked up only where a cut of about half, or a facility
     day, makes a reduction possible. A line of several units (units_short) is of a code no multiple-procedure rule cuts, so a dearer
     procedure of the day explains nothing there, and a facility's rate explains no whole number of units left out."""
     if "_short_check" in fx:
         return fx["_short_check"]
+    from .codes import ADD_ON_CODES
     f = fx["item"]
     out = None
     if f.get("category") in SHORT and (f.get("expected_cents") or 0) > 0:
@@ -7273,17 +7800,32 @@ def short_check(conn: sqlite3.Connection | None, fx: dict) -> dict | None:
         facility = tot["several"] or bool(fx["ema"]["twins"]) or (f.get("pos_class") or "") == "facility"
         visit = str(f.get("procedure_code") or "").startswith("99")
         half = ratio is not None and 0.4 <= ratio <= 0.6
-        units = units_short(f)
+        units, twice = units_short(f), cut_twice(f)
         if units and (units["allowed"] is not None or not visit):
             pass
+        elif twice:
+            # the remittance itself shows it paid under a second procedure's share: the day explains the share, not the rest
+            out = {"kind": "cut_twice", "text": twice}
+        elif _ev(f).get("default_share") or _ev(f).get("facility_price"):
+            pass                # (its amount says what went wrong, plan_price.why_short: no procedure of the day explains it)
+        elif half and f.get("procedure_code") in ADD_ON_CODES:
+            out = {"kind": "top_cut", "text": (f"{f.get('procedure_code')} is an add-on code, which takes no second-procedure reduction, "
+                                               "and it was still paid at about half")}
         elif visit:
-            # a visit is not reduced as a second procedure; on a surgery-center day the payer pays its lower facility rate
-            if facility:
+            # a visit is not reduced as a second procedure; on a surgery-center day the payer pays its lower facility rate. (Not where
+            # the payer lowered the level itself, by another code or with 150 or 186: the place explains no level, and the step is the
+            # note's. The read of 24 Dec 2026, eight rows.)
+            if facility and f.get("category") != "downcoding":
                 out = {"kind": "reduced", "text": (f"this looks like a surgery-center day (EMA ties this patient, date and code to a second "
                                                    f"claim, or the place of service is a facility), where {f.get('payer_group') or 'the payer'} "
                                                    "pays its lower facility rate, so the difference may be smaller than shown")}
         elif conn is not None and (facility or half):
-            others = same_day_lines(conn, f)
+            from .detect import is_surgical
+            day = same_day_lines(conn, f)
+            # only a procedure the rule cuts can be the day's dearer one: an add-on code (17312, 17314, 17003), a pathology read
+            # and a visit take no place in the day's order, and never make this one the second (24 Dec 2026)
+            others = [d for d in day if is_surgical(d["code"])]
+            apart = [d["code"] for d in day if not is_surgical(d["code"])]
             higher = [d for d in others if (d["allowed"] or 0) > exp]
             if higher and (facility or half):
                 h = higher[0]
@@ -7297,6 +7839,10 @@ def short_check(conn: sqlite3.Connection | None, fx: dict) -> dict | None:
                 low = ", ".join(f"{d['code']} (allowed {usd(d['allowed'])})" for d in others[:3])
                 out = {"kind": "top_cut", "text": (f"{f.get('procedure_code')} was the highest-valued procedure of the day (the others: {low}) "
                                                    "and was still paid at about half: only the lower-valued procedures take that reduction")}
+            elif not others and half and is_surgical(f.get("procedure_code")):
+                beside = f" ({', '.join(dict.fromkeys(apart))} beside it {'takes' if len(set(apart)) == 1 else 'take'} no such reduction)" if apart else ""
+                out = {"kind": "top_cut", "text": (f"{f.get('procedure_code')} was the only procedure of the day a second-procedure "
+                                                   f"reduction can apply to{beside} and was still paid at about half")}
     fx["_short_check"] = out
     return out
 
@@ -7343,7 +7889,12 @@ def early_late_filing(fx: dict) -> dict | None:
     filed late: the write-off is the practice's own, made early, and the denial is worked by its own fix (the judge's
     reads of 11 Dec 2026: Medicare returned a visit as unprocessable, MA130, and EMA wrote it off as late filing months
     before Medicare's year from the service ran out). A limit the payer's own rule does not confirm counts only to the
-    shortest common limit (codes.filing_rule's 'earliest'). None without a day, a date of service or a limit."""
+    shortest common limit (codes.filing_rule's 'earliest'). None without a day, a date of service or a limit.
+
+    With that limit passed or not known, the payer's own answer says the same: it took the claim and refused it for another
+    reason, and its window to answer that refusal is open: {'limit': None, 'until': that window's day} (the read of 24 Dec
+    2026, rows 121 and 134: a visit refused as bundled, written off by the practice as filed late, was told to prove it was
+    filed in time)."""
     from . import codes
     f = fx["item"]
     o = fx.get("outcome") or {}
@@ -7358,9 +7909,13 @@ def early_late_filing(fx: dict) -> dict | None:
     limit = _later(codes.window_end(svc, r), codes.legal_deadline(svc, r))
     if not r.get("verified"):
         limit = _add(svc, r["earliest"]) if r.get("earliest") else None
-    if not limit or today > limit:
-        return None
-    return {"limit": limit, "basis": r["label"]}
+    if limit and today <= limit:
+        return {"limit": limit, "basis": r["label"], "until": None}
+    until = _later(str(f.get("appeal_deadline") or "")[:10] or None, str(f.get("legal_deadline") or "")[:10] or None)
+    refused = f.get("payment_date") and f.get("carc") and own_rows(fx)       # (its own answer on file, with a reason that is not 29)
+    if until and today <= until and refused:
+        return {"limit": None, "basis": None, "until": until}
+    return None
 
 
 def paid_as_billed(f: dict) -> dict | None:
@@ -7414,7 +7969,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if rule == "rebill_covering_payer":
         return "cob"
     if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started",
-                                                   "person_reopened"):
+                                                   "person_reopened", "second_claim_not_seen", "second_rejected"):
         # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started or Reopen: the
         # bill is still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer,
         # which paid; the release review's states-2 for the Reopen)
@@ -7434,7 +7989,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if sig in FEES:
         return "fees"
     if sig in ("NO_ANSWER", "DENIED_DUPLICATE_UNPAID"):
-        return "call"
+        return "decide" if twin_lines.of(f) else "call"     # (a copy of its own claim's other line: the note first, no payment to find)
     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
         return "corrected"
     carc = str(f.get("carc") or "")
@@ -7446,7 +8001,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if carc in COB_CARCS:
         return "cob"
     o = fx.get("outcome") or {}
-    if o.get("outcome") == "paid_before" or (o.get("outcome") == "lost_to_timely_filing" and not early_late_filing(fx)):
+    if paid_before_open(fx) or (o.get("outcome") == "lost_to_timely_filing" and not early_late_filing(fx)):
         return "decide"
     if str(f.get("hint") or "").startswith(CHECK_HINTS):
         return "decide"
@@ -7481,7 +8036,28 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
 def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict:
     """The item's state (_decide) with the route its next step takes, and, for a work-now item whose route is not an
     appeal, the appeal_block that keeps it out of a bulk appeal."""
+    share = fx["item"].get("signal") == "SECONDARY_NOT_BILLED"
+    if share:
+        # only the rows that stand on this service, and never the first payer's own work (the read of 24 Dec 2026)
+        from . import second_payer
+        second_payer.own_facts(fx)
+    elif fx["item"].get("category") in ("denial", "bundling") and fx["item"].get("line_key"):
+        # a second payer's own refusal, beside EMA's "corrected claim" mark of the first payer's claim, which has paid
+        from . import second_payer
+        second_payer.refusal_facts(fx)
     res = _decide(fx, today)
+    if share:
+        # a share a second payer owes, "nothing came from it", where no file could show its payment yet
+        second_payer.unseen(fx, res, today)
+        second_payer.rejected(fx, res)
+    elif fx["item"].get("signal") == "DENIED_DUPLICATE_UNPAID":
+        # a second payer's "duplicate" of a share it never paid, or one EMA has moved to the patient since
+        from . import second_payer
+        second_payer.refused_again(fx, res)
+    if fx["item"].get("payer_kind") == "medicaid" and fx["item"].get("category") in ("denial", "bundling"):
+        # Medicaid as the last payer refused the claim, then processed it and owes nothing more
+        from . import second_payer
+        second_payer.processed_since(fx, res)
     _global_part(fx, res)
     _skin_policy(fx, res)
     if res.get("longer_window") and not longer_applies(fx, res):
@@ -7781,7 +8357,7 @@ def _started_check(fx: dict, today: str) -> dict | None:
     if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" and not e.get("at") and after_todo(e)
            for e in _evidence(fx)):
         return None
-    auto = _decide(dict(fx, item=dict(f, status="open"),
+    auto = _decide(dict(fx, item=dict(f, status="open"), started=True,
                         rw=dict(rw, events=[e for i, e in enumerate(events) if e.get("kind") != "manual" or i <= cut], report=None)),
                    today)
     if auto.get("work_state") == "work_now" and auto.get("rule") in STARTED_KEEPS_CHECK:
@@ -7835,6 +8411,7 @@ def _decide(fx: dict, today: str) -> dict:
     ctx = fx["ctx"]
     sig, cat, st = f.get("signal") or "", f.get("category") or "", f.get("status") or "open"
     grp = f.get("payer_group")
+    beside: list[dict] = []         # an unread note or a passed follow-up day beside a visit the surgery's payment holds
     ev = _work_rows(fx)
     # an A/R note of a resubmission with no date of its own that the 837s show is the claim the payer already answered holds
     # nothing (note_of_answered_send): the denial's own work decides, and the note's reading goes with whatever state does
@@ -8008,6 +8585,12 @@ def _decide(fx: dict, today: str) -> dict:
         note = f": {last_manual['note']}" if last_manual and last_manual.get("note") else (f": {f['notes']}" if f.get("notes") else "")
         return put("accepted", "person_lost" if st == "lost" else "person_let_go", f"{word} by {who} on {day(when)}{note}",
                    [{"source": "remitwatch", "kind": "status", "text": f"{word} by {who} on {day(when)}{note}"}])
+    again = sent_again(f)
+    if again and (today <= again["due"] or again["feed_behind"]) and (st != "in_progress" or not person_started(events) or again["on"] >= str(when or "")[:10]):
+        # the claim went out again since (detect._sent_again_waits): the payer owes the next word, not the practice
+        res["person"] = st == "in_progress" and person_started(events)
+        return put("waiting", SENT_AGAIN_RULE, again["text"], [{"source": "837", "kind": "resubmitted", "date": again["on"], "text": again["row"]}],
+                   follow=again["due"] if today <= again["due"] else _add(today, 7))
     if st == "in_progress" and person_started(events):
         res["person"] = True
         base = f"Started by {who} on {day(when)}"
@@ -8368,8 +8951,10 @@ def _decide(fx: dict, today: str) -> dict:
     # took the charge off the claim; the practice billed the date again under another code that was paid; a paper answer
     # EMA posted; a write-off a person posted in EMA after the payer's last answer; the patient paid the whole charge
     if cat in MONEY or sig in EMA_ONLY:
-        got = (G.applied_to_share(fx, put) or G.charge_reversed(fx, put) or G.recoded_on_837(fx, put) or G.paper_answer(fx, put)
-               or G.staff_writeoff(fx, _work_seen(f, ev, manual)[0], today, put, lastw) or G.settled_by_patient(fx, put))
+        got = (G.applied_to_share(fx, put) or G.share_already_answered(fx, put) or G.copy_on_another_claim(fx, put) or
+               G.charge_reversed(fx, put) or G.recoded_on_837(fx, put) or G.paper_answer(fx, put)
+               or G.staff_writeoff(fx, _work_seen(f, ev, manual)[0], today, put, lastw) or G.settled_by_patient(fx, put)
+               or G.patient_side_write_off(fx, _work_seen(f, ev, manual)[0], today, put, lastw))
         if got:
             return got
         # each dollar once (remitwatch.once): the visit paid on another claim of the same day and clinician (K16); a wound
@@ -8476,6 +9061,11 @@ def _decide(fx: dict, today: str) -> dict:
         if se["kind"] == "patient_paid" and _patient_paid_may_settle(fx):
             text = (f"Settled by the patient: EMA shows {usd(se['pat'])} paid by the patient and the line closed, and no payer answered "
                     "this claim; a payment from the payer now would go back to the patient")
+            if se.get("why") == "zero_posted":
+                grp_ = f.get("payer_group") or "the payer"
+                parts = ([f"{usd(se['pat'])} paid by the patient"] if se["pat"] else []) + ([f"{usd(se['adj'])} taken off their balance"] if se.get("adj") else [])
+                text = (f"Settled with the patient: EMA posted {grp_}'s answer on {day(se['zero'].get('on'))} at $0 and left "
+                        f"{usd(se['pat'] + (se.get('adj') or 0))} on the patient, the payer's usual price ({' and '.join(parts)}); nothing is open")
             pr = {"rule": "patient_paid_no_answer", "cents": 0, "date": None, "payer": None, "source": "production", "text": text}
             res["proof"], res["appeal_block"] = pr, "paid"
             return put("done", "patient_paid_no_answer", text, [{"source": "production", "kind": "proof", "text": text}])
@@ -8497,8 +9087,7 @@ def _decide(fx: dict, today: str) -> dict:
         if past_all:
             return expired(f"EMA shows this line settled: insurance paid {usd(se['ins'])}, {usd(se['open'])} open")
         res["appeal_block"] = "settled_in_ema"
-        return put("work_now", "settled_in_ema", f"EMA shows this line settled: insurance paid {usd(se['ins'])}, the patient paid "
-                   f"{usd(se['pat'])}, {usd(se['open'])} open: find which payer paid and whether it settles this service")
+        return put("work_now", "settled_in_ema", settled_question(se))
     # a billing note read as saying the payer paid (said_paid, above): a note's words never close an item, only a payment on
     # file does, and the rules above found none. A person checks EMA before any other work (no appeal goes in bulk)
     if said_paid and (cat in MONEY or sig in EMA_ONLY):
@@ -8521,13 +9110,20 @@ def _decide(fx: dict, today: str) -> dict:
         if not [e for e in work_ev if (e.get("date") or "") > dday and e["kind"] not in ("note", "follow_up")
                 and not e.get("crossover")] and not (todo and dday and todo >= dday):
             return _decided(res, fx, d, ev, today, deadline, lastw_, put)
+    if sig == "SECONDARY_NOT_BILLED":
+        # the second payer answered though its answer brought this line no money, or EMA lists a claim to it that no claim file
+        # shows was sent (the read of 24 Dec 2026): decided on that, never as "never billed"
+        from . import second_payer
+        got = second_payer.answered(res, fx, work_ev, today, put, past_all) or second_payer.not_sent(res, fx, work_ev, put, past_all)
+        if got:
+            return got
     if sig == "SECONDARY_NOT_BILLED" and not [e for e in work_ev if e["kind"] not in ("note", "follow_up")]:
         # P3 (the sweep): EMA's A/R shows the share on the second payer's own claim, Payment Pending: billed, it waits for
         # that payer's answer, then is a follow-up with it (settled.second_pending_in_ema). Work on file decides as before
         got = G.second_pending_in_ema(fx, work_ev, today, put, lost=lambda row: _past_every_window(res, fx, row, today))
         if got:
             return _second_nothing_due(res, fx, got, put)
-        if not work_ev and not past_all:
+        if not work_ev and not past_all and not second_payer.rejected_on(fx):       # (billed, and rejected: work at once)
             got = second_bill_wait(res, fx, today, deadline, put)
             if got:
                 return got
@@ -8557,12 +9153,20 @@ def _decide(fx: dict, today: str) -> dict:
             return expired(moot["lead"], moot["rows"] + [
                 {"source": "codes", "kind": "window", "date": lastw,
                  "text": f"Medicare's last window closed on {day(lastw)}" + (f" ({_short_label(basis)})" if basis else "")}])
+    if work_ev and (cat in MONEY or sig in EMA_ONLY) and not [e for e in work_ev if e["kind"] not in ("note", "follow_up")]:
+        was = dict(res)
+        got = _note_or_follow(res, fx, work_ev, today, put, expired, past_all)
+        if got.get("rule") not in ("note_unread", "follow_up_due", NOTHING_SENT_RULE) or not _the_surgerys_own(fx):
+            return got
+        # a visit the surgery's own payment holds is owed nothing, whatever a note nobody has read says and though a follow-up day has
+        # passed with nothing sent since: it is closed below with its proof and the note beside it (24 Dec 2026)
+        res.clear()
+        res.update(was)
+        beside, work_ev = work_ev, []
     if work_ev and (cat in MONEY or sig in EMA_ONLY):
         known = [e for e in work_ev if e["kind"] not in ("note", "follow_up")]
         fus = [e for e in work_ev if e["kind"] == "follow_up"]
         ema_follow = max((e.get("follow_up") or "" for e in fus), default="") or None
-        if not known:
-            return _note_or_follow(res, fx, work_ev, today, put, expired, past_all)
         # work with a known date first: an undated note or action (dated only by the first report that showed it) most
         # often records the same work a payer's received date or a person's mark dates exactly
         # a crossover is Medicare's own act, nobody's work: the item's own work (a note, a call, a redetermination) comes
@@ -8640,6 +9244,15 @@ def _decide(fx: dict, today: str) -> dict:
             return _second_nothing_due(res, fx, got, put)
         return got
     if hint and hint["state_hint"] == "done" and hint.get("strength") == "proven" and not credit:
+        tot = _ema_line_totals(fx)
+        if _worked_here(fx) and cat in ("denial", "bundling") and tot["n"] and tot["balance"] <= 0 and tot["ins_paid"] > 0:
+            # a person's note, fax or packet is on the item, and EMA shows its line settled with an insurer's money: it stays
+            # listed with the proof named, for that person to close (the payment is no longer a question of its own:
+            # settled_in_ema reads who paid from the remittances)
+            res["appeal_block"] = "paid"
+            return put("work_now", "settled_in_ema", _hint_text(hint, 190) + ". Someone worked this item here: check it, then close it as Paid",
+                       [{"source": r.get("source") or "835", "kind": r.get("kind") or "proof", "date": r.get("date"), "text": r.get("text")}
+                        for r in hint.get("proof") or [] if r.get("decisive")])
         return _archive_done(res, hint, put)
     if hint and hint["state_hint"] == "waiting":
         since = max((str(r.get("date") or "")[:10] for r in hint.get("proof") or [] if r.get("date")), default="") or f.get("payment_date")
@@ -8692,7 +9305,10 @@ def _decide(fx: dict, today: str) -> dict:
                     _size(res, min(rate, share["cents"]), MEDICAID_REFERRAL_SIZE)
                 return put("work_now", "bill_patient_denial", lead + "; get a retroactive referral and send a corrected claim")
             lapse = [c for _g, c, _a in share["pr"]]
-            if lapse and all(c in COVERAGE_LAPSE_CODES for c in lapse) and not G.covering_payer(fx):
+            took = takeback_not_posted(fx, share)
+            if took:
+                res["takeback"] = took
+            if lapse and all(c in COVERAGE_LAPSE_CODES for c in lapse) and not took and not G.covering_payer(fx):
                 # the owner's decision of 7 Dec 2026: no coverage on the date is the patient's, and nothing can be recovered
                 # from a payer; EMA bills the patient as any patient balance. Never Work now and never "can't check" (no
                 # payer is asked anything). A plan EMA holds as the claim's primary payer still gets the claim (below)
@@ -8740,6 +9356,12 @@ def _decide(fx: dict, today: str) -> dict:
                     return put("expired", "expired", f"{f.get('payer_group') or 'The payer'} said the patient's coverage was not "
                                f"in effect ({words}) while EMA holds {cover} as the claim's primary payer, and the last day to send "
                                f"the claim to {cover} was {day(end)} ({_short_label(ebasis)}), with no bill to it on file")
+                from .answer_steps import sent_to
+                if sent_to(fx, cover):
+                    # the refused claim itself went to the plan EMA holds, and its processor answered (the read of 24 Dec 2026)
+                    return put("work_now", "rebill_covering_payer", f"{f.get('payer_group') or 'The payer'} said the patient's coverage "
+                               f"was not in effect ({words}), and the claim had gone to {cover}, the only plan EMA holds: find the plan "
+                               "that was active that day and bill it; do not bill the patient while another payer covered the day")
                 return put("work_now", "rebill_covering_payer", f"{f.get('payer_group') or 'The payer'} said the patient's coverage "
                            f"was not in effect ({words}), but EMA holds {cover} as the claim's primary payer: send the claim to {cover} "
                            "inside its filing limit; do not bill the patient while another payer covered the day")
@@ -8747,8 +9369,22 @@ def _decide(fx: dict, today: str) -> dict:
             # dollars nor the payer's rate (sweep 3's judges: the list and the ranking showed one figure, the step another)
             _size(res, share["left"], "patient_share")
             first = first_payer_text(share)
-            return put("work_now", "bill_patient_denial", f"{f.get('payer_group') or 'The payer'} put this service on the patient "
-                       f"({words}): bill the patient {ask}" + (f", {first}" if first else ""), first_payer_proof(share))
+            held = (f"; EMA still shows the {usd(took['cents'])} it took back" + (f" on {day(took['on'])}" if took.get("on") else "")
+                    + ": post that first") if took else ""
+            got = put("work_now", "bill_patient_denial", f"{f.get('payer_group') or 'The payer'} put this service on the patient "
+                      f"({words}): bill the patient {ask}" + held + (f", {first}" if first else ""), first_payer_proof(share))
+            # (the first payer sent the claim on to a second insurer: that insurer answers first, unless EMA has settled it)
+            from . import second_payer
+            wait = second_payer.sent_on_wait(fx, today) if got.get("work_state") == "work_now" else None
+            from .answer_steps import taken_as_routine
+            if wait and taken_as_routine(f):
+                # a problem visit refused as a routine exam (PR-49): its diagnoses are looked at now, whoever answers next (the read of
+                # 24 Dec 2026); only the bill to the patient waits for that insurer
+                res["bill_after"] = {"to": wait[3], "by": wait[2]}
+                return put("work_now", "bill_patient_denial", f"{f.get('payer_group') or 'The payer'} took this visit as a routine exam ({words}): "
+                           f"check its diagnoses now. If it was routine, bill the patient {ask} once {wait[3]} has answered (by {day(wait[2])})",
+                           [wait[1]])
+            return put("waiting", second_payer.SENT_ON, wait[0], [wait[1]], follow=wait[2]) if wait else got
     # past every window: nothing can be recovered (no grace in the work queue)
     if past_all and (cat in MONEY or sig in EMA_ONLY):
         return expired()
@@ -8762,7 +9398,12 @@ def _decide(fx: dict, today: str) -> dict:
     if cc:
         return put("cant_check", cc[0], cc[1])
     again = corrected_denied_again(fx) if cat in ("denial", "bundling") else None
-    if again:
+    from . import surgery_package
+    # (a person's To do on it, or their Started, put it back on the list: it stays there, with what to check)
+    put_back = _put_back(fx)
+    pack = surgery_package.of(f) if not put_back else {}
+    pack = pack if pack.get("own") else {}
+    if again and not pack:
         # the practice's corrected claim (or the claim sent again) was the work, and the item's own answer denied it again the
         # same way: worked, the denial upheld. A person decides whether to dispute it (route_of: decide), never "nobody has
         # worked it" nor the same fix again (the judge's reads of 11 Dec 2026)
@@ -8773,22 +9414,35 @@ def _decide(fx: dict, today: str) -> dict:
                     f"The {again['what']} of {day(again['sent'])} was denied again the same way on {day(again['answer'])}: worked, and "
                     "the denial upheld. A person decides whether to dispute it")
         return put("work_now", CORRECTED_AGAIN_RULE, text, again["rows"])
-    touched = _touched(fx, res, today, put)
+    # (a claim sent again and refused again the same way was answered: nothing is at the payer to wait for)
+    touched = _touched(fx, res, today, put) if not (pack and again) else None
     if touched is not None:
         return touched
+    if pack:
+        # refused as part of a surgery, and every diagnosis the practice billed on the visit is one that surgery treated: its
+        # pre-op or follow-up care, or the decision for a small procedure (surgery_package). Nothing is owed; the item says how
+        # a person puts it back when the note shows another problem
+        res["appeal_block"] = "decided"
+        return put("done", surgery_package.RULE, surgery_package.basis(f, pack), surgery_package.rows(f, pack) + ((again or {}).get("rows") or []) + beside)
     pre = _ev(f).get("preop") if sig == "EM_BUNDLED_MOD57_MAJOR" else None
     if isinstance(pre, dict):
         # the same clinician planned the surgery at an earlier biopsy or surgery (stakes.preop_of): the visit is pre-op care
         # inside the global package and the payer owes nothing for it, unless the note shows a separate new problem (then
-        # 25, not 57). The rules cannot read the note, so a person checks it first: never an appeal on a guess, never let go
-        # without a person (work on file, a person's status, expiry and the settlement rules decided above)
+        # 25, not 57). Read by hand on 24 Dec 2026, each of the 74 on the billers' list was not owed: it is closed at $0 with
+        # what planned the surgery as proof. A person who starts it, or puts it back to To do, has it in Work now as a check of
+        # the note (work on file, a person's status, expiry and the settlement rules decided above)
         from . import stakes
         _size(res, 0, PREOP_SIZE)
-        text = (f"Check the note first: {stakes.preop_step(f)}. Let it go with that reason unless the note shows a separate new "
-                "problem")
-        return put("work_now", PREOP_RULE, text, [{"source": "835", "kind": "proof", "date": pre.get("date"),
-                                                   "text": f"{', '.join(pre.get('codes') or [])} by the same clinician on {day(pre.get('date'))}, "
-                                                           f"{pre.get('days_before')} days before this visit"}])
+        proof = [{"source": "835", "kind": "proof", "date": pre.get("date"),
+                  "text": f"{', '.join(pre.get('codes') or [])} by the same clinician on {day(pre.get('date'))}, "
+                          f"{pre.get('days_before')} days before this visit"
+                          + stakes.stage_words(pre)}]
+        if put_back:
+            text = (f"Check the note first: {stakes.preop_step(f)}. Let it go with that reason unless the note shows a separate new "
+                    "problem")
+            return put("work_now", PREOP_RULE, text, proof)
+        res["appeal_block"] = "decided"
+        return put("done", PREOP_RULE, f"{stakes.preop_step(f)}. If the note shows a separate problem, press Started: it goes back on the list", proof + beside)
     late = res.get("late_window")
     if late:
         return put("work_now", "open_late", f"Past its deadline of {day(own_last)}, but {late['what']} is open until {day(late['date'])} "
@@ -8956,21 +9610,26 @@ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
     (x12_837.REFERRAL_SINCE): one read before may have carried the referral, unread until its file is read again (the
     review of 11 Dec 2026, M2: such a resend read as carrying nothing). The step still says to check the plan's portal for a
     referral put on file before the resend. Only on a store that keeps both numbers (the dashboard's copy keeps neither:
-    COPY_BLIND_RULES); a resend to another payer, a corrected claim (7) or a changed line is real work and keeps its rules."""
+    COPY_BLIND_RULES); a resend to another payer, a corrected claim (7) or a changed line is real work and keeps its rules.
+
+    A refusal whose fix shows on the claim's own lines, or that only a dispute answers (copy_fixes_nothing), is read the
+    same way by its lines alone (the read of the whole list, 24 Dec 2026: a visit refused inside a surgery's payment, the
+    same claim sent again as an original, and months later "ask whether it was received")."""
     f = fx["item"]
     if not row or row.get("source") != "837" or row.get("kind") != "resubmitted" or row.get("other_payer") or row.get("before_answer"):
         return None
-    if not (str(f.get("carc") or "") in AUTH_CARCS or f.get("signal") in ("DENIED_AUTH", "DENIED_REFERRAL")):
+    auth = authorization_denial(f)
+    if not (auth or copy_fixes_nothing(f)):
         return None
     sends = {s.get("key"): s for s in fx.get("s837") or [] if s.get("key")}
     resent = sends.get(row.get("claim_837_key"))
     answer = str(f.get("payment_date") or "")[:10]
-    if not resent or "auth" not in resent or resent.get("freq") not in ("1", "") or not resent.get("lines") or not answer:
+    if not resent or resent.get("freq") not in ("1", "") or not resent.get("lines") or not answer:
         return None
-    if resent.get("referral"):
+    if auth and ("auth" not in resent or resent.get("referral")):
         return None             # it carried a referral number: what a referral denial asks for, maybe an authorization's too
     from .x12_837 import REFERRAL_SINCE
-    if referral_denial(f) and ("referral" not in resent or int(resent.get("read_version") or 0) < REFERRAL_SINCE):
+    if auth and referral_denial(f) and ("referral" not in resent or int(resent.get("read_version") or 0) < REFERRAL_SINCE):
         return None             # read before the reader kept REF*9F: whether it carried the referral is not known
     from .settled import SEND_LEAD_DAYS
     recv = answered_received(fx, answer)
@@ -8981,12 +9640,34 @@ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
     if not first:
         return None
     answered = max(first, key=lambda s: s["date"])
-    if sorted(answered.get("lines") or []) != sorted(resent["lines"]) or answered.get("auth") != resent.get("auth") or resent.get("auth"):
+    if sorted(answered.get("lines") or []) != sorted(resent["lines"]):
+        return None
+    if auth and (answered.get("auth") != resent.get("auth") or resent.get("auth")):
         return None
     text = (f"837 claim files of this bill: the claim the payer answered, sent {day(answered['date'])}, and the one sent again on "
-            f"{day(resent['date'])} as an original with the same lines and {resend_lacks(f)}")
-    return {"answered": answered["date"], "resent": resent["date"],
+            f"{day(resent['date'])} as an original with the same " + (f"lines and {resend_lacks(f)}" if auth else COPY_SAME))
+    tail = (f"It went as an original again with the same lines and {resend_lacks(f)}, so it carries nothing the denial asked for: get "
+            "the authorization or referral, then send a corrected claim with its number" if auth else
+            f"It went as an original again with the same {COPY_SAME}, so it fixes nothing: work the refusal itself")
+    return {"answered": answered["date"], "resent": resent["date"], "tail": tail,
             "row": {"source": "837", "kind": "sends", "date": resent["date"], "text": text}}
+
+
+COPY_SAME = "codes, modifiers and units"
+
+
+def authorization_denial(f: dict) -> bool:
+    """A refusal for a missing authorization or referral, whose fix is a number the claim carries."""
+    return str(f.get("carc") or "") in AUTH_CARCS or f.get("signal") in ("DENIED_AUTH", "DENIED_REFERRAL")
+
+
+def copy_fixes_nothing(f: dict) -> bool:
+    """A refusal the same claim sent again cannot answer: its fix would show on the lines (a modifier, the units), or it
+    takes a dispute (COPY_FIXES_NOTHING)."""
+    carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
+    rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
+    return (f.get("signal") in COPY_FIXES_NOTHING or bool(carcs & COPY_FIXES_NOTHING_CARCS)
+            or bool(rarcs & COPY_FIXES_NOTHING_RARCS and carcs & {"4", "16"}))
 
 
 def note_of_answered_send(fx: dict, e: dict) -> dict | None:
@@ -9023,6 +9704,22 @@ def note_of_answered_send(fx: dict, e: dict) -> dict | None:
             f"likely the claim of {day(sent)} the payer answered on {day(answer)}. The 837s on file run to {day(hi)} and hold no "
             "claim of this bill sent after it")
     return {"answer": answer, "sent": sent, "feed_to": hi, "row": {"source": "837", "kind": "sends", "date": sent, "text": text}}
+
+
+def _put_back(fx: dict) -> bool:
+    """A person put the item back on the list: their To do on it, or their Started."""
+    return bool(fx.get("started")) or any(e.get("kind") == "manual" and e.get("to") == "open" for e in (fx.get("rw") or {}).get("events") or [])
+
+
+def _the_surgerys_own(fx: dict) -> bool:
+    """A refused visit or strap that a surgery's own payment holds: planned at an earlier biopsy or surgery of the same clinician
+    (stakes.preop_of), or billed for nothing but what the surgeries treated (surgery_package); not one a person put back."""
+    from . import surgery_package
+    f = fx["item"]
+    if _put_back(fx):
+        return False
+    pre = _ev(f).get("preop") if f.get("signal") == "EM_BUNDLED_MOD57_MAJOR" else None
+    return isinstance(pre, dict) or bool((surgery_package.of(f) or {}).get("own"))
 
 
 def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool, *, then: str = "",
@@ -9237,6 +9934,16 @@ def _billed_second(res: dict, fx: dict, ev: list, anchor: str | None, who: str, 
                "the claim", rows, follow=follow)
 
 
+SECOND_LEVEL = ", its second level,"
+SECOND_AFTER = ("appeal", "reprocess", "sent", "fax")       # the requests whose answer is the payer's first level (never a corrected claim's)
+
+
+def second_level(st: dict) -> str | None:
+    """The last day of the payer's own second level, where it is the window an answer to the practice's request opened (_follow)."""
+    aw = st.get("answer_window") or {}
+    return aw.get("date") if str(aw.get("what") or "").endswith(SECOND_LEVEL) else None
+
+
 def answer_window_words(ag: str | None, aw: dict | None) -> tuple[str, str]:
     """How another payer's answer window is named (_follow's answer_window): (while open, a clause that ends before its
     date; once closed, a subject). A payer whose window is for a corrected or new claim (one that takes no appeal of a
@@ -9314,12 +10021,15 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
 def margin_cap(follow: str | None, anchor: str | None, deadline: str | None, ema_follow: str | None = None) -> str | None:
     """The follow-up day of work nobody can confirm (a billing note, a claim EMA's A/R shows): it falls due at least
     FOLLOW_UP_MARGIN days before the item's deadline, never before the work's own day (anchor), so a wait never takes an
-    item from Waiting straight past its window. A later follow-up date a person set in EMA (ema_follow), when it is the
-    day the wait runs to, is that person's and keeps its day. One reading for _follow and #706's waits on another payer's
-    claim and on a call about a takeback (settled.new_claim_pending_in_ema, settled.takeback_call_pending: the review of
-    7 Dec 2026, K706-1)."""
+    item from Waiting straight past its window. A later follow-up date a person set in EMA (ema_follow), up to the day the
+    wait runs to, is that person's and keeps its day: they come back to the claim then (the read of 24 Dec 2026: an appeal
+    of unknown date with a follow-up date six weeks ahead was listed as overdue). One reading for _follow and #706's waits on
+    another payer's claim and on a call about a takeback (settled.new_claim_pending_in_ema, settled.takeback_call_pending:
+    the review of 7 Dec 2026, K706-1)."""
     cap = _add(deadline, -FOLLOW_UP_MARGIN) if deadline else None
-    if follow and cap and cap < follow and not (ema_follow and follow == ema_follow):
+    if follow and cap and cap < follow:
+        if ema_follow and cap < ema_follow <= follow:
+            return ema_follow
         return max(cap, anchor or cap)
     return follow
 
@@ -9365,8 +10075,9 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
                                           else str(a.get("date") or "")[:10] > own_day)]
     # K4: a duplicate-claim rejection (CO-18, OA-18) of a resend is no answer on the merits: the claim's own answer is
     # still to come
-    answers = [x for x in answers if not (x.get("codes") and all(str(c).split("-")[-1] in DUP_CARCS for c in x["codes"])
-                                          and (x.get("paid") or 0) <= 0 and work in ("resubmitted", "corrected"))]
+    copies = [x for x in answers if x.get("codes") and all(str(c).split("-")[-1] in DUP_CARCS for c in x["codes"])
+              and (x.get("paid") or 0) <= 0 and work in ("resubmitted", "corrected")]
+    answers = [x for x in answers if x not in copies]
     first = bool(ev_row) and ev_row.get("dated_by") == "first_report"
     if not answers and first and not person and work in ("appeal", "reprocess", "records", "corrected", "resubmitted", "call"):
         # work whose date is unknown, and the payer answered the same claim again with the same reason before the report
@@ -9443,6 +10154,11 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
                 if cl and cl > (closes or ""):
                     closes, label, what_w = cl, cr["label"], f"the window to send {ag or 'the payer'} a corrected claim"
             ar_ = dict(ar_, label=label)
+            # a payer whose own rule gives its second level fewer days (Aetna: the appeal of its reconsideration decision, 60): that day
+            # counts while it is ahead. Passed, the item keeps its first window, so that no item leaves the list for it (24 Dec 2026)
+            second = _add(a["date"], ar_["second_days"]) if ar_.get("second_days") and work in SECOND_AFTER and not (a.get("paid") or 0) else None
+            if second and closes and today <= second < closes:
+                closes, what_w = second, f"the window to appeal {ag or 'the payer'}'s answer{SECOND_LEVEL}"
             res["answer_window"] = {"date": closes, "basis": label, "what": what_w}
             other = bool(ag) and bool(grp) and not _same_payer(ag, grp)
             lastw = _last_window(f, deadline, fx)
@@ -9562,10 +10278,20 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         # the claim was sent again with nothing the authorization or referral denial asked for: a call about it fixes
         # nothing, so the denial's own work is due (route_of: the authorization's decision), with the 837s as proof
         res["appeal_block"] = None
-        tail = (f". It went as an original again with the same lines and {resend_lacks(f)}, so it carries nothing the "
-                "denial asked for: get the authorization or referral, then send a corrected claim with its number")
+        tail = f". {same['tail']}"
         return put("work_now", RESEND_UNCHANGED_RULE, _fit(f"{text}; no answer by {day(follow)}{tail}", f"{text}{tail}"),
                    rows + [same["row"]], follow=follow)
+    mine = [x for x in copies if _same_payer(x.get("group"), grp)] if not person and not (ev_row or {}).get("other_payer") else []
+    if mine:
+        # the payer did answer the claim sent again: it refused it as a copy of the one it had refused (the read of the whole
+        # list, 24 Dec 2026). By its usual day nothing better came, so the first refusal stands and is worked
+        c = mine[-1]
+        res["appeal_block"] = None
+        said = f"{grp} refused it as a duplicate on {day(c['date'])}, so its first refusal stands: work that one"
+        return put("work_now", RESEND_UNCHANGED_RULE, _fit(f"{text}; {said}", said[0].upper() + said[1:]),
+                   rows + [{"source": c["source"], "kind": "answer", "date": c["date"],
+                            "text": f"answer of {day(c['date'])}: {', '.join(c['codes'])}, a duplicate of the claim it had refused"}],
+                   follow=follow)
     res["appeal_block"] = "call"
     return put("work_now", "follow_up_due", f"{text}; no answer from the payer by {day(follow)}: follow up" + (f".{conflict}" if conflict else ""),
                rows, follow=follow)
@@ -9624,15 +10350,50 @@ def _wait_of(fx: dict, work: str, ev_row: dict | None) -> int:
     return base
 
 
+SENT_AGAIN_RULE = "claim_sent_again"
+
+
+def sent_again(f: dict) -> dict | None:
+    """The send that waits for its answer on a claim no payer answered, never sent or refused before the payer (its
+    evidence's 'resent': detect._sent_again_waits), in words: {'on', 'due', 'payer', 'text', 'row'}. None where there is none."""
+    ev = _ev(f)
+    r = ev.get("resent")
+    if f.get("signal") not in CLAIM_SIGNALS or not isinstance(r, dict) or not r.get("on") or not r.get("due"):
+        return None
+    payer = r.get("payer") or f.get("payer_group") or "the payer"
+    word, said = str(ev.get("ema_status") or "").strip(), ev.get("status_as_of")
+    was = (f", after EMA called it {word} ({day(said)})" if word and said and f.get("signal") != "NO_ANSWER" or ev.get("never_reached") and word and said
+           else "")
+    as_ = "" if r.get("same_claim") else f" as claim {r.get('claim')}"
+    row = f"the claim files show it sent to {payer} on {day(r['on'])}{as_}"
+    behind = bool(r.get("feed_behind"))
+    return {"on": str(r["on"])[:10], "due": str(r["due"])[:10], "payer": payer, "row": row, "feed_behind": behind,
+            "text": f"Sent again on {day(r['on'])}{as_}{was}: {payer} " + (
+                f"had until {day(r['due'])} to answer, and its remittances on file stop before that day" if behind else
+                f"has until {day(r['due'])} to answer")}
+
+
 def _cant_check(fx: dict, today: str) -> tuple[str, str] | None:
     """Why no source can show this item's answer, or None. A claim no payer answered when neither the payer's 835s nor
-    EMA's postings reach the day its answer was due; a surgery-center (facility) claim with no remittance and no EMA
-    posting at all (its money goes to another payee)."""
+    EMA's postings reach the day its answer was due; a claim EMA's own books hold nothing for; a surgery-center (facility)
+    claim with no remittance and no EMA posting at all (its money goes to another payee). Never one EMA's last word says did
+    not reach the payer."""
     f = fx["item"]
     ctx = fx["ctx"]
     sig = f.get("signal")
     ev = _ev(f)
-    if sig == "NO_ANSWER":
+    none = ev.get("ema_nothing")
+    if sig == "NO_ANSWER" and isinstance(none, dict):
+        # EMA's books hold nothing for the claim (detect._ema_holds_nothing): no charge, no posting and no open balance, though
+        # its reports reach well past the send. Nothing says it is owed and nothing says it was settled: never money to chase
+        # in Work now, never closed. The one thing that settles it is EMA's own record of the claim
+        return ("cant_check_not_in_ema", f"EMA's books hold nothing for this claim: its Production report ({day(none.get('production'))}) and its A/R "
+                f"({day(none.get('ar'))}) show no charge, no posting and no open balance for this patient that day, and no remittance answers it. "
+                "Look it up in EMA")
+    # (EMA's last word says it never reached the payer: rejected, invalid or left in a batch, nothing sent since. No source is
+    # missing: there is no answer to look for, and its own step is to fix it and send it)
+    never_sent = sig in CLAIM_SIGNALS and bool(unanswered.batch_of(f) or unanswered.held_word(f))
+    if sig == "NO_ANSWER" and not never_sent:
         due = ev.get("answer_due") or _add(ev.get("sent") or f.get("service_date"), 30)
         lasts = ctx.get("group_last_835") or {}
         grp = f.get("payer_group") or ""
@@ -9648,7 +10409,7 @@ def _cant_check(fx: dict, today: str) -> tuple[str, str] | None:
             return ("cant_check_no_source", "No source can show the payer's answer: " + "; ".join(why) + ". Check the payer's portal.")
     tot = _ema_line_totals(fx)
     if tot["facility"] and not fx["r835"]["rows"] and not fx["ema"]["pays"] and not any(z["grp"] not in ("", "PR") for z in fx["ema"]["reasons"]) \
-            and sig in ("NO_ANSWER", "EMA_DENIED"):
+            and sig in ("NO_ANSWER", "EMA_DENIED") and not never_sent:
         return ("cant_check_facility", "The surgery center's facility claim: its remittances go to another payee, and EMA shows nothing "
                                        "posted. Check the facility's EOB.")
     # guard JLM (remitwatch.stakes.cant_check), after the base's own reasons and, like them, after expiry and every rule that
@@ -9734,10 +10495,18 @@ def second_payer_named(fx: dict) -> tuple[str, str | None]:
     a self-funded plan's administrator, a Medicaid plan the group does not name: fax.shared_group), where EMA's own
     secondary payer of the visit does: never "do not call Medicare Supplement carriers" (the review of 11 Dec 2026, F7)."""
     second = _ev(fx["item"]).get("second_payer") or "the second payer"
-    from . import fax
+    from . import fax, second_payer
+    sent_to = second_payer.two_named(_ev(fx["item"]))
+    if sent_to:
+        return sent_to[0], None         # the first payer sent the claim to this insurer, whichever one EMA lists
+    blue = second_payer.blue_plan(_ev(fx["item"]))
+    if blue:
+        return blue, None               # (another Blue plan than the group's: a company of its own)
     if fax.shared_group(second):
         named = next((ln.get("secondary_payer") for ln in fx["ema"]["lines"] if ln.get("secondary_payer")
                       and str(ln.get("secondary_payer")).strip().lower() not in ("none", "-", "")), None)
+        # (EMA names none, or holds nothing of the bill: the insurer the first payer's remittance says it sent the claim on to)
+        named = named or _ev(fx["item"]).get("second_name") or _ev(fx["item"]).get("forwarded_to")
         if named:
             return " ".join(str(named).split()), second
     return second, None
@@ -9815,9 +10584,20 @@ def _second_nothing_due(res: dict, fx: dict, got: dict, put) -> dict:
     """A second payer billed for the share whose answer is due and has not come (follow_up_due), when its earlier answers
     for this patient all paid $0 (second_pays_nothing): calling it is no work. The share is the patient's: move it to the
     patient and send one statement (BILL_PATIENT_RULES: EMA's reports are read first, so a balance EMA already holds on the
-    patient's account is done). Any other state stands as given."""
+    patient's account is done). The same for a deductible its plan left to the patient on another bill of the year
+    (second_payer.deductible_due). Any other state stands as given."""
     f = fx["item"]
     h = second_pays_nothing(f) if f.get("signal") == "SECONDARY_NOT_BILLED" else None
+    if f.get("signal") == "SECONDARY_NOT_BILLED" and got.get("work_state") == "work_now" and got.get("rule") == "follow_up_due":
+        from . import second_payer
+        skips = second_payer.deductible_due(res, fx, got, put)
+        if skips:
+            return skips
+        if not any(e.get("source") == "837" or e.get("kind") == "sends" for e in got.get("evidence") or []):
+            # (its A/R shows the claim pending, and no claim file one sent since the first payer paid)
+            again = second_payer.new_answer_needed(res, fx, put)
+            if again:
+                return again
     if not h or got.get("work_state") != "work_now" or got.get("rule") != "follow_up_due" or f.get("payer_kind") == "medicaid":
         return got                  # (a Medicaid member is never billed beyond what the state plan allows)
     second = second_payer_named(fx)[0]
@@ -10074,24 +10854,33 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
              "paid_before": "EMA shows the line paid before this denial: check whether the denial still matters",
              "open": "EMA shows it open", "action": "EMA shows a claim action on it"}
     second = second_payer_named(fx)[0]      # (one insurer to call, never a group of many: "ask Medicare Supplement carriers")
-    from . import settled as G
+    from . import second_payer, settled as G
+    two_named = second_payer.two_named_words(f, _ev(f)) if f.get("signal") == "SECONDARY_NOT_BILLED" else None
     # #706 (a): a new claim to the payer the denial points to that EMA's A/R shows is a day of work, though no rule holds
     # the item: its words name the claim, its payer and its status, never 'nobody has worked it' (the review of 7 Dec 2026,
     # K706-3)
     claimed = G.new_claim_words(fx)
+    # sent again and refused the same way, or paid and then taken back (the read of 24 Dec 2026: "nobody has worked it" on a
+    # claim refused three times, and on a line the payer had paid)
+    from .answer_steps import again_words, back_words
+    again = None if claimed else back_words(f, fx) or again_words(f, fx)
+    if oc == "lost_to_timely_filing" and early_late_filing(fx):
+        words[oc] = "EMA wrote it off as filed late, though no remittance says so"
     ev = _ev(f)
     # (a claim its payer answered in part, NA1 and NA9: the lines it left unanswered are what no answer is on file for)
     of = f" for {', '.join(ev['codes'])}" if ev.get("answered_in_part") and ev.get("codes") else ""
     head = {"NO_ANSWER": f"No answer from the payer on file{of}", "REJECTED_PRE_PAYER": "Never reached the payer",
             "NOT_SENT": "Never left EMA", "EMA_DENIED": "Denied in EMA, no remittance on file",
-            "SECONDARY_NOT_BILLED": f"Nothing from {second} on file: " + (
+            "SECONDARY_NOT_BILLED": two_named or f"Nothing from {second} on file: " + (
                 f"the first payer sent it the claim, so ask {second} for its answer on the share" if ev.get("crossover") else
                 "bill it for the share the first payer left")
             + (" (the whole allowed amount)" if ev.get("wholly_on_patient") else "")
             + (f"; {medicaid_price_words(ev)}" if medicaid_price_words(ev) else "")}.get(
-        f.get("signal") or "", f"Not paid; {claimed}" if claimed else "Not paid and nobody has worked it")
-    tail_ = f"; {words[oc]}" if oc in words else ""
-    if claimed and oc == "auto_written_off":
+        f.get("signal") or "", f"Not paid; {claimed or again}" if claimed or again else "Not paid and nobody has worked it")
+    head = unanswered.head(f) or head       # (a claim that never reached its payer says so: EMA's print batch, rejected, invalid)
+    tail_ = f"; {words[oc]}" if oc in words and not (oc == "paid_before" and not paid_before_open(fx)) else ""
+    tail_ += _money_tail(fx)
+    if (claimed or again) and oc == "auto_written_off":
         tail_ = "; EMA's posting rule wrote it off the day the remittance posted"
     rest = _ev(f).get("rest_denied")
     if isinstance(rest, dict) and int(rest.get("cents") or 0) > 0:
@@ -10124,6 +10913,16 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
     if act_by and not late:
         return head + tail_ + f"; {_act_by_words(deadline, act_by)}"
     return head + tail_ + (f"; act by {day(deadline)}" if deadline and not late else "")
+
+
+def _money_tail(fx: dict) -> str:
+    """What the insurance money EMA shows on an open denial's line is (ema_money_words), for its basis: only a denial paid
+    nothing, and never beside the archive's own words of a line paid beside it."""
+    f = fx["item"]
+    if f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0 or "another line was paid" in _hint_text(_archive_hint(f) or {}):
+        return ""
+    said = ema_money_words(fx)
+    return f"; {said}" if said else ""
 
 
 def _act_by_words(deadline: str | None, act_by: str) -> str:

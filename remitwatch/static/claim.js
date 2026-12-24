@@ -104,7 +104,7 @@ function claimItemHtml(b, f, backTo){
     : `${f.remit_date ? 'on the remittance of '+longDate(f.remit_date) : ''}${f.remit_payer ? ' from '+f.remit_payer : ''}`;
   const skin = typeof skinTagHtml === 'function' ? skinTagHtml(f) : '';
   const code = [f.procedure_code ? esc(f.procedure_code) : '', skin].filter(Boolean).join(' ');
-  return `<tr class="row ${f.finding_id===backTo?'picked':''}" tabindex="0" data-fid="${esc(f.finding_id)}"><td>${esc(labelOf(b, f.signal).label || f.signal)}<div class="small muted">${[code, where ? esc(where) : ''].filter(Boolean).join(' · ')}${f.stale?' · no longer found by the current rules':''}</div></td>
+  return `<tr class="row ${f.finding_id===backTo?'picked':''}" tabindex="0" data-fid="${esc(f.finding_id)}"><td>${esc(rowLabelOf(b, f).label || f.signal)}<div class="small muted">${[code, where ? esc(where) : ''].filter(Boolean).join(' · ')}${f.stale?' · no longer found by the current rules':''}</div></td>
       <td class="day">${live && d0 ? `<span class="${ct.cls}">${esc(ct.text)}</span>` : (d0 ? `<span class="muted">${esc(longDate(d0))}</span>` : '<span class="muted">no date</span>')}</td>
       <td><span class="st st-${esc(f.status)}">${esc(STATUS_WORDS[f.status]||f.status)}</span>${f.work_state && typeof XP_STATE !== 'undefined' && XP_STATE[f.work_state] ? ` <span class="xs ${XP_STATE[f.work_state][1]}">${XP_STATE[f.work_state][0]}</span>` : ''}</td><td class="num">${(f.via==='pattern'?f.claim_cents:f.shortfall_cents) ? money2(f.via==='pattern'?f.claim_cents:f.shortfall_cents) : '–'}</td></tr>`;
 }

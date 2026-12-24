@@ -261,7 +261,11 @@ def test_the_second_insurer_refusing_as_not_the_first_leaves_the_bill_to_send(w)
     on_patient(w)
     w.load(ema_on_patient() + [late(D(2026, 5, 18))])
     w.run(TODAY)
-    assert state(w) == ("work_now", "open", 12000), w.snb()
+    # (until the read of 24 Dec 2026 the row said only that nobody had billed it: Cigna has to see Blue Cross's answer now)
+    assert state(w) == ("work_now", "second_needs_new_answer", 12000), w.snb()
+    basis, words = item(w)["state_basis"], json.dumps(said(w))
+    assert "answered before " in basis and " answered on Apr 1, 2026" in basis and " paid on Apr 1" not in basis, basis
+    assert "had not answered yet" in words and "first payer's refusal" not in words and "it has not seen that answer" in words, words
 
 
 # ============================================================================== the first payer changed its answer since
@@ -778,7 +782,10 @@ def test_a_resend_the_first_payer_denied_never_drops_the_bill_a_person_sent(w):
         w.run(today)
         f = the_item(w, fid)
         assert (f["stale"] or 0, f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == (0, "appealed", *state, 12000), f["state_basis"]
-        assert [x["finding_id"] for x in w.items("shortfall_cents > 0 AND COALESCE(stale, 0) = 0")] == [fid]
+        # (the refusal of the copy is closed with its reason: Blue Cross had put the whole visit on the patient)
+        assert [x["finding_id"] for x in w.items("shortfall_cents > 0 AND COALESCE(stale, 0) = 0 AND work_state <> 'done'")] == [fid]
+        assert [(x["signal"], x["state_rule"]) for x in w.items("COALESCE(stale, 0) = 0 AND work_state = 'done'")] == [
+            ("DENIED_MISSING_INFO", "applied_to_patient_share")]
 
 
 # ============================================================================== D4: a bill with more than one line of the code

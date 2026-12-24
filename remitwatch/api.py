@@ -1279,6 +1279,17 @@ def _flagged_sql() -> str:
     return flags.any_sql(cols, _state_expr(cols, anchor=_run_anchor()))
 
 
+def _with_said(items: list[dict]) -> list[dict]:
+    """What each refusal is ('said': label and short), in the words of its payer's own answer, where its signal's label says
+    another thing (answer_steps: a coverage policy, the wrong payer, coverage not in effect that day, never "Not covered by
+    this plan" for each of them). The row, the item's box and its panel read it (today.js rowLabelOf)."""
+    from . import answer_steps
+    for r in items:
+        if isinstance(r, dict) and answer_steps.label(r):
+            r["said"] = {"label": answer_steps.label(r), "short": answer_steps.short_label(r)}
+    return items
+
+
 def _with_flags(items: list[dict]) -> list[dict]:
     """Each item's red boxes (flags: [{key, label, words}]), the one press that takes it off the list (flag_action, or
     None), and its chance in words with the basis (likely), by the one definition (remitwatch.flags), from the columns
@@ -2085,6 +2096,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
     _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
+    _with_said(data)                    # what the refusal is, in its payer's own words (answer_steps)
     _with_longer(data)                  # expired, and a longer window of its payer's may still cover it (states.longer_mark)
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
@@ -2502,6 +2514,7 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"),
                              state=f.get("work_state"), item=f, today=_day(0)) or next_step(f)
     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
+    _with_said([f])                     # what the refusal is, as its row says it (answer_steps)
     _with_longer([f])                   # the longer window that may still cover it, as its row says it (states.longer_mark)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
@@ -3822,8 +3835,11 @@ def _claim_view(bill: str) -> dict | None:
         qp = ",".join("?" * len(ids))
         have = _columns()
         state_cols = (", " + ", ".join(_state_cols(have, "f."))) if {"work_state", "follow_up_on", "state_basis"} <= have else ""
+        # what the payer answered, for the item's words (_with_said), beside what the page shows of it
+        said = "".join(f", f.{c}" for c in ("carc", "rarc", "modifiers", "actionable", "payer_group", "payer_kind", "payment_date", "deadline_basis")
+                       if c in have)
         findings = [dict(f, via="line") for f in rows(f"""SELECT f.finding_id, f.signal, f.category, f.status, f.shortfall_cents, f.appeal_deadline, f.procedure_code,
-                                                                f.claim_key, f.line_key, f.stale, c.payment_date remit_date, c.payer_name remit_payer{state_cols}
+                                                                f.claim_key, f.line_key, f.stale, c.payment_date remit_date, c.payer_name remit_payer{said}{state_cols}
                                                          FROM findings f LEFT JOIN claims c ON c.claim_key = f.claim_key
                                                          WHERE f.patient_control_number IN ({qp}) ORDER BY f.payment_date, f.finding_id""", tuple(ids))]
     plb, takebacks, patterns = _bill_extras(pcns, {r["payer_claim_control_number"] for r in rem if r.get("payer_claim_control_number")},
@@ -3837,6 +3853,7 @@ def _claim_view(bill: str) -> dict | None:
     newest = (pcns or ema_ids or [bill])[-1]
     told = _explained({"patient_control_number": newest}, claim_key=newest, bill=bill)
     _label_skin(findings + takebacks + patterns)
+    _with_said(findings)
     return dict(who, bill=bill, claim_ids=ids, answered=pcns, remits=remits, findings=findings + takebacks + patterns, taken_back=plb, ema=ema,
                 story=told.get("claim_story"), ema_block=told.get("ema_block"),
                 **({"story_error": told["explain_error"]} if told.get("explain_error") else {}))

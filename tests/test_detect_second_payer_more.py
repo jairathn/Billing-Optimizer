@@ -454,7 +454,8 @@ def test_NEW1_with_the_first_payers_payment_only_in_ema_the_second_payers_earlie
     got = [x for x in claim_items(w) if x[0] == "NOT_SENT"]
     assert [x[:4] + (x[4],) for x in got] == [("NOT_SENT", "99213") + state + ("Cigna",)], claim_items(w)
     basis = w.items("signal = 'NOT_SENT'")[0]["state_basis"] or ""
-    assert "BLUE CROSS" not in basis.upper(), basis
+    # the first payer's payment is never the proof: where it is named at all, it is as the part before this one
+    assert "BLUE CROSS" not in basis.upper() or (state[0] != "done" and "as first payer, and this is the part it left" in basis), basis
     if state[0] == "done":
         assert f"${paid}.00 by CIGNA TEST on Apr 20, 2026" in basis, basis
 
@@ -646,7 +647,8 @@ def test_SB10_a_billed_item_whose_claim_the_map_no_longer_pairs_reads_its_flagge
 def test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_listed(w, status):
     """The diagnosis's own case (SB10 with NEW1): the patient's $10 posted on the claim's link flags EMA's line, on a claim
     of two lines, and the claim to Cigna is Rejected or still in the print batch. Neither the second payer's claim item
-    nor the share is closed by the first payer's payment: both stay listed."""
+    nor the share is closed by the first payer's payment. The rejected claim asks for the share: one row to work, the share
+    waiting under it (24 Dec 2026)."""
     lines = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
              (S, "G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], {"allowed_cents": 1500})]
     first_payer(w, 8, lines=lines)
@@ -657,7 +659,9 @@ def test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_lis
     w.run("2026-05-10")
     got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
     assert [x[:3] for x in got] == [(CLAIM_SIG[status], "99213", "work_now")], claim_items(w)
-    assert [x[:2] + (x[4],) for x in w.snb()] == [("work_now", "open", 2000)], w.snb()
+    assert [x[:2] + (x[4],) for x in w.snb()] == [(("waiting", "listed_under") if status == "Rejected" else ("work_now", "open")) + (2000,)], w.snb()
+    if status == "Rejected":
+        assert w.items("signal = 'REJECTED_PRE_PAYER'")[0]["shortfall_cents"] == 2000, w.items("signal = 'REJECTED_PRE_PAYER'")
 
 
 # ================================================================================ SB12 and OB4: a namesake's payment

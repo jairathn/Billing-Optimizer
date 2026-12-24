@@ -701,16 +701,24 @@ def test_a_second_payers_refusal_is_never_the_first_payers_word(tmp_path, kind, 
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("posted,rule", [
-    ([("paid", 90, 30), ("CO-45", 90, 30), ("CO-16", 40, 30)], "open"),                                 # all in one answer
-    ([("paid", 20, 30), ("CO-45", 60, 30), ("CO-16", 40, 30), ("patient", 100, 45)], "open"),           # the patient paid its share since
-    ([("paid", 50, 30, "bcbs"), ("CO-45", 90, 30), ("CO-16", 80, 30)], "settled_in_ema")],              # another payer's money
-    ids=["one_answer", "patient_paid_its_share", "another_payer"])
-def test_a_refused_part_is_worked_as_a_denial_whoever_paid_the_rest(tmp_path, kind, ema_env, monkeypatch, posted, rule):
+@pytest.mark.parametrize("posted,asks", [
+    ([("paid", 90, 30), ("CO-45", 90, 30), ("CO-16", 40, 30)], 4_000),                                  # all in one answer
+    ([("paid", 20, 30), ("CO-45", 60, 30), ("CO-16", 40, 30), ("patient", 100, 45)], 4_000),            # the patient paid its share since
+    ([("paid", 50, 30, "bcbs"), ("CO-45", 90, 30), ("CO-16", 80, 30)], 8_000),                          # another payer's money beside it
+    ([("CO-16", 130, 30), ("CO-45", 90, 30), ("CO-16", -90, 50), ("paid", 90, 50, "bcbs")], 4_000),     # and in place of part of it
+    ([("CO-16", 130, 30), ("CO-45", 90, 30), ("CO-16", -130, 50), ("paid", 130, 50, "bcbs")], None)],   # and in place of it all
+    ids=["one_answer", "patient_paid_its_share", "another_payer", "another_payer_paid_part_of_it", "another_payer_paid_it_all"])
+def test_a_refused_part_is_worked_as_a_denial_whoever_paid_the_rest(tmp_path, kind, ema_env, monkeypatch, posted, asks):
     """99214 billed $220.00: the payer paid a part and refused $40.00, the patient paid its share, and nothing is open. Who paid is
     known, so the item is a denial to work, never 'find which payer paid and close it as Paid if that settles it', nor 'refund the
-    patient'. Money of another payer still is a question."""
+    patient'.
+    Another payer's money was a question here until the hand read of 24 Dec 2026. EMA's line answers it to the cent: the charge
+    is what was paid, the write-down and the refused $80.00, so nothing paid went to the refused part, and the refusal is the
+    work (states._refused_beside). Money that took the place of a part of it leaves the rest, and money in place of it all
+    leaves no item."""
     with _run(tmp_path, kind, monkeypatch, (_line("99214", 220, *posted, status="Resolved/Paid"), 90), rates={"99214": 20_000}) as (s, _det, today):
-        (got,) = _denied(s)
-        said = _drawer(s, got, today)
-        assert (got["work_state"], got["state_rule"], "which payer paid" in str(said)) == ("work_now", rule, rule != "open"), (got, said)
+        items = _denied(s)
+        assert [i["shortfall_cents"] for i in items] == ([asks] if asks else []), items
+        for got in items:
+            said = _drawer(s, got, today)
+            assert (got["work_state"], got["state_rule"], "which payer paid" in str(said)) == ("work_now", "open", False), (got, said)

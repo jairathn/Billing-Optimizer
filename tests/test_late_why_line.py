@@ -150,7 +150,9 @@ def test_medicares_own_denial_keeps_its_own_words_for_its_windows(store):
 def test_the_words_lead_under_every_rule_whose_step_is_that_windows_work():
     """story._verdict_window rule by rule: the later window's words lead under the rules the step reads it under (LATE_RULES),
     less the one whose words name its windows itself, and end the line under any other; without a later window every rule
-    ends with the item's own window, as before."""
+    ends with the item's own window, as before. Since the hand read of 24 Dec 2026 the day a dispute ends is never called the
+    last day for a corrected claim: Plan A's limit for one is in its agreement alone, and the line says so. A plan whose
+    limit is on file keeps the older words."""
     f = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "payer_group": "Plan A", "payer_kind": "commercial",
          "legal_deadline": "2027-04-01", "evidence": {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}}}
     st = {"deadline": "2026-08-08", "legal_deadline": "2026-09-12",
@@ -159,8 +161,11 @@ def test_the_words_lead_under_every_rule_whose_step_is_that_windows_work():
              "the visit).")
     own = story._window("2026-08-08", "2026-09-20", "2026-09-12", "corrected")
     assert own == " The window to send a corrected claim closed on Sep 12, 2026."
+    not_ours = " Plan A's last day for a corrected claim is in the participation agreement, not on file here."
+    known = dict(f, payer_group="UnitedHealthcare", service_date="2026-04-01", payment_date="2026-05-11")
     for rule in sorted(set(states.LATE_KIND_RULES) | {"note_unread", "check_first", "open", "stored"}):
         got = story._verdict_window(f, dict(st, rule=rule), "2026-09-20", "corrected")
-        want = ("", own) if rule in story.DATED_WORDS else (words, "") if rule in story.LATE_RULES else ("", f" {words}")
+        want = ("", not_ours) if rule in story.DATED_WORDS else (words, "") if rule in story.LATE_RULES else ("", f" {words}")
         assert got == want, (rule, got)
-        assert story._verdict_window(f, dict(st, rule=rule, late_window=None), "2026-09-20", "corrected") == ("", own), rule
+        for plan, ends in ((f, not_ours), (known, own)):
+            assert story._verdict_window(plan, dict(st, rule=rule, late_window=None), "2026-09-20", "corrected") == ("", ends), (rule, plan)

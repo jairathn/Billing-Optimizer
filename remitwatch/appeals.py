@@ -17,7 +17,7 @@ import re
 from datetime import date
 from typing import Any
 
-from . import part_cut
+from . import followup, new_patient, part_cut, plan_price, surgery_package, twin_lines
 from .codes import ADD_ON_CODES, CARC, LEGAL, RARC, appeal_rule, member_number
 
 def _fax_line(number: str | None) -> str:
@@ -125,6 +125,10 @@ def _medicare_route(f: dict) -> str:
         basis = f.get("deadline_basis") or ""
         if "MA130" in basis:
             return "new_claim"
+        if twin_lines.of(f) or new_patient.of(f) or surgery_package.fix_words(f):
+            return "reopening"              # the modifier that sets a claim's two lines of one code apart, the established-patient code
+            #                                 of a visit billed as a new patient's, or the 25 of a visit for a problem beside a
+            #                                 planned surgery (each dated by a redetermination's day)
         if "reopening" in basis and "takes no documents" not in basis:
             return "reopening"
     return "redetermination"
@@ -235,11 +239,13 @@ MEDICARE_POSTOP_24_NEXT = ("Medicare Part B takes no corrected claims. Only if t
                            "A post-op visit of that surgery is in its payment: let it go.")
 # a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
 # the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
-GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
-                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79). "
+# The change of the modifier comes first, the appeal only where that is refused (the read of 24 Dec 2026)
+GLOBAL_PERIOD_NEXT = ("The payer put the line inside an earlier surgery's global period. If the note shows it was unrelated to that surgery, "
+                      "send a corrected claim that adds modifier 79, not 59 or XS; appeal with the operative note only if that is refused. "
                       f"{OTHER_GLOBAL_NEXT} If it was part of that surgery's own care, let it go.")
-GLOBAL_PERIOD_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's global "
-                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS. "
+GLOBAL_PERIOD_MEDICARE_NEXT = ("Medicare put the line inside an earlier surgery's global period. If the note shows it was unrelated to that "
+                               "surgery, ask the Medicare contractor for a reopening that adds modifier 79, not 59 or XS; file a "
+                               "redetermination with the operative note only if that is refused. "
                                f"{OTHER_GLOBAL_NEXT} If it was part of that surgery's own care, let it go.")
 GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period though it "
                              "was billed with modifier 79. Show it was unrelated to that surgery. If the note shows it was "
@@ -260,7 +266,8 @@ GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative
 # payer answered of a claim, a first payer known to EMA alone, an 835 with no trace number): a caller holding rows without the
 # evidence column (the Worklist export) reads it for the items step_reads_evidence names
 STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "EM_BUNDLED_NO_MODIFIER",
-                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED", part_cut.SIGNAL)
+                         "EM_BUNDLED_MOD25", "EM_BUNDLED_MOD24", followup.SURGERY_57, "CODE_CHANGED",
+                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED", part_cut.SIGNAL, twin_lines.SIGNAL)
 
 
 def step_reads_evidence(r: dict) -> bool:
@@ -279,6 +286,8 @@ def global_period_remarks(f: dict) -> list[str]:
     an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS). The item's
     step, its letter, the note review and "What to do" all read it here (reviews of 11 Dec 2026)."""
     from .states import _ev
+    if followup.of(f).get("remarks"):
+        return list(followup.of(f)["remarks"])      # what detection found on all of the patient's bills (followup.refusal)
     if str(f.get("carc") or "") != "97":
         return []
     said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
@@ -324,6 +333,29 @@ def next_step(f: dict) -> str | None:
         # cut in part as bundled: the note first, then the request its window takes (part_cut)
         from .states import LATE_KIND_RULES
         return part_cut.next_step(f, f.get("late_kind") if f.get("state_rule") in LATE_KIND_RULES else None)
+    # an answer with a step of its own (a coverage policy, a claim Medicare returned, the wrong payer, ...), in one sentence;
+    # one a corrected claim fixes keeps the words of its later window below, where only that window is left
+    from . import answer_steps
+    later_words = (late_fix(f) or late_dispute(f)) and answer_steps.kind(f) in answer_steps.CORRECTED_KINDS
+    own = None if later_words else answer_steps.one_line(f)
+    if own:
+        return own
+    from . import ema_only
+    if f.get("signal") in ema_only.AS_A_LINE:
+        # a refusal only EMA holds, or a whole claim's, for a reason whose signal's own words stand: those of one line's refusal
+        from .insights import SIGNAL_LABELS
+        g = ema_only.as_answered(f)
+        return (next_step(g) or SIGNAL_LABELS[g["signal"]][1]) if g else None
+    if twin_lines.of(f):
+        from .states import LATE_KIND_RULES
+        return twin_lines.next_step(f, f.get("late_kind") if f.get("state_rule") in LATE_KIND_RULES else None)
+    from .states import LATE_KIND_RULES
+    said = followup.next_step(f, f.get("late_kind") if f.get("state_rule") in LATE_KIND_RULES else None)
+    said = said or new_patient.next_step(f, late_dispute(f))
+    if said:
+        # refused for another surgery of the patient: which one, and the modifier it asks for; or a new-patient code of a patient
+        # seen before (past a corrected-claim limit only estimated, with what to check first)
+        return f"{said} {UNCONFIRMED_LIMIT_NEXT}" if late_dispute(f) and limit_unconfirmed(f) else said
     if late_fix(f):
         return LATE_FIX_NEXT
     if late_dispute(f):
@@ -583,7 +615,7 @@ def named_change(f: dict) -> dict | None:
     ev = _ev(f)
     g79 = ev.get("global_79")
     if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
-        return {"add": "79", "twin": str(g79["code"]), "remark": g79.get("remark")}
+        return {"add": g79.get("mod") or "79", "twin": str(g79["code"]), "remark": g79.get("remark")}
     mods = {m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip()}
     same = [str(c) for c in (ev.get("same_day_codes") or []) if c]
     # story._corrected_change's reading of the day: a procedure with no global period counts as none
@@ -655,7 +687,13 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     attachments = ["Copy of this letter", "Copy of the 835 remittance page for this claim (or the payer EOB)", "Copy of the submitted claim (CMS-1500 image or 837 print)"]
     corrected_claim = None
 
-    if sig in DOWNCODE_LETTER_SIGNALS:
+    # a visit refused as part of a surgery's payment, where the day calls for more than one modifier or for one left off
+    from . import surgery_days
+    around = surgery_days.letter(f, clinical, money(f.get("expected_cents")))
+    if around:
+        subject, body, ask = around["subject"], around["body"], around["ask"]
+        attachments += around["attachments"]
+    elif sig in DOWNCODE_LETTER_SIGNALS:
         billed = orig or code
         kept_code = sig in ("DOWNCODE_LEVEL_REDUCED", "DOWNCODE_RATE", "DOWNCODE_LEVEL_DENIED") or not orig
         like = ev0.get("paid_like")
@@ -716,6 +754,22 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     elif sig == part_cut.SIGNAL:
         subject, body, ask = part_cut.letter(dict(f, evidence=ev0), money, _cost_share_words(ev0))
         attachments += ["The note of the date of service, with the part that shows the two services were separate"]
+    elif new_patient.letter(f):
+        subject, body, ask = new_patient.letter(f)
+        attachments += ["Complete progress note for the date of service, signed"]
+    elif late_dispute(f) and followup.dispute(f):
+        # past the payer's corrected-claim limit, a line that lacks a modifier the patient's other surgeries ask for (followup)
+        why, how, enclosed = followup.dispute(f)
+        mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+        billed = f"{code}-{mods}" if mods else code
+        subject = f"Claim payment dispute: {billed} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
+        body = "\n".join([
+            f"CPT {billed} on the date of service above was denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
+            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".", "", why,
+            *(["", "The attached note documents it:", "", *("  " + p for p in clinical)] if clinical else []), "",
+            f"We ask that CPT {code} be reprocessed {how} and paid."])
+        ask = f"Requested action: reprocess CPT {code} {how} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        attachments += enclosed
     elif late_dispute(f) and named_change(f):
         # a corrected claim's denial past the payer's corrected-claim limit whose line went out wrong in a way its own facts
         # name (named_change): the dispute asks for that change, never for the line as billed, which is what the plan denied
@@ -826,34 +880,48 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         ])
         ask = f"Requested action: reprocess CPT {orig} as billed and pay the difference of {money(f.get('shortfall_cents'))}."
         attachments += ["Procedure or operative note for the date of service", "Pathology report if applicable"]
-    elif sig in ("EM_BUNDLED_MOD25", "EM_BUNDLED_MOD57_MAJOR", "EM_BUNDLED_MOD24"):
-        mod = "25" if sig == "EM_BUNDLED_MOD25" else ("57" if "57" in sig else "24")
+    elif sig in ("EM_BUNDLED_MOD25", "EM_BUNDLED_MOD57_MAJOR", "EM_BUNDLED_MOD24") or surgery_package.asks(f):
+        mod = {"EM_BUNDLED_MOD25": "25", "EM_BUNDLED_MOD24": "24", "EM_BUNDLED_NO_MODIFIER": ""}.get(sig, "57")
+        visit = f"{code}-{mod}" if mod else code
         same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
-        subject = f"Request for reconsideration: evaluation and management service {code}-{mod} denied as included in a procedure ({f.get('carc')})"
-        if mod == "25":
-            rationale = ("Modifier 25 identifies a significant, separately identifiable evaluation and management service by the same physician on the same "
+        subject = f"Request for reconsideration: evaluation and management service {visit} denied as included in a procedure ({f.get('carc')})"
+        around = followup.visit_letter(f)       # the patient's surgeries on other bills, and the modifier each asks for
+        if mod == "57" and followup.visit_of(f).get("major"):
+            same_day = ", ".join(x["code"] for x in followup.visit_of(f)["major"])
+        # the modifiers argued: the billed one, or the ones another problem beside a planned or earlier surgery asks for (by the
+        # diagnoses billed: surgery_package), never the decision for surgery of a surgery that was planned before
+        argued = surgery_package.asks(f) or [mod]
+        rationales = []
+        if "25" in argued:
+            rationales.append("Modifier 25 identifies a significant, separately identifiable evaluation and management service by the same physician on the same "
                          "day as a procedure. Under the CMS National Correct Coding Initiative Policy Manual, Chapter I, the decision to perform a minor "
                          "procedure is included in the procedure, but the evaluation and management of a separate problem, or work significantly beyond "
                          "the usual pre-procedure work, is separately reportable with modifier 25. The documentation shows a separate problem was "
                          "evaluated and managed: [describe the separate problem(s), history, exam, assessment and plan distinct from the procedure].")
-        elif mod == "57":
-            rationale = ("Modifier 57 identifies the evaluation and management service at which the decision to perform a major surgery (90-day global) "
+        if "57" in argued:
+            rationales.append("Modifier 57 identifies the evaluation and management service at which the decision to perform a major surgery (90-day global) "
                          f"was made, on the day of or the day before the procedure ({same_day}). The global surgical package does not include the visit "
                          "at which the decision for surgery was made. The note documents the evaluation and the decision for surgery: [describe].")
-        else:
-            rationale = ("Modifier 24 identifies an unrelated evaluation and management service during a postoperative period. The visit addressed a "
+        if "24" in argued:
+            rationales.append("Modifier 24 identifies an unrelated evaluation and management service during a postoperative period. The visit addressed a "
                          "condition unrelated to the prior procedure: [describe the unrelated problem and its management].")
+        rationale = "\n\n".join(rationales)
         if clinical:
-            rationale = rationale.split(": [describe")[0].rstrip(".") + ". The note documents the following:\n\n" + "\n".join("  " + p for p in clinical)
+            rationale = "\n\n".join(x.split(": [describe")[0].rstrip(".") + "." for x in rationales) + " The note documents the following:\n\n" \
+                + "\n".join("  " + p for p in clinical)
         body = "\n".join([
-            f"The office visit {code}-{mod} on the date of service above was denied as included in another service on the same day ({same_day or 'see remittance'}), "
-            f"reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}.",
+            (f"The office visit {visit} on the date of service above was denied for its modifier, " if str(f.get("carc")) in ("4", "16") else
+             f"The office visit {visit} on the date of service above was denied as part of {surgery_package.surgery_words(f)}, "
+             if surgery_package.asks(f) else
+             f"The office visit {visit} on the date of service above was denied as included in another service on the same day ({same_day or 'see remittance'}), ")
+            + f"reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}.",
             "",
             rationale,
+            *([around] if around else []),
             "",
             "The attached documentation supports a separately payable service. We ask that the line be reprocessed and paid.",
         ])
-        ask = f"Requested action: reprocess line {code}-{mod} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        ask = f"Requested action: reprocess line {visit}{surgery_package.how(f)} and pay the allowed amount of {money(f.get('expected_cents'))}."
         attachments += ["Complete progress note for the date of service showing the separate E/M work", "Procedure note for the same-day procedure"]
     elif sig == "PROCEDURE_BUNDLED" and (f.get("evidence") or {}).get("strap_with"):
         # a strap denied CO-96 with N180 beside a surgery the plan paid that day (detect.strap_with): the plan's coding rule
@@ -961,11 +1029,22 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "DENIED_OTHER": "[State the basis for reconsideration.]",
             "CLAIM_DENIED_UNPAID": "[State the basis for reconsideration and attach the corrected claim if the denial was for a correctable error.]",
         }
+        # a refusal under a coverage policy is answered with that policy's criteria, whatever its signal (answer_steps)
+        from . import answer_steps
+        policy = answer_steps.letter_reason(f)
+        if sig == "CLAIM_DENIED_UNPAID":
+            # the ground of a whole claim's letter is its main line's (ema_only)
+            from . import ema_only
+            line = ema_only.as_answered(f) or {}
+            reasons[sig] = reasons.get(line.get("signal"), reasons[sig]) if line.get("signal") != "DENIED_OTHER" else reasons[sig]
+        if twin_lines.of(f):
+            reasons[sig] = twin_lines.letter(f)
+        reason = policy or reasons.get(sig, reasons["DENIED_OTHER"])
         body = "\n".join([
             f"The service(s) on the date of service above were denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
             + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".",
             "",
-            _with_records(reasons.get(sig, reasons["DENIED_OTHER"]), clinical) if clinical and sig in RECORD_REASONS else reasons.get(sig, reasons["DENIED_OTHER"]),
+            _with_records(reason, clinical) if clinical and (sig in RECORD_REASONS or policy) else reason,
             "",
             "We ask that the claim be reprocessed and paid.",
         ])
@@ -1002,11 +1081,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                 why += "An add-on code is priced in full beside its primary procedure, not reduced as a later procedure. "
         else:
             why = "No multiple-procedure reduction, modifier, or other adjustment reason reported on the remittance explains the lower allowed amount. "
+        named = plan_price.why_short(ev, money, str, letter=True)
+        why = f"{named} " + (why if ev.get("facility_price") and sig == "MPPR_EXCESS" else "") if named else why
         allowed_at = f"CPT {code} on the date of service above was allowed at {money(f.get('allowed_cents'))}."
         if units:
             n, k = units["billed"], units["allowed"]
             allowed_at = (f"CPT {code} on the date of service above was billed for {n} units and allowed at {money(f.get('allowed_cents'))}"
-                          + (f", the plan's usual amount for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
+                          + (f", the plan's usual amount for {units['held']} units." if units["held"] else
+                             f", the plan's usual amount for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
                           + (f" Another payment covered part of the rest: {money(units['rest'])} is still due." if units["rest"] else ""))
         body = "\n".join([
             f"{allowed_at} The plan's usual allowed amount for this code and provider type is "
@@ -1093,6 +1175,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc')} {f.get('rarc') or ''}) and submit a corrected claim (frequency code 7).",
             "DENIED_MISSING_INFO": f"Supply the missing information named by the remark code ({f.get('rarc')}) and resubmit (corrected claim or attachment, per the payer's instructions).",
             "CLAIM_DENIED_UNPAID": "Correct the error named by the reason and remark codes and resubmit the claim.",
+            twin_lines.SIGNAL: (f"{twin_lines.fix_words(f)}. Submit a corrected claim (frequency code 7, original payer claim number in the "
+                                "reference field)." if twin_lines.of(f) else "Correct the claim and resubmit."),
             part_cut.SIGNAL: (part_cut.fix_words(f) + (":" if (part_cut.of(f).get("fix") or {}).get("done") else " and")
                               + " submit a corrected claim (frequency code 7, original payer claim number in the "
                               f"reference field), then ask the payer to pay {code} without the reduction."),
@@ -1102,6 +1186,12 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             # the 79 left off one line (detect.global_79_twin): what the correction adds, and why
             fixes[sig] = (f"Add modifier 79 to {code} (unrelated to the earlier surgery whose global period the line fell in, as "
                           f"{g79['code']}-79 on the same claim, which the plan paid) and submit a corrected claim (frequency code 7).")
+        if new_patient.of(f):
+            fixes[sig] = f"{new_patient.fix_words(f)} (frequency code 7, original payer claim number in the reference field)."
+        around_fix = followup.visit_fix(f) or (f"Add {followup.sister_words(f)}" if followup.sister(f) else "")
+        if around_fix:
+            # the modifiers the patient's other surgeries ask for, or the one a paid line of the claim carries (followup)
+            fixes[sig] = f"{around_fix}. Submit a corrected claim (frequency code 7, original payer claim number in the reference field)."
         chg57 = named_change(f) if sig == "DENIED_MISSING_MODIFIER" and not (isinstance(g79, dict) and g79.get("code")) else None
         minor57 = f"the same-day procedures ({', '.join(chg57.get('same') or [])}) have a 0- or 10-day global period" \
             if chg57 and chg57.get("replaces") == "57" else ""
@@ -1113,7 +1203,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         post = chg24.get("postop") if chg24 and chg24.get("add") == "24" else None
         postop24 = (f"only if the note shows a problem unrelated to the {post.get('procedure')} of {post.get('procedure_date')}, whose "
                     f"{post.get('global_days')}-day global period the visit falls in" if isinstance(post, dict) else "")
-        if postop24:
+        if postop24 and not surgery_package.leads(f):
             # a post-op visit with no procedure that day (stakes.postop_step, K9): 24, never the 25 of a same-day procedure
             fixes[sig] = (f"Add modifier 24 to {code}, {postop24}, and submit a corrected claim (frequency code 7, original payer claim "
                           "number in the reference field). A post-op visit of that surgery is in its payment: send nothing.")
@@ -1132,6 +1222,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                                             f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'})."),
                 "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc') or ''} {f.get('rarc') or ''}).".replace("( ", "(").replace(" )", ")"),
                 part_cut.SIGNAL: f"{part_cut.fix_words(f)}, so that {code} is paid without the reduction.",
+                twin_lines.SIGNAL: f"{twin_lines.fix_words(f)}." if twin_lines.of(f) else "Correct the claim.",
+                **({sig: f"{around_fix}."} if around_fix else {}),
             }.get(sig, "Correct the error the reason and remark codes name.")
             if route == "new_claim":
                 corrected_claim = (f"Medicare returned this claim as unprocessable (MA130), so it has no appeal rights. Fix what the remark codes name "

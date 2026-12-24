@@ -362,6 +362,12 @@ def what_happened(f: dict) -> str | None:
             return NEVER_REACHED_LABEL
         if ev.get("answered_in_part"):
             return ANSWERED_IN_PART_LABEL
+    # a refusal whose signal's label says the wrong thing for the payer's own answer (answer_steps: a coverage policy or the
+    # wrong payer was 'Not covered by this plan')
+    from . import answer_steps
+    said = answer_steps.label(f)
+    if said:
+        return said
     return (SIGNAL_LABELS.get(f.get("signal") or "") or (None,))[0]
 
 

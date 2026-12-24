@@ -403,8 +403,10 @@ def test_a_split_day_reads_the_other_claims_answer_where_the_patient_match_misse
 
 
 def test_a_procedure_of_the_day_the_payer_denied_does_not_make_the_mohs_the_second(tmp_path, kind):
-    """A guard: the surgery center's 14301 (the 837 shows it billed that day) was denied, so nothing of it was paid and it
-    ranks nothing; the Mohs halved beside it is owed its whole half, as for a denied procedure on an answered claim."""
+    """The surgery center's 14301 (the 837 shows it billed that day) was denied, so nothing of it was paid and it ranks nothing. It is
+    worth more than the Mohs and is itself on the list, at its whole price: once it is paid, the Mohs halved beside it was paid
+    right, so only the 14301 is asked for (24 Dec 2026: both rows were listed, and only one can be got in full). Once someone lets
+    the refusal go, the Mohs was the day's first procedure and is owed its whole half."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     hum = dict(payer="HUMANA", payer_id="HUMTEST")
@@ -414,9 +416,16 @@ def test_a_procedure_of_the_day_the_payer_denied_does_not_make_the_mohs_the_seco
                    dos="20260302", pos="24")
     w.remit([visit(820, "17311", "900.00", "292.56", cfi="16", pat=820, dos="20260302"), denied], "20260410", **hum)
     _sent_837(w, [(821, 820, "20260302", "14301", "24")])
-    w.run(today="2026-06-15")
-    got = {k: (r["signal"], r["expected_cents"], r["shortfall_cents"]) for k, r in by_pcn(w, "signal='UNDERPAID_VS_OWN_RATE'").items()}
-    assert got == {pcn(820): ("UNDERPAID_VS_OWN_RATE", 58512, 29256)}, got
+    det = w.run(today="2026-06-15")
+    short = lambda: {k: (r["signal"], r["expected_cents"], r["shortfall_cents"])       # noqa: E731
+                     for k, r in by_pcn(w, "signal='UNDERPAID_VS_OWN_RATE'").items()}
+    refused = w.rows("category='denial'")
+    assert not short() and len(refused) == 1 and refused[0]["shortfall_cents"] > 58512, (short(), [r["title"] for r in refused])
+    assert (det.ema_counts["short_beside_refused_first"], det.ema_counts["short_beside_refused_first_cents"]) == (1, 29256)
+    w.store.conn.execute("UPDATE findings SET status='dismissed' WHERE finding_id=?", (refused[0]["finding_id"],))
+    w.store.conn.commit()
+    w.run(today="2026-06-16")
+    assert short() == {pcn(820): ("UNDERPAID_VS_OWN_RATE", 58512, 29256)}, short()
     w.store.close()
 
 

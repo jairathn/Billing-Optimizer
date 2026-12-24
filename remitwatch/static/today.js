@@ -27,7 +27,9 @@ function labelOf(b, sig){ return (b.labels||{})[sig] || {label: sig, next: '', w
 const POSTING_CREDIT = new Set(['credit_unposted_takeback', 'credit_posting_gap']);
 const POSTING_LABEL = {label: 'Posting problem in EMA: nothing is owed back', short: 'Posting problem in EMA',
   next: 'Fix the posting in EMA as the item shows. Nobody is owed the credit: do not refund it.'};
-function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL : labelOf(b, r.signal); }
+// a refusal whose payer's own answer says another thing than its signal's label (r.said: a coverage policy, the wrong payer, no
+// coverage that day: api._with_said) is named by it
+function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL : Object.assign({}, labelOf(b, r.signal), r.said || {}); }
 // today as the site counts it: the brief's date, the practice's day (a window stays open until midnight where the practice
 // is), so the page agrees with the lists on which windows are still open. Before the brief is read: the reader's own day.
 function localDay(){ const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`; }

@@ -652,8 +652,9 @@ def test_the_claims_lower_schedule_takes_no_line_of_several_units(w):
 
 
 def test_a_whole_number_of_units_is_asked_for_however_often(w):
-    """Ten of the units billed paid, on six visits: each says how many were left out; that is no price of the payer's."""
-    w.remit([several(900 + k, 12, "50.00") for k in range(6)], "20260520")
+    """Ten of the units billed paid, on six visits: each says how many were left out; that is no price of the payer's. It paid twelve
+    in full once, so ten is no limit of its own either (where it never pays more than ten, tests/test_plan_price.py: 24 Dec 2026)."""
+    w.remit([several(900 + k, 12, "50.00") for k in range(6)] + [several(910, 12, "60.00")], "20260520")
     det = w.run(today=TODAY)
     assert len(w.rows(SHORT)) == 6 and count(det, "several_units_routine") == (0, 0)
 

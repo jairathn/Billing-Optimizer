@@ -11,9 +11,11 @@ other plans' rate or by its level against the fee schedule, above anything it ha
 
 The order now, where a denial is sized: the year's own five or more lines first. The amount more than half of them share is
 the payer's usual rate; with none, their middle (of an even count, the lower of the two middle amounts), never the highest.
-Only a year with fewer lines takes the usual rate of the year before or after, then its own few lines, then the payer's
-own lines of another year (its agreeing amounts, else the middle of the five or more of the year before or after), and
-only then another payer's amounts. Paid lines are judged as before (tests/test_no_majority_paid_lines.py).
+Of a year with fewer lines, the few that agree on one amount come next (two or more, more than half of them: since the hand
+read of the billers' list, 24 Dec 2026, tests/test_service_year_price.py), then the usual rate of the year before or after,
+then its own few lines that do not agree, then the payer's own lines of another year (its agreeing amounts, else the middle
+of the five or more of the year before or after), and only then another payer's amounts. Paid lines are judged as before
+(tests/test_no_majority_paid_lines.py).
 
 Every payer, plan, clinician, claim id, member id, amount and date here is invented (the builders of tests/test_features.py
 and tests/test_plan_rates.py). Each test runs on the server's store file and on the compact in-memory store the serverless

@@ -321,6 +321,7 @@ def test_a_claim_status_call_near_the_filing_limit_carries_the_timely_filing_pro
     c, ex = card(store)
     assert ex["next_step"]["route"] == "call"
     assert c["request"] == "claim_status_or_reprocess" and c["also"]["request"] == "timely_filing_proof"
+    assert c["also"]["why"].startswith("The first-filing limit is near: "), c["also"]["why"]
     assert c["best"]["action"]["label"] == "Check it in the clearinghouse"
     # far from the first-filing limit (a service of Apr 20: UnitedHealthcare's limit is weeks away), no proof beside it
     item(store, finding_id="F1", appeal_deadline="2026-12-20", payer_group="UnitedHealthcare", payer_kind="commercial",
@@ -329,6 +330,25 @@ def test_a_claim_status_call_near_the_filing_limit_carries_the_timely_filing_pro
     c2, ex2 = card(store)
     assert ex2["next_step"]["route"] == "call" and c2["request"] == "claim_status_or_reprocess"
     assert "also" not in c2
+
+
+@pytest.mark.parametrize("kind", ["other", "commercial"])
+def test_where_nobody_knows_the_filing_limit_the_proof_is_beside_the_request_by_the_shortest_common_one(store, kind):
+    """A payer no rule knows is dated by the longest common first-filing limit, a year from the visit, so a guess never closes
+    the claim (the hand read of 24 Dec 2026), called commercial or not. Its plan can allow only 90 days, and past those a
+    claim sent again is turned away without the proof: the card puts the proof beside the request by the 90 days (a visit of
+    Mar 2: May 31), and says that the limit is not known, never that it is near."""
+    item(store, signal="NO_ANSWER", category="no_answer", carc=None, actionable="follow_up", payer_name="UHC SHARED SERVICES",
+         payer_group="United Healthcare Shared Services", payer_kind=kind, service_date="2026-03-02", payment_date=None, paid_cents=0,
+         appeal_deadline="2027-08-29", deadline_basis="the first-filing limit and the payer's dispute window past it",
+         first_seen="2026-04-20")
+    for today, there in (("2026-04-25", False), (TODAY, True), ("2026-07-01", True)):
+        c, _ = card(store, today=today)
+        assert c["request"] == "claim_status_or_reprocess" and c["deadline"] == "2027-03-02", (today, c["request"], c["deadline"])
+        assert (c.get("also") or {}).get("request") == ("timely_filing_proof" if there else None), (today, c.get("also"))
+        if there:
+            assert c["also"]["why"] == ("This payer's first-filing limit is not known and can be 90 days: have the proof that the claim "
+                                        "reached the payer in time."), c["also"]["why"]
 
 
 def test_a_claim_status_request_runs_on_the_first_filing_limit_not_on_a_later_window(store):

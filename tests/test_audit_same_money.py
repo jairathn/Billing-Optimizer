@@ -424,10 +424,12 @@ def test_a_line_left_out_waits_from_the_payers_newest_answer(kind, how):
     assert lines(kind.conn, UNANSWERED) == [] and row["waiting_n"] == 1, row
 
 
-@pytest.mark.parametrize("day,out", [("2026-06-18", "gap"), ("2026-12-15", "past_window")])
+@pytest.mark.parametrize("day,out", [("2026-06-18", "gap"), ("2026-12-15", "gap"), ("2027-08-29", "gap"), ("2027-08-30", "past_window")])
 def test_only_its_own_payers_answer_makes_a_line_wait(kind, day, out):
     """The one remittance of the bill is another payer's, of April 20. Testcare has answered nothing, so there is no rest of an
-    answer to wait for: the 17110 is a gap at once, and past its last day a line past its window."""
+    answer to wait for: the 17110 is a gap at once, and past its last day a line past its window. That day is August 29, 2027:
+    no rule knows Testcare, so its first-filing limit is the longest common one, a year from the visit, and then its 180 days
+    to dispute (codes.filing_rule; the hand read of 24 Dec 2026). Before, a guess of 90 days closed the line in November 2026."""
     c = kind.conn
     _answered_but_for_the_17110(c, "ema")
     c.execute("DELETE FROM ema_line_payments")

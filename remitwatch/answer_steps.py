@@ -1,0 +1,2551 @@
+"""
+What a refusal asks of a biller: one instruction in plain words, worked out from the payer's reason and remark codes, the
+line and the claim (rules only).
+
+The read of 24 Dec 2026 (the first 200 items of the list, each against its own rows) found items that did need work under a
+step that was wrong for the answer: a refusal under a coverage policy told to check benefits, a claim Medicare returned told
+to send a corrected claim, a claim sent to the wrong payer dated by that payer's appeal day. This module holds those answers,
+one kind each, and what each one asks for:
+
+  taken_back    the payer paid the line, took the payment back and refused it: ask why, then dispute the takeback
+  returned      Medicare returned the claim as unprocessable (MA130): a new claim, never an appeal, a reopening or a correction
+  wrong_payer   the claim went to a payer it does not belong to (CO-109; N418, N104)
+  no_coverage   the plan was not in effect on the day of service (26, 27, 200)
+  not_member    the payer does not find the patient as its member (31)
+  hospice       the patient was in hospice (B9)
+  diagnosis     the diagnosis is missing, not valid, or does not go with the procedure (M76, M81, M64, MA63, MA65; 11)
+  policy        a coverage policy decided it (96 or 50 with N115 or N386)
+  place         the payer pays the facility, not the practice, for the place of service (M97)
+  document      the payer asked for a document (252, 226; M127, N29, N706 and the like; N4)
+  missing       the claim went out without something the remarks name, or with something wrong (asked)
+  modifier      a modifier is missing or wrong (N822, N823, M78, N519; CO-4)
+  units         more units than the payer accepts for one day (N362)
+  unrelated     79 refused (CO-4) on a code that repairs or closes nothing: ask which modifier, then dispute it as billed
+  left_off      a modifier left off the line (59 on an add-on whose main code carries it; 59 or XS on a line Medicare bundled)
+
+  own(f, fx, st, today)  {'kind', 'do', 'steps', 'needs', 'who', 'until', 'basis', 'packet', 'line'} or None: the item's own step.
+                         `do` is the one instruction, `line` the same in one sentence for a row, the export and Ask
+  asked(f)               what the remarks ask for, each in plain words ({'says', 'fix', 'codes'})
+  label(f), short_label(f), title(f, old)  what the refusal is, for the rows, the item and its stored title
+
+Nothing here decides an item's state, an outcome or a closure, or whether an item is listed: states.py does. story.py, appeals.py
+and insights.py read these words.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from . import states as S
+from .states import day, usd
+
+# --------------------------------------------------------------------------------------------------------- small helpers
+# a refusal of a service: the signals whose step this module may write. A missing authorization or referral, an enrollment
+# question, a timely-filing refusal and a duplicate have steps of their own (story._decide_choices)
+REFUSED = frozenset({"DENIED_NONCOVERED", "DENIED_MEDICAL_NECESSITY", "DENIED_MISSING_INFO", "DENIED_CODING", "DENIED_MISSING_MODIFIER",
+                     "DENIED_FREQUENCY", "DENIED_LEVEL_OF_SERVICE", "DENIED_OTHER", "CLAIM_DENIED_UNPAID", "PROCEDURE_BUNDLED",
+                     "ADDON_BUNDLED", "DENIED_MISSING_PRIMARY", "DENIED_COVERAGE_DATES"})
+SEPARATE_MODIFIERS = frozenset({"59", "XE", "XP", "XS", "XU"})
+# 'part of another payment' or 'already paid' with no surgery of this patient on file: which provider's service the payer counted
+COUNTED_REMARKS = frozenset({"M86"})
+POLICY_RARCS = {"N386": "a National Coverage Determination", "N115": "the Local Coverage Determination"}
+WRONG_PAYER_REMARKS = frozenset({"N418", "N104", "N536"})
+# 109: not this payer's claim; 24: the charges belong to a managed care plan (a Medicare Advantage plan had the patient that day)
+WRONG_PAYER_CARCS = frozenset({"109", "24"})
+LAPSE_CARCS = frozenset({"26", "27", "200"})
+DIAGNOSIS_WORDS = {
+    "M76": "the diagnosis on the claim is missing, incomplete or not valid",
+    "MA63": "the first diagnosis on the claim is missing, incomplete or not valid",
+    "M64": "one of the further diagnoses on the claim is missing, incomplete or not valid",
+    "M81": "the diagnosis is not specific enough: it has to be coded in full detail",
+    "MA65": "the admitting diagnosis on the claim is missing, incomplete or not valid",
+}
+# the remarks that say a paper is missing, and what each one names (codes.RARC holds the official meanings)
+DOCUMENT_WORDS = {"M127": "the medical record", "N29": "the note, the order or the report", "N706": "the record of the service",
+                  "N393": "the progress note", "N395": "the laboratory report", "N457": "the test's report", "N461": "the nursing notes",
+                  "N791": "the history and physical", "N463": "the papers behind the claim", "M29": "the operative note",
+                  "M30": "the pathology report", "M31": "the radiology report"}
+DOCUMENT_RARCS = frozenset(DOCUMENT_WORDS)
+DOCUMENT_CARCS = frozenset({"252", "226"})
+FOOT_CARE = re.compile(r"^(1105[567]|1171[9]|1172[01]|G0127)$")
+ALLERGY_TESTS = re.compile(r"^950[0-7]\d$")
+VEIN_STUDIES = frozenset({"93970", "93971"})
+VEIN_TREATMENT = re.compile(r"^(364[678]\d|3751|377[0-8]\d)")
+WOUND_PREPARATION = frozenset({"15002", "15003", "15004", "15005"})
+KERATOSES = frozenset({"17000", "17003", "17004"})
+BENIGN_REMOVAL = re.compile(r"^(113\d\d|114[0-4]\d|1711[01])$")
+DRUG = re.compile(r"^[JQ]\d{4}$")
+# the giving of a drug (an injection, an infusion, a lesion injected): the drug itself is a code of its own
+INJECTION = re.compile(r"^(963[67]\d|964[0-4]\d|1190[01]|2055[0-3]|206[01]\d|9047[1-4])$")
+# an add-on (global days ZZZ) with no main code in codes.ADD_ON_PRIMARIES, and the codes of its own family it is done with
+GOES_WITH = {"77439": frozenset({"77436", "77437", "77438"})}
+# an unlisted drug left unpaid with no word of what is missing: nothing allowed, or counted in another service
+DRUG_UNNAMED = frozenset({"45", "97", "234", "236"})
+PROBLEM_VISIT = re.compile(r"^(9920[2-5]|9921[1-5])$")
+# refusals over the clinician's or the practice's enrollment with the payer: nothing on the claim itself is wrong
+ENROLLMENT_CARCS = frozenset({"B7", "208", "185"})
+# the plan asked the patient for something and has no answer yet: it pays or refuses once it has one, so nobody is billed first
+WAITS_FOR_PATIENT = "227"
+# ... those that say so whatever reason they stand beside: not eligible that day, not in the program, not linked to the group
+NOT_LINKED_REMARKS = frozenset({"N570", "N767", "N198"})
+# the price agreed with the clinician has ended or is not on the payer's file: the clinician is enrolled, the rate is what is missing
+UNLOADED_CARC = "147"
+ENROLLMENT_REMARKS = frozenset({"N570", "N767", "N198", "N255", "N288"})
+PATHOLOGY = re.compile(r"^88[1-3]\d\d$")
+MOHS = re.compile(r"^1731[1-5]$")
+MOHS_STAGES = frozenset({"17312", "17314"})     # each unit: one more stage of the same tumor
+BIOPSY_ADD_ONS = frozenset({"11103", "11105", "11107"})        # each unit: one more biopsy after the day's first
+BIOPSY = re.compile(r"^(1110[2-7]|69100|69105|67810|40490|40808|41100|30100|54100|56605)$")
+OFFICE_VISIT = re.compile(r"^992(0[2-5]|1[1-5])$")
+REPAIRS = re.compile(r"^(12[0-1]\d\d|13[01]\d\d|14\d\d\d|15[0-7]\d\d)$")
+
+
+# what many participation agreements give a corrected claim, from the day of service, where the payer's own number is not on file
+# (the UnitedHealthcare guide's example: codes.CORRECTED_RULES 'agreement')
+USUAL_LIMIT_DAYS = 90
+# the answers whose work is not the refusing payer's to date: a new claim to Medicare, or the claim of another plan
+OTHER_CLOCK = frozenset({"returned", "wrong_payer", "no_coverage", "not_member", "hospice"})
+# the kinds a corrected claim fixes: past that claim's limit, or past the window to appeal, their later request has words of
+# its own already (appeals.next_step: late_dispute, late_fix), with the change it asks for
+CORRECTED_KINDS = frozenset({"diagnosis", "missing", "modifier", "units"})
+# ... and those a call does not move: a claim Medicare returned is on file nowhere, another plan's claim is not this payer's to
+# pay, and a document, a diagnosis or a member ID still has to be sent (points 4 and 9 of the read of 24 Dec 2026)
+NOT_BY_PHONE = frozenset({"returned", "wrong_payer", "no_coverage", "not_member", "diagnosis", "document", "whole_back", "visit_auth"})
+# the kinds surgery_days.py writes: a visit or a procedure refused as part of a surgery's payment
+AROUND = frozenset({"visit", "period", "apart"})
+
+
+def _set(v: Any) -> set[str]:
+    """The codes of a list kept as text: '57, 24' on an item, '["57", "24"]' on a remittance's line in the store."""
+    return set(re.findall(r"[A-Z0-9]+", str(v or "").upper()))
+
+
+def remarks(f: dict) -> set[str]:
+    return _set(f.get("rarc"))
+
+
+def _mods(f: dict) -> set[str]:
+    return _set(f.get("modifiers"))
+
+
+def _payer(f: dict) -> str:
+    return str(f.get("payer_group") or "the payer")
+
+
+def _poss(name: Any) -> str:
+    n = str(name or "")
+    return n + ("'" if n.endswith("s") else "'s")
+
+
+def _code(f: dict) -> str:
+    return str(f.get("procedure_code") or "the service")
+
+
+def _billed(f: dict) -> str:
+    """The code as billed, with its modifiers: 88305-26, 99213-25."""
+    mods = [m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip()]
+    return "-".join([_code(f)] + ([",".join(mods)] if mods else []))
+
+
+def _medicare(f: dict) -> bool:
+    return f.get("payer_kind") == "medicare"
+
+
+def _carc(f: dict) -> str:
+    return str(f.get("carc") or "")
+
+
+def _group(f: dict, fx: dict | None = None) -> str:
+    """The group of the item's reason (CO: the practice's, PR: the patient's), by its own remittance line."""
+    for x in S.own_rows(fx) if fx is not None else []:
+        for g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or []):
+            if c == _carc(f) and g:
+                return str(g).upper()
+    if f.get("signal") == "EMA_DENIED":
+        # no remittance: the reason as EMA posted it, kept with each line of the item ('CO-97')
+        said = {str(x[3]).split("-", 1)[0] for x in S._ev(f).get("lines") or [] if len(x) > 3 and re.match(rf"^[A-Z]{{2}}-{re.escape(_carc(f))}\b", str(x[3]))}
+        said |= {str(z.get("grp") or "").upper() for z in ((fx or {}).get("ema") or {}).get("reasons") or [] if str(z.get("code") or "") == _carc(f)} - {""}
+        # (nothing said there: the group the exports gave with the reason, ema_only.reading)
+        return said.pop() if len(said) == 1 else "" if said else str(f.get("carc_group") or "").upper()
+    return str(f.get("carc_group") or S._ev(f).get("carc_group") or "").upper()
+
+
+def _named(f: dict, fx: dict | None, *codes: str) -> str:
+    """The answer's own codes, in brackets after its plain words: '(CO-96 with N115 and N386)'."""
+    g = _group(f, fx)
+    top = f"{g}-{_carc(f)}" if g and _carc(f) else _carc(f)
+    rest = [c for c in codes if c]
+    words = " and ".join(rest) if len(rest) < 3 else ", ".join(rest[:-1]) + " and " + rest[-1]
+    return f"({top} with {words})" if top and words else f"({top or words})" if top or words else ""
+
+
+def _low(text: str) -> str:
+    return text[:1].lower() + text[1:] if text[1:2].islower() else text
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _portal(f: dict) -> str:
+    from .story import _mac_portal
+    return _mac_portal(f)
+
+
+def _claim_number(fx: dict | None) -> str:
+    if fx is None:
+        return ""
+    from .story import _payer_claim_number
+    return str(_payer_claim_number(fx) or "")
+
+
+def _other_codes(f: dict, fx: dict | None) -> list[str]:
+    """The other codes on the item's bill for its day, whoever answered them."""
+    if fx is None:
+        return [str(c) for c in S._ev(f).get("same_day_codes") or [] if c]
+    from .story import _beside_codes
+    return _beside_codes(f, fx)
+
+
+# ----------------------------------------------------------------------------------------- words that fit the code (11, 3)
+# the excisions of a growth under the skin or in the muscle of an arm, a hand, a hip, a leg or a foot: the code asks which side
+LIMB_EXCISION = re.compile(r"^(2307[1356]|2407[1356]|2507[1356]|2611[1356]|2704[3578]|2732[78]|2733[79]|2761[89]|2763[24]|2803[9]|2804[135])$")
+MODIFIER_WORDS = {"N822": "a modifier is missing", "N823": "a modifier is incomplete or not valid", "M78": "a modifier is missing or not valid",
+                  "N519": "the modifiers on it do not go together", "N793": "it has to be billed with the right modifier"}
+
+
+def likely_modifier(f: dict, fx: dict | None) -> tuple[str, list[str]]:
+    """(the change, what to know about it) for a line refused for a missing or wrong modifier: the likely modifier named where
+    the code itself says it (JZ or JW on a drug, Q7 to Q9 on foot care, 25 on a visit beside a procedure, 59 or XS on a
+    procedure beside another), and where it does not, the ones such a code takes and when."""
+    from . import surgery_days
+    from .codes import EM_CODES, GLOBAL_DAYS
+    code, mods, payer = _code(f), _mods(f), _payer(f)
+    beside = [c for c in _other_codes(f, fx) if c in GLOBAL_DAYS and c not in EM_CODES]
+    called = surgery_days.modifier_for(f, fx)
+    if called:
+        # the day's own surgeries and the earlier ones whose follow-up period covers it, on this bill or another one
+        return called["change"], [called["else"]]
+    if DRUG.match(code) and not mods & {"JZ", "JW"}:
+        return (f"add JZ to {code} if the drug came from a single-dose vial and none of it was thrown away",
+                [f"Some of it was thrown away: bill that part on a line of its own as {code}-JW, and no JZ on the first line. A vial used for several "
+                 "patients takes neither."])
+    if LIMB_EXCISION.match(code) and not mods & {"LT", "RT", "50"}:
+        # (the read of 24 Dec 2026: 59 was asked for on three excisions that went out with no side)
+        return (f"add RT or LT to {code}, for the side the note records",
+                [f"Every line of {code} on the claim needs its own side. The same code twice that day: 59 or XS too, on the second line, for its separate "
+                 "site. Send all the claim's lines on the one claim."])
+    if FOOT_CARE.match(code) and not mods & {"Q7", "Q8", "Q9"}:
+        return (f"add Q7, Q8 or Q9 to {code}, for the findings on the feet the note records",
+                ["Q7 is one major finding (an amputation), Q8 two of the next class (no pulse, skin changes), Q9 one of those and two lesser ones; the "
+                 "disease that makes foot care risky goes on the line as its diagnosis."])
+    if code in EM_CODES and beside and not mods & {"24", "25", "57"}:
+        major = [c for c in beside if GLOBAL_DAYS.get(c) == 90]
+        return ((f"add 57 to {code} if the note shows the decision for the surgery ({', '.join(major)}) was made at this visit" if major else
+                 f"add 25 to {code} if the note shows a problem of its own beside the day's {', '.join(beside)}"), [])
+    if code in GLOBAL_DAYS and code not in EM_CODES and beside and not mods & (SEPARATE_MODIFIERS | {"79", "58", "78"}):
+        return f"add 59 or XS to {code} if the note shows another lesion or site than the day's {', '.join(beside)}", []
+    on = f" (billed with {', '.join(sorted(mods))})" if mods else ""
+    usual = ("25 for a visit on the day of a procedure, 24 for another problem in a surgery's post-op period, 57 for the visit that decided a major "
+             "surgery, 95 for a video visit" if code in EM_CODES else
+             "26 for the reading alone, TC for the slide alone, 59 for a second specimen" if PATHOLOGY.match(code) else
+             "59 or XS for another lesion or site the same day; 79 for a problem unrelated to an earlier surgery, 58 for a step planned at it; LT, RT or the "
+             "finger or toe where the code asks for a side")
+    return (f"add or correct the modifier on {code}{on}",
+            [f"{_cap(payer)} does not say which. Compare the line with one of the same code it paid. The usual ones: {usual}."])
+
+
+def modifier_says(f: dict) -> str:
+    got = sorted(remarks(f) & set(MODIFIER_WORDS))
+    return (f"{_payer(f)} says {' and '.join(MODIFIER_WORDS[c] for c in got) or 'the modifier does not go with the code'} "
+            f"({', '.join(got) or _carc(f)})")
+
+
+def modifier_words(f: dict, fx: dict | None) -> str:
+    """The change in one sentence with what the payer said, where a longer step quotes it (a dispute that carries it)."""
+    return f"{_cap(likely_modifier(f, fx)[0])}: {modifier_says(f)}"
+
+
+def biopsy_proof(f: dict, fx: dict | None, more: str = "") -> tuple[list[str], str]:
+    """(the papers, the argument) for a biopsy counted in another service of the day: every lesion by its site, the specimen the pathology
+    report gives for it, and what the payer did pay that day (the read of 24 Dec 2026: the step asked for an edit table only)."""
+    from .codes import GLOBAL_DAYS
+    from .settled import same_company
+    code, svc = _code(f), str(f.get("service_date") or "")[:10]
+    had = (fx or {}).get("r835") or {}
+    paid = sorted({str(x["code"]) for x in S.standing_rows([*(had.get("rows") or []), *(had.get("day_rows") or [])]) if x.get("code") and x["code"] != code
+                   and str(x.get("svc") or "")[:10] == svc and (x.get("paid") or 0) > 0 and GLOBAL_DAYS.get(str(x["code"])) in (0, 10, 90)
+                   and same_company(S.row_group(x)[0], f.get("payer_group"))})
+    beside = (f" {_cap(_payer(f))} paid {_listed(paid)} that day: the note has to show {code} at a site of its own, not where {' or '.join(paid)} was done." if paid else "")
+    return ([f"the procedure note of {day(svc)}, with the site of each lesion marked", "the pathology report of that day: how many specimens it names, and the site of each",
+             "the NCCI edit table excerpt for the code pair (no edit, or modifier indicator 1)"],
+            f"{separate_words(f, fx)}.{beside} List each lesion with its site and its specimen, and ask for every biopsy line of the day in the same letter.{more}")
+
+
+def separate_words(f: dict, fx: dict | None) -> str:
+    """Why a line bundled into another is paid on its own, in words that fit its code: slides by specimen, Mohs stages and the
+    repair after them only where the claim has Mohs, everything else by lesion, site or session (the read of 24 Dec 2026: Mohs
+    and repair words stood on claims with neither)."""
+    code = _code(f)
+    beside = _other_codes(f, fx)
+    if PATHOLOGY.match(code):
+        return f"{code} is separately reportable: it is the reading of a specimen of its own, as the pathology report shows"
+    words = f"{code} is separately reportable: a distinct lesion, site or session, as documented"
+    if MOHS.match(code) or REPAIRS.match(code) and any(MOHS.match(c) for c in beside):
+        words += ". Mohs stages and the same surgeon's repairs are separately reportable under CPT and NCCI"
+    return words
+
+
+# ------------------------------------------------------------------------------------------- what a remark asks for (3)
+def _referrer_says(got: set[str]) -> str:
+    who = "the referring provider's"
+    if got == {"N285"}:
+        return f"{who} name is missing or not valid"
+    if got == {"N286"}:
+        return f"{who} NPI (the 10-digit number) is missing or not valid"
+    return f"{who} name and NPI are missing or not valid"
+
+
+def _orderer_says(got: set[str]) -> str:
+    return ("the ordering provider's name is missing or not valid" if got == {"N264"} else
+            "the ordering provider's NPI (the 10-digit number) is missing or not valid" if got == {"N265"} else
+            "the ordering provider's name and NPI are missing or not valid")
+
+
+def _drug_says(got: set[str]) -> str:
+    said = [w for c, w in (("M119", "the drug's NDC (the 11-digit number on the package)"), ("N816", "the unit of measure of the drug's NDC"),
+                           ("N815", "the quantity of the drug's NDC"), ("M123", "the drug's name, strength or dose")) if c in got]
+    return f"{' and '.join(said)} {'is' if len(said) == 1 else 'are'} missing or not valid"
+
+
+# Each remark that says a claim went out without something, or with something wrong: the codes, what the payer says in plain
+# words, and what to put right. `says` and `fix` take the codes of the group the item carries, the item and its facts. The
+# meanings are the official remark code list's (codes.RARC); the order is the order a biller would fix them in
+_ASKS: tuple[tuple[str, frozenset[str], Any, Any], ...] = (
+    ("patient_id", frozenset({"N382"}), "the patient's ID number on the claim is missing or not valid",
+     lambda f, got: f"put the patient's current {'Medicare ID' if _medicare(f) else 'member ID'} on the claim, from an eligibility check "
+                    f"for {day(f.get('service_date'))}"),
+    ("referrer", frozenset({"N285", "N286"}), _referrer_says,
+     lambda f, got: "put the referring provider's full name and own NPI on the claim, spelled as "
+                    + ("in Medicare's enrollment records" if _medicare(f) else f"{_payer(f)} has them")),
+    ("orderer", frozenset({"N264", "N265"}), _orderer_says,
+     lambda f, got: "put the ordering provider's full name and own NPI on the claim, spelled as "
+                    + ("in Medicare's enrollment records" if _medicare(f) else f"{_payer(f)} has them")),
+    ("other_referrer", frozenset({"N276"}), "the number the other insurer knows the referring provider by is missing or not valid",
+     lambda f, got: "put the referring provider's NPI in the other insurer's part of the claim too"),
+    ("insurance", frozenset({"N245", "MA92"}), "the details of the patient's other insurance are missing or not valid",
+     lambda f, got: "put the other plan's name, its payer ID and the patient's member number on the claim, or take the other insurance "
+                    "off it if an eligibility check shows none"),
+    ("first_payer", frozenset({"MA04", "N4"}), lambda got: (
+        "the other insurer's answer (its EOB) is missing or cannot be read" if got == {"N4"} else
+        "it does not know which insurer pays first or what it paid"),
+     lambda f, got: "send the first insurer's EOB for this service with the claim (what it allowed, paid and left)"),
+    ("drug", frozenset({"M119", "N816", "N815", "M123"}), _drug_says,
+     lambda f, got: (f"put the drug's name, strength and dose on the line of {_code(f)}" if got == {"M123"} else
+                     f"put the drug's NDC on the line of {_code(f)} (the 11 digits, the unit and the quantity given"
+                     + ("; the drug's name, strength and dose too)" if "M123" in got else ")"))),
+    ("clinician", frozenset({"N289", "N290"}), lambda got: (
+        "the name of the clinician who did the service is missing or not valid" if got == {"N289"} else
+        "the NPI of the clinician who did the service is missing or not valid"),
+     lambda f, got: f"put the name and own NPI of the clinician who did {_code(f)} on the claim, as enrolled with {_payer(f)}"),
+    ("clinician_taxonomy", frozenset({"N288"}), "the specialty code (taxonomy) of the clinician who did the service is missing or not valid",
+     lambda f, got: f"put the clinician's taxonomy code on the claim, the one {_payer(f)} has on file"),
+    ("practice_taxonomy", frozenset({"N255"}), "the practice's specialty code (taxonomy) is missing or not valid",
+     lambda f, got: f"correct the billing provider's taxonomy on the claim of {_code(f)}, to the one {_payer(f)} has on file"),
+    ("practice_address", frozenset({"N258"}), "the practice's address on the claim is missing or not valid",
+     lambda f, got: f"put the practice's street address on the claim as {_payer(f)} has it on file, not a PO box"),
+    ("where", frozenset({"MA114"}), "where the service was done is missing or not valid",
+     lambda f, got: f"put the name and street address of the place where {_code(f)} was done on the claim"
+                    + (" (the laboratory, if the slide was made or read there)" if PATHOLOGY.match(_code(f)) else "")),
+    ("place_code", frozenset({"M77"}), "the place of service code is missing or not valid",
+     lambda f, got: f"fix the place of service on the claim of {_code(f)} (compare it with a claim of the same code this payer paid)"),
+    ("laboratory", frozenset({"MA120"}), "the laboratory's CLIA certificate number is missing or not valid",
+     lambda f, got: f"put the CLIA certificate number of the laboratory that did {_code(f)} on the claim"),
+    ("other_code", frozenset({"M67"}), lambda got: "the code of a service that has to stand beside this one is missing or not valid",
+     lambda f, got: (f"bill the drug that was given with {_code(f)}: its code (J or Q), the units, and its NDC (the 11 digits, the unit and the quantity)"
+                     if INJECTION.match(_code(f)) else f"bill the code {_code(f)} goes with on the same claim (the note says which service it was)")),
+    ("code", frozenset({"M20", "M51", "N56"}), lambda got: (
+        "the procedure code does not fit the service, or is not valid for that day" if got == {"N56"} else
+        "the procedure code is missing, incomplete or not valid for that day"),
+     lambda f, got: f"check how {_code(f)} was entered against the note and the code list for {day(f.get('service_date'))}, and bill the code "
+                    "that is valid that day"),
+    ("category", frozenset({"N180"}), "the service does not meet the rules of the code it was billed under",
+     lambda f, got: f"compare the note with what {_code(f)} stands for, and bill the code that fits what was done"),
+    ("units", frozenset({"M53"}), "the number of units is missing or not valid",
+     lambda f, got: f"put the number of units the note shows for {_code(f)} on the claim"),
+    ("most_units", frozenset({"N362"}), "the number of units is more than it accepts for one day",
+     lambda f, got: f"check the units of {_code(f)} against the note and put the right number on the claim"),
+    ("patient_answers", frozenset({"N179", "N197"}), lambda got: (
+        "the patient has to update their insurance details with the plan first" if got == {"N197"} else
+        "it asked the patient for information and is waiting for it"),
+     lambda f, got: f"call the patient: {_payer(f)} will not pay until they answer it (it is usually about other insurance)"),
+)
+# what a biller needs to know to put a thing right, a step of its own beside the instruction
+_HOW = {"drug": "The unit is ML for a liquid, UN for a vial of powder and GR for a cream or ointment; the 11 digits are on the vial or the box (5-4-2, with "
+                "a zero in front of a short part). Send it now as a corrected claim: a dispute does not add it.",
+        "laboratory": "It has ten characters, with a D in the third place, and stands on the laboratory's CLIA certificate. The certificate has to be "
+                      "in force on the day of service and cover that kind of test.",
+        "referrer": "It has to be the person's own NPI (not a practice's), and Medicare or the plan has to know them as able to refer.",
+        "orderer": "It has to be the person's own NPI (not a practice's), and Medicare or the plan has to know them as able to order."}
+
+
+def asked(f: dict) -> list[dict]:
+    """What the item's remarks ask for, each in plain words: [{'key', 'codes', 'says', 'fix'}], in the order of _ASKS. Empty
+    where no remark names a thing (the drawer still shows the remark's own meaning)."""
+    have = remarks(f)
+    out = []
+    for key, codes, says, fix in _ASKS:
+        got = have & codes
+        said = sorted(got)
+        if key == "patient_answers" and not got and _carc(f) == WAITS_FOR_PATIENT:
+            # (the reason itself says so, with or without a remark: 227)
+            said = [f"{f.get('carc_group') or 'PR'}-{WAITS_FOR_PATIENT}"]
+        if said:
+            out.append({"key": key, "codes": said, "says": says(got) if callable(says) else says, "fix": fix(f, got)})
+    return out
+
+
+def waits_for_patient(f: dict) -> bool:
+    """The payer waits for the patient's own answer, and nothing on the claim is asked for but the other insurance they are asked about
+    (the comparison of 24 Dec 2026: MA92 beside N179 and N197 read as "put the other plan on the claim", which only the patient knows)."""
+    return "patient_answers" in (keys := {x["key"] for x in asked(f)}) and keys <= {"patient_answers", "insurance"}
+
+
+def fix_words(f: dict) -> str | None:
+    """The change the remarks ask for, as an instruction with what the payer said: 'Put the referring provider's full name
+    and own NPI on the claim ...: Medicare KY says the referring provider's name is missing or not valid (N285)'."""
+    got = asked(f)
+    if not got:
+        return None
+    fixes = "; ".join(x["fix"] for x in got)
+    says = "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in got)
+    return f"{_cap(fixes)}: {_payer(f)} says {says}"
+
+
+# ----------------------------------------------------------------------------------- how a correction goes, and until when
+def corrected_limit(f: dict, today: str | None = None) -> dict:
+    """The payer's own limit for a corrected claim: {'state', 'date', 'basis'}. state: 'open' (its rule is on file and the day
+    is ahead), 'about' (ahead, by a rule RemitWatch could not confirm), 'common' (ahead, by a common number: the agreement's own is not on file),
+    'passed', 'common_passed' (the common number passed: the agreement may give more), 'unknown' (only the participation
+    agreement says), 'none' (Original Medicare takes no corrected claims). A dispute's day is never this limit (the read of 24
+    Dec 2026: a two-year dispute window printed as the last day for a corrected claim)."""
+    from . import codes
+    t = S._today(today)
+    if _medicare(f):
+        return {"state": "none", "date": None, "basis": None}
+    sig = "DENIED_MISSING_INFO" if diagnosis_remarks(f) else f.get("signal")
+    rule = codes.corrected_rule(f.get("payer_group"), f.get("payer_kind"), f.get("rarc"), sig, _carc(f), **codes.rule_facts(f))
+    if not rule:
+        return {"state": "unknown", "date": None, "basis": None}
+    last = S._later(*codes.corrected_window(rule, f.get("service_date"), f.get("payment_date")))
+    if not last:
+        return {"state": "unknown", "date": None, "basis": rule.get("label")}
+    ahead = str(last)[:10] >= t
+    state = (("common" if ahead else "common_passed") if rule.get("agreement") else
+             ("open" if rule.get("verified") else "about") if ahead else "passed")
+    return {"state": state, "date": str(last)[:10], "basis": rule.get("label")}
+
+
+def _windows(f: dict, fx: dict | None) -> dict[str, str]:
+    """The last day of each request the item can still take: {'appeal', 'reopening', 'corrected'} by date. A whole claim read as
+    its main line (ema_only) keeps its own windows: `_item`."""
+    out: dict[str, str] = {}
+    for w in S.windows(f.get("_item") or f, fx=fx):
+        d = str(w.get("date") or "")[:10]
+        if d and d > out.get(w["process"], ""):
+            out[w["process"]] = d
+    return out
+
+
+def dispute_day(f: dict, fx: dict | None, today: str | None = None) -> str | None:
+    """The day to ask the payer to look at its answer again by (an appeal, Medicare's redetermination), while it is ahead: the
+    item's own safe day where the item is dated by that request, else the last day of the payer's window for it."""
+    t = S._today(today)
+    if S.no_appeal(f):
+        return None                 # a payer that takes no appeal of an ordinary denial is never offered one (states.no_appeal_step)
+    it = f.get("_item") or f
+    own_day = str(S._deadline(it)[0] or "")[:10]
+    if it.get("actionable") != "correct_and_resubmit" and own_day >= t:
+        return own_day
+    d = _windows(f, fx).get("appeal")
+    return d if d and d >= t else None
+
+
+def new_claim_day(f: dict) -> str | None:
+    """The last day a claim can reach Original Medicare: one calendar year from the service (42 CFR 424.44)."""
+    from . import codes
+    if not S._d(f.get("service_date")):
+        return None
+    rule = codes.corrected_rule("Medicare", "medicare", "MA130")
+    return codes.corrected_window(rule, str(f.get("service_date"))[:10], None)[0]
+
+
+def _no_dispute(f: dict) -> str:
+    """Why the payer cannot be asked to look at its answer again: it takes no appeal at all, or its window has closed."""
+    return (f"{_payer(f)} takes no appeal of an ordinary claim denial" if S.no_appeal(f) else
+            f"the window to {'ask for a redetermination' if _medicare(f) else 'dispute the denial'} has closed")
+
+
+def dispute_words(f: dict) -> str:
+    """What the payer calls the request to look at its answer again."""
+    return "file a redetermination" if _medicare(f) else "dispute the denial"
+
+
+def correction(f: dict, fx: dict | None, today: str | None = None) -> dict:
+    """How a correction goes to this payer: {'way', 'clause', 'steps', 'until'} and 'limit', the sentence of a corrected claim's
+    limit alone where only the agreement gives it. The clause finishes 'Correct the diagnosis and ...'. Original Medicare takes no corrected claim: a claim it returned goes again as a new claim, any other error is a
+    reopening. Every other payer: a corrected claim while its own limit is open; where that limit is not on file, the step says
+    so and names the dispute as the other way; past it, the dispute carries the correction (point 6 of the read)."""
+    t = S._today(today)
+    payer = _payer(f)
+    dis = dispute_day(f, fx, t)
+    if S.unprocessable(f) or (_medicare(f) and "MA130" in remarks(f)):
+        until = new_claim_day(f)
+        return {"way": "new_claim", "until": until, "clause": "send it as a new claim" + (f" by {day(until)}" if until else ""), "steps": []}
+    if _medicare(f):
+        reopen = S._add(f.get("payment_date"), S.REOPENING_DAYS)
+        if reopen and reopen >= t:
+            return {"way": "reopening", "until": reopen, "clause": f"ask {payer} for a reopening to change it, by {day(reopen)}",
+                    "steps": [f"Ask for the reopening on {_portal(f)} or by phone, and write its number in Mark sent (Medicare takes no corrected "
+                              "claims)."]}
+        return {"way": "dispute", "until": dis, "clause": "file a redetermination with the correction" + (f" by {day(dis)}" if dis else ""),
+                "steps": []}
+    lim = corrected_limit(f, t)
+    num = _claim_number(fx)
+    frequency = "Send it from EMA as a corrected claim: frequency 7, with " + (
+        f"{_poss(payer)} claim number {num}" if num else f"{_poss(payer)} own claim number for the one it refused") + ", every other line unchanged."
+    past = f"dispute the denial with the correction instead, by {day(dis)}" if dis else "nothing more can go"
+    if lim["state"] in ("open", "about", "common"):
+        about = {"open": f"{_poss(payer)} limit for it is {day(lim['date'])}.",
+                 "about": f"{_poss(payer)} limit for it is about {day(lim['date'])} (not confirmed for this practice: the agreement decides).",
+                 "common": f"Its limit is in the participation agreement and is not on file here; a common one, 90 days from the visit, is "
+                           f"{day(lim['date'])}."}[lim["state"]]
+        # a payer that takes no appeal of an ordinary denial (Kentucky Medicaid, 907 KAR 1:671): the corrected claim is the only way, and
+        # the step says so with its rule
+        none = str(S.no_appeal_step(f) or "").split("; ", 1)
+        return {"way": "corrected", "until": lim["date"], "clause": "send a corrected claim",
+                "steps": [f"{frequency} {about}"] + ([_cap(none[1]) + "."] if len(none) == 2 else [])}
+    if lim["state"] in ("unknown", "common_passed"):
+        # only the participation agreement gives the limit, and it is not on file: the usual 90 days says which request is the
+        # likely one, and the step says how to check
+        usual = lim["date"] or S._add(f.get("service_date"), USUAL_LIMIT_DAYS)
+        where = f"{_poss(payer)} last day for a corrected claim is in the participation agreement and is not on file here"
+        if usual and usual >= t:
+            limit = f"{where}; the usual {USUAL_LIMIT_DAYS} days from the visit end on {day(usual)}. Past it: {past}."
+            return {"way": "corrected", "until": usual, "clause": "send a corrected claim", "steps": [f"{frequency} {limit}"],
+                    "limit": _cap(limit)}
+        # (what changes on the claim goes on a corrected claim; the dispute is for a payer that no longer takes one, and the day is
+        # the dispute's: the comparison of 24 Dec 2026, four rows that said only "dispute the denial with it")
+        return {"way": "check", "until": dis, "clause": (f"send a corrected claim, or dispute the denial with it by {day(dis)} if {payer} no longer takes one" if dis else
+                                                         f"send a corrected claim if {_poss(payer)} agreement still allows one"),
+                "steps": [f"Ask first whether {payer} still takes a corrected claim: {where}, and the usual {USUAL_LIMIT_DAYS} days from the visit "
+                          f"ended on {day(usual)}. It does: {_low(frequency)}"]}
+    return {"way": "dispute", "until": dis, "clause": (f"dispute the denial with it by {day(dis)}" if dis else "let it go: every window has closed"),
+            "steps": [f"Do not send a corrected claim: {_poss(payer)} limit for one passed on {day(lim['date'])}."]}
+
+
+# ------------------------------------------------------------------------------------------------------- the kinds of answer
+def diagnosis_remarks(f: dict) -> list[str]:
+    return sorted(remarks(f) & set(DIAGNOSIS_WORDS))
+
+
+def coverage_policy(f: dict) -> list[str]:
+    """A refusal the payer decided under a coverage policy: CO-96 (not covered) or CO-50 (not medically necessary) with the
+    remark of a national (N386) or a local (N115) coverage policy. The plan covers the service; the diagnosis, the units or
+    the record did not meet the policy. A diagnosis remark beside it decides first (diagnosis_remarks)."""
+    return [c for c in ("N115", "N386") if c in remarks(f)] if _carc(f) in ("96", "50") else []
+
+
+def taken_back(f: dict, fx: dict | None) -> dict | None:
+    """The refusing payer paid this line, took the payment back and left it refused: {'paid', 'on', 'back_on', 'parts', 'since'},
+    by its own remittances (each payment of the service a later reversal answered, none left standing), else None. 'parts': it
+    went back in more than one step; 'since': the item's own answer came before the payment, so what the payer last said is the
+    takeback's day (row 143). The read of 24 Dec 2026: such a line said it 'was paid before this denial, which may be a
+    duplicate or a second payer's answer', or was argued as never paid."""
+    if fx is None or not f.get("payment_date"):
+        return None
+    from .settled import same_company
+    grp, answer = f.get("payer_group"), str(f.get("payment_date"))[:10]
+    keys, part = set(S._service_keys(f)), {"26", "TC"}       # (a reading or a slide is no part of the full code's payment: whole_back)
+    mine = [x for x in fx["r835"]["rows"] if x.get("line_key") and (x.get("svc"), x.get("code")) in keys and same_company(S.row_group(x)[0], grp)
+            and _set(x.get("modifiers")) & part == _mods(f) & part]
+    back = {x.get("line_key"): str(x.get("date") or "")[:10] for x in mine if x["status"] == "22"}
+    got = sorted((x for x in mine if x["status"] != "22" and (x.get("paid") or 0) > 0), key=lambda x: str(x.get("date") or ""))
+    if not got or any(back.get(x.get("reversed_by") or "") is None for x in got):
+        return None                 # nothing paid, or a payment of its own still stands
+    first, amounts = got[0], {int(x["paid"]) for x in got}
+    on, gone = str(first.get("date") or "")[:10], max(back[x["reversed_by"]] for x in got)
+    # what the payer said last of it: its newest refusal on or after the takeback, whose reason leads the step
+    last = max((x for x in mine if x["status"] != "22" and not (x.get("paid") or 0) and str(x.get("date") or "")[:10] >= gone),
+               key=lambda x: (str(x.get("date") or ""), x.get("line_key") or ""), default=None)
+    said = None
+    if last is not None and not any(c == _carc(f) for _g, c, _a in last.get("adj") or []):
+        from .detect import IGNORE_CARCS
+        adj = [z for z in last.get("adj") or [] if z[1] and (z[0] != "PR" or z[1] not in S.PATIENT_SHARE)]
+        top = max([z for z in adj if z[1] not in IGNORE_CARCS] or adj, key=lambda z: abs(z[2] or 0), default=None)
+        if top:
+            said = {"grp": top[0], "carc": top[1], "rarc": sorted(last.get("rmk") or []), "on": str(last["date"])[:10]}
+    return {"paid": max(amounts), "on": on, "back_on": gone, "parts": len(amounts) > 1, "since": gone > answer, "said": said,
+            "received": min((str(x["received"])[:10] for x in got if x.get("received")), default=None)}
+
+
+def _back_said(tb: dict) -> str:
+    return f"took the payment back in parts, the last of it on {day(tb['back_on'])}," if tb["parts"] else (
+        f"took the payment back on {day(tb['back_on'])}")
+
+
+def back_words(f: dict, fx: dict | None) -> str | None:
+    """'Medicare KY paid it on Mar 22, 2026, took the payment back on Jun 30, 2026 and refused it', for the state's reason."""
+    tb = taken_back(f, fx) if kind(f, fx) == "taken_back" else None
+    return f"{_payer(f)} paid it {usd(tb['paid'])} on {day(tb['on'])}, {_back_said(tb)} and refused it" if tb else None
+
+
+def refusals(f: dict, fx: dict | None) -> list[str]:
+    """The days the payer refused this service with the item's own reason, oldest first (its remittances on file)."""
+    if fx is None:
+        return []
+    from .settled import same_company
+    grp, carc = f.get("payer_group"), _carc(f)
+    keys = set(S._service_keys(f))
+    return sorted({str(x["date"])[:10] for x in fx["r835"]["rows"] if x.get("date") and x["status"] != "22" and (x.get("paid") or 0) <= 0
+                   and (x.get("svc"), x.get("code")) in keys and same_company(S.row_group(x)[0], grp)
+                   and any(c == carc for _g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or []))})
+
+
+def sent_again(f: dict, fx: dict | None) -> dict | None:
+    """The service went to the payer again and was refused the same way: {'times', 'days', 'sent'}, else None. Counted by the
+    payer's own answers (two or more days with the item's reason), each to a claim it received anew: its received dates differ,
+    or its claim numbers. 'sent': the days the 837 claim files show, where they are kept."""
+    days = refusals(f, fx)
+    if len(days) < 2 or fx is None:
+        return None
+    from .settled import same_company
+    grp = f.get("payer_group")
+    keys = set(S._service_keys(f))
+    rows = [x for x in fx["r835"]["rows"] if str(x.get("date") or "")[:10] in days and x["status"] != "22"
+            and (x.get("svc"), x.get("code")) in keys and same_company(S.row_group(x)[0], grp)]
+    got = {str(x.get("received") or "")[:10] for x in rows if x.get("received")}
+    ids = {str(x.get("pccn") or "") for x in rows if x.get("pccn")}
+    if max(len(got), len(ids)) < 2:
+        return None                 # one claim answered twice is the payer's own reprocessing, never the practice's resend
+    from .detect import payer_company
+    company = payer_company(grp)
+    sent = sorted({s["date"] for s in fx.get("s837") or [] if s.get("freq") != "8" and s["date"] > days[0] and s["date"] <= days[-1]
+                   and S._837_payer(s)[1] == company}) if company else []
+    return {"times": len(days), "days": days, "sent": sent}
+
+
+def _dates(days: list[str]) -> str:
+    got = [day(d) for d in days]
+    return got[0] if len(got) == 1 else ", ".join(got[:-1]) + " and " + got[-1]
+
+
+def again_words(f: dict, fx: dict | None) -> str | None:
+    """'Medicare KY refused it 3 times the same way (Mar 22, 2026, May 1, 2026 and Jun 9, 2026)', for a service sent again."""
+    a = sent_again(f, fx)
+    return f"{_payer(f)} has refused it {a['times']} times the same way ({_dates(a['days'])})" if a else None
+
+
+def first_answer(f: dict, fx: dict | None) -> str | None:
+    """The day the refusing payer first answered this service, where every answer to it paid nothing and there are two or more."""
+    if fx is None:
+        return None
+    from .settled import same_company
+    keys = set(S._service_keys(f))
+    rows = [x for x in fx["r835"]["rows"] if x.get("date") and x["status"] != "22" and (x.get("svc"), x.get("code")) in keys
+            and same_company(S.row_group(x)[0], f.get("payer_group"))]
+    seen = sorted({str(x["date"])[:10] for x in rows})
+    return seen[0] if len(seen) > 1 and all((x.get("paid") or 0) <= 0 for x in rows) else None
+
+
+def first_answer_window(f: dict, fx: dict | None, today: str) -> str | None:
+    """A payer that counts its window from its original answer (UnitedHealthcare), on a service it has refused more than once and never
+    paid: the day that window ends, where it is before the item's own; else None (the read of 24 Dec 2026)."""
+    from .codes import appeal_rule, legal_deadline, rule_facts, window_end
+    first, now = first_answer(f, fx), dispute_day(f, fx, today)
+    if not first or not now:
+        return None
+    r = appeal_rule(f.get("payer_group"), f.get("payer_kind"), **rule_facts(f))
+    if "original EOB" not in str(r.get("label") or ""):
+        return None
+    end = S._later(window_end(first, r), legal_deadline(first, r))
+    return end if end and end < now else None
+
+
+def _count_from_first(f: dict, fx: dict | None, end: str, today: str) -> str:
+    who = f"{_cap(_payer(f))} counts its window to dispute from its original answer, of {day(first_answer(f, fx))}"
+    return (f"{who}: the last day is {day(end)}, not a year from its newest answer." if end >= today else
+            f"{who}, and that window ended on {day(end)}: send it now, and name its newest answer in the letter.")
+
+
+def other_days(f: dict, fx: dict | None) -> dict:
+    """What the refusing payer did with the same treatment on the patient's other days (surgery_days.gather_days; sister_days where the
+    remittance names no member number)."""
+    got = (fx or {}).get("days") or S._ev(f).get("other_days") or {}
+    more = (fx or {}).get("sisters") or S._ev(f).get("sister_days") or {}
+    return dict(more, **{k: v for k, v in got.items() if v}) if more else got
+
+
+def sister_days(conn: Any, items: list[dict]) -> dict[str, dict]:
+    """surgery_days.gather_days' answer for the items whose remittance names no member number (UnitedHealthcare's give the name alone):
+    the patient's other days by EMA's own keyed person. And 'again': [[day, paid on]], the days it refused at first and paid once a
+    replacement claim went out, which shows the way to ask (the read of 24 Dec 2026: a paid visit of the same course was not named)."""
+    from . import surgery_days as D
+    from .settled import same_company
+    todo = {f["finding_id"]: f for f in items if f.get("claim_key") and D._wants_days(f)}
+    if not todo or not all(S._table(conn, t) for t in ("claims", "lines", "transactions", "adjustments", "ema_lines")) or not (
+            {"person", "claim_id", "link"} <= S._cols(conn, "ema_lines") and {"patient_id", "claim_frequency_code"} <= S._cols(conn, "claims")):
+        return {}
+    S._temp(conn, "sis_it", ["fid TEXT", "ck TEXT", "link INTEGER", "lo TEXT", "hi TEXT"],
+            [(fid, f["claim_key"], lk, S._add(str(f["service_date"])[:10], -D.COURSE_DAYS), S._add(str(f["service_date"])[:10], D.COURSE_DAYS) + "~")
+             for fid, f in todo.items() for lk in S._links_of(f, None)])
+    live = "AND COALESCE(t.superseded, 0) = 0" if "superseded" in S._cols(conn, "transactions") else ""
+    S._temp(conn, "sis_cl", ["fid TEXT", "pcn TEXT", "lo TEXT", "hi TEXT"], conn.execute(
+        """SELECT DISTINCT i.fid, o.claim_id, i.lo, i.hi FROM temp.sis_it i JOIN claims c ON c.claim_key = i.ck JOIN ema_lines e ON e.link = i.link
+           JOIN ema_lines o ON o.person = e.person WHERE COALESCE(TRIM(c.patient_id), '') = '' AND e.person IS NOT NULL AND o.claim_id IS NOT NULL
+           AND o.svc BETWEEN i.lo AND i.hi""").fetchall())
+    rows: dict[str, dict] = {}
+    for fid, lk, status, payer, cfi, freq, on, code, svc, mods, paid, allowed in conn.execute(
+            f"""SELECT s.fid, l.line_key, c.claim_status_code, c.payer_name, c.claim_filing_indicator, c.claim_frequency_code, t.payment_date, l.procedure_code,
+                       l.service_date, l.modifiers, COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0)
+                FROM temp.sis_cl s JOIN claims c ON c.patient_control_number = s.pcn JOIN transactions t ON t.transaction_key = c.transaction_key
+                JOIN lines l ON l.claim_key = c.claim_key WHERE l.service_date BETWEEN s.lo AND s.hi {live}""").fetchall():
+        if same_company(S.row_group({"payer": payer, "cfi": cfi})[0], todo[fid].get("payer_group")):
+            rows.setdefault(fid, {}).setdefault((str(svc)[:10], str(code or "").split(" ")[0].upper()), []).append(
+                {"on": str(on or "")[:10], "back": status == "22", "lk": lk, "again": str(freq or "") == "7", "mods": _set(mods), "paid": paid, "allowed": allowed})
+    S._drop(conn, "sis_it", "sis_cl")
+    said: dict[str, set] = {}
+    nothing = sorted({x["lk"] for by in rows.values() for xs in by.values() for x in xs if not x["back"] and x["paid"] <= 0 and x["allowed"] <= 0 and x["lk"]})
+    S._temp(conn, "sis_lk", ["k TEXT"], [(k,) for k in nothing])
+    for lk, c in conn.execute("SELECT a.line_key, a.reason_code FROM temp.sis_lk z JOIN adjustments a ON a.line_key = z.k").fetchall():
+        said.setdefault(lk, set()).add(str(c or ""))
+    S._drop(conn, "sis_lk")
+    out = {}
+    for fid, by in rows.items():
+        f = todo[fid]
+        code, day0, of = _code(f), str(f["service_date"])[:10], D.course(_code(f))
+        paid, refused, kx, again = [], [], [], []
+        for (d, c), xs in by.items():
+            if (d, c) == (day0, code):
+                continue
+            far, last, money = abs(S._days(d, day0) or 0), max(xs, key=lambda x: (x["on"], not x["back"])), sum(x["paid"] for x in xs)
+            if c == code and far <= D.NEAR_DAYS and money > 0:
+                on = max(x["on"] for x in xs if x["paid"] > 0)
+                paid.append((far, [d, sorted(set().union(*(x["mods"] for x in xs))), on]))
+                first = min(x["on"] for x in xs)
+                if any(x["again"] and x["paid"] > 0 for x in xs) and first < on and not any(x["paid"] > 0 for x in xs if x["on"] == first):
+                    again.append((far, [d, on]))
+            if of and D.course(c) == of and not last["back"] and money <= 0 and last["allowed"] <= 0 and _carc(f) in said.get(last["lk"], ()):
+                refused.append([d, c])
+            if of == "radiation" and D.course(c) == of and any("KX" in x["mods"] for x in xs):
+                kx.append((far, [d, c]))
+        got = {"paid": [x for _n, x in sorted(paid)[:3]], "refused": sorted(refused)[:12], "kx": [x for _n, x in sorted(kx)[:2]],
+               "again": [x for _n, x in sorted(again)[:3]]}
+        if any(got.values()):
+            out[fid] = got
+    return out
+
+
+def paid_again(f: dict, fx: dict | None) -> list[list[str]]:
+    """The patient's other days the payer paid only once a replacement claim went out: [[day, paid on]], nearest first."""
+    return other_days(f, fx).get("again") or []
+
+
+def replaced_words(f: dict, fx: dict | None, cor: dict) -> str | None:
+    """What those days say about the way to ask: a replacement claim got the same refusal paid."""
+    got = paid_again(f, fx)
+    if not got:
+        return None
+    those = "that day" if len(got) == 1 else "those days"
+    return (f"{_cap(_payer(f))} refused {_code(f)} of {' and '.join(day(d) for d, _on in got)} for this patient at first and paid it on {day(got[0][1])}, after a "
+            "replacement claim (frequency 7): " + (f"send this one the same way, and name {those}." if cor["way"] in ("corrected", "check") else
+                                                    f"ask for the same here, and name {those}."))
+
+
+def paid_day(f: dict, fx: dict | None) -> dict | None:
+    """The nearest other day on which the refusing payer paid the same code for the same patient: {'svc', 'mods', 'on'}."""
+    got = other_days(f, fx).get("paid") or []
+    return dict(zip(("svc", "mods", "on"), got[0])) if got else None
+
+
+COUNTED_WHOLE = frozenset({"97", "234", "236", "B20", "18"})        # the reasons that count a part of a code in the code billed whole
+
+
+def whole_back(f: dict, fx: dict | None) -> dict | None:
+    """The full code of the day, on another claim, that the payer counted a reading (26) or a slide (TC) in and whose payment it
+    took back since: the refusal has lost its ground. {'on': the day it was taken back}."""
+    part = _mods(f) & {"26", "TC"}
+    if not part or _carc(f) not in COUNTED_WHOLE:
+        return None
+    kept = (fx or {}).get("whole") or S._ev(f).get("whole_back") or None        # (on a claim of its own: whole_taken_back)
+    if fx is None:
+        return kept
+    from .settled import same_company
+    svc, code = str(f.get("service_date") or "")[:10], _code(f)
+    full = [x for x in {id(x): x for x in [*fx["r835"]["rows"], *(fx["r835"].get("day_rows") or [])]}.values()
+            if x.get("code") == code and str(x.get("svc") or "")[:10] == svc and not _set(x.get("modifiers")) & {"26", "TC"}
+            and same_company(S.row_group(x)[0], f.get("payer_group"))]
+    back = [str(x.get("date") or "")[:10] for x in full if x.get("status") == "22"]
+    if any((x.get("paid") or 0) > 0 or (x.get("allowed") or 0) > 0 for x in S.standing_rows(full)):
+        return None                     # never taken back, or answered again since (a correction): the full code's answer stands
+    return {"on": max(back), "paid": any((x.get("paid") or 0) > 0 for x in full if x.get("status") != "22")} if back else kept
+
+
+def whole_taken_back(conn: Any, items: list[dict]) -> dict[str, dict]:
+    """whole_back's answer where the full code went on a claim of its own, which the item's facts do not hold (they hold its own bill):
+    {'on': the day the payer took that claim's answer back, 'paid': it had paid it (else it was put on the patient's deductible)}, when
+    it allowed nothing for the code since. By the patient's member number and
+    by EMA's own keyed person (the read of 24 Dec 2026: seven such refusals were told to argue another specimen, or which provider's
+    service was counted)."""
+    from types import SimpleNamespace
+
+    from .settled import same_company
+    from .stakes import patient_claims
+    todo = {f["finding_id"]: f for f in items if f.get("finding_id") and f.get("claim_key") and _mods(f) & {"26", "TC"} and _carc(f) in COUNTED_WHOLE}
+    if not todo or not all(S._table(conn, t) for t in ("claims", "lines", "transactions")) or "patient_id" not in S._cols(conn, "claims"):
+        return {}
+    others = patient_claims(SimpleNamespace(conn=conn), sorted({f["claim_key"] for f in todo.values()}), "wtb_pt")
+    if S._table(conn, "ema_lines") and {"person", "claim_id", "link", "svc"} <= S._cols(conn, "ema_lines"):
+        S._temp(conn, "wtb_it", ["k TEXT", "link INTEGER", "svc TEXT"], [(f["claim_key"], lk, str(f.get("service_date") or "")[:10])
+                                                                         for f in todo.values() for lk in S._links_of(f, None)])
+        for ck, other in conn.execute("""SELECT DISTINCT i.k, c.claim_key FROM temp.wtb_it i JOIN ema_lines e ON e.link = i.link
+                                         JOIN ema_lines o ON o.person = e.person AND o.svc = i.svc JOIN claims c ON c.patient_control_number = o.claim_id
+                                         WHERE e.person IS NOT NULL AND o.claim_id IS NOT NULL AND c.claim_key <> i.k""").fetchall():
+            if other not in others.setdefault(ck, []):
+                others[ck].append(other)
+        S._drop(conn, "wtb_it")
+    S._temp(conn, "wtb_cl", ["k TEXT"], [(k,) for k in sorted({k for ks in others.values() for k in ks})])
+    live = "WHERE COALESCE(t.superseded, 0) = 0" if "superseded" in S._cols(conn, "transactions") else ""
+    by: dict[str, list] = {}
+    for ck, status, payer, cfi, code, svc, mods, paid, allowed, on in conn.execute(
+            f"""SELECT c.claim_key, c.claim_status_code, c.payer_name, c.claim_filing_indicator, l.procedure_code, l.service_date, l.modifiers,
+                       COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0), t.payment_date FROM temp.wtb_cl z JOIN claims c ON c.claim_key = z.k
+                JOIN transactions t ON t.transaction_key = c.transaction_key JOIN lines l ON l.claim_key = c.claim_key {live}""").fetchall():
+        by.setdefault(ck, []).append((str(status or ""), S.row_group({"payer": payer, "cfi": cfi})[0], str(code or "").split(" ")[0].upper(),
+                                      str(svc or "")[:10], _set(mods), paid, str(on or "")[:10], max(paid, allowed)))
+    S._drop(conn, "wtb_cl")
+    out = {}
+    for fid, f in todo.items():
+        full = [x for ck in others.get(f["claim_key"], ()) for x in by.get(ck, ()) if x[2] == _code(f) and x[3] == str(f.get("service_date") or "")[:10]
+                and not x[4] & {"26", "TC"} and same_company(x[1], f.get("payer_group"))]
+        parts = [x for ck in others.get(f["claim_key"], ()) for x in by.get(ck, ()) if x[2] == _code(f) and x[3] == str(f.get("service_date") or "")[:10]
+                 and x[4] & ({"26", "TC"} - _mods(f)) and same_company(x[1], f.get("payer_group"))]
+        split = "N390" in remarks(f) and bool(parts) and not any(x[0] != "22" and x[7] > 0 for x in parts)
+        back = max((x[6] for x in full if x[0] == "22"), default=None)
+        if back and any(x[0] != "22" and x[7] > 0 for x in full) and not any(x[0] != "22" and x[7] > 0 and x[6] >= back for x in full):
+            out[fid] = {"on": back, "paid": any(x[0] != "22" and x[5] > 0 for x in full), **({"split": True} if split else {})}
+    return out
+
+
+def paid_main(f: dict, fx: dict | None) -> dict | None:
+    """The main code of an add-on that the same payer paid that day: {'code', 'on', 'here'}, else None. 'course': the add-on is the
+    image guidance of the surface radiation codes, and the code paid is another of them (GOES_WITH says no more than that)."""
+    from .codes import ADD_ON_PRIMARIES
+    from .settled import same_company
+    mains = ADD_ON_PRIMARIES.get(_code(f)) or GOES_WITH.get(_code(f)) or ()
+    if fx is None or not mains:
+        return None
+    svc = str(f.get("service_date") or "")[:10]
+    got = [x for x in S.standing_rows([*fx["r835"]["rows"], *(fx["r835"].get("day_rows") or [])]) if x.get("code") in mains
+           and str(x.get("svc") or "")[:10] == svc and (x.get("paid") or 0) > 0 and same_company(S.row_group(x)[0], f.get("payer_group"))]
+    x = max(got, key=lambda x: (x.get("claim_key") == f.get("claim_key"), str(x.get("date") or "")), default=None)
+    return {"code": str(x["code"]), "on": str(x.get("date") or "")[:10], "here": x.get("claim_key") == f.get("claim_key"),
+            **({"course": True} if _code(f) in GOES_WITH else {})} if x else None
+
+
+def _changed_from(f: dict) -> str | None:
+    """The code billed, where the payer answered the line under another one."""
+    billed = str(f.get("original_procedure_code") or f.get("billed_code") or "").split(" ")[0].upper()
+    return billed if billed and f.get("procedure_code") and billed != _code(f) else None
+
+
+def _folded(f: dict) -> tuple[str, str] | None:
+    """(the visit billed, the procedure it was answered as), where the payer changed a visit's code to a procedure's."""
+    from .codes import EM_CODES
+    billed = _changed_from(f)
+    return (billed, _code(f)) if billed in EM_CODES and _code(f) not in EM_CODES else None
+
+
+def left_off_59(f: dict, fx: dict | None) -> dict | None:
+    """A line refused as part of another one that went out without the modifier that says it was separate, where a corrected
+    claim (Original Medicare: a reopening) adds it before any appeal: {'main'} for an add-on whose own main code went out
+    with 59 or an X modifier on the same claim (17000-59 paid, 17003 refused), {'medicare': True} for a line Original Medicare
+    bundled under its code-pair rules (CO-236 or CO-97) billed with no such modifier."""
+    from . import appeals
+    from .codes import ADD_ON_PRIMARIES
+    from .codes import is_radiation_code
+    if f.get("signal") not in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") or _carc(f) not in ("97", "236", "234", "B10", "B15"):
+        return None
+    mods = _mods(f)
+    p = paid_day(f, fx)
+    if p and not mods & SEPARATE_MODIFIERS and set(p["mods"]) & SEPARATE_MODIFIERS:
+        return {"sister": p["svc"], "mod": sorted(set(p["mods"]) & SEPARATE_MODIFIERS)[0]}
+    if (mods & (SEPARATE_MODIFIERS | {"79", "58", "78", "26", "TC"}) or appeals.global_period_remarks(f)
+            or remarks(f) & {"M97", "M144", "N525"} or is_radiation_code(_code(f)) or S._ev(f).get("strap_with")):
+        # a global period, the facility's payment, a radiation course and a strap have arguments of their own (story._appeal_needs)
+        return None
+    mains = ADD_ON_PRIMARIES.get(_code(f)) or frozenset()
+    if fx is not None and mains:
+        svc = str(f.get("service_date") or "")[:10]
+        for x in S.standing_rows(list(fx["r835"].get("day_rows") or [])):
+            if x.get("code") in mains and str(x.get("svc") or "")[:10] == svc:
+                carried = sorted(_set(x.get("modifiers")) & SEPARATE_MODIFIERS)
+                if carried:
+                    return {"main": str(x["code"]), "mod": carried[0]}
+    if _medicare(f) and _carc(f) in ("236", "97", "234") and f.get("signal") == "PROCEDURE_BUNDLED":
+        return {"medicare": True, "mod": "59"}
+    if _medicare(f) and mains and _carc(f) in ("236", "97", "234"):
+        return {"medicare": True, "mod": "59"}
+    return None
+
+
+def led_elsewhere(f: dict) -> bool:
+    """The item's own evidence answers its refusal more exactly than the reason and the day's codes can: the diagnoses billed on
+    the visit (surgery_package), a surgery planned before it or a paid line of its claim that carries the modifier (followup), a
+    line refused as a copy of its twin (twin_lines), a new-patient code (new_patient). Those words stand wherever the item is
+    shown: the list, the drawer, the packet and the letter."""
+    from . import followup, new_patient, surgery_package, twin_lines
+    return bool(surgery_package.leads(f) or followup.planned(f) or followup.sister(f) or twin_lines.of(f) or new_patient.of(f))
+
+
+def taken_as_routine(f: dict) -> bool:
+    """A visit billed for a problem and refused as a routine exam (reason 49)."""
+    return _carc(f) == "49" and bool(PROBLEM_VISIT.match(_code(f))) and f.get("signal") in REFUSED | {"DENIED_PLAN_EXCLUSION"}
+
+
+def kind(f: dict, fx: dict | None = None) -> str | None:
+    """Which kind of answer the item's refusal is (the list at the top), the most telling first; None where the item keeps the
+    step of its signal."""
+    from . import surgery_days
+    from .codes import is_unlisted
+    sig = f.get("signal") or ""
+    c, r = _carc(f), remarks(f)
+    from . import ema_only
+    if sig in ema_only.AS_A_LINE:
+        # no remittance on file, only EMA's posting, or a whole claim: read as a remittance's refusal of one line would be
+        return ema_only.kind(f, fx)
+    if led_elsewhere(f):
+        return None
+    if sig == "DENIED_TIMELY_FILING":
+        return "taken_back" if taken_back(f, fx) else "late"
+    if sig in ("DENIED_PROVIDER", "DENIED_ENROLLMENT"):
+        return ("network" if c == "242" else "unloaded" if c == UNLOADED_CARC and not r & ENROLLMENT_REMARKS else
+                "enrollment" if c in ENROLLMENT_CARCS or r & ENROLLMENT_REMARKS else None)
+    if sig == "DENIED_AUTH":
+        # (the VA's community care has a referral of its own: story._decide_step; a Medicaid plan wants one from the patient's own doctor)
+        if OFFICE_VISIT.match(_code(f)) and c in ("197", "198", "210") and f.get("payer_kind") not in ("va", "medicaid"):
+            return "visit_auth"
+        return "course" if surgery_days.course(_code(f)) and f.get("payer_kind") != "va" else None
+    if sig == "HMO_ZERO_ALLOWED":
+        return "unpriced" if _changed_from(f) else None     # (else the owner's question for the contract: capitation or no benefit)
+    if sig == "CODE_CHANGED":
+        return "visit_folded" if _folded(f) else None
+    if sig in surgery_days.VISIT_SIGNALS:
+        # a visit refused as part of a surgery's payment; with no surgery on file, B20 and M86 mean another service of someone's
+        return surgery_days.kind(f, fx) or ("counted" if (c == "B20" or "M86" in r) and not surgery_days.calls_for(f, surgery_days._around(f, fx)) else None)
+    if taken_as_routine(f):
+        return "routine"
+    if sig not in REFUSED or f.get("category") not in ("denial", "bundling"):
+        return None
+    if taken_back(f, fx):
+        return "taken_back"
+    if S.unprocessable(f) or (_medicare(f) and ("MA130" in r or "MA114" in r and moved_to(f, fx))):
+        return "returned"
+    if c == "29":
+        return "late"
+    if c in WRONG_PAYER_CARCS or r & WRONG_PAYER_REMARKS:
+        return "wrong_payer"
+    if c in ("96", "16") and r & NOT_LINKED_REMARKS:
+        return "enrollment"                     # 'not covered' or 'something is missing', over the clinician's link to the group
+    if c in LAPSE_CARCS:
+        return "no_coverage"
+    if c == "31":
+        return "not_member"
+    if c == "B9":
+        return "hospice"
+    if c == "114":
+        return "not_approved"
+    if "N163" in r:
+        return "unsupported"
+    if (diagnosis_remarks(f) or c == "11") and not (c in DOCUMENT_CARCS and r & DOCUMENT_RARCS):
+        return "diagnosis"                      # (252 with the paper it wants named: the records first, and the diagnosis beside them)
+    if coverage_policy(f):
+        return "policy"
+    if DRUG.match(_code(f)) and is_unlisted(_code(f)) and c in DRUG_UNNAMED and not r & DOCUMENT_RARCS:
+        return "unnamed_drug"
+    around = surgery_days.kind(f, fx)
+    if around:
+        return around                           # ... under any other signal, and a procedure inside an earlier surgery's period
+    if whole_back(f, fx):
+        return "whole_back"
+    if c == "B20" or "M86" in r:
+        return "counted"
+    if ("MA66" in r or sig == "DENIED_MISSING_PRIMARY" and _code(f) in GOES_WITH) and paid_main(f, fx):
+        return "main"
+    if "M97" in r:
+        return "place"
+    if "drug" in {x["key"] for x in asked(f)}:
+        return "missing"                        # an NDC goes on a corrected claim, whatever reason stands beside the remark
+    if c in DOCUMENT_CARCS or r & DOCUMENT_RARCS or (c in ("16", "22") and "N4" in r and sig == "DENIED_MISSING_INFO"):
+        return "document"
+    if c == "4" and "79" in _mods(f) and sig == "DENIED_CODING" and not REPAIRS.match(_code(f)):
+        return "unrelated"
+    if "N362" in r:
+        return "units"
+    if c in surgery_days.ONE_TOO_MANY and sig == "DENIED_FREQUENCY":
+        return "repeat"
+    if c == "4" and DRUG.match(_code(f)) and not _mods(f) & {"JZ", "JW"}:
+        return "modifier"
+    if FOOT_CARE.match(_code(f)) and c in ("96", "50", "204", "272"):
+        return "foot_care"
+    if c == "45":
+        return "unpriced"
+    if c in ("150", "186"):
+        return "level" if c == "150" else "visit_level" if OFFICE_VISIT.match(_code(f)) else "level_of_care"
+    if c == "242":
+        return "network"
+    if sig == "DENIED_OTHER" and r & {"M20", "M51", "N56"}:
+        return "missing"
+    if f.get("actionable") == "correct_and_resubmit":
+        if sig == "DENIED_MISSING_MODIFIER":
+            # (57 beside minor procedures only, the 79 a paid line carries, and a line this payer pays as billed have words of
+            # their own: story._corrected_change, appeals.as_billed)
+            from . import appeals
+            own_words = "57" in _mods(f) or S._ev(f).get("global_79") or S.paid_as_billed(f) or appeals.as_billed(f)
+            return None if own_words else "modifier"
+        if asked(f):
+            return "missing"
+    if left_off_59(f, fx):
+        return "left_off"
+    return None
+
+
+# -------------------------------------------------------------------------------------------------- the words on the rows
+LABELS = {
+    "taken_back": ("Paid, then taken back and refused", "Payment taken back"),
+    "returned": ("Medicare returned the claim: it needs a new one", "Returned by Medicare"),
+    "wrong_payer": ("Sent to the wrong payer", "Sent to the wrong payer"),
+    "no_coverage": ("Coverage was not in effect that day", "No coverage that day"),
+    "not_member": ("The payer does not find the patient as its member", "Not found as a member"),
+    "hospice": ("The patient was in hospice", "Patient in hospice"),
+    "diagnosis": ("The diagnosis is missing or not accepted", "Diagnosis not accepted"),
+    "policy": ("Refused under a coverage policy", "Coverage policy"),
+    "place": ("Paid to the facility, not to the practice", "Paid to the facility"),
+    "document": ("The payer asked for a document", "Document asked for"),
+    "unpriced": ("The whole charge taken as a contract reduction, nothing allowed", "Nothing allowed"),
+    "counted": ("The payer counts it in another service it paid", "Counted in another service"),
+    "network": ("Refused as not given by a network provider", "Not in the network"),
+    "level_of_care": ("The payer changed the level of care", "Level of care"),
+    "visit_level": ("The payer changed the level of the visit", "Visit level changed"),
+    "unnamed_drug": ("The payer has to be told which drug it was", "Drug not named"),
+    "units": ("More units or days than the payer accepts", "Over the payer's most"),
+    "enrollment": ("The clinician or the practice was not enrolled with the payer", "Not enrolled"),
+    "unloaded": ("The clinician's contract rate is not on the payer's file", "Contract rate not loaded"),
+    "routine": ("A problem visit taken as a routine exam", "Taken as routine"),
+}
+
+
+def label(f: dict) -> str | None:
+    """What the refusal is, in the words of the item's title and the lists, where its signal's own label is wrong for it."""
+    k = kind(f) if f.get("signal") != "EMA_DENIED" else None      # (that no remittance is on file is what its own label says)
+    return LABELS[k][0] if k in LABELS else None
+
+
+def short_label(f: dict) -> str | None:
+    k = kind(f) if f.get("signal") != "EMA_DENIED" else None
+    return LABELS[k][1] if k in LABELS else None
+
+
+# a denial EMA posted, with no remittance on file: what its reason says, where the class of the reason says another thing
+_REASON_WORDS = {"109": "sent to the wrong payer", "26": "coverage not in effect that day", "27": "coverage not in effect that day",
+                 "200": "coverage not in effect that day", "31": "patient not found as a member", "B9": "patient in hospice",
+                 "B15": "the main service it goes with is missing or was refused", "107": "the main service it goes with is missing or was refused"}
+
+
+def reason_words(reason: str | None) -> str | None:
+    """The words for a reason as EMA posts it ('CO-27'), or None (the words of its class)."""
+    return _REASON_WORDS.get(str(reason or "").rsplit("-", 1)[-1].strip().upper())
+
+
+# the openings detection gives a refusal's title by its reason alone ("17000 not covered (96)"), and the words that replace them
+# where the payer's own answer says something else. A title that already says more (paid in part, the 79 another line carries,
+# paid as billed on other lines) is kept
+_BY_REASON = re.compile(r"(?<=\S )(?:not covered|paid \$0|denied for missing information|denied: coding error|denied: medical necessity / "
+                        r"documentation|denied: code/modifier inconsistent|denied: qualifying/primary service missing or denied|"
+                        r"denied: frequency/units|bundled into another same-day service)(?= \()")
+TITLES = {"policy": "refused under a coverage policy", "wrong_payer": "sent to the wrong payer",
+          "no_coverage": "refused: coverage not in effect that day", "not_member": "refused: patient not found as a member",
+          "hospice": "refused: patient in hospice", "diagnosis": "refused for its diagnosis",
+          "place": "paid to the facility, not the practice", "counted": "refused as a service already paid",
+          "units": "refused as more units or days than the payer accepts"}
+
+
+def title(f: dict, old: str) -> str:
+    """The title detection stores for a refusal, with the words of the payer's own answer in place of the reason's: "17000 refused
+    under a coverage policy (96)" where it read "17000 not covered (96)" (the read of 24 Dec 2026). N525 speaks of another
+    service's follow-up period, never of a bundle with a service of the same day (row 139)."""
+    if f.get("signal") not in REFUSED or not _BY_REASON.search(old or ""):
+        return old
+    words = TITLES.get(kind(f) or "")
+    if not words and f.get("signal") == "PROCEDURE_BUNDLED" and "N525" in remarks(f):
+        words = "refused inside another service's follow-up period"
+    return _BY_REASON.sub(lambda m: words, old, count=1) if words else old
+
+
+# ------------------------------------------------------------------------------------------------------- each kind's step
+def units_billed(f: dict, fx: dict | None) -> int:
+    """How many units of the item's code went out on the line refused: as its remittance gives them, else as EMA holds them. 1 where
+    nothing on file says more (a row, which has no lines, says none)."""
+    svc = str(f.get("service_date") or "")[:10]
+    got = [x.get("ounits") or x.get("units") for x in S.own_rows(fx) if x.get("code") == _code(f)] if fx is not None else []
+    got += [x.get("units") for x in ((fx or {}).get("ema") or {}).get("lines") or [] if str(x.get("cpt") or _code(f)).split(" ")[0] == _code(f)
+            and str(x.get("svc") or svc)[:10] == svc]
+    return max([int(abs(float(u))) for u in got if u] or [1])
+
+
+def record_words(f: dict) -> str:
+    """The papers that show the service, by code: what a payer's request for records, or a dispute, needs."""
+    code, svc = _code(f), day(f.get("service_date"))
+    if VEIN_TREATMENT.match(code):
+        return (f"the procedure note of {svc}, the ultrasound report and the record of the conservative treatment tried first (compression "
+                "stockings, for example)")
+    if code in VEIN_STUDIES:
+        return "the study's report and the note naming the symptoms that called for it (swelling, pain, skin changes, an ulcer)"
+    if ALLERGY_TESTS.match(code):
+        return "the test record (which tests, how many) and the note with the history that called for them"
+    if code in WOUND_PREPARATION:
+        return f"the operative note of {svc} showing the wound bed that was prepared: its size, its depth and the tissue removed"
+    if FOOT_CARE.match(code):
+        return f"the visit note of {svc} naming the disease and the findings on the feet (pulses, skin, sensation)"
+    if DRUG.match(code):
+        return f"the visit note of {svc} with the drug, its dose and the treatments tried before it"
+    if PATHOLOGY.match(code):
+        return "the pathology report and the note that called for it"
+    from .codes import EM_CODES
+    if code in EM_CODES:
+        return f"the visit note of {svc}"
+    slides = bool(re.match(r"^11[0-6]\d\d$", code))
+    return f"the visit note{',' if slides else ' and'} the procedure note{' and the pathology report' if slides else ''} of {svc}"
+
+
+def _policy_rule(f: dict, fx: dict | None = None) -> str | None:
+    """What the coverage policy of this code asks for, where it is one rule known by code."""
+    code, sent = _code(f), list((fx or {}).get("dx") or [])
+    if FOOT_CARE.match(code):
+        carried = sorted(_mods(f) & {"Q7", "Q8", "Q9"})
+        return (f"{code} is routine foot care: it is covered only for a patient with a disease that makes it risky (diabetes with nerve or "
+                "circulation damage, for example). The claim has to name that disease and carry modifier Q7, Q8 or Q9 for the findings on "
+                "the feet" + (f" (this one carries {', '.join(carried)}: check the disease named)." if carried else " (this one carries none)."))
+    if code in KERATOSES:
+        return (f"{code} destroys actinic keratoses, which Medicare covers with no limit on how many or where (National Coverage Determination "
+                "250.4): the claim has to point L57.0 to it." + (f" This one sent {_went_with(fx)}." if sent and "L57.0" not in sent else ""))
+    if BENIGN_REMOVAL.match(code):
+        return ("Removing a benign lesion is covered only for a reason the note records (bleeding, pain, itching, inflammation, rapid change, "
+                "a suspicion of cancer, or a lesion that blocks vision or function), with a diagnosis code that matches it.")
+    return None
+
+
+def letter_reason(f: dict) -> str | None:
+    """The ground of a dispute's letter for a refusal under a coverage policy: the policy's own criteria, never "a covered
+    benefit under the member's plan" with an invitation to bill the patient. None for every other refusal."""
+    pol = coverage_policy(f) if kind(f) == "policy" else []
+    if not pol:
+        return None
+    return (f"The diagnosis billed, the indication and the findings recorded at the visit meet the coverage policy the plan cites ({' and '.join(pol)}): "
+            "[name the policy and the criteria the note meets].")
+
+
+def billed_diagnoses(conn: Any, f: dict) -> list[str]:
+    """The diagnosis codes EMA's charge lines hold for the item's code and day, in their order: what the claim sent. [] where no weekly
+    export covers the visit (the step then names none)."""
+    b, svc, code = S.bill_of(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], _code(f)
+    if not b or not code or not S._table(conn, "ema_rows") or not {"claim_id", "service_date", "cpt", "icd10", "family"} <= S._cols(conn, "ema_rows"):
+        return []
+    out: list[str] = []
+    for cid, on, cpt, said in conn.execute("SELECT claim_id, service_date, cpt, icd10 FROM ema_rows WHERE claim_id >= ? AND claim_id < ? AND "
+                                           "family = 'charge_lines' AND icd10 IS NOT NULL ORDER BY row_index", (b, b + "~")).fetchall():
+        if S.bill_of(cid) == b and str(on or "")[:10] == svc and str(cpt or "").split(" ")[0].upper() == code:
+            out += [c for c in re.findall(r"\b[A-Z]\d[0-9A-Z](?:\.[0-9A-Z]{1,4})?\b", str(said).upper()) if c not in out]
+    return out
+
+
+def _listed(names: list[str]) -> str:
+    """'A', 'A and B', 'A, B and C'."""
+    return " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _went_with(fx: dict | None) -> str:
+    """'D22.5 and L82.1': the diagnoses the claim sent for this line, where an export holds them."""
+    return _listed(list((fx or {}).get("dx") or []))
+
+
+def _counted(f: dict) -> bool:
+    """A code billed by the unit, where a policy also limits how many: tests, drugs, slides."""
+    code = _code(f)
+    return bool(ALLERGY_TESTS.match(code) or DRUG.match(code) or PATHOLOGY.match(code))
+
+
+def _no_bill(f: dict, fx: dict | None) -> str:
+    return " Do not bill the patient: the payer put the denial on the practice (group CO)." if _group(f, fx) == "CO" else ""
+
+
+def _paid_words(f: dict, p: dict | None) -> str:
+    return f"it paid {_code(f)} of {day(p['svc'])} for the same patient" if p else ""
+
+
+def again_proof(f: dict, fx: dict | None, by: str) -> tuple[str, list[str]] | None:
+    """What to dispute a second refusal with, where the payer paid the same code for this patient on another day: that payment, and the
+    course's one authorization where that is what it asked for. None: nothing of the kind is on file."""
+    from . import surgery_days
+    from .detect import AUTH_CARCS
+    f = surgery_days.as_line(f, fx)
+    p, of = paid_day(f, fx), surgery_days.course(_code(f))
+    if not p:
+        return None
+    auth = of and _carc(f) in AUTH_CARCS
+    paper = f"the authorization of the whole {COURSE_NAMES[of]} and " if auth else ""
+    unless = f"No authorization lists {_code(f)} for that day" if auth else f"The record does not support {_code(f)}"
+    return (f"{_cap(dispute_words(f))}{by} with {paper}{_poss(_payer(f))} own payment of the same code: {_paid_words(f, p)}. {unless}: Let go with that reason.",
+            [_attach_paid(f, p)])
+
+
+def _attach_paid(f: dict, p: dict) -> str:
+    far = S._days(p["svc"], str(f.get("service_date") or "")[:10]) or 0
+    return (f"Attach {_poss(_payer(f))} remittance of {day(p['on'])}: it paid {_code(f)} of {day(p['svc'])}, {abs(far)} day{'s' if abs(far) != 1 else ''} "
+            f"{'before' if far > 0 else 'after'} this one, for the same patient.")
+
+
+def _course_policy(f: dict, fx: dict | None, t: str, p: dict | None, kx: list) -> dict:
+    """A day of a radiation course refused under a coverage policy, where the course's other days answer it: the KX they went out
+    with and this one did not, and the payment of the same code (the read of 24 Dec 2026, 24 rows)."""
+    payer, code, dis = _payer(f), _code(f), dispute_day(f, fx, t)
+    ask, pol = dispute_words(f), coverage_policy(f)
+    reopen = S._add(f.get("payment_date"), S.REOPENING_DAYS) if _medicare(f) else None
+    seen = f"{kx[0][1]} of {day(kx[0][0])}" if kx else ""
+    record = ("The record has to show the diagnosis with its pathology report, the lesion's size and site, the plan with the number of sessions, and the "
+              f"treatment given on {day(f.get('service_date'))}.")
+    named = _named(f, fx, *pol)
+    needs = ["the treatment record of the course", "the pathology report", "the coverage policy with the criteria met marked"]
+    if kx and reopen and reopen >= t:
+        return {"do": f"Ask {payer} for a reopening to add KX to {code}, by {day(reopen)}: the patient's other lines of the course carry it ({seen}) and this one went "
+                      f"out without it. {payer} refused it under its coverage policy {named}" + (f", though {_paid_words(f, p)}" if p else "") + ".",
+                "line": f"Ask the payer for a reopening to add KX to {code}: the patient's other lines of the course carry it.",
+                "steps": ["KX says that the record meets the policy's conditions: add it only where the treatment record shows them.",
+                          f"Ask for the reopening on {_portal(f)} or by phone, and write its number in Mark sent (Medicare takes no corrected claims)."]
+                + ([f"A reopening does not hold the appeal's day. No answer yet, or a refusal: {ask} with the treatment record by {day(dis)}. {record}"] if dis else [])
+                + ([_attach_paid(f, p)] if p else []),
+                "needs": needs, "who": "Coder, then the biller", "until": reopen, "packet": False}
+    return {"do": (f"{_cap(ask)} with the treatment record by {day(dis)}" if dis else f"Let it go: {_no_dispute(f)}")
+                  + f": {payer} refused {code} under its coverage policy {named}" + (f", though {_paid_words(f, p)}" if p else "") + ".",
+            "line": f"{_cap(ask)} with the treatment record: " + ("the payer paid the same code for this patient on another day." if p else
+                                                                 "the patient's other lines of the course carry KX."),
+            "steps": ([_attach_paid(f, p)] if p else [])
+            + ([f"Say in it that KX belongs on the line: the patient's other lines of the course carry it ({seen})."] if kx else []) + [record],
+            "needs": needs, "who": "Coder, then the biller", "until": dis, "packet": bool(dis)}
+
+
+def _policy(f: dict, fx: dict | None, t: str) -> dict:
+    from .codes import is_radiation_code
+    payer, code = _payer(f), _code(f)
+    pol, p = coverage_policy(f), paid_day(f, fx)
+    kx = [] if "KX" in _mods(f) else other_days(f, fx).get("kx") or []
+    if is_radiation_code(code) and (p or kx):
+        return _course_policy(f, fx, t, p, kx)
+    what = "the diagnosis and the units" if _counted(f) else "the diagnosis"
+    cor = correction(f, fx, t)
+    dis = dispute_day(f, fx, t)
+    papers = record_words(f)
+    names = " and ".join(f"{c} is {POLICY_RARCS[c]}" for c in pol)
+    where = "in Medicare's coverage database" if f.get("payer_kind") in ("medicare", "medicare_advantage") else f"on {_poss(payer)} provider site"
+    steps = [f"Find the policy for {code} {where} ({names}) and read which diagnoses it covers"
+             + (", how many units" if _counted(f) else "") + " and what the note must show."]
+    rule, sent = _policy_rule(f, fx), _went_with(fx)
+    if rule:
+        steps.append(rule)
+    if p:
+        steps.append(f"{_attach_paid(f, p)} Compare the two claims' diagnoses.")
+    steps.append(f"The diagnosis on the claim was wrong or missing: correct it and {cor['clause']}." + (f" {' '.join(cor['steps'])}" if cor["steps"] else ""))
+    ask = dispute_words(f)
+    steps.append(f"The diagnosis was right and the note meets the policy: {ask} by {day(dis)}, with {papers}." if dis else
+                 f"The diagnosis was right: {_no_dispute(f)}, so nothing more can go. Let it go with that reason.")
+    steps.append(f"The note does not meet the policy: let it go with that reason.{_no_bill(f, fx)}")
+    fixed = "ask for a reopening to correct it" if _medicare(f) else "send a corrected claim"
+    return {"do": f"Compare {what} billed for {code}{f' ({sent})' if sent else ''} with the coverage policy {payer} refused it under {_named(f, fx, *pol)}: if the diagnosis was "
+                  f"wrong or missing, {fixed}" + (f"; if it was right, {ask} with the note by {day(dis)}." if dis else "."),
+            "line": f"Compare {what} billed with the coverage policy the payer cites. Wrong or missing diagnosis: {fixed}."
+                    + ("" if S.no_appeal(f) else f" Right: {ask} with the note.") + " If the note does not meet the policy, let it go.",
+            "steps": steps, "needs": [papers, "the coverage policy with the criteria the note meets marked"],
+            "who": "Coder, then the biller", "until": dis, "packet": True}
+
+
+def _diagnosis(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    got = diagnosis_remarks(f)
+    says = " and ".join(DIAGNOSIS_WORDS[c] for c in got) or "the diagnosis does not go with the procedure"
+    fits = "N657" in remarks(f)         # the service should be billed with the code that fits it: the code is a question too
+    cor = correction(f, fx, t)
+    steps = [f"Read the visit note of {svc}: bill the diagnosis of the condition treated with {code}, in full detail (kind, site, side) and valid "
+             "that day (the codes change every October 1)" + (", listed first." if "MA63" in got else ".")]
+    sent, several = _went_with(fx), len((fx or {}).get("dx") or []) > 1
+    if sent:
+        steps.insert(0, f"The claim sent {sent} for {code}. Check {'each of them' if several else 'it'} against the note"
+                     + (": each specimen has its own, so split the line and give each specimen's line its own diagnosis." if several and PATHOLOGY.match(code) else "."))
+    if "M76" in got:
+        steps.append("M76 can mean any diagnosis on the claim, not only this line's: check each one for missing digits, a code no longer valid that day, "
+                     "and two codes that may not go together (the code book's Excludes1 notes).")
+    if fits:
+        steps.append(f"The remark N657 asks for the code that fits the service: compare what the note says was done with {code}, and change the code "
+                     "if another one fits it better.")
+    steps += cor["steps"]
+    dis = dispute_day(f, fx, t)
+    if dis and cor["way"] in ("corrected", "reopening", "check"):
+        steps.append(f"If the diagnosis on the claim was already right, do not send the same claim again: {dispute_words(f)} with the note by {day(dis)}.")
+    return {"do": f"Correct the diagnosis for {code}{' (or the code itself)' if fits else ''} and {cor['clause']}: {payer} says {says} "
+                  f"{_named(f, fx, *got, *(['N657'] if fits else []))}.",
+            "line": f"Correct the diagnosis from the visit note and {cor['clause']}.",
+            "steps": steps, "needs": [f"the visit note of {svc}"], "who": "Coder, then the biller", "until": cor["until"], "packet": cor["way"] == "dispute"}
+
+
+def first_now(f: dict, fx: dict | None) -> dict | None:
+    """The payer EMA now lists first for the item's lines, where it is another one than the payer that refused them and has
+    answered none of the bill: {'payer', 'kind', 'sent'}, else None (the read of 24 Dec 2026: a claim refused as another plan's,
+    or returned by one state's Medicare contractor, was to be sent there again while EMA already listed the right one). 'sent':
+    the day a claim file on hand went to it."""
+    if fx is None:
+        return None
+    from .settled import same_company
+    mine = f.get("payer_group")
+    seen = {S._grp_kind(str(ln["primary_payer"])) for ln in fx["ema"]["lines"] if ln.get("primary_payer")}
+    if len(seen) != 1:
+        return None
+    grp, knd = seen.pop()
+    # (two Medicare contractors are one program and two payers: each takes the claims of its own states)
+    same = S._same_payer(grp, mine) if knd == "medicare" and _medicare(f) else same_company(grp, mine)
+    if not grp or grp in ("Unknown", "Patient", "Self Pay") or same:
+        return None
+    if any(S.row_group(x)[0] == grp for x in fx["r835"].get("bill_rows") or fx["r835"]["rows"]):
+        return None                     # it answered already: that answer is the one to work
+    if sent_to(fx, grp):
+        return None                     # the refused claim itself went to that plan: the refusing payer answered for it
+    sent = [s["date"] for s in fx.get("s837") or [] if s.get("date") and S._grp_kind(str(s.get("payer") or ""))[0] == grp]
+    return {"payer": grp, "kind": knd, "sent": max(sent, default=None)}
+
+
+def moved_to(f: dict, fx: dict | None) -> str | None:
+    """The payer the new claim goes to where Medicare returned this one and EMA now lists another first payer (first_now)."""
+    got = first_now(f, fx) if _medicare(f) else None
+    return got["payer"] if got else None
+
+
+def _went_already(to: dict) -> str:
+    """Whether a claim to that payer is on its way, by the claim files on hand."""
+    return (f"A claim file went to {to['payer']} on {day(to['sent'])} and no answer is on file: ask it about that claim before sending another."
+            if to["sent"] else f"First look in EMA for a claim to {to['payer']} that already went out; none answered is on file here.")
+
+
+def visit_codes(f: dict, fx: dict | None) -> list[str]:
+    """Every code of the item's bill on its day, as any payer's remittance or EMA lists them: one claim carries them all."""
+    svc = str(f.get("service_date") or "")[:10]
+    rows = (fx["r835"].get("bill_rows") or fx["r835"]["rows"]) if fx is not None else []
+    got = {str(x["code"]) for x in rows if x.get("code") and str(x.get("svc") or "")[:10] == svc}
+    return sorted(got | ({_code(f)} if f.get("procedure_code") else set()))
+
+
+def _returned(f: dict, fx: dict | None, t: str) -> dict:
+    payer = _payer(f)
+    until = new_claim_day(f)
+    now = first_now(f, fx)
+    to = now["payer"] if now else None
+    by = " inside its own filing limit" if now and now["kind"] != "medicare" else f" by {day(until)}" if until else ""
+    got = diagnosis_remarks(f)
+    if got:
+        fix = f"correct the diagnosis for {_code(f)} from the visit note"
+        says = " and ".join(DIAGNOSIS_WORDS[c] for c in got) + f" ({', '.join(got)})"
+    else:
+        items = asked(f)
+        from .story import _corrected_change
+        fix = "; ".join(x["fix"] for x in items)
+        says = "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in items)
+        if not fix and fx is not None and f.get("signal") in ("DENIED_CODING", "DENIED_MISSING_MODIFIER", "EM_BUNDLED_NO_MODIFIER"):
+            fix = _low(_corrected_change(f, fx, tail=False))
+    hosp = _carc(f) == "B9" and "GW" not in _mods(f)
+    if hosp:
+        fix = f"add modifier GW to {_code(f)} if the visit had nothing to do with the terminal illness" + (f"; {fix}" if fix else "")
+    head = (f"{_cap(fix)}, then send {to or payer} a new claim{by}" if fix else
+            f"Fix what the remark codes name ({', '.join(sorted(remarks(f) - {'MA130'})) or 'see the remittance'}) and send {to or payer} a new claim{by}")
+    placed = "MA114" in remarks(f) and "MA130" not in remarks(f) and not S.unprocessable(f)
+    why = (f"{payer} refused this one ({says})" if placed else f"{payer} returned this one without a decision (MA130)" + (f": {says}" if says else ""))
+    steps = []
+    if now:
+        steps.append(f"EMA now lists {to} as the first payer: the new claim goes there, never to {payer} again. {_went_already(now)}")
+    again = again_words(f, fx)
+    if again:
+        steps.append(f"{again.replace('refused it', 'returned it')}: the new claim has to change what it names, or it comes back again.")
+    steps.append("Send it from EMA through the clearinghouse as a new claim (frequency 1) and keep the acceptance report. "
+                 + ("Each Medicare contractor takes only its own states' claims, by where the service was done." if placed else
+                    "Medicare made no decision on this claim, so nothing can be appealed or reopened, and it takes no corrected claims."))
+    return {"do": f"{head}. {why}.",
+            "line": f"{_cap(fix)}, then send Medicare a new claim within a year of the service: it returned this one without a decision (MA130)."
+                    if fix else None,
+            "steps": steps, "needs": [], "who": "Coder, then the biller" if got else "Biller", "until": until,
+            "basis": "Original Medicare takes a claim for one calendar year from the day of service (42 CFR 424.44)", "packet": False}
+
+
+def _plans_seen(f: dict, fx: dict | None) -> tuple[list[str], str | None]:
+    """The payers on file for the item's bill besides the one that refused it: (their groups, the name its remittance gives
+    as the right payer)."""
+    if fx is None:
+        return [], None
+    names, told = set(), None
+    from .settled import same_company
+    for ln in fx["ema"]["lines"]:
+        for k in ("primary_payer", "secondary_payer"):
+            if ln.get(k):
+                names.add(S._grp_kind(str(ln[k]))[0])
+    for x in S.own_rows(fx):
+        if x.get("corrected"):
+            told = str(x["corrected"]).strip()
+    others = sorted(n for n in names if n and n not in ("Unknown", "Patient", "Self Pay") and not same_company(n, f.get("payer_group")))
+    return others, told
+
+
+def sent_to(fx: dict | None, plan: str | None) -> str | None:
+    """The day the refused claim itself went out to this plan, by the claim files sent (the last send before the item's answer),
+    else None: a plan's processor answers under its own name (rows 190 and 194: the page said to send the claim to the plan it
+    had just gone to). With no claim file on hand it is None, and the step says to check."""
+    if fx is None or not plan:
+        return None
+    from .settled import same_company
+    answer = str(fx["item"].get("payment_date") or "")[:10]
+    sends = [s for s in fx.get("s837") or [] if s.get("date") and s["date"] <= answer]
+    last = max(sends, key=lambda s: s["date"], default=None)
+    return last["date"] if last and same_company(S._grp_kind(str(last.get("payer") or ""))[0], plan) else None
+
+
+def _right_plan_until(f: dict, t: str) -> tuple[str | None, str | None]:
+    """The day the right plan may still take the claim by: Original Medicare's year from the service while it is ahead, never the
+    refusing payer's own appeal day. (None, words) once that has passed."""
+    d = new_claim_day(f)
+    if d and d >= t:
+        return d, "Original Medicare takes a claim for one year from the day of service; another plan's own limit is often shorter"
+    return None, None
+
+
+def _limit_step(f: dict, t: str, refused: str) -> str:
+    d = new_claim_day(f)
+    med = (f"Original Medicare takes a claim until {day(d)}, one year from the service" if d and d >= t else
+           f"Original Medicare's year for a claim ended on {day(d)}" if d else "")
+    return (f"The right plan's own filing limit counts, from the day of service: {med}; other plans often give 90 to 180 days. Past it, ask "
+            f"for an exception and send this refusal as proof the claim went out in time to {refused}.")
+
+
+def _wrong_payer(f: dict, fx: dict | None, t: str) -> dict:
+    payer, svc = _payer(f), day(f.get("service_date"))
+    others, told = _plans_seen(f, fx)
+    now = first_now(f, fx)
+    target = told or (now["payer"] if now else others[0] if len(others) == 1 else None)
+    codes = sorted(remarks(f) & WRONG_PAYER_REMARKS)
+    until, basis = _right_plan_until(f, t)
+    rail = "Railroad" in payer
+    managed = _carc(f) == "24"
+    why = (f"{payer} covers only railroad retirees, and says this claim is not its own" if rail else
+           f"{payer} says a Medicare Advantage plan had the patient that day" if managed and _medicare(f) else
+           f"{payer} says a managed care plan had the patient that day and pays for it" if managed else f"{payer} says this claim is not its to pay")
+    if target:
+        do = f"Send the claim to {target}: {why} {_named(f, fx, *codes)}."
+        first = (f"{'The remittance names' if told else 'EMA now lists' if now else 'EMA lists'} {target} {'as the first payer' if now and not told else 'for this patient'}. "
+                 f"Check that it was active on {svc} (an eligibility check). "
+                 + (_went_already(now) if now and not told else "Check that no claim has gone to it yet."))
+    else:
+        do = f"Find the plan that covered the patient on {svc} and send it the claim: {why} {_named(f, fx, *codes)}."
+        first = (f"Run an eligibility check for {svc}" + (f" (on this bill so far: {', '.join(others)})" if others else "")
+                 + (": Medicare's own check names the Medicare Advantage plan and its member ID." if managed and _medicare(f) else
+                    ": Original Medicare, a Medicare Advantage plan or another insurer."))
+    return {"do": do, "line": (("A Medicare Advantage plan had the patient that day: find it and send it the claim within its own limit." if _medicare(f) else
+                                "A managed care plan had the patient that day: find it and send it the claim within its own limit.") if managed else
+                               "Sent to the wrong payer: find the plan that covered the patient that day and send it the claim within its own limit."),
+            "steps": [first, "Send it as a new claim (frequency 1) with the patient's member ID in that plan, and fix the plan in EMA so the next "
+                             "claims go right.",
+                      _limit_step(f, t, payer), f"Nothing to appeal with {payer}: it made no decision on the service."],
+            "needs": [], "who": "Biller", "until": until, "basis": basis, "packet": False}
+
+
+def _no_coverage(f: dict, fx: dict | None, t: str) -> dict:
+    payer, svc = _payer(f), day(f.get("service_date"))
+    others, _told = _plans_seen(f, fx)
+    until, basis = _right_plan_until(f, t)
+    why = {"26": "its coverage had not started yet", "27": "its coverage had ended", "200": "the coverage had lapsed"}.get(_carc(f), "")
+    now = first_now(f, fx) if _medicare(f) else None        # (another plan may be the one EMA lists, answering for it)
+    if now and not now["sent"]:
+        # EMA holds the plan that did cover the day, and nothing went to it: one claim with every service of the visit
+        to, codes = now["payer"], visit_codes(f, fx)
+        until, basis = (until, basis) if now["kind"] == "medicare" else (None, None)
+        return {"do": f"Send {to} one new claim for the whole visit of {svc}" + (f" ({', '.join(codes)})" if len(codes) > 1 else "")
+                      + f": {payer} says {why} that day {_named(f, fx)}, and EMA now lists {to} as the first payer.",
+                "line": "Coverage was not in effect that day: send the plan EMA now lists one new claim for the whole visit; do not bill the patient.",
+                "steps": [f"Check that {to} was active on {svc} (an eligibility check). {_went_already(now)}",
+                          "Put every service of the visit on that one claim (frequency 1), with the patient's member ID in that plan.",
+                          f"Keep {_poss(payer)} remittance of {day(f.get('payment_date'))} with it: it proves the claim went out in time, to a plan that did "
+                          "not cover the day.", _limit_step(f, t, payer),
+                          "Do not bill the patient while another plan covered the day."],
+                "needs": [f"{_poss(payer)} remittance of {day(f.get('payment_date'))}"], "who": "Biller", "until": until, "basis": basis, "packet": False}
+    do = (f"Find the plan that covered the patient on {svc} and bill it: {payer} says {why} that day {_named(f, fx)}.")
+    first = f"Run an eligibility check for {svc}, or ask the patient which insurance they had that day."
+    went = sent_to(fx, others[0]) if len(others) == 1 else None
+    if went:
+        first += (f" The refused claim itself went to {others[0]} on {day(went)}, the only plan EMA holds, and {payer} answered it: do not send it "
+                  "there again unless the check shows that plan was active.")
+    elif others:
+        first += f" EMA lists {', '.join(others)}: check whether it was active, and that this claim has not gone to it already."
+    else:
+        first += " EMA holds no other plan for this bill: do not send it to the same plan again unless the check shows it was active."
+    steps = [first, "Send that plan a new claim (frequency 1) with the patient's member ID in it, and fix the plan in EMA.", _limit_step(f, t, payer)]
+    if _group(f, fx) == "PR":
+        steps.append(f"No plan covered that day: bill the patient, as {_poss(payer)} remittance says. If {payer} was in fact active that day, ask it to "
+                     "reprocess the claim with the eligibility check as proof.")
+    else:
+        steps.append(f"If {payer} was in fact active that day, ask it to reprocess the claim with the eligibility check as proof. No plan covered the "
+                     "day: let it go with that reason.")
+    return {"do": do, "line": "Coverage was not in effect that day: find the plan that was active and bill it; bill the patient only if none was.",
+            "steps": steps, "needs": [], "who": "Biller", "until": until, "basis": basis, "packet": False}
+
+
+def _not_member(f: dict, fx: dict | None, t: str) -> dict:
+    payer, svc = _payer(f), day(f.get("service_date"))
+    others, told = _plans_seen(f, fx)
+    until, basis = _right_plan_until(f, t)
+    return {"do": f"Check the patient's insurance for {svc}: {payer} does not find them as its member {_named(f, fx)}.",
+            "line": "The payer does not find the patient as its member: check the member ID, name and birth date, or bill the plan that covered the day.",
+            "steps": [f"Run an eligibility check with {payer} for {svc}: name, birth date and member ID as on the card.",
+                      f"They were its member: put the right details on the claim and {correction(f, fx, t)['clause']}.",
+                      "They were not: find the plan that covered the day" + (f" (EMA lists {', '.join(others)})" if others else "")
+                      + " and send it a new claim. " + _limit_step(f, t, payer)],
+            "needs": [], "who": "Biller", "until": until, "basis": basis, "packet": False}
+
+
+def _hospice(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    until = new_claim_day(f)
+    related = (f"The visit was for the terminal illness: the hospice pays for it, not {'Medicare' if _medicare(f) else payer}. Bill the hospice if "
+               f"you have an agreement with it, or let it go.{_no_bill(f, fx)}")
+    if _medicare(f):
+        if "GW" in _mods(f):
+            dis = dispute_day(f, fx, t)
+            return {"do": "File a redetermination with the note" + (f" by {day(dis)}" if dis else "") + f": {payer} refused {code} because the "
+                          f"patient was in hospice {_named(f, fx)}, though GW on the claim says the visit had nothing to do with the terminal illness.",
+                    "line": "File a redetermination with the note showing the visit had nothing to do with the terminal illness.",
+                    "steps": [related], "needs": [f"the visit note of {svc} showing a problem unrelated to the terminal illness"],
+                    "who": "Biller", "until": dis, "packet": True}
+        reopen = S._add(f.get("payment_date"), S.REOPENING_DAYS)
+        can = bool(reopen and reopen >= t)
+        do = (f"Read the note: if the visit had nothing to do with the terminal illness, ask {payer} for a reopening to add modifier GW to {code}"
+              + (f", by {day(reopen)}" if can else "") + f". The patient was in hospice that day {_named(f, fx)}." if can else
+              f"Read the note: if the visit had nothing to do with the terminal illness, file a redetermination asking for modifier GW on {code}. The "
+              f"patient was in hospice that day {_named(f, fx)}.")
+        steps = [f"Ask for it on {_portal(f)} or by phone, and write its number in Mark sent."
+                 + (f" If it asks for a new claim instead, send one with GW on {code} by {day(until)}." if until and until >= t else ""), related]
+        return {"do": do, "line": "If the visit had nothing to do with the terminal illness, ask Medicare for a reopening to add modifier GW.",
+                "steps": steps, "needs": [], "who": "Coder, then the biller", "until": reopen if can else None,
+                "basis": "a Medicare reopening to correct a claim, within a year of the remittance (42 CFR 405.980)" if can else None, "packet": False}
+    can = bool(until and until >= t)
+    return {"do": "Bill Original Medicare" + (f" by {day(until)}" if can else "") + f", with modifier GW on {code} if the visit had nothing to do with "
+                  f"the terminal illness: the patient was in hospice that day, and Original Medicare pays such care, not {payer} {_named(f, fx)}.",
+            "line": "Bill Original Medicare with modifier GW: while a member is in hospice it pays for care unrelated to the terminal illness.",
+            "steps": ["Send it as a new claim (frequency 1) to the Medicare contractor, with the patient's Medicare ID and this refusal on file.",
+                      related] + ([] if can else [f"Original Medicare's year for a claim ended on {day(until)}: let it go."] if until else []),
+            "needs": [], "who": "Biller", "until": until if can else None,
+            "basis": "Original Medicare takes a claim for one calendar year from the day of service (42 CFR 424.44)" if can else None, "packet": False}
+
+
+def _place(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
+    slide = bool(PATHOLOGY.match(code))
+    how = (f"ask {payer} for a reopening that bills" if cor["way"] == "reopening" else "send a corrected claim that bills" if cor["way"] == "corrected" else
+           "ask for the claim to be reprocessed as")
+    split = (f"There was one: {how} only the reading of the slide, {code}-26"
+             + (f", by {day(cor['until'])}" if cor["until"] and cor["way"] in ("reopening", "corrected") else "")
+             + ". The rest (the technical part) is the facility's to pay you under your agreement with it." if slide else
+             f"There was one: {how} {code} with the place of service where the patient was staying (31 for a skilled nursing stay, 21 for a hospital), so "
+             f"{payer} pays the clinician's part. The rest is the facility's.")
+    return {"do": f"Find out whether the patient was staying in a hospital or nursing facility on {svc}: {payer} says it pays the facility for "
+                  f"{code}, not the practice {_named(f, fx, 'M97')}.",
+            "line": "Find out whether the patient was in a hospital or nursing facility that day: the payer says it pays the facility for this service.",
+            "steps": ["Run an eligibility check for the day, or ask the patient or the facility.", split,
+                      f"There was none: {dispute_words(f)}" + (f" by {day(dis)}" if dis else "") + ", with the note showing the service was done in the "
+                      "office and the check showing no stay."],
+            "needs": [f"the note of {svc} showing where the service was done", "the eligibility check showing no facility stay that day"],
+            "who": "Biller", "until": dis, "packet": True}
+
+
+def _document(f: dict, fx: dict | None, t: str) -> dict:
+    payer = _payer(f)
+    r = remarks(f)
+    num = _claim_number(fx)
+    codes = sorted((r & DOCUMENT_RARCS) | (r & {"N4", "MA04"}))
+    eob = bool(r & {"N4", "MA04"}) and not r & DOCUMENT_RARCS
+    papers = "the other insurer's EOB for this service (what it allowed, paid and left)" if eob else record_words(f)
+    named = [DOCUMENT_WORDS[c] for c in sorted(r & DOCUMENT_RARCS)]
+    said = "the other insurer's answer (its EOB)" if eob else _listed(named) or "a document"
+    more = []
+    if eob:
+        more.append(f"The patient has no other insurance: they have to tell {payer} so (its other-insurance form, or a call to the number on their "
+                    "card). Then ask it to work the claim again.")
+    elif r & DOCUMENT_RARCS == {"N706"}:
+        # 'missing documentation' names no paper: it was the other insurer's EOB as often as the note
+        more.append(f"N706 does not say which paper: {_poss(payer)} request letter or its portal does. If it wants the other insurer's EOB, send that; if it "
+                    "wants the patient's other-insurance record put right, the patient has to do it with the plan.")
+    dis = dispute_day(f, fx, t)
+    until = str(S._later((f.get("_item") or f).get("appeal_deadline"), None) or "")[:10] or None
+    until = until if until and until >= t else dis
+    by = f" by {day(until)}" if until else ""
+    if _medicare(f):
+        do = f"Send {payer} {papers} with a redetermination{' by ' + day(dis) if dis else ''}: it asked for {said} {_named(f, fx, *codes)}."
+        steps = [f"File it on {_portal(f)} or by mail: a reopening takes no documents, and Medicare takes no faxed redeterminations."]
+        until = dis
+    else:
+        do = f"Send {payer} {papers}{by}: it asked for {said} and pays nothing until it comes {_named(f, fx, *codes)}."
+        steps = ["Send it as the answer to its request for records (its portal's upload, or the fax number on the remittance)"
+                 + (f", with claim number {num}" if num else ", with its claim number") + ". It is not a corrected claim: nothing on the claim changes.",
+                 "Keep the confirmation, then check after two weeks that it arrived and the claim is being worked again."]
+        if dis and dis > (until or ""):
+            steps.append(f"If {payer} says it is too late for records, dispute the denial with the same papers by {day(dis)}.")
+    wrong = diagnosis_remarks(f)
+    if wrong:
+        steps.append(f"It also says that {' and '.join(DIAGNOSIS_WORDS[c] for c in wrong)} ({', '.join(wrong)}): check it against the note at the same time"
+                     + (f" (the claim sent {_went_with(fx)})" if _went_with(fx) else "") + ". It is wrong: correct it on the claim too.")
+    steps += more
+    return {"do": do, "line": f"Send the payer the document it asked for ({said}) with its claim number.",
+            "steps": steps, "needs": [papers], "who": "Biller", "until": until, "packet": True}
+
+
+def _not_approved(f: dict, fx: dict | None, t: str) -> dict:
+    """A drug or product refused as not approved by the FDA (114): its approval for what the note treats is the answer, never "check
+    benefits" (the read of 24 Dec 2026)."""
+    payer, code, svc, dis, cor = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t), correction(f, fx, t)
+    ask = dispute_words(f)
+    proof = f"proof that the product billed as {code} is approved by the FDA for the condition treated, the note of {svc} and the product's invoice with its NDC"
+    return {"do": (f"{_cap(ask)} by {day(dis)} with {proof}" if dis else f"Let it go: {_no_dispute(f)}") + f": {payer} says it is not approved {_named(f, fx)}.",
+            "line": f"{_cap(ask)} with proof that the FDA approves the product for the condition treated, the note and the invoice.",
+            "steps": ["The approval is the product's own label or approval letter (its maker sends it): mark the use it is approved for, and the same diagnosis in the note.",
+                      f"Another product was used than the one {code} stands for: correct the code and {cor['clause']}.",
+                      f"The product is not approved for what the note treats: let it go with that reason.{_no_bill(f, fx)}"],
+            "needs": [f"the note of {svc}", "the FDA approval or label of the product", "the product's invoice with its NDC"], "who": "Coder, then the biller",
+            "until": dis, "packet": bool(dis)}
+
+
+def _unsupported(f: dict, fx: dict | None, t: str) -> dict:
+    """The record the payer has does not support the code (N163): the record that shows what the code stands for is the answer."""
+    from . import surgery_days
+    payer, code, svc, dis, cor = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t), correction(f, fx, t)
+    ask, n, of = dispute_words(f), units_billed(f, fx), surgery_days.course(code)
+    if of == "product":
+        papers = (f"the application record of {svc}: the product's name and size, the {f'{n} units' if n > 1 else 'units'} used and what was thrown away, the size and place of "
+                  "the wound, and the product's invoice or label")
+    elif DRUG.match(code):
+        papers = f"the record of {svc}: the drug's name, strength, dose and NDC, the {f'{n} units' if n > 1 else 'units'} billed, and its invoice"
+    else:
+        papers = f"{record_words(f)}, with each thing {code} stands for marked"
+    return {"do": (f"{_cap(ask)} by {day(dis)} with {papers}" if dis else f"Let it go: {_no_dispute(f)}")
+                  + f". {payer} says the record it has does not support {code} {_named(f, fx, 'N163')}.",
+            "line": f"{_cap(ask)} with the record that shows what {code} stands for: the payer says the one it has does not support the code.",
+            "steps": [f"Compare the record with what {code} stands for first. It shows another code: correct it and {cor['clause']}.",
+                      "The record shows neither: let it go with that reason." + _no_bill(f, fx)],
+            "needs": [papers], "who": "Coder, then the biller", "until": dis, "packet": bool(dis)}
+
+
+def _said(x: dict) -> str:
+    """The codes of an answer that is not the item's own: '(CO-97 with M144, of Jul 9, 2026)'."""
+    rem = x.get("rarc") or []
+    return f"({x['grp']}-{x['carc']}" + (f" with {' and '.join(rem)}" if rem else "") + (f", of {day(x['on'])}" if x.get("on") else "") + ")"
+
+
+def takeback_window(f: dict, tb: dict) -> dict:
+    """The dispute window of a payment taken back after the item's own answer: the payer's own rule, from the takeback's day."""
+    from .codes import appeal_rule, legal_deadline, rule_facts, window_end
+    r = appeal_rule(f.get("payer_group"), f.get("payer_kind"), **rule_facts(f))
+    return {"payment_date": tb["back_on"], "appeal_deadline": window_end(tb["back_on"], r), "legal_deadline": legal_deadline(tb["back_on"], r),
+            "deadline_basis": r.get("label")}
+
+
+def _taken_back(f: dict, fx: dict | None, t: str) -> dict:
+    tb = taken_back(f, fx) or {}
+    payer, code = _payer(f), _code(f)
+    # the item's own day while it is ahead (the day the whole page and its state show); past it, the window the takeback opened,
+    # where the item's own answer is older than the payment
+    dis = dispute_day(f, fx, t) or (dispute_day(dict(f, _item=None, **takeback_window(f, tb)), fx, t) if tb["since"] else None)
+    said = tb.get("said")
+    if said:
+        # the payer's newest answer after the takeback gives another reason than the item's: that one leads
+        f = dict(f, carc=said["carc"], carc_group=said["grp"], rarc=",".join(said["rarc"]) or None)
+    same = tb["since"] or tb["back_on"] == str(f.get("payment_date") or "")[:10]
+    why = f"it paid {code} {usd(tb['paid'])} on {day(tb['on'])}, {_back_said(tb)} and refused it" + (
+        "" if same else f" on {day(f.get('payment_date'))}")
+    ask = "file a redetermination" if _medicare(f) else "dispute the takeback"
+    r = remarks(f)
+    review = (" The remark N432 says a recovery audit decided it: get the auditor's results letter first (Medicare's contractor for it, or the plan's audit "
+              "unit), and answer what that letter found." if "N432" in r else
+              " The remark N421 says a review organization decided it: get that decision first." if "N421" in r else "")
+    named = _said(said) if said else _named(f, fx)
+    by = f" by {day(dis)}" if dis else ""
+    proof = f"{_poss(payer)} remittance of {day(tb['on'])} that paid the line"
+    if _carc(f) == "29":
+        # it paid the claim, so it had it: its own payment proves the filing
+        got = f" (it shows the claim received on {day(tb['received'])})" if tb.get("received") else ""
+        return {"do": f"{_cap(ask)}{by}: {payer} now says the claim came too late {named}, but {why}. It had the claim then, and its own payment is the proof.",
+                "line": "The payer paid this line, then took the payment back as filed too late: dispute the takeback, with its own payment as the proof.",
+                "steps": [f"Attach {proof}{got}. The filing limit counts from the service to the first claim, never to a later one.",
+                          "Only a claim that truly first reached it after the limit is lost: let it go then, and do not bill the patient.",
+                          "Post the takeback in EMA, so the line shows open."],
+                "needs": [proof], "who": "Biller", "until": dis, "packet": True}
+    back = f"{_poss(payer)} takeback of {day(tb['back_on'])}"
+    if _carc(f) in S.COVERAGE_LAPSE_CODES:
+        # no cover with this payer that day: whoever did cover it pays, and the takeback is why the claim reaches them late
+        svc = day(f.get("service_date"))
+        return {"do": f"Find the plan that covered the patient on {svc} and send it the claim now, with {back} as the reason it is late: {why} {named}.",
+                "line": f"Find the plan that covered the patient on {svc} and send it the claim now, with the takeback as the reason it is late.",
+                "steps": ["Ask the patient for every insurance card they had that day, and check each plan's eligibility for it.",
+                          f"{payer} did cover that day: {ask}{by} with the proof of coverage and its own payment of {day(tb['on'])}.",
+                          "No plan covered that day: " + ("bill the patient, the remittance puts the amount on them (PR)." if _group(f, fx) == "PR" else
+                                                          "let it go, or bill the patient only where the remittance puts the amount on them."),
+                          "Either way post the takeback in EMA, so the line shows open."],
+                "needs": [f"{_poss(payer)} remittance of the takeback"], "who": "Biller", "until": dis, "packet": False}
+    if "MA04" in r:
+        # the reason is known: it wants the answer of the plan it holds as the first payer, and no visit note is that (the comparison of
+        # 24 Dec 2026: two takebacks disputed with the note, beside the remark that asks for the other plan's answer)
+        return {"do": f"Find out which plan {payer} holds as the one that pays first, then send {payer} that plan's answer{by}: {why} {named}.",
+                "line": "The payer took its payment back because it holds another plan as the one that pays first: find that plan, and send the payer its answer.",
+                "steps": [f"Ask {payer} (its portal or by phone) which plan it holds as first and what it still needs, then ask the patient whether they had that "
+                          f"plan on {day(f.get('service_date'))}.{review}",
+                          f"They had it: bill that plan now, with {back} as the reason the claim is late, and send {payer} its EOB when it answers.",
+                          f"They did not: have the patient correct their other insurance with {payer}, then ask it to work the claim again.",
+                          "Either way post the takeback in EMA, so the line shows open."],
+                "needs": [f"the other plan's EOB, or the patient's correction at {payer}"], "who": "Biller", "until": dis, "packet": False}
+    if _carc(f) in ("", "45", "253"):
+        return {"do": f"Ask {payer} for the reason in writing, then {ask}{by}: {why}, and its remittance gives no reason for it{' ' + named if named else ''}.",
+                "line": "The payer paid this line and took the payment back with no reason: ask for the reason in writing, then dispute the takeback.",
+                "steps": [f"Look for {_poss(payer)} letter about the takeback; else ask on its portal or by phone for the reason, the letter's date and a "
+                          f"reference number.{review}",
+                          f"No reason, or a wrong one: {ask} with {record_words(f)} and {_poss(payer)} own payment of {day(tb['on'])}.",
+                          "The reason is right: fix what it names, or let it go. Either way post the takeback in EMA, so the line shows open."],
+                "needs": [record_words(f), proof], "who": "Biller", "until": dis, "packet": True}
+    from . import surgery_days
+    called = surgery_days.modifier_for(f, fx)
+    if called:
+        # the payer paid it before it had the surgery beside it on file: the modifier that surgery calls for is the answer (the read of
+        # 24 Dec 2026: "ask why" on five takebacks a missing 24, 25 or 79 explains)
+        cor = correction(f, fx, t)
+        return {"do": f"{_cap(called['change'])}, then {cor['clause']}: {why} {named}.",
+                "line": f"The payer paid this line, took the payment back and refused it. {_cap(called['change'])}, then {cor['clause']}.",
+                "steps": cor["steps"] + [f"The line was right as it was billed: {ask}{by} with {record_words(f)} and {_poss(payer)} own payment of {day(tb['on'])}.",
+                                         f"{called['else']} Either way post the takeback in EMA, so the line shows open."],
+                "needs": [record_words(f), proof], "who": "Coder, then the biller", "until": cor["until"] or dis, "packet": cor["way"] == "dispute"}
+    return {"do": f"Ask {payer} why it took its payment back, then {ask}{by}: {why} {named}.",
+            "line": "The payer paid this line, took the payment back and refused it: ask why, then dispute the takeback.",
+            "steps": [f"Look for {_poss(payer)} letter about the takeback, or ask on its portal or by phone what changed since it paid.{review}",
+                      f"The reason is wrong: {ask} with {record_words(f)} and {_poss(payer)} own payment of {day(tb['on'])}.",
+                      "The reason is right: fix what it names, or let it go. Either way post the takeback in EMA, so the line shows open."],
+            "needs": [record_words(f), f"{_poss(payer)} remittance of {day(tb['on'])} that paid the line"], "who": "Biller", "until": dis, "packet": True}
+
+
+def _left_off(f: dict, fx: dict | None, t: str) -> dict:
+    lo = left_off_59(f, fx) or {}
+    payer, code = _payer(f), _code(f)
+    cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
+    if lo.get("sister"):
+        add = lo["mod"]
+        why = f"{payer} paid {code} of {day(lo['sister'])} for the same patient with {add} on it, and this one went out without"
+        when = ""
+    elif lo.get("main"):
+        add = lo["mod"]
+        why = f"{lo['main']}, the code it adds to, went out with {add} on the same claim, and {code} did not"
+        when = ""
+    else:
+        add = "59 or XS"
+        why = "it went out with no modifier saying it was separate from the day's other services"
+        when = " if the note shows another lesion, site or specimen than the day's other services"
+    how = (f"ask {payer} for a reopening to add modifier {add} to {code}" if cor["way"] == "reopening" else
+           f"add modifier {add} to {code} and {cor['clause']}")
+    do = f"{_cap(how)}{when}" + (f", by {day(cor['until'])}" if cor["way"] == "reopening" and cor["until"] else "") + f": {why} {_named(f, fx)}."
+    steps = list(cor["steps"])
+    if dis:
+        steps.append(f"Appeal only if that is refused: {dispute_words(f)} with the note by {day(dis)}.")
+    if when:
+        beside = _other_codes(f, fx)
+        steps.append((f"Services on file that day besides it: {', '.join(beside)}. " if beside else
+                      f"No other service of that day is on file here: ask {payer} which one it counted {code} in. ")
+                     + "Same lesion or specimen: let it go.")
+    return {"do": do, "line": f"{_cap(how)}{when}. Appeal only if that is refused.", "steps": steps,
+            "needs": [record_words(f)], "who": "Coder, then the biller", "until": cor["until"] or dis, "packet": False}
+
+
+def _missing(f: dict, fx: dict | None, t: str) -> dict:
+    """What the remarks say was missing or wrong, put right and sent the way this payer takes it (point 3 of the read)."""
+    payer, items = _payer(f), asked(f)
+    cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
+    if "N704" in remarks(f) and not _medicare(f):
+        # (the payer's own words: no appeal of this answer, a corrected claim may go)
+        cor = {"way": "corrected", "clause": "send a corrected claim", "until": cor["until"], "steps": [
+            f"Send it from EMA as a corrected claim: frequency 7, with {_poss(payer)} own claim number for the one it refused, every other line unchanged. Ask it first "
+            "until when it takes one: it says this answer takes no appeal, only a corrected claim (N704)."]}
+    says = "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in items)
+    if waits_for_patient(f):
+        # only the patient can answer it: no claim is corrected
+        fix = _cap(next(x["fix"] for x in items if x["key"] == "patient_answers"))
+        return {"do": f"{fix}. {payer} says {says}.", "line": f"{fix}.",
+                "steps": [f"Ask {payer} what it asked the patient for, and when: most often their other insurance, or an accident.",
+                          f"When they have answered it, ask {payer} to work the whole claim again (its portal or by phone).",
+                          "They do not answer: " + ("bill the patient, the remittance puts the amount on them (PR)." if _group(f, fx) == "PR" else
+                                                    "bill them only where the remittance puts the amount on the patient.")],
+                "needs": [], "who": "Biller", "until": dis, "packet": False}
+    fix = _cap("; ".join(x["fix"] for x in items if x["key"] != "patient_answers"))
+    steps = [_HOW[x["key"]] for x in items if x["key"] in _HOW] + cor["steps"]
+    if "N704" in remarks(f):
+        steps.append("The claim was right as it went out: ask the payer by phone or on its portal what it found wrong. A letter of appeal changes nothing here.")
+    elif dis and cor["way"] in ("corrected", "reopening"):
+        steps.append(f"If the claim already carried it as it should, do not send the same claim again: {dispute_words(f)} by {day(dis)}, with a copy "
+                     "of the claim that shows it.")
+    return {"do": f"{fix}, then {cor['clause']}. {payer} says {says}.", "line": f"{fix}, then {cor['clause']}.",
+            "steps": steps, "needs": [], "who": "Biller", "until": cor["until"], "packet": cor["way"] == "dispute"}
+
+
+def _modifier(f: dict, fx: dict | None, t: str) -> dict:
+    change, know = likely_modifier(f, fx)
+    cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
+    steps = know + cor["steps"]
+    if dis and cor["way"] in ("corrected", "reopening"):
+        steps.append(f"The note supports the line as it was billed: do not send the same claim again, {dispute_words(f)} with the note by {day(dis)}.")
+    return {"do": f"{_cap(change)}, then {cor['clause']}. {modifier_says(f)}.", "line": f"{_cap(change)}, then {cor['clause']}.",
+            "steps": steps, "needs": [f"the note of {day(f.get('service_date'))}"], "who": "Coder, then the biller", "until": cor["until"],
+            "packet": cor["way"] == "dispute"}
+
+
+def _units(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    cor, dis, p = correction(f, fx, t), dispute_day(f, fx, t), paid_day(f, fx)
+    ask = dispute_words(f)
+    billed = {x.get("units") for x in S.own_rows(fx) if x.get("code") == code} - {None, ""} if fx is not None else set()
+    if dis and (p or billed and all(float(u) <= 1 for u in billed if str(u).replace(".", "", 1).isdigit())):
+        # one unit that day: the days are what it counted
+        return {"do": f"{_cap(ask)} by {day(dis)} with the record that shows why {code} was needed again on {svc}: {payer} says it is more units or days than it "
+                      f"accepts {_named(f, fx, 'N362')}" + (f", and {_paid_words(f, p)}" if p else "") + ".",
+                "line": f"{_cap(ask)} with the record that shows why {code} was needed again that day: the payer says it is more units or days than it accepts.",
+                "steps": ["The record has to show what was found that day, what was done, and why it could not wait or be left out."]
+                + ([_attach_paid(f, p)] if p else []) + ([replaced_words(f, fx, cor)] if paid_again(f, fx) else [])
+                + [f"The service was not needed again, or the units were wrong: correct the number and {cor['clause']}, or let it go."],
+                "needs": [record_words(f)], "who": "Coder, then the biller", "until": dis, "packet": True}
+    return {"do": f"Compare the units billed for {code} with the note of {svc}: {payer} says the number is more than it accepts for one day "
+                  f"{_named(f, fx, 'N362')}. If the number was wrong, correct it and {cor['clause']}"
+                  + (f"; if it was right, {ask} with the record of each unit by {day(dis)}." if dis else "."),
+            "line": f"Compare the units billed with the note. Wrong number: correct it. Right: {ask} with the record of each unit.",
+            "steps": cor["steps"] + ["The record has to show each unit: how many tests, lesions or doses, where, and why that many were needed."],
+            "needs": [record_words(f)], "who": "Coder, then the biller", "until": dis, "packet": True}
+
+
+def _unrelated(f: dict, fx: dict | None, t: str) -> dict:
+    """79 refused as not going with a code that repairs or closes nothing (a biopsy, a destruction): for a new lesion inside an
+    earlier surgery's post-op period 79 is the modifier, so the payer's record of that surgery is the question first."""
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
+    ask = dispute_words(f)
+    from . import surgery_days
+    ar = surgery_days._around(f, fx)
+    if not ar["earlier"]:
+        # no surgery on file whose period covers the day: 79 answers nothing here until one is found (the read of 24 Dec 2026: "79 is right"
+        # on days no follow-up period was running)
+        from .codes import EM_CODES, GLOBAL_DAYS
+        other = [x["code"] for x in ar["day"]] or [c for c in _other_codes(f, fx) if c in GLOBAL_DAYS and c not in EM_CODES]
+        sep = f" (with 59 or XS instead, if the note shows another lesion or site than the day's {', '.join(other[:3])})" if other else ""
+        return {"do": f"Look in the chart for an earlier surgery whose follow-up period {svc} falls in: none is on file here, and that is what 79 on {_billed(f)} "
+                      f"is for. There is none: send {code} without 79{sep}, and {cor['clause']}. {payer} says the modifier does not go with the code "
+                      f"{_named(f, fx)}.",
+                "line": f"Look in the chart for the earlier surgery 79 answers: none is on file here. There is none: send {code} without 79, and {cor['clause']}.",
+                "steps": cor["steps"] + ["There is one, by the same surgeon or one of the same group and specialty: 79 is right for a new lesion"
+                                         + (f". {_cap(ask)} with the note by {day(dis)}, naming that surgery." if dis else ".")],
+                "needs": [f"{record_words(f)}, showing the lesion was a new one"], "who": "Coder, then the biller", "until": cor["until"] or dis,
+                "packet": cor["way"] == "dispute"}
+    what = surgery_days._earlier_names(ar["earlier"])
+    return {"do": f"Ask {payer} which modifier on {_billed(f)} it does not accept {_named(f, fx)}, and whether it has {what} on file, whose follow-up "
+                  f"period {svc} falls in." + (f" Modifier 79 is right for a new lesion: {ask} with the note by {day(dis)}." if dis else ""),
+            "line": f"Ask the payer which modifier it does not accept and whether it has {what} on file. 79 is right for a new lesion: "
+                    f"{ask} with the note.",
+            "steps": ["Do not send the same line again: it would be refused the same way.",
+                      "79 goes on a service of the same surgeon, or of one of the same group and specialty. The clinician of this day is of another: "
+                      f"take 79 off and {cor['clause']}.",
+                      f"Only if the note shows another modifier belongs on {code} (58 for a step planned at that surgery): change it and {cor['clause']}."
+                      + (f" {' '.join(cor['steps'])}" if cor["steps"] else "")],
+            "needs": [f"{record_words(f)}, showing the lesion was a new one"], "who": "Biller", "until": dis, "packet": True}
+
+
+def filed_before(f: dict, fx: dict | None) -> dict | None:
+    """The refusing payer's own earlier answer of the service, under any reason but late filing: {'on', 'received', 'pccn'}, else None. It
+    had the claim by then, so that remittance proves the filing (row by row, the read of 24 Dec 2026: 'appeal only with the
+    clearinghouse's report', beside the payer's own answer of the month before)."""
+    if fx is None:
+        return None
+    from .settled import same_company
+    keys, answer = set(S._service_keys(f)), str(f.get("payment_date") or "9999")[:10]
+    got = [x for x in fx["r835"]["rows"] if x.get("line_key") and (x.get("svc"), x.get("code")) in keys and x["status"] != "22"
+           and str(x.get("date") or "9999")[:10] < answer and same_company(S.row_group(x)[0], f.get("payer_group"))
+           and not any(c == "29" for _g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or []))]
+    x = min(got, key=lambda x: str(x["date"]), default=None)
+    return {"on": str(x["date"])[:10], "received": str(x.get("received") or "")[:10] or None, "pccn": x.get("pccn")} if x else None
+
+
+def filed_elsewhere(f: dict, fx: dict | None) -> dict | None:
+    """Another payer that had this bill before the refusing one did, and refused it: {'payer', 'filed', 'on'}, else None. That refusal is
+    what an appeal over late filing rests on; the claim did not reach the refusing payer in time (the read of 24 Dec 2026)."""
+    if fx is None:
+        return None
+    from .settled import same_company
+    keys, answer = set(S._service_keys(f)), str(f.get("payment_date") or "9999")[:10]
+    got = [x for x in fx["r835"].get("bill_rows") or fx["r835"]["rows"] if x.get("line_key") and (x.get("svc"), x.get("code")) in keys and x["status"] != "22"
+           and S.row_group(x)[0] not in ("", "Unknown") and not same_company(S.row_group(x)[0], f.get("payer_group"))
+           and str(x.get("date") or "9999")[:10] < answer and not (x.get("paid") or 0) and not (x.get("allowed") or 0)]
+    x = min(got, key=lambda x: str(x["date"]), default=None)
+    return {"payer": S.row_group(x)[0], "filed": str(x.get("received") or "")[:10] or None, "on": str(x["date"])[:10]} if x else None
+
+
+def _late(f: dict, fx: dict | None, t: str) -> dict:
+    """A claim refused as filed too late: only proof of the first filing answers it. The payer's own earlier answer is the best
+    one, then the clearinghouse's report of the first send."""
+    payer, svc = _payer(f), str(f.get("service_date") or "")[:10]
+    tp = S.timely_proof(f, fx) if fx is not None else {}
+    lim, dis = tp.get("limit"), dispute_day(f, fx, t)
+    limit = f" The first-filing limit was {day(lim)} ({S._short_label(tp.get('label'))})." if lim else ""
+    by = f" by {day(dis)}" if dis else ""
+    ask = "send the claim again with the proof" if S.no_appeal(f) else f"{dispute_words(f)}{by}"
+    let_go = 'Let go with the reason "lost to timely filing" (provider liability: do not bill the patient)'
+    line = "Find the clearinghouse's acceptance report of the first claim: only proof of the first filing answers a late claim."
+    why = f"{payer} says the claim came too late {_named(f, fx)}"
+    before = filed_before(f, fx)
+    had = (before["received"] or before["on"]) if before else None
+    if before and (dis or S.no_appeal(f)) and (not lim or had <= lim):
+        num = f", claim number {before['pccn']}" if before.get("pccn") else ""
+        return {"do": f"{_cap(ask)}: {why}, but it answered an earlier claim for this service itself on {day(before['on'])}"
+                      + (f" (received {day(before['received'])})" if before["received"] else "") + f". That remittance is the proof.{limit}",
+                "line": "The payer answered an earlier claim for this service itself: dispute the late-filing refusal with that remittance as the proof.",
+                "steps": [f"Attach {_poss(payer)} remittance of {day(before['on'])}{num}, and ask it to take the later claim as a correction of that one: the "
+                          "limit counts to the first claim, never to a later one.",
+                          f"Work the reason that first answer gave too: {payer} will go back to it."],
+                "needs": [f"{_poss(payer)} remittance of {day(before['on'])}"], "who": "Biller", "until": dis, "packet": True}
+    first_other = filed_elsewhere(f, fx)
+    if first_other and (dis or S.no_appeal(f)):
+        o = first_other["payer"]
+        return {"do": f"{_cap(ask)}: {why}, but the claim was first filed with {o}" + (f" on {day(first_other['filed'])}" if first_other["filed"] else "")
+                      + f", which refused it on {day(first_other['on'])}. That refusal is the ground, with the day the right payer was found.{limit}",
+                "line": "The claim was first filed with another payer, which refused it: dispute the late-filing refusal with that payer's remittance.",
+                "steps": [f"Attach {_poss(o)} remittance of {day(first_other['on'])}, and ask {payer} to count its limit from that day (many payers do for a claim "
+                          "first sent to another one; its provider manual says how long).",
+                          f"Never say that the claim reached {payer} in time: it did not. {payer} does not count from the other payer's answer: {_low(let_go)}."],
+                "needs": [f"{_poss(o)} remittance of {day(first_other['on'])}"], "who": "Biller", "until": dis, "packet": True}
+    from .detect import payer_company
+    ours = payer_company(f.get("payer_group"))
+    sends = sorted({s["date"] for s in (fx or {}).get("s837") or [] if s.get("date") and s["date"] >= svc and S._837_payer(s)[1] in ("", ours)})
+    seen = [w for w in (f"the claim files show it first sent on {day(sends[0])}" if sends else None,
+                        f"EMA's claim-status export shows it first sent on {day(tp['submitted'])}" if tp.get("submitted") else None,
+                        f"the payer first received it on {day(tp['received'])}" if tp.get("received") else None) if w]
+    first = min([d for d in (sends[:1] + [tp.get("received"), tp.get("submitted")]) if d], default=None)
+    report = "the clearinghouse's acceptance report (277CA) of the first claim"
+    went = min([d for d in (sends[:1] + [tp.get("submitted")]) if d], default=None)
+    got = tp.get("received")
+    if lim and went and went <= lim and got and got > lim and (dis or S.no_appeal(f)):
+        # sent in time and received after the limit: the day it was sent proves nothing by itself
+        return {"do": f"{_cap(ask)} only with a clearinghouse acceptance report (277CA) dated {day(lim)} or before: {why}. The claim was first sent on {day(went)}, "
+                      f"but {payer} first received it on {day(got)}, after the limit.{limit}", "line": line,
+                "steps": [f"The report has to show that {payer} took the claim by {day(lim)}: that it was sent by then is not enough.",
+                          f"No report shows it: {_low(let_go)}."],
+                "needs": [f"the clearinghouse's acceptance report dated {day(lim)} or before"], "who": "Biller", "until": dis, "packet": True}
+    if first and lim and first <= lim and (dis or S.no_appeal(f)):
+        return {"do": f"{_cap(ask)} with {report}: {why}, but {' and '.join(seen)}, inside the limit.{limit}", "line": line,
+                "steps": [f"The report has to show that {payer} took the claim, not only that it was sent.",
+                          f"No report shows it: {_low(let_go)}."],
+                "needs": [report], "who": "Biller", "until": dis, "packet": True}
+    # (the words a biller knows this answer by, kept: "On file: ..., after the limit", "No earlier submission is on file")
+    late = first and lim and first > lim
+    on_file = (f" On file: {' and '.join(seen)}{', after the limit' if late else ''}.{limit}{' No earlier submission is on file.' if late else ''}" if seen else limit)
+    return {"do": f"Find the clearinghouse's acceptance report of the first claim for {day(svc)}: {why}, and only proof of the first filing answers that."
+                  f"{on_file} With it, {ask}. Without it, {let_go}.", "line": line,
+            "steps": [f"The report shows it reached {payer} in time: {ask}, with the report.", f"No report, or it shows a late claim: {_low(let_go)}."],
+            "needs": [report], "who": "Biller", "until": dis, "packet": False}
+
+
+def _same_answer(f: dict, fx: dict | None) -> list[str]:
+    """The claim's other lines of the day whose whole charge the payer took the same way, by code: one request asks for all."""
+    if fx is None:
+        return []
+    svc, code = str(f.get("service_date") or "")[:10], _code(f)
+    rows = list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or [])
+    return sorted({str(x["code"]) for x in rows if x.get("code") and x["code"] != code and x.get("claim_key") == f.get("claim_key") and x["status"] != "22"
+                   and str(x.get("svc") or "")[:10] == svc and not (x.get("paid") or 0) and not (x.get("allowed") or 0) and (x.get("charge") or 0) > 0
+                   and sum(a or 0 for _g, c, a in x.get("adj") or [] if c == "45") >= x["charge"]})
+
+
+def _unnamed_drug(f: dict, fx: dict | None, t: str) -> dict:
+    """A drug billed under an unlisted code (J3490) and left unpaid: the payer cannot price it, or tell it from the injection, without
+    its name, dose, drug code and price; a rate to look up or modifier 59 answers nothing (the read of 24 Dec 2026)."""
+    payer, code, cor, dis = _payer(f), _code(f), correction(f, fx, t), dispute_day(f, fx, t)
+    by = f" by {day(dis)}" if dis else ""
+    ask = ("file a redetermination" if _medicare(f) else "send a payment reconsideration") + by
+    did = "allowed nothing for it" if _carc(f) == "45" else "counted it in another service"
+    papers = "the drug's name, strength, dose given, National Drug Code and invoice"
+    return {"do": f"Tell {payer} which drug {code} was: the code fits any drug without one of its own, and {payer} {did} {_named(f, fx)}. "
+                  f"{ask[0].upper()}{ask[1:]} with {papers}.",
+            "line": f"Tell the payer which drug it was: {papers}.",
+            "steps": ["Look the drug up in the visit note and on the invoice first.",
+                      f"It has a code of its own: put that code on the claim and {cor['clause']}.", *cor["steps"],
+                      "It was only part of the injection (a local anesthetic, the fluid it was mixed with): let it go."],
+            "needs": ["the drug's invoice", "the record of the injection: drug, strength, dose, lot"], "who": "Biller", "until": dis, "packet": True}
+
+
+def _unpriced(f: dict, fx: dict | None, t: str) -> dict:
+    """The whole charge written down as the contract's reduction, nothing allowed, no other reason: the payer has to price it."""
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    others, dis = _same_answer(f, fx), dispute_day(f, fx, t)
+    hmo = f.get("signal") == "HMO_ZERO_ALLOWED"
+    was = _changed_from(f)
+    changed = f" (billed as {was}, answered as {code})" if was else ""
+    every = " and ".join([code] + others) if len(others) < 2 else ", ".join([code] + others[:-1]) + " and " + others[-1]
+    ask = "file a redetermination" if _medicare(f) else "send a payment reconsideration"
+    by = f" by {day(dis)}" if dis else ""
+    from . import surgery_days
+    want = surgery_days.calls_for(f, surgery_days._around(f, fx)) if surgery_days._is_visit(f) else []
+    lack = {x["mod"] for x in surgery_days.lacking(f, surgery_days._around(f, fx))} if want else set()
+    counted = (f"It counted the visit in the day's surgery instead: send the visit note with the request, showing {surgery_days._tests(want)}."
+               + (f" The claim did not carry {surgery_days._and(sorted(lack))}: ask for {code} with {'it' if len(lack) == 1 else 'them'}." if lack else "")) if want else ""
+    never, usual = S._ev(f).get("payer_has_no_rate"), int(f.get("expected_cents") or 0)
+    rate = "" if never or others or not usual else f" (about {usd(usual)} by what it allows for the code elsewhere)"
+    if hmo:
+        return {"do": f"Ask {payer} why {code} of {svc} was priced at $0{changed}: it wrote the whole charge down and allowed nothing {_named(f, fx)}."
+                      + (f" No good reason: {ask}{by}." if dis else ""),
+                "line": f"Ask the payer why it was priced at $0. No good reason: {ask}.",
+                "steps": ["Ask whether the member's HMO pays the practice a fixed sum a month that covers the code, and whether the contract holds that. It does: let it go.",
+                          *([f"Ask why the code was changed from {was} to {code}: the note decides which one stands."] if changed else []),
+                          f"It does not, and its fee schedule has a rate: {ask}{by}."],
+                "needs": [f"{_poss(payer)} fee schedule for {code}"], "who": "Biller", "until": dis, "packet": True}
+    return {"do": f"Ask {payer} to price {every} of {svc}: it took the whole charge as the contract's reduction {_named(f, fx)}, allowed nothing and gave no "
+                  "other reason." + (" One request covers them all." if others else ""),
+            "line": f"Ask the payer to price it: it took the whole charge as the contract's reduction and allowed nothing. Then {ask}.",
+            "steps": [f"Look the claim up on {_poss(payer)} portal, or call: does its fee schedule have a rate for {every}, for this clinician and this place? "
+                      "Nothing allowed often means that no rate is loaded.",
+                      f"It has a rate{rate}: {ask}{by} asking for {'them' if others else 'it'}"
+                      + (f", with a remittance on which it paid {code}." if not never else f". No remittance on file shows it paying {code}, so quote its fee schedule."),
+                      *([counted] if counted else []),
+                      "It has none: the agreement says what it pays for a code with no rate (often a share of the charge). Ask for that; let it go only if the "
+                      "agreement pays nothing for it."
+                      + (" Do not bill the patient: the payer put the amount on the practice (CO)." if _group(f, fx) == "CO" else "")],
+            "needs": [f"{_poss(payer)} fee schedule for {every}"], "who": "Biller", "until": dis, "packet": True}
+
+
+def _counted_elsewhere(f: dict, fx: dict | None, t: str) -> dict:
+    """'Furnished by another provider' (B20) or 'already paid for the same or a like service in this time frame' (M86), with no
+    surgery of the patient on file here: which provider's service it counted is the question, and only the payer can say."""
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    dis, cor = dispute_day(f, fx, t), correction(f, fx, t)
+    codes = sorted(remarks(f) & COUNTED_REMARKS)
+    ask = dispute_words(f)
+    from .codes import EM_CODES
+    mod = "24" if code in EM_CODES else "79"
+    return {"do": f"Ask {payer} which provider's service it counted for {code} of {svc}, of what day and under which claim: it says that service was already "
+                  f"paid {_named(f, fx, *codes)}.",
+            "line": "Ask the payer which provider's service it counted, and of what day: it says the service was already paid.",
+            "steps": [f"It counted another practice's service: {ask} with the note showing that {code} was done here" + (f", by {day(dis)}." if dis else "."),
+                      f"It counted a surgery of this practice that {svc} follows: add {mod} where the note shows another problem, and {cor['clause']}. Care after "
+                      "that surgery is in its payment: let it go.",
+                      "It counted this same service, paid on another claim: find that payment in EMA, and let this one go as a duplicate.",
+                      *cor["steps"], "Do not bill the patient: it is not a benefit the plan leaves out."],
+            "needs": [record_words(f)], "who": "Biller", "until": dis, "packet": False}
+
+
+def _level(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    dis, cor = dispute_day(f, fx, t), correction(f, fx, t)
+    ask, papers = dispute_words(f), record_words(f)
+    return {"do": f"Have the coder compare the note of {svc} with {code}: {payer} says what it has does not support the service as billed {_named(f, fx)}. "
+                  + (f"The note supports {code}: {ask} with it by {day(dis)}. " if dis else "") + f"It supports another code: change it and {cor['clause']}.",
+            "line": f"Have the coder compare the note with the code. It supports the code: {ask} with the note. It supports another: correct the code.",
+            "steps": [f"The note has to show what {code} stands for (size, site, depth, number, or the work of the visit): mark those lines for the payer."]
+            + cor["steps"] + ["The note supports neither: let it go."],
+            "needs": [papers], "who": "Coder, then the biller", "until": dis, "packet": True}
+
+
+def _visit_level(f: dict, fx: dict | None, t: str) -> dict:
+    """CO-186 on an office visit: the payer changed its level. The note answers it, never the place it was given (the read of 24 Dec 2026)."""
+    payer, code, svc, dis = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t)
+    return {"do": f"Check that the note of {svc} supports {code} by the time written down or by the medical decision making: {payer} changed the level of the "
+                  f"visit {_named(f, fx)}." + (f" It does: {dispute_words(f)} with the note by {day(dis)}." if dis else ""),
+            "line": f"Check that the note supports the level billed. It does: {dispute_words(f)} with the note. It does not: let it go.",
+            "steps": ["Mark for the payer the problems, the data and the risk behind the decision making, or the total time of that day.",
+                      "The note supports only the level it paid: let it go with that reason."],
+            "needs": [record_words(f)], "who": "Coder, then the biller", "until": dis, "packet": True}
+
+
+def _level_of_care(f: dict, fx: dict | None, t: str) -> dict:
+    """CO-186: the payer says the level of care (where it was done) is not the one it pays. A procedure at the surgery center
+    (place of service 24) is a question of the place, never of the note's level."""
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    dis, cor = dispute_day(f, fx, t), correction(f, fx, t)
+    place = str((fx or {}).get("place") or S._ev(f).get("place") or "")
+    center = place == "24"
+    ask = dispute_words(f)
+    billed = " (billed at the surgery center, place of service 24)" if center else f" (billed at place of service {place})" if place else ""
+    return {"do": f"Check where {code} of {svc} was done against the place of service on the claim{billed}: {payer} says the level of care is not the one it "
+                  f"pays for {_named(f, fx)}.",
+            "line": "Check where it was done against the place of service on the claim: the payer says the level of care is not the one it pays for.",
+            "steps": [(f"It was done at the surgery center: ask {payer} for its rule on where {code} may be done, then {ask}" if center else
+                       f"The place on the claim is right: ask {payer} for its rule on where {code} may be done, then {ask}") + (f" by {day(dis)}" if dis else "")
+                      + ", with the operative note and why it needed that place (size, site, bleeding risk, the patient's condition), and the approval if one was given.",
+                      f"The place on the claim is wrong: correct it and {cor['clause']}. The surgery center's own claim has to say the same place.", *cor["steps"]],
+            "needs": [record_words(f), "the approval for the place, if one was given"], "who": "Biller", "until": dis, "packet": True}
+
+
+def _network(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, svc = _payer(f), _code(f), day(f.get("service_date"))
+    dis = dispute_day(f, fx, t)
+    patients = _group(f, fx) == "PR"
+    rules = " N130 points to the plan's own papers: its provider manual, or the member's benefits, say which providers count." if "N130" in remarks(f) else ""
+    return {"do": f"Check whether the clinician and the practice were in the network of the patient's plan on {svc}: {payer} refused {code} as not given by a "
+                  f"network provider {_named(f, fx, *(['N130'] if 'N130' in remarks(f) else []))}.",
+            "line": "Check whether the clinician and the practice were in the network of the patient's plan that day.",
+            "steps": [f"Ask {payer} for the network status of the plan on the patient's card, by the clinician's NPI and the practice's tax ID, for {svc}.{rules}",
+                      f"In the network that day: ask {payer} to work the claim again as in network" + (f", by {day(dis)}" if dis else "")
+                      + ", with the participation letter or its start date (credentialing has it), and every other claim it refused so.",
+                      "The plan wants a referral from the primary care doctor: ask that office for one that covers the day, then send the claim with it.",
+                      "Not in that plan's network: " + (f"bill the patient what {_poss(payer)} remittance puts on them, as the office's own policy says." if patients else
+                                                       "let it go; do not bill the patient (the payer put the amount on the practice, CO).")],
+            "needs": ["the participation letter or the network start date"], "who": "Credentialing coordinator, then the biller", "until": dis, "packet": False}
+
+
+COURSE_NAMES = {"radiation": "radiation course", "light": "course of light treatments", "drug": "drug treatment", "product": "series of applications"}
+
+
+def drugs_given(f: dict, fx: dict | None) -> list[str]:
+    """The drugs billed with an injection that day, by the claim, EMA's lines and its A/R report (a remittance may name one by its NDC)."""
+    svc = str(f.get("service_date") or "")[:10]
+    got = set(_other_codes(f, fx))
+    for x in list((fx or {}).get("r835", {}).get("bill_rows") or []) + S.own_rows(fx) if fx is not None else []:
+        if str(x.get("svc") or svc)[:10] == svc:
+            got |= {str(x.get("ocode") or "").upper()}
+    for x in (((fx or {}).get("ema") or {}).get("lines") or []) + ((fx or {}).get("ar") or []):
+        if str(x.get("svc") or svc)[:10] == svc:
+            got |= {str(x.get("cpt") or "").split(" ")[0].upper()}
+    return sorted(c for c in got if DRUG.match(c))
+
+
+def _injection(f: dict, fx: dict | None, t: str) -> dict:
+    """The giving of a drug refused as not authorized: the number belongs to the drug, and no authorization lists the injection (the read
+    of 24 Dec 2026)."""
+    payer, code, svc, dis, cor = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t), correction(f, fx, t)
+    drugs = drugs_given(f, fx)
+    drug = f"{' and '.join(drugs)}, the drug" if drugs else "the drug"
+    ask = dispute_words(f)
+    return {"do": f"Find {_poss(payer)} authorization for {drug} injected on {svc}, and {cor['clause'].replace(' with it ', ' with its number ')}"
+                  + (" with its number" if cor["way"] in ("corrected", "reopening") else "")
+                  + f": {payer} refused {code} as not authorized {_named(f, fx)}, and {code} is only the injection.",
+            "line": f"Find the authorization for the drug injected that day and put its number on the claim: {code} is only the injection, which has none of its own.",
+            "steps": cor["steps"] + ["One request covers every line of the visit refused so: the drug, the injection and the visit.",
+                                     f"There is none: check on {_poss(payer)} list whether the drug needs one at all. It does not: {ask} with that list"
+                                     + (f" by {day(dis)}" if dis else "") + ". It does: the letter needs the reason nobody asked in time; without one, let the drug and its "
+                                     "injection go with that reason and tell the front desk.", "Do not bill the patient."],
+            "needs": ["the authorization of the drug (its number, codes and dates)", f"the note of {svc} with the drug and its dose"],
+            "who": "Referral coordinator, then the biller", "until": cor["until"] or dis, "packet": False}
+
+
+def _visit_auth(f: dict, fx: dict | None, t: str) -> dict:
+    """An office visit refused for no authorization: plans ask one for the drug or the procedure of the day, seldom for the visit, so
+    nobody looks for the visit's own (the read of 24 Dec 2026)."""
+    payer, code, svc, dis, cor = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t), correction(f, fx, t)
+    beside = sorted({x.split("-")[0] for x in refused_beside(f, fx)} - {code} | set(drugs_given(f, fx)))
+    what, ask = _listed(beside), dispute_words(f)
+    go = f"{_cap(ask)} by {day(dis)}" if dis else _cap(cor["clause"].replace(" with it ", " "))
+    return {"do": f"{go}: an office visit seldom needs an authorization of its own. {payer} refused {code} as not authorized {_named(f, fx)}"
+                  + (f", with {what} given or done the same day" if beside else "") + ".",
+            "line": f"{_cap(ask)}: an office visit seldom needs an authorization of its own. What was given or done that day may.",
+            "steps": [f"Look {code} up on {_poss(payer)} list of services that need one (its portal). It is not there: say so in the letter, with the visit note"
+                      + ("" if not beside else " (25 on the visit, where the note shows a problem of its own beside the day's other service)") + "."]
+            + ([f"What may need the number is {what}: look for that authorization. It is there: send one corrected claim for the visit with its number."] if beside else [])
+            + [f"The plan does want one for visits (some want a referral from the patient's own doctor): ask for it for {svc}. It cannot be had: let the visit go with that "
+               "reason.", "Do not bill the patient."],
+            "needs": [f"the visit note of {svc}"], "who": "Biller", "until": dis or cor["until"], "packet": bool(dis)}
+
+
+def refusal_stands(f: dict) -> bool:
+    """The payer's own published rule on file for this code (data/payer_code_rules.json) says that a refusal for no authorization stands
+    where none listed it: then nobody asks for one after the fact, or to add the code to it (the read of 24 Dec 2026)."""
+    from .rarely_paid import entry_for
+    got = entry_for(f.get("payer_group"), _code(f), f.get("service_date")) or {}
+    return bool(re.search(r"With no such authorization, a denial for no authorization \(CO-197\) stands", str(got.get("what_to_show") or "")))
+
+
+def refused_beside(f: dict, fx: dict | None) -> list[str]:
+    """The item's line and the others of its claim the payer refused for the same reason and paid nothing on: 'G6001', 'G6001-59'."""
+    if fx is None:
+        return []
+    mine = {x["line_key"]: x for k in ("rows", "day_rows", "bill_rows") for x in fx["r835"].get(k) or [] if x.get("line_key") and x.get("code")
+            and x.get("claim_key") == f.get("claim_key") and x.get("status") != "22"}.values()
+    return sorted("-".join([str(x["code"]), *sorted(_set(x.get("modifiers")))]) for x in mine
+                  if not (x.get("paid") or 0) and any(r == _carc(f) for _g, r, _a in x.get("adj") or []))
+
+
+def _course(f: dict, fx: dict | None, t: str) -> dict:
+    """No authorization for one day of a treatment given over many: the course has one authorization, and the payer paid other days of it.
+    Never "get one after the fact" (the read of 24 Dec 2026, 36 rows)."""
+    from . import surgery_days
+    if INJECTION.match(_code(f)):
+        return _injection(f, fx, t)
+    payer, code, svc, dis = _payer(f), _code(f), str(f.get("service_date") or "")[:10], dispute_day(f, fx, t)
+    name, ask, p = COURSE_NAMES[surgery_days.course(code) or "drug"], dispute_words(f), paid_day(f, fx)
+    rest = [x for x in other_days(f, fx).get("refused") or [] if x != [svc, code]]
+    every = sorted([[svc, code]] + rest)
+    lines = ", ".join(f"{c} of {day(d)}" for d, c in every[:6]) + (f" and {len(every) - 6} more" if len(every) > 6 else "")
+    one = f" in one letter for the {len(every)} lines of the course it refused so ({lines})" if rest else ""
+    cor, stands = correction(f, fx, t), refusal_stands(f)
+    none = (f"No authorization lists {code} for that day: {_poss(payer)} own rule lets the refusal stand. Do not ask for one after the fact, or to add the code: let the "
+            "line go with that reason, and put the code on the next course's request." if stands else "")
+    if not dis and cor["way"] == "corrected" and cor["until"]:
+        return _course_corrected(f, fx, t, cor, every, none)
+    return {"do": f"Find {_poss(payer)} authorization for the whole {name} and check that it lists {code} and {day(svc)}: {payer} refused the line as not authorized "
+                  f"{_named(f, fx)}" + (f", though {_paid_words(f, p)}" if p else "") + "."
+                  + (f" Then {ask}{one} by {day(dis)}." if dis else f" {_cap(_no_dispute(f))}: with the number, ask {payer} to work the claim again{one}."),
+            "line": f"Find the authorization for the whole {name} and check that it lists this code and day, then {ask} for every line of it refused so.",
+            "steps": ([_attach_paid(f, p) + " A day it paid shows that it knew of the course."] if p else [])
+            + [f"The authorization lists the code and the day: {ask} with its number and the treatment record (a corrected claim with the number where the payer wants "
+               "the number on the claim).",
+               *([none, "Do not bill the patient."] if stands else [
+               f"It covers the course and leaves out this code or this day: ask {payer} to add it to that authorization (the order and the plan of treatment show it "
+               "belongs to the course), and send its answer with the letter.",
+               f"There is none: check on {_poss(payer)} list whether the code needs one at all. If it does, the letter needs the reason nobody asked in time; without one, "
+               "let the course go with that reason and tell the front desk. Do not bill the patient."])],
+            "needs": [f"the authorization of the {name} (its number, codes and dates)", "the treatment record"]
+            + ([f"{_poss(payer)} remittance of {day(p['on'])}"] if p else []), "who": "Referral coordinator, then the biller", "until": dis, "packet": bool(dis)}
+
+
+def _course_corrected(f: dict, fx: dict | None, t: str, cor: dict, every: list, none: str) -> dict:
+    """The same refusal once its dispute window has closed and a corrected claim can still go: one claim with the number on it, for every
+    line of the claim refused so, by that limit and no other day; never a letter (the comparison of 24 Dec 2026). `none`: what to say where
+    no authorization lists the code and the payer's own rule lets the refusal stand."""
+    from . import surgery_days
+    payer, code, svc, until = _payer(f), _code(f), str(f.get("service_date") or "")[:10], str(cor["until"])[:10]
+    name, p, left = COURSE_NAMES[surgery_days.course(code) or "drug"], paid_day(f, fx), S._days(t, until)
+    near = f", {left} {'day' if left == 1 else 'days'} from now" if left is not None and 0 < left <= 14 else ", today" if left == 0 else ""
+    here = refused_beside(f, fx)
+    send = f"send one corrected claim with its number for the {len(here)} lines of this claim it refused so ({', '.join(here)})" if len(here) > 1 else \
+        "send a corrected claim with its number"
+    more = len(every) - max(1, len(here))
+    return {"do": f"Find {_poss(payer)} authorization for the whole {name}, check that it lists {code} and {day(svc)}, and {send} by {day(until)}{near}. {payer} refused the "
+                  f"line as not authorized {_named(f, fx)}" + (f", though {_paid_words(f, p)}" if p else "") + ", and the window to dispute that has closed.",
+            "line": f"Find the authorization for the whole {name} and send one corrected claim with its number by {day(until)}: the window to dispute the denial has closed.",
+            "steps": [*cor["steps"], "Put the authorization number on it. The window to dispute the denial has closed.",
+                      *([f"{more} more {'line' if more == 1 else 'lines'} of the course {'was' if more == 1 else 'were'} refused so on other claims: each claim takes a corrected "
+                         "claim of its own, by its own day."] if more > 0 else []),
+                      none or f"There is none, or it leaves out this code or this day: ask {payer} whether it can still be added before the claim goes. It cannot: let the line go "
+                      "with that reason and tell the front desk.", "Do not bill the patient."],
+            "needs": [f"the authorization of the {name} (its number, codes and dates)"], "who": "Referral coordinator, then the biller", "until": until, "packet": False}
+
+
+def _repeat(f: dict, fx: dict | None, t: str) -> dict:
+    """CO-151 and CO-119 on one of several lines of a code: each line is a lesion of its own, and one letter asks for all of them."""
+    payer, code, svc, dis = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t)
+    ask, c, p = dispute_words(f), _carc(f), paid_day(f, fx)
+    mine = list({x["line_key"]: x for k in ("rows", "day_rows", "bill_rows") for x in fx["r835"].get(k) or [] if x.get("line_key") and x.get("code")
+                 and x.get("claim_key") == f.get("claim_key") and x.get("status") != "22"}.values()) if fx is not None else []
+    said = lambda x: "-".join([str(x["code"]), *sorted(_set(x.get("modifiers")))])  # noqa: E731
+    refused = sorted({said(x) for x in mine if not (x.get("paid") or 0) and any(r == c for _g, r, _a in x.get("adj") or [])})
+    twice = sum(1 for x in mine if x["code"] == code) > 1 or bool(_mods(f) & (SEPARATE_MODIFIERS | {"76"}))
+    says = ("the record it has does not support this many services" if c == "151" else "the most it pays for in that time was reached")
+    every = f" for every line it refused so on this claim ({', '.join(refused)})" if len(refused) > 1 else ""
+    how = f"{_cap(ask)} by {day(dis)}" if dis else f"Let it go: {_no_dispute(f)}"
+    n, papers, last = units_billed(f, fx), [record_words(f)], "The record shows one lesion, or no need for the second service: let that line go."
+    if code in MOHS_STAGES:
+        # every unit is one more stage of one tumor: the maps count them, never "another lesion" (the read of 24 Dec 2026)
+        stages = f"each of the {n} extra stages" if n > 1 else "each extra stage"
+        proof = f"with the Mohs operative note and the maps, which have to show {stages}, tumor by tumor"
+        why = f"{payer} says {says} {_named(f, fx)}, and {code} counts the stages after the first of each tumor"
+        first = "17311" if code == "17312" else "17313"
+        lines = {x["line_key"] for x in (list((fx or {}).get("r835", {}).get("bill_rows") or []) + S.own_rows(fx) if fx is not None else [])
+                 if x.get("code") == first and str(x.get("svc") or "")[:10] == str(f.get("service_date") or "")[:10] and x.get("line_key")
+                 and x.get("claim_key") == f.get("claim_key")}
+        tumors = f" The claim has {len(lines)} tumors ({len(lines)} lines of {first})." if len(lines) > 1 else ""
+        steps = [f"Count the stages after the first on the maps: {'they have to come to ' + str(n) if n > 1 else 'the map has to show each one'}.{tumors} Say in the "
+                 "letter how many were of which tumor, and where each tumor was."]
+        papers = [f"the Mohs operative note and the maps of {svc}"]
+        last = "The maps show fewer stages than were billed: correct the number, and ask for the stages they do show."
+    elif n > 1 and not DRUG.match(code):
+        # one line of several units: the number is what the payer doubts, so the record has to count them
+        from .codes import ADD_ON_PRIMARIES
+        biopsy = code in BIOPSY_ADD_ONS
+        proof = (f"with the note and the pathology report, which have to count each of the {n} biopsies billed as {code}" if biopsy else
+                 f"with the note, which has to count each of the {n} units billed as {code}")
+        why = f"{payer} says {says} {_named(f, fx)}"
+        steps = [f"Mark each {'biopsy' if biopsy else 'unit'} in the note by its site and size, and say in the letter how the number comes to {n}"
+                 + (f": the day's first biopsy is {' or '.join(sorted(ADD_ON_PRIMARIES[code]))}, and every other one is a unit of {code}." if biopsy else ".")]
+        last = "The note counts fewer: correct the number, and ask for the ones it does show."
+    elif twice:
+        proof = "with the treatment record of each lesion"
+        why = f"{payer} says {says} {_named(f, fx)}, and each line of {code} is a lesion of its own"
+        steps = ["The record has to name each lesion by its site and size, say which line stands for which, and show why each was treated that day."]
+    else:
+        proof = f"with the record that shows why {code} was needed on {svc}"
+        why = f"{payer} says {says} {_named(f, fx)}"
+        steps = ["The record has to show what was found that day, what was done, and why it was needed again."]
+    if p:
+        steps.append(_attach_paid(f, p))
+    return {"do": f"{how}{every} {proof}: {why}." if dis else f"{how}.", "line": f"{_cap(ask)} {proof}" + (", in one letter for every line it refused so." if twice else "."),
+            "steps": steps + [last], "needs": papers, "who": "Coder, then the biller", "until": dis, "packet": bool(dis)}
+
+
+def first_payers_answer(f: dict, fx: dict | None) -> dict | None:
+    """The answer of the payer that came before the refusing one: {'payer', 'on'} (its remittance's day, else the day EMA posted
+    it, else None: only the claim file sent to the refusing payer names it), or None where nothing shows a payer before it. It
+    goes with the claim whenever a second payer gets it again (the read of 24 Dec 2026, 15 rows that did not say so)."""
+    if fx is None:
+        return None
+    from .settled import same_company
+    mine, upto = f.get("payer_group"), str(f.get("payment_date") or "9999")[:10]
+    other = lambda g: bool(g) and g != "Unknown" and not same_company(g, mine)  # noqa: E731
+    got = [x for x in S.standing_rows(fx["r835"]["rows"]) if x.get("line_key") and other(S.row_group(x)[0]) and str(x.get("date") or "9999")[:10] <= upto
+           and ((x.get("paid") or 0) > 0 or (x.get("allowed") or 0) > 0 or any(g == "PR" and (a or 0) > 0 for g, _c, a in x.get("adj") or []))
+           and not S.second_plan_answer(x)]
+    if got:
+        x = max(got, key=lambda x: str(x["date"]))
+        return {"payer": S.row_group(x)[0], "on": str(x["date"])[:10]}
+    said = [p for p in (fx.get("ema") or {}).get("pays") or [] if p.get("role") == "primary" and other(p.get("group")) and p.get("posted")
+            and (p.get("cents") or p.get("check")) and str(p["posted"])[:10] <= upto]
+    if said:
+        p = max(said, key=lambda p: str(p["posted"]))
+        return {"payer": p["group"], "on": str(p["posted"])[:10]}
+    sent = [s for s in fx.get("s837") or [] if s.get("resp") in S.LATER_PLACES and s.get("other_payer") and str(s.get("date") or "9999")[:10] <= upto]
+    for s in sorted(sent, key=lambda s: str(s["date"]), reverse=True):
+        g = S._grp_kind(s["other_payer"])[0]
+        if other(g):
+            return {"payer": s["other_payer"] if g.endswith("(other)") else g, "on": None}
+    return None
+
+
+def _enrollment(f: dict, fx: dict | None, t: str) -> dict:
+    """The clinician or the practice was not enrolled, or not linked, that day (B7 with N570, 208, 185 with N767, N198, N255, N288)."""
+    payer, svc, r, dis = _payer(f), day(f.get("service_date")), remarks(f), dispute_day(f, fx, t)
+    codes = sorted(r & ENROLLMENT_REMARKS)
+    first = first_payers_answer(f, fx)
+    theirs = (f"{_poss(first['payer'])} answer" + (f" of {day(first['on'])}" if first["on"] else "")) if first else None
+    lim = corrected_limit(f, t)
+    until = lim["date"] if lim["state"] in ("open", "about") else dis
+    taxonomy = [w for c, w in (("N255", "the practice's"), ("N288", "the clinician's")) if c in r]
+    # (a specialty code the claim lacks is a fault of the claim itself: "nothing else is wrong" stands only without one)
+    also = f"and the claim lacks {' and '.join(taxonomy)} specialty code (taxonomy)" if taxonomy else "and nothing else on it is wrong"
+    beside = [w for w in ("both specialty codes on it" if len(taxonomy) > 1 else "that specialty code on it" if taxonomy else None, theirs) if w]
+    again = "Then send the claim again" + (f" with {' and '.join(beside)}" if beside else "")
+    if "N286" in r and _carc(f) == "208":
+        # the number it could not match is the referring clinician's, not the one who did the service
+        return {"do": f"Correct the referring clinician's NPI on the claim, or take it off where the service needs no referral: {payer} refused the claim over it "
+                      f"{_named(f, fx, 'N286')}, and it has to be one {payer} has enrolled. {again}" + (f", before {day(until)}" if until and beside else
+                                                                                                f" before {day(until)}" if until else "") + ".",
+                "line": f"Correct the referring clinician's NPI on the claim, or take it off, then send the claim again: it has to be one {payer} has enrolled.",
+                "steps": [f"Look the referring clinician up on {_poss(payer)} provider portal: enrolled that day, and under which NPI.",
+                          "Ask for every other claim that names the same clinician in the same way."],
+                "needs": [], "who": "Biller", "until": until, "packet": False}
+    return {"do": f"Have credentialing confirm that the clinician and the practice were enrolled with {payer} on {svc}, and linked to each other: {payer} refused the "
+                  f"claim over that {_named(f, fx, *codes)}, {also}. {again}" + (f", before {day(until)}" if until and beside else f" before {day(until)}" if until else "") + ".",
+            "line": "Have credentialing confirm that the clinician and the practice were enrolled with the payer that day and linked, then send the claim again"
+                    + (" with the specialty codes on it." if taxonomy else "."),
+            "steps": [f"Look both up on {_poss(payer)} provider portal: the start dates, the link between them, and the address and NPI the claim carried.",
+                      f"Not enrolled or not linked on {svc}: ask for a start date that goes back to it (most programs allow some months), and wait for the letter."]
+            + ([f"The remark asks for the specialty code (taxonomy): {' and '.join(taxonomy)} on the claim has to be the one on the enrollment."] if taxonomy else [])
+            + ["Then send the claim again" + (f" with {theirs}, which came first," if first else "")
+               + " and ask for every other claim refused for the same reason in the same request.",
+               "No date that far back: let it go with that reason. Do not bill the patient for it."],
+            "needs": ["the enrollment letter with its start date"], "who": "Credentialing coordinator, then the biller", "until": until, "packet": False}
+
+
+def _unloaded(f: dict, fx: dict | None, t: str) -> dict:
+    """CO-147: the price agreed with this clinician has ended or is not on the payer's file. The clinician is enrolled: the payer
+    has to load the rate and price the claim again (the read of 24 Dec 2026, 7 rows told to fix the enrollment instead)."""
+    payer, code, svc, dis = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t)
+    mine = {x["line_key"]: x for k in ("rows", "day_rows", "bill_rows") for x in fx["r835"].get(k) or [] if x.get("line_key") and x.get("code")
+            and x.get("claim_key") == f.get("claim_key") and x.get("status") != "22"} if fx is not None else {}
+    same = [x for x in mine.values() if any(c == UNLOADED_CARC for _g, c, _a in x.get("adj") or [])]
+    others = sorted({str(x["code"]) for x in same if str(x["code"]) != code})
+    every = [code] + others
+    named = " and ".join(every) if len(every) < 3 else ", ".join(every[:-1]) + " and " + every[-1]
+    own = next((x for x in same if x["line_key"] == f.get("line_key")), None)
+    allowed, usual = int((own or {}).get("allowed") or 0), int(f.get("expected_cents") or 0)
+    cut = allowed > 0 and usual > allowed
+    gave = (f" and allowed {usd(allowed)} for {code}, where it usually allows about {usd(usual)}" if cut else f" and allowed nothing for {code}" if own and not allowed else "")
+    return {"do": f"Ask {payer} to load the clinician's contract rate and to process {named} of {svc} again at it: it says the price agreed with this clinician has "
+                  f"ended or is not on its file {_named(f, fx, *sorted(remarks(f) & {'M16'}))}{gave}.",
+            "line": "Ask the payer to load the clinician's contract rate, then to process the claim again at that rate.",
+            "steps": [f"Call {_poss(payer)} provider or contract line: was the clinician on the practice's agreement on {svc}, and from which day is the rate on file?",
+                      "The rate is missing or starts later: ask it to load it from the clinician's first day, then to process again every claim it answered with this "
+                      "reason, in one request."]
+            + ([f"Ask too why {code} was cut to {usd(allowed)}: the answer names no other reason."] if cut else [])
+            + ["The clinician was never put on the agreement: credentialing asks for a start date that goes back to that day.",
+               f"It will not load the rate: {dispute_words(f)}" + (f" by {day(dis)}" if dis else "") + ", with the agreement's fee schedule."],
+            "needs": ["the agreement's page that names the clinician, or the letter with the start date"], "who": "Credentialing coordinator, then the biller",
+            "until": dis, "packet": False}
+
+
+def _routine(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, cor = _payer(f), _code(f), correction(f, fx, t)
+    patients = _group(f, fx) == "PR"
+    return {"do": f"Look at the order of the diagnoses on {code} first: {payer} took the visit as a routine exam {_named(f, fx)}. If the note shows a problem was "
+                  f"treated, put that diagnosis first and {cor['clause']}.",
+            "line": f"Look at the order of the diagnoses on {code}: the payer took the visit as a routine exam. A problem was treated: put it first and {cor['clause']}.",
+            "steps": cor["steps"] + [f"The note says the visit was routine: {'bill the patient, as the remittance says' if patients else 'let it go with that reason'}."],
+            "needs": [f"the visit note of {day(f.get('service_date'))}"], "who": "Coder, then the biller", "until": cor["until"], "packet": False}
+
+
+def _whole_back(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, dis = _payer(f), _code(f), dispute_day(f, fx, t)
+    got, part = whole_back(f, fx) or {}, sorted(_mods(f) & {"26", "TC"})[0]
+    if got.get("split"):
+        # (N390: it cannot be billed separately. Both parts went out apart and neither was paid)
+        cor = correction(f, fx, t)
+        until = cor["until"] or dis
+        return {"do": f"Bill {code} once, whole, with no modifier, in place of its TC and 26 claims" + (f", by {day(until)}" if until else "") + f". {payer} does not take its two parts apart "
+                      f"{_named(f, fx, 'N390')}, and it took its answer to the whole code back on {day(got.get('on'))}, so nothing is paid for it now.",
+                "line": f"Bill {code} once, whole, with no modifier, in place of its TC and 26 claims.",
+                "steps": [*cor["steps"], "One claim answers both parts: work the other part's item with this one. Do not argue for the two parts apart."],
+                "needs": [], "who": "Biller", "until": until, "packet": False}
+    return {"do": f"Ask {payer} to work {code}-{part} again" + (f" by {day(dis)}" if dis else "") + f": it counted it in {code} billed whole on another claim "
+                  f"{_named(f, fx)}, and took " + (f"that claim's payment back on {day(got.get('on'))}, so nothing is paid for it now." if got.get("paid", True) else
+                                                    f"its answer to that claim back on {day(got.get('on'))}, so nothing is allowed for it now."),
+            "line": f"Ask the payer to work {code}-{part} again: it took back its answer to the full code it had counted this one in.",
+            "steps": [f"Quote its remittance of {day(got.get('on'))} that took {'the payment of ' + code if got.get('paid', True) else 'that answer'} back.",
+                      f"It will not: {dispute_words(f)} with that remittance and the pathology report" + (f" by {day(dis)}." if dis else ".")],
+            "needs": [f"{_poss(payer)} remittance of {day(got.get('on'))}"], "who": "Biller", "until": dis, "packet": True}
+
+
+def _main(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, cor, m = _payer(f), _code(f), correction(f, fx, t), paid_main(f, fx) or {}
+    where = "on the same claim" if m.get("here") else "on another claim of the day"
+    dis = dispute_day(f, fx, t)
+    if "MA66" not in remarks(f):
+        # (refused for want of a paid service it goes with: nothing on the claim is wrong, so it is disputed, never sent again)
+        return {"do": f"Dispute the refusal of the add-on {code}" + (f" by {day(dis)}" if dis else "") + f": {payer} says the service it depends on was not covered "
+                      f"{_named(f, fx)}, but it paid {m['code']}, the day's other surface radiation service, {where} on {day(m['on'])}.",
+                "line": "Dispute the refusal of the add-on: the payer paid the service it goes with that day.",
+                "steps": [f"Quote its remittance of {day(m['on'])} with the line of {m['code']}: {dispute_words(f)}" + (f" by {day(dis)}." if dis else "."),
+                          "The note has to show the image guidance itself: what was seen, and the field it set."],
+                "needs": [f"{_poss(payer)} remittance of {day(m['on'])}", record_words(f)], "who": "Biller", "until": dis, "packet": True}
+    fix = cor["steps"] if m.get("here") else [f"The two codes have to stand on one claim: put {code} under {m['code']} and {cor['clause']}.", *cor["steps"]]
+    what = "the day's other surface radiation service" if m.get("course") else f"the code {code} adds to"
+    return {"do": f"Ask {payer} to work the add-on {code} again: it says the main code is missing {_named(f, fx, 'MA66')}, but it paid {m['code']}, {what}, "
+                  f"{where} on {day(m['on'])}.",
+            "line": "Ask the payer to work the add-on again: it paid the main code it adds to that day.",
+            "steps": [f"Quote its remittance of {day(m['on'])} with the line of {m['code']}."] + fix,
+            "needs": [f"{_poss(payer)} remittance of {day(m['on'])}"], "who": "Biller", "until": dispute_day(f, fx, t) or cor["until"], "packet": False}
+
+
+def _foot_care(f: dict, fx: dict | None, t: str) -> dict:
+    payer, code, cor, dis = _payer(f), _code(f), correction(f, fx, t), dispute_day(f, fx, t)
+    member = f.get("payer_kind") == "medicare_advantage"
+    return {"do": f"Read the note of {day(f.get('service_date'))}: {payer} pays {code} only for feet at risk {_named(f, fx)}. If it shows the findings and the disease "
+                  f"behind them, put both on the claim and {cor['clause']}; if not, let it go.",
+            "line": f"Read the note: {code} is paid only for feet at risk. The findings and the disease are there: put both on the claim. If not, let it go.",
+            "steps": [_policy_rule(f) or "", *cor["steps"]]
+            + ([f"The claim carried both already: {dispute_words(f)} with the note by {day(dis)}."] if dis else [])
+            + ["The note shows neither: let it go with that reason." + (" A Medicare Advantage member is billed only where the plan decided so before the service."
+                                                                        if member else _no_bill(f, fx))],
+            "needs": [record_words(f)], "who": "Coder, then the biller", "until": cor["until"] or dis, "packet": False}
+
+
+def _visit_folded(f: dict, fx: dict | None, t: str) -> dict:
+    payer, svc, cor, dis = _payer(f), day(f.get("service_date")), correction(f, fx, t), dispute_day(f, fx, t)
+    visit, into = _folded(f) or (_code(f), "")
+    return {"do": f"Read the visit note of {svc}: {payer} counted the visit {visit} in the day's {into}. If the note shows a problem of its own, add 25 to {visit} and "
+                  f"{cor['clause']}.",
+            "line": f"Read the visit note: the payer counted the visit {visit} in the day's {into}. A problem of its own: add 25 to {visit} and {cor['clause']}.",
+            "steps": cor["steps"] + ([f"{visit} carried 25 already, or the correction is refused: {dispute_words(f)} with the note by {day(dis)}."] if dis else [])
+            + [f"The visit was only the check before {into}: let it go."],
+            "needs": [f"the visit note of {svc}"], "who": "Coder, then the biller", "until": cor["until"], "packet": False}
+
+
+_STEPS = {"visit_auth": _visit_auth, "course": _course, "repeat": _repeat, "enrollment": _enrollment, "unloaded": _unloaded, "routine": _routine,
+          "whole_back": _whole_back, "main": _main,
+          "foot_care": _foot_care, "visit_folded": _visit_folded, "late": _late, "unpriced": _unpriced, "counted": _counted_elsewhere,
+          "level": _level, "visit_level": _visit_level, "level_of_care": _level_of_care, "unnamed_drug": _unnamed_drug, "network": _network,
+          "modifier": _modifier, "missing": _missing, "units": _units,
+          "unrelated": _unrelated, "taken_back": _taken_back, "returned": _returned, "wrong_payer": _wrong_payer, "no_coverage": _no_coverage,
+          "not_member": _not_member, "hospice": _hospice, "not_approved": _not_approved, "unsupported": _unsupported, "diagnosis": _diagnosis, "policy": _policy, "place": _place, "document": _document,
+          "left_off": _left_off}
+
+
+def own(f: dict, fx: dict | None = None, today: str | None = None) -> dict | None:
+    """The item's own step where its answer is one of these kinds, else None (the step of its signal stands)."""
+    from . import ema_only, surgery_days
+    k = kind(f, fx)
+    if not k:
+        return None
+    item, f, t = f, ema_only.line_read(f, fx, k), S._today(today)
+    end = first_answer_window(f, fx, t) if k not in ("returned", "taken_back", "late") else None
+    if end and end >= t:
+        # the day the step names is the earlier one, while it is ahead
+        f = dict(f, appeal_deadline=end, legal_deadline=None, _item=dict(f.get("_item") or f, appeal_deadline=end, legal_deadline=None))
+    out = (surgery_days.step if k in AROUND else ema_only.STEPS.get(k) or _STEPS[k])(f, fx, t)
+    out.update(kind=k, steps=[x for x in out["steps"] if x])
+    out.setdefault("basis", None)
+    if item.get("signal") == ema_only.WHOLE:
+        ema_only.whole_claim(item, fx, out, t)
+    again = again_words(f, fx) if k not in ("returned", "taken_back") else None
+    if again:
+        # sent again and refused the same way (point 14 of the read): the same claim a third time changes nothing
+        out["steps"].insert(0, f"{again}: sending the same claim again changes nothing, so something on it has to change, or the note has to go with it.")
+    if end and out.get("until"):
+        out["steps"].insert(0, _count_from_first(f, fx, end, t))
+    return out
+
+
+def one_line(f: dict, today: str | None = None) -> str | None:
+    """The step in a sentence or two, for a row, the export, Ask and the item's box, from the item alone."""
+    got = own(f, None, today)
+    return got.get("line") if got else None
+
+
+def window_words(f: dict, fx: dict | None, today: str, route: str) -> str | None:
+    """The window sentence of a Work now verdict, where the ordinary one names the wrong request or the wrong day (story.
+    _verdict_window): the new claim's year, the right plan's own limit, the document asked for; and for a corrected claim whose
+    limit only the participation agreement gives, never the dispute's day as that limit. None: the ordinary words stand."""
+    from . import ema_only
+    k = kind(f, fx)
+    f = ema_only.line_read(f, fx, k)
+    t = S._today(today)
+    payer = _payer(f)
+    if k == "missing" and waits_for_patient(f):
+        return ""                       # nothing goes to the payer but the patient's own answer
+    if k == "late":
+        dis = dispute_day(f, fx, t)
+        return f" The late-filing refusal can be disputed until {day(dis)}." if dis else None
+    if k == "returned":
+        d = new_claim_day(f)
+        return (f" A new claim can reach Medicare until {day(d)}." if d >= t else f" The year for a new claim ended on {day(d)}.") if d else ""
+    if k in ("wrong_payer", "no_coverage", "not_member"):
+        return f" What counts is the right plan's own filing limit, not {_poss(payer)} appeal day."
+    if k == "hospice":
+        got = own(f, fx, t) or {}
+        if not got.get("until"):
+            return ""
+        return (f" A reopening can be asked for until {day(got['until'])}." if _medicare(f) and "GW" not in _mods(f) else
+                f" A redetermination can go until {day(got['until'])}." if _medicare(f) else
+                f" Original Medicare takes the claim until {day(got['until'])}.")
+    if k == "document":
+        got = own(f, fx, t) or {}
+        return f" The document can still go until {day(got['until'])}." if got.get("until") else None
+    if k == "unrelated":
+        dis = dispute_day(f, fx, t)
+        return f" The denial can be disputed until {day(dis)}." if dis else None
+    if k in AROUND and route in ("appeal", "decide"):
+        # the step adds a modifier first: the day of that request, never the appeal's alone
+        cor = correction(f, fx, t)
+        if cor["way"] in ("reopening", "corrected") and cor["until"]:
+            return (f" A reopening can be asked for until {day(cor['until'])}." if cor["way"] == "reopening" else
+                    f" A corrected claim can go until about {day(cor['until'])}.")
+    if _medicare(f) and route == "corrected":
+        # Original Medicare takes no corrected claim: the request its fix goes by, and that request's day
+        cor = correction(f, fx, t)
+        return (f" A {'reopening' if cor['way'] == 'reopening' else 'redetermination'} can be asked for until {day(cor['until'])}."
+                if cor["until"] else None)
+    if route == "corrected" and corrected_limit(f, t)["state"] == "unknown":
+        dis = dispute_day(f, fx, t)
+        return (f" {_cap(_poss(payer))} last day for a corrected claim is in the participation agreement, not on file here"
+                + (f"; the denial can be disputed until {day(dis)}." if dis else "."))
+    return None

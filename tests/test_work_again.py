@@ -419,7 +419,8 @@ def _step_world(conn) -> None:
 # short words when the run stored none), its signal's step under any other kind (a claim nobody answered stays a chase)
 STEP_WANT = {"bill": ("follow", STEP_BASIS["bill"]), "touched": ("check", STEP_BASIS["touched"]), "note": ("check", _short("check")),
              "mcr": ("follow", STEP_BASIS["mcr"]), "chase": ("chase", insights.SIGNAL_LABELS["NO_ANSWER"][1]),
-             "open": ("auth", insights.SIGNAL_LABELS["DENIED_AUTH"][1])}
+             # (its own step since the read of 24 Dec 2026: a visit needs no authorization to look for)
+             "open": ("auth", "Dispute the denial: an office visit seldom needs an authorization of its own. What was given or done that day may.")}
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -462,7 +463,7 @@ def test_the_items_what_to_do_box_says_what_is_due_now(step_site):
     next_step before its signal's: the same words as the export for an item under a follow-up or a check first."""
     for k, (_kind, words) in STEP_WANT.items():
         f = step_site.get(f"/api/findings/{STEP_IDS[k]}").json()["finding"]
-        assert f["next_step"] == (None if k in ("chase", "open") else words), k
+        assert f["next_step"] == (None if k == "chase" else words), k
 
 
 def test_asks_item_says_what_is_due_now_beside_its_kind(step_site, monkeypatch):

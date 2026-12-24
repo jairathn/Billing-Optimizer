@@ -21,6 +21,7 @@ Each test runs on the server's store file and on the compact in-memory store the
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import sys
 
@@ -107,11 +108,12 @@ def _run(s, dos: str, run_id: str = "t", after: int = 71) -> None:
 def test_d1_a_second_lesion_denied_as_a_duplicate_of_the_first_is_listed(tmp_path, kind, dos):
     """The bill's claim file billed the shave twice (two lesions); the payer denied one line as an exact duplicate on an
     answer of its own and paid the other on the next: one lesion is unpaid, and the denial is listed (open) for the
-    corrected claim with a distinguishing modifier. (A leap day and a year end as the visit.)"""
+    corrected claim with a distinguishing modifier. The other lesion was paid in full, so this one is the day's second
+    procedure and counts at half of its $60.00 (refused_day). (A leap day and a year end as the visit.)"""
     s = _visit(tmp_path, kind, dos, billed=2)
     _run(s, dos)
     got = _dups(s)
-    assert len(got) == 1 and got[0]["status"] == "open" and got[0]["shortfall_cents"] == 6000
+    assert len(got) == 1 and got[0]["status"] == "open" and got[0]["shortfall_cents"] == 3000
     assert got[0]["work_state"] == "work_now"       # on the billers' list: the other lesion's payment is not its own
     s.close()
 
@@ -437,18 +439,28 @@ def _em_items(s) -> list[dict]:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("cas, expected", [("CAS*CO*97*156.66~", 7615), ("CAS*CO*45*118.29~CAS*CO*97*38.37~", 3837)])
-def test_d2_a_bundling_denial_with_the_allowed_amount_reported_is_listed(tmp_path, kind, cas, expected):
+@pytest.mark.parametrize("cas, words, drawer", [
+    ("CAS*CO*97*156.66~", "the payer's own price on this answer, $38.37: the amount it says it allowed, none of it paid; below",
+     "the price the payer put on it on its own answer (the amount it says it allowed, none of it paid)"),
+    ("CAS*CO*45*118.29~CAS*CO*97*38.37~", "the charge of $156.66 less its contractual reduction (CO-45) of $118.29, the rest denied; below",
+     "the 835's allowed amount (the charge of $156.66 less its contractual reduction (CO-45) of $118.29)")])
+def test_d2_a_bundling_denial_with_the_allowed_amount_reported_is_listed(tmp_path, kind, cas, words, drawer):
     """99213-25 priced at $38.37 by the payer and paid nothing, CO-97 taking the whole charge (or the allowed part beside
     the contractual reduction): the visit's bundling denial, listed for the appeal (significant, separately identifiable).
-    With CO-97 taking the whole charge it is sized at the payer's usual rate for the visit. With the payer's contractual
-    reduction on the answer (CO-45) and CO-97 taking the rest, the answer itself prices the visit: reversing the denial
-    pays $38.37, so the item is worth that, as the drawer says (detect.answer_price; the check of 11 Dec 2026)."""
+    The answer itself prices the visit, by its reduction (CO-45; the check of 11 Dec 2026) or by the allowed amount it names
+    (AMT*B6; the read of every item, 24 Dec 2026: this was sized at the payer's usual $76.15 for the visit): reversing the
+    denial pays $38.37, so the item is worth that. The list and the drawer say how a person finds the figure on the
+    remittance; with no CO-45 on it, "the charge less a reduction of $0.00" was no such sum."""
+    from remitwatch import story
     s = _bundled(tmp_path, kind, cas)
     Detector(s, run_id="t", today="2026-11-24").run()
     got = _em_items(s)
     assert [(r["signal"], r["status"], r["work_state"]) for r in got] == [("EM_BUNDLED_MOD25", "open", "work_now")]
-    assert got[0]["expected_cents"] == expected
+    assert got[0]["expected_cents"] == got[0]["shortfall_cents"] == 3837
+    [f] = s.query("SELECT finding_id, evidence FROM findings WHERE patient_control_number=? AND procedure_code='99213'", (VISIT,))
+    assert words in json.loads(f["evidence"])["basis"], f["evidence"]
+    step = story.next_step(s.conn, f["finding_id"], today="2026-11-24")
+    assert (step["expected_cents"], step["expected_basis"]) == (3837, drawer), step["expected_basis"]
     s.close()
 
 

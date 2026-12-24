@@ -177,6 +177,10 @@ remitwatch/
   settled.py      the rules states.py calls for work already done, decided or settled: a write-off staff posted in EMA, a charge taken off a
                   claim, a share the payer's processing or the patient settled, the second payer's bill, the payer's re-decision on request;
                   and the owner's switches for staff write-offs and a patient's full payment
+  second_payer.py what the files can and cannot show of a share a second payer owes: how that payer's payments reach the files (some send
+                  no remittance: not due, then looked up in EMA first, never "never paid"), its answers already on file, the
+                  insurer the first payer sent the claim to, a claim EMA rejected or that never left, a refusal called a duplicate
+                  that is none, and what a refusal by a second payer is worth
   hindsight.py    the trace: what happened on each open item's claim since the evidence it rests on, by source, shown on the item; activity holds an item only until the payer answers it, and never closer than two weeks to its deadline; the record of items listed but already handled, for people to fix the rules
   once.py         each dollar listed once: a takeback that is part of a correction (every processing of the day netted), a second
                   payer's share taken back correctly, the -59 twin, a visit paid on another claim, a wound's complication inside a
@@ -189,8 +193,26 @@ remitwatch/
                   visit 99024, or under a floor the owner sets; none by default), a timely-filing denial sent late, a part of a service already paid
                   whole, a post-op visit, can't check without the notes, the authorization or the EOB, EMA's Ready for Posting,
                   code changes read right, and the owner's own questions (G2211, enrollment, a payer's half rate for a visit with 25)
+  plan_price.py   is a payment that looks short the plan's own price? its other payments of the code, a PA's or NP's 85 percent, a new
+                  price, a surgery center's price, a limit on units; what a refused line is worth at a plan that pays a share of the
+                  charge or two prices; and what went wrong where a short payment's amount shows it
   part_cut.py     a paid line with a part cut as "bundled" with another service: what the cut is worth, which service it was bundled with, the
                   modifier that was missing, and every word a biller reads about it
+  answer_steps.py the step a payer's own answer asks for, in plain words (a coverage policy, the wrong payer, a claim Medicare returned, a document, a modifier, a payment taken back), with its own last day; story.py, appeals.py, the states' reasons and the stored titles read it
+  surgery_days.py the surgeries around a visit or a procedure refused as part of a surgery's payment (the same day on this bill or another, or an earlier one whose follow-up period the day falls in), which modifiers they call for (24, 25, 57, 79, 58) and which the claim did not carry
+  ema_only.py     a refusal only EMA holds (no remittance on file): the reason and remarks EMA and the weekly exports have for it, and the step a remittance's refusal for that reason takes
+  patient_days.py  what else was done for a patient around a service a payer refused: every procedure on every bill on file, answered
+                  or only sent
+  refused_day.py  what a refused procedure is worth beside the patient's others of that day: whole as the day's dearest, at the payer's
+                  share for a later procedure otherwise
+  twin_lines.py   a line refused as a copy of another line of its own claim: the second or third lesion, and the modifier that says so
+  followup.py     a visit or a procedure refused for another surgery of the patient: which surgery, and the modifier that answers it (57,
+                  25, 24, 58, 78 or 79)
+  surgery_package.py  a refused visit, or a strap, that names only what the surgery treated: in that surgery's payment, so nothing is
+                  owed; with another problem it stays on the list and the step names that problem
+  new_patient.py  a new-patient visit of a patient seen within three years, and what the payer's lower price for it means
+  unanswered.py   a claim no payer answered, never sent, or refused before the payer: where it stands, whom it was sent to by the
+                  newest claim file, its first-filing limit and the exact next step
   story.py        each item's story (every event on its line, from the 835s and EMA, with a balance that reconciles to the cent or shows the gap), its verdict and its exact next step; never from EMA's claim status alone
   rarely_paid.py  codes a payer almost never pays: why this payer does not pay this code (the run's evidence from the store, and the payer's published rule researched by hand in data/payer_code_rules.json, public facts only) and what the note or the claim must show
   routes.py       how each item's request reaches its payer, easiest accepted way first (payer_routes.json: the researched table of each payer's portal, fax, mail and phone routes per request type, with sources, checked 2026-11-28): the drawer's route card, its fields filled from the store and the PRACTICE_ settings, never invented

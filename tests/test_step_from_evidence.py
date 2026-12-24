@@ -6,7 +6,7 @@ Release 2 lists items its signals' plain steps do not fit. The drawer read their
 Ask and the box the drawer falls back to said the signal's step, which contradicted it:
 - a line the payer's remittance left out, or EMA shows no answer for beside an answered line: "Look the claim up ... If the
   payer has no record of it, send it again", where the payer did answer the claim, and the drawer says to ask for that line;
-- a claim EMA last called Rejected or not sent: the same words, where the drawer says to read why it is held and send it;
+- a claim EMA last called Rejected or not sent: the same words, where the drawer says to fix it or release it, and send it;
 - a denial the payer paid in part since, or may have paid on another claim: "Send what the remark asks for ... and resubmit" or
   "Appeal with the visit note", where the drawer says to check that payment first and ask only for the rest;
 - a second payer's share whose first payer is known to EMA alone: "Send the claim to the second payer with the first payer's
@@ -219,8 +219,8 @@ CASES = {
         f"it says, or ask {BCBS} to process 17000.", IN_PART_LABEL),
     "a claim that never reached the payer": (
         _never_reached, "",
-        "EMA last called this claim Batched for Printing on Apr 20, 2026, and no report since shows it sent again or answered: check "
-        f"{BCBS}'s portal for it, and if it is not on file, fix it and send it as a new claim. It must reach the payer by Jul 5, 2026.",
+        f"Release it from EMA's print batch and send it to {BCBS} as a first claim: EMA last showed it there on Apr 20, 2026, and nothing "
+        "shows it was ever sent. It can go electronically or on paper. It must reach the payer by Jul 5, 2026, its first-filing limit.",
         "Rejected or not sent when EMA last showed it, and never answered"),
     "a claim sent under a payer ID that never answers": (
         _other_payer_id, "82.40",

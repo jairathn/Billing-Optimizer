@@ -228,13 +228,16 @@ def test_a_bundled_radiation_service_gets_the_radiation_appeal_wording_for_every
     try:
         needs, why = story._appeal_needs(conn, {"signal": "PROCEDURE_BUNDLED", "procedure_code": code, "service_date": "2026-03-02",
                                                 "carc": "97", "rarc": None, "evidence": "{}", "payer_group": "Test Payer"}, {})
-        other = story._appeal_needs(conn, {"signal": "PROCEDURE_BUNDLED", "procedure_code": "11102", "service_date": "2026-03-02",
-                                           "carc": "97", "rarc": None, "evidence": "{}", "payer_group": "Test Payer"}, {})
+        other, biopsy = (story._appeal_needs(conn, {"signal": "PROCEDURE_BUNDLED", "procedure_code": c, "service_date": "2026-03-02",
+                                                    "carc": "97", "rarc": None, "evidence": "{}", "payer_group": "Test Payer"}, {})
+                         for c in ("17110", "11102"))
     finally:
         conn.close()
     assert needs == RADIATION_NEEDS
     assert why.startswith(f"{code} is a service separate from the radiation delivery it was bundled into"), why
     assert other[0] != RADIATION_NEEDS and other[0][0] == "the operative or procedure note"         # (the control)
+    # (a biopsy has papers of its own since the read of 24 Dec 2026, also where no remittance row is at hand)
+    assert biopsy[0] != RADIATION_NEEDS and "with the site of each lesion marked" in biopsy[0][0], biopsy
     assert not hasattr(story, "RADIATION_CODES")
 
 

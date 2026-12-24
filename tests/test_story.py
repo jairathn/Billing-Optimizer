@@ -786,7 +786,9 @@ def test_every_route_keeps_to_the_plan_buttons_and_plain_words(store, ledger, tm
 OUTCOME_SENTENCES = [
     ("auto_written_off", {}, "EMA shows this claim as Resolved, but nobody worked this line. EMA's posting rule wrote off the denial (CO-197, $150.00)"),
     ("written_off_while_pending", {"carcs": ["CO-16"]}, "EMA wrote this off the day it posted, but the payer had not finished: it asked for information."),
-    ("lost_to_timely_filing", {}, "This was written off for late filing. The payer first denied it for CO-197; it ran out of time before anyone fixed it."),
+    # (no remittance says it was late and the refusal's own window is open: it can still be answered, the read of 24 Dec 2026)
+    ("lost_to_timely_filing", {}, "EMA wrote this off as late filing on Mar 31, 2026 ($150.00), but no remittance says it was late: Anthem / BCBS "
+                                  "took the claim and refused it for CO-197"),
     ("written_off_at_posting", {}, "EMA wrote off CO-197 ($150.00) the day the remittance posted"),
     ("contractual_at_posting", {"written_off": 0, "contractual_routine": 15000},
      "EMA closed this line with a routine contractual adjustment ($150.00) the day the remittance posted"),
@@ -1233,27 +1235,31 @@ def test_an_ar_note_the_reader_could_not_classify_is_read_first_never_appealed_b
     out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
     n = out["next_step"]
     assert out["state"]["rule"] == "note_unread" and out["state"]["appeal_block"] == "note" and not n["appeal_ok"]
-    assert n["action"].startswith("Read EMA's billing note on this claim first") and "otherwise appeal it" in n["action"]
+    # (the item's own request and its last day, not "appeal it": the read of 24 Dec 2026)
+    assert n["action"].startswith("Read EMA's billing note on this claim first") and "otherwise dispute the denial by Dec 31, 2027" in n["action"]
     assert "nobody has worked it" not in out["verdict"]["sentence"]
 
 
 def test_an_unread_billing_note_on_a_denial_whose_work_is_a_decision_says_that_decision(store, ledger, tmp_path):
     """The review of 13 Dec 2026: an item whose billing note RemitWatch cannot read says to read the note first, then do the
     item's own work. The words for that work knew five kinds, and a denial whose work is a decision (here, no authorization)
-    read "otherwise work it". It says to work it as below now, and the decision's own words are its step."""
-    tk = denied(store, reason=("CO", "197"))
-    item(store, signal="DENIED_AUTH", carc="197", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
-    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99213", current=150, denial=150, status="Denied",
+    read "otherwise work it", then "otherwise work it as below" with nothing below on the list's row (the read of 24 Dec 2026,
+    rows 171 and 181). The action says that work itself now, and the decision's steps follow. (A procedure: an office visit refused
+    so is disputed, answer_steps._visit_auth.)"""
+    tk = denied(store, code="17311", reason=("CO", "197"))
+    item(store, signal="DENIED_AUTH", carc="197", procedure_code="17311", billed_code="17311", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="17311", current=150, denial=150, status="Denied",
                    note="see attached", aging=D(2026, 4, 28))]
-    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()], ar_rows=ar)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17311", status="Denied"), pay(F.link_no(1), F.check_no(1), 0, cpt="17311", status="Denied"), later()], ar_rows=ar)
     store.conn.execute("UPDATE ema_ar SET note_kind=NULL")
     store.conn.commit()
     out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
     n = out["next_step"]
     assert (out["state"]["rule"], n["route"], n["appeal_ok"]) == ("note_unread", "decide", False), (out["state"]["rule"], n["route"])
-    assert n["action"].startswith("Read EMA's billing note on this claim first") and n["action"].endswith("otherwise work it as below."), n["action"]
-    assert len(n["steps"]) == 1 and " denied it because no authorization (" in n["steps"][0] and n["steps"][0].endswith(
-        ": find the authorization or referral for Mar 2, 2026, or get one after the fact."), n["steps"]
+    assert n["action"].startswith("Read EMA's billing note on this claim first") and "work it as below" not in n["action"], n["action"]
+    assert "; otherwise work the denial: " in n["action"] and " denied it because no authorization (" in n["action"], n["action"]
+    assert n["action"].endswith(": find the authorization or referral for Mar 2, 2026, or get one after the fact."), n["action"]
+    assert n["steps"] and all(x and n["action"] != x for x in n["steps"]), n["steps"]
 
 
 def test_an_ar_note_that_records_a_decision_not_to_appeal_is_not_appealed(store, ledger, tmp_path):
@@ -1444,9 +1450,12 @@ def test_ema_booking_denials_as_contractual_is_a_policy_decision_with_its_button
 
 
 def test_a_line_lost_to_timely_filing_is_not_appealed_as_if_it_were_not(store, ledger, tmp_path):
-    """Practice-manager M9: EMA wrote the line off as lost to timely filing; the verdict says it ran out of time and the
-    step never opens with an appeal."""
+    """Practice-manager M9: EMA wrote the line off as lost to timely filing, and the payer said so itself (CO-29 on a later
+    answer): the verdict says it ran out of time and the step never opens with an appeal. (With no remittance that says it was
+    late, the payer's refusal can still be answered: tests/test_own_late_filing_write_off.py.)"""
     tk = denied(store)
+    remit(store, trace=F.check_no(2), paid_on="2026-04-18", claims=[{"pcn": F.claim_id(1), "status": "4", "pccn": "PCN-A", "received": "2026-03-05",
+                                                                     "lines": [ln("99213", 150, 0, [("CO", "29", 150)], lcn="1")]}])
     item(store, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
     load(store, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 0), adj(F.link_no(1), "CO-197", 150), later()])
     f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
@@ -1464,8 +1473,8 @@ def test_a_line_lost_to_timely_filing_is_not_appealed_as_if_it_were_not(store, l
 
 def test_an_authorization_denial_starts_with_finding_the_authorization(store):
     """Practice-manager M10: never a blind appeal asserting the service was authorized; the step finds the authorization."""
-    tk = denied(store)            # CO-197, DENIED_AUTH
-    item(store, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    tk = denied(store, code="17311")            # CO-197, DENIED_AUTH (a procedure: a visit so refused is disputed)
+    item(store, procedure_code="17311", billed_code="17311", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
     n = story.next_step(store.conn, "F1", today=TODAY)
     assert "The service was authorized (or needed no authorization)" not in n["action"], n["action"]
     assert "find the authorization or referral" in n["action"] and not n["appeal_ok"], n["action"]
@@ -1717,7 +1726,8 @@ def test_an_ema_follow_up_date_waits_until_that_day_then_asks_to_follow_up_once(
     n = out["next_step"]
     assert (out["state"]["rule"], out["state"]["appeal_block"], n["route"]) == ("follow_up_due", "follow_up", "call")
     assert n["action"] == ("Read the claim's notes in EMA, then follow up with Anthem / BCBS: EMA has a follow-up date of May 20, 2026 on it; "
-                           "that day passed with no answer from the payer on file.")
+                           "that day passed with no answer from the payer on file. If the notes show that nothing was sent, or Anthem / BCBS has "
+                           "nothing on file, dispute the denial by Dec 31, 2027.")
     assert n["action"].count("read the claim's notes") + n["action"].count("Read the claim's notes") == 1
 
 

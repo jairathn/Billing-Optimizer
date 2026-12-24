@@ -868,7 +868,8 @@ def test_m1_a_claim_rejected_before_it_reached_the_plan_has_no_answer_of_the_pla
     assert "check the plan's answer" not in hint and "owes $0.00 on this claim" not in hint, hint
     assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
     nxt = story.explain(s.conn, fid, today=TODAY)["next_step"]
-    assert nxt["expected_cents"] == 4300 and nxt["action"].startswith("Open the claim in EMA and read the rejection message"), nxt
+    assert nxt["expected_cents"] == 4300 and nxt["action"].startswith("Open the clearinghouse's rejection of this claim in EMA, fix what it names"), nxt
+    assert "(other)" not in nxt["action"] and "medicaid" in nxt["action"].lower(), nxt["action"]        # (the plan's own name, never a group's)
     assert not any("Medicaid" in x for x in nxt["steps"]), nxt["steps"]
     s.close()
 

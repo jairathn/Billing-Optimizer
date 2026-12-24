@@ -904,6 +904,8 @@ def test_medicaid_a_claim_denied_after_the_primary_is_sized_at_what_medicaid_owe
     print(r["shortfall_cents"], r["work_state"], r["hint"])
     assert (r["shortfall_cents"], r["work_state"]) == (10500, "work_now"), (r["shortfall_cents"], r["work_state"], r["hint"])
     assert "owes $105.00 of the $111.00 share" in (r["hint"] or ""), r["hint"]
+    assert json.loads(r["evidence"])["basis"] == ("what Medicaid IN owes as second payer by its own price, of the $111.00 Humana Medicare Advantage left "
+                                                  "on its remittance of May 1, 2026"), r["evidence"]
     assert json.loads(r["evidence"])["archive_rule"]["patient_share_left_cents"] == 11100
     w.store.close()
 

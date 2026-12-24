@@ -289,12 +289,23 @@ def emit_em_bundled(det: Any, l: dict, orig: str, code: str, top: str | None, ra
                    if o["line_key"] != l["line_key"] and o.get("procedure_code")} | {code})
     sig, sev, act, title = em_bundle_signal(orig, mods, comp, top, rarcs)
     exp, basis = det.line_expected(view, orig)
+    from . import followup
     from .codes import GLOBAL_DAYS
     ev = {"basis": basis, "same_day_codes": comp, "global_days": [GLOBAL_DAYS.get(c) for c in comp], "reported_as": code,
           "billed_code": orig}
+    # the patient's surgeries on any bill, that day, the next, and those whose follow-up period covers the day
+    around = followup.visit(det, view, mods)
+    if around:
+        ev[followup.VISIT] = around
+        if sig == "EM_BUNDLED_MOD57_MINOR" and around["major"]:
+            # 57 is right: the 90-day surgery is on another bill, or was done the next day
+            sig, sev, act = followup.SURGERY_57, "medium", "appeal"
+            title = followup.visit_title(orig, sorted(mods), around, " ".join([str(top or "")] + ([str(rarc)] if rarc else [])))
     pre = preop_of(det, view) if sig == "EM_BUNDLED_MOD57_MAJOR" else None
     if pre:
         title, ev["preop"] = preop_title(orig, pre), pre      # the same clinician planned the surgery before (preop_of)
+    from . import surgery_package
+    act, title = surgery_package.attach(det, view, mods, orig, act, title, ev)      # (the surgery's own payment holds it, or not)
     det._emit(sig, "bundling", sev, act, f"{title} ({l.get('payer_group')}; reported under {code})", view, exp, exp, top, rarc, ev,
               id_signal=code_change_id(orig, code))
 
@@ -466,6 +477,18 @@ def _whose(post: dict) -> str:
 PREOP_DAYS = 60                 # the decision for a surgery made at a biopsy or surgery this long before it (the judges' read)
 BIOPSY_CODES = frozenset({"11100", "11101", "11102", "11103", "11104", "11105", "11106", "11107"})
 MOHS_CODES = frozenset({"17311", "17312", "17313", "17314", "17315"})
+REPAIR_DAYS = 7                 # a graft this soon after the same clinician's Mohs, with nothing cut that day, closes that wound
+
+
+def _graft(code: str) -> bool:
+    """A skin graft, a pedicle flap or the preparation of a wound for one (15002 to 15777): it closes a wound and cuts out no lesion, as a
+    flap of 14000 to 14302 does."""
+    return code.isdigit() and len(code) == 5 and "15002" <= code <= "15777"
+
+
+def _cuts(code: str) -> bool:
+    """Mohs surgery or an excision: a lesion cut out that day, whose own wound the graft may close."""
+    return code in MOHS_CODES or code[:3] in ("114", "116")
 
 
 def _preop_people(det: Any) -> dict[str, list]:
@@ -486,7 +509,7 @@ def _preop_people(det: Any) -> dict[str, list]:
     return out
 
 
-def preop_of(det: Any, l: dict) -> dict | None:
+def preop_of(det: Any, l: dict, people: list | None = None) -> dict | None:
     """A visit billed with modifier 57 and denied as bundled beside a 90-day surgery, when the same clinician had already
     biopsied the patient, done Mohs surgery on them or another 90-day surgery, on an earlier day of the PREOP_DAYS before
     it (on any payer's answer, paid or not, never a reversal: it shows the service was done). The decision for surgery
@@ -496,21 +519,40 @@ def preop_of(det: Any, l: dict) -> dict | None:
     the decision. Only the same series counts (the review of 11 Dec 2026, F3): a Mohs session or surgery plans this one only
     on or after a biopsy by the same clinician in the window (one with none before it may be another lesion's), and
     another clinician's biopsy on or after the same clinician's latest such day (a new lesion, referred) leaves this visit
-    the decision. Returns the latest such day: {'date', 'kind' (biopsy, mohs, surgery), 'codes', 'line', 'days_before'};
-    None when there is none (the item is decided as before)."""
+    the decision. With no biopsy on file, a surgery of that day the same clinician billed with 58 (a planned or staged one, in
+    the follow-up of an earlier one of theirs) was planned at that earlier one, whatever its follow-up period (the read of every
+    claim of 24 Dec 2026: grafts billed with 58 a week after the excision, the visit of the day with 57). And a graft of that
+    day with nothing cut out that day closes the wound of the same clinician's Mohs of the REPAIR_DAYS before: Mohs has no
+    follow-up period, so no modifier says it (the same read). Returns the latest such day: {'date', 'kind' (biopsy, mohs,
+    surgery), 'codes', 'line', 'days_before', 'staged' (True where 58 said it), 'closes' (True for the graft of a wound)}; None when
+    there is none (the item is decided as before). `people`: the patient's lines on other claims, for a visit
+    billed without 57 (followup.planned_before reads them from patient_days)."""
     from .codes import EM_CODES, GLOBAL_DAYS
     dos, npi = l.get("service_date"), l.get("rendering_provider_npi")
     if not dos or not npi:
         return None
-    rows = _preop_people(det).get(l["claim_key"], [])
+    rows = _preop_people(det).get(l["claim_key"], []) if people is None else people
     same_claim = [o for o in det.lines_by_claim.get(l["claim_key"], []) if o["line_key"] != l["line_key"]]
     days: dict[str, list] = {}
     referred: list[str] = []            # another clinician's biopsy days in the window
+    staged, stages = False, {}          # a 90-day surgery of the day billed with 58, and the clinician's earlier procedures
+    grafts, cut, wounds = set(), False, {}          # that day's surgeries of theirs, anything cut out that day, their Mohs just before
     for x in rows + same_claim:
         xc = x.get("procedure_code")
         if not xc or x.get("claim_status_code") not in ("1", "2", "3", "19", "20", "21"):
             continue
         n = _days(x.get("service_date"), dos)
+        if x.get("rendering_provider_npi") == npi and xc not in EM_CODES and n is not None:
+            staged = staged or (n in (0, -1) and GLOBAL_DAYS.get(xc) == 90 and "58" in _mods(x.get("modifiers_list")))
+            if GLOBAL_DAYS.get(xc) and 1 <= n <= GLOBAL_DAYS[xc]:
+                stages.setdefault(x.get("service_date"), []).append(("surgery", xc, x.get("line_key")))
+        if n == 0:
+            cut = cut or _cuts(xc)
+        if x.get("rendering_provider_npi") == npi and n is not None:
+            if n in (0, -1) and GLOBAL_DAYS.get(xc) == 90:
+                grafts.add(xc)
+            if 1 <= n <= REPAIR_DAYS and xc in MOHS_CODES:
+                wounds.setdefault(x.get("service_date"), []).append(("mohs", xc, x.get("line_key")))
         if n is None or not 1 <= n <= PREOP_DAYS:
             continue
         if x.get("rendering_provider_npi") != npi:
@@ -523,6 +565,14 @@ def preop_of(det: Any, l: dict) -> dict | None:
             days.setdefault(x.get("service_date"), []).append((kind, xc, x.get("line_key")))
     biopsied = min((d for d, got in days.items() if any(g[0] == "biopsy" for g in got)), default=None)
     if biopsied is None:
+        if staged and stages:
+            last = max(stages)
+            return {"date": last, "kind": "surgery", "codes": sorted({g[1] for g in stages[last]}), "line": stages[last][0][2],
+                    "days_before": _days(last, dos), "staged": True}
+        if wounds and not cut and grafts and all(map(_graft, grafts)):
+            last = max(wounds)
+            return {"date": last, "kind": "mohs", "codes": sorted({g[1] for g in wounds[last]}), "line": wounds[last][0][2],
+                    "days_before": _days(last, dos), "closes": True}
         return None                     # no biopsy of the same clinician's in the window: no series this visit belongs to
     days = {d: got for d, got in days.items() if d >= biopsied}
     last = max(days)
@@ -531,6 +581,13 @@ def preop_of(det: Any, l: dict) -> dict | None:
     got = days[last]
     kind = next((k for k in ("mohs", "surgery", "biopsy") if any(g[0] == k for g in got)), got[0][0])
     return {"date": last, "kind": kind, "codes": sorted({g[1] for g in got}), "line": got[0][2], "days_before": _days(last, dos)}
+
+
+def stage_words(pre: dict) -> str:
+    """Why no biopsy was needed to call the surgery planned (preop_of): the practice's own 58, or a graft for the Mohs wound."""
+    if pre.get("closes"):
+        return ": the graft closes the wound of it, and nothing was cut out that day"
+    return ": this surgery was billed with 58, a planned stage of it" if pre.get("staged") else ""
 
 
 def preop_title(code: str, pre: dict) -> str:
@@ -1024,8 +1081,8 @@ def _bill(pcn: Any) -> str | None:
 
 def _split_codes(conn: sqlite3.Connection) -> frozenset:
     try:
-        from .ema_checks import split_codes
-        return split_codes(conn)
+        from .ema_checks import split_codes_kept
+        return split_codes_kept(conn)
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "stakes:split_codes", level="warning")
@@ -1573,21 +1630,20 @@ def _timely_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
                     WHERE TRIM(c.subscriber_id) IN ({','.join('?' * len(subs))}) AND l.procedure_code IN ({','.join('?' * len(codes))})
                       AND COALESCE(l.service_date, c.service_date) = ?""", subs + codes + [str(f["service_date"])[:10]])
                 if bht and freq != "8"})
-    cand = [f for f in tf if f.get("procedure_code")]
-    if not cand or not _table(conn, "claims_837") or not _table(conn, "lines_837"):
+    if not tf or not _table(conn, "claims_837") or not _table(conn, "lines_837"):
         return
     first = conn.execute("SELECT MIN(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()[0]
     # where the 835s begin: an archive of answers that reaches back before the service shows any payer that answered an
     # earlier send of the bill (_filed_late's coverage when the 837s begin after the service)
     first_835 = (conn.execute("SELECT MIN(payment_date) FROM transactions WHERE payment_date IS NOT NULL").fetchone()[0]
                  if _table(conn, "transactions") else None)
-    for f in cand:
+    for f in tf:
         o = out[f["finding_id"]]
         o["first_837"] = str(first or "")[:10] or None
         o["first_835"] = str(first_835 or "")[:10] or None
         b = _bill(f.get("patient_control_number"))
-        if not b:
-            continue
+        if not b or not f.get("procedure_code"):
+            continue                # (a whole claim's own sends are the bill's; those of another bill are 'sends_all')
         subs = sorted({str(r[0]).strip() for r in conn.execute(
             "SELECT subscriber_id, patient_control_number FROM claims_837 WHERE patient_control_number >= ? "
             "AND patient_control_number < ? AND subscriber_id IS NOT NULL",
@@ -2093,11 +2149,17 @@ def _filed_late(fx, j, today, put, res, past_all):
     payer's limit when the 835s (which reach back before the service) show no payer answered the bill before the first
     send on file. No 835 received date or EMA submission date inside the limit may contradict it. Never where EMA shows
     money on the line or a note says the payer paid (money_or_paid_note): a late filing leaves the service on the practice,
-    so what the patient paid for it may be owed back, and the release's later rules list it (the check of 3 Dec 2026)."""
+    so what the patient paid for it may be owed back, and the release's later rules list it (the check of 3 Dec 2026).
+
+    The hand read of 24 Dec 2026: the other payer's answer may be one EMA alone shows (its posting day, which is later than
+    the answer, so the count is generous); a whole claim's item is judged by its bill's own sends the same way, unless the
+    same services also went out on another bill of the patient; and the payer is matched by its group, not by reading that
+    group again as a name (a Medicare contractor's group read so is 'Medicare (other)', and no send ever matched). Never a
+    claim the payer had taken in and paid before it said "late": taking a payment back for late filing is disputed."""
     f = fx["item"]
     if not (f.get("signal") == "DENIED_TIMELY_FILING" or str(f.get("carc") or "") == "29"):
         return None
-    if money_or_paid_note(fx):
+    if money_or_paid_note(fx) or paid_before_late(fx):
         return None
     dos, code = str(f.get("service_date") or "")[:10], f.get("procedure_code")
     first_837 = j.get("first_837")
@@ -2109,12 +2171,15 @@ def _filed_late(fx, j, today, put, res, past_all):
     window = _days(dos, limit)
     if not limit or window is None or window <= 0:
         return None
+    of_item = lambda services: (dos, code) in services if code else any(d == dos for d, _c in services)      # noqa: E731
     sends = sorted({(s["date"][:10], s.get("payer") or "") for s in fx.get("s837") or []
-                    if s.get("date") and s.get("freq") != "8" and (not s.get("services") or (dos, code) in s["services"])}
-                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")}) if code else []
-    if not sends:
+                    if s.get("date") and s.get("freq") != "8" and (not s.get("services") or of_item(s["services"]))}
+                   | {(s["date"][:10], s.get("payer") or "") for s in j.get("sends") or [] if s.get("date")})
+    if not code or not sends:
         # no 837 dates the first send of the service, or the item is about a whole claim: EMA's charge entry bounds it
-        return _filed_late_by_charge(fx, j, tp, put, res)
+        got = _filed_late_by_charge(fx, j, tp, put, res)
+        if got or not sends or set(j.get("sends_all") or []) - {d for d, _p in sends}:
+            return got              # (a send on another bill of the patient: whose answer it had is not known here)
     if not first_837:
         return None
     first, payer = sends[0]
@@ -2125,6 +2190,7 @@ def _filed_late(fx, j, today, put, res, past_all):
                                  and not any(d < first for d, _p, _r in answers))):
         return None             # an earlier send could lie before the 837s on file: nothing is proven
     grp = f.get("payer_group") or "The payer"
+    what = f"{code} of {_day(dos)}" if code else f"the claim of {_day(dos)}"
     sub = tp.get("submitted")
     rows = [{"source": "837", "kind": "proof", "date": first, "text": f"First claim sent on {_day(first)} to {payer or 'a payer'}"},
             {"source": "codes", "kind": "proof", "date": limit, "text": f"{grp}'s first-filing limit: {_day(limit)} ({tp.get('label')})"},
@@ -2133,34 +2199,54 @@ def _filed_late(fx, j, today, put, res, past_all):
     if first > limit:
         if any(d and d <= limit for d in (tp.get("received"), sub)):
             return None
-        text = (f"Lost to timely filing: the first claim for {code} of {_day(dos)} went out on {_day(first)} (837, to "
+        text = (f"Lost to timely filing: the first claim for {what if code else 'the services of ' + _day(dos)} went out on {_day(first)} (837, to "
                 f"{payer or 'a payer'}), after {grp}'s first-filing limit of {_day(limit)} ({tp.get('label')}); its CO-29 is "
                 "right and no appeal can win it")
         res["closed_on"], res["closed_basis"] = limit, tp.get("label")
         return put("expired", "filed_late", text, rows)
     # an earlier send to another payer inside the limit: lost only when this payer got the claim after its own limit counted
     # again from that payer's answer
-    mine = _company(f.get("payer_group"))
-    here = [d for d, p in sends if mine and _company(p) == mine]
+    from .detect import payer_company
+    mine = {payer_company(f.get("payer_group"))} - {""}
+    if f.get("payer_kind") == "medicare":
+        mine.add(payer_company("Medicare (other)"))         # a claim file that names Medicare and no contractor
+    here = [d for d, p in sends if _company(p) in mine]
     if not mine or not here or here[0] <= limit:
         return None
-    if any(r and r <= limit for d, p, r in answers if _company(p) == mine):
+    if any(r and r <= limit for d, p, r in answers if _company(p) in mine):
         return None             # this payer itself received a claim of the bill inside its limit
-    other = [(d, p) for d, p, _r in answers if d <= here[0] and _company(p) not in ("", mine)]
+    other, src = [(d, p) for d, p, _r in answers if d <= here[0] and _company(p) not in mine | {""}], "835"
+    if not other:
+        other, src = sorted((str(p["posted"])[:10], p["payer"]) for p in (fx.get("ema") or {}).get("pays") or []
+                            if p.get("posted") and p.get("payer") and str(p["posted"])[:10] <= here[0]
+                            and _company(p["payer"]) not in mine | {""}), "production"
     if not other:
         return None             # no other payer's answer on file: the proof of timely filing may still exist
     oa, op = other[-1]
     until = _add(oa, window)
     if not until or here[0] <= until or (sub and oa < sub <= until):
         return None
-    text = (f"Lost to timely filing: {code} of {_day(dos)} went first to {_grp_name(op)} on {_day(first)}, which answered on "
-            f"{_day(oa)}; the claim reached {grp} only on {_day(here[0])}, {_days(oa, here[0])} days after that answer and later "
+    said = "answered on" if src == "835" else "answered (EMA posted it on"
+    text = (f"Lost to timely filing: {what} went first to {_grp_name(op)} on {_day(first)}, which {said} "
+            f"{_day(oa)}{'' if src == '835' else ')'}; the claim reached {grp} only on {_day(here[0])}, {_days(oa, here[0])} days after that answer and later "
             f"than {grp}'s own limit ({window} days, {tp.get('label')}) even counted from it. Its CO-29 is right and no appeal "
             "can win it")
-    rows.insert(1, {"source": "835", "kind": "proof", "date": oa, "text": f"{_grp_name(op)} answered on {_day(oa)}"})
+    rows.insert(1, {"source": src, "kind": "proof", "date": oa, "text": f"{_grp_name(op)} answered on {_day(oa)}" if src == "835"
+                    else f"{_grp_name(op)}'s answer, posted in EMA on {_day(oa)}"})
     rows.insert(2, {"source": "837", "kind": "proof", "date": here[0], "text": f"Sent to {grp} on {_day(here[0])}"})
     res["closed_on"], res["closed_basis"] = until, tp.get("label")
     return put("expired", "filed_late", text, rows)
+
+
+def paid_before_late(fx) -> bool:
+    """The payer paid the service, then took the payment back as filed late: it had accepted the claim."""
+    from . import settled as G
+    from . import states as S
+    f = fx["item"]
+    own, keys = str(f.get("payment_date") or "")[:10], G._keys(f)
+    return bool(own) and any(x.get("date") and str(x["date"])[:10] <= own and x.get("status") != "22" and (x.get("paid") or 0) > 0
+                             and G._of_service(x, keys) and G.same_company(S.row_group(x)[0], f.get("payer_group"))
+                             for x in (fx.get("r835") or {}).get("rows") or [])
 
 
 def _filed_late_by_charge(fx, j, tp, put, res):
@@ -2288,6 +2374,27 @@ def _needs_level_record(fx, j):
     return ("level_needs_record", text)
 
 
+def _another_payers_answer(fx: dict, since: str) -> bool:
+    """Whether the remittance EMA had Ready for Posting on `since` is another payer's: the only answers of this bill on file, by
+    a remittance, by EMA's postings or by what detection noted of them, are another payer's and lie within ANSWER_NEAR days of
+    that day (the first payer's $0, say: the hand read of 24 Dec 2026). This claim's own payer has then said nothing."""
+    from .states import _same_payer, row_group, standing_rows
+    f, ev = fx["item"], _ev(fx["item"])
+    mine = f.get("payer_group")
+    near = lambda d: bool(d) and abs((date.fromisoformat(str(d)[:10]) - date.fromisoformat(since)).days) <= ANSWER_NEAR  # noqa: E731
+    got = [(row_group(x)[0], x.get("date")) for x in standing_rows((fx.get("r835") or {}).get("rows") or [])]
+    got += [(p.get("group"), p.get("posted")) for p in (fx.get("ema") or {}).get("pays") or []]
+    for k in ("secondary_answer", "first_answered"):
+        two = ev.get(k)
+        if isinstance(two, dict):
+            got.append((two.get("payer") or two.get("first_payer"), two.get("date") or two.get("on") or two.get("posted")))
+    got = [(g, d) for g, d in got if g and near(d)]
+    return bool(got) and not any(_same_payer(g, mine) for g, _d in got)
+
+
+ANSWER_NEAR = 30            # days between a payer's answer and EMA's Ready for Posting that may speak of it
+
+
 def _ready_for_posting(fx, j, today, put, res, past_all):
     """C25: EMA's Ready for Posting on a claim nobody answered, dated after the send, says the payer's remittance reached
     EMA: the item waits for EMA's posting lag (95th percentile for the payer group), then asks for the posting. Never
@@ -2308,6 +2415,8 @@ def _ready_for_posting(fx, j, today, put, res, past_all):
             if "READY FOR POSTING" in str(e.get("value") or "").upper() and e.get("first_seen")]
     since = min(seen) if seen else min(str(ln.get("as_of") or "")[:10] for ln in ready)
     if not since or (sent and since < sent):
+        return None
+    if _another_payers_answer(fx, since):
         return None
     from .ema_checks import _lag
     lag = _lag((fx.get("ctx") or {}).get("posting_lag") or {}, f.get("payer_group"))
@@ -2332,6 +2441,30 @@ def _ready_for_posting(fx, j, today, put, res, past_all):
                f"EMA usually takes ({lag} days): post it in EMA; the posting or the 835 closes the item. Until then {unsure}", rows)
 
 
+def cent_a_unit(fx: dict) -> int | None:
+    """The units of a service billed at a cent a unit or less (two units or more, on the remittance, in EMA or on the claim
+    file), or None: how a drug the practice did not buy is put on a claim, so that its injection can be paid. It is no
+    money owed, whatever the total (the hand read of 24 Dec 2026: 150 units at $1.50 listed as a refused drug)."""
+    f = fx["item"]
+    charge, code = f.get("charge_cents"), str(f.get("procedure_code") or "").upper()
+    if charge is None or int(charge) <= 0 or not code:
+        return None
+    seen = [x.get("units") for x in (fx.get("r835") or {}).get("rows") or [] if x.get("charge") == charge]
+    seen += [ln.get("units") for ln in (fx.get("ema") or {}).get("lines") or [] if ln.get("charges") == charge]
+    seen += [units for s in fx.get("s837") or [] for _day_, sent, _mods_, units in s.get("lines") or [] if str(sent or "").upper() == code]
+    units = max((n for n in map(_a_number, seen) if n), default=0)
+    return int(units) if units >= 2 and int(charge) <= units else None
+
+
+def _a_number(v) -> float:
+    """A count of units as a number; 0 where a file's word is none ("n/a")."""
+    try:
+        n = float(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if n == n and abs(n) != float("inf") else 0
+
+
 def _nothing_at_stake(fx, j, today, put, res, past_all):
     """C, C14 (the owner's default, 2 Dec 2026): a line charged under the owner's floor that no payer's rate gives an amount
     (a no-cost supply line at a cent a unit, a $0 post-op visit) has nothing at stake; and a code-change or downcoding item
@@ -2354,6 +2487,12 @@ def _nothing_at_stake(fx, j, today, put, res, past_all):
         # charge: nothing at stake by the code, not by a dollar floor (the owner's decision of 2 Dec 2026: no floor)
         text = (f"Nothing at stake: {code} is the post-op visit inside a surgery's global period, which no payer pays "
                 f"(charged {_usd(charge or 0)}, {grp})")
+        return put("accepted", FLOOR_RULE, text, [{"source": f.get("source") or "835", "kind": "proof",
+                                                    "date": f.get("payment_date") or f.get("service_date"), "text": text}])
+    units = cent_a_unit(fx)
+    if units and (exp is None or int(exp) <= 0):
+        text = (f"Nothing at stake: {code} was billed at a cent a unit ({units} units, {_usd(charge)}), as a drug the practice did not "
+                "buy is reported beside its injection. If the practice did buy it, correct the charge")
         return put("accepted", FLOOR_RULE, text, [{"source": f.get("source") or "835", "kind": "proof",
                                                     "date": f.get("payment_date") or f.get("service_date"), "text": text}])
     floor = _floor(fx)

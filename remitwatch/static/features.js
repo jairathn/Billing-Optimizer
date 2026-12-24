@@ -1534,7 +1534,7 @@ function stSay(d, text){ const el = d && d.querySelector && d.querySelector('.st
 // status that ends the work here opens the next item; Started and To do stay)
 function panelChanged(f, st, seq, o){
   o = o || {};
-  const what = (state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
+  const what = (state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
   state.brief = null; state.dirty = true; panelCacheDrop();
   state.panelUndo = st === f.status || !o.change ? null : {id: f.finding_id, from: f.status, to: st, change: o.change, at: Date.now(), what};
   panelToast(o.said || `${ST_SAID[st] || STATUS_WORDS[st] || st}: ${what}.`, {undo: state.panelUndo});      // this toast's Undo undoes this change
@@ -1611,7 +1611,7 @@ function panelBindHead(f, d, seq){
     try { got = await post('/api/findings/' + f.finding_id + '/status', {status: a.status, notes: a.note, seen_status: f.status || 'open'}); }
     catch(e){ fo.disabled = false; if(e.code === 'changed' || e.code === 'in_flight') state.dirty = true;
       stSay(d, 'Not saved: ' + (e.message || 'the site did not answer') + (e.code ? '' : '. Try again.')); return; }
-    const what = (state.brief && state.brief.labels ? labelOf(state.brief, f.signal).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
+    const what = (state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
     panelChanged(f, a.status, seq, {change: got && got.change, said: `${a.said}: ${what}.`});
   };
   panelBindNav(f, d);

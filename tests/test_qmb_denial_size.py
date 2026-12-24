@@ -39,8 +39,13 @@ REPAIR_QMB_COPAY = svc("14040", "900.00", "548.80", "600.00", "CAS*CO*45*300.00~
 
 
 def _item(tmp_path, compact: bool, repair: str) -> tuple:
+    """The refused visit's item. Its modifier 57 is right for the day's 90-day repair, so since 24 Dec 2026 it is filed as a visit
+    refused beside a surgery (detect._emit_57), the appeal as billed; what it is worth is the same."""
     got = _run(tmp_path, compact, BOOK + [claim(300, VISIT + repair, cfi="16", plan="", dos=DOS)], PAY, "HUMANA", "61101", today=INSIDE)
-    return got.pop("_store"), got["DENIED_MISSING_MODIFIER"]
+    store = got.pop("_store")
+    [f] = [f for f in got.values() if f["procedure_code"] == "99215"]
+    assert (f["signal"], f["actionable"], f["carc"]) == ("EM_BUNDLED_MOD57_MAJOR", "appeal", "16"), (f["signal"], f["actionable"], f["carc"])
+    return store, f
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])

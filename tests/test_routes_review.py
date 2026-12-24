@@ -642,7 +642,7 @@ def test_r2_9_an_eob_to_fetch_is_not_sent_to_a_status_inquiry(store, payer, grou
     item(store, signal="EMA_DENIED", category="denial", carc="50", actionable="appeal", payer_name=payer, payer_group=group,
          payer_kind="commercial", payment_date="2026-04-02", line_key=None, claim_key=None, transaction_key=None)
     c, ex = card(store)
-    assert ex["next_step"]["route"] == "eob_first" and "EOB" in ex["next_step"]["action"], ex["next_step"]["action"]
+    assert ex["next_step"]["route"] == "eob_first" and any("Download the EOB from" in x for x in ex["next_step"]["steps"]), ex["next_step"]["steps"]
     assert c["request"] == "claim_status_or_reprocess"
     assert not _status_inquiry(c["best"]) and c["best"]["channel"] == "payer_portal", c["best"]["name"]
     assert any(_status_inquiry(o) for o in c["others"])         # the inquiry stays, among the other ways

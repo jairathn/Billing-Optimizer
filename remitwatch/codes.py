@@ -72,7 +72,7 @@ RARC: dict[str, str] = {
     "M26": "Information does not support this many services/supplies", "M27": "Patient was previously notified of liability",
     "M51": "Missing/incomplete/invalid procedure code(s)", "M53": "Missing/incomplete/invalid days or units of service",
     "M54": "Missing/incomplete/invalid total charges", "M62": "Missing/incomplete/invalid treatment authorization code",
-    "M64": "Missing/incomplete/invalid other diagnosis", "M76": "Missing/incomplete/invalid diagnosis or condition",
+    "M64": "Missing/incomplete/invalid other diagnosis", "M67": "Missing/incomplete/invalid other procedure code(s)", "M76": "Missing/incomplete/invalid diagnosis or condition",
     "M77": "Missing/incomplete/invalid place of service", "M79": "Missing/incomplete/invalid charge",
     "M80": "Not covered when performed during the same session/date as a previously processed service",
     "M81": "Code to the highest level of specificity", "M86": "Service denied: payment already made for same/similar procedure within set time frame",
@@ -112,6 +112,7 @@ RARC: dict[str, str] = {
     "N89": "Alert: payment information for this claim has been forwarded to more than one other payer",
     # of the clinician, the practice and the doctor who referred (insurer_signs.py)
     "N95": "This provider type/provider specialty may not bill this service", "N257": "Missing/incomplete/invalid billing provider/supplier primary identifier",
+    "N256": "Missing/incomplete/invalid billing provider/supplier name", "N258": "Missing/incomplete/invalid billing provider/supplier address",
     "N288": "Missing/incomplete/invalid rendering provider taxonomy", "N289": "Missing/incomplete/invalid rendering provider name",
     "N290": "Missing/incomplete/invalid rendering provider primary identifier", "N291": "Missing/incomplete/invalid rendering provider secondary identifier",
     "N516": "Records indicate a mismatch between the submitted NPI and EIN",
@@ -120,6 +121,33 @@ RARC: dict[str, str] = {
     "N575": "Mismatch between the submitted ordering/referring provider name and the one in the payer's records",
     "N767": "The Medicaid state requires the provider to be enrolled in the member's Medicaid state program before any claim benefits are processed",
     "MA120": "Missing/incomplete/invalid CLIA certification number",
+    # what a refusal asks for, or why it was made (answer_steps.py; the official list's own meanings)
+    "M16": "Alert: see the payer's web site, mailings or bulletins for more details concerning this policy/procedure/decision",
+    "M29": "Missing operative note/report", "M30": "Missing pathology report", "M31": "Missing radiology report",
+    "M78": "Missing/incomplete/invalid HCPCS modifier",
+    "M97": "Not paid to practitioner when provided to patient in this place of service; payment included in the reimbursement issued to the facility",
+    "M119": "Missing/incomplete/invalid/deactivated/withdrawn National Drug Code (NDC)",
+    "M123": "Missing/incomplete/invalid name, strength, or dosage of the drug furnished",
+    "MA92": "Missing plan information for other insurance",
+    "MA114": "Missing/incomplete/invalid information on where the services were furnished",
+    "N90": "Covered only when performed by the attending physician",
+    "N180": "This item or service does not meet the criteria for the category under which it was billed",
+    "N197": "The subscriber must update insurance information directly with the payer",
+    "N210": "Alert: you may appeal this decision", "N245": "Incomplete/invalid plan information for other insurance",
+    "N258": "Missing/incomplete/invalid billing provider/supplier address",
+    "N276": "Missing/incomplete/invalid other payer referring provider identifier",
+    "N362": "The number of days or units of service exceeds our acceptable maximum", "N382": "Missing/incomplete/invalid patient identifier",
+    "N386": "Decision based on a National Coverage Determination (NCD)",
+    "N393": "Missing progress notes/report", "N395": "Missing laboratory report", "N457": "Missing diagnostic report",
+    "N461": "Missing nursing notes", "N791": "Missing history & physical report",
+    "N163": "Medical record does not support code billed per the code definition",
+    "N704": "Alert: you may not appeal this decision but can resubmit this claim or service with corrected information if warranted",
+    "N421": "Claim payment was the result of a payer's retroactive adjustment due to a review organization decision",
+    "N432": "Alert: adjustment based on a recovery audit", "MA66": "Missing/incomplete/invalid principal procedure code",
+    "N522": "Duplicate of a claim processed, or to be processed, as a crossover claim",
+    "N646": "Reimbursement has been adjusted based on the guidelines for an assistant",
+    "N815": "Missing/incomplete/invalid National Drug Code (NDC) unit count",
+    "N816": "Missing/incomplete/invalid National Drug Code (NDC) unit of measure",
 }
 
 # --------------------------------------------------------------------------- code attributes
@@ -198,7 +226,9 @@ ADD_ON_PRIMARIES: dict[str, frozenset[str]] = {
 GLOBAL_DAYS: dict[str, int] = {c: int(glob) for c, (glob, _m) in PFS_INDICATORS.items() if glob in ("000", "010", "090")}
 
 # Codes Medicare reduces as a second or later procedure on the same day (multiple-procedure indicator 2 or 3).
-MPPR_CODES = {c for c, (_g, mult) in PFS_INDICATORS.items() if mult in ("2", "3")}
+# The injection of a lesion with a chemotherapy drug (96405, up to seven lesions; 96406, more) is one of them: Medicare gives both
+# indicator 2, and the table, built for the dermatology ranges, lacks them. 96567 (photodynamic therapy) is not: its indicator is 0.
+MPPR_CODES = {c for c, (_g, mult) in PFS_INDICATORS.items() if mult in ("2", "3")} | {"96405", "96406"}
 
 RADIATION_CODES = {"77401", "77402", "77407", "77412", "77427", "77431", "77432", "77435", "77436", "77437", "77280",
                    "77285", "77290", "77295", "77300", "77301", "77306", "77307", "77316", "77317", "77318", "77321",
@@ -446,7 +476,7 @@ def code_category(code: str | None) -> str:
 PAYER_RULES: list[tuple[str, str, str]] = [
     (r"\bKY MEDICARE\b|MEDICARE OF KENTUCKY|^KENTUCKY MEDICARE", "Medicare KY (CGS J15)", "medicare"),
     (r"\bIN MEDICARE\b|MEDICARE OF INDIANA|^INDIANA MEDICARE", "Medicare IN (WPS J8)", "medicare"),
-    (r"RAILROAD MEDICARE", "Railroad Medicare", "medicare"),
+    (r"RAILROAD MEDICARE|MEDICARE.*\bRAILROAD\b|\bPALMETTO\b.*\bRAILROAD\b", "Railroad Medicare", "medicare"),
     (r"^MEDICARE\b", "Medicare (other)", "medicare"),
     # Medicaid in any spelling the practice's systems use: EMA and the 837s name WellCare's Kentucky Medicaid plan with
     # 'Medcaid'. WellCare's Medicaid plan keeps WellCare's group (the one its 835s get from CLP06 MC), so its own windows
@@ -463,15 +493,17 @@ PAYER_RULES: list[tuple[str, str, str]] = [
     (r"^(?:KY|KENTUCKY)\b.*\bMEDI?CAID\b|^MEDI?CAID\b(?:\W+OF)?\W+(?:KY|KENTUCKY)\b", "Medicaid KY", "medicaid"),
     (r"^(?:IN|INDIANA)\b.*\bMEDI?CAID\b|^MEDI?CAID\b(?:\W+OF)?\W+(?:IN|INDIANA)\b", "Medicaid IN", "medicaid"),
     (r"MEDI?CAID", "Medicaid (other)", "medicaid"),
-    (r"HUMANA CARE PLAN|HUMANA.*(MEDICARE|ADVANTAGE|GOLD)", "Humana Medicare Advantage", "medicare_advantage"),
+    (r"HUMANA CARE PLAN|HUMANA.*(MEDICARE|ADVANTAGE|GOLD|\bDUAL\b|\bD-?SNP\b)", "Humana Medicare Advantage", "medicare_advantage"),
     (r"^HUMANA", "Humana", "commercial"),
     # (Dual Complete is UnitedHealthcare's Medicare Advantage plan for people with Medicare and Medicaid, a D-SNP: EMA files
     # claims under that name, and the content bridge must see it as the remittances' UHC Medicare Advantage, K9 of 2026-12-01)
-    (r"AARP.*(ADVANTAGE)|UNITED.*MEDICARE ADV|UHC.*MEDICARE|AARP MEDICARE COMPLETE|(?:UNITED|UHC).*DUAL COMPLETE",
-     "UHC Medicare Advantage", "medicare_advantage"),
+    # (and its other names for them: "UHC Dual", "UHC MA HMO", AARP MedicareComplete written as one word: the hand read of 24
+    # Dec 2026 found claims under such names in a group of their own, with no price and no remittance)
+    (r"AARP.*(ADVANTAGE)|UNITED.*MEDICARE ADV|UHC.*MEDICARE|AARP MEDICARE ?COMPLETE|(?:UNITED|UHC|AARP).*\bDUAL\b|"
+     r"\bUHC\b.*\bMA\b", "UHC Medicare Advantage", "medicare_advantage"),
     (r"AARP.*SUPPLEMENT|AARP MEDICARE SUPPLEMENT", "AARP Medicare Supplement (UHC)", "supplement"),
     (r"UNITED HEALTHCARE OF ALL STATES|^UHC$|UNITEDHEALTHCARE|UNITED HEALTHCARE$|UNITED HEALTH CARE", "UnitedHealthcare", "commercial"),
-    (r"UNITEDHEALTH INTEGRATED|WAUSAU", "UHC Integrated Services (Wausau)", "commercial"),
+    (r"(?:UNITEDHEALTH|UHC) INTEGRATED|WAUSAU", "UHC Integrated Services (Wausau)", "commercial"),
     (r"UNITED MEDICAL RESOURCES|^UMR\b", "UMR", "commercial"),
     # VA Community Care before Optum: Optum runs part of the VA's network, and its VA remittances say so ("OPTUM VA ...")
     (r"VETERAN|^VA\b|TRIWEST|OPTUM VA|CCN|VACAA", "VA Community Care", "va"),
@@ -479,8 +511,11 @@ PAYER_RULES: list[tuple[str, str, str]] = [
     (r"SUREST|BIND", "Surest (UHC)", "commercial"),
     (r"ANTHEM.*(MEDICARE|ADVANTAGE)|BLUE.*MEDICARE ADV|BCBS.*MEDICARE", "Anthem Medicare Advantage", "medicare_advantage"),
     (r"^ANTHEM|BLUE CROSS|BLUE SHIELD|^BCBS|BLUECARD|WELLPOINT|ELEVANCE", "Anthem / BCBS", "commercial"),
-    (r"AETNA.*(MEDICARE|ADVANTAGE)", "Aetna Medicare Advantage", "medicare_advantage"),
-    (r"AETNA.*AMERICAN CONTINENTAL|AMERICAN CONTINENTAL", "Aetna Senior Supplemental (American Continental)", "supplement"),
+    # Aetna's Medicare supplement, under the names EMA and the remittances give it (its own name, or American Continental, which
+    # underwrites it): before the Medicare Advantage rule, for its name may say Medicare, and never Aetna's commercial plan,
+    # whose 120 days to file are not a supplement's year (the read of 24 Dec 2026)
+    (r"AETNA.*(?:SUPPLEMENT|\bSUPP\b|SENIOR PRODUCTS)|AMERICAN CONTINENTAL", "Aetna Senior Supplemental (American Continental)", "supplement"),
+    (r"AETNA.*(MEDICARE|ADVANTAGE|\bDUAL\b|\bD-?SNP\b)", "Aetna Medicare Advantage", "medicare_advantage"),
     (r"^AETNA", "Aetna", "commercial"),
     (r"CIGNA.*(MEDICARE|SUPPLEMENT)", "Cigna Medicare Supplement", "supplement"),
     (r"^CIGNA", "Cigna", "commercial"),
@@ -602,6 +637,17 @@ def _by_payer_id(grp: str, kind: str, f: dict) -> tuple[str, str]:
     if str(f.get("payer_id") or "").strip().upper() in VA_PAYER_IDS:
         return VA_GROUP
     return grp, kind
+
+
+def rule_kind(group: str | None) -> str | None:
+    """The kind the payer rules (PAYER_RULES) give a payer group; None for a group no rule names."""
+    global _RULE_KINDS
+    if _RULE_KINDS is None:
+        _RULE_KINDS = {g: k for _p, g, k in PAYER_RULES}
+    return _RULE_KINDS.get(group or "")
+
+
+_RULE_KINDS: dict[str, str] | None = None
 
 
 US_STATES = {
@@ -727,7 +773,8 @@ def _public(r: dict, **extra) -> dict:
     out.update(months=r.get("months"), year_end=r.get("year_end"), receipt_days=int(r.get("receipt_days") or 0), legal=r.get("legal"),
                since=r.get("since"), before=_public(r["before"]) if r.get("before") else None, no_appeal=bool(r.get("no_appeal")),
                no_appeal_step=r.get("no_appeal_step"), takeback_step=r.get("takeback_step"), cob=r.get("cob"))
-    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement", "longer"):
+    # (second_days: the days a payer gives for its second level, from its answer to the first)
+    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement", "longer", "second_days"):
         if k in r:
             out[k] = r[k]
     out.update(extra)
@@ -1095,7 +1142,7 @@ APPEAL_RULES: list[dict] = [
      "source": "907 KAR 1:671 Sections 8(1) and 9(4) (certified effective September 24, 2026); 907 KAR 1:673 Section 2(1)(b)"},
     # Aetna's dispute page covers its commercial and Medicare plans only; its Medicaid plans (Aetna Better Health) and the
     # supplement group are not on it (deadlines review r1-6)
-    {"match": r"^Aetna", "kinds": {"commercial", "medicare_advantage"}, "days": 180, "verified": True,
+    {"match": r"^Aetna", "kinds": {"commercial", "medicare_advantage"}, "days": 180, "verified": True, "second_days": 60,
      "label": "Aetna: 'File your reconsideration within 180 calendar days of the initial claim decision'; an appeal within 60 days of the "
               "reconsideration decision. For a fully insured plan Aetna allows 2 years in Kentucky (participating providers) and Indiana; "
               "the remittance does not say whether the plan is fully insured, so the shorter window is used",
@@ -1592,10 +1639,16 @@ def filing_rule(payer_group: str | None, payer_kind: str | None, **facts) -> dic
     """The first-filing limit for this payer: {'days', 'label', 'source', 'verified', 'earliest', 'months', 'legal', ...},
     counted from the date of service. 'earliest' is set only where the limit is not known: the shortest common limit, to
     send the claim by where possible, while 'days' is the longest, which dates the item. `facts` (rule_facts: the plan, the
-    payer's name, the claim filing indicator) tell one plan of the group from another."""
+    payer's name, the claim filing indicator) tell one plan of the group from another.
+
+    A first payer the rules do not know, or whose name falls among the supplement carriers, is called commercial for its
+    price alone (unanswered.first_by_its_claim): nobody knows its limit, so it is dated as any payer whose limit is not
+    known, never by the commercial plans' 90 days (that guess closed the item: the hand read of 24 Dec 2026)."""
     grp, kind = payer_group or "", payer_kind or "other"
     f = _facts(facts)
     grp, kind = _by_payer_id(grp, kind, f)
+    if kind == "commercial" and rule_kind(grp) in (None, "supplement"):
+        kind = "other"
     for r in FILING_RULES:
         if _fits(r, grp, kind, f):
             return _public(r, earliest=r.get("earliest"))
@@ -1625,6 +1678,25 @@ def window_end(start: str | None, rule: dict) -> str | None:
         return date(d.year + int(rule["year_end"]), 12, 31).isoformat()
     months = rule.get("months")
     return (add_months(d, int(months)) if months else d + timedelta(days=int(rule["days"]))).isoformat()
+
+
+# the longest a claim sent on time and never answered stays open (unanswered_until), and what its window is called
+UNANSWERED_DISPUTE_DAYS = 180
+UNANSWERED_WHAT = "the time to send it again with proof"
+UNANSWERED_BASIS = "a year from the visit, then the payer's window to dispute; no payer answered, so none of its own has started"
+
+
+def unanswered_until(service_date: str | None, dispute: dict | None) -> str | None:
+    """The last day to work a claim that went out on time and that no payer ever answered; None without a date or a rule. No
+    answer means that none of the payer's own windows has started. The item is dated by its first-filing limit and then its
+    window to dispute (detect._open_claim_dates), which no payer confirms for such a claim, and where that limit is shorter
+    than a year this guess took the claim off the list while it could still go again with proof of its first send (the hand
+    read of 24 Dec 2026). So the item stays as long as one of a payer whose limit nobody knows (FILING_DEFAULTS 'other'): a
+    year from the visit, the longest first-filing limit in common use, and then the payer's window to dispute an answer,
+    UNANSWERED_DISPUTE_DAYS at most. `dispute`: that window's rule (appeal_rule)."""
+    year = window_end(service_date, {"days": FILING_DEFAULTS["other"][0], "months": FILING_DEFAULT_MONTHS["other"]})
+    end = window_end(year, dispute or {})
+    return min(end, (_day(year) + timedelta(days=UNANSWERED_DISPUTE_DAYS)).isoformat()) if end else None
 
 
 def rule_at(start: str | None, rule: dict | None) -> dict | None:
@@ -1772,6 +1844,17 @@ MEDICARE_SAME_DAY_EM = {"effective": "2027-01-01", "pct": 0.80, "confirmed": Tru
 
 
 FIXED_KIND_GROUPS = frozenset({"Ambetter (Centene)"})
+# Two names of one payer's plans: the group the payer name rules give a plan's own name (EMA's and the claim files', "UHC
+# Dual Complete"), and the group its remittances are read under, the company's name with the filing indicator of Medicare
+# Advantage (payer_group_kind). A claim under the first name is priced, and its payer's last remittance read, by the second
+# wherever the first has no remittance line of its own (detect.Detector._known_group; the hand read of 24 Dec 2026: such
+# claims were sized at the full charge)
+GROUP_TWINS = {
+    "UHC Medicare Advantage": "UnitedHealthcare Medicare Advantage",
+    "Anthem Medicare Advantage": "Anthem / BCBS Medicare Advantage",
+    "WellCare / Ambetter (Centene)": "WellCare / Ambetter (Centene) Medicare Advantage",
+}
+GROUP_TWINS.update({v: k for k, v in list(GROUP_TWINS.items())})
 
 
 def payer_group_kind(name: str | None, cfi: str | None) -> tuple[str, str]:

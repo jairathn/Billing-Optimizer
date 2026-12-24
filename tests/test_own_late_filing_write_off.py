@@ -123,3 +123,67 @@ def test_the_route_reads_the_payers_answers_and_its_filing_limit():
     late = dict(row, adj=[("CO", "29", 14000)], date="2026-05-01")
     assert states.route_of(dict(fx, r835={"rows": [row, late]}), st) == "decide"
     assert states.route_of(dict(fx, ctx={}), st) == "decide"         # no day to measure the limit by: as before
+
+
+def _refused_visit(store, ledger, tmp_path, *, payer_29: bool = False, until: str = "2027-09-30") -> None:
+    """Humana refused a visit billed with modifier 25 as bundled (CO-236) 20 days after it. EMA posted that answer at $0 and, on
+    a later day with no remittance, wrote the visit off as filed late (CO-29), with ten other patients' lines."""
+    hum = "HUMANA TEST"
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-22", payer=hum,
+               claims=[{"pcn": F.claim_id(1), "cfi": "16", "received": "2026-03-07",
+                        "lines": [ln("99213", 140, 0, [("CO", "236", 140)], svc=SVC.isoformat(), lcn="1", mods="25"),
+                                  ln("17000", 160, 80, [("CO", "45", 80)], svc=SVC.isoformat(), lcn="2")]}])
+    if payer_29:
+        remit(store, trace=F.check_no(2), paid_on="2026-05-20", payer=hum,
+              claims=[{"pcn": F.claim_id(1, sub=2), "cfi": "16", "received": "2026-05-10",
+                       "lines": [ln("99213", 140, 0, [("CO", "29", 140)], svc=SVC.isoformat(), lcn="1", mods="25")]}])
+    item(store, signal="EM_BUNDLED_MOD25", category="bundling", carc="236", rarc=None, actionable="appeal", modifiers="25",
+         title="99213 (25) bundled", procedure_code="99213", billed_code="99213", charge_cents=14000, expected_cents=7230,
+         shortfall_cents=7230, payer_name=hum, payer_group="Humana", payer_kind="medicare_advantage", service_date=SVC.isoformat(),
+         payment_date="2026-03-22", appeal_deadline=until, deadline_basis="the plan's window to dispute",
+         line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, evidence={"same_day_codes": ["17000"]})
+    kw = dict(cpt="99213", svc=SVC, payer=hum, primary=hum)
+    rows = [charge(F.link_no(1), amount=140, **kw), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 27), **kw),
+            adj(F.link_no(1), "CO-29", 140, posted=WROTE_OFF, **kw)]
+    for i in range(1, settled.BATCH_PATIENTS + 1):
+        lk = F.link_no(10 + i)
+        s_, dob = D(2026, 1, 5) + dt.timedelta(days=i), D(1950, 1, i + 1)
+        rows += [charge(lk, amount=150, patient=i % 4, svc=s_, dob=dob),
+                 adj(lk, "CO-29", 150, patient=i % 4, svc=s_, dob=dob, posted=WROTE_OFF)]
+    load(store, ledger, tmp_path, rows + [later(posted=D(2026, 9, 1))])
+
+
+PAST_FILING = "2027-04-15"          # past the plan's year to file, inside its window to dispute
+
+
+@pytest.mark.parametrize("today", [TODAY, PAST_FILING], ids=["filing limit open", "filing limit passed"])
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_a_refusal_still_open_is_answered_whatever_the_practice_wrote_off_as_late(store, ledger, tmp_path, host, today, monkeypatch):
+    """The read of 24 Dec 2026, rows 121 and 134: the payer took the visit and refused it as bundled, no remittance said it was
+    late, and its window to dispute that refusal is open. The step was "appeal only with proof the claim reached the payer in
+    time ... else let it go as lost to timely filing" once the filing limit had passed. It is the refusal's own step, and the
+    item says no proof of timely filing is needed."""
+    monkeypatch.setitem(globals(), "TODAY", today)
+    _refused_visit(store, ledger, tmp_path)
+    out = _explain(store, ledger, tmp_path, host)
+    n = out["next_step"]
+    words = " ".join([out["verdict"]["sentence"], n["action"]] + list(n["steps"]))
+    assert out["state"]["work_state"] == "work_now", out["state"]
+    assert n["route"] == "appeal", (n["route"], n["action"])
+    assert "lost to timely filing" not in words and "appeal only with proof" not in words, words
+    assert "ran out of time" not in words and "no remittance says it was late" in words, words
+    assert "reverse EMA's write-off of $140.00" in words, words
+    if today == PAST_FILING:
+        # (the dashboard's copy shows the state's own reason as its verdict)
+        assert "o proof of timely filing is needed" in words and "Sep 30, 2027" in out["verdict"]["sentence"], words
+        assert "after an earlier denial" not in words, words
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_a_refusal_the_payer_answered_as_late_too_is_never_told_that_no_proof_is_needed(store, ledger, tmp_path, host, monkeypatch):
+    """The control: a remittance of the service that says CO-29 is the payer's own word."""
+    monkeypatch.setitem(globals(), "TODAY", PAST_FILING)
+    _refused_visit(store, ledger, tmp_path, payer_29=True)
+    out = _explain(store, ledger, tmp_path, host)
+    n = out["next_step"]
+    assert "proof of timely filing is needed" not in " ".join([out["verdict"]["sentence"], n["action"]] + list(n["steps"])), n["action"]

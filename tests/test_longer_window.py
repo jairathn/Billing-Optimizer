@@ -645,9 +645,8 @@ def test_a_started_from_before_the_window_closed_is_told_to_check_the_plan(store
 
 @pytest.mark.parametrize("item,until", [
     (dict(CLAIM, evidence=SENT), "2027-03-02"),
-    # sent on time: its item was dated past the shorter plan's first-filing limit, which its evidence names
-    (dict(CLAIM, evidence=dict(SENT, file_by="2026-05-31"), appeal_deadline="2026-07-30"), "2027-03-02"),
-    # the same, and EMA last called it rejected: the words the export and Ask share with the drawer
+    # its evidence names the shorter plan's first-filing limit, and EMA last called it rejected: the words the export and Ask share
+    # with the drawer
     (dict(CLAIM, evidence=dict(SENT, file_by="2026-05-31", never_reached=True, ema_status="Rejected", status_as_of="2026-04-01"),
           appeal_deadline="2026-07-30"), "2027-03-02"),
     (dict(CLAIM, signal="REJECTED_PRE_PAYER"), "2027-03-02"), (dict(CLAIM, signal="NOT_SENT"), "2027-03-02"),
@@ -670,6 +669,24 @@ def test_the_step_after_started_gives_no_day_that_has_passed(store, item, until)
             assert f"t must reach the payer by {states.day(until)}" in step["action"], (when, step["action"])
             if row["evidence"] and "never_reached" in row["evidence"]:
                 assert story.short_step(row, TODAY) == step["action"]
+
+
+def test_a_claim_sent_on_time_and_never_answered_needs_no_longer_window(store):
+    """Sent on time (its evidence names the shorter plan's first-filing limit, May 31): this case was closed by that plan's 90 and 60
+    days and marked "maybe until Mar 2, 2027". The hand read of 24 Dec 2026 says such a claim is still due whichever plan it is: no
+    payer answered it, so none of a payer's windows has started. It stays in Work now until a year from the visit and then the plan's
+    60 days (codes.unanswered_until), past the longer plan's own limit, so it carries no mark, and a person who starts it has that day."""
+    T.remit(store, trace=F.check_no(7), paid_on="2026-11-01", payer="ANTHEM MEDICAID",      # (its remittances reach the store)
+            claims=[{"pcn": F.claim_id(7), "cfi": "MC", "lines": [T.ln("99213", 150, 40)]}])
+    T.item(store, **{**AETNA_ITEM, **CLAIM, "evidence": dict(SENT, file_by="2026-05-31"), "appeal_deadline": "2026-07-30"})
+    row = analysed(store)
+    assert (row["work_state"], row["state_rule"], row["closes_on"], row["longer_until"]) == ("work_now", "open_late", "2027-05-01", None), row["state_basis"]
+    press(store, "in_progress", "2026-11-23")
+    for when in ("at once", "after the next analysis"):
+        step = step_of(store)
+        assert step["deadline"] == "2027-05-01", (when, step["deadline"], step["action"])
+        assert "with proof it was first sent on time" in step["action"] and "Kentucky" not in step["action"], (when, step["action"])
+        assert analysed(store)["work_state"] == "work_now", when
 
 
 @pytest.mark.parametrize("signal,evidence", [("SECOND_RATE", REVIEWED), ("PROVIDER_RATE_GAP", REVIEWED), ("OLD_FEE_SCHEDULE", REPRICED)])

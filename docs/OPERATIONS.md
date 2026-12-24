@@ -451,11 +451,18 @@ proof of timely filing (EMA's submission date, or the clearinghouse's acceptance
 so its date runs the payer's appeal window past that limit (marked not confirmed), and its note says to send it again by
 the limit. Its next step says the same: if the payer has no record of the claim, send it again by the first-filing limit,
 never by the later date, which is only for disputing a timely-filing denial; once the limit has passed, send it only with
-proof it was first sent on time. When the same patient's earlier claim to the same plan went under this claim's payer ID
-with no answer, then went again under another of the plan's payer IDs and the plan paid it, the next step says to send this
-claim under that payer ID, names the earlier claim, and says to change the payer on the patient's insurance in EMA (one
-patient as the one-visit rule tells one: the 837's patient name and member ID). The payer ID named is the one of the send
-the plan paid (the send whose claim ID its payment answers, else the newest send before the payment), never simply the
+proof it was first sent on time. No payer answered such a claim, so none of a payer's own windows has started. Where the
+payer's first-filing limit is shorter than a year (WellCare's and Indiana Medicaid's 180 days, a commercial plan's 90), the
+item therefore stays in Work now past the date it shows, until a year from the visit and then the payer's window to dispute,
+180 days at most. Its row says "late", its reason names that day, and it expires the day after. A payer's own later day is
+never shortened. A first payer whose name no rule knows, or whose name reads as a Medicare supplement carrier's, is priced as
+a commercial plan, but its limit is still not known: it is dated by the year, with the 90 days named, and its route card
+puts the proof of timely filing beside the status request once those 90 days are near. When the same patient's earlier
+claim to the same plan went under this claim's payer ID with no answer, then went again under another of the plan's payer
+IDs and the plan paid it, the next step says to send this claim under that payer ID, names the earlier claim, and says to
+change the payer on the patient's insurance in EMA (one patient as the one-visit rule tells one: the 837's patient name
+and member ID). The payer ID named is the one of the send the plan paid (the send whose claim ID its payment answers,
+else the newest send before the payment), never simply the
 first send after the unanswered one, which may have gone unanswered too. A claim the plan answered under the first
 payer ID, one it paid once sent again under that ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
 service proves nothing about when it went out. Medicare's year from the date of service is firm, and a rejected claim never reached the payer. When a payer's remittances stop before
@@ -707,7 +714,8 @@ A sweep of every listed item found items already worked or settled that the rule
   itself (a crossover) keeps its own wait of 45 days. Work on file, EMA's claim to the second payer and a person's decision
   come first. When EMA posted the payment and wrote the share off the same day, there is no wait: posting the payment
   closed the share instead of sending the second claim, so nothing will bill the second payer. The item is on Work now at
-  once: reverse the write-off, then bill the second payer.
+  once: reverse the write-off, then bill the second payer. There is no wait either when EMA shows the claim to the second
+  payer rejected (Dec 24, 2026): it was billed, so the step is to fix it and send it again.
 - A second payer that paid $0 on every earlier bill of the patient (Dec 11, 2026). Its answers can come under another
   payer's name: the bill's 837 to it as the second payer ties them to it. When at least three of the patient's earlier
   bills, the first and the last a year or more apart, were answered by it with $0 and the share put on the patient, the
@@ -838,6 +846,20 @@ A sweep of every listed item found items already worked or settled that the rule
   keyed with dashes, in another case, with leading zeros, or as only the last 10 characters of a long trace, and a number
   a spreadsheet turned into scientific notation is most likely a remittance's too. The serverless site's drawer shows the
   state the analysis stored: its copy keeps no member id to find the patient's surgery.
+- A visit refused as part of a surgery (the hand read of the billers' list, 24 Dec 2026) is read against the diagnoses EMA's
+  weekly export holds for the visit and for the surgery. It is done, with nothing owed, when the surgery was planned before
+  that visit, or the visit falls in the period an allowed surgery's payment covers, or only small procedures were done that
+  day, and every diagnosis of the visit is one the surgery treated or names no problem of its own. One diagnosis of another
+  problem keeps the visit in Work now at its price, with the one modifier to add: 57 when the surgery was decided on at that
+  visit, 25 for another problem on the day of a procedure, 24 inside an earlier surgery's period. With no diagnosis on file
+  the visit stays in Work now and its step says to read the note first. A strapping put on the wound of the same day's
+  surgery is part of that surgery in the same way, unless the line names the other side of the body or another problem. Each
+  closed item says how to put it back when the note shows a separate problem, and the weekly self-audit counts these apart.
+- A refused procedure is counted at what the payer would pay for it in its place of that day: the first procedure at its full
+  price, a later one at the payer's share for later procedures. The price is the payer's own of the service's year: its usual
+  one, or a few payments (two or more) that agree. Only where that year shows none is it another year's price or Medicare's
+  fee, taken at the share the claim's other lines were allowed, when at least two other codes show one steady share. The
+  item's basis says which.
 - EMA's posting of a payer's answer that is on file is that answer, never work on the item: the payment and, posted the
   same day, the answer's own contractual reduction and sequestration (CO-45, CO-253, the same amounts the 835 carries).
   EMA holds a code billed on two lines (two lesions) as one line of two units, so its posting of the paid lesion's
@@ -1699,7 +1721,8 @@ dropped.
   ("Claims the payer never answered", above):
   - Its last day. Medicare's year runs from the date of service and is firm. A claim first sent after the payer's
     first-filing limit ends with that limit; with no send on file, the first charge EMA posted decides. A claim that
-    never reached the payer ends with the limit too. Any other claim runs the payer's appeal window past the limit. The
+    never reached the payer ends with the limit too. Any other claim runs the payer's appeal window past the limit, and one
+    with a send on file runs at least a year from the visit and then that window, 180 days at most, as its item does. The
     plan's limit is read as well as the payer's. A line past that day is counted past its window.
   - Whether it reached the payer. It did, unless every one of its EMA claims was rejected before the payer or never sent,
     by each claim's newest status (the A/R's, Production's or the weekly exports'). A status no newer than the bill's
@@ -2751,6 +2774,10 @@ Underpayments (the list on the Contracts & underpayment tab) come in two kinds. 
 A short payment asks only for what nobody has paid. RemitWatch adds up everybody's money on the service: what this payer paid, what the next insurers paid, the copay the last of them left to the patient, and in EMA what insurance and the patient paid once the line is closed. A second plan with the same payer, as a couple can have, counts as a next insurer. When all of it comes to the usual amount, or within 3 percent or $1 of it, the finding closes and says who paid. When a part is still missing, the finding asks for that part and its words say who paid the rest. Two lines of one code on a claim (two specimens, say) are counted together, because no remittance says which of the two another insurer's payment is for: together they are held to twice the usual amount, and what is missing is asked for once. A procedure the payer cuts when it is one of several that day has a price of its own on each line, so there only the other insurers' and the patient's money is counted together.
 
 Nothing under a dollar is on a list. Every item is held to $1 by what it asks for today, whatever kind it is: a drug charged $1.50 and refused whole is worth the payer's usual 90 cents, so it is no item. The run counts what it left out for this, with the cents (`under_a_dollar` and `under_a_dollar_cents` in meta ema:wiring), and one an earlier run listed leaves the list by that name. An item a person worked stays, whatever it asks for, and so does one whose amount nobody knows. A denied line of part of a dose is shown at the payer's price for one, and so is a count past 20 of anything but a drug or a skin substitute, so such a line stays too where everything it billed comes to $1.
+
+Before a short payment is listed, RemitWatch checks whether the amount is simply that plan's own price. One insurer sells many plans, and some of them pay less: the federal employees' plan, an HMO, a high-performance network, an employer whose claims an administrator pays. It reads the other claims of the same plan for the same code. When three or more of them agree on the amount, the payment was right and nothing is listed. So it is when the plan has moved to a new price and all its newest payments sit at it, when the clinician is a PA or NP and the plan pays them 85 percent of a physician's price, and when the visit was billed from the surgery center or a hospital and the amount is the price for that place. When the plan has never paid the code before and its other codes do not follow the insurer's usual prices either, nobody knows its price: the payment is counted and not listed. The run counts all of these with their dollars (`short_at_plan_price`, `short_at_new_price`, `short_at_class_price`, `short_at_facility_price` and `short_no_plan_price` in the run's counts). When a plan with a lower price of its own paid less than that price, the item asks for the difference up to the plan's own price.
+
+Three kinds of short payment say what went wrong. One was paid a round share of the charge, 35 percent say, which is what an insurer pays when its system finds no fee for a code. The item names the plan's fee and the last day the plan paid it. The other was paid the price for a hospital or surgery center although the claim is for the office. Check the place of service on the claim as sent: 11 is the office. The third was paid for 9.99 units where the claim billed more, 12 treated spots say: that insurer's system holds no more on one line. It is not a limit of the plan. The item asks for the units left out.
 
 A payment 3 to 5 percent under the payer's usual amount, or $1 to $2 under it, is listed only where that amount is certain to be its price. The claim's own plan (its group number or its contract class) can say otherwise: another bill of the plan was allowed the same lower amount, half or more of its bills of the code were not allowed the usual amount, or its other codes are a few percent lower too. Then the plan simply pays a little less, and the payment is not listed. The usual amount must also be the price of the visit's own day: the payer paid it for visits on both sides of that day, or on it, in the same year. A payer that raised or cut its price by a few percent paid the visits before or after the change right. Such a visit is judged again on each run, so it is listed once later payments show the price. The run counts what it leaves out these two ways, with its dollars (`small_short_plan_price` and `small_short_other_day` in the run's counts), and the weekly check names it in its note. A plan that pays 5 percent and $2 less on two codes or more has a price list of its own: its lines are held to its own amounts. Where it shows no price of its own for a code, what falls short of the payer's other plans is counted (`plan_price_unknown`) and not listed.
 

@@ -73,7 +73,7 @@ from functools import lru_cache
 from statistics import median
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from . import part_cut, runlog
+from . import part_cut, runlog, twin_lines
 from .codes import DRUG_RE, SKIN_SUBSTITUTE_RE, carc_text, code_category, component_of, is_unlisted, payer_group_kind, rarc_text
 
 CHUNK = 500
@@ -1861,13 +1861,15 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
             per = _per_unit([x for x in other if x.status in PRIMARY_STATUSES] or other,
                             (f.get("expected_cents") or 0) / max(a.billed_units, 1) or None)
             size = _cap(per * a.billed_units, f) if per else f.get("shortfall_cents")
+            got = max(got, min(twin_lines.paid_units(f), need - a.billed_units))     # (the lines paid, whatever modifier each carries)
             hint = (f"{got:g} of {_units_text(need)} of {a.billed_code} paid by {who}, on the claim's other line"
-                    f"{'s' if len({x.lcn or x.line_key for x in other}) > 1 else ''}; this line is the one denied"
+                    f"{'s' if max(len({x.lcn or x.line_key for x in other}), len(twin_lines.of(f).get('paid') or ())) > 1 else ''}; this line is the one denied"
                     + (f", worth about {_usd(size)}{_size_words(per, a.billed_units, size)}." if per else "."))
             out.append(_reclass(R_UNITS, f, "unit_denied", "Units: another line was paid", hint, size, "work_now", proof, "proven",
                                 units_billed=need, units_paid=got))
             continue
         if 0 < got < need:
+            got = max(got, min(twin_lines.paid_units(f), need - a.billed_units))
             per = _per_unit([x for x in pays if x.status in PRIMARY_STATUSES] or pays,
                             (f.get("expected_cents") or 0) / max(a.billed_units, 1) or None)
             left = min(a.billed_units, need - got)

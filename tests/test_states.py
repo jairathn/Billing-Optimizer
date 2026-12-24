@@ -829,7 +829,8 @@ OUTCOME_STATES = [
      "The owner's write-off policy accepts Anthem / BCBS's CO-197 denials of 99213"),
     ("auto_written_off", {}, ("work_now", "open"), "; EMA's posting rule wrote it off the day the remittance posted; nobody worked it;"),
     ("written_off_while_pending", {}, ("work_now", "open"), "; EMA wrote it off the day it posted, while the payer was still waiting for information;"),
-    ("lost_to_timely_filing", {}, ("work_now", "open"), "; written off for late filing after an earlier denial;"),
+    # (the only remittance refuses it for an authorization, and its window is open: states.early_late_filing)
+    ("lost_to_timely_filing", {}, ("work_now", "open"), "; EMA wrote it off as filed late, though no remittance says so;"),
     ("written_off_later", {}, ("work_now", "open"), "; a person wrote it off in EMA later, on a day with no remittance;"),
     ("paid_after_partial", {"paid_after_same": 2000}, ("work_now", "open"), "; EMA shows part of it paid since;"),
     ("paid_before", {"paid_before": 0}, ("work_now", "open"), "; EMA shows the line paid before this denial: check whether the denial still matters;"),

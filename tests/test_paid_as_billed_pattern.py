@@ -114,7 +114,10 @@ def test_a_denial_the_payer_paid_as_billed_before_is_asked_to_be_reprocessed_as_
 @pytest.mark.parametrize("case", ["corrected", "other_modifier", "other_payer", "two", "none"])
 def test_without_the_payers_own_record_the_denial_is_still_a_corrected_claim(tmp_path, kind, case):
     """The rule's real cases stay: a payer that paid the earlier ones only on replacement claims, or with modifier 25 in
-    place of 57, another payer's record, two earlier ones, or none: the corrected claim with the modifier, as before."""
+    place of 57, another payer's record, two earlier ones, or none: the corrected claim with the modifier, as before.
+    Since the hand read of 24 Dec 2026 the step says which modifier. The day holds a Mohs stage (no follow-up days) and a
+    flap (90 days): 57 is right for the flap, and the visit needs 25 beside it for the Mohs. "Add or correct the modifier"
+    left a biller to put 25 in place of 57."""
     w = World(tmp_path, kind)
     if case == "other_payer":
         _rates(w, OTHER)
@@ -128,7 +131,9 @@ def test_without_the_payers_own_record_the_denial_is_still_a_corrected_claim(tmp
     assert f["actionable"] == "correct_and_resubmit" and "paid_as_billed" not in json.loads(f["evidence"]), case
     assert _kind(f) == "fix"
     nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
-    assert nxt["route"] == "corrected" and nxt["action"].startswith("Add or correct the modifier on 99215"), nxt["action"]
+    assert nxt["route"] == "corrected" and nxt["action"].startswith(
+        "Add modifier 25 beside 57 on 99215, and keep 57: it is right for the 90-day 14040 of that day. Add 25 for the same-day 17311"), nxt["action"]
+    assert "resubmit as a corrected claim, frequency 7" in nxt["action"], nxt["action"]
     w.store.close()
 
 

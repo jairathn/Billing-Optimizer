@@ -124,8 +124,8 @@ def test_NA7_an_old_rejected_or_unsent_status_is_listed_as_never_answered(tmp_pa
     10 the status is 51 days old: the rejected and not-sent checks list a status only while it is 14 days old or less, and
     Production's check skipped those classes at any age, so the claim was on no list. It is listed as never answered, with
     what EMA last called it and when, and dated by the first-filing limit: as far as EMA shows it never reached the payer,
-    so the payer's appeal window does not run past that limit. The drawer's step says to read why EMA held it, check the
-    payer's portal and send it as a new claim."""
+    so the payer's appeal window does not run past that limit. The drawer's step says to fix it, or to release it from the
+    batch, and to send it."""
     s, lg = _world(tmp_path, kind, monkeypatch)
     _rejected_world(s, lg, tmp_path, n=312, svc=D(2026, 4, 6), status=status)
     run(s, lg)
@@ -144,8 +144,11 @@ def test_NA7_an_old_rejected_or_unsent_status_is_listed_as_never_answered(tmp_pa
     from remitwatch import story
     s.conn.row_factory = None
     nxt = story.explain(s.conn, f["finding_id"], today=TODAY)["next_step"]
-    assert nxt["action"].startswith(f"EMA last called this claim {word} on Apr 20, 2026"), nxt["action"]
-    assert any("new claim (frequency 1)" in x for x in nxt["steps"]), nxt["steps"]
+    # (the hand read of 24 Dec 2026: the payer never got it, so nobody asks whether it is on file: remitwatch/unanswered.py)
+    # (what to do ends in 20 words at a colon, whoever the payer is: tests/test_headlines.py)
+    does = (f"Release it from EMA's print batch and send it to {BCBS} as a first claim: " if word == "Batched for Printing" else
+            f"Open the clearinghouse's rejection of this claim in EMA, fix what it names, and send it again: it was rejected before it reached {BCBS}")
+    assert nxt["action"].startswith(does), nxt["action"]
     lg.close()
     s.close()
 

@@ -78,12 +78,14 @@ def test_a_claim_under_the_payer_id_that_never_answered_is_sent_under_the_one_th
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_another_patients_claim_names_no_payer_id(tmp_path, kind):
-    """The same pattern on another patient's claims says nothing about this claim: its step is the usual look-up."""
+    """The same pattern on another patient's claims says nothing about this claim: its step is the usual look-up. With 11 days
+    left to its first-filing limit that look-up leads with the limit (the hand read of 24 Dec 2026), and names no payer id."""
     s = _world(tmp_path, kind, twin_of=OTHER)
     f = _chased(s, "t1", today=TODAY)[NEW]
     assert "payer_id_twin" not in json.loads(f["evidence"])
     nxt = story.next_step(s.conn, f["finding_id"], today=TODAY)
-    assert nxt["action"].startswith("Look the claim up on Humana's portal or call"), nxt["action"]
+    assert nxt["action"].startswith("Look it up today: its first-filing limit is May 31, 2026. Check Humana's portal or call"), nxt["action"]
+    assert "HUX0" not in nxt["action"], nxt["action"]
     s.close()
 
 

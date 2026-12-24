@@ -1,0 +1,384 @@
+"""
+A visit or a procedure refused as part of a surgery's payment: the step names the surgeries around it and the modifiers the claim
+did not carry (remitwatch/surgery_days.py).
+
+The reads of 24 Dec 2026 found half of all wrong steps in one case: a visit that carried 57 for the day's flap was refused, the
+Mohs beside it needs 25, and the page argued 57 again. The rules below hold for every payer, for the day's other bill, for an
+earlier surgery's follow-up period, and for a refusal only EMA holds. Invented data only.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sqlite3
+
+import pytest
+
+from remitwatch import answer_steps, appeals, states, story
+from tests import ema_fixtures as F
+from tests.test_guard_a import send_837
+from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+from tests.test_states import adj, charge, item, later, line_key, ln, load, pay, remit
+from tests.test_step_by_answer import ANT, HOSTS, HUM, INDIANA, MED, REDETERMINATION, dd, told, words
+from tests.test_story import _env, ledger  # noqa: F401  (fixtures, as the suite imports them)
+
+SERVICE = dt.date(2026, 3, 2)
+CFI = {"medicare": "MB", "medicare_advantage": "16", "medicaid": "MC"}
+VISIT, PROCEDURE = "99213", "17000"
+
+
+def refused(store, code=VISIT, *, payer=HUM, mods=None, carc="97", rarc="M144", signal="EM_BUNDLED_MOD57_MAJOR", actionable="appeal", category="bundling",
+            beside=(), other=(), before=(), answered=20, deadline=None, basis=None, group="CO", evidence=None, **kw) -> str:
+    """The item: `code` refused on its own bill. beside: procedures paid on the same bill; other: procedures paid the same day on
+    the patient's other bill; before: (days before, code) surgeries paid on bills of their own."""
+    cfi = CFI.get(payer["payer_kind"], "12")
+    paid = lambda c, n, i: ln(c, 900, 300, [("CO", "45", 600)], svc=dd(n), lcn=str(i), allowed=300)      # noqa: E731
+    bill = lambda sub, n, lines: {"pcn": F.claim_id(sub), "status": "1", "cfi": cfi, "received": dd(n + 5), "lines": lines}      # noqa: E731
+    lines = [ln(code, 210, 0, [(group, carc, 210)], svc=dd(0), lcn="1", rmk=[x for x in rarc.split(",") if x], mods=mods)]
+    tk = remit(store, trace=F.check_no(1), paid_on=dd(answered), payer=payer["payer_name"],
+               claims=[bill(1, 0, lines + [paid(c, 0, i) for i, c in enumerate(beside, 2)])])
+    if other:
+        remit(store, trace=F.check_no(2), paid_on=dd(21), payer=payer["payer_name"], claims=[bill(2, 0, [paid(c, 0, i) for i, c in enumerate(other, 1)])])
+    for k, (n, c) in enumerate(before, 3):
+        remit(store, trace=F.check_no(k), paid_on=dd(20 - n), payer=payer["payer_name"], claims=[bill(k, -n, [paid(c, -n, 1)])])
+    medicare = payer["payer_kind"] == "medicare"
+    item(store, signal=signal, category=category, carc=carc, carc_group=group, rarc=rarc or None, actionable=actionable, title="Refused",
+         procedure_code=code, billed_code=code, modifiers=mods, charge_cents=21000, expected_cents=9900, shortfall_cents=9900,
+         payment_date=dd(answered), service_date=dd(0), appeal_deadline=deadline or dd(answered + 125 if medicare else answered + 180),
+         deadline_basis=basis or (REDETERMINATION if medicare else "the plan's window to dispute"), line_key=line_key(store, tk),
+         claim_key=f"{tk}-0", transaction_key=tk, evidence=dict({"same_day_codes": sorted(beside)}, **(evidence or {})), **payer, **kw)
+    return tk
+
+
+def run_keeps(store) -> None:
+    """What a run keeps with the items (surgery_days.keep): the dashboard's copy reads the patient's other bills from it alone."""
+    from types import SimpleNamespace
+
+    from remitwatch import surgery_days
+    was, store.conn.row_factory = store.conn.row_factory, sqlite3.Row
+    rows = {r["finding_id"]: dict(r) for r in store.conn.execute("SELECT * FROM findings")}
+    surgery_days.keep(SimpleNamespace(conn=store.conn, findings=rows))
+    store.conn.executemany("UPDATE findings SET evidence = ? WHERE finding_id = ?", [(f["evidence"], fid) for fid, f in rows.items()])
+    store.conn.commit()
+    store.conn.row_factory = was
+
+
+def step(store, ledger, tmp_path, host="server", today=60) -> tuple[dict, str]:
+    out = told(store, ledger, tmp_path, host, dd(today))
+    return out, words(out)
+
+
+# ------------------------------------------------------------------------------------- N: 25 beside the 57 the claim carried
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("mods", ["57", "24,57"])
+def test_medicare_is_asked_to_add_25_beside_the_57_the_visit_carried(store, ledger, tmp_path, host, mods):
+    refused(store, payer=MED, mods=mods, beside=("14060", "17311"))
+    out, all_ = step(store, ledger, tmp_path, host)
+    action = out["next_step"]["action"]
+    # (the decision for the flap is the first thing the note has to show, the problem of its own beside the Mohs the second)
+    assert ("shows that the decision for 14060 (on this bill) was made at this visit, and a problem of its own, beside 17311 (on this bill), "
+            "ask Medicare KY (CGS J15) for a reopening to add 25 to 99213, by Mar 22, 2027") in action, action
+    assert "57 was on the claim and answers 14060" in all_ and "naming 57 for 14060 and 25 for 17311" in all_, all_
+    assert "file a redetermination with the note by Jul 25, 2026" in all_, all_
+    assert "send a corrected claim" not in all_.lower() and "in place of 57" not in all_ and "57 to 25" not in all_, all_
+    assert "A reopening can be asked for until Mar 22, 2027" in out["verdict"]["sentence"]
+
+
+@pytest.mark.parametrize("payer", [HUM, ANT])
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_plan_gets_a_corrected_claim_with_57_and_25(store, ledger, tmp_path, host, payer):
+    refused(store, payer=payer, mods="57", rarc="", beside=("14060", "17311"))
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert "send a corrected claim with 57 and 25 on 99213" in out["next_step"]["action"], all_
+    assert "frequency 7" in all_ and "naming 57 for 14060 and 25 for 17311" in all_, all_
+    assert "57 was on the claim and answers 14060" in all_, all_
+    assert "Appeal to" not in out["next_step"]["action"] and "in place of 57" not in all_, all_
+
+
+def test_the_mohs_on_the_days_other_bill_counts_and_is_named_with_its_bill(store, ledger, tmp_path):
+    refused(store, payer=MED, mods="57", beside=("14060",), other=("17311",))
+    out, all_ = step(store, ledger, tmp_path)
+    assert f"beside 17311 (on the day's other bill, {states.bill_of(F.claim_id(2))}), ask Medicare KY" in out["next_step"]["action"], all_
+    assert "naming 57 for 14060 and 25 for 17311" in all_, all_
+
+
+@pytest.mark.parametrize("payer", [MED, HUM])
+def test_an_earlier_surgerys_period_calls_for_24_too(store, ledger, tmp_path, payer):
+    refused(store, payer=payer, mods="57", beside=("14060", "17311"), before=[(30, "13132"), (40, "14040")])
+    out, all_ = step(store, ledger, tmp_path)
+    assert "Read the visit note of Mar 2, 2026, then" in out["next_step"]["action"], all_
+    assert "24 if the note shows a problem unrelated to the 13132 of Jan 31, 2026" not in all_, "13132 has a 10-day period: over by then"
+    assert "24 if the note shows a problem unrelated to the 14040 of Jan 21, 2026, whose 90-day follow-up period this day falls in" in all_, all_
+    assert "naming 24 for the 14040 of Jan 21, 2026, 57 for 14060 and 25 for 17311" in all_, all_
+
+
+def test_a_surgery_no_payer_took_starts_no_period_and_one_over_ends_it(store, ledger, tmp_path):
+    refused(store, payer=HUM, mods="57", beside=("14060", "17311"), before=[(91, "14040")])
+    remit(store, trace=F.check_no(9), paid_on=dd(1), payer="HUMANA TEST", claims=[
+        {"pcn": F.claim_id(9), "status": "4", "cfi": "16", "lines": [ln("14021", 900, 0, [("CO", "50", 900)], svc=dd(-20), lcn="1")]}])
+    _out, all_ = step(store, ledger, tmp_path)
+    assert "14040" not in all_ and "24" not in all_.replace("2024", ""), all_
+    # (the practice still saw the patient that day: a surgery of this day may have been planned then)
+    assert "was made at this visit, not already on Feb 10, 2026 (14021), and" in all_ and all_.count("14021") == 1, all_
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("mods, named", [("24,25", True), ("25", False)])
+def test_the_24_a_visit_carried_answers_a_surgery_no_payer_took_yet(store, ledger, tmp_path, host, mods, named):
+    """The repair of nine days before was refused itself, so no payer's record starts its period. The practice still did it, and the 24 on
+    the visit speaks of it: the page names it (the read of 24 Dec 2026). A visit without 24 is not asked for one on a refused surgery."""
+    refused(store, payer=HUM, mods=mods, rarc="", signal="EM_BUNDLED_MOD25", beside=("29580",))
+    remit(store, trace=F.check_no(9), paid_on=dd(1), payer="HUMANA TEST", claims=[
+        {"pcn": F.claim_id(9), "status": "1", "cfi": "16", "lines": [ln("13121", 900, 0, [("CO", "236", 900)], svc=dd(-9), lcn="1")]}])
+    run_keeps(store)
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert ("unrelated to the 13121 of Feb 21, 2026" in all_) == named, all_
+    if named:
+        assert "a problem of its own, beside 29580 (on this bill)" in all_, all_
+    assert not out["next_step"].get("error"), out["next_step"]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_earlier_surgery_still_in_its_period_is_named_with_its_day(store, ledger, tmp_path, host):
+    """24 is argued against each of them, never the newest alone, and "24 for 14060, 57 for 14060" says of each which day it means
+    (the read of 24 Dec 2026, 19 visits)."""
+    refused(store, payer=HUM, mods="24,57", rarc="", beside=("14060", "17311"), before=[(20, "14060"), (50, "15240")])
+    run_keeps(store)
+    out, all_ = step(store, ledger, tmp_path, host)
+    both = "the 14060 of Feb 10, 2026 and the 15240 of Jan 11, 2026"
+    assert f"a problem unrelated to {both}, whose follow-up periods this day falls in" in out["next_step"]["action"], all_
+    assert f"naming 24 for {both}, 57 for 14060 and 25 for 17311" in all_, all_
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("code,planned", [("99214", True), ("11102", True), ("88305", False)])
+def test_the_last_visit_before_the_surgery_is_named(store, ledger, tmp_path, host, code, planned):
+    """A surgery decided at an earlier visit makes this one its care before surgery (the read of 24 Dec 2026, 15 visits): the page names
+    the last day the practice saw the patient, and says when to let the visit go. A slide read that day is no visit."""
+    refused(store, payer=HUM, mods="57", rarc="", beside=("14060", "17311"), before=[(14, code), (30, "99213")])
+    run_keeps(store)
+    out, all_ = step(store, ledger, tmp_path, host)
+    said = "Feb 16, 2026 (" + code + ")" if planned else "Jan 31, 2026 (99213)"
+    assert f"was made at this visit, not already on {said}, and a problem of its own" in out["next_step"]["action"], all_
+    assert f"The same where the surgery was already planned on {said.split(' (')[0]}" in all_, all_
+
+
+def test_the_letter_to_the_payer_never_raises_the_earlier_visit(store, ledger, tmp_path):
+    from remitwatch import surgery_days
+    refused(store, payer=HUM, mods="57", rarc="", beside=("14060", "17311"), before=[(14, "99214")])
+    out, all_ = step(store, ledger, tmp_path)
+    run_keeps(store)
+    f = dict(store.conn.execute("SELECT * FROM findings").fetchone())
+    assert json.loads(f["evidence"])["around"]["before"] == ["2026-02-16", ["99214"]]
+    body = surgery_days.letter(f, None, "$99.00")["body"]
+    assert "not already on Feb 16, 2026 (99214)" in all_ and "Modifier 57" in body and "Feb 16" not in body and "already" not in body, body
+
+
+@pytest.mark.parametrize("gap,named", [(60, True), (61, False)])
+def test_a_visit_long_before_is_not_asked_about(store, ledger, tmp_path, gap, named):
+    refused(store, payer=HUM, mods="57", rarc="", beside=("14060", "17311"), before=[(gap, "99214")])
+    _out, all_ = step(store, ledger, tmp_path)
+    assert ("not already on" in all_) == named, all_
+
+
+def test_another_patients_surgery_is_never_counted(store, ledger, tmp_path):
+    refused(store, payer=HUM, mods="57", beside=("14060",))
+    remit(store, trace=F.check_no(9), paid_on=dd(21), payer="HUMANA TEST", claims=[
+        {"pcn": F.claim_id(9), "status": "1", "cfi": "16", "patient_id": "MEMBER-TEST-2",
+         "lines": [ln("17311", 900, 300, [("CO", "45", 600)], svc=dd(0), lcn="1", allowed=300)]}])
+    out, all_ = step(store, ledger, tmp_path)
+    assert "17311" not in all_ and out["next_step"]["action"].startswith("Appeal to Humana: Modifier 57"), all_
+
+
+def test_past_the_corrected_claims_limit_the_dispute_names_both(store, ledger, tmp_path):
+    """Anthem takes a corrected claim for less long than a dispute: past it the dispute asks for 57 and 25, each with its procedure."""
+    refused(store, payer=HUM, mods="57", beside=("14060", "17311"), deadline=dd(200))
+    out, all_ = step(store, ledger, tmp_path, today=400)
+    assert "57 for 14060 and 25 for 17311" in all_, all_
+    assert "send a corrected claim with" not in out["next_step"]["action"], all_
+
+
+@pytest.mark.parametrize("payer", [MED, HUM])
+def test_with_25_and_57_on_the_claim_the_refusal_is_argued_as_billed(store, ledger, tmp_path, payer):
+    """Everything the day calls for was on the claim: the note answers it, and each modifier is argued with its own surgery (U1)."""
+    refused(store, payer=payer, mods="25,57", signal="EM_BUNDLED_MOD25", beside=("14060", "17311"))
+    out, all_ = step(store, ledger, tmp_path)
+    assert out["next_step"]["action"].startswith("File a redetermination by" if payer == MED else "Dispute the denial by"), all_
+    assert "57 for the decision for 14060" in out["next_step"]["action"] and "25 for 17311" in out["next_step"]["action"], all_
+    assert "to add 25" not in all_ and "send a corrected claim" not in all_, all_
+
+
+@pytest.mark.parametrize("payer", [MED, HUM])
+def test_a_visit_that_needs_three_modifiers_has_each_of_them_argued(store, ledger, tmp_path, payer):
+    """24, 57 and 25 all on the claim, a graft's follow-up period running, a flap and a Mohs that day (U1): the item's signal knows
+    one of them only, so the step names the three, each with the surgery it answers."""
+    refused(store, payer=payer, mods="24,25,57", signal="EM_BUNDLED_MOD24", beside=("14060", "17311"), before=[(40, "15240")])
+    out, all_ = step(store, ledger, tmp_path)
+    act = out["next_step"]["action"]
+    assert "57 for the decision for 14060" in act and "24 because the visit had nothing to do with the 15240 of" in act, all_
+    assert "25 for 17311" in act and "to add 25" not in all_ and "send a corrected claim" not in all_, all_
+
+
+@pytest.mark.parametrize("payer", [MED, HUM])
+def test_past_the_last_day_to_add_one_the_dispute_says_which_the_claim_did_not_carry(store, ledger, tmp_path, payer):
+    refused(store, payer=payer, mods="57", beside=("14060", "17311"), before=[(40, "15240")])
+    out, all_ = step(store, ledger, tmp_path, today=390 if payer == HUM else 60)
+    act = out["next_step"]["action"]
+    if payer == HUM:
+        assert "Dispute it with Humana" in act and "The claim did not carry 24 and 25." in all_, all_
+        assert "reprocess 99213 with 24 for the 15240 of Jan 21, 2026, 57 for 14060 and 25 for 17311" in act, all_
+    else:
+        assert "for a reopening to add to 99213 what the note supports" in act and "24 if the note shows" in act and "25 if the note shows" in act, all_
+        assert "that is what 24 and 25 are for" in all_, all_
+
+
+@pytest.mark.parametrize("other,want", [(("14060",), "send a corrected claim with 57 and 25 on 99213"),
+                                        ((), "Change modifier 57 to 25 on 99213")])
+def test_the_57_stays_only_while_a_90_day_surgery_of_the_day_calls_for_it(store, ledger, tmp_path, other, want):
+    """A visit with 57 beside a Mohs alone takes 25 in place of the 57; with a flap on the day's other bill it needs both."""
+    refused(store, payer=HUM, mods="57", rarc="", signal="EM_BUNDLED_MOD57_MINOR", actionable="correct_and_resubmit", beside=("17311",), other=other)
+    out, all_ = step(store, ledger, tmp_path)
+    assert want in out["next_step"]["action"], all_
+    assert ("naming 57 for 14060 and 25 for 17311" in all_) == bool(other), all_
+
+
+def answered_again(store, ledger, tmp_path, *, mods: str | None = None, freq: str = "1", carc: str = "97") -> None:
+    """A person's appeal of the item (Apr 10), and the payer's answer to it: the same claim refused again, or a claim sent
+    again with other modifiers."""
+    from tests.test_states import event
+    event(store, "F1", "manual", at="2026-04-10T15:00:00", frm="open", to="appealed")
+    store.conn.execute("UPDATE findings SET status='appealed', appealed_at='2026-04-10'")
+    f = store.conn.execute("SELECT payer_name, payer_kind, modifiers FROM findings").fetchone()
+    remit(store, trace=F.check_no(8), paid_on=dd(54), payer=f["payer_name"], claims=[
+        {"pcn": F.claim_id(1), "status": "1", "cfi": CFI.get(f["payer_kind"], "12"), "received": dd(45), "freq": freq,
+         "lines": [ln(VISIT, 210, 0, [("CO", carc, 210)], svc=dd(0), lcn="1", mods=mods or f["modifiers"], rmk=["M144"] if carc == "97" else [])]}])
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_an_answer_to_earlier_work_ends_in_the_step_that_answers_it(store, ledger, tmp_path, host):
+    """'Work that answer' names no step (three rows of the read): the appeal argued 57, and 25 is what is missing."""
+    refused(store, payer=HUM, mods="57", beside=("14060", "17311"))
+    answered_again(store, ledger, tmp_path)
+    out, all_ = step(store, ledger, tmp_path, host, today=70)
+    assert out["state"]["rule"] == "work_answered", out["state"]
+    assert "without paying (CO-97" in out["next_step"]["action"] and "send a corrected claim with 57 and 25 on 99213" in out["next_step"]["action"], all_
+    assert "work that answer" not in all_, all_
+
+
+def test_a_modifier_a_later_claim_already_added_is_never_asked_for_again(store, ledger, tmp_path):
+    refused(store, payer=HUM, mods="57", beside=("14060", "17311"))
+    answered_again(store, ledger, tmp_path, mods="25,57", freq="7")
+    out, all_ = step(store, ledger, tmp_path, today=70)
+    assert "send a corrected claim with 57 and 25" not in all_ and "99213 went out with 25 and 57" in all_, all_
+    assert "57 for 14060" in all_ and "25 for 17311" in all_, all_
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("payer,want", [(MED, "for a reopening to add 25 to 99213"), (HUM, "send a corrected claim with 57 and 25 on 99213")])
+def test_an_unread_note_ends_in_the_same_step(store, ledger, tmp_path, host, payer, want):
+    refused(store, payer=payer, mods="57", beside=("14060", "17311"))
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SERVICE, cpt=VISIT, current=210, denial=210, status="Denied",
+                   note="see scanned letter", aging=dt.date(2026, 4, 28))]
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt=VISIT, amount=210, svc=SERVICE, status="Denied"), later(posted=dt.date(2026, 4, 28))], ar_rows=ar)
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert out["state"]["rule"] == "note_unread", out["state"]
+    assert "billing note" in out["next_step"]["action"] and want in out["next_step"]["action"], all_
+    assert "57 was on the claim and answers 14060" in all_, all_
+
+
+# ------------------------------------------------------------------------------- what a run keeps with the item, and the letter
+def a_run(store, *, payer="BLUE CROSS TEST", mods="57", day=("14060",), other=("17311",), before=(), rarc=(), refused_code=VISIT) -> dict:
+    """A whole analysis over the refused visit, the day's procedures on this bill and the other one, and earlier surgeries: the item."""
+    from tests import test_ema_wiring as W
+    paid = lambda c, n: (dd(n), c, 900, 300, [("CO", "45", 600)], {"allowed_cents": 30000})      # noqa: E731
+    bill = lambda n, lines: {"pcn": F.claim_id(n), "lines": lines}      # noqa: E731
+    W.remit(store, trace=F.check_no(1), paid_on=dd(20), payer=payer, claims=[bill(1, [
+        (dd(0), refused_code, 210, 0, [("CO", "97", 210)], {"modifiers": json.dumps(mods.split(","))} if mods else {}), *[paid(c, 0) for c in day]])])
+    lk = store.conn.execute("SELECT line_key, claim_key, transaction_key FROM lines WHERE procedure_code=?", (refused_code,)).fetchone()
+    for code in rarc:
+        store.conn.execute("INSERT INTO remarks (transaction_key, claim_key, line_key, level, qualifier, code) VALUES (?,?,?,'line','HE',?)", (lk[2], lk[1], lk[0], code))
+    if other:
+        W.remit(store, trace=F.check_no(2), paid_on=dd(21), payer=payer, claims=[bill(2, [paid(c, 0) for c in other])])
+    for k, (n, c) in enumerate(before, 3):
+        W.remit(store, trace=F.check_no(k), paid_on=dd(20 - n), payer=payer, claims=[bill(k, [paid(c, -n)])])
+    W.run(store, today=dd(60))
+    return W.one(store, "procedure_code=? AND category IN ('denial','bundling')", refused_code)
+
+
+def test_a_run_keeps_the_surgeries_with_the_item_for_its_row_its_letter_and_the_copy(store, tmp_path):
+    f = a_run(store)
+    kept = states._ev(f)["around"]
+    assert [x[0] for x in kept["day"]] == ["14060", "17311"] and [x[2] for x in kept["day"]] == [1, 0] and kept["mods"] == ["57"], kept
+    row = answer_steps.one_line(f, dd(60))
+    assert row and "send a corrected claim with 57 and 25 on 99213" in row and "17311 (on the day's other bill" in row, row
+    server = story.explain(store.conn, f["finding_id"], today=dd(60))["next_step"]
+    from tests.test_story import dashboard_copy
+    mem = dashboard_copy(store, tmp_path)
+    try:
+        copy = story.explain(mem.conn, f["finding_id"], today=dd(60))["next_step"]
+    finally:
+        mem.close()
+    assert (copy["action"], copy["steps"]) == (server["action"], server["steps"])
+    pack = appeals.build_packet({"finding": dict(f, evidence=states._ev(f)), "remit": {}, "claim": {}, "lines": []})
+    letter = pack["letter"]
+    assert "Modifier 57, for 14060:" in letter and "Modifier 25, for 17311:" in letter and "25 was left off" in letter, letter
+    assert "reprocess CPT 99213 with modifiers 57 and 25" in letter, letter
+    store.conn.rollback()
+    # a second run with nothing new keeps the same, and a visit no surgery stands beside keeps nothing
+    from tests import test_ema_wiring as W
+    W.run(store, today=dd(61))
+    assert states._ev(W.one(store, "finding_id=?", f["finding_id"]))["around"] == kept
+
+
+def test_the_letter_of_one_modifier_on_the_claim_stays_its_signals_own(store):
+    f = a_run(store, mods="25", day=("17311",), other=())
+    letter = appeals.build_packet({"finding": dict(f, evidence=states._ev(f)), "remit": {}, "claim": {}, "lines": []})["letter"]
+    assert "Modifier 25 identifies a significant, separately identifiable" in letter and "Modifier 57" not in letter, letter
+
+
+# ------------------------------------------------------------------ a visit the surgery's payment holds, beside a note nobody has read
+PLANNED = {"preop": {"date": dd(-21), "kind": "biopsy", "codes": ["11102"], "days_before": 21}}
+OWN = {"package": {"why": "after", "own": True, "visit": ["C44.311"], "other": [], "before": None, "needs": [],
+                           "of": [{"code": "14060", "date": dd(-6), "global_days": 90, "claim": None, "dx": ["C44.311"]}]}}
+
+
+def _noted(store, ledger, tmp_path, *, note=None, follow=None) -> None:
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SERVICE, cpt=VISIT, current=210, denial=210, status="Denied",
+                   note=note, aging=dt.date(2026, 4, 28), follow=follow)]
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt=VISIT, amount=210, svc=SERVICE, status="Denied"), later(posted=dt.date(2026, 4, 28))], ar_rows=ar)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("evidence,rule", [(PLANNED, "preop_visit"), (OWN, "surgery_package")], ids=["planned at a biopsy", "its follow-up care"])
+@pytest.mark.parametrize("note,follow", [("see scanned letter", None), (None, dt.date(2026, 4, 29)), ("see scanned letter", dt.date(2026, 4, 29))],
+                         ids=["an unread note", "a follow-up day that passed", "both"])
+def test_a_visit_the_surgerys_payment_holds_is_closed_beside_an_unread_note(store, ledger, tmp_path, host, evidence, rule, note, follow):
+    """Nothing is owed for it whatever the note says, and nothing went out for a passed follow-up day to be about (the hand read of 24 Dec
+    2026: four such visits stood on the list as "read the note first"). The note stays beside the proof."""
+    refused(store, mods="57", beside=("14060",), evidence=evidence)
+    _noted(store, ledger, tmp_path, note=note, follow=follow)
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert (out["state"]["work_state"], out["state"]["rule"]) == ("done", rule), out["state"]
+    f = dict(zip([c[1] for c in store.conn.execute("PRAGMA table_info(findings)")], store.conn.execute("SELECT * FROM findings").fetchone()))
+    st = states.state_of(store.conn, f, today=dd(60))
+    kinds = {e["kind"] for e in st["evidence"]}
+    assert kinds >= {"proof"} | ({"note"} if note else set()) | ({"follow_up"} if follow else set()), st["evidence"]
+    assert "press Started" in st["state_basis"], st
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("evidence", [PLANNED, OWN], ids=["planned at a biopsy", "its follow-up care"])
+@pytest.mark.parametrize("why", ["a follow-up day still ahead", "a person put it back"])
+def test_a_person_at_work_on_it_keeps_it_open(store, ledger, tmp_path, host, evidence, why):
+    """A follow-up day a person set in EMA is waited for; and one a person put back to To do has its note read first."""
+    refused(store, mods="57", beside=("14060",), evidence=evidence)
+    ahead = why.startswith("a follow-up")
+    _noted(store, ledger, tmp_path, note="see scanned letter", follow=dt.date(2026, 5, 20) if ahead else None)
+    if not ahead:
+        fid = store.conn.execute("SELECT finding_id FROM findings").fetchone()[0]
+        store.conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor) VALUES (?, ?, 'manual', 'dismissed', 'open', 'Biller One')",
+                           (fid, dd(58) + "T12:00:00"))
+        store.conn.commit()
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert out["state"]["work_state"] != "done", out["state"]
+    assert out["state"]["rule"] == ("ema_follow_up" if ahead else "note_unread"), out["state"]

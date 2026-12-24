@@ -241,7 +241,9 @@ def test_a_second_payers_clock_is_the_one_its_source_states():
     """codes.second_claim_window: Medicare, CHAMPVA, TRICARE and GEHA from the date of service; Ambetter (its coordination of
     benefits: 'calculated from the date of Explanation of Payment from the primary payers') from the first payer's
     remittance; a payer whose clock for a second claim is not known: the safe date from the service, the last day from the
-    remittance, so a guess never makes the share a loss early."""
+    remittance, so a guess never makes the share a loss early. Since the hand read of 24 Dec 2026 a plan no rule knows is
+    given the longest common limit even where it is called commercial (codes.filing_rule): Cigna stands here for a
+    commercial payer whose clock is not known, and the unknown plan has its year."""
     svc_, paid = "2025-12-15", "2026-01-20"
     assert codes.second_claim_window(filing_rule("Medicare KY (CGS J15)", "medicare"), svc_, paid)[:2] == ("2026-12-15", None)
     assert codes.second_claim_window(filing_rule("Champva - Hac", "other"), svc_, paid)[:2] == ("2026-12-15", None)
@@ -249,8 +251,9 @@ def test_a_second_payers_clock_is_the_one_its_source_states():
     assert t["verified"] and "199.7(d)" in t["label"] and codes.second_claim_window(t, svc_, paid)[:2] == ("2026-12-15", None)
     assert codes.second_claim_window(filing_rule("Geha", "other"), svc_, paid)[:2] == ("2026-12-31", None)
     assert codes.second_claim_window(filing_rule("Ambetter (Centene)", "commercial"), svc_, paid)[:2] == ("2026-04-20", "2026-07-19")
-    safe, last, how = codes.second_claim_window(filing_rule("Sample Health Plan", "commercial"), svc_, paid, first_payer="Anthem / BCBS")
-    assert (safe, last) == ("2026-03-15", "2026-04-20") and "Anthem / BCBS's remittance" in how and "not known" in how
+    for plan, days in (("Cigna", ("2026-03-15", "2026-04-20")), ("Sample Health Plan", ("2026-12-15", "2027-01-20"))):
+        safe, last, how = codes.second_claim_window(filing_rule(plan, "commercial"), svc_, paid, first_payer="Anthem / BCBS")
+        assert (safe, last) == days and "Anthem / BCBS's remittance" in how and "not known" in how, (plan, safe, last, how)
 
 
 # ===================================================================== r1-3: WellCare of Kentucky's two appeal clocks

@@ -109,7 +109,9 @@ def test_another_reason_no_claim_in_between_or_one_sent_after_keep_their_rules(s
     x = _state(store)
     assert x["rule"] != states.CORRECTED_AGAIN_RULE, (case, x["rule"], x["state_basis"])
     if case == "nothing_sent_between":
-        assert "nobody has worked it" in x["state_basis"].lower(), x["state_basis"]
+        # both refusals are named with their days (the read of 24 Dec 2026), and no corrected claim
+        assert "has refused it 2 times the same way (Feb 5, 2025 and Apr 19, 2025)" in x["state_basis"], x["state_basis"]
+        assert "corrected claim" not in x["state_basis"], x["state_basis"]
 
 
 @pytest.mark.parametrize("case", ["another_line_corrected", "sent_again_unchanged"])
@@ -123,7 +125,9 @@ def test_a_claim_that_left_the_items_line_as_it_was_is_not_its_work(store, ledge
     _world(store, ledger, tmp_path, **kw)
     x = _state(store)
     assert x["rule"] != states.CORRECTED_AGAIN_RULE, (case, x["rule"], x["state_basis"])
-    assert x["work_state"] == "work_now" and "nobody has worked it" in x["state_basis"], (case, x["work_state"], x["rule"], x["state_basis"])
+    assert x["work_state"] == "work_now" and x["rule"] == "open", (case, x["work_state"], x["rule"], x["state_basis"])
+    assert "has refused it 2 times the same way (Feb 5, 2025 and Apr 19, 2025)" in x["state_basis"] and "corrected claim" not in x["state_basis"], (
+        case, x["state_basis"])
 
 
 def test_a_claim_that_changed_the_items_own_line_is_its_work(store, ledger, tmp_path):

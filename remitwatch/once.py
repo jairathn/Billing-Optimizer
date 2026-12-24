@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Iterable
 
 TOLERANCE_CENTS = 100           # a dollar: rounding between a payer's processings, never a payment of its own
@@ -792,11 +792,17 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            the visit (its evidence names EMA's claim: 'visit_ema_claim'): the share is one sum, and the claim that was sent
            says what to do about it, as does a person's decision on that claim. Where a person works the bill, the claim
            waits under that one instead, when each of its lines has one (the review of 22 Dec 2026: $60.00 owed by the
-           second payer was $120.00 in Work now);
+           second payer was $120.00 in Work now). The same under the REJECTED_PRE_PAYER of that claim, which asks for the
+           shares (evidence 'second_rejected' on each: the read of 24 Dec 2026);
       Q    with `conn` (the store: its EMA lines), the items still listed on one EMA line whose money together is more
            than the line can still be owed (_line_caps): the newest answer's item carries the line, the others wait under
            it as far as they go past what is left (two answers to one unit are one item; two units each denied once are
-           two). Any item but a credit balance (money owed back) takes part.
+           two). Any item but a credit balance (money owed back) takes part;
+      W    before both, a whole claim's refusal (CLAIM_DENIED_UNPAID) whose every code that carries money has a refusal of its
+           own from the same answer (_whole_claim_once): those say what to do, line by line;
+      R    before Q, the refusals of one unit, or of one share another payer left, by the same company or by the plans that
+           answered for that share (_one_unit_once): one remittance that prints a service twice for two reasons, two offices of one
+           second plan, two refusals of the one share still open. Two lesions one plan refused, each its own share, stay two.
     Its follow-up day is the kept item's when that one waits too, else UNDER_CHECK_DAYS from `today` (every waiting item
     has its day). A person's status on the item that would wait (In progress, Appealed, or a state a person's status
     decided) is never overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
@@ -993,6 +999,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             wait(fid, keep, why)
     _second_bill_once(rows, ev, listed, may_wait, wait, under)
     _newer_answer_once(rows, listed, may_wait, wait)
+    _whole_claim_once(rows, ev, listed, may_wait, wait, under)
+    _one_unit_once(rows, ev, conn, listed, may_wait, wait, under)
     if conn is not None:
         _one_line_once(rows, got, conn, listed, may_wait, wait, under)
     return len(under)
@@ -1033,6 +1041,21 @@ def _second_bill_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> No
             continue
         for b in sorted({b for bs in by_line for b in bs if may_wait(b)}):
             wait(b, fid, PERSON_WORDS.format(what=KEEPER_WORDS["NO_ANSWER"], keep=fid, how=how) if how else None)
+    # the claim to the second payer EMA shows rejected, with the shares it asks for (second_payer.rejected_claims): one row, the
+    # claim to fix and send again. Where a person works a share, the claim waits under that one
+    turned_back: dict[str, list] = defaultdict(list)
+    for b in sorted({b for bs in bills.values() for b in bs if b not in under}):
+        keep = (ev(b).get("second_rejected") or {}).get("item")
+        if keep in rows and listed(keep) and keep not in under:
+            turned_back[keep].append(b)
+    for keep, shares in sorted(turned_back.items()):
+        held = [b for b in shares if not may_wait(b)]
+        if held and len(held) == len(shares) and may_wait(keep):
+            wait(keep, held[0])
+            continue
+        for b in shares:
+            if may_wait(b):
+                wait(b, keep)
 
 
 NEWER_ANSWER_WORDS = ("Listed under the item of the payer's earlier answer ({keep}), which a person is working: the same money on this "
@@ -1102,6 +1125,128 @@ def _one_line_once(rows: dict, got: dict, conn: sqlite3.Connection, listed, may_
             wait(fid, first, f"Listed under the item of this unit's newest answer ({first}): together they claimed more than "
                              f"the line can still be owed ({_usd(cap)}). Counted once there; it comes back on its own if that item "
                              "leaves the lists")
+
+
+# a refusal that asks for something the practice can send leads one that says too late or sent before, on the same day
+_CLOSES_THE_DOOR = frozenset({"29", "18"})
+ONE_UNIT_WORDS = ("Listed under {keep}: the same service, refused more than once. That item is the newest answer's and carries the money, and its "
+                  "step answers this refusal too. It comes back on its own if that item leaves the lists")
+
+
+def _share_left(e: dict) -> int | None:
+    """What another payer had left on the service when this one refused it, for a refusal that can bring back no more than that
+    (archive_rules' 'other_payer_paid_first', detect's 'second_share'); None for any other refusal."""
+    a = e.get("archive_rule")
+    a = a if isinstance(a, dict) and a.get("rule") == "other_payer_paid_first" else {}
+    b = e.get("second_share") if isinstance(e.get("second_share"), dict) else {}
+    left = [int(v) for v in (a.get("patient_share_left_cents"), b.get("left_cents")) if isinstance(v, (int, float))]
+    return max(left) if left else None
+
+
+def _pairs(v) -> set[tuple[str, str]]:
+    """The (code, day) pairs an item's evidence holds; none where it holds something else."""
+    return {(str(x[0]), str(x[1] or "")[:10]) for x in (v if isinstance(v, (list, tuple)) else ())
+            if isinstance(x, (list, tuple)) and len(x) > 1 and x[0]}
+
+
+def _whole_claim_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> None:
+    """W (the read of every item, 24 Dec 2026): one answer that refused a whole claim was on the list twice, as the claim (a visit and
+    the add-on nobody pursues alone) and as the visit's own line, which the payer had answered under another code. The claim's item
+    waits under its lines' items when each of its services has one from the same payer's same or newer answer, but for those the
+    rules never pursue on their own (evidence NOT_PURSUED_ALONE, 'never_paid'), and theirs together hold the claim's money."""
+    from .detect import NOT_PURSUED_ALONE
+    from .states import _same_payer
+    lines: dict[tuple, list] = defaultdict(list)
+    for fid, f in rows.items():
+        if f.get("line_key") and listed(fid) and fid not in under and _is_denial(f):
+            for k in _svc_keys(f):
+                lines[k].append(fid)
+    for fid in sorted(rows):
+        f = rows[fid]
+        if f.get("signal") != "CLAIM_DENIED_UNPAID" or f.get("line_key") or not may_wait(fid):
+            continue
+        e, bill, on = ev(fid), _bill(f.get("patient_control_number")), str(f.get("payment_date") or "")[:10]
+        services, alone = _pairs(e.get("unpaid")), _pairs(e.get(NOT_PURSUED_ALONE))
+        never = e.get("never_paid") if isinstance(e.get("never_paid"), (list, tuple, dict)) else ()
+        alone |= {s for s in services if s[0] in never}
+        need = services - alone
+        if not need or not on or not bill:
+            continue
+        mine = {s: [x for x in lines.get((bill, s[1], s[0]), ()) if _same_payer(rows[x].get("payer_group"), f.get("payer_group"))
+                    and str(rows[x].get("payment_date") or "")[:10] >= on] for s in need}
+        if not all(mine.values()):
+            continue
+        carriers = {x for v in mine.values() for x in v}
+        worth = e.get("rate_expected") if isinstance(e.get("rate_expected"), dict) else {}
+        beside = sum(int(v) for k, v in worth.items() if isinstance(v, (int, float)) and tuple((str(k).split(" ") + [""])[:2]) in alone)
+        if sum(_claimed(rows[x]) for x in carriers) + TOLERANCE_CENTS >= _claimed(f) - beside:
+            keep = max(carriers, key=lambda k: (_claimed(rows[k]), k))
+            wait(fid, keep, f"Listed under {keep}: the same answer refused each service of this claim, and each has an item of its own that says "
+                            "what to do. The money is counted there once. It comes back on its own if they leave the lists")
+
+
+def _one_unit_once(rows: dict, ev, conn: sqlite3.Connection | None, listed, may_wait, wait, under: dict) -> None:
+    """R (the read of every item, 24 Dec 2026): two refusals of one unit are one piece of money, also where the usual prices of the
+    two stay together under the line's charge, which is all _one_line_once can see. The refusals of one service (EMA's claim, date
+    and code) by one company, or by whichever plans refused the share another payer left on it, are read newest answer first (on one
+    day, the refusal that asks for something to send before one for late filing or a copy, then the larger). One waits under the first
+      * when its line's charge, with those kept, is more than EMA charges for the service: each refused the whole line;
+      * when it refuses the share another payer left, another plan refused that share too, and with those kept it asks for more than
+        was left: the most any item's share says, or the most one plan's own items ask for (two lesions, each its own line's share);
+      * when one plan refused the share twice and EMA's line still holds money, but less than its items ask for together. What EMA
+        took off for a refusal counts as still there (the owner's rule 2), and a line it closed says nothing of how many there were.
+    Two units each refused once stay two items, as do two lesions one plan refused, each its own share (detection tells a share it
+    refused again from another lesion's), and an item a person works never waits."""
+    groups: dict[tuple, list] = defaultdict(list)
+    for fid, f in rows.items():
+        if listed(fid) and fid not in under and f.get("line_key") and _is_denial(f):
+            claim, day, code = f.get("ema_link") or _bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], f.get("procedure_code")
+            if claim and day and code:
+                groups[(claim, day, str(code), "share" if _share_left(ev(fid)) is not None else
+                        _company_of(f.get("payer_group"), f.get("payer_name")))].append(fid)
+    many = {k: v for k, v in groups.items() if len(v) > 1}
+    lines = _line_money(conn, sorted({k[:3] for k in many}, key=str)) if many and conn is not None else {}
+    for key in sorted(many, key=str):
+        order = sorted(many[key], key=lambda k: (_answered_on(rows[k], {}), str(rows[k].get("carc") or "") not in _CLOSES_THE_DOOR,
+                                                 _claimed(rows[k]), k), reverse=True)
+        line, still = lines.get(key[:3], (0, 0))
+        plan, left = {k: _company_of(rows[k].get("payer_group"), rows[k].get("payer_name")) for k in order}, None
+        if key[3] == "share":
+            asked = Counter()
+            for k in order:
+                asked[plan[k]] += _claimed(rows[k])
+            left = max([*asked.values(), *(_share_left(ev(k)) or 0 for k in order)])
+        first, kept = order[0], [order[0]]
+        for fid in order[1:]:
+            unit, cents = int(rows[fid].get("charge_cents") or 0), _claimed(rows[fid])
+            # (past the line's charge by more than half a unit: two units billed at a rounded price are two)
+            again = bool(line) and unit > 0 and sum(int(rows[k].get("charge_cents") or 0) for k in kept) + unit > line + unit // 2
+            if not again and left is not None:
+                own = [k for k in kept if plan[k] == plan[fid]]
+                again = sum(_claimed(rows[k]) for k in kept) + cents > left + TOLERANCE_CENTS \
+                    or bool(own) and 0 < still < sum(_claimed(rows[k]) for k in own) + cents - TOLERANCE_CENTS
+            if again and may_wait(fid):
+                wait(fid, first, ONE_UNIT_WORDS.format(keep=first))
+            else:
+                kept.append(fid)
+
+
+def _line_money(conn: sqlite3.Connection, keys: list[tuple]) -> dict[tuple, tuple[int, int]]:
+    """(what EMA charges, what it still shows open with what it took off for a refusal) for each service (link, day, code), its voided
+    and duplicate lines (flags 1 and 16) left out. 0 open where the line's balance is closed: what it took off says no more then."""
+    out: dict[tuple, tuple[int, int]] = {}
+    try:
+        for link, day, code in keys:
+            r = conn.execute("""SELECT SUM(COALESCE(charges, 0)), SUM(COALESCE(balance, 0)), SUM(COALESCE(nonroutine, 0)) FROM ema_lines
+                                WHERE link = ? AND substr(svc, 1, 10) = ? AND cpt = ? AND (COALESCE(flags, 0) & 17) = 0""",
+                             (link, day, code)).fetchone()
+            if r and r[0]:
+                balance = int(r[1] or 0)
+                out[(link, day, code)] = int(r[0]), balance + max(0, int(r[2] or 0)) if balance > 0 else 0
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.line_money", level="warning")
+    return out
 
 
 def _line_caps(conn: sqlite3.Connection, keys: list[tuple]) -> dict[tuple, int]:

@@ -229,7 +229,8 @@ def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(
 
 def put_back(store, lg, tmp_path, case):
     """An item the trace put back on Work now after its wait (touched_unsettled), and the day it is: a second payer never
-    billed whose line EMA adjusted after it was listed ("second"), or Blue Cross's denial of claim 1 that EMA adjusted
+    billed whose line EMA adjusted after it was listed ("second": $10.00 of its $30.00 share taken off; an adjustment that leaves
+    the whole share open is no work on it since 24 Dec 2026), or Blue Cross's denial of claim 1 that EMA adjusted
     since, for want of an authorization ("auth", CO-197), as a service the plan does not cover ("noncovered", CO-96) or for
     medical necessity ("appeal", CO-50: its own work an appeal with the visit note)."""
     if case == "second":
@@ -257,7 +258,8 @@ def test_after_the_check_an_item_the_trace_put_back_says_what_its_own_work_is(wo
     listed, then do its own work. The words for that work knew five kinds (an appeal, a corrected claim, a reprocessing, a
     call, the plan that pays first), and every other read "if not, work it": a second payer never billed whose line EMA
     adjusted since, a denial for want of an authorization, a service the plan does not cover. Each says its own work now:
-    the bill to the second payer by name, or, where the work is a decision, the decision's own words as the step after."""
+    the bill to the second payer by name, or, where the work is a decision, the decision's own words in the same step (they
+    read "work it as below" until the read of 24 Dec 2026), its steps after it."""
     store, lg = world
     fid, today = put_back(store, lg, tmp_path, case)
     nxt = story.next_step(store.conn, fid, today=today)
@@ -265,14 +267,15 @@ def test_after_the_check_an_item_the_trace_put_back_says_what_its_own_work_is(wo
     if case == "second":
         assert nxt["steps"][1:] == [check + "bill Testcare Health for the share the first payer left."], nxt["steps"]
     else:
-        assert nxt["steps"][1] == check + "work it as below.", nxt["steps"]
-        own = nxt["steps"][2:]
+        said, own = nxt["steps"][1], nxt["steps"][2:]
+        assert said.startswith(check) and "as below" not in said and own, nxt["steps"]
         if case == "auth":
-            assert len(own) == 1 and own[0].startswith("Anthem / BCBS denied it because no authorization (CO-197") and own[0].endswith(
-                ": find the authorization or referral for Mar 2, 2026, or get one after the fact."), own
+            # (a visit: "find the authorization" sent a biller looking for a paper no visit needs, until the read of 24 Dec 2026)
+            assert said.startswith(check + "dispute the denial") and "an office visit seldom needs an authorization of its own" in said and (
+                "Anthem / BCBS refused 99213 as not authorized (CO-197)" in said), said
         else:
-            assert own == ["Check benefits: send it to the right payer, bill the patient only where allowed, or let it go with the "
-                           "reason."], own
+            assert said == check + ("check benefits: send it to the right payer, bill the patient only where allowed, or let it go "
+                                    "with the reason."), said
     # still a check first: no appeal, bill or send is one click away beside "Check it before working it"
     assert nxt["route"] == "decide" and not {"build_packet", "fax_payer", "mark_sent", "mark_billed"} & set(nxt["buttons"]), nxt
 

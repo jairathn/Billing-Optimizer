@@ -43,8 +43,9 @@ def listed(w: World, signal: str) -> dict[str, list[int]]:
 def test_a_line_on_the_patient_at_an_amount_another_bill_of_its_plan_was_allowed_is_not_listed(tmp_path):
     """The payer's usual 99213 is $94.00 (25 paid lines). Two bills of the HMO class were allowed $76.00 each on the
     deductible, and two bills of group G1 $71.00 each: the plan's own amount, no item. Controls, each listed at its gap:
-    two bills with no class or group number at $66.00 (the payer's other bills say nothing about a plan), a bill of
-    another class at the HMO's $76.00, and a bill alone in its group at $61.00."""
+    two bills with no class or group number at $66.00 (the payer's other bills say nothing about a plan), and a bill alone
+    in its group at $61.00. A bill of another class at the HMO's $76.00 is the only one of its plan: nobody knows that
+    plan's price, so it is counted and not listed (24 Dec 2026, remitwatch/plan_price.py)."""
     for kind in KINDS:
         (tmp_path / kind).mkdir()
         w = World(tmp_path / kind, kind)
@@ -58,10 +59,11 @@ def test_a_line_on_the_patient_at_an_amount_another_bill_of_its_plan_was_allowed
                  bill(520, "66.00"), bill(521, "66.00"),
                  bill(530, "76.00", cls="EPO"),
                  bill(540, "61.00", group="G2")], "20260410")
-        w.run(today="2026-06-15")
+        det = w.run(today="2026-06-15")
         got = listed(w, "UNDERPAID_VS_OWN_RATE")
-        want = {"CB0000520C017": [2800], "CB0000521C017": [2800], "CB0000530C017": [1800], "CB0000540C017": [3300]}
+        want = {"CB0000520C017": [2800], "CB0000521C017": [2800], "CB0000540C017": [3300]}
         assert {k: v for k, v in got.items() if k.startswith("CB00005")} == want, (kind, got)
+        assert (det.ema_counts.get("short_no_plan_price"), det.ema_counts.get("short_no_plan_price_cents")) == (1, 1800), dict(det.ema_counts)
         w.store.close()
 
 
@@ -90,18 +92,21 @@ def test_a_later_procedure_on_the_patient_at_half_what_its_plan_allowed_on_anoth
         w.store.close()
 
 
-def test_a_paid_line_at_its_plans_amount_keeps_the_rules_it_had(tmp_path):
-    """The rule is for lines on the patient only: two paid bills of the HMO class at $76.00 are held to the rules a paid
-    line always had (here the payer's rate, with too few plan lines for a schedule of the plan's own), so both stay listed."""
+@pytest.mark.parametrize("bills", [2, 3, 4])
+def test_paid_lines_of_a_plan_with_too_few_payments_are_counted_until_three_others_show_its_price(tmp_path, bills):
+    """The rule above is for lines on the patient only. Two or three paid bills of the HMO class at $76.00, the only ones of that plan:
+    nobody knows its price, so none is listed and the run counts them with their dollars (24 Dec 2026, remitwatch/plan_price.py). With
+    a fourth, three others show it for each: $76.00 is the plan's own price."""
     for kind in KINDS:
         (tmp_path / kind).mkdir()
         w = World(tmp_path / kind, kind)
         w.remit(many(100, 25, "99213", "156.00", "94.00"), "20260301")
         paid = [claim(i, sv("99213", "156.00", "76.00", "76.00", "1", "CAS*CO*45*80.00~", "20260302"), "156.00", "76.00",
-                      dos="20260302", cls="HMO") for i in (550, 551)]
+                      dos="20260302", cls="HMO") for i in range(550, 550 + bills)]
         w.remit(paid, "20260410")
-        w.run(today="2026-06-15")
+        det = w.run(today="2026-06-15")
         got = listed(w, "UNDERPAID_VS_OWN_RATE")
-        assert {k: v for k, v in got.items() if k.startswith("CB00005")} == {"CB0000550C017": [1800],
-                                                                            "CB0000551C017": [1800]}, (kind, got)
+        assert not [k for k in got if k.startswith("CB00005")], (kind, got)
+        by = "short_no_plan_price" if bills < 4 else "short_at_plan_price"
+        assert (det.ema_counts.get(by), det.ema_counts.get(by + "_cents")) == (bills, 1800 * bills), (by, dict(det.ema_counts))
         w.store.close()

@@ -121,11 +121,13 @@ def test_r1_a_pa_a_medicare_advantage_plan_moved_to_85_percent_is_paid_the_plans
 
 
 @pytest.mark.parametrize("kind", ["file", "compact"])
-def test_r1_control_the_same_lines_on_a_commercial_plan_stay_listed(tmp_path, kind):
-    """A commercial plan's PA/NP rate is its contract's, not Medicare's: the five lines stay short."""
+def test_r1_the_same_lines_on_a_commercial_plan_are_its_price_for_pas_too(tmp_path, kind):
+    """A commercial plan can bring the 85 percent in from one month to the next as well (24 Dec 2026, the hand read,
+    remitwatch/plan_price.py): its newest five lines are counted by that name, not listed."""
     w = _moved_world(tmp_path, kind, cfi="12")
-    w.run(today="2026-08-01")
-    assert sorted(_short(w)) == MOVED, _short(w)
+    det = w.run(today="2026-08-01")
+    assert _short(w) == {} or not _short(w), _short(w)
+    assert det.ema_counts.get("short_at_class_price") == len(MOVED), dict(det.ema_counts)
     w.store.close()
 
 

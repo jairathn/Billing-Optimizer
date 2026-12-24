@@ -156,7 +156,11 @@ claim for it was not found while it waits or its payer sends no ERA and the stor
 `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
 left for it, or a share the patient paid; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
 `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
-another bill (a bill made again); `payer_policy_open_lines`, a claim whose only open lines are codes the owner accepted as
+another bill (a bill made again); `837_paid_under_another_day`, a biopsy's pathology billed again under another service day
+and paid there, where the patient has that one biopsy on file; `sent_again_answered`, a claim EMA called rejected or not
+sent that went out again, or whose visit went out under a new claim number, and that a payer has answered since (until then
+it waits for that answer: `sent_again_waits`);
+`payer_policy_open_lines`, a claim whose only open lines are codes the owner accepted as
 the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
 `left_out_in_837_item`, `left_out_in_exports`, `left_out_answered_elsewhere`, `837_left_out_answered_elsewhere` and
 `837_left_out_under_newer_bill`, a claim whose lines a remittance left out, and the other `left_out_` counts, one whose
@@ -424,8 +428,10 @@ a payment its payer cut in part as bundled with another service of the day; a sh
 patient where a second payer on file sent no answer (a deductible, or a copay or a coinsurance as large as the price); and
 a payment Kentucky Medicaid took back less than 12 months after the service (version 6: the owner's answers of 22 Dec
 2026); a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to Medicaid's own
-usual price: version 7); and a service EMA wrote off by itself where the payer's allowed amount was counted once for each row
-EMA posted it in (the patient seemed to owe the difference: version 8). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+usual price: version 7); a service EMA wrote off by itself where the payer's allowed amount was counted once for each row
+EMA posted it in (the patient seemed to owe the difference: version 8); and a claim sent on time that no payer answered
+counted for as long as it can go again with proof of its first send (it was past its window before: version 9). Most were there
+before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
 the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
