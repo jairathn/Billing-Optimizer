@@ -322,7 +322,7 @@ index 5095a0b500703fca67ca6a9af132a5a87dcc7136..32ab409cac7eb7b26d24a8998027bb68
  dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
  
 diff --git a/plans/HANDOFF.md b/plans/HANDOFF.md
-index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..45a4028be1d2d313ef30c01c6805ad86e189dddd 100644
+index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..061d86223e8db59d72b016c6c3c00a3084adcf76 100644
 --- a/plans/HANDOFF.md
 +++ b/plans/HANDOFF.md
 @@ -5,7 +5,7 @@
@@ -330,16 +330,16 @@ index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..45a4028be1d2d313ef30c01c6805ad86
  plan, briefs and research.
  
 -Last updated: 23 Dec 2026, 17:30 UTC (the "Now" block: Ask answers better, and saving costs an analysis no step).
-+Last updated: 23 Dec 2026, 23:55 UTC (the "Now" block: the rest of the owner's list).
++Last updated: 23 Dec 2026, 23:50 UTC (the "Now" block: the rest of the owner's list).
  
  ## 00. Two sessions take turns (read this first, every time you resume)
  
-@@ -32,7 +32,152 @@
+@@ -32,7 +32,160 @@
    `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
    for the measure, takes about an hour more (`plans/tools/world3/README.md`).
  
 -### Now (23 Dec 2026, 17:30 UTC, session on `claude/epic-davinci-imb6tj`): Ask answers better, and nobody's saving costs an analysis a step
-+### Now (23 Dec 2026, 23:55 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the owner's list
++### Now (23 Dec 2026, 23:50 UTC, session on `claude/epic-davinci-imb6tj`): the rest of the owner's list
 +
 +**Start here.** The owner, 23 Dec: "Fix it all. Finish your to do list." The first half (the next block) is live since 17:15 UTC, as
 +`f2461d21`. This is the second half, one commit on top. It changes the lists: detection's rules are 2.15 and the weekly check's are version 7.
@@ -414,15 +414,16 @@ index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..45a4028be1d2d313ef30c01c6805ad86
 +- The last mends came after this measure. On a copy of the live store they changed one item: a payment of $29 that EMA's books already hold is no
 +  longer asked to be posted.
 +
-+**The checks:** the whole suite (28,700 tests) in the four environments on the code of this release. (The counts of the four runs.) On 3.11 with SQLite 3.40.0 the
-+433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. Two
-+independent readers went through the last fixes: what they proved is mended, each with a table of cases, and what they found and this release
-+leaves is named below. The parts of those last two rules were broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a
-+test now. 436 small worlds of one service paid two or three times, reversed and recouped, with every way of posting them in EMA, were run
-+through this code and through the code before it: nothing that was right before is wrong now, and 39 are right that were wrong. A whole analysis
-+on the private copy, started from the store the code before it had left: no failed step, nothing held, every self-check passed. The map worked
-+out again by the independent check: no new difference. Every page was opened on that copy, and each of Progress's five cards opened the
-+list of its own number. The docs tests and the privacy scans on the release tree: clean.
++**The checks:** the whole suite (28,732 tests) in the four environments on the code of this release. 3.13, 3.12 and the pinned libraries gave the
++same: 28,689 passed, 42 skipped, one expected failure, none failed. On 3.11 with SQLite 3.40.0 the 443 tests that make a store image cannot run,
++because that build has no `Connection.serialize`; each one's own failure was read. Two independent readers went through the last fixes: what they
++proved is mended, each with a table of cases, and what they found and this release leaves is named below. The parts of those last two rules were
++broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a test now. 990 small worlds of one service paid up to three
++times, reversed, recouped or withheld, with many ways of posting that in EMA, were run through this code and through the code before it: nothing
++that was right before is wrong now, and 59 are right that were wrong. A whole analysis on the private copy, started from the store the code
++before it had left: no failed step, nothing held, every self-check passed. The map worked out again by the independent check: no new difference.
++Every page was opened on that copy, and each of Progress's five cards opened the list of its own number. The docs tests and the privacy scans on
++the release tree: clean.
 +
 +**Known, and left:**
 +- *Refused shares.* A payer that answers "as if first" with OA-23, pays one of two lesions and refuses the other as a duplicate: no item for the
@@ -477,18 +478,25 @@ index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..45a4028be1d2d313ef30c01c6805ad86
 +  payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
 +  earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
 +  items for the one service (the first price and the new one).
++- *Credits.* Money a payer withheld on the very remittance that paid it (a PLB J1 or FB) and EMA never took off is not taken off a credit either:
++  `states.unposted_takebacks` reads WO and 72. Such a credit asks for a refund nobody is owed. One on the private copy ($36, Medicare): do not
++  send that refund. It was so before this release; the next one mends it.
 +- *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
 +  closed", and the filing date filter calls it closed, until the next analysis.
 +
 +**Next:**
-+- The practice's contract fee schedules, when the owner has them: until then the app shows what is paid, not what was agreed.
++- The rest of the insurer map, which the owner asked for on 23 Dec ("I'd just like the entire to do list to be done, including the insurer
++  map"): a place for the practice's contracts (a fee list, or a percent of Medicare's fee) with what is paid beside what was agreed; the owner's
++  own names for coded plans; alerts of a plan's price cut, price rise and first payments; the signs that a clinician is not set up with a plan;
++  the surgery center's own fees against Medicare's (from EMA's books: no remittance this app reads carries them); the older rate pages folded in.
++- With it: the credit named under "Known, and left", and `ema_lines.allowed`, which adds the allowed amount once for each posting of a line.
 +- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
 +
 +### Earlier on 23 Dec (17:15 UTC, same session): Ask answers better, and nobody's saving costs an analysis a step
  
  **Start here.** The insurer map (the next block) is live since 05:40 UTC, as `4e372682`. This is the small release after it, one commit on
  top. It changes no list, no amount and no state, and not the map's tables. /api/health says whether the server runs it. The next session reads
-@@ -195,7 +340,7 @@
+@@ -195,7 +348,7 @@
    answers in the tools it was asked 20 more: 15 right (9 of them could be clearer), 4 incomplete or misleading, 1 wrong. The second trial's
    answers are being written there; then come the four environments, the comparison on the private copy and the scans.
  - The owner's answer on the 11 bills left wholly to the patient's deductible with Medicaid as the second insurer (asked on 22 Dec; Claude
@@ -497,7 +505,7 @@ index 637d4f21e790c4b4a752a790b313eb74c3f97c6e..45a4028be1d2d313ef30c01c6805ad86
  - The practice's contract fee schedules, when the owner has them: until then the page shows what is paid, not what was agreed.
  - Payments of several units short of the usual amount, and payments a payer took back in part: both counted, on no list (the next block).
  - Detection for an insurer that never names the clinician (above).
-@@ -253,7 +398,7 @@
+@@ -253,7 +406,7 @@
  - *Second payers.* A CO-22 answer with service lines ("another payer pays first") reads as done, and the weekly check shows it. No item
    where the first payer answered on paper only, where EMA holds the claim under another company's name, or where the claim was entered
    again (the last two are counted). Medicaid as the second payer of a bill left wholly to the patient is counted, never listed: a

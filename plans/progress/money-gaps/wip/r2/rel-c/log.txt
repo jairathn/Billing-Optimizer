@@ -1,0 +1,12 @@
+ad12dea3f2c33e35f1f6296d94b00546fdb83768 8068cf0632cf84060680e8d414e052336b808e30
+The rest of the insurer map: the contracts' shapes, and a place for each part's file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8068cf0632cf84060680e8d414e052336b808e30 f793d08c5873f3598cb5a2f6382fca2880ce5ff0
+The rest of the insurer map, its frame: places for the map's other pages and parts, plans' own names, Medicare's fee by year [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

@@ -1,0 +1,1964 @@
+diff --git a/README.md b/README.md
+index fc37dc1b0c87e2869790b5628c55021787d92330..07e44e95db4ae4ef5dc0417a1878a5e430b55f59 100644
+--- a/README.md
++++ b/README.md
+@@ -200,6 +200,12 @@
+   ratebook.py     the Rates tab's rate book: allowed and collected per unit by code, payer and plan, the gap's reason, every line reconciled
+   insurer_map.py  what every insurer and plan pays for each code: the tables behind the Insurers page, made after an analysis on the server, and the limits and words all its parts share
+   insurer_map_read.py the insurer map's readers: every figure of the Insurers page, its meeting sheet and Ask
++  insurer_moves.py a part of the map: prices that moved inside the last months, and plans that began to pay
++  insurer_signs.py a part of the map: the signs that a clinician is not set up with a plan
++  insurer_center.py a part of the map: the surgery center's own fees, from EMA's books
++  insurer_names.py the practice's own names for plans: a person's word, kept apart from the map and through every analysis
++  contracts.py    the practice's contracts with insurers: the prices agreed, read from a file or given as a percent of Medicare's fee, and whether each payment was what was agreed
++  api_contracts.py the endpoints of the contracts on the Insurers page
+   activity.py     what each clinician did: who rendered each visit, patients per clinic day, panels, levels, allowed per patient
+   calculator.py   the collections calculator's figures, and the ASC final rule view's (asc_rule)
+   pfs.py          global periods and multiple-procedure indicators from CMS's physician fee schedule file (generated)
+@@ -240,7 +246,7 @@
+   ask_collections.py Ask's tool for the Results tab's Collections panel: the practice's collections and its A/R by age
+   ask_insurers.py Ask's tool for the Insurers page: what each plan pays, on how many payments, and whether that is under Medicare's fee, who pays the least for a code, the insurer to start with, what changed since the year before, what each clinician is paid at each office and the payments behind a price; and the same views as a document's tables, the meeting sheet's half for the insurer included
+   ask_pages.py    Ask's tool for the pages no other tool reads: the Progress tab, the Data tab's What is loaded, EMA panels and missing remittance weeks, the Faxes page's appeal-everything batch, Listed by mistake, the team's week, the visit notes appeals wait for, and the Calculator with Medicare's ASC rates
+-  static/         dashboard (index.html, today.js, desk.js, features.js, claim.js, faxes.js, providers.js, chat.js for Ask, rates.js for the Rates tab, insurers.js for the Insurers page, results.js for the Results tab, data.js for the Data tab, ops.js for its panels of what runs by itself, policy.js for the owner's write-off policy page, calc*.js, lab*.js, asc*.js), the setup checklist (setup.html), the Upload page (upload.html, upload.js), the shell all three share (shell.js: the places, the health pill, the theme, Search and go to) and the big-change banner all three show (swing.js); one stylesheet (rw.css), the Inter font (fonts/), the icon sprite (icons.svg) and the brand mark (brand/), all described in docs/DESIGN.md; no build step
++  static/         dashboard (index.html, today.js, desk.js, features.js, claim.js, faxes.js, providers.js, chat.js for Ask, rates.js for the Rates tab, insurers.js for the Insurers page with insurer_moves.js, insurer_signs.js, insurer_center.js and contracts.js for its other pages, results.js for the Results tab, data.js for the Data tab, ops.js for its panels of what runs by itself, policy.js for the owner's write-off policy page, calc*.js, lab*.js, asc*.js), the setup checklist (setup.html), the Upload page (upload.html, upload.js), the shell all three share (shell.js: the places, the health pill, the theme, Search and go to) and the big-change banner all three show (swing.js); one stylesheet (rw.css), the Inter font (fonts/), the icon sprite (icons.svg) and the brand mark (brand/), all described in docs/DESIGN.md; no build step
+   cli.py          cycle | weekly | sync | ingest-835 | ingest-ema | link | detect | activity | alerts | ema-reports | stats | serve | oauth | modmed-key | modmed-check | prepare-appeals | send-appeals | fax-cycle | import-cloud | compare-cloud | accept-store | backup | diagnose | self-audit | archive | archive-restore
+ api/index.py      Vercel entry point
+ vercel.json       one function behind every address, one daily schedule (the fax line at 15:43 UTC); no analysis runs there on a schedule
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index 97125baf374393eff351f0e829a87b541c75c85d..c5e44fcc421684c0c1980999e4535c940da4d533 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -8437,3 +8437,6 @@
+ app.include_router(api_chat.router)
+ from . import api_insurers  # noqa: E402  (the Insurers page: what each insurer and plan pays, remitwatch/insurer_map_read.py)
+ app.include_router(api_insurers.router)
++
++from . import api_contracts  # noqa: E402  (its contracts: the prices agreed with an insurer, remitwatch/contracts.py)
++app.include_router(api_contracts.router)
+diff --git a/remitwatch/api_contracts.py b/remitwatch/api_contracts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..be838f3c9a0db044c3393ccbb63426e311cde785
+--- /dev/null
++++ b/remitwatch/api_contracts.py
+@@ -0,0 +1,22 @@
++"""
++The contracts of the Insurers page (remitwatch.contracts works them out; this is the part a browser talks to).
++
++    GET  /api/insurers/contracts          every contract on file, and whom one can be for
++    GET  /api/insurers/contract           one contract, code by code: contract
++    POST /api/insurers/contracts/read     what a file or pasted text holds; nothing is saved: a form with about, and file or text
++    POST /api/insurers/contracts/save     the same form: saves a draft
++    POST /api/insurers/contracts/confirm  use this contract: {contract}
++    POST /api/insurers/contracts/end      its last day: {contract, day}
++    POST /api/insurers/contracts/remove   takes it away: {contract}
++
++`about` is JSON: {target: {insurer_id, lob, list_id or plan_id where it is for one}, kind, name, starts, ends, pa_np_pct, note; for a
++percent pct, medicare_year, except; for a file sheet and columns: {what a column is: its number}}.
++
++Every route needs the sign-in and the owner's password; every change the header of the pages (api.require_xhr). No refusal repeats what
++was sent.
++"""
++from __future__ import annotations
++
++from fastapi import APIRouter
++
++router = APIRouter()
+diff --git a/remitwatch/api_insurers.py b/remitwatch/api_insurers.py
+index 90be79277d2f560dc6e59bc0fcbd7599f6cea841..b187abc990659bf0290b42d45fd40ea86a40ffb3 100644
+--- a/remitwatch/api_insurers.py
++++ b/remitwatch/api_insurers.py
+@@ -7,6 +7,7 @@
+     GET  /api/insurers/who     what each clinician is paid for a code at each office: plan, code, part, place, year
+     GET  /api/insurers/lines   the lines behind a price: plan, code, part, place, clinician, year, amount, who, office, page
+     GET  /api/insurers/sheet   the sheet to take to a meeting: plan or insurer
++    POST /api/insurers/name    the practice's own name for a plan: {plan, name}, an empty name to take it away
+ 
+ What a request may hold, and every field of an answer, is written above insurer_map.SHAPES. Every route needs the sign-in and the
+ owner's password (api.require_owner, the Providers tab's rule). On the serverless site, and until a map is made, the answer is a 200
+@@ -21,11 +22,11 @@
+ import threading
+ from typing import Callable, Optional
+ 
+-from fastapi import APIRouter, Depends, HTTPException, Request
++from fastapi import APIRouter, Body, Depends, HTTPException, Request
+ from fastapi.responses import JSONResponse
+ from fastapi.security import HTTPBasic, HTTPBasicCredentials
+ 
+-from . import insurer_map as im, insurer_map_read as read, runtime
++from . import insurer_map as im, insurer_map_read as read, insurer_names, runtime
+ 
+ router = APIRouter()
+ _security = HTTPBasic(auto_error=False)
+@@ -48,6 +49,32 @@
+     return _api().require_owner(request, credentials)
+ 
+ 
++def _xhr(request: Request) -> None:
++    """Every change carries the header a form on another site cannot set."""
++    _api().require_xhr(request)
++
++
++def changed(save: Callable) -> JSONResponse:
++    """What a person changes on these pages, in one transaction of the store: `save` is given the connection and answers the body. It says why
++    it does not save with insurer_names.CannotSave, whose sentence the page shows, and with LookupError where the plan is not on file."""
++    if runtime.serverless():
++        raise HTTPException(409, read.head(None)["message"])
++    conn = _api().db()
++    try:
++        conn.execute("BEGIN IMMEDIATE")
++        body = save(conn)
++        conn.commit()
++        return JSONResponse(body)
++    except insurer_names.CannotSave as exc:
++        raise HTTPException(400, str(exc)) from None
++    except LookupError:
++        raise HTTPException(404, im.UNKNOWN_PLAN) from None
++    finally:
++        if conn.in_transaction:
++            conn.rollback()
++        conn.close()
++
++
+ def _asked(request: Request, needs: str, takes: str) -> dict:
+     """The values of the address that this request must hold and may hold, by the readers' names for them. Any other is left aside."""
+     out: dict = {}
+@@ -114,3 +141,12 @@
+ @router.get("/api/insurers/sheet")
+ def insurer_sheet(request: Request, _: str = Depends(_owner)):
+     return _answer(request, read.sheet_answer, "insurer" if "insurer" in request.query_params else "plan")
++
++
++# ----------------------------------------------------------------- the map's other pages (insurer_map.BESIDE; api_contracts.py has the contracts)
++
++
++# ------------------------------------------------------------------------------------------------------------------ what a person changes
++@router.post("/api/insurers/name", dependencies=[Depends(_xhr)])
++def insurer_name(body: dict = Body(...), user: str = Depends(_owner)):
++    return changed(lambda conn: insurer_names.save(conn, str(body.get("plan") or ""), body.get("name"), user))
+diff --git a/remitwatch/contracts.py b/remitwatch/contracts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..07ecada19a6df96c625d398c5aff194dd3a53df6
+--- /dev/null
++++ b/remitwatch/contracts.py
+@@ -0,0 +1,163 @@
++"""The practice's contracts with insurers: the prices agreed, and whether each payment was what was agreed.
++
++A person gives a contract as a file of fees or as a percent of Medicare's fee, says whom it is for and from which day, sees how it fits
++what was paid, and says "use this contract". Only then do the pages compare with it. It is a person's work: its tables are no part of
++the map (insurer_map.TABLES), no analysis touches them, and they are on the server's store only. Rules alone read a file; no
++fee is ever guessed from a near code or a near year.
++"""
++from __future__ import annotations
++
++import sqlite3
++
++from . import insurer_map as im
++
++TABLES = ("contract_schedules", "contract_fees")
++DDL = (
++    """CREATE TABLE IF NOT EXISTS contract_schedules (      -- one row a contract, kept when it is taken away
++        contract_id TEXT PRIMARY KEY,                        -- 12 hex characters, random
++        name TEXT, scope TEXT, scope_id TEXT, scope_name TEXT,   -- for one plan: insurer_map.plan_key; one price list: its list_id; else ''
++        insurer TEXT, lob TEXT, kind TEXT, starts TEXT, ends TEXT,   -- ends '': no last day
++        terms TEXT,                                          -- JSON: pa_np_pct; for a percent: pct, medicare_year ('' each year's own), except
++        source TEXT, note TEXT, saved_by TEXT, saved_at TEXT, used_by TEXT, used_at TEXT,      -- used_at NULL: a draft, compared with nowhere
++        removed_by TEXT, removed_at TEXT)""",
++    """CREATE TABLE IF NOT EXISTS contract_fees (           -- a file's fees, for one unit; place '': the same everywhere
++        contract_id TEXT, code TEXT, part TEXT, place TEXT, cents INTEGER, PRIMARY KEY (contract_id, code, part, place)) WITHOUT ROWID""",
++)
++SCOPES = ("plan", "list", "insurer")        # the most particular first: its word counts first, and a code it has no fee for falls to the next
++KINDS = ("fees", "percent")
++STATES = ("draft", "ahead", "now", "past")  # not in use yet; in use, its first day still to come; in use now; its last day is past
++COLUMNS = ("code", "modifier", "office", "facility", "every", "none")       # what a column of a file can be ('every': one fee for every place)
++
++_SHAPES = """
++Contract: the prices the practice agreed with an insurer, as a person saved them
++  contract_id         id
++  name                text        what the person calls it
++  scope               scope       what it is for: one plan, one price list, or every plan of an insurer's line of business
++  scope_words         text        the plan's name, the price list's, or "every Anthem commercial plan"
++  insurer             text
++  lob                 lob
++  plan_id             id?         for one plan: the plan on file it is for; null where none is it any more
++  list_id             id?         for one price list: likewise
++  plans_n             count       the plans on file it is for now; 0: none any more, so it compares nothing
++  contract_kind       contract_kind   fees: a list of fees; percent: a percent of Medicare's fee
++  prices_words        text        "312 fees", "110% of Medicare's fee of the year of service", "115% of Medicare's 2026 fee"
++  fees_n              count       0 for a percent
++  pct                 number?     for a percent: 110 for 110%
++  medicare_year       year?       for a percent: the year whose fee it is of; null for that of each year of service
++  pa_np_pct           number      what a PA or NP is paid of it: 85 for 85%
++  except              [Except]    for a percent: codes with a percent of their own
++  starts              day
++  ends                day?        its last day; null without one
++  contract_state      contract_state   draft, ahead, now, past
++  source              text?       the file's name
++  note                text?
++  saved_by            text
++  saved_at            time
++  used_by             text?       who said "use this contract"
++  used_at             time?
++  check               ContractCheck?  null while no payment for a service inside its dates can be compared
++Except
++  codes               text        as they were typed: "11102-11107, 88305"
++  pct                 number
++ContractCheck: the payments a price is read on (full price, one unit's allowed amount known), for services inside the dates, of codes the
++    contract has a fee for, each against that fee or the practice's own charge where it is lower. A draft: as if it were the only one
++  from                day         the first and the last day of service among them
++  to                  day
++  lines               count       at_n, under_n and over_n add up to it
++  at_n                count       as agreed: within 1 percent (insurer_map.SAME_PRICE)
++  under_n             count
++  over_n              count
++  short_cents         cents       what those under it are short, for all their units
++  over_cents          cents       what those over it are above it
++  codes               count       the codes of those payments
++  without_codes       count       codes the same plans paid in those days that it has no fee for
++  without_cents       cents       what those were allowed
++ContractsAnswer + Answer: /api/insurers/contracts
++  contracts           [Contract]  in use now, then ahead, drafts, past; within each by insurer and name
++  removed_n           count       taken away since: kept, compared with nowhere
++  targets             [Target]    whom a contract can be for, the insurer allowed the most first
++  medicare_years      [year]      the years whose Medicare fees are on file, for a percent of one year's fee
++Target: an insurer's line of business
++  insurer_id          id
++  insurer             text
++  lob                 lob
++  name                text        "Anthem commercial"
++  lists               [TargetList]
++  plans               [PlanName]
++TargetList: a price list its plans share
++  list_id             id
++  name                text
++  plans_n             count
++ContractAnswer + Answer: /api/insurers/contract
++  contract            Contract
++  rows                [ContractRow]   the most short first, then the most lines
++  without             [WithoutFee]    what it has no fee for, the most allowed first: WITHOUT_MAX at most
++  without_n           count       all of them
++  others              [ContractName]  the other contracts in use whose dates and plans meet this one's
++ContractRow + Service: the payments for one way of billing a code, against the contract
++  fee_cents           cents       for one unit, for the newest of those services
++  usual_cents         cents       the amount most of them were allowed for one unit (of two as common, the higher)
++  lines               count       at_n, under_n and over_n add up to it
++  at_n                count
++  under_n             count
++  over_n              count
++  short_cents         cents
++  over_cents          cents
++  plans               [PlanName]  whose payments they are, the most lines first
++WithoutFee + Service
++  lines               count
++  allowed_cents       cents
++ContractName
++  contract_id         id
++  name                text
++  first               flag        whether its word counts before this one's, where both have a fee
++PlanContract: a contract that is for a plan, on the plan's page (PlanAnswer.contracts)
++  contract_id         id
++  name                text
++  scope               scope
++  scope_words         text
++  prices_words        text
++  starts              day
++  ends                day?
++  contract_state      contract_state   ahead, now or past: a draft is on no other page
++  check               ContractCheck?  of this plan's payments alone
++ReadAnswer: what a file or pasted text holds. Nothing is saved
++  source              text?       the file's name
++  sheets              [text]      a workbook's sheets, in their order; [] for anything else
++  sheet               text?       the one that was read
++  columns             [FileColumn]
++  rows_n              count       the rows with anything in them, the heading not counted: fees_rows and the rows left out add up to it
++  fees_rows           count       rows that give a fee
++  fees_n              count       the fees they give (a row with an office fee and a facility fee gives two)
++  fees                [FeeRow]    the first ten, as they would be saved
++  left                [LeftOut]   the rows that give none, by reason, the most first
++  covers              Covers?     null until the person has said whom the contract is for
++FileColumn
++  n                   count       from 0
++  head                text        its heading; "Column 3" where it has none
++  samples             [text]      its first three values
++  column              column      what it was read as: what the person said, else what its heading and values say
++FeeRow
++  code                text
++  part                part
++  place               fee_place
++  cents               cents
++LeftOut
++  why                 text        a sentence
++  n                   count
++  rows                [count]     the first five, as the file numbers its rows, from 1
++Covers: of the codes those plans paid at a full price in the months of the map
++  codes               count
++  with_fee            count
++  without             [text]      the codes with no fee, the most allowed first: 20 at most
++SavedAnswer: what every change answers
++  contract_id         id
++"""
++SHAPES = {**im.SHAPES, **im.read_shapes(_SHAPES, im.SHAPES)}
++CHOICES = {**im.CHOICES, "scope": SCOPES, "contract_kind": KINDS, "contract_state": STATES, "column": COLUMNS, "fee_place": ("", "office", "facility")}
++ANSWERS = {"/api/insurers/contracts": "ContractsAnswer", "/api/insurers/contract": "ContractAnswer"}
++
++
++def ensure_schema(conn: sqlite3.Connection) -> None:
++    for ddl in DDL:
++        conn.execute(ddl)
+diff --git a/remitwatch/insurer_center.py b/remitwatch/insurer_center.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9fe07b84afcc7ee1b33e290d54a4eac186caffe1
+--- /dev/null
++++ b/remitwatch/insurer_center.py
+@@ -0,0 +1,10 @@
++"""The surgery center's own fees, from EMA's books: a part of the insurer map (insurer_map.BESIDE)."""
++from __future__ import annotations
++
++TABLES: tuple[str, ...] = ()
++DDL: tuple[str, ...] = ()
++
++
++def work(build) -> dict[str, list[tuple]]:
++    """{table: its rows} of one build (insurer_map._Build)."""
++    return {}
+diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
+index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..6c2e2fd6bc0a0022280a0a9ba39e3573595c5122 100644
+--- a/remitwatch/insurer_map.py
++++ b/remitwatch/insurer_map.py
+@@ -9,11 +9,14 @@
+ 
+ This file is what the parts of the feature agree on: the tables, the numbers more than one part needs, the ids an address may
+ hold, whether the map is there (info) or has to be made (stale), and every field of every answer (SHAPES), written down once.
++Three parts have files of their own, which make their tables in the same build (BESIDE). What a person says of a plan is no part of
++the map and outlives every build: a contract's fees (contracts.py) and a plan's own name (insurer_names.py).
+ """
+ from __future__ import annotations
+ 
+ import hashlib
+ import hmac
++import importlib
+ import json
+ import re
+ import secrets
+@@ -31,7 +34,7 @@
+                      _rate_line_keys, bill_of, component_of, feed_date, full_rate, is_surgical, professional_service,
+                      read_rate, real_day)
+ 
+-VERSION = "2"                   # bump when the tables or the way they are filled change: the next analysis makes them again
++VERSION = "3"                   # bump when the tables or the way they are filled change: the next analysis makes them again
+ INFO_KEY, ERROR_KEY, KEY_KEY = "imap:info", "imap:error", "imap:key"        # rows of the meta table
+ STEP = "insurer_map"            # the build's name in the run's log
+ STEP_SECONDS = 60               # the build stops itself past this and keeps the last tables: it may never hold up a cycle...
+@@ -102,10 +105,15 @@
+          "insurer": "Small plans of {insurer}", "all": "Small insurers"}
+ NO_PLAN, TOO_SMALL = "", "Plans too small to name"
+ NEGOTIABLE = ("yes", "rarely", "no")            # calculator._negotiable's answers
+-AGAINST = ("medicare", "others", "plan")        # what a price is compared with: ?against=
++AGAINST = ("medicare", "others", "plan", "contract")        # what a price is compared with: ?against=
+ SHOW = {"negotiable": "Insurers you can negotiate with", "government": "Prices set by the government", "all": "All insurers"}
+ ITEM_SIGNALS = RATE_SIGNALS                     # the open short payments beside a plan
+ CONTRACT_SIGNALS = ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE")      # the contract questions, listed under their price list
++# The parts of the map with a file of their own: prices that moved and plans that are new (insurer_moves), the signs that a clinician is
++# not set up with a plan (insurer_signs), and the surgery center's own fees (insurer_center). Each has TABLES, DDL and work(build), which
++# answers {table: its rows}. A part that fails leaves its tables empty and its error's type in Info.parts, so that its page can say so:
++# the rest of the map is saved all the same
++BESIDE = ("insurer_moves", "insurer_signs", "insurer_center")
+ 
+ # --------------------------------------------------------------------------------------------------- the sentences of an answer
+ NOT_BUILT = "The insurer map is made by the next analysis. Press Sync and analyse now on the Data tab."
+@@ -140,7 +148,8 @@
+         list_id TEXT,               -- NULL for a fold across price lists, and in a payer group of many companies
+         fold TEXT, folded INTEGER,  -- a key of FOLDS, and how many plans it holds
+         patients INTEGER,           -- with a line in the months; with none there, on any line on file
+-        first_month TEXT, last_month TEXT)          -- of its payments""",
++        first_month TEXT, last_month TEXT,          -- of its payments
++        plan_key TEXT)              -- NULL for a fold. The plan whatever price list it is on: what a person says of it goes by this""",
+     """CREATE TABLE IF NOT EXISTS imap_uses (             -- one row a plan (or NO_PLAN) and use: every line on file, once
+         plan_id TEXT, use TEXT, lines INTEGER, paid_cents INTEGER,
+         year_lines INTEGER, year_charge_cents INTEGER, year_allowed_cents INTEGER, year_paid_cents INTEGER,
+@@ -171,12 +180,16 @@
+         -- 1: fewer than MIN_PATIENTS behind the row (as imap_plans.patients counts), or behind the payments its price was read on (the
+         -- plan's own; the list's: every plan's on it, to that type of clinician, that year), so it stays on the screen
+         few_patients INTEGER,
++        -- JSON, {year: cents}: Medicare's published fee for one unit in every year there is one for here, a physician's on a PA's row too,
++        -- by the same states ({} where none is published). A contract can go by another year's fee than the price's
++        medicare_years TEXT,
+         UNIQUE (plan_id, code, part, place, clinician))""",
+     "CREATE INDEX IF NOT EXISTS ix_imap_cells_code ON imap_cells (code, place, clinician)",
+     """CREATE TABLE IF NOT EXISTS imap_lines (            -- every line a price is read on or that makes the year, LINES_MONTHS of them
+         cell_id INTEGER, year TEXT, per_cents INTEGER, line_key TEXT,       -- year: of service; per_cents: allowed for one unit
+         priced INTEGER,             -- 1: a price is read on it
+         npi TEXT, office_id INTEGER,       -- NULL unless a person's; NULL where the office is not known
++        day TEXT, units INTEGER, charge_cents INTEGER,     -- of service, and the whole line's: here also once the archive has the line itself
+         PRIMARY KEY (cell_id, year, per_cents, line_key)) WITHOUT ROWID""",
+     "CREATE TABLE IF NOT EXISTS imap_offices (office_id INTEGER PRIMARY KEY, name TEXT, state TEXT)",
+     """CREATE TABLE IF NOT EXISTS imap_items (            -- the rate items, each on one plan, and the contract questions
+@@ -195,16 +208,22 @@
+     return got if isinstance(got, dict) else {}
+ 
+ 
++def beside() -> dict:
++    """{name: module} of BESIDE. (Imported here: each of them reads this file.)"""
++    return {name: importlib.import_module(f"{__package__}.{name}") for name in BESIDE}
++
++
+ def ensure_schema(conn: sqlite3.Connection) -> bool:
+-    """Makes the tables where they are missing, on the server's store only; tables another version filled go first, since
++    """Makes the tables where they are missing, its parts' too, on the server's store only; tables another version filled go first, since
+     their columns may be other ones. True when the tables are there. It neither commits nor ends the caller's transaction."""
+     if runtime.serverless():
+         return False
+     conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
++    of = beside().values()
+     if _meta(conn, INFO_KEY).get("version") not in (None, VERSION):
+-        for t in TABLES:
++        for t in (*TABLES, *(t for part in of for t in part.TABLES)):
+             conn.execute(f"DROP TABLE IF EXISTS {t}")
+-    for statement in DDL:
++    for statement in (*DDL, *(statement for part in of for statement in part.DDL)):
+         conn.execute(statement)
+     return True
+ 
+@@ -216,6 +235,11 @@
+     return got if got.get("version") == VERSION else {}
+ 
+ 
++def part_failed(made: dict, part: str) -> str:
++    """The error's type where the newest build could not make a part (BESIDE) of the map `made` (info), else ''."""
++    return (made.get("parts") or {}).get(part, "")
++
++
+ def last_error(conn: sqlite3.Connection) -> dict:
+     """What the last try recorded where it failed, or the note a try makes when it begins (the shape Failed); {} after a good
+     one, which removes it."""
+@@ -279,6 +303,13 @@
+     return keyed_id(key, "plan", insurer, lob, ptype, product, rate_group, fold)
+ 
+ 
++def plan_key(key: bytes, insurer: str, lob: str, ptype: str | None, product: str | None, base: str, employer: str | None = None) -> str:
++    """A plan whatever price list it is on (imap_plans.plan_key): plan_id moves when detection reads its prices apart from its payer's, and
++    what a person said of the plan has to stay with it. `base`: the payer whose list it is or was read apart from; `employer`: the label of
++    the group whose own prices make the plan, None for any other."""
++    return keyed_id(key, "plan_key", insurer, lob, ptype, product, base, employer)
++
++
+ # ------------------------------------------------------------------------------------------------------------- shared rules
+ def code_alone(code: str | None) -> str:
+     """A code without its modifiers: some insurers send them in the same field, "J3301 JZ"."""
+@@ -433,6 +464,7 @@
+         self._code_rows()
+         self._items()
+         self._check()
++        self._make_parts()
+         self._write()
+         return {"lines": len(self.lines), "plans": len(self.rows), "cells": len(self.cells), "price_lists": len(self.lists),
+                 "read_again": len(self.read_again), "questions_without_a_list": self.questions_left,
+@@ -961,7 +993,7 @@
+             row.in_rows = [a + b for a, b in zip(row.in_rows, figures)]
+             _n, charged, allowed, *paid = figures
+             older = sum(self._cents(lines[i])[1] for i in money if lines[i].year < year) if year else 0
+-            fees = self._medicare(row, code, part, place, kind, year, money or behind) if year else (None,) * 4
++            *fees, by_year = self._medicare(row, code, part, place, kind, year, money or behind) if year else (None,) * 5
+             # enough people behind the row are not enough: one of them can have made all the payments its price was read on, and then
+             # the price is what one person was paid for. Those payments are the plan's own, or its price list's
+             patients = {self.who[i] for i in behind if self._in_year(lines[i])} - {0} or {self.who[i] for i in behind} - {0}
+@@ -972,7 +1004,7 @@
+             self.cells.append((
+                 len(self.behind), row.plan_id, code, part, place, kind, group_of(code), len(money), sum(self._units(lines[i]) for i in money),
+                 charged, allowed, older, *paid, year, now.cents, now.source, now.lines, round(now.share, 4) if now.share else None,
+-                now.listed if year else None, last, before.listed if before else None, *fees, int(few)))
++                now.listed if year else None, last, before.listed if before else None, *fees, int(few), json.dumps(by_year or {})))
+ 
+     def _units(self, l) -> int:
+         """The units a line's payment pays, by detection, whole: a count no service has is a misread one and counts once, as
+@@ -993,12 +1025,13 @@
+         return Counter(st for l in lines if (st := self.det._fee_state(l, l.payer_group, l.rate_base)) in STATE_NAMES)
+ 
+     def _medicare(self, row: _Row, code: str, part: str, place: str, kind: str, year: str, numbers: list[int]) -> tuple:
+-        """Medicare's fee for one unit in a price's year, the year before and the year after, and where it is from. Each state's
+-        own, by how many of the row's lines were seen there. A line no one places takes the mix of the others: the row's,
+-        its plan's where the row has none, the practice's where the plan has none. Where no fee is published (a part of a
+-        service, some codes, a year before the table begins), what Medicare paid the practice for it (det.medicare_yard)."""
++        """Medicare's fee for one unit in a price's year, the year before and the year after, where it is from, and every year's published
++        one for a physician ({year: cents}: imap_cells.medicare_years). Each state's own, by how many of the row's lines were seen there. A
++        line no one places takes the mix of the others: the row's, its plan's where the row has none, the practice's where the plan has
++        none. Where no fee is published (a part of a service, some codes, a year before the table begins), what Medicare paid the practice
++        for it (det.medicare_yard)."""
+         if place == "center":
+-            return (None,) * 4
++            return (None,) * 5
+         seen = self._states(numbers)
+         for key, of in ((row.plan_id, [row]), (NO_PLAN, self.rows)):
+             if not seen:
+@@ -1009,11 +1042,12 @@
+         def cut(cents: int) -> int:
+             return rounded(cents * round(100 * PA_NP_SHARE), 100) if kind == "pa_np" else cents
+ 
+-        def published(y: str) -> int | None:
++        def published(y: str, cut=cut) -> int | None:
+             fees = {st: mpfs.medicare_amount(y, st, code, facility=place == "facility") for st in seen}
+             if part or not seen or not all(fees.values()):
+                 return None
+             return rounded(sum(n * cut(fees[st]) for st, n in seen.items()), sum(seen.values()))
++        by_year = {y: fee for y in mpfs.MPFS_YEARS if (fee := published(y, cut=int))}
+ 
+         def paid(y: str) -> int | None:
+             cents = self.det.medicare_yard.get((y, code, place, part))
+@@ -1021,8 +1055,8 @@
+         for source, fee in (("published", published), ("paid", paid)):
+             now = fee(year)
+             if now:
+-                return now, fee(_year_before(year)), published(f"{int(year) + 1:04d}") if source == "published" else None, source
+-        return (None,) * 4
++                return now, fee(_year_before(year)), published(f"{int(year) + 1:04d}") if source == "published" else None, source, by_year
++        return *(None,) * 4, by_year
+ 
+     # ---------------------------------------------------------------------------------------------------- the items and the checks
+     def _items(self) -> None:
+@@ -1104,10 +1138,30 @@
+                                         WHERE group_code = 'PR' AND line_key IN (SELECT l.line_key {where})""", months).fetchone()[0]
+         return n, *cents, patient
+ 
++    def _make_parts(self) -> None:
++        """What the parts with a file of their own (BESIDE) make of this build: {table: its rows}, each whole before anything is written. One
++        that fails costs only itself."""
++        self.part_rows: dict[str, list[tuple]] = {}
++        self.parts: dict[str, str] = {}
++        for name, part in beside().items():
++            self._look()
++            try:
++                made = {table: list(rows) for table, rows in part.work(self).items()}
++                if not set(made) <= set(part.TABLES):
++                    raise WrongTotal(f"{name} filled a table that is not its own")
++                failed = ""
++            except TooSlow:
++                raise
++            except Exception as exc:
++                runlog.caught(exc, f"{STEP}.{name}")
++                made, failed = {}, type(exc).__name__
++            self.part_rows |= {table: made.get(table, []) for table in part.TABLES}
++            self.parts[name] = failed
++
+     # ----------------------------------------------------------------------------------------------------------------- the writing
+     def _plan_rows(self) -> Iterator[tuple]:
+         for row in self.rows:
+-            product = self.face[row.plans[0]]
++            product, stays = self.face[row.plans[0]], None
+             insurer, lob = product.family if row.fold != "all" else None, product.lob if row.fold in ("", "list", "lob") else None
+             # an insurer's small plans of several lines of business are of one kind where all of them are: "Raise the rates" goes by it
+             kinds = {insurer_key.KIND_OF_LOB.get(self.face[p].lob) for p in row.plans} if insurer else set()
+@@ -1118,12 +1172,13 @@
+                 key = self._split_key(product, row.plans[0][4])
+                 p = product._replace(filed_as=None, employer_label=product.employer_label if key and key[0] == "g" else None)
+                 name, short = insurer_key.display_label(p, self.salt), insurer_key.display_label(p, short=True)
++                stays = plan_key(self.key, *row.plans[0][:4], self.det._split_group(row.plans[0][4])[0], p.employer_label)
+             names = sorted((-len(who), said) for said, who in row.names.items() if said and len(who) >= MIN_PATIENTS)
+             months = sorted(row.months & self.paid_months)
+             yield (row.plan_id, insurer_id(self.key, insurer) if insurer else None, insurer or FOLDS["all"], lob, kinds.pop() if len(kinds) == 1 else None,
+                    max(sorted(row.can), key=row.can.get), None if row.fold else product.ptype, name, short,
+                    json.dumps([said for _n, said in names[:PAYER_NAMES_MAX]]), self.lists.get(row.group), row.fold,
+-                   len(row.plans) if row.fold else 0, row.patients, *((months[0], months[-1]) if months else (None, None)))
++                   len(row.plans) if row.fold else 0, row.patients, *((months[0], months[-1]) if months else (None, None)), stays)
+ 
+     def _line_rows(self) -> Iterator[tuple]:
+         """imap_lines in the order of its key, which is the order the table is kept in. The offices are numbered on the way."""
+@@ -1136,7 +1191,7 @@
+                 office = det.claim_location.get(l.patient_control_number or "")
+                 yield (cell, year, per, key, int(priced and self.per_of[i] > 0),
+                        l.rendering_provider_npi if l.rendering_provider_npi in self.persons else self.sent.get(key),
+-                       self.offices.setdefault(office, len(self.offices) + 1) if office else None)
++                       self.offices.setdefault(office, len(self.offices) + 1) if office else None, l.service_date, self._units(l), l.charge_cents)
+ 
+     def _write(self) -> None:
+         """Replaces every table and the build's own record in one transaction: a reader sees the last map or this one, whole."""
+@@ -1158,12 +1213,14 @@
+         det._office_state({})
+         fill("imap_offices", ((n, name, det._day_state[1].get(name)) for name, n in self.offices.items()))
+         fill("imap_items", self.items)
++        for table, rows in self.part_rows.items():
++            fill(table, rows)
+         _record(conn, INFO_KEY, {
+             "version": VERSION, "detect_version": DETECT_VERSION, "run_id": det.run_id, "built_at": _now(), "months": self.months,
+             "price_year": self.years[0] if self.years else None, "newest_payment": self.newest_payment, "lines": self.stand[0],
+             "paid_cents": self.stand[1], "copies_lines": self.copies[0], "copies_paid_cents": self.copies[1],
+             "claims_beyond_n": self.beyond[1], "claims_beyond_cents": self.beyond[0], "plans": len(self.rows), "cells": len(self.cells),
+-            "checks": self.checks, "seconds": round(time.monotonic() - self.started)})
++            "checks": self.checks, "parts": self.parts, "seconds": round(time.monotonic() - self.started)})
+         conn.execute("DELETE FROM meta WHERE key = ?", (ERROR_KEY,))
+         conn.commit()
+ 
+@@ -1184,7 +1241,7 @@
+ # What is left out: against is medicare, pct 100, show negotiable, part '', place office, year the price's own (the newest where
+ # types of clinician differ), page 1. Code without a clinician, a place or a part answers for the first of its choices that fits;
+ # lines without a clinician, an amount, a who or an office answers for all of them.
+-# against: medicare (with pct) | others | plan (with=<plan id>). show, part, place and clinician: a key of their table above.
++# against: medicare (with pct) | others | plan (with=<plan id>) | contract. show, part, place and clinician: a key of their table above.
+ # amount: per_cents, as an answer gave it. who: WhoRow.who. office: a name of WhoAnswer.offices; office= (sent empty) is the
+ # office not known. A plan or an insurer that is not on file is a 404 with UNKNOWN_PLAN. A value that is no choice, and a request
+ # without its plan, code or with, is a 400 with NO_CHOICE: take every value as text and check it, since FastAPI's own 422 has a
+@@ -1213,9 +1270,10 @@
+   newest_run          text        the newest run
+ Against: the comparison
+   kind                against
+-  pct                 share?      of Medicare's fee: 1.0 for 100 percent; null for the other two
+-  plan_id             id?         the plan compared with; null for the other two
+-  words               text        as a heading names it: "Medicare's fee", "110% of Medicare's fee", "your other insurers", a plan's name
++  pct                 share?      of Medicare's fee: 1.0 for 100 percent; null for the others
++  plan_id             id?         the plan compared with; null for the others
++  words               text        as a heading names it: "Medicare's fee", "110% of Medicare's fee", "your other insurers", a plan's name,
++                                  "your contract"
+ Money: a plan's or an insurer's year
+   year_allowed_cents  cents       allowed, all groups: the insurer's part and the patient's
+   year_paid_cents     cents       the insurer's own part of it
+@@ -1246,7 +1304,9 @@
+ PlanRow + Money: a plan, or a fold of small ones
+   plan_id             id
+   insurer_id          id?         null for a fold of several insurers
+-  name                text
++  name                text        as every page of the map shows it: the practice's own name for it first, where it has given one
++  own_name            text?       that name (insurer_names); null without one
++  app_name            text        what the app calls it, whatever the practice does: the sheet for an insurer prints this one
+   insurer             text        the company; "Small insurers" for a fold of several
+   lob                 lob?        its line of business; null for a fold of several
+   kind                text?       insurer_key.KIND_OF_LOB's word for it, on a fold the one all its plans share; null for "Small insurers"
+@@ -1570,7 +1630,12 @@
+   plans               count
+   cells               count
+   checks              [Check]
++  parts               PartsMade
+   seconds             count
++PartsMade: what became of each part with a file of its own (BESIDE): the error's type where it failed, else ''
++  insurer_moves       text
++  insurer_signs       text
++  insurer_center      text
+ Failed: the meta row imap:error
+   version             text        VERSION
+   type                text        the exception's type name, never its message; CUT_OFF from the start of a build to its end
+@@ -1578,14 +1643,15 @@
+ """
+ 
+ 
+-def _read_shapes(text: str) -> dict[str, dict[str, tuple[str, bool, str]]]:
++def read_shapes(text: str, known: dict | None = None) -> dict[str, dict[str, tuple[str, bool, str]]]:
++    """The shapes a text writes down, as SHAPES has them. A shape of another file's text may build on those of `known`."""
+     shapes: dict[str, dict[str, tuple[str, bool, str]]] = {}
+     fields: dict[str, tuple[str, bool, str]] = {}
+     last = ""
+     for row in filter(None, text.split("\n")):
+         if not row.startswith(" "):
+             name, *more = row.partition(":")[0].split(" + ")
+-            fields, last = {k: v for other in more for k, v in shapes[other].items()}, ""
++            fields, last = {k: v for other in more for k, v in {**(known or {}), **shapes}[other].items()}, ""
+             shapes[name] = fields
+         elif row.startswith("   "):         # the words above go on: a field's, or the shape's own
+             if last:
+@@ -1598,7 +1664,7 @@
+ 
+ 
+ # {shape: {field: (type, whether it may be null, what it is)}}, and the values the types with a few set values may take
+-SHAPES = _read_shapes(_SHAPES)
++SHAPES = read_shapes(_SHAPES)
+ CHOICES: dict[str, tuple[str, ...]] = {
+     "use": tuple(USES), "part": tuple(PARTS), "place": tuple(PLACES), "clinician": tuple(CLINICIANS), "group": tuple(GROUPS),
+     "price_from": tuple(PRICE_FROM), "medicare_from": tuple(MEDICARE_FROM), "fold": tuple(FOLDS), "negotiable": NEGOTIABLE,
+diff --git a/remitwatch/insurer_map_read.py b/remitwatch/insurer_map_read.py
+index 60d8fb51c79ce057c8785f21e15fb2a48f5c6497..aad836fdce56c6b962226aa5476424c19cf096ba 100644
+--- a/remitwatch/insurer_map_read.py
++++ b/remitwatch/insurer_map_read.py
+@@ -19,7 +19,7 @@
+ from datetime import date
+ from functools import cached_property, wraps
+ 
+-from . import actions, activity, appeals, detect, insurer_map as im, mistakes, mpfs, runlog, runtime, states
++from . import actions, activity, appeals, detect, insurer_map as im, insurer_names, mistakes, mpfs, runlog, runtime, states
+ 
+ # a comparison: its kind, the percent of Medicare's fee, the plan compared with
+ MEDICARE, OTHERS = ("medicare", 100, None), ("others", 100, None)
+@@ -142,6 +142,20 @@
+     return _shaped("ItemRow", [f for f in items if f["state"] in OPEN])
+ 
+ 
++# ----------------------------------------------------------------------------------------------- the plans, by the names they have here
++def _plans(conn: sqlite3.Connection, where: str = "1", params=()) -> list[dict]:
++    """The rows of imap_plans (p) with their price list's name and payer. `name` is what every page of the map shows: the practice's own
++    name for the plan first, where a person gave it one (own_name). `app_name` is the app's own words for it all the same."""
++    own = insurer_names.given(conn)
++    rows = _rows(conn, f"""SELECT p.*, l.name AS list_name, l.base FROM imap_plans p LEFT JOIN imap_lists l ON l.list_id = p.list_id
++                           WHERE {where}""", params)
++    for p in rows:
++        p["app_name"], p["own_name"] = p["name"], own.get(p["plan_key"])
++        if p["own_name"]:
++            p["name"] = insurer_names.shown(p["own_name"], p["short_name"])
++    return rows
++
++
+ # ----------------------------------------------------------------------------------------- the prices, and what they are held to
+ def _told(c: dict) -> bool:
+     """Whether a code row's payments tell its price. Few of them do too where most agree: a payer pays one fee for a code, to the cent."""
+@@ -190,8 +204,7 @@
+ 
+     def __init__(self, conn: sqlite3.Connection, where: str = "1", params=()):
+         self.conn, self.today, self.never = conn, runtime.practice_today(), actions.owner_codes(conn)
+-        self.plans = {p["plan_id"]: p for p in _rows(conn, """SELECT p.*, l.name AS list_name, l.base FROM imap_plans p
+-                                                              LEFT JOIN imap_lists l ON l.list_id = p.list_id""")}
++        self.plans = {p["plan_id"]: p for p in _plans(conn)}
+         self.cells: dict[str, list[dict]] = defaultdict(list)       # {plan: its code rows, the most allowed first}
+         self._price: dict[tuple, int] = {}                          # {(plan, service): price}
+         self._best: dict[tuple, dict] = defaultdict(dict)           # {(kind, service): {insurer: (allowed, price)}}
+@@ -322,7 +335,7 @@
+             else "few" if few >= im.HALF * (services - compared) else "half"
+         now, waiting = ([f for f in self.open_items[p["plan_id"]] if f["state"] == s] for s in OPEN)
+         return {
+-            **{k: p[k] for k in ("plan_id", "insurer_id", "name", "insurer", "lob", "kind", "negotiable", "ptype", "list_id", "list_name",
++            **{k: p[k] for k in ("plan_id", "insurer_id", "name", "own_name", "app_name", "insurer", "lob", "kind", "negotiable", "ptype", "list_id", "list_name",
+                                  "fold", "folded", "patients")},
+             "year_allowed_cents": allowed, "year_paid_cents": paid, "no_allowed_cents": no_allowed,
+             "share": _share(allowed, self.all_allowed) or 0.0,
+@@ -669,7 +682,7 @@
+ 
+ def _read_on(conn, plan: str, code: str, part: str, place: str, clinician: str | None, year: str | None) -> tuple[dict, list[dict], str, list[str]]:
+     """The plan, its code rows of a service (every type of clinician, or one), the year of service, and the years that have lines."""
+-    plans = _rows(conn, "SELECT * FROM imap_plans WHERE plan_id = ?", (plan,))
++    plans = _plans(conn, "p.plan_id = ?", (plan,))
+     if not plans:
+         raise NotOnFile
+     cells = [c for c in _rows(conn, "SELECT * FROM imap_cells WHERE plan_id = ? AND code = ? AND part = ? AND place = ? ORDER BY cell_id",
+@@ -785,7 +798,8 @@
+ 
+ # --------------------------------------------------------------------------------------------------------------- the meeting sheet
+ def _plain(name: str, instead: str) -> str:
+-    """A name as the sheet prints it: never the '#' label of a coded plan or an employer's group."""
++    """A name as the sheet prints it: never the '#' label of a coded plan or an employer's group. (Given the app's own name of a plan, never
++    the practice's: that one is not for an insurer to read.)"""
+     return instead if "#" in name else name
+ 
+ 
+@@ -819,7 +833,7 @@
+     rows = []
+     for own, of in m.at_one_price(cells):
+         p, (others, others_n) = m.plans[of[0]["plan_id"]], m.others(of[0])
+-        rows.append({**_service(*_way(of[0])), "plan": _plain(p["name"], p["short_name"]) if own and len(on) > 1 else None,
++        rows.append({**_service(*_way(of[0])), "plan": _plain(p["app_name"], p["short_name"]) if own and len(on) > 1 else None,
+                      **m.one_row(of), "today_cents": sum(map(_today, of)), "others_cents": others, "others_n": others_n,
+                      "gain_cents": sum(m.gain(c, MEDICARE) or 0 for c in of if m.plans[c["plan_id"]]["negotiable"] == "yes")})
+     if not rows:
+@@ -835,7 +849,7 @@
+         return {"pct": pct / 100, "gain_cents": sum(gains) if gains else None, "at_charge_n": sum(1 for c in asked if m.held_to(c, base)[1])}
+     return {
+         "list_name": _plain(on[0]["list_name"], on[0]["base"]) if on[0]["list_name"] else on[0]["short_name"],
+-        "plans": [_plain(p["name"], p["short_name"]) for p in on],
++        "plans": [_plain(p["app_name"], p["short_name"]) for p in on],
+         "hand": {"rows": _shaped("SheetRow", rows), "allowed_cents": sum(r["allowed_cents"] for r in rows),
+                  "pct": _share(sum(r["today_cents"] for r in with_fee),
+                                sum(im.rounded(r["today_cents"] * r["medicare_cents"], r["price_cents"]) for r in with_fee))},
+diff --git a/remitwatch/insurer_moves.py b/remitwatch/insurer_moves.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba27ec10e690072b5af16be8df1f304e3309600e
+--- /dev/null
++++ b/remitwatch/insurer_moves.py
+@@ -0,0 +1,10 @@
++"""Prices that moved inside the last months, and plans that began to pay: a part of the insurer map (insurer_map.BESIDE)."""
++from __future__ import annotations
++
++TABLES: tuple[str, ...] = ()
++DDL: tuple[str, ...] = ()
++
++
++def work(build) -> dict[str, list[tuple]]:
++    """{table: its rows} of one build (insurer_map._Build)."""
++    return {}
+diff --git a/remitwatch/insurer_names.py b/remitwatch/insurer_names.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..713932899ed62f01f0ed9030333c1f8146175416
+--- /dev/null
++++ b/remitwatch/insurer_names.py
+@@ -0,0 +1,68 @@
++"""The practice's own names for plans, given on a plan's page of the insurer map.
++
++Many plans have no name on a remittance, only a group's number or a code, and the app shows them by a '#' label. The practice can know
++whose plan it is. Such a name is a person's word: it is kept on the server's store under the plan's key that no analysis moves
++(insurer_map.plan_key), stands first wherever the map or Ask names the plan, and is never on the sheet for an insurer.
++"""
++from __future__ import annotations
++
++import sqlite3
++import unicodedata
++from datetime import datetime, timezone
++
++NAME_MAX = 60
++DDL = "CREATE TABLE IF NOT EXISTS plan_names (plan_key TEXT PRIMARY KEY, name TEXT, named_by TEXT, named_at TEXT)"
++TOO_LONG = f"A name can have {NAME_MAX} characters at most."
++ODD = "A name can hold letters, digits and ordinary signs only."
++NOT_ONE_PLAN = "This row is several small plans together, so it cannot have a name of its own."
++
++
++class CannotSave(ValueError):
++    """A change that is not saved, with the sentence the page shows. A sentence of this file's own: never what was sent."""
++
++
++def ensure_schema(conn: sqlite3.Connection) -> None:
++    conn.execute(DDL)
++
++
++def given(conn: sqlite3.Connection) -> dict[str, str]:
++    """{plan_key: the practice's own name for it}."""
++    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plan_names'").fetchone() is None:
++        return {}
++    return {key: name for key, name in conn.execute("SELECT plan_key, name FROM plan_names")}
++
++
++def shown(own: str, short: str) -> str:
++    """A plan with a name of the practice's own, as the pages show it: that name first, then what kind of plan it is."""
++    return f"{own} ({short})"
++
++
++def clean(name) -> str:
++    """A typed name as it is kept: spaces at the ends and doubled ones gone. '' takes a name away. Raises CannotSave."""
++    if not isinstance(name, str):
++        raise CannotSave(ODD)
++    name = " ".join(unicodedata.normalize("NFC", name).split())
++    if len(name) > NAME_MAX:
++        raise CannotSave(TOO_LONG)
++    # ('#' is the app's own mark of a plan without a name: the sheet for an insurer leaves out whatever holds one)
++    if any(unicodedata.category(ch)[0] == "C" for ch in name) or "#" in name:
++        raise CannotSave(ODD)
++    return name
++
++
++def save(conn: sqlite3.Connection, plan_id: str, name, who: str) -> dict:
++    """Keeps a plan's own name, or takes it away where `name` is empty. The caller holds the transaction. Raises LookupError where the plan
++    is not in the newest figures."""
++    row = conn.execute("SELECT plan_key, short_name FROM imap_plans WHERE plan_id = ?", (plan_id,)).fetchone()
++    if row is None:
++        raise LookupError
++    if not row[0]:
++        raise CannotSave(NOT_ONE_PLAN)
++    name = clean(name)
++    ensure_schema(conn)
++    if name:
++        conn.execute("INSERT OR REPLACE INTO plan_names (plan_key, name, named_by, named_at) VALUES (?, ?, ?, ?)",
++                     (row[0], name, who, datetime.now(timezone.utc).isoformat(timespec="seconds")))
++    else:
++        conn.execute("DELETE FROM plan_names WHERE plan_key = ?", (row[0],))
++    return {"plan_id": plan_id, "own_name": name or None}
+diff --git a/remitwatch/insurer_signs.py b/remitwatch/insurer_signs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ebc0b3282082c9c74ebe308a5e7f5077838cac7
+--- /dev/null
++++ b/remitwatch/insurer_signs.py
+@@ -0,0 +1,10 @@
++"""The signs that a clinician is not set up with a plan: a part of the insurer map (insurer_map.BESIDE)."""
++from __future__ import annotations
++
++TABLES: tuple[str, ...] = ()
++DDL: tuple[str, ...] = ()
++
++
++def work(build) -> dict[str, list[tuple]]:
++    """{table: its rows} of one build (insurer_map._Build)."""
++    return {}
+diff --git a/remitwatch/static/contracts.js b/remitwatch/static/contracts.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e988158c08ce918a206c6e98842629ed86f99e31
+--- /dev/null
++++ b/remitwatch/static/contracts.js
+@@ -0,0 +1,2 @@
++/* The practice's contracts with insurers: those on file, one of them code by code, and the form to add one (contracts.py).
++   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...). */
+diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
+index 59360be6e0a658b2ed9f598ac01134d199c1c86b..683dd23a69ea9fd1d02ad8f38af12ba3608411fb 100644
+--- a/remitwatch/static/index.html
++++ b/remitwatch/static/index.html
+@@ -68,6 +68,10 @@
+ <script src="/static/faxes.js"></script>
+ <script src="/static/rates.js"></script>
+ <script src="/static/insurers.js"></script>
++<script src="/static/insurer_moves.js"></script>
++<script src="/static/insurer_signs.js"></script>
++<script src="/static/insurer_center.js"></script>
++<script src="/static/contracts.js"></script>
+ <script src="/static/chat.js"></script>
+ <script>
+ // The app's routes (the sidebar, static/shell.js, draws the places): Today, Work's views (the category pages and the
+diff --git a/remitwatch/static/insurer_center.js b/remitwatch/static/insurer_center.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0a428fa8cf931786de627401afc8a39d96a941a
+--- /dev/null
++++ b/remitwatch/static/insurer_center.js
+@@ -0,0 +1,2 @@
++/* The surgery center's own fees, from EMA's books (insurer_center.py).
++   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...). */
+diff --git a/remitwatch/static/insurer_moves.js b/remitwatch/static/insurer_moves.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d4b31fecfa86b6cb4b7d193ad66db77e7519bed
+--- /dev/null
++++ b/remitwatch/static/insurer_moves.js
+@@ -0,0 +1,2 @@
++/* Prices that moved inside the last months, and plans that began to pay (insurer_moves.py).
++   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...). */
+diff --git a/remitwatch/static/insurer_signs.js b/remitwatch/static/insurer_signs.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b40ee89b024dd0c0790c7b65e02d670268a5bc6
+--- /dev/null
++++ b/remitwatch/static/insurer_signs.js
+@@ -0,0 +1,2 @@
++/* The signs that a clinician is not set up with a plan (insurer_signs.py).
++   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...). */
+diff --git a/remitwatch/static/insurers.js b/remitwatch/static/insurers.js
+index 017269332b18d54f613dbc975b6c1b61572fdcb2..6bfe08afb7efb82eec00911853b10e4988490d8e 100644
+--- a/remitwatch/static/insurers.js
++++ b/remitwatch/static/insurers.js
+@@ -9,7 +9,12 @@
+      now    the view on the screen: what it asks for, its answer, how it is sorted
+      trail  the views behind it, each with its answer, for the way back
+      cmp    what prices are compared with, on the list and on a plan's page
+-   An answer that comes after a newer question, or after the lock, is never kept. */
++   An answer that comes after a newer question, or after the lock, is never kept.
++
++   The map's other pages have scripts of their own, loaded after this one. Each adds what it brings to the tables here: its views
++   to IM_VIEWS, its presses, boxes and forms to IM_ACTS, IM_CHANGES, IM_INPUTS and IM_SUBMITS, a button on the list to IM_MORE,
++   and what it shows on a plan's page to IM_ON_PLAN. A form's fields are kept in the view as they are typed (imKept): the page can be
++   drawn again at any moment. */
+ 
+ // the words of insurer_map.py's own tables (tests/test_desk.py keeps them the same)
+ const IM_PARTS = {'': 'Whole service', '26': 'Reading only (26)', TC: 'Technical part only (TC)'};
+@@ -96,9 +101,12 @@
+ const imHeads = (cols, sort, more) => `<thead><tr>${cols.map(c => `<th scope="col" class="${c.text ? '' : 'num'}"${sort.k === c.k ? ` aria-sort="${sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${imBtn('sort', c.pairs ? c.h.replace(/\S+ \S+/g, '<span class="im-nw">$&</span>') : c.h, {k: c.k}, 'im-h')}</th>`).join('')}${more || ''}</tr></thead>`;
+ // a phone's cards have no headings to press: the same choices in a box
+ const imSortBox = (cols, sort) => `<label class="small im-ph">Sort by <select data-im="sortby">${cols.map(c => `<option value="${c.k}"${c.k === sort.k ? ' selected' : ''}>${c.h}</option>`).join('')}</select></label>`;
+-const imColsOf = now => ({list: imListCols, plan: imCodeCols, code: imAtCols})[now.view](now.data);
++const imColsOf = now => IM_VIEWS[now.view].cols(now.data);
+ 
+ /* ------------------------------------------------------------------ the list */
++// the map's other pages, each a button on the list: {act: a press (IM_ACTS), words}. In the order they are to stand
++const IM_MORE = [];
++const imMore = () => IM_MORE.length ? `<p class="im-more no-print">${IM_MORE.map(m => imBtn(m.act, m.words, {}, 'small')).join(' ')}</p>` : '';
+ // an insurer that sends no allowed amounts shows what it paid instead
+ const imAllowed = r => !r.year_allowed_cents && r.no_allowed_cents ? `${money(r.no_allowed_cents)} paid` : money(r.year_allowed_cents);
+ function imListCols(d){
+@@ -202,12 +210,20 @@
+   const quiet = () => imTable(['Plan', '#Patients', 'Last payment'], d.quiet.map(p => `<tr><td>${imPlanLink(p)}</td>${imNum(n0(p.patients))}<td>${p.last_month ? monthName(p.last_month) : 'dated ahead of today'}</td></tr>`));
+   const second = () => `<p class="im-text">These plans paid after another insurer had. What they paid is not in the figures above.</p>${
+     imTable(['Plan', `#Lines, ${t.n}`, `#Paid, ${t.n}`], d.second.map(p => `<tr><td>${esc(p.name)}</td>${imNum(n0(p.year_lines))}${imNum(money2(p.year_paid_cents))}</tr>`))}`;
+-  return imHead('Insurers', `What each plan pays you, read from its own remittances. ${imPayments(d)}`, d) + imLead(d) + imControls(im) + imHeld(d.together) + imListRows(im)
++  return imHead('Insurers', `What each plan pays you, read from its own remittances. ${imPayments(d)}`, d) + imMore() + imLead(d) + imControls(im) + imHeld(d.together) + imListRows(im)
+     + `<div class="im-folds">${d.quiet.length ? imFold(now, 'quiet', `No payment ${imWhen(d)} (${plural(d.quiet.length, 'plan', 'plans')})`, quiet()) : ''}${
+       d.second.length ? imFold(now, 'second', 'Pays second (what second insurers paid)', second()) : ''}${imFold(now, 'lines', 'Every line accounted for', imAccounting(d))}${imHelp(now)}</div>`;
+ }
+ 
+ /* ------------------------------------------------------------------ one plan */
++// what the map's other pages show of a plan, between its codes and the folds: functions of (the plan's answer, the view), '' for nothing
++const IM_ON_PLAN = [];
++// The practice's own name for a plan. Many plans have only a group's number or a code on their remittances, and the practice can know whose it is
++const IM_NAME_MAX = 60;
++const imNaming = (p, now) => p.fold ? '' : !now.naming ? imBtn('rename', p.own_name ? 'Change your name for it' : 'Give it your own name', {}, 'small')
++  : `<form class="im-name-it" data-imform="name"><label class="small">Your name for this plan <input type="text" data-im="ownname" maxlength="${IM_NAME_MAX}" value="${esc(now.naming.name)}" autocomplete="off"></label>
++    <button class="small primary">Save</button> ${imBtn('rename', 'Cancel', {}, 'small')}${now.naming.said ? `<span class="im-bad small" role="alert">${esc(now.naming.said)}</span>` : ''}
++    <p class="im-text">Not sure whose plan it is? Open a code below, press a price, and open one of its claims: the patient's insurance card names it. ${p.own_name ? 'Leave the box empty to go back to the name the remittances give. ' : ''}Your name shows on these pages and in Ask. It is never on the sheet for an insurer.</p></form>`;
+ function imDiffer(a){
+   if(!a) return 'no one price';       // the lines that show it are in the archive
+   return `no one price: ${a.rows.slice(0, 3).map((x, i) => `${money2(x.per_cents)} on ${n0(x.lines)}${i ? '' : ' lines'}`).join(', ')}${
+@@ -312,8 +328,8 @@
+   const now = im.now, d = now.data, p = d.plan, names = d.payer_names.map(esc), last = names.pop();
+   const paid = p.folded ? `${plural(p.folded, 'small plan', 'small plans')} together: each has too few patients to be shown alone.` : last ? `Paid under the ${names.length ? `names ${names.join(', ')} and ` : 'name '}${last}.` : '';
+   const shares = d.shares_with.length ? `<details class="im-shares"><summary>Its price list is shared with ${plural(d.shares_with.length, 'other plan', 'other plans')}: see them</summary><ul>${d.shares_with.map(x => `<li>${imPlanLink(x)}</li>`).join('')}</ul></details>` : '';
+-  return imHead(p.name, `${paid} ${imPayments(d)}`, d, p.negotiable !== 'no' && !p.fold ? imBtn('sheet', 'Meeting sheet', {plan: p.plan_id}, 'primary') : '') + shares
+-    + imFigures(d) + imShortOpen(d, now) + imSpread(d.spread, d) + imCodeRows(im) + `<p class="im-text">${esc(IM_CONTRACT)}</p><div class="im-folds">${
++  return imHead(p.name, `${paid} ${imPayments(d)}`, d, p.negotiable !== 'no' && !p.fold ? imBtn('sheet', 'Meeting sheet', {plan: p.plan_id}, 'primary') : '') + shares + imNaming(p, now)
++    + imFigures(d) + imShortOpen(d, now) + imSpread(d.spread, d) + imCodeRows(im) + (IM_ON_PLAN.map(f => f(d, now)).join('') || `<p class="im-text">${esc(IM_CONTRACT)}</p>`) + `<div class="im-folds">${
+       d.questions.length ? imFold(now, 'questions', `Contract questions on its price list (${n0(d.questions.length)})`, `<p class="im-text">These add up every year on file. The figure above is ${imTerm(d).year ? 'one year' : `for ${imTerm(d).n}`}.</p>${imItems(d.questions, now.allItems)}`) : ''}${
+       d.apart.length ? imFold(now, 'apart', `Drugs, skin substitutes and radiation (kept apart, ${money(d.apart.reduce((n, r) => n + r.allowed_cents, 0))} of the ${money(p.year_allowed_cents)})`, imApart(d)) : ''}${
+       imFold(now, 'changes', 'What changed since last year', imChanges(d))}${imHelp(now)}</div>`;
+@@ -447,8 +463,18 @@
+ }
+ 
+ /* ------------------------------------------------------------------ the page: its head, its views, the way back */
+-// what a view is called on the button that goes back to it
+-const imName = v => v.view === 'list' ? 'All insurers' : v.view === 'plan' ? (v.data ? v.data.plan.name : 'The plan') : v.view === 'sheet' ? 'Meeting sheet' : v.view === 'code' ? `${v.code} at every insurer` : `${v.code}: who is paid what`;
++const imCodeAsk = x => ({plan: x.plan, code: x.code, part: x.part, place: x.place});
++// Every view by its name: html draws it, ask is what its address asks (of the view, and of the comparison for those that have one), name is what the
++// button that goes back to it says, and cols its columns, for one whose rows sort. Its address is /api/insurers/ and its name; the list's has none
++const IM_VIEWS = {
++  list: {html: im => imListHtml(im), cols: d => imListCols(d), ask: (x, cmp) => Object.assign({show: x.show === 'negotiable' ? '' : x.show}, cmp), name: () => 'All insurers'},
++  plan: {html: im => imPlanHtml(im), cols: d => imCodeCols(d), ask: (x, cmp) => Object.assign({plan: x.plan}, cmp), name: v => v.data ? v.data.plan.name : 'The plan'},
++  code: {html: im => imCodeHtml(im), cols: d => imAtCols(d), ask: x => Object.assign({clinician: x.clinician}, imCodeAsk(x)), name: v => `${v.code} at every insurer`},
++  who: {html: im => imHead(`${im.now.data.code} at ${im.now.data.name}: who is paid what, and where`, '', im.now.data) + imWhoHtml(im.now), ask: x => Object.assign({year: x.year}, imCodeAsk(x)), name: v => `${v.code}: who is paid what`},
++  lines: {html: im => imLinesHtml(im), ask: x => Object.assign({year: x.year, amount: x.amount, who: x.who, office: x.office, page: x.page > 1 ? x.page : ''}, imCodeAsk(x)), name: v => `${v.code}: its lines`},
++  sheet: {html: im => imSheetHtml(im), ask: x => ({plan: x.plan, insurer: x.insurer}), name: () => 'Meeting sheet'},
++};
++const imName = v => IM_VIEWS[v.view].name(v);
+ // `sub` and `action` come drawn, `title` as the server wrote it
+ function imHead(title, sub, d, action){
+   const im = state.im, last = im.trail[im.trail.length - 1], at = d && d.built_at && !d.message && !last ? new Date(d.built_at) : null;
+@@ -460,16 +486,13 @@
+   if(now.error) return `${imHead('Insurers')}<div class="notice">${esc(now.error)}</div>${imBtn('again', 'Try again', {}, 'small')}`;
+   if(!d) return `${imHead('Insurers')}<div class="loading-line">Reading what your insurers pay</div>`;
+   if(!d.ready) return `${imHead('Insurers')}<div class="empty"><p>${esc(d.message).replace('the Data tab', '<a href="#data">the Data tab</a>')}</p></div>`;
+-  if(now.view === 'who') return imHead(`${d.code} at ${d.name}: who is paid what, and where`, '', d) + imWhoHtml(now);
+-  return ({list: imListHtml, plan: imPlanHtml, lines: imLinesHtml, code: imCodeHtml, sheet: imSheetHtml})[now.view](im);
++  return IM_VIEWS[now.view].html(im);
+ }
+ // The address a view asks. An office sent empty is the office not known; left out, it is every office
+ function imPath(im, x){
+   // ("one plan you pick" with none picked yet compares nothing: until then a view keeps the comparison with Medicare's fee)
+   const c = im.cmp, kind = c.kind === 'plan' && !c.with ? 'medicare' : c.kind;
+-  const cmp = {against: kind === 'medicare' ? '' : kind, pct: kind === 'medicare' && c.pct !== 100 ? c.pct : '', with: kind === 'plan' ? c.with : ''}, code = {plan: x.plan, code: x.code, part: x.part, place: x.place};
+-  const ask = {list: Object.assign({show: x.show === 'negotiable' ? '' : x.show}, cmp), plan: Object.assign({plan: x.plan}, cmp), code: Object.assign({clinician: x.clinician}, code), sheet: {plan: x.plan, insurer: x.insurer},
+-    who: Object.assign({year: x.year}, code), lines: Object.assign({year: x.year, amount: x.amount, who: x.who, office: x.office, page: x.page > 1 ? x.page : ''}, code)}[x.view];
++  const cmp = {against: kind === 'medicare' ? '' : kind, pct: kind === 'medicare' && c.pct !== 100 ? c.pct : '', with: kind === 'plan' ? c.with : ''}, ask = IM_VIEWS[x.view].ask(x, cmp);
+   const q = [qs(ask), ask.office === '' ? 'office=' : ''].filter(Boolean).join('&');
+   return '/api/insurers' + (x.view === 'list' ? '' : '/' + x.view) + (q ? '?' + q : '');
+ }
+@@ -562,7 +585,31 @@
+ });
+ 
+ /* ------------------------------------------------------------------ what a press does */
++// What a person changes on these pages: sent, and the view asked again. `held` keeps what is typed (imKept) and gets the sentence of a refusal
++async function imSend(path, body, held){
++  const im = state.im, now = im.now;
++  held.said = '';
++  try { await api('/api/insurers/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); }
++  catch(e){
++    if(state.im !== im || im.now !== now) return false;
++    held.said = e.status ? e.message : 'The site did not answer just now. Nothing was saved. Try again in a moment.';
++    imDraw();
++    return false;
++  }
++  return state.im === im && im.now === now;       // else locked or left since: it is saved, and the page asks for it when it is opened
++}
++// a form's fields as they are typed, kept in `held` under their data-im: {name of the box: what is in it}
++const imKept = (held, b) => { held[b.dataset.im] = b.type === 'checkbox' ? b.checked : b.value; };
++const IM_CHANGES = {}, IM_INPUTS = {ownname: (b, now) => { now.naming.name = b.value; }}, IM_SUBMITS = {
++  name: async now => {
++    if(!await imSend('name', {plan: now.data.plan.plan_id, name: now.naming.name}, now.naming)) return;
++    now.naming = null;
++    await imAsk();
++    if(state.im && state.im.now === now) imFocus(state.im.el, 'title');
++  },
++};
+ const IM_ACTS = {
++  rename: (x, now) => { now.naming = now.naming ? null : {name: now.data.plan.own_name || '', said: ''}; imDraw(); const box = now.naming && state.im.el.querySelector('[data-im="ownname"]'); if(box) box.focus(); },
+   plan: x => imGo({view: 'plan', plan: x.plan, sort: {k: 'gain', dir: -1}}),
+   sheet: x => imGo({view: 'sheet', plan: x.plan, insurer: x.insurer}),
+   code: x => imGo({view: 'code', code: x.code, part: x.part, place: x.place, clinician: x.clinician, sort: {k: 'price', dir: 1}}),
+@@ -605,6 +652,7 @@
+   const im = state.im, b = e.target.closest('[data-im]');
+   if(!im || !b) return;
+   const now = im.now, k = b.dataset.im, x = b.value;
++  if(IM_CHANGES[k]) return IM_CHANGES[k](b, now);
+   if(k === 'against' || k === 'with' || k === 'pct'){
+     const n = Math.round(Number(x)) || 100;
+     if(k === 'pct') im.cmp.pct = Math.min(IM_PCT[1], Math.max(IM_PCT[0], n)); else im.cmp[k === 'with' ? 'with' : 'kind'] = x;
+@@ -623,6 +671,7 @@
+ }
+ function imInput(e){       // only the rows are drawn again, so that the box being typed in stays as it is
+   const im = state.im;
++  if(im && IM_INPUTS[e.target.dataset.im]) return IM_INPUTS[e.target.dataset.im](e.target, im.now);
+   if(!im || e.target.dataset.im !== 'find') return;
+   im.now.find = e.target.value;
+   im.el.querySelector('#imRows').outerHTML = imListRows(im);
+@@ -630,7 +679,9 @@
+ function imSubmit(e){
+   if(!state.im) return;
+   e.preventDefault();
+-  const now = state.im.now, code = now.find.trim().toUpperCase();
++  const now = state.im.now, form = e.target && e.target.dataset ? e.target.dataset.imform : '';
++  if(form) return IM_SUBMITS[form](now, e.target);
++  const code = now.find.trim().toUpperCase();
+   if(!IM_CODE.test(code)) return;
+   now.find = '';                         // the way back leads to the whole list
+   return IM_ACTS.code({code});
+diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
+index 374788a1888cd647aaccfbd7ff2496b562418c76..ef305a2d10e7e9ece3cc616218959d30dc8e476a 100644
+--- a/remitwatch/static/rw.css
++++ b/remitwatch/static/rw.css
+@@ -2169,6 +2169,9 @@
+ .im-lead p { margin: var(--sp-1) 0 0; max-width: 84ch; }
+ .im-page .im-lead h2 { margin: 0; }
+ .im-lead > button { max-width: 100%; height: auto; min-height: 36px; padding-block: 8px; line-height: 1.3; white-space: normal; }       /* a plan's name can be longer than a phone is wide */
++.im-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0; }       /* the map's other pages */
++.im-name-it { margin: var(--sp-3) 0; }                                                       /* a plan's own name, being typed */
++.im-name-it input[type="text"] { width: 22rem; max-width: 100%; }
+ .im-ctl { gap: var(--sp-2) var(--sp-4); }
+ .im-ctl label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+ .im-page .im-ctl { margin: var(--sp-5) 0 var(--sp-3); }
+diff --git a/tests/imap_answers.json b/tests/imap_answers.json
+index b356aa77720e9141358ff48dd64dae0eb8d1243c..11e44edf01471a409657721f886875bdb4bb3523 100644
+--- a/tests/imap_answers.json
++++ b/tests/imap_answers.json
+@@ -16,35 +16,39 @@
+      "plans": [
+       {
+        "plan_id": "8ff98891897e", "insurer_id": "495206831311", "name": "Aetna commercial PPO (MAPLE PPO)", "insurer": "Aetna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-       "patients": 40, "year_allowed_cents": 1473800, "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 1287800,
+-       "compared_share": 0.879, "compared_codes": 6, "compared_code": null, "compared_lines": 172, "pct": 0.8309, "others_pct": 0.8934,
+-       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 262476, "below_cents": 275643, "above_cents": -13167,
+-       "insurer_part_cents": 206459, "at_charge_n": 1, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++       "app_name": "Aetna commercial PPO (MAPLE PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 40, "year_allowed_cents": 1473800,
++       "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 1287800, "compared_share": 0.879, "compared_codes": 6,
++       "compared_code": null, "compared_lines": 172, "pct": 0.8309, "others_pct": 0.8934, "others_n": 5, "change": null, "medicare_change": null,
++       "gain_cents": 262476, "below_cents": 275643, "above_cents": -13167, "insurer_part_cents": 206459, "at_charge_n": 1, "open_n": 2,
++       "open_cents": 2880, "waiting_n": 1, "note": null
+       },
+       {
+        "plan_id": "3ab5b7e1aa79", "insurer_id": "495206831311", "name": "Aetna commercial PPO (CEDAR PPO)", "insurer": "Aetna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-       "patients": 20, "year_allowed_cents": 330240, "year_paid_cents": 264200, "no_allowed_cents": 0, "share": 0.0592, "compared_cents": 330240,
+-       "compared_share": 1.0, "compared_codes": 2, "compared_code": null, "compared_lines": 40, "pct": 0.7598, "others_pct": 0.86, "others_n": 5,
+-       "change": null, "medicare_change": null, "gain_cents": 104400, "below_cents": 104400, "above_cents": 0, "insurer_part_cents": 83523,
+-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++       "app_name": "Aetna commercial PPO (CEDAR PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 330240,
++       "year_paid_cents": 264200, "no_allowed_cents": 0, "share": 0.0592, "compared_cents": 330240, "compared_share": 1.0, "compared_codes": 2,
++       "compared_code": null, "compared_lines": 40, "pct": 0.7598, "others_pct": 0.86, "others_n": 5, "change": null, "medicare_change": null,
++       "gain_cents": 104400, "below_cents": 104400, "above_cents": 0, "insurer_part_cents": 83523, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
++       "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "15250de2b2b5", "insurer_id": "495206831311", "name": "Aetna commercial PPO (BIRCH PPO)", "insurer": "Aetna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-       "patients": 11, "year_allowed_cents": 202700, "year_paid_cents": 162160, "no_allowed_cents": 0, "share": 0.0363, "compared_cents": 202700,
+-       "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 25, "pct": 0.7886, "others_pct": 0.8958, "others_n": 5,
+-       "change": 0.0299, "medicare_change": 0.0816, "gain_cents": 54352, "below_cents": 54352, "above_cents": 0, "insurer_part_cents": 43482,
+-       "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++       "app_name": "Aetna commercial PPO (BIRCH PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 202700,
++       "year_paid_cents": 162160, "no_allowed_cents": 0, "share": 0.0363, "compared_cents": 202700, "compared_share": 1.0, "compared_codes": 3,
++       "compared_code": null, "compared_lines": 25, "pct": 0.7886, "others_pct": 0.8958, "others_n": 5, "change": 0.0299, "medicare_change": 0.0816,
++       "gain_cents": 54352, "below_cents": 54352, "above_cents": 0, "insurer_part_cents": 43482, "at_charge_n": 1, "open_n": 0, "open_cents": 0,
++       "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "06c6c36ea60b", "insurer_id": "495206831311", "name": "Aetna Medicare Advantage", "insurer": "Aetna", "lob": "medicare_advantage",
+-       "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "0584157dc055", "list_name": "Aetna Medicare Advantage",
+-       "fold": "", "folded": 0, "patients": 12, "year_allowed_cents": 107424, "year_paid_cents": 85944, "no_allowed_cents": 0, "share": 0.0192,
+-       "compared_cents": 107424, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 12, "pct": 1.0,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": 0, "below_cents": 0, "above_cents": 0,
+-       "insurer_part_cents": 0, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "0584157dc055", "own_name": null,
++       "app_name": "Aetna Medicare Advantage", "list_name": "Aetna Medicare Advantage", "fold": "", "folded": 0, "patients": 12,
++       "year_allowed_cents": 107424, "year_paid_cents": 85944, "no_allowed_cents": 0, "share": 0.0192, "compared_cents": 107424,
++       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 12, "pct": 1.0, "others_pct": null, "others_n": null,
++       "change": null, "medicare_change": null, "gain_cents": 0, "below_cents": 0, "above_cents": 0, "insurer_part_cents": 0, "at_charge_n": 0,
++       "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       }
+      ],
+      "year_allowed_cents": 2114164, "year_paid_cents": 1674064, "no_allowed_cents": 0, "share": 0.3787, "compared_cents": 1928164,
+@@ -57,27 +61,28 @@
+      "plans": [
+       {
+        "plan_id": "8c2278da940d", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial PPO", "insurer": "Cigna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
+-       "patients": 30, "year_allowed_cents": 752000, "year_paid_cents": 601600, "no_allowed_cents": 0, "share": 0.1347, "compared_cents": 752000,
+-       "compared_share": 1.0, "compared_codes": 4, "compared_code": null, "compared_lines": 100, "pct": 0.8985, "others_pct": 1.0437, "others_n": 5,
+-       "change": null, "medicare_change": null, "gain_cents": 84980, "below_cents": 84980, "above_cents": 0, "insurer_part_cents": 67984,
+-       "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "d1a16ec9ed0a", "own_name": null, "app_name": "Cigna commercial PPO",
++       "list_name": "Cigna", "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 752000, "year_paid_cents": 601600, "no_allowed_cents": 0,
++       "share": 0.1347, "compared_cents": 752000, "compared_share": 1.0, "compared_codes": 4, "compared_code": null, "compared_lines": 100,
++       "pct": 0.8985, "others_pct": 1.0437, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 84980, "below_cents": 84980,
++       "above_cents": 0, "insurer_part_cents": 67984, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "dbdf05eea7c5", "insurer_id": "fd8796f1a06f", "name": "Small plans of Cigna, commercial", "insurer": "Cigna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": null, "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "list", "folded": 2,
+-       "patients": 13, "year_allowed_cents": 104000, "year_paid_cents": 83200, "no_allowed_cents": 0, "share": 0.0186, "compared_cents": 104000,
++       "kind": "commercial", "negotiable": "yes", "ptype": null, "list_id": "d1a16ec9ed0a", "own_name": null,
++       "app_name": "Small plans of Cigna, commercial", "list_name": "Cigna", "fold": "list", "folded": 2, "patients": 13,
++       "year_allowed_cents": 104000, "year_paid_cents": 83200, "no_allowed_cents": 0, "share": 0.0186, "compared_cents": 104000,
+        "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 13, "pct": 0.8937, "others_pct": 1.0526,
+        "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 12376, "below_cents": 12376, "above_cents": 0,
+        "insurer_part_cents": 9901, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "cd98d9a6e956", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial EPO", "insurer": "Cigna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "EPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
+-       "patients": 11, "year_allowed_cents": 88000, "year_paid_cents": 70400, "no_allowed_cents": 0, "share": 0.0158, "compared_cents": 88000,
+-       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 11, "pct": 0.8937, "others_pct": 1.0526,
+-       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 10472, "below_cents": 10472, "above_cents": 0,
+-       "insurer_part_cents": 8378, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "EPO", "list_id": "d1a16ec9ed0a", "own_name": null, "app_name": "Cigna commercial EPO",
++       "list_name": "Cigna", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 88000, "year_paid_cents": 70400, "no_allowed_cents": 0,
++       "share": 0.0158, "compared_cents": 88000, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 11,
++       "pct": 0.8937, "others_pct": 1.0526, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 10472, "below_cents": 10472,
++       "above_cents": 0, "insurer_part_cents": 8378, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       }
+      ],
+      "year_allowed_cents": 944000, "year_paid_cents": 755200, "no_allowed_cents": 0, "share": 0.1691, "compared_cents": 944000,
+@@ -90,11 +95,12 @@
+      "plans": [
+       {
+        "plan_id": "8e1a039f5c91", "insurer_id": "ab1c707b5738", "name": "UnitedHealth commercial PPO", "insurer": "UnitedHealth",
+-       "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "list_name": "UnitedHealthcare",
+-       "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594,
+-       "compared_cents": 889680, "compared_share": 1.0, "compared_codes": 5, "compared_code": null, "compared_lines": 120, "pct": 0.8555,
+-       "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 150220, "below_cents": 150220, "above_cents": 0,
+-       "insurer_part_cents": 120175, "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "own_name": null,
++       "app_name": "UnitedHealth commercial PPO", "list_name": "UnitedHealthcare", "fold": "", "folded": 0, "patients": 30,
++       "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 889680,
++       "compared_share": 1.0, "compared_codes": 5, "compared_code": null, "compared_lines": 120, "pct": 0.8555, "others_pct": 0.9581, "others_n": 5,
++       "change": null, "medicare_change": null, "gain_cents": 150220, "below_cents": 150220, "above_cents": 0, "insurer_part_cents": 120175,
++       "at_charge_n": 1, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       }
+      ],
+      "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 889680,
+@@ -107,11 +113,12 @@
+      "plans": [
+       {
+        "plan_id": "f9bc16e3a852", "insurer_id": "520f7251f484", "name": "Anthem commercial PPO", "insurer": "Anthem", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "9e1a99061899", "list_name": "Anthem / BCBS", "fold": "", "folded": 0,
+-       "patients": 30, "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
+-       "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9356, "others_pct": 1.0939, "others_n": 5,
+-       "change": null, "medicare_change": null, "gain_cents": 46180, "below_cents": 46180, "above_cents": 0, "insurer_part_cents": 36944,
+-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "9e1a99061899", "own_name": null, "app_name": "Anthem commercial PPO",
++       "list_name": "Anthem / BCBS", "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 670800, "year_paid_cents": 536640,
++       "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800, "compared_share": 1.0, "compared_codes": 3, "compared_code": null,
++       "compared_lines": 80, "pct": 0.9356, "others_pct": 1.0939, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 46180,
++       "below_cents": 46180, "above_cents": 0, "insurer_part_cents": 36944, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
++       "note": null
+       }
+      ],
+      "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
+@@ -124,20 +131,21 @@
+      "plans": [
+       {
+        "plan_id": "505f58a0d67e", "insurer_id": "914ae5f17c5b", "name": "Humana commercial PPO", "insurer": "Humana", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "19000750da9f", "list_name": "Humana", "fold": "", "folded": 0,
+-       "patients": 20, "year_allowed_cents": 184800, "year_paid_cents": 147840, "no_allowed_cents": 0, "share": 0.0331, "compared_cents": 184800,
+-       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 21, "pct": 0.983, "others_pct": 1.1579, "others_n": 5,
+-       "change": null, "medicare_change": null, "gain_cents": 3192, "below_cents": 3192, "above_cents": 0, "insurer_part_cents": 2554,
+-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "19000750da9f", "own_name": null, "app_name": "Humana commercial PPO",
++       "list_name": "Humana", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 184800, "year_paid_cents": 147840,
++       "no_allowed_cents": 0, "share": 0.0331, "compared_cents": 184800, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213",
++       "compared_lines": 21, "pct": 0.983, "others_pct": 1.1579, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 3192,
++       "below_cents": 3192, "above_cents": 0, "insurer_part_cents": 2554, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
++       "note": null
+       },
+       {
+        "plan_id": "0788dc2e9bf7", "insurer_id": "914ae5f17c5b", "name": "Humana Medicare Advantage", "insurer": "Humana",
+-       "lob": "medicare_advantage", "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "aaedcfde48b6",
+-       "list_name": "Humana Medicare Advantage", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 161140, "year_paid_cents": 128920,
+-       "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 161140, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213",
+-       "compared_lines": 20, "pct": 0.9, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": 17900,
+-       "below_cents": 17900, "above_cents": 0, "insurer_part_cents": 14321, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+-       "note": null
++       "lob": "medicare_advantage", "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "aaedcfde48b6", "own_name": null,
++       "app_name": "Humana Medicare Advantage", "list_name": "Humana Medicare Advantage", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 161140, "year_paid_cents": 128920, "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 161140,
++       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.9, "others_pct": null, "others_n": null,
++       "change": null, "medicare_change": null, "gain_cents": 17900, "below_cents": 17900, "above_cents": 0, "insurer_part_cents": 14321,
++       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       }
+      ],
+      "year_allowed_cents": 345940, "year_paid_cents": 276760, "no_allowed_cents": 0, "share": 0.062, "compared_cents": 345940, "compared_share": 1.0,
+@@ -151,11 +159,12 @@
+       {
+        "plan_id": "dbfa1f06bc41", "insurer_id": "20c27ec3bf4e", "name": "UMWA Health & Retirement Funds commercial PPO",
+        "insurer": "UMWA Health & Retirement Funds", "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO",
+-       "list_id": "0ed3014a4b4f", "list_name": "UMWA Health & Retirement Funds", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 0,
+-       "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "compared_codes": 0,
+-       "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
+-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
+-       "waiting_n": 0, "note": "Its remittances give no allowed amount, so its prices cannot be read"
++       "list_id": "0ed3014a4b4f", "own_name": null, "app_name": "UMWA Health & Retirement Funds commercial PPO",
++       "list_name": "UMWA Health & Retirement Funds", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 0, "year_paid_cents": 0,
++       "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "compared_codes": 0, "compared_code": null,
++       "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null,
++       "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
++       "note": "Its remittances give no allowed amount, so its prices cannot be read"
+       }
+      ],
+      "year_allowed_cents": 0, "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null,
+@@ -239,36 +248,39 @@
+      "plans": [
+       {
+        "plan_id": "8ff98891897e", "insurer_id": "495206831311", "name": "Aetna commercial PPO (MAPLE PPO)", "insurer": "Aetna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-       "patients": 40, "year_allowed_cents": 1473800, "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 921800,
+-       "compared_share": 0.6292, "compared_codes": 3, "compared_code": null, "compared_lines": 124, "pct": 0.8934, "others_pct": 0.8934,
+-       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 110200, "below_cents": 110200, "above_cents": 0,
+-       "insurer_part_cents": 86094, "at_charge_n": 0, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++       "app_name": "Aetna commercial PPO (MAPLE PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 40, "year_allowed_cents": 1473800,
++       "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 921800, "compared_share": 0.6292, "compared_codes": 3,
++       "compared_code": null, "compared_lines": 124, "pct": 0.8934, "others_pct": 0.8934, "others_n": 5, "change": null, "medicare_change": null,
++       "gain_cents": 110200, "below_cents": 110200, "above_cents": 0, "insurer_part_cents": 86094, "at_charge_n": 0, "open_n": 2, "open_cents": 2880,
++       "waiting_n": 1, "note": null
+       },
+       {
+        "plan_id": "3ab5b7e1aa79", "insurer_id": "495206831311", "name": "Aetna commercial PPO (CEDAR PPO)", "insurer": "Aetna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-       "patients": 20, "year_allowed_cents": 330240, "year_paid_cents": 264200, "no_allowed_cents": 0, "share": 0.0592, "compared_cents": 330240,
+-       "compared_share": 1.0, "compared_codes": 2, "compared_code": null, "compared_lines": 40, "pct": 0.86, "others_pct": 0.86, "others_n": 5,
+-       "change": null, "medicare_change": null, "gain_cents": 53760, "below_cents": 53760, "above_cents": 0, "insurer_part_cents": 43009,
+-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++       "app_name": "Aetna commercial PPO (CEDAR PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 330240,
++       "year_paid_cents": 264200, "no_allowed_cents": 0, "share": 0.0592, "compared_cents": 330240, "compared_share": 1.0, "compared_codes": 2,
++       "compared_code": null, "compared_lines": 40, "pct": 0.86, "others_pct": 0.86, "others_n": 5, "change": null, "medicare_change": null,
++       "gain_cents": 53760, "below_cents": 53760, "above_cents": 0, "insurer_part_cents": 43009, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
++       "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "15250de2b2b5", "insurer_id": "495206831311", "name": "Aetna commercial PPO (BIRCH PPO)", "insurer": "Aetna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-       "patients": 11, "year_allowed_cents": 202700, "year_paid_cents": 162160, "no_allowed_cents": 0, "share": 0.0363, "compared_cents": 189200,
+-       "compared_share": 0.9334, "compared_codes": 2, "compared_code": null, "compared_lines": 22, "pct": 0.8958, "others_pct": 0.8958,
+-       "others_n": 5, "change": 0.0299, "medicare_change": 0.0816, "gain_cents": 22000, "below_cents": 22000, "above_cents": 0,
+-       "insurer_part_cents": 17600, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++       "app_name": "Aetna commercial PPO (BIRCH PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 202700,
++       "year_paid_cents": 162160, "no_allowed_cents": 0, "share": 0.0363, "compared_cents": 189200, "compared_share": 0.9334, "compared_codes": 2,
++       "compared_code": null, "compared_lines": 22, "pct": 0.8958, "others_pct": 0.8958, "others_n": 5, "change": 0.0299, "medicare_change": 0.0816,
++       "gain_cents": 22000, "below_cents": 22000, "above_cents": 0, "insurer_part_cents": 17600, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
++       "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "06c6c36ea60b", "insurer_id": "495206831311", "name": "Aetna Medicare Advantage", "insurer": "Aetna", "lob": "medicare_advantage",
+-       "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "0584157dc055", "list_name": "Aetna Medicare Advantage",
+-       "fold": "", "folded": 0, "patients": 12, "year_allowed_cents": 107424, "year_paid_cents": 85944, "no_allowed_cents": 0, "share": 0.0192,
+-       "compared_cents": 0, "compared_share": 0.0, "compared_codes": 0, "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null,
+-       "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+-       "note": "Less than half of its services could be compared"
++       "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "0584157dc055", "own_name": null,
++       "app_name": "Aetna Medicare Advantage", "list_name": "Aetna Medicare Advantage", "fold": "", "folded": 0, "patients": 12,
++       "year_allowed_cents": 107424, "year_paid_cents": 85944, "no_allowed_cents": 0, "share": 0.0192, "compared_cents": 0, "compared_share": 0.0,
++       "compared_codes": 0, "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null,
++       "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
++       "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Less than half of its services could be compared"
+       }
+      ],
+      "year_allowed_cents": 2114164, "year_paid_cents": 1674064, "no_allowed_cents": 0, "share": 0.3787, "compared_cents": 1441240,
+@@ -281,27 +293,28 @@
+      "plans": [
+       {
+        "plan_id": "8c2278da940d", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial PPO", "insurer": "Cigna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
+-       "patients": 30, "year_allowed_cents": 752000, "year_paid_cents": 601600, "no_allowed_cents": 0, "share": 0.1347, "compared_cents": 640000,
+-       "compared_share": 0.8511, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 1.0437, "others_pct": 1.0437,
+-       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -26800, "below_cents": 0, "above_cents": -26800,
+-       "insurer_part_cents": -21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "d1a16ec9ed0a", "own_name": null, "app_name": "Cigna commercial PPO",
++       "list_name": "Cigna", "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 752000, "year_paid_cents": 601600, "no_allowed_cents": 0,
++       "share": 0.1347, "compared_cents": 640000, "compared_share": 0.8511, "compared_codes": 3, "compared_code": null, "compared_lines": 80,
++       "pct": 1.0437, "others_pct": 1.0437, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -26800, "below_cents": 0,
++       "above_cents": -26800, "insurer_part_cents": -21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "dbdf05eea7c5", "insurer_id": "fd8796f1a06f", "name": "Small plans of Cigna, commercial", "insurer": "Cigna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": null, "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "list", "folded": 2,
+-       "patients": 13, "year_allowed_cents": 104000, "year_paid_cents": 83200, "no_allowed_cents": 0, "share": 0.0186, "compared_cents": 104000,
++       "kind": "commercial", "negotiable": "yes", "ptype": null, "list_id": "d1a16ec9ed0a", "own_name": null,
++       "app_name": "Small plans of Cigna, commercial", "list_name": "Cigna", "fold": "list", "folded": 2, "patients": 13,
++       "year_allowed_cents": 104000, "year_paid_cents": 83200, "no_allowed_cents": 0, "share": 0.0186, "compared_cents": 104000,
+        "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 13, "pct": 1.0526, "others_pct": 1.0526,
+        "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -5200, "below_cents": 0, "above_cents": -5200,
+        "insurer_part_cents": -4160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       },
+       {
+        "plan_id": "cd98d9a6e956", "insurer_id": "fd8796f1a06f", "name": "Cigna commercial EPO", "insurer": "Cigna", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "EPO", "list_id": "d1a16ec9ed0a", "list_name": "Cigna", "fold": "", "folded": 0,
+-       "patients": 11, "year_allowed_cents": 88000, "year_paid_cents": 70400, "no_allowed_cents": 0, "share": 0.0158, "compared_cents": 88000,
+-       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 11, "pct": 1.0526, "others_pct": 1.0526,
+-       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -4400, "below_cents": 0, "above_cents": -4400,
+-       "insurer_part_cents": -3520, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "EPO", "list_id": "d1a16ec9ed0a", "own_name": null, "app_name": "Cigna commercial EPO",
++       "list_name": "Cigna", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 88000, "year_paid_cents": 70400, "no_allowed_cents": 0,
++       "share": 0.0158, "compared_cents": 88000, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 11,
++       "pct": 1.0526, "others_pct": 1.0526, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -4400, "below_cents": 0,
++       "above_cents": -4400, "insurer_part_cents": -3520, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       }
+      ],
+      "year_allowed_cents": 944000, "year_paid_cents": 755200, "no_allowed_cents": 0, "share": 0.1691, "compared_cents": 832000,
+@@ -314,10 +327,11 @@
+      "plans": [
+       {
+        "plan_id": "8e1a039f5c91", "insurer_id": "ab1c707b5738", "name": "UnitedHealth commercial PPO", "insurer": "UnitedHealth",
+-       "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "list_name": "UnitedHealthcare",
+-       "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594,
+-       "compared_cents": 613200, "compared_share": 0.6892, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9581,
+-       "others_pct": 0.9581, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 26800, "below_cents": 26800, "above_cents": 0,
++       "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "own_name": null,
++       "app_name": "UnitedHealth commercial PPO", "list_name": "UnitedHealthcare", "fold": "", "folded": 0, "patients": 30,
++       "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 613200,
++       "compared_share": 0.6892, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 0.9581, "others_pct": 0.9581,
++       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": 26800, "below_cents": 26800, "above_cents": 0,
+        "insurer_part_cents": 21440, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+       }
+      ],
+@@ -331,11 +345,12 @@
+      "plans": [
+       {
+        "plan_id": "f9bc16e3a852", "insurer_id": "520f7251f484", "name": "Anthem commercial PPO", "insurer": "Anthem", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "9e1a99061899", "list_name": "Anthem / BCBS", "fold": "", "folded": 0,
+-       "patients": 30, "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
+-       "compared_share": 1.0, "compared_codes": 3, "compared_code": null, "compared_lines": 80, "pct": 1.0939, "others_pct": 1.0939, "others_n": 5,
+-       "change": null, "medicare_change": null, "gain_cents": -57600, "below_cents": 0, "above_cents": -57600, "insurer_part_cents": -46080,
+-       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "9e1a99061899", "own_name": null, "app_name": "Anthem commercial PPO",
++       "list_name": "Anthem / BCBS", "fold": "", "folded": 0, "patients": 30, "year_allowed_cents": 670800, "year_paid_cents": 536640,
++       "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800, "compared_share": 1.0, "compared_codes": 3, "compared_code": null,
++       "compared_lines": 80, "pct": 1.0939, "others_pct": 1.0939, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -57600,
++       "below_cents": 0, "above_cents": -57600, "insurer_part_cents": -46080, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
++       "note": null
+       }
+      ],
+      "year_allowed_cents": 670800, "year_paid_cents": 536640, "no_allowed_cents": 0, "share": 0.1202, "compared_cents": 670800,
+@@ -348,20 +363,21 @@
+      "plans": [
+       {
+        "plan_id": "505f58a0d67e", "insurer_id": "914ae5f17c5b", "name": "Humana commercial PPO", "insurer": "Humana", "lob": "commercial",
+-       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "19000750da9f", "list_name": "Humana", "fold": "", "folded": 0,
+-       "patients": 20, "year_allowed_cents": 184800, "year_paid_cents": 147840, "no_allowed_cents": 0, "share": 0.0331, "compared_cents": 184800,
+-       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 21, "pct": 1.1579, "others_pct": 1.1579,
+-       "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -25200, "below_cents": 0, "above_cents": -25200,
+-       "insurer_part_cents": -20160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
++       "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "19000750da9f", "own_name": null, "app_name": "Humana commercial PPO",
++       "list_name": "Humana", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 184800, "year_paid_cents": 147840,
++       "no_allowed_cents": 0, "share": 0.0331, "compared_cents": 184800, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213",
++       "compared_lines": 21, "pct": 1.1579, "others_pct": 1.1579, "others_n": 5, "change": null, "medicare_change": null, "gain_cents": -25200,
++       "below_cents": 0, "above_cents": -25200, "insurer_part_cents": -20160, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
++       "note": null
+       },
+       {
+        "plan_id": "0788dc2e9bf7", "insurer_id": "914ae5f17c5b", "name": "Humana Medicare Advantage", "insurer": "Humana",
+-       "lob": "medicare_advantage", "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "aaedcfde48b6",
+-       "list_name": "Humana Medicare Advantage", "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 161140, "year_paid_cents": 128920,
+-       "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 0, "compared_share": 0.0, "compared_codes": 0, "compared_code": null,
+-       "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null,
+-       "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+-       "note": "Less than half of its services could be compared"
++       "lob": "medicare_advantage", "kind": "medicare_advantage", "negotiable": "yes", "ptype": null, "list_id": "aaedcfde48b6", "own_name": null,
++       "app_name": "Humana Medicare Advantage", "list_name": "Humana Medicare Advantage", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 161140, "year_paid_cents": 128920, "no_allowed_cents": 0, "share": 0.0289, "compared_cents": 0, "compared_share": 0.0,
++       "compared_codes": 0, "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null,
++       "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
++       "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Less than half of its services could be compared"
+       }
+      ],
+      "year_allowed_cents": 345940, "year_paid_cents": 276760, "no_allowed_cents": 0, "share": 0.062, "compared_cents": 184800,
+@@ -375,11 +391,12 @@
+       {
+        "plan_id": "dbfa1f06bc41", "insurer_id": "20c27ec3bf4e", "name": "UMWA Health & Retirement Funds commercial PPO",
+        "insurer": "UMWA Health & Retirement Funds", "lob": "commercial", "kind": "commercial", "negotiable": "yes", "ptype": "PPO",
+-       "list_id": "0ed3014a4b4f", "list_name": "UMWA Health & Retirement Funds", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 0,
+-       "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "compared_codes": 0,
+-       "compared_code": null, "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null,
+-       "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0,
+-       "waiting_n": 0, "note": "Its remittances give no allowed amount, so its prices cannot be read"
++       "list_id": "0ed3014a4b4f", "own_name": null, "app_name": "UMWA Health & Retirement Funds commercial PPO",
++       "list_name": "UMWA Health & Retirement Funds", "fold": "", "folded": 0, "patients": 11, "year_allowed_cents": 0, "year_paid_cents": 0,
++       "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null, "compared_codes": 0, "compared_code": null,
++       "compared_lines": 0, "pct": null, "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null,
++       "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
++       "note": "Its remittances give no allowed amount, so its prices cannot be read"
+       }
+      ],
+      "year_allowed_cents": 0, "year_paid_cents": 0, "no_allowed_cents": 61600, "share": 0.0, "compared_cents": 0, "compared_share": null,
+@@ -463,19 +480,21 @@
+      "plans": [
+       {
+        "plan_id": "c858be08a4ee", "insurer_id": "bea37cd8dd49", "name": "Medicare KY (CGS J15) Part B", "insurer": "Medicare", "lob": "medicare",
+-       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "8e510b39698d", "list_name": "Medicare KY (CGS J15)", "fold": "",
+-       "folded": 0, "patients": 20, "year_allowed_cents": 331220, "year_paid_cents": 264980, "no_allowed_cents": 0, "share": 0.0593,
+-       "compared_cents": 331220, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 40, "pct": 1.0,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
++       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "8e510b39698d", "own_name": null,
++       "app_name": "Medicare KY (CGS J15) Part B", "list_name": "Medicare KY (CGS J15)", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 331220, "year_paid_cents": 264980, "no_allowed_cents": 0, "share": 0.0593, "compared_cents": 331220,
++       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 40, "pct": 1.0, "others_pct": null, "others_n": null,
++       "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
++       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
+       },
+       {
+        "plan_id": "959876d8784a", "insurer_id": "bea37cd8dd49", "name": "Medicare IN (WPS J8) Part B", "insurer": "Medicare", "lob": "medicare",
+-       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "dab34196004e", "list_name": "Medicare IN (WPS J8)", "fold": "",
+-       "folded": 0, "patients": 20, "year_allowed_cents": 180180, "year_paid_cents": 144140, "no_allowed_cents": 0, "share": 0.0323,
+-       "compared_cents": 180180, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 1.0,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
++       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "dab34196004e", "own_name": null,
++       "app_name": "Medicare IN (WPS J8) Part B", "list_name": "Medicare IN (WPS J8)", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 180180, "year_paid_cents": 144140, "no_allowed_cents": 0, "share": 0.0323, "compared_cents": 180180,
++       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 1.0, "others_pct": null, "others_n": null,
++       "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
++       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
+       }
+      ],
+      "year_allowed_cents": 511400, "year_paid_cents": 409120, "no_allowed_cents": 0, "share": 0.0916, "compared_cents": 511400,
+@@ -488,12 +507,12 @@
+      "plans": [
+       {
+        "plan_id": "74680a69a6cf", "insurer_id": "f1e2d191a88d", "name": "Centene Medicaid managed care", "insurer": "Centene", "lob": "medicaid_mco",
+-       "kind": "medicaid", "negotiable": "rarely", "ptype": null, "list_id": "5cbb60b08c08", "list_name": "WellCare / Ambetter (Centene) Medicaid",
+-       "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161,
+-       "compared_cents": 90000, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+-       "note": "Its contract seldom goes above the state's list"
++       "kind": "medicaid", "negotiable": "rarely", "ptype": null, "list_id": "5cbb60b08c08", "own_name": null,
++       "app_name": "Centene Medicaid managed care", "list_name": "WellCare / Ambetter (Centene) Medicaid", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161, "compared_cents": 90000, "compared_share": 1.0,
++       "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027, "others_pct": null, "others_n": null, "change": null,
++       "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
++       "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Its contract seldom goes above the state's list"
+       }
+      ],
+      "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161, "compared_cents": 90000, "compared_share": 1.0,
+@@ -567,11 +586,12 @@
+    "price_year": "2026", "behind": null, "against": {"kind": "medicare", "pct": 1.0, "plan_id": null, "words": "Medicare's fee"},
+    "plan": {
+     "plan_id": "8ff98891897e", "insurer_id": "495206831311", "name": "Aetna commercial PPO (MAPLE PPO)", "insurer": "Aetna", "lob": "commercial",
+-    "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "list_name": "Aetna", "fold": "", "folded": 0,
+-    "patients": 40, "year_allowed_cents": 1473800, "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 1287800,
+-    "compared_share": 0.879, "compared_codes": 6, "compared_code": null, "compared_lines": 172, "pct": 0.8309, "others_pct": 0.8934, "others_n": 5,
+-    "change": null, "medicare_change": null, "gain_cents": 262476, "below_cents": 275643, "above_cents": -13167, "insurer_part_cents": 206459,
+-    "at_charge_n": 1, "open_n": 2, "open_cents": 2880, "waiting_n": 1, "note": null
++    "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "7d28ddb2b9ea", "own_name": null,
++    "app_name": "Aetna commercial PPO (MAPLE PPO)", "list_name": "Aetna", "fold": "", "folded": 0, "patients": 40, "year_allowed_cents": 1473800,
++    "year_paid_cents": 1161760, "no_allowed_cents": 0, "share": 0.264, "compared_cents": 1287800, "compared_share": 0.879, "compared_codes": 6,
++    "compared_code": null, "compared_lines": 172, "pct": 0.8309, "others_pct": 0.8934, "others_n": 5, "change": null, "medicare_change": null,
++    "gain_cents": 262476, "below_cents": 275643, "above_cents": -13167, "insurer_part_cents": 206459, "at_charge_n": 1, "open_n": 2,
++    "open_cents": 2880, "waiting_n": 1, "note": null
+    },
+    "payer_names": ["AETNA"],
+    "shares_with": [
+@@ -694,8 +714,9 @@
+    "price_year": "2026", "behind": null, "against": {"kind": "plan", "pct": null, "plan_id": "8c2278da940d", "words": "Cigna commercial PPO"},
+    "plan": {
+     "plan_id": "8e1a039f5c91", "insurer_id": "ab1c707b5738", "name": "UnitedHealth commercial PPO", "insurer": "UnitedHealth", "lob": "commercial",
+-    "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "list_name": "UnitedHealthcare", "fold": "", "folded": 0,
+-    "patients": 30, "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 717200,
++    "kind": "commercial", "negotiable": "yes", "ptype": "PPO", "list_id": "a7a735fbeaef", "own_name": null,
++    "app_name": "UnitedHealth commercial PPO", "list_name": "UnitedHealthcare", "fold": "", "folded": 0, "patients": 30,
++    "year_allowed_cents": 889680, "year_paid_cents": 711740, "no_allowed_cents": 0, "share": 0.1594, "compared_cents": 717200,
+     "compared_share": 0.8061, "compared_codes": 4, "compared_code": null, "compared_lines": 100, "pct": 0.9537, "others_pct": 0.9581, "others_n": 5,
+     "change": null, "medicare_change": null, "gain_cents": 34800, "below_cents": 34800, "above_cents": 0, "insurer_part_cents": 27840,
+     "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": null
+@@ -1174,19 +1195,21 @@
+      "plans": [
+       {
+        "plan_id": "c858be08a4ee", "insurer_id": "bea37cd8dd49", "name": "Medicare KY (CGS J15) Part B", "insurer": "Medicare", "lob": "medicare",
+-       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "8e510b39698d", "list_name": "Medicare KY (CGS J15)", "fold": "",
+-       "folded": 0, "patients": 20, "year_allowed_cents": 331220, "year_paid_cents": 264980, "no_allowed_cents": 0, "share": 0.0593,
+-       "compared_cents": 331220, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 40, "pct": 1.0,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
++       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "8e510b39698d", "own_name": null,
++       "app_name": "Medicare KY (CGS J15) Part B", "list_name": "Medicare KY (CGS J15)", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 331220, "year_paid_cents": 264980, "no_allowed_cents": 0, "share": 0.0593, "compared_cents": 331220,
++       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 40, "pct": 1.0, "others_pct": null, "others_n": null,
++       "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
++       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
+       },
+       {
+        "plan_id": "959876d8784a", "insurer_id": "bea37cd8dd49", "name": "Medicare IN (WPS J8) Part B", "insurer": "Medicare", "lob": "medicare",
+-       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "dab34196004e", "list_name": "Medicare IN (WPS J8)", "fold": "",
+-       "folded": 0, "patients": 20, "year_allowed_cents": 180180, "year_paid_cents": 144140, "no_allowed_cents": 0, "share": 0.0323,
+-       "compared_cents": 180180, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 1.0,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
++       "kind": "medicare", "negotiable": "no", "ptype": "Part B", "list_id": "dab34196004e", "own_name": null,
++       "app_name": "Medicare IN (WPS J8) Part B", "list_name": "Medicare IN (WPS J8)", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 180180, "year_paid_cents": 144140, "no_allowed_cents": 0, "share": 0.0323, "compared_cents": 180180,
++       "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 1.0, "others_pct": null, "others_n": null,
++       "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null,
++       "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Set by the government"
+       }
+      ],
+      "year_allowed_cents": 511400, "year_paid_cents": 409120, "no_allowed_cents": 0, "share": 0.0916, "compared_cents": 511400,
+@@ -1199,12 +1222,12 @@
+      "plans": [
+       {
+        "plan_id": "74680a69a6cf", "insurer_id": "f1e2d191a88d", "name": "Centene Medicaid managed care", "insurer": "Centene", "lob": "medicaid_mco",
+-       "kind": "medicaid", "negotiable": "rarely", "ptype": null, "list_id": "5cbb60b08c08", "list_name": "WellCare / Ambetter (Centene) Medicaid",
+-       "fold": "", "folded": 0, "patients": 20, "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161,
+-       "compared_cents": 90000, "compared_share": 1.0, "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027,
+-       "others_pct": null, "others_n": null, "change": null, "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null,
+-       "insurer_part_cents": null, "at_charge_n": 0, "open_n": 0, "open_cents": 0, "waiting_n": 0,
+-       "note": "Its contract seldom goes above the state's list"
++       "kind": "medicaid", "negotiable": "rarely", "ptype": null, "list_id": "5cbb60b08c08", "own_name": null,
++       "app_name": "Centene Medicaid managed care", "list_name": "WellCare / Ambetter (Centene) Medicaid", "fold": "", "folded": 0, "patients": 20,
++       "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161, "compared_cents": 90000, "compared_share": 1.0,
++       "compared_codes": 1, "compared_code": "99213", "compared_lines": 20, "pct": 0.5027, "others_pct": null, "others_n": null, "change": null,
++       "medicare_change": null, "gain_cents": null, "below_cents": null, "above_cents": null, "insurer_part_cents": null, "at_charge_n": 0,
++       "open_n": 0, "open_cents": 0, "waiting_n": 0, "note": "Its contract seldom goes above the state's list"
+       }
+      ],
+      "year_allowed_cents": 90000, "year_paid_cents": 72000, "no_allowed_cents": 0, "share": 0.0161, "compared_cents": 90000, "compared_share": 1.0,
+diff --git a/tests/imap_world.py b/tests/imap_world.py
+index ffb5c05fd83089e65198844a1aae145a3f6ce6fc..b101dd42d31975bf079ba156ec752a05b4c7efcc 100644
+--- a/tests/imap_world.py
++++ b/tests/imap_world.py
+@@ -29,7 +29,7 @@
+ RUN, BUILT_AT = "run-1", "2026-12-11T15:00:00+00:00"
+ NEWER_RUN, NEWER_AT = "run-2", "2026-12-12T15:00:00+00:00"        # (fall_behind)
+ KEY = bytes(range(16))          # the map's key (imap:key): both forms plant it, so a build makes the very ids of the answers
+-VERSION = "2"                   # insurer_map.VERSION, held equal by tests/test_insurer_map_frame.py
++VERSION = "3"                   # insurer_map.VERSION, held equal by tests/test_insurer_map_frame.py
+ MONTHS = ("2025-12", "2026-11")     # the 12 months: the newest payment is of December 10, 2026
+ NEWEST, LAST = "2026", "2025"       # the two years of service
+ 
+@@ -422,12 +422,15 @@
+             "negotiable": p.negotiable, "ptype": None if fold else p.ptype, "name": name, "short_name": name if fold else p.short,
+             "payer_names": json.dumps([] if fold else [n for n, who in by_name.items() if len(who) >= MIN_PATIENTS]),
+             "list_id": p.list_id, "fold": fold, "folded": len(keys) if fold else 0, "patients": _patients(own),
+-            "first_month": months[0], "last_month": months[-1]})        # of its payments
++            "first_month": months[0], "last_month": months[-1],         # of its payments
++            # the plan whatever price list it is on: what a person says of it goes by this
++            "plan_key": None if fold else _id("plan_key", p.insurer, p.lob, p.ptype, _product(p), p.price_list, None)})
+         for cell, behind in _cells(own, p.price_list, prices):
+             cell.update(cell_id=len(out["imap_cells"]) + 1, plan_id=plan)
+             out["imap_cells"].append(cell)
+             out["imap_lines"] += [{"cell_id": cell["cell_id"], "year": l.served[:4], "per_cents": l.per, "line_key": line_key(l),
+-                                   "priced": int(l.priced), "npi": PEOPLE[l.who].npi if l.who else None, "office_id": offices.get(l.office)}
++                                   "priced": int(l.priced), "npi": PEOPLE[l.who].npi if l.who else None, "office_id": offices.get(l.office),
++                                   "day": l.served, "units": l.units, "charge_cents": l.charge}
+                                   for l in behind]
+     # --- the price lists a plan's row names (one that only plans too small to name are paid by is not listed)
+     for name in lists:
+@@ -438,13 +441,17 @@
+     return out
+ 
+ 
++def _product(p: Plan) -> str | None:
++    """The part of a plan's ids that is its contract class."""
++    return "c" + hashlib.sha256(f"c|{p.cls}".encode()).hexdigest()[:8] if p.cls else None
++
++
+ def plan_id(key: str) -> str:
+     """The id of a plan's row: its own, or that of the fold which holds it. '' where it has none."""
+     p = PLANS[key]
+     if key in ("cigna_pos", "cigna_hmo"):
+         return _id("plan", p.insurer, p.lob, None, None, p.price_list, "list")
+-    product = "c" + hashlib.sha256(f"c|{p.cls}".encode()).hexdigest()[:8] if p.cls else None
+-    return "" if key == "tiny" else _id("plan", p.insurer, p.lob, p.ptype, product, p.price_list, "")
++    return "" if key == "tiny" else _id("plan", p.insurer, p.lob, p.ptype, _product(p), p.price_list, "")
+ 
+ 
+ def insurer_id(key: str) -> str:
+@@ -534,7 +541,10 @@
+                    "price_lines": n, "price_share": round(share, 4) if share else None, "list_cents": listed, "last_cents": last,
+                    "last_list_cents": listed_before, "medicare_cents": fee[year], "medicare_last_cents": fee[before],
+                    "medicare_next_cents": list(fee.values())[-1], "medicare_from": "published" if fee[year] else None,
+-                   "few_patients": int(_patients(behind) < MIN_PATIENTS or bool(cents) and len(said_by) < MIN_PATIENTS)}, behind
++                   "few_patients": int(_patients(behind) < MIN_PATIENTS or bool(cents) and len(said_by) < MIN_PATIENTS),
++                   # a physician's, on a PA's row too, in every year there is a fee for
++                   "medicare_years": json.dumps({y: _fee(y, code, "physician", seen) for y in ("2025", "2026", "2027")
++                                                 if year and _fee(y, code, "physician", seen)})}, behind
+ 
+ 
+ def _fee(year: str | None, code: str, clinician: str, seen: Counter) -> int | None:
+@@ -728,6 +738,7 @@
+     now, waiting = ([i for i in _items(p["plan_id"]) if i["state"] == s] for s in ("work_now", "waiting"))
+     return {
+         **{k: p[k] for k in ("plan_id", "insurer_id", "name", "insurer", "lob", "kind", "negotiable", "ptype", "list_id")},
++        "own_name": None, "app_name": p["name"],        # (nobody has named a plan here: tests/test_insurer_names.py does)
+         "list_name": _list_name(p["list_id"]),
+         **{k: p[k] for k in ("fold", "folded", "patients")},
+         "year_allowed_cents": allowed, "year_paid_cents": paid, "no_allowed_cents": no_allowed, "share": round(allowed / _all_allowed(), 4),
+@@ -1145,17 +1156,18 @@
+ 
+ 
+ # ====================================================================================================== two helpers for tests
+-def misfits(value, shape: str, where: str = "") -> list[str]:
+-    """How an answer differs from its shape (insurer_map.SHAPES): a field missing, one too many, null where it may not be, or a
+-    value that is not of its type. [] when it fits. An answer that is not ready is an Answer and nothing more."""
+-    from remitwatch.insurer_map import CHOICES, SHAPES
++def misfits(value, shape: str, where: str = "", of=None) -> list[str]:
++    """How an answer differs from its shape (insurer_map.SHAPES, or those of the module `of`): a field missing, one too many, null where it
++    may not be, or a value that is not of its type. [] when it fits. An answer that is not ready is an Answer and nothing more."""
++    from remitwatch import insurer_map
++    CHOICES, SHAPES = (of or insurer_map).CHOICES, (of or insurer_map).SHAPES
+     where = where or shape
+     if shape.startswith("["):
+         if not isinstance(value, list):
+             return [f"{where}: not a list"]
+         inner = shape[1:-1]
+         there = [(i, v) for i, v in enumerate(value) if v is not None or not inner.endswith("?")]
+-        return [m for i, v in there for m in misfits(v, inner.rstrip("?"), f"{where}[{i}]")]
++        return [m for i, v in there for m in misfits(v, inner.rstrip("?"), f"{where}[{i}]", of)]
+     if shape in SHAPES:
+         if not isinstance(value, dict):
+             return [f"{where}: not an object"]
+@@ -1165,7 +1177,7 @@
+             if k in value and value[k] is None:
+                 out += [] if null else [f"{where}.{k}: null"]
+             elif k in value:
+-                out += misfits(value[k], kind, f"{where}.{k}")
++                out += misfits(value[k], kind, f"{where}.{k}", of)
+         return out
+     whole, number = isinstance(value, int) and not isinstance(value, bool), isinstance(value, (int, float)) and not isinstance(value, bool)
+     text = {"id": r"[0-9a-f]{12}", "year": r"\d{4}", "month": r"\d{4}-\d\d", "day": r"\d{4}-\d\d-\d\d",
+@@ -1242,7 +1254,8 @@
+             "lines": len(lines()), "paid_cents": sum(l.paid for l in lines()), "copies_lines": len(sent_twice()),
+             "copies_paid_cents": sum(l.paid for l in sent_twice()), "claims_beyond_n": 0, "claims_beyond_cents": 0,
+             "plans": len(tables()["imap_plans"]), "cells": len(tables()["imap_cells"]),
+-            "checks": [{"name": "lines and cents", "missed": 0}], "seconds": 1}
++            "checks": [{"name": "lines and cents", "missed": 0}],
++            "parts": {"insurer_moves": "", "insurer_signs": "", "insurer_center": ""}, "seconds": 1}
+ 
+ 
+ def fall_behind(conn) -> None:
+diff --git a/tests/test_ask_insurers.py b/tests/test_ask_insurers.py
+index 5faa3b85db62eb040ac16c355990fa80300b82fa..77ecb60568dfa75f1e656bb7cb8c1ff7ae92739b 100644
+--- a/tests/test_ask_insurers.py
++++ b/tests/test_ask_insurers.py
+@@ -986,14 +986,15 @@
+     """Planted names, birth dates, ids and claims' ids of the store: none is in any column of any of the eight tables. And a column that is
+     added later has to be looked at here before Ask may read it."""
+     columns = {
+-        "imap_plans": "plan_id insurer_id insurer lob kind negotiable ptype name short_name payer_names list_id fold folded patients first_month last_month",
++        "imap_plans": "plan_id insurer_id insurer lob kind negotiable ptype name short_name payer_names list_id fold folded patients first_month last_month "
++                      "plan_key",
+         "imap_uses": "plan_id use lines paid_cents year_lines year_charge_cents year_allowed_cents year_paid_cents year_patient_cents",
+         "imap_lists": "list_id base name apart plans",
+         "imap_list_prices": "list_id year code part place price_cents lines share lines_all middle_cents pa_np_cents pa_np_how",
+         "imap_cells": "cell_id plan_id code part place clinician group_name year_lines year_units year_charge_cents year_allowed_cents year_older_cents "
+                       "year_paid_cents year_patient_cents price_year price_cents price_from price_lines price_share list_cents last_cents last_list_cents medicare_cents "
+-                      "medicare_last_cents medicare_next_cents medicare_from few_patients",
+-        "imap_lines": "cell_id year per_cents line_key priced npi office_id", "imap_offices": "office_id name state",
++                      "medicare_last_cents medicare_next_cents medicare_from few_patients medicare_years",
++        "imap_lines": "cell_id year per_cents line_key priced npi office_id day units charge_cents", "imap_offices": "office_id name state",
+         "imap_items": "finding_id plan_id list_id code signal"}
+     of_people = ("patient_last", "patient_first", "patient_id", "insured_id", "medical_record_number", "patient_control_number", "claim_key", "payer_claim_control")
+ 
+diff --git a/tests/test_insurer_map.py b/tests/test_insurer_map.py
+index c9ddae53b405a389276808a48a401df0d0d93541..77bb5e38e3e6b37af5547c5749cd168b33f7f31d 100644
+--- a/tests/test_insurer_map.py
++++ b/tests/test_insurer_map.py
+@@ -339,7 +339,7 @@
+         if fault == "bug":
+             m.setattr(im._Build, "_price", lambda *_a: {}["CB0000001C017"])
+         elif fault == "half written":
+-            m.setattr(im._Build, "_line_rows", lambda _self: ((1 / n,) * 7 for n in (1, 0)))
++            m.setattr(im._Build, "_line_rows", lambda _self: ((1 / n,) * 10 for n in (1, 0)))
+         elif fault == "disk":
+             _full_disk(m)
+         elif fault == "clock":
+diff --git a/tests/test_insurer_map_frame.py b/tests/test_insurer_map_frame.py
+index 04211bb6f67f9766a600c13c65f764121a8d336b..526a75c6928a8563dd84d6f5e15c412f6456651a 100644
+--- a/tests/test_insurer_map_frame.py
++++ b/tests/test_insurer_map_frame.py
+@@ -21,14 +21,14 @@
+ # the design's tables, column by column: a column added or renamed here has to be added in every part that reads it
+ COLUMNS = {
+     "imap_plans": "plan_id insurer_id insurer lob kind negotiable ptype name short_name payer_names list_id fold folded patients "
+-                  "first_month last_month",
++                  "first_month last_month plan_key",
+     "imap_uses": "plan_id use lines paid_cents year_lines year_charge_cents year_allowed_cents year_paid_cents year_patient_cents",
+     "imap_lists": "list_id base name apart plans",
+     "imap_list_prices": "list_id year code part place price_cents lines share lines_all middle_cents pa_np_cents pa_np_how",
+     "imap_cells": "cell_id plan_id code part place clinician group_name year_lines year_units year_charge_cents year_allowed_cents "
+                   "year_older_cents year_paid_cents year_patient_cents price_year price_cents price_from price_lines price_share list_cents last_cents "
+-                  "last_list_cents medicare_cents medicare_last_cents medicare_next_cents medicare_from few_patients",
+-    "imap_lines": "cell_id year per_cents line_key priced npi office_id",
++                  "last_list_cents medicare_cents medicare_last_cents medicare_next_cents medicare_from few_patients medicare_years",
++    "imap_lines": "cell_id year per_cents line_key priced npi office_id day units charge_cents",
+     "imap_offices": "office_id name state",
+     "imap_items": "finding_id plan_id list_id code signal",
+ }
+@@ -157,6 +157,53 @@
+     assert caught == [("OSError", "insurer_map")]
+ 
+ 
++# ================================================================================================= the parts with a file of their own
++class _Part:
++    """A part of the map as insurer_map.BESIDE has them: a table of two columns, and rows that `make` gives (or raises)."""
++
++    def __init__(self, table: str, make):
++        self.TABLES, self.DDL, self.work = (table,), (f"CREATE TABLE IF NOT EXISTS {table} (a INTEGER PRIMARY KEY, b TEXT)",), make
++
++
++def _broken(_build):
++    raise ZeroDivisionError("CB0000001C017")
++
++
++def test_a_part_is_made_with_the_map_and_one_that_fails_costs_only_itself(store, monkeypatch):
++    caught = []
++    monkeypatch.setattr(im.runlog, "caught", lambda exc, step, **_k: caught.append((type(exc).__name__, step)))
++    made = {"insurer_moves": _Part("imap_one", lambda build: {"imap_one": [(1, build.det.run_id)]}), "insurer_signs": _Part("imap_two", _broken),
++            "insurer_center": _Part("imap_three", lambda _build: {"imap_offices": [(1, "Office A", "KY")]})}
++    monkeypatch.setattr(im, "beside", lambda: made)
++    for run in ("r1", "r2"):
++        det = detect.Detector(store, run)
++        det.run()
++        im.refresh(det)
++        assert _all(store.conn, "SELECT a, b FROM imap_one") == [(1, run)], "made anew each time, whole"
++    assert _all(store.conn, "SELECT COUNT(*) FROM imap_two") == _all(store.conn, "SELECT COUNT(*) FROM imap_offices") == [(0,)]
++    kept = im.info(store.conn)
++    assert kept["run_id"] == "r2" and kept["parts"] == {"insurer_moves": "", "insurer_signs": "ZeroDivisionError", "insurer_center": "WrongTotal"}
++    assert [im.part_failed(kept, p) for p in (*made, "another")] == ["", "ZeroDivisionError", "WrongTotal", ""] and im.part_failed({}, "insurer_moves") == ""
++    assert caught == [("ZeroDivisionError", "insurer_map.insurer_signs"), ("WrongTotal", "insurer_map.insurer_center")] * 2
++    assert "CB0000001" not in json.dumps(kept)
++    # a good row of the last build does not stay where this one's part failed; and another version's tables go, the parts' too
++    made["insurer_moves"].work = _broken
++    det.run_id = "r3"
++    im.refresh(det)
++    assert _all(store.conn, "SELECT COUNT(*) FROM imap_one") == [(0,)] and im.info(store.conn)["run_id"] == "r3"
++    store.conn.execute("DROP TABLE imap_two")
++    store.conn.execute("CREATE TABLE imap_two (an_old_column TEXT)")
++    _meta(store.conn, im.INFO_KEY, {"version": "0"})
++    im.ensure_schema(store.conn)
++    assert [r[1] for r in store.conn.execute("PRAGMA table_info(imap_two)")] == ["a", "b"]
++
++
++def test_every_part_that_the_map_names_is_there():
++    for name, part in im.beside().items():
++        assert part.__name__ == f"remitwatch.{name}" and callable(part.work) and len(part.TABLES) == len(part.DDL), name
++        assert all(t.startswith("imap_") and t not in im.TABLES for t in part.TABLES), name
++
++
+ # ==================================================================================================================== the ids
+ def test_ids_are_keyed_and_the_key_is_made_once(store):
+     key = im.map_key(store.conn)
+diff --git a/tests/test_insurer_names.py b/tests/test_insurer_names.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d0a3ca40aed4fff08b869b1b5121ad3fea3489
+--- /dev/null
++++ b/tests/test_insurer_names.py
+@@ -0,0 +1,138 @@
++"""The practice's own names for plans (remitwatch/insurer_names.py): given on a plan's page, first on every page of the map, kept
++through a new build and a price list of the plan's own, and never on the sheet for an insurer. Everything here is invented."""
++from __future__ import annotations
++
++import datetime as dt
++import json
++import os
++import sys
++
++import pytest
++from fastapi.testclient import TestClient
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++from remitwatch import api, insurer_map as im, insurer_map_read as read, insurer_names as names, runtime  # noqa: E402
++from remitwatch.store import Store  # noqa: E402
++from tests import imap_world as world  # noqa: E402
++
++CEDAR, NAMED = world.plan_id("cedar"), "Cedar Works"
++FOLD = world.plan_id("cigna_pos")
++
++
++@pytest.fixture(params=["file", "compact"])
++def conn(request, tmp_path):
++    st = Store(str(tmp_path / "s.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
++    world.write_rows(st.conn)
++    yield st.conn
++    st.close()
++
++
++def _said(body, name=NAMED) -> int:
++    return json.dumps(body).count(name)
++
++
++def test_a_plans_own_name_is_first_on_every_page(conn):
++    conn.execute("UPDATE imap_plans SET name = 'Aetna commercial PPO (#1a2b)' WHERE plan_id = ?", (CEDAR,))     # one the remittances give no name for
++    was = {p["plan_id"]: p["name"] for i in read.list_answer(conn)["insurers"] for p in i["plans"]}
++    assert names.save(conn, CEDAR, f"  Cedar   {'Works'} ", "owner") == {"plan_id": CEDAR, "own_name": NAMED}
++    rows = {p["plan_id"]: p for i in read.list_answer(conn)["insurers"] for p in i["plans"]}
++    short = conn.execute("SELECT short_name FROM imap_plans WHERE plan_id = ?", (CEDAR,)).fetchone()[0]
++    assert (rows[CEDAR]["name"], rows[CEDAR]["own_name"], rows[CEDAR]["app_name"]) == (f"{NAMED} ({short})", NAMED, was[CEDAR])
++    assert {k: r["name"] for k, r in rows.items() if k != CEDAR} == {k: n for k, n in was.items() if k != CEDAR}
++    assert all(r["own_name"] is None and r["app_name"] == r["name"] for k, r in rows.items() if k != CEDAR)
++    page = read.plan_answer(conn, CEDAR)
++    assert page["plan"]["name"] == f"{NAMED} ({short})" and read.plan_answer(conn, CEDAR, against="plan", other=CEDAR)["against"]["words"] == page["plan"]["name"]
++    assert _said(read.code_answer(conn, "99213")) and read.who_answer(conn, CEDAR, "99213")["name"] == page["plan"]["name"] \
++        and read.lines_answer(conn, CEDAR, "99213")["name"] == page["plan"]["name"]
++
++
++def test_it_is_never_on_the_sheet_for_an_insurer(conn):
++    before = read.sheet_answer(conn, insurer=world.insurer_id("maple"))
++    alone = read.sheet_answer(conn, plan=CEDAR)
++    names.save(conn, CEDAR, NAMED, "owner")
++    assert read.sheet_answer(conn, insurer=world.insurer_id("maple")) == before and read.sheet_answer(conn, plan=CEDAR) == alone
++    assert before["parts"] and alone["parts"] and not _said([before, alone])
++
++
++def test_an_empty_name_takes_it_away(conn):
++    names.save(conn, CEDAR, NAMED, "owner")
++    assert names.save(conn, CEDAR, "   ", "owner") == {"plan_id": CEDAR, "own_name": None}
++    assert names.given(conn) == {} and read.plan_answer(conn, CEDAR)["plan"]["own_name"] is None
++
++
++def test_what_cannot_be_a_name_is_not_saved(conn):
++    for name, says in (("x" * (names.NAME_MAX + 1), names.TOO_LONG), ("Cedar\u0000Works", names.ODD), ("Cedar\u202eWorks", names.ODD), ("Group #12", names.ODD),
++                       (None, names.ODD), (12, names.ODD), (["Cedar"], names.ODD)):
++        with pytest.raises(names.CannotSave) as said:
++            names.save(conn, CEDAR, name, "owner")
++        assert str(said.value) == says
++    assert names.clean("  Caf\u0065\u0301  &  Sons ") == "Caf\u00e9 & Sons" and names.clean("x" * names.NAME_MAX)
++    with pytest.raises(names.CannotSave) as said:
++        names.save(conn, FOLD, NAMED, "owner")
++    assert str(said.value) == names.NOT_ONE_PLAN, "several small plans"
++    with pytest.raises(LookupError):
++        names.save(conn, "0" * 12, NAMED, "owner")
++    assert names.given(conn) == {}
++
++
++def test_it_stays_with_the_plan_through_a_new_build_and_a_list_of_its_own(conn):
++    """The rows of the map are made anew by every analysis, and a plan read apart from its payer's price list gets another id. The
++    name goes by the plan's key, which neither changes; a table of another version is dropped, a person's names never are."""
++    names.save(conn, CEDAR, NAMED, "owner")
++    conn.execute("UPDATE imap_plans SET plan_id = 'aaaaaaaaaaaa' WHERE plan_id = ?", (CEDAR,))
++    assert read._plans(conn, "p.plan_id = 'aaaaaaaaaaaa'")[0]["own_name"] == NAMED
++    world._meta(conn, im.INFO_KEY, {"version": "0"})
++    im.ensure_schema(conn)
++    assert conn.execute("SELECT COUNT(*) FROM imap_plans").fetchone()[0] == 0 and list(names.given(conn).values()) == [NAMED]
++    key = im.map_key(conn)
++    plan = ("Aetna", "commercial", "PPO", "c0123")
++    assert im.plan_key(key, *plan, "Aetna") != im.plan_key(key, *plan, "UMR"), "two payers' plans of one name stay two"
++    assert im.plan_key(key, *plan, "Aetna", "group 1") != im.plan_key(key, *plan, "Aetna"), "an employer's plan is its own"
++
++
++# ==================================================================================================================== the route
++@pytest.fixture
++def site(tmp_path, monkeypatch):
++    """The app over a server's store that holds the map, with an owner's password set."""
++    monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(world.TODAY + "T18:00:00+00:00"))
++    monkeypatch.delenv("REMITWATCH_MODE", raising=False)
++    db = str(tmp_path / "site.sqlite")
++    st = Store(db)
++    world.write_rows(st.conn)
++    st.conn.commit()
++    st.close()
++    for name, value in (("DB_PATH", db), ("USERNAME", "oda"), ("PASSWORD", "a-long-password-for-tests"), ("OWNER_PASSWORD", KEY), ("_FAILED", {}),
++                        ("_OWNER_FAILED", {})):
++        monkeypatch.setattr(api, name, value)
++    client = TestClient(api.app)
++    client.auth = ("oda", "a-long-password-for-tests")
++    return client
++
++
++KEY = "a-second-long-password-9"
++HEAD = {"X-Owner-Password": KEY, "X-Requested-With": "remitwatch"}
++
++
++def test_the_route_saves_with_the_owners_password_only(site):
++    ask = {"plan": CEDAR, "name": NAMED}
++    assert site.post("/api/insurers/name", json=ask, headers={"X-Owner-Password": HEAD["X-Owner-Password"]}).status_code == 400, "a form of another site"
++    assert site.post("/api/insurers/name", json=ask, headers={"X-Requested-With": "remitwatch"}).status_code == 403
++    assert site.post("/api/insurers/name", json=ask, headers=HEAD | {"X-Owner-Password": "wrong"}).status_code == 403
++    assert site.get("/api/insurers/plan", params={"plan": CEDAR}, headers=HEAD).json()["plan"]["own_name"] is None
++    said = site.post("/api/insurers/name", json=ask, headers=HEAD)
++    assert (said.status_code, said.json()) == (200, {"plan_id": CEDAR, "own_name": NAMED})
++    assert site.get("/api/insurers/plan", params={"plan": CEDAR}, headers=HEAD).json()["plan"]["name"].startswith(NAMED + " (")
++
++
++def test_a_refusal_says_why_and_never_what_was_sent(site):
++    for ask, status, says in (({"plan": CEDAR, "name": "Secret #77"}, 400, names.ODD), ({"plan": FOLD, "name": "Secret"}, 400, names.NOT_ONE_PLAN),
++                              ({"plan": "f" * 12, "name": "Secret"}, 404, im.UNKNOWN_PLAN), ({"name": "Secret"}, 404, im.UNKNOWN_PLAN)):
++        said = site.post("/api/insurers/name", json=ask, headers=HEAD)
++        assert (said.status_code, said.json()["detail"]) == (status, says)
++    assert site.post("/api/insurers/name", content=b"[1", headers=HEAD | {"Content-Type": "application/json"}).status_code == 400
++
++
++def test_the_serverless_site_saves_nothing(site, monkeypatch):
++    monkeypatch.setenv("REMITWATCH_MODE", "serverless")
++    said = site.post("/api/insurers/name", json={"plan": CEDAR, "name": NAMED}, headers=HEAD)
++    assert (said.status_code, said.json()["detail"]) == (409, "The insurer map is on the practice's server site.")

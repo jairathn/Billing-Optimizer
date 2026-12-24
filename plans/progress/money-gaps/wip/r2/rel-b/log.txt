@@ -1,3 +1,9 @@
+5c22e6f75cba8337b672d5c77fff90e0c7fefe26 f793d08c5873f3598cb5a2f6382fca2880ce5ff0
+Hand-over of the second half of the owner's list [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 f793d08c5873f3598cb5a2f6382fca2880ce5ff0 d0173c90caada0503c0e556dc7c5362076d54ab6
 The hand-over for the rest of the list: a draft [skip ci]
 
