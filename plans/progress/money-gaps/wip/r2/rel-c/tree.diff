@@ -906,10 +906,10 @@ index 0000000000000000000000000000000000000000..a508e591d98c1a4c2f0ff370231f8484
 +invented practice, and each has to be noticed.
 diff --git a/plans/tools/insurer_map/check_insurer_map.py b/plans/tools/insurer_map/check_insurer_map.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da327b982e68
+index 0000000000000000000000000000000000000000..8f0bb413a5bd49fb2d0ad37c4d62879b6866c0e6
 --- /dev/null
 +++ b/plans/tools/insurer_map/check_insurer_map.py
-@@ -0,0 +1,2962 @@
+@@ -0,0 +1,3009 @@
 +"""
 +Works the insurer map out again from the store, without a line of the code that made it, and says where the two differ.
 +
@@ -984,6 +984,7 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +# payer groups that hold many companies: detection reads one price for all of them, so none of them has a price list on the map
 +MANY_COMPANIES = ("Medicare Supplement carriers", "Self-funded plan TPAs")
 +HALF_SEEN = "a price list some of whose lines are of plans folded across lists, or too small to name: when its price moved"
++OLD_LINES = "a price that moved, read on older lines too that no row shows: this check cannot say whose they are"
 +USES = ("orphan", "no_code", "reversal", "second", "other", "replaced", "patient", "nothing", "no_allowed", "full", "special")
 +YEAR_USES = ("patient", "full", "special")
 +PRIMARY, SECOND = ("1", "19"), ("2", "3", "20", "21")       # claim statuses (CLP02)
@@ -1158,7 +1159,8 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +        got[0], got[1] = got[0] + n, got[1] + cents
 +
 +    def unsure(self, reason: str, n: int = 1) -> None:
-+        self.open.setdefault(reason, [0, 0])[0] += n
++        if n:
++            self.open.setdefault(reason, [0, 0])[0] += n
 +
 +    def fault(self, kind: str, where: str = "", cents: int = 0, n: int = 1) -> None:
 +        if not n:
@@ -1569,7 +1571,8 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +    """The payments on one side of a change that can say its price, and how many of the others count toward the five that takes. For a procedure
 +    Medicare halves, a second one of the day at 40 to 60 percent of an amount paid on that side says nothing of the price; but one odd payment makes no
 +    second procedures of many: 3 are at that amount, or as many as at the half. Nor does half of an amount that 3 or more are at, though nothing on
-+    file says what else was done that day. Where 3 or more say the price, those at half of it count toward the five."""
++    file says what else was done that day. Where 3 or more say the price, those at half of it count toward the five: of that price and no other (one
++    paid at half of the price since says nothing of the price before, however near the two are)."""
 +    if code not in HALVED or not lines:
 +        return lines, 0
 +    amounts = Counter(l.per for l in lines)
@@ -1577,7 +1580,7 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +        n >= FULL_LINES or l.beside and n >= amounts[l.per]) for a, n in amounts.items())]
 +    said = Counter(l.per for l in kept)
 +    top = usual(said)
-+    return kept, sum(within(l.per, top, SECOND_PAID) for l in lines) - sum(within(l.per, top, SECOND_PAID) for l in kept) if said[top] >= FULL_LINES else 0
++    return kept, sum(near(2 * l.per, top) for l in lines) - sum(near(2 * l.per, top) for l in kept) if said[top] >= FULL_LINES else 0
 +
 +
 +def one_that_moved(code: str, before: tuple[int, list[Line]], since: tuple[int, list[Line]]) -> bool:
@@ -1791,6 +1794,7 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +    def __init__(self, conn: sqlite3.Connection):
 +        self.info, self.error = meta(conn, "imap:info"), meta(conn, "imap:error")
 +        self.plans = {r["plan_id"]: r for r in rows(conn, "SELECT * FROM imap_plans")}
++        self.said = {(plan, plain(name)) for plan, r in self.plans.items() for name in json.loads(r["payer_names"] or "[]")}     # (a plan, a payer's name on it)
 +        self.lists = {r["list_id"]: r for r in rows(conn, "SELECT * FROM imap_lists")}
 +        self.uses = {(r["plan_id"], r["use"]): r for r in rows(conn, "SELECT * FROM imap_uses")}
 +        self.prices = {(r["list_id"], (r["code"], r["part"], r["place"]), r["year"]): r for r in rows(conn, "SELECT * FROM imap_list_prices")}
@@ -1988,14 +1992,21 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +                  n=sum(len(of) > 1 for of in insurers.values()))
 +
 +    def _insurers(self) -> None:
-+        """Which insurer answered each line: its plan's; of a line of no plan, the one most lines of the same payer are under, else its payer."""
++        """Which insurer answered each line: its plan's; of a line of no plan, the one most lines of the same payer are under, or the one whose plans
++        give the payer's name (one it has not used in two years is on no row's lines), else its payer."""
 +        votes: dict[Any, Counter] = defaultdict(Counter)
++        under: dict[str, set] = defaultdict(set)
++        for plan, name in self.map.said:
++            under[name].add(self.map.plans[plan]["insurer_id"])
 +        for l in self.lines:
 +            l.insurer = (self.map.plans.get(l.plan) or {}).get("insurer_id")
 +            if l.insurer:
 +                for payer in ((l.payer, l.payer_id), l.payer):
 +                    votes[payer][l.insurer] += 1
 +        most = {payer: of.most_common(1)[0][0] for payer, of in votes.items()}
++        for payer in {l.payer for l in self.lines} - most.keys():
++            if len(of := under.get(plain(payer), ())) == 1:
++                most[payer] = next(iter(of))
 +        for l in self.lines:
 +            l.insurer = l.insurer or most.get((l.payer, l.payer_id)) or most.get(l.payer) or l.payer or l.payer_id
 +
@@ -2420,14 +2431,15 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +    def _beside_another(self) -> set[str]:
 +        """The procedures an insurer cuts to half when they are not the first of the day, of a patient whom the same insurer allowed another one
 +        that day. Another one: of another bill, or another code on the same bill, or the same code twice on one claim. An answer that was
-+        refused, taken back or given by a second insurer is of no procedure done beside it, and a second answer to one service is the same one."""
++        refused (whatever it says it would have allowed), taken back or given by a second insurer is of no procedure done beside it, and a second
++        answer to one service is the same one."""
 +        of_a_day: dict[tuple, list[Line]] = defaultdict(list)
 +        for l in self.lines:
 +            if l.person and l.day and l.code in HALVED:
 +                of_a_day[l.person, l.day, l.insurer].append(l)
 +        found = set()
 +        for of in of_a_day.values():
-+            good = [l for l in of if l.status in PRIMARY and l.allowed > 0 and (l.stands or not l.paid)]
++            good = [l for l in of if l.use in YEAR_USES]
 +            twice = {(l.bill, l.code) for i, l in enumerate(good) for other in good[:i] if (other.claim, other.code) == (l.claim, l.code)}
 +            found |= {l.key for l in of if (l.bill, l.code) in twice or any((o.bill, o.code) != (l.bill, l.code) for o in good)}
 +        return found
@@ -2708,7 +2720,8 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +    def _under_another_name(self, cell: dict) -> bool:
 +        """Whether a row's price is the map's once older lines under a payer's name that no row shows are its plan's own. One insurer can
 +        have sent its remittances under another name once, and lines that old are on no row to say so. They can be the plan's only with its
-+        filing code and class, and only where its price list was read on lines of their years that are not found here, as many or more."""
++        filing code and class, and only where its price list was read on lines of their years that are not found here, as many or more (of a
++        year with no record, that it was read on fewer than five)."""
 +        plan, service = cell["plan_id"], service_of(cell)
 +        to, named = self.map.list_of(plan), set().union(*self.payers.values())
 +        older = {k: n for k, n in self.older[service].items() if k[0] not in named and k[1] in self.filed[plan]}
@@ -2716,7 +2729,8 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +
 +        def missing(year: str) -> int:
 +            key = to, service, year
-+            return (self.map.prices[key]["lines_all"] if key in self.map.prices else 0) - sum(sum(c.values()) for c in self.of_list.get(key, {}).values())
++            read_on = self.map.prices[key]["lines_all"] if key in self.map.prices else FEW_LINES - 1
++            return read_on - sum(sum(c.values()) for c in self.of_list.get(key, {}).values())
 +        for some in dict.fromkeys((*((name,) for name in names), tuple(names))) if names else ():       # (one of the names, or all of them)
 +            own: dict[tuple, dict] = {}
 +            for (payer, _filed, year, clinician, amount), n in older.items():
@@ -2856,7 +2870,32 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +            if here[key][:-1] == there[key][:-1] and here[key] != there[key] and self._half_seen(c["plan_id"], service_of(c), key[1][:4]):
 +                here[key] = there[key]
 +                p.unsure(HALF_SEEN)
-+        wrong = sorted((key for key in {*here, *there} if here.get(key) != there.get(key)), key=str)
++        unlike = sorted((key for key in {*here, *there} if here.get(key) != there.get(key)), key=str)
++
++        def counted(of: dict, i: int, year: str) -> int | None:
++            """How many of the plan's own lines of a year a list of changes counts: on the sides of those inside it, or of the step into it or out of it."""
++            inside = sorted((key, m) for key, m in of.items() if (key[0], key[1][:4], key[2]) == (i, year, 1))
++            into, out = of.get((i, f"{year}-01-01", 0)), of.get((i, f"{int(year) + 1}-01-01", 0))
++            return inside[0][1][2] + sum(m[3] for _key, m in inside) if inside else into[3] if into else out[2] if out else None
++
++        def by_old_lines(key: tuple) -> bool:
++            """Whether a difference is of lines from before the two years the map keeps: of a year of the change, the map counts more of the plan's own than
++            are found here, and its price list's record at least as many more. A plan on no price list has none: there it is the lines of that year
++            under its payers' names whose plan nothing here says."""
++            i, c = key[0], right.get(key[0])
++            of = c and (c["plan_id"], service_of(c), c["clinician"])
++            for year in (key[1][:4], str(int(key[1][:4]) - 1))[:2 - key[2]] if c else ():
++                listed = self.map.list_of(of[0]), of[1], year
++                record, told, found = self.map.prices.get(listed), counted(there, i, year), counted(here, i, year)
++                found = sum(self._mine(*of, year).values()) if found is None else found
++                more = record["lines_all"] - len(self.dated.get(listed, ())) if record else sum(
++                    n for k, n in self.older[of[1]].items() if k[2] == year and (of[0], plain(k[0])) in self.map.said)
++                if told and 0 < told - found <= more:
++                    return True
++            return False
++        old = {key for key in unlike if by_old_lines(key)}
++        p.unsure(OLD_LINES, len(old))
++        wrong = [key for key in unlike if key not in old]
 +        for key in wrong:
 +            where = named(self.map.cells[key[0]]) if key[0] in self.map.cells else "no row"
 +            p.fault("a price that moved, and the map's list of them says another thing", f"{where}, {shown('month', key[1][:7])}: " + (
@@ -3607,13 +3646,21 @@ index 0000000000000000000000000000000000000000..ebfeaf6a600de1b821b9b8578c95da32
 +
 +    def _nothing_private(self, p: Point) -> None:
 +        """No group number, coded contract class, member number, claim, check or patient's name in any text of the map. What is found is
-+        never printed: only the kind, and where."""
++        never printed: only the kind, and where. (Of the build's own record its texts, each by itself: a day, the time it was built and a count
++        can be some group's number by chance.)"""
++        def said(value: Any) -> Iterable[str]:
++            for v in value.values() if isinstance(value, dict) else value if isinstance(value, list) else (value,):
++                if isinstance(v, (dict, list)):
++                    yield from said(v)
++                elif isinstance(v, str):
++                    yield re.sub(r"\b\d{4}-\d\d-\d\d(T[\d:.]+(Z|[+-]\d\d:\d\d)?)?", " ", v)
 +        texts = [(f"imap_plans.{f}, plan {shown('id', i)}", r[f]) for i, r in self.map.plans.items()
 +                 for f in ("insurer", "lob", "kind", "ptype", "name", "short_name", "payer_names")]
 +        texts += [(f"imap_lists.{f}, list {shown('id', i)}", r[f]) for i, r in self.map.lists.items() for f in ("base", "name")]
 +        texts += [("imap_offices.name", r["name"]) for r in self.map.offices.values()]
 +        texts += [("imap_list_prices.pa_np_how", t) for t in {r["pa_np_how"] for r in self.map.prices.values()}]
-+        texts += [("the build's own record", json.dumps(self.map.info)), ("the record of a failed build", json.dumps(self.map.error))]
++        texts += [(where, text) for where, record in (("the build's own record", self.map.info), ("the record of a failed build", self.map.error))
++                  for text in said(record)]
 +        spaced: dict[str, set] = defaultdict(set)
 +        joined: dict[str, set] = defaultdict(set)
 +        for where, text in texts:
@@ -9467,7 +9514,7 @@ index e9ab09a56b04eafb20163145a9a57b3df1ad751e..6b9fceca599a04c07f05c02c33d675a0
  def local_type(p: InsurerProduct) -> str | None:
      """The product type whose local network fees a product's lines follow in its rate base: its own type, except for a
 diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
-index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d364c530fd4 100644
+index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..ab51ddc35a7449232796a8bf4a1cc6f86fea5707 100644
 --- a/remitwatch/insurer_map.py
 +++ b/remitwatch/insurer_map.py
 @@ -9,11 +9,14 @@
@@ -9718,6 +9765,15 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
          self.can_of = {i: _negotiable(products[i].rate_base, products[i].rate_kind) for i in parts_of}
          same: dict[tuple, list[int]] = defaultdict(list)
          for i, parts in parts_of.items():
+@@ -710,7 +793,7 @@
+         words = list(USES)
+         number = {use: n for n, use in enumerate(words)}
+         self.held_again, self.own_again = self._paid_again()
+-        use_of = bytearray(number[self._use(i, l)] for i, l in self._numbered(self.lines))
++        self.use_of = use_of = bytearray(number[self._use(i, l)] for i, l in self._numbered(self.lines))
+         for i in self._answered_since([i for i, n in enumerate(use_of) if n == number["patient"]]):
+             use_of[i] = number["replaced"]
+         self.money = bytearray(len(self.lines))         # 1: it makes the year's money
 @@ -770,7 +853,7 @@
          from .archive import _locked_years
          from .ema_reports import is_facility_claim
@@ -10169,7 +10225,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
              insurer, lob = product.family if row.fold != "all" else None, product.lob if row.fold in ("", "list", "lob") else None
              # an insurer's small plans of several lines of business are of one kind where all of them are: "Raise the rates" goes by it
              kinds = {insurer_key.KIND_OF_LOB.get(self.face[p].lob) for p in row.plans} if insurer else set()
-@@ -1118,16 +1409,43 @@
+@@ -1118,16 +1409,44 @@
                  key = self._split_key(product, row.plans[0][4])
                  p = product._replace(filed_as=None, employer_label=product.employer_label if key and key[0] == "g" else None)
                  name, short = insurer_key.display_label(p, self.salt), insurer_key.display_label(p, short=True)
@@ -10188,22 +10244,23 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
 +        claim of its own: another clinician's, or the repair after the excision. So its amount can be half with nothing on the claim to say
 +        why, and whoever holds one payment to a price has to ask here first. Another one is another service: of another bill, another code, or
 +        listed twice on one claim. A second answer to the same service is none, nor is one the insurer refused (also where it says what it would
-+        have allowed) or took back. The surgery center's own claims are a day of their own: they are for the room of the same procedures."""
++        have allowed) or took back, nor one it has answered again since. The surgery center's own claims are a day of their own: they are for the
++        room of the same procedures."""
 +        from .ema_reports import is_facility_claim
 +        days: dict[tuple, list[int]] = defaultdict(list)
 +        for i, l in self._numbered(self.lines):
 +            if self.who[i] and l.service_date and is_surgical(l.procedure_code):
 +                days[self.who[i], self.products[l.iprod].family, l.service_date, is_facility_claim(l.patient_control_number)].append(i)
 +        out: set[int] = set()
++        counts = {n for n, use in enumerate(USES) if use in YEAR_USES}
 +        for of in days.values():
 +            if len(of) < 2:
 +                continue
 +            allowed: dict[tuple, Counter] = defaultdict(Counter)        # {service: {claim: the lines of it that stand}}
 +            service = {i: (bill_of(self.lines[i].patient_control_number), self.lines[i].procedure_code) for i in of}
 +            for i in of:
-+                l = self.lines[i]
-+                if self._use(i, l) in YEAR_USES:
-+                    allowed[service[i]][l.claim_key] += 1
++                if self.use_of[i] in counts:
++                    allowed[service[i]][self.lines[i].claim_key] += 1
 +            done = {k: max(claims.values()) for k, claims in allowed.items()}
 +            out.update(i for i in of if sum(done.values()) - (service[i] in done) > 0)
 +        return out
@@ -10215,7 +10272,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
          self.offices: dict[str, int] = {}
          for cell, (priced, behind) in enumerate(self.behind, 1):
              self._look()
-@@ -1135,8 +1453,9 @@
+@@ -1135,8 +1454,9 @@
                  l = self.lines[i]
                  office = det.claim_location.get(l.patient_control_number or "")
                  yield (cell, year, per, key, int(priced and self.per_of[i] > 0),
@@ -10227,7 +10284,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
  
      def _write(self) -> None:
          """Replaces every table and the build's own record in one transaction: a reader sees the last map or this one, whole."""
-@@ -1158,12 +1477,25 @@
+@@ -1158,12 +1478,25 @@
          det._office_state({})
          fill("imap_offices", ((n, name, det._day_state[1].get(name)) for name, n in self.offices.items()))
          fill("imap_items", self.items)
@@ -10254,7 +10311,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
          conn.execute("DELETE FROM meta WHERE key = ?", (ERROR_KEY,))
          conn.commit()
  
-@@ -1184,7 +1516,7 @@
+@@ -1184,7 +1517,7 @@
  # What is left out: against is medicare, pct 100, show negotiable, part '', place office, year the price's own (the newest where
  # types of clinician differ), page 1. Code without a clinician, a place or a part answers for the first of its choices that fits;
  # lines without a clinician, an amount, a who or an office answers for all of them.
@@ -10263,7 +10320,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
  # amount: per_cents, as an answer gave it. who: WhoRow.who. office: a name of WhoAnswer.offices; office= (sent empty) is the
  # office not known. A plan or an insurer that is not on file is a 404 with UNKNOWN_PLAN. A value that is no choice, and a request
  # without its plan, code or with, is a 400 with NO_CHOICE: take every value as text and check it, since FastAPI's own 422 has a
-@@ -1213,10 +1545,16 @@
+@@ -1213,10 +1546,16 @@
    newest_run          text        the newest run
  Against: the comparison
    kind                against
@@ -10283,7 +10340,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
    year_allowed_cents  cents       allowed, all groups: the insurer's part and the patient's
    year_paid_cents     cents       the insurer's own part of it
    no_allowed_cents    cents       paid in the months on lines that give no allowed amount: in no other figure
-@@ -1246,7 +1584,9 @@
+@@ -1246,7 +1585,9 @@
  PlanRow + Money: a plan, or a fold of small ones
    plan_id             id
    insurer_id          id?         null for a fold of several insurers
@@ -10294,7 +10351,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
    insurer             text        the company; "Small insurers" for a fold of several
    lob                 lob?        its line of business; null for a fold of several
    kind                text?       insurer_key.KIND_OF_LOB's word for it, on a fold the one all its plans share; null for "Small insurers"
-@@ -1345,8 +1685,12 @@
+@@ -1345,8 +1686,12 @@
    price_lines         count       the full-price lines it was read on (for 'list', the price list's); for 'none', those there are
    price_share         share?      of them at that amount; null with price_cents
    list_cents          cents?      its price list's own price that year; null where the list has none
@@ -10308,7 +10365,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
    medicare_cents      cents?      Medicare's fee for one unit that year, by the states its lines were seen in; null where there is none
    medicare_next_cents cents?      the year after, where it is published
    medicare_from       medicare_from?
-@@ -1361,7 +1705,14 @@
+@@ -1361,7 +1706,14 @@
                                    and given by Ask with those words, left out of the sheet for an insurer
    amounts             Amounts?    for 'differ' only (null there too where none of the lines it was read on is on file here)
    note                text?       one of NOTES
@@ -10324,7 +10381,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
  Amounts: what a row with no one price was paid, on its full-price lines of price_year
    n                   count       how many different amounts
    middle_from_cents   cents       the middle half lies between these two: a quarter of the lines, rounded down, left out at each end
-@@ -1386,6 +1737,39 @@
+@@ -1386,6 +1738,39 @@
    spread              Spread?     null when no price could be compared with Medicare's published fee
    items               [ItemRow]   its short payments in Work now, then waiting: the largest first, then the soonest due, then by id
    questions           [ItemRow]   its price list's contract questions: every year on file, where the gain is one year
@@ -10364,7 +10421,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
  ChangeRow + Service
    allowed_cents       cents
    price_year          year        the year of price_cents; last_cents is of the year before it
-@@ -1440,6 +1824,9 @@
+@@ -1440,6 +1825,9 @@
    price_share         share?
    last_cents          cents?
    change              share?
@@ -10374,7 +10431,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
    medicare_cents      cents?
    medicare_from       medicare_from?
    pct                 share?      of Medicare's fee; null for a price that is not compared
-@@ -1455,6 +1842,8 @@
+@@ -1455,6 +1843,8 @@
    year                year        of service
    years               [year]      those with lines, the newest first
    prices              Prices
@@ -10383,7 +10440,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
    offices             [text]      the columns: EMA's location names, the most lines first, and '' last for the office not known
    rows                [WhoRow]    physicians, then PAs and NPs, then the rest, by name; "No clinician named" last
    amounts             [AmountRow] as in Amounts
-@@ -1468,12 +1857,16 @@
+@@ -1468,12 +1858,16 @@
    clinician           clinician?  physician or pa_np; null where nothing tells
    cells               [WhoCell?]  one for each of offices; null where the clinician has no line there
  WhoCell: that clinician's lines at that office
@@ -10402,7 +10459,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
  LinesAnswer + Answer: /api/insurers/lines, on screen only: the lines a price is read on, so that they count as WhoAnswer's do
    plan_id             id
    name                text
-@@ -1570,7 +1963,12 @@
+@@ -1570,7 +1964,12 @@
    plans               count
    cells               count
    checks              [Check]
@@ -10415,7 +10472,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
  Failed: the meta row imap:error
    version             text        VERSION
    type                text        the exception's type name, never its message; CUT_OFF from the start of a build to its end
-@@ -1578,14 +1976,15 @@
+@@ -1578,14 +1977,15 @@
  """
  
  
@@ -10433,7 +10490,7 @@ index 7fbfef37b822ab398d876b4d77c8e1abc55cefea..81b46c332890e49f81f0a3b484e42d36
              shapes[name] = fields
          elif row.startswith("   "):         # the words above go on: a field's, or the shape's own
              if last:
-@@ -1598,11 +1997,12 @@
+@@ -1598,11 +1998,12 @@
  
  
  # {shape: {field: (type, whether it may be null, what it is)}}, and the values the types with a few set values may take
@@ -19569,10 +19626,10 @@ index 2a409e435d1d9ef83ea7c4f53db38b13eece29c7..eefaab6f8f8e334b4223850516d38136
          assert (g["collected_per_unit"], g["allowed_per_unit"], g["insurer_paid_per_unit"], g["patient_owed_per_unit"]) == \
 diff --git a/tests/test_check_insurer_map.py b/tests/test_check_insurer_map.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e93661ae4
+index 0000000000000000000000000000000000000000..dd7d7ab30782688106210b770cd11752f5afc8d3
 --- /dev/null
 +++ b/tests/test_check_insurer_map.py
-@@ -0,0 +1,2008 @@
+@@ -0,0 +1,2076 @@
 +"""plans/tools/insurer_map/check_insurer_map.py, the check that works the insurer map out again from the store: it passes a good map, and it notices
 +each kind of wrong one. The practice is the invented one of tests/imap_world.py: its remittances, read and analysed as the server
 +does, with the map's rows laid on them as a good build would. A second practice (ODD, below) has the odd but honest lines: there
@@ -20410,11 +20467,21 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +
 +def two_excisions_of_a_day(w) -> None:
 +    """One patient's excision paid in full and another one, on a claim of its own, at half. A second patient has one alone, paid, taken back and
-+    paid again: one procedure, however often it was answered."""
++    paid again: one procedure, however often it was answered. So has each of three others. Of the day's other one the insurer refused the whole charge,
++    though it calls that what it allowed; or it paid it as a second insurer, with a first one's status; or it left both to the patient and then,
++    answering again, only one of them."""
++    day = DAY["dos"]
++    paid, other = made.sv("11402", "250.00", "100.00", "100.00", "1", "CAS*CO*45*150.00~", day), lambda gives, cas: made.sv("11403", "300.00", *gives, "1", cas, day)
++    owed, refused = (made.sv("11402", "250.00", "0.00", allowed, "1", cas, day) for allowed, cas in (
++        ("100.00", "CAS*CO*45*150.00~CAS*PR*1*100.00~"), ("250.00", "CAS*CO*97*250.00~")))
 +    beside(w, (made.PAID, *made.many(150, 24, "11402", "250.00", "100.00")),
 +           (made.MARCH, made.visit(200, "11402", "250.00", "100.00", pat=200, **DAY), made.visit(201, "11402", "250.00", "50.00", pat=200, **DAY),
-+            made.visit(202, "11402", "250.00", "90.00", pat=202, **DAY)),
-+           (made.APRIL, made.reversal(202, "11402", "250.00", "90.00", pat=202, **DAY), made.visit(202, "11402", "250.00", "100.00", pat=202, **DAY)))
++            made.visit(202, "11402", "250.00", "90.00", pat=202, **DAY),
++            made.claim(203, paid + other(("0.00", "300.00"), "CAS*CO*97*300.00~"), "550.00", "100.00", **DAY),
++            made.claim(204, paid + other(("17.90", "17.90"), "CAS*OA*23*282.10~"), "550.00", "117.90", **DAY),
++            made.claim(205, owed + owed, "500.00", "0.00", **DAY)),
++           (made.APRIL, made.reversal(202, "11402", "250.00", "90.00", pat=202, **DAY), made.visit(202, "11402", "250.00", "100.00", pat=202, **DAY),
++            made.claim(205, owed + refused, "500.00", "0.00", **DAY)))
 +
 +
 +def one_of_two_payments_taken_off(w) -> None:
@@ -20452,14 +20519,35 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +
 +def medicare_under_older_names(w) -> None:
 +    """Medicare's payments of January 2024 are too old to be on a row, and came under two names it has not used since, 15 under each: $97.50,
-+    the year before its newest price. Another company, gone since, paid 30 visits of that month $90.00."""
++    the year before its newest price. Another company, gone since, paid 30 visits of that month $90.00. (One of the names has a visit of 2023
++    too: one payment is too few for the list to have a price of that year.) The first of these patients had 17000 done that day as well, answered a year later under today's name."""
 +    made.staff(w)
 +    w.remit(made.many(100, 12, *made.FULL), made.PAID, *made.ANTHEM)
 +    then = {"dos": "20240110", "cfi": "MB"}
-+    w.remit(made.many(200, 15, "17110", "180.00", "97.50", **then), "20240201", "KENTUCKY MEDICARE", "15101")
++    w.remit(made.many(199, 1, "17110", "180.00", "97.50", cfi="MB", dos="2023" "1215") + made.many(200, 15, "17110", "180.00", "97.50", **then), "20240201",
++            "KENTUCKY MEDICARE", "15101")
++    w.remit([made.visit(290, "17000", "90.00", "60.00", pat=200, **then)], "20250402", "KY MEDICARE", "15102")
 +    w.remit(made.many(220, 15, "17110", "180.00", "97.50", **then), "20240202", "MEDICARE OF KENTUCKY", "15102")
 +    w.remit(made.many(240, 30, "17110", "180.00", "90.00", dos="20240110"), "20240203", "OAKFIELD BENEFIT ADMINISTRATORS", "OAKFI")
 +    w.remit(made.many(300, 30, "17110", "180.00", "99.31", dos="20250310", cfi="MB"), "20250401", "KY MEDICARE", "15102")
++    made.run(w)
++
++
++def older_payments_that_no_row_shows(w) -> None:
++    """Medicare's price for 17110 went up in January 2025, and Oakfield's: 22 payments of 2024 to each say what it was. So do nine of Medicare's under
++    an older name of nine patients, and two of Oakfield's (and one of the year before) for an employer whose people it pays no more. The map counts
++    those with the plan's own; they are too old to be on a row, so this check cannot say whose they are, only that the map counts no more of them
++    than there are."""
++    made.staff(w)
++    w.remit(made.many(100, 12, *made.FULL), made.PAID, *made.ANTHEM)
++    oakfield, then = ("OAKFIELD BENEFIT ADMINISTRATORS", "OAKFI"), {"dos": "20240110", "group": "GRP8888802"}
++    wart = lambda at, n, allowed, dos, **kw: made.many(at, n, "17110", "180.00", allowed, dos=dos, **kw)       # noqa: E731
++    w.remit(wart(200, 9, "97.50", "20240110", cfi="MB"), "20240201", "KENTUCKY MEDICARE", "15101")
++    w.remit(wart(300, 22, "97.50", "20240610", cfi="MB"), "20240701", "KY MEDICARE", "15102")
++    w.remit(wart(400, 30, "99.31", "20250310", cfi="MB"), "20250401", "KY MEDICARE", "15102")
++    w.remit(wart(500, 2, "90.00", **then) + wart(505, 1, "90.00", "2023" "1215", group="GRP8888802") + made.many(510, 12, *made.FULL, **then), "20240202", *oakfield)
++    w.remit(wart(600, 22, "90.00", "20240610"), "20240702", *oakfield)
++    w.remit(wart(700, 30, "95.00", "20250310"), "20250402", *oakfield)
 +    made.run(w)
 +
 +
@@ -20676,6 +20764,15 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +    made.run(w)
 +
 +
++def a_small_rise_after_four_payments(w) -> None:
++    """17000 at $100.00 for four patients, then at $101.50 for thirty. In between a second procedure of the day at $50.75, which is half of the new price and
++    not of the old one. Four payments say no price, so no change is told."""
++    made.staff(w)
++    second = [made.visit(3110, "11102", "300.00", "60.00", pat=110, dos="20260110"), made.visit(110, "17000", "300.00", "50.75", pat=110, dos="20260110")]
++    w.remit([*visits(100, 4, "100.00", "2026-01-05", "17000"), *second, *visits(120, 30, "101.50", "2026-01-12", "17000")], made.PAID, *made.ANTHEM)
++    made.run(w)
++
++
 +def a_price_that_moves_beside_odd_amounts(w) -> None:
 +    """Anthem's price for a visit goes from $72.00 to $78.00 on March 2. Five visits before that were allowed $33.33, and nothing says why. Each comes to
 +    $36.11 since, $2.78 more; the map turns all five at once, $13.89 more. United's went from $60.00 to $66.00 in November 2025, beside one visit of $30.03,
@@ -20781,6 +20878,7 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +OTHER_NAME = "older lines under a payer's name that no row shows: taken as the plan's own, they give the map's price"
 +UNPLACED = "a list some of whose lines are of plans folded across lists, or too small to name"
 +WHEN_IT_MOVED = "a price list some of whose lines are of plans folded across lists, or too small to name: when its price moved"
++OLD_LINES = "a price that moved, read on older lines too that no row shows: this check cannot say whose they are"
 +NO_PRICE = "a payment taken back, listed again later or paid as second insurer is no price on the list"
 +REVIEWS = "reviews of several claims: the plan with most of their lines is taken as the map gives it"
 +NO_MEDICARE = "no row of Medicare's has a price to set beside its fee: nothing here shows that units, state, place and clinician are read right"
@@ -20821,7 +20919,10 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +         "UPDATE imap_lines SET beside = 0 WHERE per_cents = 5000"),
 +        ("one paid again, taken for a second one", "a line said to be a procedure done beside another that day, where none is on file",
 +         "UPDATE imap_lines SET beside = 1 WHERE line_key = (SELECT line_key FROM lines WHERE patient_control_number = '" + made.pcn(202)
-+         + "' AND allowed_cents = 10000)")]),
++         + "' AND allowed_cents = 10000)"),
++        *((f"one beside {what}, taken for a second one", "a line said to be a procedure done beside another that day, where none is on file",
++           f"UPDATE imap_lines SET beside = 1 WHERE line_key IN (SELECT line_key FROM lines WHERE patient_control_number = '{made.pcn(claim)}' AND procedure_code = '11402')")
++          for claim, what in ((203, "one that was refused"), (204, "one paid as a second insurer"), (205, "one of an answer that does not stand")))]),
 +    (one_of_two_answers_taken_back, set(), [
 +        ("both answers of a day taken back by one entry", A_USE, *counted_as(ANTHEM, "patient", "replaced", 1, patient=7200)),
 +        ("neither of them taken back", A_USE, *counted_as(ANTHEM, "replaced", "patient", 1, patient=7200))]),
@@ -21021,6 +21122,9 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +        ("a change to 58 percent, though the payments are for second procedures", A_PRICE,
 +         on_cell("Cigna commercial PPO", "moved_month = '2026-03', moved_from_cents = 10000", "17000")),
 +        ("a real one to 58 percent, not told", A_PRICE, on_cell("Humana commercial PPO", STAYED + ", price_cents = 10000", "17000"))]),
++    (a_small_rise_after_four_payments, set(), [
++        ("a change told on four payments and one at half of the price since", A_PRICE,
++         on_cell(ANTHEM, "moved_month = '2026-01', moved_from_cents = 10000, year_moved_cents = 45675", "17000"))]),
 +    (a_price_that_moves_beside_odd_amounts, {TOGETHER_ROUNDED}, [
 +        ("two cents less than its services before the change come to since", A_PRICE, on_cell(ANTHEM, "year_moved_cents = 15787")),
 +        ("three, where last year's price had moved too", A_PRICE, on_cell(UNITED, "year_moved_cents = 34247")),
@@ -21038,7 +21142,14 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +        ("a price of the year before that those payments do not give", A_PRICE, on_cell(MEDICARE, "last_cents = 9751", "17110")),
 +        ("another company's price of that month", A_PRICE, on_cell(MEDICARE, "last_cents = 9000", "17110")),
 +        ("payments of another name that its price list was not read on", A_PRICE,
-+         "UPDATE imap_list_prices SET lines_all = 29 WHERE list_id = 'Medicare KY (CGS J15)' AND code = '17110' AND year = '2024'")]),
++         "UPDATE imap_list_prices SET lines_all = 29 WHERE list_id = 'Medicare KY (CGS J15)' AND code = '17110' AND year = '2024'"),
++        ("a second procedure of a day whose first was answered under an older name, not said to be one",
++         "a procedure done beside another that day, and the map does not say so",
++         "UPDATE imap_lines SET beside = 0 WHERE line_key = (SELECT line_key FROM lines WHERE patient_control_number = '" + made.pcn(290) + "')")]),
++    (older_payments_that_no_row_shows, {OLD_LINES, UNPLACED}, [
++        ("more payments before a change than its price list was read on", A_MOVE, on_move(MEDICARE, "lines_before = 32", "17110")),
++        ("fewer than are found here", A_MOVE, on_move(MEDICARE, "lines_before = 21", "17110")),
++        ("more than there are, where the plan is on no price list", A_MOVE, on_move(OAKFIELD, "lines_before = 25", "17110"))]),
 +    # a fold's prices, and what a unit is
 +    ("a_fold_shows_the_prices_of_one_list_that_a_named_plan_uses", {NO_MEDICARE}, [
 +        ("the prices of a list that only a few people's plans use", "lines that name no clinician, with a price of their own",
@@ -21075,6 +21186,20 @@ index 0000000000000000000000000000000000000000..4b4c07333b4295fd4ad404006104508e
 +    path = built(practice)
 +    code, out = run(capsys, store(*(here(path, s) for s in statements), of=path))
 +    assert code == 1 and fault in found(out, WRONG), found(out, WRONG)
++
++
++def test_the_time_a_map_was_built_is_no_employer_groups_number(built, store, capsys):
++    """An employer's group is 1015, and the map was built ten minutes and 15 seconds past nine. A group's number written into the build's record is one."""
++    def an_employer(w) -> None:
++        made.staff(w)
++        w.remit(made.many(100, 12, *made.FULL, group="1015"), made.PAID, *made.ANTHEM)
++        made.run(w)
++    path = built(an_employer)
++    code, out = run(capsys, store(on_info("built_at", "2026-05-12T09:10:15+00:00"), of=path))
++    assert code == 0 and found(out, WRONG) == {}, out
++    for n, (where, told) in enumerate((("note", "the plan of group 1015"), ("months.of", "1015"))):
++        code, out = run(capsys, store(on_info(where, told), of=path, name=f"told{n}.sqlite"))
++        assert code == 1 and found(out, WRONG)["an employer group's number in the map's own text"] == 1, out
 +
 +
 +# ============================================================================================================= the rules, one by one
@@ -22163,7 +22288,7 @@ index 0000000000000000000000000000000000000000..f7672ac1f2fa4fe5fa669cd3089df105
 +    assert [book.check(book.contracts[0], [p["plan_id"]])["half_n"] for p in a["rows"][0]["plans"]] == [1, 1]
 diff --git a/tests/test_contracts.py b/tests/test_contracts.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fee5f616c526f3403b5b0ac4e3800df298c07bd
+index 0000000000000000000000000000000000000000..bf3cb0679deef6fc568e023cf57cdfe30bf7bb1c
 --- /dev/null
 +++ b/tests/test_contracts.py
 @@ -0,0 +1,1630 @@
@@ -22832,9 +22957,9 @@ index 0000000000000000000000000000000000000000..5fee5f616c526f3403b5b0ac4e3800df
 +    st.close()
 +
 +
-+def test_an_answer_on_a_hundred_thousand_payments_takes_under_half_a_second(conn):
++def test_an_answer_on_a_hundred_thousand_payments_takes_under_a_second(conn):
 +    """Twelve contracts, and 100,000 payments behind them, eight in ten of a row at one amount as insurers pay: the contracts, one of them, the
-+    list and a plan's page, each on its own."""
++    list and a plan's page, each on its own. (A third of a second here, and 0.6 on the slowest of GitHub's machines with the oldest Python.)"""
 +    rng, cells = random.Random(5), [r[0] for r in conn.execute("SELECT cell_id FROM imap_cells WHERE place != 'center'")]
 +    lines = conn.execute("SELECT COUNT(*) FROM imap_lines").fetchone()[0]
 +    first = dt.date(2025, 1, 1).toordinal()
@@ -22858,7 +22983,7 @@ index 0000000000000000000000000000000000000000..5fee5f616c526f3403b5b0ac4e3800df
 +            answer()
 +            times.append(time.process_time() - start)
 +        took[name] = round(min(times), 3)
-+    assert max(took.values()) < 0.5, took
++    assert max(took.values()) < 1, took
 +
 +
 +# ==================================================================================================================== reading a file
@@ -25889,10 +26014,32 @@ index 4665669a6dfbe0c9c2135cf5fe80e666b0ae1571..b89657b00413572e82393801992aedbf
      x = p("ANTHEM", "12", None, GROUP, sbr03="G0000002")
      assert x.employer_label == ik.split_label("g", GROUP)
 diff --git a/tests/test_insurer_map.py b/tests/test_insurer_map.py
-index c9ddae53b405a389276808a48a401df0d0d93541..4cbb191797ada6fe8acd75befb01d55d03c5ca56 100644
+index c9ddae53b405a389276808a48a401df0d0d93541..40e69635ff747716d78ac4d89e3cfcf1336c1e49 100644
 --- a/tests/test_insurer_map.py
 +++ b/tests/test_insurer_map.py
-@@ -339,7 +339,8 @@
+@@ -186,6 +186,21 @@
+     assert tuple(conn.execute("SELECT SUM(lines), SUM(paid_cents) FROM rate_book_recon").fetchone()) == direct
+ 
+ 
++def test_an_answer_that_does_not_stand_is_no_other_procedure_of_the_day(w):
++    """Two excisions of one patient and day on one claim, both left to the patient. The insurer answers again: one still is, the other it refuses. It
++    allowed one procedure that day. Where its newest answer allows both, each is beside the other."""
++    staff(w)
++    day = "20260301"
++    owed, refused = (sv("11402", "250.00", "0.00", allowed, "1", cas, day) for allowed, cas in (
++        ("100.00", "CAS*CO*45*150.00~CAS*PR*1*100.00~"), ("250.00", "CAS*CO*97*250.00~")))
++    w.remit(many(100, 12, *FULL) + [claim(k, owed + owed, "500.00", "0.00", dos=day) for k in (200, 201)], MARCH, *ANTHEM)
++    w.remit([claim(200, owed + refused, "500.00", "0.00", dos=day), claim(201, owed + owed, "500.00", "0.00", dos=day)], APRIL, *ANTHEM)
++    run(w)
++    of = w.store.conn.execute("""SELECT l.patient_control_number, m.beside FROM imap_lines m JOIN lines l USING (line_key)
++                                 WHERE l.procedure_code = '11402' ORDER BY l.line_key""").fetchall()
++    assert [tuple(r) for r in of] == [(pcn(200), 0), (pcn(201), 1), (pcn(201), 1)]
++
++
+ def test_visits_listed_again_on_claims_read_before_the_store_kept_what_they_took_off(w):
+     """The store fills claim_paid_minus_lines_cents for the claims it reads since it has that column. 12 visits paid $72.00 and listed again
+     on claims read before: what a claim took off is what it paid less than its lines, so they are 12 visits all the same."""
+@@ -339,7 +354,8 @@
          if fault == "bug":
              m.setattr(im._Build, "_price", lambda *_a: {}["CB0000001C017"])
          elif fault == "half written":
@@ -25902,7 +26049,7 @@ index c9ddae53b405a389276808a48a401df0d0d93541..4cbb191797ada6fe8acd75befb01d55d
          elif fault == "disk":
              _full_disk(m)
          elif fault == "clock":
-@@ -438,7 +439,7 @@
+@@ -438,7 +454,7 @@
      "BEECH PPO": ([("60.00", 12)], ("few", 6000, 12, 1.0)),                 # too few, and they say otherwise: never the list's
      "BIRCH PPO": ([("72.00", 6), ("60.00", 6)], ("list", 7200, "list", "list")),        # half of them agree
      "CEDAR PPO": ([("72.00", 5), ("60.00", 7)], ("few", 6000, 12, 0.5833)),             # less than half
@@ -25911,7 +26058,7 @@ index c9ddae53b405a389276808a48a401df0d0d93541..4cbb191797ada6fe8acd75befb01d55d
      "HAZEL PPO": ([("60.00", 4)], ("none", None, 4, None)),                 # too few even for "few"
      "LILAC PPO": ([("60.00", 5)], ("few", 6000, 5, 1.0)),
      "MAPLE PPO": ([("72.00", 300)], ("plan", 7200, 300, 1.0)),
-@@ -454,8 +455,8 @@
+@@ -454,8 +470,8 @@
      n = 1000
      for name, (paid, _want) in STEPS.items():
          claims = []
@@ -25922,7 +26069,7 @@ index c9ddae53b405a389276808a48a401df0d0d93541..4cbb191797ada6fe8acd75befb01d55d
              n += k
          # a visit with the second visit's cut (a line with no price to read) and patients enough for a row of its own
          cut = sv("99213", "160.00", "36.00", "36.00", "1", "CAS*CO*45*88.00~CAS*CO*59*36.00~")
-@@ -1241,6 +1242,53 @@
+@@ -1241,6 +1257,53 @@
          assert sum(r["paid_cents"] for r in got(w.store.conn, "imap_uses") if r["plan_id"] in ids) == by_insurer[insurer]
  
  
