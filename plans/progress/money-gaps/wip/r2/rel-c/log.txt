@@ -1,3 +1,30 @@
+374651643250f8a2f42d48c85aedaf78d28f783e f27a476b7436870409712dee6926483b73eac781
+The price since a change is told by those who were paid the one before; second procedures are no change; a plan's own few payments come first; services are called services [skip ci]
+
+A new price is told where half of the payments since are of clinicians (of a price list: of plans) who were paid the one before, or three of them
+at the new price beside many of a new clinician's. A price list whose change rests on three or four payments in full has its price since. The alerts
+tell no fall to about half and no rise to about double of a surgical code: those are second procedures of the day. A plan's own few payments of the
+newest year come before what its price list paid in a year without a payment of the plan's. The signs of a clinician who is not set up count services
+and say so. The independent check works each of them out in its own way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f27a476b7436870409712dee6926483b73eac781 bfdc6b0dd6ba95f5d477fa93a5e081795deb28dd
+Joined: a price list that moved passes on no old price to a nurse practitioner [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bfdc6b0dd6ba95f5d477fa93a5e081795deb28dd 3f4eb6126bf2e79ed293d5994a333073a1c709ed
+The new credit rules come out of this release [skip ci]
+
+Detection, the item states, the weekly check and the pages treat credits exactly as the live version does. What stays is the
+mend of EMA's allowed amount (one answer's, never its posting rows added up). The credit work is kept on a branch of its own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 3f4eb6126bf2e79ed293d5994a333073a1c709ed 46bfbf76e04d3c31d0b4378ecc2afaf486fb0e68 6cefcc40f9d089985258108043708daaa9ee780a
 Joined: c-fix-k, saved before a pause, its tests still to run here [skip ci]
 
