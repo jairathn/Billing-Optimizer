@@ -1,0 +1,25 @@
+8cbe96d4ea63996dc9d71ab7c2434dec262e0feb 2a5e4a2cf8538985af1d040539ae40d8021fff9e f5bf2b8e85d7f7ec73cbd73406afbef981049662
+Joined: rel-c, with every other part of the insurer map [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2a5e4a2cf8538985af1d040539ae40d8021fff9e 45e2a0142c322a00e580e7e91c5965c0270f0e26
+Ask knows the contracts on file, the prices that moved, the clinicians not set up and the surgery center: its answers and its documents (tests follow) [skip ci]
+
+The insurers tool has four more views, each read by the page's own reader, and the comparison "your contract". A price that moved inside the year says
+since when and what it was before. The plans go by the practice's own names. The free query knows the new tables; a contract's note and the name of its
+file stay out of it. Ask's words for the pages are the menu's.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+45e2a0142c322a00e580e7e91c5965c0270f0e26 7e3d120ff051beeb0f806cdea23784beaf430e7d d8289d33f9d561952f3c02fb743e85c9b0d222e6
+Joined: c-moves, the prices that moved and the new plans [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7e3d120ff051beeb0f806cdea23784beaf430e7d 97a03d4553b24835cbd85cdc54d7ad3db5bf790d 58e0161573a63788db3487839cb91dc9f994d553
+Merge branch 'c-signs' into c-ask
+

@@ -1,0 +1,309 @@
+diff --git a/remitwatch/insurer_center.py b/remitwatch/insurer_center.py
+index dd51ddc83de467daecd79d8c5180ab93e785ff20..b7d8c9a73d93d8e2a6bc008ab04a68d5ebe2a4d5 100644
+--- a/remitwatch/insurer_center.py
++++ b/remitwatch/insurer_center.py
+@@ -254,11 +254,12 @@
+     if len(sample) < im.FEW_LINES:
+         return {"price": None, "from": "few", "lines": len(sample), "share": None, "amounts": None}
+     rate = full_rate(Counter(l.per for l in sample), halves=halves)
+-    out = {"price": None, "from": "few", "lines": rate["n"], "share": round(rate["share"], 4), "amounts": None}
++    out = {"price": None, "from": "few", "lines": rate["n"], "share": None, "amounts": None}
+     if sample is not first and not any(l.per == rate["mode"] for l in first):
+         return out | {"from": "beside"}
+     if rate["n"] < im.FEW_LINES:
+         return out
++    out["share"] = round(rate["share"], 4)
+     if rate["share"] < im.PRICE_SHARE:
+         return out | {"from": "differ", "amounts": _amounts(sample)}
+     return out | {"from": "own", "price": rate["mode"]}
+@@ -525,7 +526,7 @@
+   price_cents         cents?      what it allows for one unit, as an operation's largest procedure; null with no one price
+   price_from          center_price
+   price_lines         count       the lines it was read on
+-  price_share         share?      of them at this amount; null under FEW_LINES
++  price_share         share?      of them at one amount; null under FEW_LINES, and where it was only ever paid as the smaller procedure
+   amounts             Amounts?    what was seen where there is no one price
+   fee_cents           cents?      Medicare's fee for one unit at a surgery center there, that year
+   no_fee              text?       why there is none
+diff --git a/tests/center_view_check.js b/tests/center_view_check.js
+index 25688a3ad5523c28a60ac8642f3766c3922b12c9..13f4986d1b69a11b9aa868f83cb8bb8537023e53 100644
+--- a/tests/center_view_check.js
++++ b/tests/center_view_check.js
+@@ -60,7 +60,16 @@
+   has('the_insurers', s, 'Aetna Commercial', 'Medicare IN (WPS J8) Medicare Set by the government', 'Small commercial insurers (2)');
+   has('what_is_open', s, "What is open on the center's bills: " + cases.words.open, 'RemitWatch cannot say why it is open', 'It makes no item on the Worklist.', 'Denied: ', 'Waiting for the insurer: ');
+   ok('nothing_sticks_out_of_a_laptop', !(await everyOne(p)).length, JSON.stringify(await everyOne(p)));
++  s = await said(p);            // (its folds are open by now)
++  has('every_line_is_accounted_for', s, cases.words.every_line, 'Paid, and in the figures above', 'Medicare\'s fee is the one it publishes for a surgery center in ' + cases.full.place);
+   ok('a_figure_is_never_empty', !/undefined|null|NaN|\[object/.test(s), s);
++  // where the center charges less than Medicare's fee, the page says that the charge is what a price was held to
++  await p.click('.sc-payers [data-im="scpayer"]:text-is("Aetna Medicare Advantage")'); await p.waitForFunction(() => /^Aetna Medicare Advantage/.test(document.querySelector('#scCodes').textContent));
++  has('a_price_held_to_the_charge', await said(p), '95% of your own charge, $1,050.00', 'Compared with your own charge, which is lower');
++  const lead = await p.evaluate(d => { const plain = scLead(d); d.insurers.forEach(i => i.codes.forEach(c => { c.at_charge = true; })); const held = scLead(d); d.lead.under = null; const over = scLead(d); d.lead = null;
++    return [plain, held, over, scLead(d)].map(h => h.replace(/<[^>]*>/g, '')); }, cases.full);
++  ok('the_lead_says_what_it_was_held_to', !lead[0].includes('average charge') && lead[1].includes("of Medicare's surgery center fee, or of your own average charge where that is lower, in 2026") && lead[1].includes('At that those services'), lead.join('\n'));
++  has('the_lead_with_nobody_under', lead[2] + lead[3], "No insurer you can negotiate with pays under Medicare's fee", 'The furthest over is UnitedHealthcare, at 130%', 'No insurer can be compared yet');
+   await p.close();
+ 
+   // with the keyboard alone: an insurer's codes, closed again where they were opened, and the year
+diff --git a/tests/test_insurer_center.py b/tests/test_insurer_center.py
+index e0fd8dd83b8b776cc89c4560716bc06d7426e1ef..79acf6e6beb42750dd1e2c963ad594196c4fd7f2 100644
+--- a/tests/test_insurer_center.py
++++ b/tests/test_insurer_center.py
+@@ -158,6 +158,28 @@
+     assert row["gain_cents"] == 36 * (center.asc_fee("2026", PLAIN)[0] - 800_00)
+ 
+ 
++def test_a_number_of_units_that_cannot_be_is_one(books):
++    """EMA's units can be nothing, or a number typed into the wrong box: neither divides an amount."""
++    for n, units in ((0, 0), (20, detect.MAX_UNITS + 1), (40, detect.MAX_UNITS)):
++        books.bills("Aetna", range(n, n + 12), (PLAIN, 2000_00, {"units": units}), year=("2026" if n < 40 else "2025"))
++    assert [(_code(_of(books.answer(y), "Aetna"), PLAIN)[k]) for y in ("2026", "2025") for k in ("price_cents", "units")] == [
++        2000_00, 24, 2000_00 // detect.MAX_UNITS, 12 * detect.MAX_UNITS]
++
++
++def test_a_cent_of_rounding_is_no_other_amount(books):
++    """A charge split over units, or a write-off, can be a cent off: the amount is still known, and two equal procedures are both the largest."""
++    assert center.allowed_once([("d", 720_00, 2700_00, 3)], 1, 3000_00, 2100_02) == 900_00
++    assert center.allowed_once([("d", 720_00, 2700_00, 3)], 1, 3000_00, 2100_03) is None
++    books.bills("Aetna", range(12), (EXCISION, 100_00), (REPAIR, 100_01))
++    assert _code(_of(books.answer(), "Aetna"), EXCISION)["price_cents"] == 100_00
++
++
++def test_which_codes_are_paid_at_half_beside_another():
++    """Those that detection reads so at the office, and those that Medicare's surgery center list marks so: an insurer can follow either."""
++    assert [(detect.is_surgical(c), center.halved(c)) for c in (FLAP, "11900", "0415T", PLAIN, "J0585", "")] == [
++        (True, True), (True, True), (False, True), (False, False), (False, False), (False, False)]
++
++
+ def test_the_second_procedure_of_an_operation_is_paid_at_half(books):
+     """Beside a flap the repair is paid half its price; alone it is paid in full. Its price is the full one, and what Medicare's fee would
+     bring counts a half where a half was paid."""
+@@ -198,6 +220,9 @@
+     books.bills("Aetna", range(12), (EXCISION, 160_00, {"units": 3}), (REPAIR, 100_00))
+     row = _code(_of(books.answer(), "Aetna"), REPAIR)
+     assert (row["price_cents"], row["price_lines"]) == (100_00, 12)
++    books.bills("Cigna", range(20, 32), (EXCISION, 200_00, {"units": 3}), (REPAIR, 90_00))
++    row = _code(_of(books.answer(), "Cigna"), REPAIR)
++    assert (row["price_cents"], row["price_from"]) == (None, "beside"), "its first unit brought 100, so the repair was the smaller one"
+     many = _code(_of(books.answer(), "Aetna"), EXCISION)
+     assert (many["price_cents"], many["price_from"], many["units"], many["allowed_cents"]) == (None, "few", 36, 12 * 160_00)
+ 
+@@ -209,6 +234,7 @@
+     row = _code(_of(got, "Aetna"), FLAP)
+     assert (row["price_cents"], row["price_lines"], row["allowed_cents"]) == (900_00, 12, 12 * 900_00)
+     assert _uses(got) == {"counted": 12, "nothing": 12} and [i["name"] for i in got["insurers"]] == ["Aetna"]
++    assert (_of(got, "Aetna")["patients"], _of(got, "Aetna")["operations"]) == (24, 12), "an operation counts once the first insurer paid for it"
+ 
+ 
+ @pytest.mark.parametrize("pays, use, price", [
+@@ -217,6 +243,7 @@
+     ([(900_00, 500_00), (900_00, 220_00), (0, -720_00)], "back", None),                      # paid in two parts, taken back at once
+     ([(900_00, 720_00), (0, -100_00)], "unclear", None),                                     # a part taken back: what is allowed now is not known
+     ([(900_00, 500_00), (900_00, 220_00)], "counted", 900_00),                               # paid in two parts: one allowed amount
++    ([(900_00, 500_00), (900_00, 220_00), (0, -220_00)], "counted", 900_00),                 # one of the two parts taken back whole
+     ([(0, 0, 2)], "nothing", None),                                                          # reversed under one check on one day: nothing moved
+     ([(3500_00, 720_00)], "unclear", None),                                                  # above the charge
+     ([(0, 720_00)], "unclear", None),
+@@ -238,6 +265,7 @@
+     assert once([("d", 720_00, 2700_00, 3)], 1, 3000_00, 0) is None, "nothing tells which: not known"
+     assert once([("d", 400_00, 450_00, 1), ("e", 400_00, 450_00, 1)], 2, 3000_00, 0) == 900_00, "two units paid on two days"
+     assert once([("d", 400_00, 450_00, 1), ("e", 400_00, 450_00, 1)], 1, 3000_00, 0) == 450_00
++    assert once([("d", 400_00, 1600_00, 1), ("e", 400_00, 1600_00, 1)], 2, 3000_00, 0) == 1600_00, "added up, they are over the charge"
+     assert once([("d", 720_00, 900_00, 1)], 1, 3000_00, 0) == 900_00 and once([("d", 720_00, 900_00, 1)], 1, 0, 0) is None
+     books.bills("Aetna", range(12), (FLAP, 900_00, {"pays": [(2700_00, 720_00, 3)]}))
+     assert _code(_of(books.answer(), "Aetna"), FLAP)["price_cents"] == 900_00
+@@ -260,6 +288,24 @@
+     assert books.answer()["open"]["cents"] == 12 * 180_00 + 400_00
+ 
+ 
++def test_a_bill_that_was_paid_stands_before_a_newer_copy(books):
++    """Even where EMA does not show clearly what was allowed on it: the newer copy was refused, and what is open on it is nobody's debt."""
++    books.bills("Aetna", range(12), (FLAP, 900_00))
++    books.bill("Aetna", 40, "2026-02-03", (REPAIR, 0, {"pays": [(5000_00, 80_00)], "balance": 20_00}), posted="2026-03-01")
++    books.bill("Aetna", 40, "2026-02-03", (REPAIR, 0, {"balance": 3000_00}), status="denied", posted="2026-04-01")
++    got = books.answer()
++    assert _uses(got) == {"counted": 12, "unclear": 1, "again": 1} and (got["open"]["cents"], got["open"]["left_cents"]) == (20_00, 3000_00)
++
++
++def test_bills_with_nobody_named_are_not_copies_of_each_other(books):
++    books.bills("Aetna", range(12), (FLAP, 900_00))
++    for allowed, more in ((900_00, {}), (900_00, {}), (0, {"balance": 100_00}), (0, {"balance": 100_00})):
++        books.bill("Aetna", None, "2026-02-03", (FLAP, allowed, more))
++    got = books.answer()
++    assert _uses(got) == {"counted": 14, "nothing": 2} and got["open"]["cents"] == 200_00
++    assert (_of(got, "Aetna")["operations"], _of(got, "Aetna")["patients"]) == (14, 13), "nobody named is one more patient at most"
++
++
+ def test_a_service_the_insurer_paid_on_two_bills_counts_twice(books):
+     books.bills("Aetna", range(12), (FLAP, 900_00))
+     books.bills("Aetna", range(12), (FLAP, 900_00))
+@@ -276,9 +322,10 @@
+     assert (row["price_cents"], row["fee_cents"], row["no_fee"], row["pct"], row["gain_cents"]) == (900_00, None, center.NO_FEE["year"], None, None)
+     assert row["next_cents"] == fee(FLAP) and row["next_change"] is None, "the next year's fee is on file, but there is none to compare it with"
+     assert (aetna["pct"], aetna["below_cents"], aetna["next_change"], aetna["note"]) == (None, None, None, center.NO_FEE["year"])
+-    # with a year that can be compared, the page opens there; a newer year with nothing paid yet is not it
+-    books.bills("Aetna", range(12), (FLAP, 950_00))
++    # a newer year with nothing paid yet is not the one the page opens at; one that can be compared is
+     books.bill("Aetna", 1, "2027-01-04", (FLAP, 0))
++    assert books.answer()["year"] == "2025"
++    books.bills("Aetna", range(12), (FLAP, 950_00))
+     assert books.answer()["year"] == "2026" and books.answer()["years"] == ["2027", "2026", "2025"] and books.answer("2025")["year"] == "2025"
+ 
+ 
+@@ -296,14 +343,26 @@
+     for n, code in ((4, REPAIR), (5, EXCISION)):
+         books.bills("Aetna", range(20, 20 + n), (code, 100_00))
+     got = _of(books.answer(), "Aetna")
+-    assert [(_code(got, c)["price_cents"], _code(got, c)["price_from"], _code(got, c)["price_lines"]) for c in (REPAIR, EXCISION)] == [
+-        (None, "few", 4), (100_00, "own", 5)]
++    assert [tuple(_code(got, c)[k] for k in ("price_cents", "price_from", "price_lines", "price_share")) for c in (REPAIR, EXCISION)] == [
++        (None, "few", 4, None), (100_00, "own", 5, 1.0)]
+     assert [_code(got, c)["few_patients"] for c in (REPAIR, EXCISION, FLAP)] == [True, True, False]
++    books.bills("Aetna", range(40, 43), (FLAP, 900_00), ("11900", 50_00))
++    row = _code(_of(books.answer(), "Aetna"), "11900")
++    assert (row["price_from"], row["price_lines"]) == ("few", 3), "three lines say nothing yet, not even that it is only done beside another"
++
++
++def test_five_lines_that_are_mostly_halves_tell_no_price(books):
++    """Read on lines of an insurer that has seven, four of them halves: what is left is under five."""
++    books.bills("Aetna", range(4), (FLAP, 900_00), (REPAIR, 50_00))
++    books.bills("Aetna", range(4, 7), (REPAIR, 100_00))
++    row = _code(_of_only(books), REPAIR)
++    assert (row["price_cents"], row["price_from"], row["price_lines"], row["price_share"], row["lines"]) == (None, "few", 3, None, 7)
+ 
+ 
+ def test_no_one_price_says_what_was_seen(books):
+     books.bills("Aetna", range(5), (FLAP, 900_00))
+     books.bills("Aetna", range(5, 9), (FLAP, 1000_00))
++    books.bill("Aetna", 20, "2026-10-10", (FLAP, 450_00), ("0415T", 2000_00))        # (beside a larger procedure: no part of what was seen)
+     row = _code(_of_only(books), FLAP)
+     assert (row["price_cents"], row["price_from"], row["price_share"], row["gain_cents"]) == (None, "differ", round(5 / 9, 4), None)
+     assert row["amounts"] == {"n": 2, "middle_from_cents": 900_00, "middle_to_cents": 1000_00, "rows": [
+@@ -326,12 +385,37 @@
+     assert _code(got, REPAIR)["price_cents"] is None and got["below_cents"] == 12 * 100_00
+ 
+ 
++def test_a_price_is_never_held_to_less_than_itself(books):
++    """Half of the year's bills had a lower charge than the price of the rest: the average charge is under it, and nobody pays above a charge."""
++    books.bills("Aetna", range(8), (FLAP, 900_00, {"charge": 900_00}))
++    books.bills("Aetna", range(8, 12), (FLAP, 500_00, {"charge": 500_00}))
++    row = _code(_of(books.answer(), "Aetna"), FLAP)
++    assert (row["price_cents"], row["against_cents"], row["at_charge"], row["gain_cents"], row["pct"]) == (900_00, 900_00, True, 0, 1.0)
++
++
++def test_what_medicares_fee_does_next_year_weighs_each_code_by_its_services(books):
++    """A code that Medicare stops paying a center for has no fee next year: it is on neither side."""
++    ends = "0415T"
++    assert center.asc_fee("2026", ends)[0] and center.asc_fee("2027", ends) == (None, "unlisted")
++    for patients, code, price in ((range(12), FLAP, 900_00), (range(12, 48), PLAIN, 800_00), (range(50, 62), ends, 300_00)):
++        books.bills("Aetna", patients, (code, price))
++    got = _of(books.answer(), "Aetna")
++    one, two = (12 * fee(FLAP, y) + 36 * center.asc_fee(y, PLAIN)[0] for y in ("2026", "2027"))
++    assert got["next_change"] == round(two / one - 1, 4) not in {c["next_change"] for c in got["codes"]}
++    assert (_code(got, ends)["next_cents"], _code(got, ends)["next_change"]) == (None, None) and _code(got, ends)["pct"]
++
++
+ def test_a_price_far_from_the_fee_is_another_thing(books):
+     books.bills("Aetna", range(12), (FLAP, 200_00))
+     row = _code(_of(books.answer(), "Aetna"), FLAP)
+     assert (row["price_cents"], row["pct"], row["against_cents"], row["note"]) == (200_00, None, None, im.NOTES["band"])
+ 
+ 
++def test_at_medicares_fee_exactly_nobody_is_under_or_over_it(books):
++    books.bills("Aetna", range(12), (FLAP, fee(FLAP)))
++    assert books.answer()["lead"] == {"compared": 1, "under": None, "over": None}
++
++
+ def test_dollars_only_where_the_practice_can_negotiate(books):
+     for n, name in enumerate(("Medicare IN (WPS J8)", "WellCare / Ambetter (Centene) Medicaid", "Riverbend Mutual")):
+         books.bills(name, range(20 * n, 20 * n + 12), (FLAP, 900_00))
+@@ -345,11 +429,14 @@
+ 
+ 
+ def test_drugs_and_skin_products_are_in_no_percent(books):
+-    books.bills("Aetna", range(12), (FLAP, 900_00), ("J0585", 3000_00, {"units": 5, "charge": 9000_00}))
++    drug_fee = center.asc_fee("2026", "J0585")[0]
++    books.bills("Aetna", range(12), (FLAP, 900_00), ("J0585", 5 * (drug_fee - 1_00), {"units": 5}))
++    books.bills("Aetna", range(12, 15), ("J0585", 5 * (drug_fee - 1_00), {"units": 5}))
+     got = _of(books.answer(), "Aetna")
+     drug = _code(got, "J0585")
+-    assert drug["apart"] and drug["fee_cents"] == center.asc_fee("2026", "J0585")[0] and not _code(got, FLAP)["apart"]
+-    assert (got["allowed_cents"], got["compared_share"], got["pct"]) == (12 * 3900_00, 1.0, round(900_00 / fee(FLAP), 4))
++    assert drug["apart"] and (drug["fee_cents"], drug["pct"]) == (drug_fee, round((drug_fee - 1_00) / drug_fee, 4)) and not _code(got, FLAP)["apart"]
++    assert (got["allowed_cents"], got["compared_share"], got["pct"]) == (12 * 900_00 + 75 * (drug_fee - 1_00), 1.0, round(900_00 / fee(FLAP), 4))
++    assert (got["operations"], got["compared_operations"], got["below_cents"]) == (15, 12, _code(got, FLAP)["gain_cents"])
+ 
+ 
+ def test_under_half_of_its_money_compared_has_no_percent(books):
+@@ -382,6 +469,7 @@
+     assert [i["name"] for i in got["insurers"]] == ["Aetna"] and _uses(got) == {"small": 10, "counted": 11}
+     assert got["open"]["cents"] == 730_00 and [(i["payer_id"], i["name"], i["cents"], i["statuses"], i["few_patients"]) for i in got["open"]["insurers"]] == [
+         (None, "Insurers too small to show", 730_00, [], True)]
++    assert [tuple(r) for r in books.conn.execute("SELECT status, lines FROM imap_center_open WHERE payer_id = ''")] == [("", 10)], "nor in the table"
+     books.bills("Aetna Medicare Advantage", range(50, 51), (FLAP, 800_00))
+     small = _of(books.answer(), "Small insurers")
+     assert (small["fold"], small["folded"], small["patients"], small["kind"], small["negotiable"]) == ("all", 3, 11, None, "no")
+@@ -395,6 +483,10 @@
+         books.bill("Aetna", None, f"2026-03-{1 + n:02d}", (FLAP, 900_00))
+         books.bill("Cigna", None, f"2026-03-{1 + n:02d}", (FLAP, 900_00, {"name": 7000 + n}))
+     assert [i["name"] for i in books.answer()["insurers"]] == ["Cigna"], "EMA's keyed name tells people apart where it has no number"
++    books.bills("Humana", range(1, 7), (FLAP, 900_00))
++    for n in range(1, 6):
++        books.bill("Humana", None, f"2026-04-{n:02d}", (FLAP, 900_00, {"name": n}))
++    assert _of(books.answer(), "Humana")["patients"] == 11, "a person's number and a name's key can be the same number: they are two people"
+ 
+ 
+ # ============================================================================================================================ open
+@@ -427,7 +519,9 @@
+ 
+ def test_a_status_ema_does_not_use_today_is_another_status(books):
+     books.bills("Aetna", range(11), (FLAP, 900_00, {"balance": 10_00}), status="a new word")
+-    assert [s["words"] for s in books.answer()["open"]["insurers"][0]["statuses"]] == ["Another status"]
++    books.bill("Aetna", 1, "2026-03-03", (REPAIR, 0, {"balance": 10_00}), status="denied")
++    aetna, = books.answer()["open"]["insurers"]
++    assert [(s["words"], s["few_patients"]) for s in aetna["statuses"]] == [("Another status", False), ("Denied", True)] and not aetna["few_patients"]
+ 
+ 
+ # ============================================================================================================== nothing to show, and old
+@@ -438,6 +532,7 @@
+     books.report(AS_OF)
+     books.bills("Aetna", range(12), (FLAP, 900_00), facility=0)
+     books.bills("Aetna", range(12), (FLAP, 900_00, {"flags": 1}))           # a product
++    books.bills("Aetna", range(12), (FLAP, 900_00, {"flags": 16}))          # the patient's side of a visit
+     assert (books.answer()["center"], books.answer()["why"]) == (False, center.NO_CENTER)
+     books.bills("Aetna", range(12), (FLAP, 900_00))
+     assert books.answer()["center"] and books.answer()["why"] is None
+@@ -468,9 +563,12 @@
+ 
+ def test_a_line_that_is_lost_stops_the_part(books, monkeypatch):
+     books.bills("Aetna", range(12), (FLAP, 900_00, {"balance": 10_00}))
+-    monkeypatch.setattr(center, "_open_rows", lambda *_a: [])
+-    with pytest.raises(im.WrongTotal):
+-        books.made()
++    books.bill("Aetna", 1, "2026-03-03", (REPAIR, 0, {"pays": [(5000_00, 80_00)]}))          # (nothing is open on it)
++    for name, stand_in in (("_open_rows", lambda *_a: []), ("USES", {k: v for k, v in center.USES.items() if k != "unclear"})):
++        with monkeypatch.context() as m, pytest.raises(im.WrongTotal):
++            m.setattr(center, name, stand_in)
++            books.made()
++    books.made()
+ 
+ 
+ # ================================================================================================= a whole practice, worked out a second way
+@@ -625,6 +723,7 @@
+     words = {"open": _money(now["open"]["cents"]), "payer": side["payer_id"],
+              "lead": f"{side['name']} is furthest under Medicare's fee It allowed the center {round(100 * side['pct'])}% of Medicare's surgery center fee in 2026, "
+                      f"on {side['compared_operations']} operations.",
++             "every_line": f"Every line of 2026 {sum(u['lines'] for u in now['uses'])} ${sum(u['paid_cents'] for u in now['uses']) / 100:,.2f}",
+              "codes": ["Aetna: 4 codes in 2026", "paid only as the smaller procedure of the day, at a reduced amount", "Medicare pays it inside the main procedure's fee",
+                        f"${fee(FLAP) / 100:,.2f}", "on 19 lines"]}
+     failed = none | {"failed": True, "why": center.NOT_MADE.format(type="WrongTotal")}
+@@ -646,7 +745,7 @@
+                        capture_output=True, text=True, timeout=300)
+     assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
+     out = json.loads(r.stdout)
+-    assert out["checks"] == 24 and out["wrong"] == {}
++    assert out["checks"] == 28 and out["wrong"] == {}
+ 
+ 
+ def test_the_pages_words_are_the_rules_own():

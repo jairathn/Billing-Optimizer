@@ -1,0 +1,34 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index f6a1d24da2f19ac4c813cd977dbda6cdad5c31f0..0038b56873bb6b7f703e006d05693e7051a760d0 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -2341,7 +2341,7 @@
+ 
+ **When a price went down:**
+ 
+-1. Open the code at that plan and press its price. Look at the payments before and after the month.
++1. Open the code at that plan, press its price, and then a figure. Look at the payments before and after the month.
+ 2. Look for a notice of new prices from the insurer, in the mail and in its portal.
+ 3. Without a notice, ask the insurer which fee schedule it pays you by, and since when. If that is wrong, ask it to correct it and to work
+    the claims since that day again. The short payments that the Worklist asks for are on the plan's page too: the row says "The worklist
+@@ -2380,7 +2380,8 @@
+ The signs stand in four groups:
+ 
+ - **Still happening.** Nothing since says that it was put right. Call.
+-- **Other services are paid, these are still refused.** The plan has the clinician on its list. Ask about these services.
++- **Other services are paid, these are still refused.** The plan has paid the clinician in full since, but it refused these services 3
++  times or more and has not paid them since. Ask about these services.
+ - **Long ago, and nothing paid since to tell.** Ask when you have the plan on the phone for something else.
+ - **Looks settled.** Nothing to do, unless services are still unpaid. Then ask the plan to correct the first day it has for the clinician,
+   and to work those claims again.
+@@ -2432,8 +2433,8 @@
+ included. It is a page of Insurers now, and the old address still opens it. Everyone signed in can read it, without the owner's password, on
+ both sites. It stands under the password's box when Insurers is locked.
+ 
+-It averages every payment under a payer's name, all its plans together. Use it for "what do we get for this code from this payer". Use a
+-plan's own page for what one plan pays, and before you talk to an insurer.
++It averages every payment under a payer's name, in one row for each kind of plan (PPO, HMO, Medicare Advantage and the rest). Use it for
++"what do we get for this code from this payer". Use a plan's own page for what one plan pays, and before you talk to an insurer.
+ 
+ ### The Calculator tab (owner only)
+ 

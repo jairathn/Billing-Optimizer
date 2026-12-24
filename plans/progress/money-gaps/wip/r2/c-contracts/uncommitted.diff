@@ -1,0 +1,82 @@
+diff --git a/remitwatch/insurer_map_read.py b/remitwatch/insurer_map_read.py
+index 5811921f2f068129aebaf2bd252b1a1bb8590808..b0619bae0608aa9e16034a1ca53a45e069060019 100644
+--- a/remitwatch/insurer_map_read.py
++++ b/remitwatch/insurer_map_read.py
+@@ -241,6 +241,10 @@
+     def all_allowed(self) -> int:
+         return sum(self.year(plan_id, "year_allowed_cents") for plan_id in list(self.uses))
+ 
++    @cached_property
++    def all_paid(self) -> int:
++        return sum(self.year(plan_id, "year_paid_cents") for plan_id in list(self.uses))
++
+     @cached_property
+     def items(self) -> list[dict]:
+         return _items(self.conn, self.today)
+@@ -346,10 +350,12 @@
+         note = "no_allowed" if no_allowed and not allowed else None if not services \
+             else {"no": "government", "rarely": "rarely"}.get(p["negotiable"]) if enough \
+             else "few" if few >= im.HALF * (services - compared) else "half"
++        whole = compared
+         if check:       # a check of what was paid: it needs no half, and what is short is owed whatever the practice can ask for
+             enough = to_ask = bool(on)
+             note = None if on else "no_allowed" if note == "no_allowed" else "no_payment" if self.book.of.get(p["plan_id"]) else "no_contract"
+-        part_of, whole = (its_part, compared) if compared > 0 else (paid, allowed)      # (payments older than the months alone: the plan's own part)
++            if compared <= 0:           # (all of them older than the months: the insurer's part is by the plan's year, else by every plan's)
++                its_part, whole = (paid, allowed) if allowed > 0 else (self.all_paid, self.all_allowed or 1)
+         now, waiting = ([f for f in self.open_items[p["plan_id"]] if f["state"] == s] for s in OPEN)
+         return {
+             **{k: p[k] for k in ("plan_id", "insurer_id", "name", "own_name", "app_name", "insurer", "lob", "kind", "negotiable", "ptype", "list_id", "list_name",
+@@ -363,7 +369,7 @@
+             **self._moved(cells),
+             "gain_cents": sum(gains) if to_ask else None, "below_cents": sum(g for g in gains if g > 0) if to_ask else None,
+             "above_cents": (-sum(self.book.row(c).over_cents for c in on) if check else sum(g for g in gains if g < 0)) if to_ask else None,
+-            "insurer_part_cents": im.rounded(sum(gains) * part_of, whole) if to_ask and whole > 0 else None,
++            "insurer_part_cents": im.rounded(sum(gains) * its_part, whole) if to_ask else None,
+             "at_charge_n": sum(1 for c in (on if check else cells) if self.held_to(c, base)[1]) if enough else 0,
+             "open_n": len(now), "open_cents": sum(f["cents"] for f in now), "waiting_n": len(waiting),
+             "note": im.NOTES[note] if note else None}
+@@ -548,7 +554,7 @@
+     one = min((r for r in plans if r["pct"] is not None), key=lambda r: (bool(r["fold"]), -r["gain_cents"] if kind == "below" else r["pct"]))
+     return {"kind": kind, "insurer": one["insurer"], "payer_kind": one["kind"], "plans_n": sum(1 for r in plans if _paid(r)),
+             **{k: best[k] for k in ("pct", "gain_cents", "insurer_part_cents", "at_charge_n")}, "unread_n": unread,
+-            "patient_part_cents": best["gain_cents"] - (best["insurer_part_cents"] or 0),
++            "patient_part_cents": best["gain_cents"] - best["insurer_part_cents"],
+             **{k: one[k] for k in ("insurer_id", "plan_id", "name")}, "plan_gain_cents": one["gain_cents"]}
+ 
+ 
+diff --git a/tests/test_contracts.py b/tests/test_contracts.py
+index 7f6998099f28e28f3e0a7e89b72a7245eab63932..15571ef4940e6d5cd2a3d652f6e8953b2a902c8c 100644
+--- a/tests/test_contracts.py
++++ b/tests/test_contracts.py
+@@ -247,8 +247,10 @@
+     """Four doses a line: what is short of one is short four times, and the charge that caps a fee is that of one dose."""
+     paid(conn, "maple", "J1100", 700, "2026-05-05", n=3, units=4, charge=4 * 1000, clinician="any")
+     paid(conn, "maple", "J1100", 950, "2026-05-06", n=1, units=2, charge=2 * 1000, clinician="any")
+-    check = one(conn, give(conn, whom("maple", "plan"), {"J1100": 1200}))["contract"]["check"]
+-    assert (check["lines"], check["short_cents"], check["over_cents"]) == (4, 3 * 4 * 300 + 2 * 50, 0)
++    paid(conn, "maple", "J1100", 1300, "2026-05-07", n=2, units=5, charge=5 * 2000, clinician="any")
++    got = one(conn, give(conn, whom("maple", "plan"), {"J1100": 1200}))
++    assert (got["contract"]["check"]["lines"], got["contract"]["check"]["short_cents"], got["contract"]["check"]["over_cents"]) == (6, 3 * 4 * 300 + 2 * 50, 2 * 5 * 100)
++    assert got["rows"][0]["usual_cents"] == 700 and page(conn, "maple")["plan"]["pct"] == round((12 * 700 + 2 * 950 + 10 * 1300) / (12 * 1000 + 2 * 1000 + 10 * 1200), 4)
+ 
+ 
+ def test_money_over_never_makes_up_for_money_short(conn):
+@@ -395,6 +397,17 @@
+     assert (lead["plan_id"], lead["gain_cents"]) == (world.plan_id("medicaid"), 11000), "owed by any plan, the most first"
+ 
+ 
++def test_payments_older_than_the_months_are_checked_too(conn):
++    """A plan that paid nothing in the map's twelve months, a year ago ten percent under its contract: what is short is owed all the same. The
++    insurer's part of it is by what every plan paid of its year, since this one has none."""
++    give(conn, whom("quiet"), {"99213": 5556}, starts="2025-01-01")
++    row, year = page(conn, "quiet")["plan"], [sum(u[k] for u in world.tables()["imap_uses"] if u["use"] in im.YEAR_USES) for k in ("year_paid_cents", "year_allowed_cents")]
++    assert (row["year_allowed_cents"], row["compared_cents"], row["compared_lines"], row["pct"], row["gain_cents"]) == (0, 0, 11, 0.8999, 11 * 556)
++    assert row["insurer_part_cents"] == half_up(11 * 556 * year[0], year[1]) and row["note"] is None
++    lead = the_list(conn)["lead"]
++    assert (lead["plan_id"], lead["insurer_part_cents"] + lead["patient_part_cents"]) == (world.plan_id("quiet"), 11 * 556)
++
++
+ def test_a_code_row_says_its_contract_whatever_the_page_compares_with(conn):
+     give(conn, whom("maple"), AGREED)
+     for against in ("medicare", "others", "contract"):

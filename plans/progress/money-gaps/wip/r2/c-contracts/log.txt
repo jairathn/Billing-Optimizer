@@ -1,0 +1,9 @@
+ee41fc5d365dc7dfe9d1b2e85bb5855327466116 0ade257f491be4d5fa902426dcdea30d77dc8669
+Contracts: a test for every rule of the check, of the readers and of the seven addresses [skip ci]
+
+What the check must say is worked out a second time from the invented practice's own lines. A file is read for 40 seconds at most and is
+refused, not cut short, when it takes longer; a text over a megabyte can be pasted; no piece of a file reaches the server's log.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

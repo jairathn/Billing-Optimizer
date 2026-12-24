@@ -1,0 +1,13 @@
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 2627e19dbe48e6ed03ab98896a74448286536599..62d885d32c644af1981e76d5b29d66d1bba9360d 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3278,7 +3278,7 @@
+         if code == "L6":
+             d["interest"] += max(0, -int(cents))
+         elif not (code in ("J1", "72") and "FEE" in ref.upper()):
+-            whose = frozenset(named.get(ref) or _CLAIM_ID_TEXT.findall(ref.upper()))
++            whose = frozenset(named.get(ref) or ())
+             # [reference, the claims it names, reason, cents, what is left of it]
+             d["took" if cents > 0 else "gave"].append([ref.upper(), whose, code, abs(int(cents)), abs(int(cents))])
+     by_tk = {tk: d for tk, d in by_tk.items() if d["took"] or d["gave"]}

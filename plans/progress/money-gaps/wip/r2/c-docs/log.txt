@@ -1,0 +1,41 @@
+4f3751eb718f0d0f685268999b400d4cbbd53bee d3b1ebf7ad628d38ff49213613e7fcb6bd2b47c3 6e82b20184cf9f5cff2df431bac8eae61a47c355
+Merge branch 'rel-c' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d3b1ebf7ad628d38ff49213613e7fcb6bd2b47c3 0e7845af0b9ca3ab29dad38ef31d61668162f80f
+The operations and troubleshooting guides say how to add a contract and what each new page of Insurers means and asks for [skip ci]
+
+Step by step: a contract's file, what a check says and what it does not, price changes, clinicians not set up, the surgery center, a plan's
+own name. What to look at when a contract fits no plan or most payments, when a file cannot be read, when a part of the map was not made,
+and why EMA's summaries are made once more. ARCHITECTURE: second procedures beside a contract's check, and money kept on the remittance
+that paid it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0e7845af0b9ca3ab29dad38ef31d61668162f80f 0d06590a492791339edd99a887319fca822216f1 bab405022083164fee4bb10e7578e4579dc05c24
+Merge branch 'rel-c' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0d06590a492791339edd99a887319fca822216f1 f12c754834480e7d954896205ee371603a7cd770
+The README and ARCHITECTURE say what the rest of the insurer map is: its parts, contracts, price changes, clinicians' signs, the surgery center, and EMA's allowed amount [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f12c754834480e7d954896205ee371603a7cd770 cd88c3ea899ff2845d198c0aaca374957d919c3f d8289d33f9d561952f3c02fb743e85c9b0d222e6
+Merge branch 'c-moves' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cd88c3ea899ff2845d198c0aaca374957d919c3f db2190eeee83061e3a8f3cf401924c6ae4f87d61 58e0161573a63788db3487839cb91dc9f994d553
+Merge branch 'c-signs' into c-docs
+
+db2190eeee83061e3a8f3cf401924c6ae4f87d61 97a03d4553b24835cbd85cdc54d7ad3db5bf790d c71d252492a476fdc453159fb82cc8e4a24bb18f
+Merge branch 'c-signs' into c-docs
+

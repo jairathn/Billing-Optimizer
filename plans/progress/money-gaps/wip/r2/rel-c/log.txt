@@ -1,3 +1,390 @@
+09ad13a76269f16b72165ade2ab7749748ca037f a72efdf5604c61556eb176bb5bbcf94dfd09c2e4 7e2141d4bf078c9c62034edbb972c0b76bcf8c45
+Joined: c-refund [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a72efdf5604c61556eb176bb5bbcf94dfd09c2e4 5f0a84fdee7d9927f8346f1e4f0190310fe5294b f8928f3e085c285b8ebd8bf2787444c3dceae356
+Joined: c-contracts [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7e2141d4bf078c9c62034edbb972c0b76bcf8c45 ed718794cf2f2311bd51e6daf48fb6b706e450de
+The weekly check and the payments never posted read money a payer kept on the spot [skip ci]
+
+A payment made twice and kept once is no overpayment to refund: the payer sent the money once. An item an earlier
+release listed for it closes with that proof. The weekly check says what of the credits is a posting to fix, runs no
+60 days on it, and says how much of the payers' adjustments no remittance ties to a claim. Its rules are version 8:
+a service EMA wrote off by itself is read with one answer's allowed amount.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f8928f3e085c285b8ebd8bf2787444c3dceae356 ee41fc5d365dc7dfe9d1b2e85bb5855327466116
+Contracts: what no test noticed when a rule was broken has one now; payments older than a year count on the list [skip ci]
+
+A plan that paid nothing in the map's twelve months but was short of its contract before them is on the list against "your contract",
+with the insurer's part of what is short. Three checks that nothing could reach are gone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5f0a84fdee7d9927f8346f1e4f0190310fe5294b b1b936591edb3d4dac5e7f02db1a4d7d2b16a71b
+Two numbers of the tests written without a long run of digits [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b1b936591edb3d4dac5e7f02db1a4d7d2b16a71b 6e82b20184cf9f5cff2df431bac8eae61a47c355 6c52c4905e4b7f0a2cf1ebeeba4c25255a60c328
+Joined: c-rates [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6c52c4905e4b7f0a2cf1ebeeba4c25255a60c328 92133ab49bdfab2d8ca1697ad8df810a0200d48b
+The grouped lists: a price list read apart, the plan with the most money and a flag inside an open group are held by tests; the averages are asked for again after ten minutes [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6e82b20184cf9f5cff2df431bac8eae61a47c355 f5bf2b8e85d7f7ec73cbd73406afbef981049662
+Half of the agreed fee, or of the practice's own charge where that is lower, is a second procedure's payment too [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f5bf2b8e85d7f7ec73cbd73406afbef981049662 746f6ccdefe7be61af0eb121e2504043400e22b3 348b7e72297374a3ba56f73493aae800890e0426
+Joined: c-signs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+746f6ccdefe7be61af0eb121e2504043400e22b3 bab405022083164fee4bb10e7578e4579dc05c24
+Two tests of the joined map: a half written line has the table's width, and other pages have buttons beside the surgery center's [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+348b7e72297374a3ba56f73493aae800890e0426 48986836875d93f86f3611e6c158be5917757b2f
+Clinicians not set up: the page's layout check runs with the tests [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+48986836875d93f86f3611e6c158be5917757b2f 1f75bc5116c95deea0f2a017f91122a57c4bf337
+Clinicians not set up: tests for a payment taken back and for a payment of two units [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1f75bc5116c95deea0f2a017f91122a57c4bf337 9edb3c320cfb061b098403227d9f04d610933768
+Clinicians not set up: a refusal the plan paid later as the second insurer is answered too, and more edges are held by tests [skip ci]
+
+It was counted as still unpaid. A plan that pays a clinician at all has them on its list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bab405022083164fee4bb10e7578e4579dc05c24 913dd3a197962c33428351a4dd0432868d98c1f7
+A second procedure's payment is about half of what the plan itself pays, not of what was agreed [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+913dd3a197962c33428351a4dd0432868d98c1f7 7936faffaa51c5b9f3bdcbfd210115fa28077fb8 4bd170812d35d61b45dd40be096062c1796870c0
+Joined: c-moves [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+# Conflicts:
+#	remitwatch/insurer_map.py
+#	remitwatch/insurer_map_read.py
+#	tests/test_ask_insurers.py
+#	tests/test_insurer_map_frame.py
+
+7936faffaa51c5b9f3bdcbfd210115fa28077fb8 55dcf7febbd1baa5a26218f03bc05672ffd5e38c ed718794cf2f2311bd51e6daf48fb6b706e450de
+Joined: c-refund [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+55dcf7febbd1baa5a26218f03bc05672ffd5e38c b3890e883b5455ce9ddc90accc0e9d23f5d886c1 92133ab49bdfab2d8ca1697ad8df810a0200d48b
+Joined: c-rates [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+# Conflicts:
+#	remitwatch/static/rw.css
+
+4bd170812d35d61b45dd40be096062c1796870c0 d8289d33f9d561952f3c02fb743e85c9b0d222e6
+The price's cell says since which month it is the price and what it was before, and when the worklist asks for the difference [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b3890e883b5455ce9ddc90accc0e9d23f5d886c1 b5c4751fbed4b104b170608613a4a6d8b3733715 9edb3c320cfb061b098403227d9f04d610933768
+Joined: c-signs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b5c4751fbed4b104b170608613a4a6d8b3733715 6fd0b611036cee6ae4d99255eacca0be5d6e2d72 ee41fc5d365dc7dfe9d1b2e85bb5855327466116
+Joined: c-contracts [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6fd0b611036cee6ae4d99255eacca0be5d6e2d72 aa8c2343d8d3d9135e85a3b52806edb0b5b79bd4 d8289d33f9d561952f3c02fb743e85c9b0d222e6
+Joined: c-moves [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+# Conflicts:
+#	remitwatch/api_insurers.py
+#	tests/imap_answers.json
+#	tests/test_insurer_map_frame.py
+
+ed718794cf2f2311bd51e6daf48fb6b706e450de fb3f1e6b6dce4df2cbeb1359fc3cbbe7a52bdd14
+A payment the payer kept on the remittance that paid it is no refund to send [skip ci]
+
+A payer can pay a claim and withhold the same money at once by an adjustment of the whole payment (J1, FB). EMA posts the
+payment and never the withholding, so the claim showed a credit and an item asked for a refund nobody is owed. The states
+now read J1 and FB as they read a recoupment (WO, 72): an adjustment that names the claim, or one that names none where the
+remittance proves whose money it was (the whole check, or the only claim paid), and never more than that payer paid too
+much. A balance given back, or carried forward before, is not kept. What is really owed back stays on the list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+aa8c2343d8d3d9135e85a3b52806edb0b5b79bd4 97a03d4553b24835cbd85cdc54d7ad3db5bf790d
+A contract's check leaves out second procedures of a day paid at about half, and counts them [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+92133ab49bdfab2d8ca1697ad8df810a0200d48b d9592a7d366ab714051eaae414cce560c2c7f741
+The owner's contract questions are one row for each price list on the Worklist and Contracts, opening to their codes [skip ci]
+
+Detection asks one for each code, year and type of clinician that a price list pays under Medicare: hundreds of rows for what is a few
+talks with an insurer. The two lists that hold them now show one row for each price list and kind of question, with its codes, its dollars
+and a way to the plan's prices on Insurers. It is only how they are shown: no item, state, amount, count or total changes, a filter still
+finds each item, a search shows what it finds, and an item opens the same panel. On a phone the owner's line takes the page's width.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ee41fc5d365dc7dfe9d1b2e85bb5855327466116 0ade257f491be4d5fa902426dcdea30d77dc8669
+Contracts: a test for every rule of the check, of the readers and of the seven addresses [skip ci]
+
+What the check must say is worked out a second time from the invented practice's own lines. A file is read for 40 seconds at most and is
+refused, not cut short, when it takes longer; a text over a megabyte can be pasted; no piece of a file reaches the server's log.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9edb3c320cfb061b098403227d9f04d610933768 58e0161573a63788db3487839cb91dc9f994d553
+Clinicians not set up: a refusal whose remark names the lab's certificate, the referring or ordering doctor or the practice's own number is not about the clinician [skip ci]
+
+A B7 or a 208 with such a remark was listed as a sign. It is counted as left out now, unless a remark beside it speaks of the clinician.
+More edges of one service's answers are held by tests, and an item is looked up once a sign.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+58e0161573a63788db3487839cb91dc9f994d553 34174284f11141ee2ea2c8825cabb066ddc8d92b
+Clinicians not set up: dates stay on one line in the wide tables, and two reasons stand one under the other [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d8289d33f9d561952f3c02fb743e85c9b0d222e6 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+The map's price now is the price since it moved inside the year, with the month and the price before [skip ci]
+
+A price was the usual amount of a whole year of service, so a price that an insurer changed in July read as the old one, or as no one
+price. insurer_moves.changes() finds the change on the days and amounts of a row's own full-price lines; the build reads the price on
+the lines since, and the gain, the percent and the middle of the others stand on it. A plan with few payments of its own follows its
+price list where the list moved. imap_moves holds each change of the last 12 months, imap_new_plans the plans that began to pay, and
+/api/insurers/moves answers with both.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34174284f11141ee2ea2c8825cabb066ddc8d92b c71d252492a476fdc453159fb82cc8e4a24bb18f
+The tests of the clinicians not set up: the roster by its own table, and no import that nothing uses [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c71d252492a476fdc453159fb82cc8e4a24bb18f 105fb505ae1052a3bef2b7e47e56e847c193722c
+The tests of the clinicians not set up: claim and sign ids are built, so that no long run of digits stands in the file [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+97a03d4553b24835cbd85cdc54d7ad3db5bf790d fbb5afab6570ba42c3810c44eb329475bcc0391d
+The closing brace of the contracts' phone rules, lost in the join [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fbb5afab6570ba42c3810c44eb329475bcc0391d 2decc80d99f4753ffe686487958a0a013145c6e0 105fb505ae1052a3bef2b7e47e56e847c193722c
+Joined: c-signs, its page [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2decc80d99f4753ffe686487958a0a013145c6e0 f2c0114997f99fff00e9b33c48d23a6c1c3578a7 fb3f1e6b6dce4df2cbeb1359fc3cbbe7a52bdd14
+Joined: c-refund [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f2c0114997f99fff00e9b33c48d23a6c1c3578a7 f28c6f02643ae5254250df91eae863ad2f10908f 0ade257f491be4d5fa902426dcdea30d77dc8669
+Joined: c-contracts [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f28c6f02643ae5254250df91eae863ad2f10908f 498a5978ed962a09e654bb34db219a52341164db f0e520240f357c03b7dd89ec7dcb70e844af449e
+Joined: c-page [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+498a5978ed962a09e654bb34db219a52341164db bedf7e6afd5466c19a7617d7138a1ca5859fc295 8dd6ca231e1dd12ef9a86e0a39b40816d9aac75a
+Joined: c-center [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+105fb505ae1052a3bef2b7e47e56e847c193722c 8ea25eb73a6691853f99d9f34a501422945813b7
+The insurer map: the page of clinicians not set up with a plan, and a line on a plan's own page where it still happens [skip ci]
+
+Each clinician and plan with what the plan said, what to ask on the call, what is unpaid and what it would be at the plan's price, what
+the plan paid since, and what the worklist already has. What looks settled comes last, then what was left out and why. A row opens its
+services, and each service opens its claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bedf7e6afd5466c19a7617d7138a1ca5859fc295 5d14f4bfaa50e5c8fda974cee621990a4a55afac 8ea25eb73a6691853f99d9f34a501422945813b7
+Joined: c-signs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5d14f4bfaa50e5c8fda974cee621990a4a55afac ad12dea3f2c33e35f1f6296d94b00546fdb83768 d9592a7d366ab714051eaae414cce560c2c7f741
+Joined: c-rates [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8dd6ca231e1dd12ef9a86e0a39b40816d9aac75a 26d153a5b15dafb95db2349627063de000fb6f10
+The Surgery center page: each insurer against Medicare's fee, its codes, and what EMA shows open [skip ci]
+
+A page of the Insurers map, with a button on the list where a center's bill is on file. It says first that its figures are
+from EMA's books, because the center's remittances do not come to RemitWatch. A year with no Medicare fee on file shows its
+prices with no comparison, an old report is said with its day, and a step that failed says so instead of losing its button.
+Checked in Chromium on a laptop and on a phone, with the keyboard, in light and dark (tests/center_view_check.js).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0ade257f491be4d5fa902426dcdea30d77dc8669 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+Contracts: read a contract's fees, keep it, and check each payment against it, with the comparison "your contract" on the map [skip ci]
+
+A person gives a contract as a file, as pasted text or as a percent of Medicare's fee, says whom it is for and from which day, and
+sees how it fits what was paid before they use it. From then on each payment the map could read a price on is held to it, and the
+map's list and a plan's page can be compared with it. First working state: the tests of the rules follow.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f0e520240f357c03b7dd89ec7dcb70e844af449e 99a1799a4e14277d83cce5763958206346e6008e
+The contracts' pages in a browser: what is wrong stands under its box, nothing is saved that was not read, long names and small tables fit a phone [skip ci]
+
+Each view is now opened in Chromium at 1280 and at 390 pixels, light and dark, and with the keyboard alone (tests/contracts_view_check.js
+layout). What the pictures and those checks showed is put right: a word broken in the middle, a choice that was cut, the fees as a small table
+on a phone, what is short in red. A file that could not be read again is read once more before it can be saved; while a contract is saved
+nothing is changed under it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d9592a7d366ab714051eaae414cce560c2c7f741 562e0a6c456102daffc06e80cafce43cd38dba69
+The insurer map is worked out a second time by a tool that uses none of the map's code: brought in, and up to the map's version 3 [skip ci]
+
+It checks each line's day, units and charge, Medicare's fee of every year beside each row, and the key each plan keeps, each on
+its own. A place is marked for the rule on a price that moved inside the year. On the invented practice nothing differs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8ea25eb73a6691853f99d9f34a501422945813b7 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+The insurer map: signs that a clinician is not set up with a plan, worked out from the refusals and the patients' share [skip ci]
+
+A refusal counts when its reason or remark speaks of the clinician or of the plan's network, on a first insurer's answer that stands.
+Each service counts once, however often it was refused. The state (still happening, looks settled, long ago) goes by what the plan paid
+the clinician in full since. Two answers for the page: the signs, and the services behind one with what the worklist has of them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+26d153a5b15dafb95db2349627063de000fb6f10 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+The surgery center's own fees: what each insurer allows it, against Medicare's fee, and what EMA shows open [skip ci]
+
+The remittances hold only the surgeon's part of an operation at the center, so these figures are made from EMA's books: one price an
+insurer, code and year, read as the map reads any price, halves and repeated postings told apart, held against the fee Medicare
+publishes for a surgery center there. What EMA shows open is added up by year, insurer, status and age. No item is made.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+562e0a6c456102daffc06e80cafce43cd38dba69 1d351d3bfb291531653f84b6fb1e18c074d53735
+The averages' page keeps the two sentences it shares with Ask, and Ask's test reads the page's arithmetic as it is written now [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+99a1799a4e14277d83cce5763958206346e6008e ad12dea3f2c33e35f1f6296d94b00546fdb83768
+The contracts' pages: those on file, adding one from a file or a percent, one contract code by code, and "your contract" as a comparison [skip ci]
+
+The Insurers page leads to "Your contracts": every contract with what it is for, its prices, dates and state, and how many payments were
+short of it. The form reads a file and shows what it read before anything is saved; a press that changes what the pages say is asked once
+more. A plan's page names its contract, or says that none is on file. The list and a plan can be compared with the contract.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1d351d3bfb291531653f84b6fb1e18c074d53735 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+One place for prices: the averages by payer and code are a page of Insurers, open to everyone signed in [skip ci]
+
+The menu has one entry, Insurers, under Insights. The Rates page is one of its pages (a button over the list, and #rates opens
+it), and it stands under the owner's lock there, and where a site has no map of the plans, so nobody who could read it loses it.
+Payers and rates shows findings and no price, so it is called Findings by payer and clinician. Its address stays. A name of two
+words can now be typed in the Insurer box. A page can open Insurers at a view of its own (imOpen).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fb3f1e6b6dce4df2cbeb1359fc3cbbe7a52bdd14 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+EMA's allowed amount of a line is one answer's, never its posting rows added up [skip ci]
+
+EMA repeats a line's allowed amount on every row it posts of an answer: the payment, the contractual part, the
+deductible. The summary added them, so an answer of three rows read three times too high. ema_lines.allowed is now
+what the newest answer still standing allowed, net of a reversal, one payer at a time.
+
+What reads it changes with it: a denial EMA posted as its reasons alone is worth what the payer allowed, a refused
+procedure is the day's second only beside one that was allowed more, and the weekly check gives the patient no more
+than the payer allowed. The summaries are made again once on each host (KEEP_RULE 6). Rules version 2.16.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 ad12dea3f2c33e35f1f6296d94b00546fdb83768 8068cf0632cf84060680e8d414e052336b808e30
 The rest of the insurer map: the contracts' shapes, and a place for each part's file [skip ci]
 

@@ -1,0 +1,741 @@
+diff --git a/remitwatch/api_insurers.py b/remitwatch/api_insurers.py
+index 93623001e3aa2fa8b96871ce92a8e873d1b736c1..ea0cdcd43f4a008a845e788b615e36cf29951d2a 100644
+--- a/remitwatch/api_insurers.py
++++ b/remitwatch/api_insurers.py
+@@ -147,7 +147,7 @@
+ # ----------------------------------------------------------------- the map's other pages (insurer_map.BESIDE; api_contracts.py has the contracts)
+ @router.get("/api/insurers/moves")
+ def insurer_moves(request: Request, _: str = Depends(_owner)):
+-    return _answer(request, read.moves_answer)
++    return _answer(request, read.moves_answer, "")
+ 
+ 
+ # ------------------------------------------------------------------------------------------------------------------ what a person changes
+diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
+index 7eea9ee64cc70cda0cc27f55bdad9837b40f94bb..616966bf0249cb16119baa266349bf6a1d27fdf4 100644
+--- a/remitwatch/insurer_map.py
++++ b/remitwatch/insurer_map.py
+@@ -184,9 +184,10 @@
+         -- JSON, {year: cents}: Medicare's published fee for one unit in every year there is one for here, a physician's on a PA's row too,
+         -- by the same states ({} where none is published). A contract can go by another year's fee than the price's
+         medicare_years TEXT,
+-        -- a price that moved inside price_year (insurer_moves): the month of service since which it is price_cents, what it was before, and
+-        -- of year_allowed_cents what services of that year before the change were allowed. NULL, NULL and 0 where it did not. With no price
+-        -- since (price_from 'none'), its price list's moved and too few of its own payments since say what it is paid now
++        -- a price that moved inside price_year (insurer_moves): the month of service since which it is price_cents, and what it was before.
++        -- With no price since (price_from 'none'), its price list's moved and too few of its own payments since say what it is paid now.
++        -- year_moved_cents: what the services of year_allowed_cents before such a change come to at the price since, less what they were
++        -- allowed. NULL, NULL and 0 where it did not move
+         moved_month TEXT, moved_from_cents INTEGER, year_moved_cents INTEGER,
+         UNIQUE (plan_id, code, part, place, clinician))""",
+     "CREATE INDEX IF NOT EXISTS ix_imap_cells_code ON imap_cells (code, place, clinician)",
+@@ -1125,7 +1126,13 @@
+             row.in_rows = [a + b for a, b in zip(row.in_rows, figures)]
+             _n, charged, allowed, *paid = figures
+             older = sum(self._cents(lines[i])[1] for i in money if lines[i].year < year) if year else 0
+-            earlier = sum(self._cents(lines[i])[1] for i in money if lines[i].year == year and (lines[i].service_date or "") < now.since)
++            earlier: Counter = Counter()        # (whether of the price's own year, the price on its day) -> what services before a change were allowed
++            for i in money if now.cents else ():
++                p = now if lines[i].year == year else before if last and lines[i].year == _year_before(year) else None
++                if p and (lines[i].service_date or "") < p.since:
++                    earlier[p is now, p.on(lines[i].service_date)] += self._cents(lines[i])[1]
++            # (year_older_cents is turned into the price now from last year's price, so of those lines only the rest is missing)
++            to_now = sum(rounded(cents * now.cents, was) - (cents if own_year else rounded(cents * now.cents, last)) for (own_year, was), cents in earlier.items())
+             *fees, by_year = self._medicare(row, code, part, place, kind, year, money or behind) if year else (None,) * 5
+             # enough people behind the row are not enough: one of them can have made all the payments its price was read on, and then
+             # the price is what one person was paid for. Those payments are the plan's own, or its price list's
+@@ -1139,11 +1146,11 @@
+                 len(self.behind), row.plan_id, code, part, place, kind, group_of(code), len(money), sum(self._units(lines[i]) for i in money),
+                 charged, allowed, older, *paid, year, now.cents, now.source, now.lines, round(now.share, 4) if now.share else None,
+                 now.listed if year else None, last, before.listed if before else None, *fees, int(few), json.dumps(by_year or {}),
+-                now.since[:7] or None, now.moves[-1].before if now.moves else None, earlier))
++                now.since[:7] or None, now.moves[-1].before if now.moves else None, to_now))
+             if now.cents:
+                 self.moved.append((len(self.behind), year, now, before, last, {
+                     "year_allowed_cents": allowed, "year_older_cents": older, "last_cents": last, "price_cents": now.cents,
+-                    "year_moved_cents": earlier, "moved_from_cents": now.moves[-1].before if now.moves else None}))
++                    "year_moved_cents": to_now}))
+ 
+     def _units(self, l) -> int:
+         """The units a line's payment pays, by detection, whole: a count no service has is a misread one and counts once, as
+diff --git a/remitwatch/insurer_map_read.py b/remitwatch/insurer_map_read.py
+index 72f1b793736305b794452691214eccd871dc4a3c..f30c212ab4cb353f894198178e41f1ade06e2888 100644
+--- a/remitwatch/insurer_map_read.py
++++ b/remitwatch/insurer_map_read.py
+@@ -19,7 +19,7 @@
+ from datetime import date
+ from functools import cached_property, wraps
+ 
+-from . import actions, activity, appeals, detect, insurer_map as im, insurer_moves, insurer_names, mistakes, mpfs, runlog, runtime, states
++from . import actions, activity, appeals, detect, insurer_map as im, insurer_names, mistakes, mpfs, runlog, runtime, states
+ 
+ # a comparison: its kind, the percent of Medicare's fee, the plan compared with
+ MEDICARE, OTHERS = ("medicare", 100, None), ("others", 100, None)
+@@ -171,13 +171,11 @@
+ 
+ 
+ def _today(c: dict) -> int:
+-    """What the year's services on a code row are allowed at its price now: money allowed at last year's price, or at this year's before it
+-    moved, is turned into the price now, as far as the one before is known. Else a price cut would show as a gain that is partly the cut itself."""
+-    now, allowed = c["price_cents"], c["year_allowed_cents"]
+-    for cents, was in ((c["year_older_cents"], c["last_cents"]), (c["year_moved_cents"], c["moved_from_cents"])):
+-        if cents and was and now:
+-            allowed += im.rounded(cents * now, was) - cents
+-    return allowed
++    """What the year's services on a code row are allowed at its price now: money allowed at last year's price, or at one before it moved
++    inside a year, is turned into the price now, as far as the one before is known. Else a price cut would show as a gain that is partly the
++    cut itself."""
++    now, last, older = c["price_cents"], c["last_cents"], c["year_older_cents"]
++    return c["year_allowed_cents"] + (c["year_moved_cents"] or 0) + (im.rounded(older * now, last) - older if older and last and now else 0)
+ 
+ 
+ def _way(c: dict) -> tuple[str, str, str, str]:
+@@ -927,7 +925,8 @@
+         rows.append({**_service(*way), "plan": named[min(at)] if len(at) == 1 < len(ids) else None, "plans_n": len(at), "month": month, "inside": bool(inside),
+                      "before_cents": before, "now_cents": now, "change": _change(now, before), "medicare_change": _fee_moved(of[0][0], month[:4]),
+                      **{k: sum(move[k] for _c, move in of) for k in ("lines_before", "lines_now", "year_cents")},
+-                     "few_patients": all(c["few_patients"] for c, _move in of)})
++                     "few_patients": all(c["few_patients"] for c, _move in of),
++                     "asked": any(c["moved_month"] == month and m.asked(c) for c, _move in of) if inside else False})
+     rows.sort(key=lambda r: (-abs(r["year_cents"]), r["code"], r["part"], r["place"], r["clinician"], r["month"]))
+     first = m.plans[ids[0]]
+     return {"name": first["name"] if len(ids) == 1 else first["list_name"], "insurer": first["insurer"], "plans": list(named.values()),
+diff --git a/remitwatch/insurer_moves.py b/remitwatch/insurer_moves.py
+index 61ce28614cdfd42e30b6e5b1f9905d0d9b04b1e4..1e0a1851d88798dda1ea4c85e22410f9e4b6c00e 100644
+--- a/remitwatch/insurer_moves.py
++++ b/remitwatch/insurer_moves.py
+@@ -89,7 +89,7 @@
+     for j in reversed(range(1, len(stretches))):
+         if any(WRONG_SIDE * wrong[p] > of[p] for p in (stretches[j - 1][0], stretches[j][0])):
+             break                       # (what came before this one is not told either: the price now has to follow from the last)
+-        (_s, before, there), (start, now, here) = sides[j - 1], sides[j]
++        (before, there), (start, now, here) = sides[j - 1][1:], sides[j]
+         out.append(Move(start, before, now, sum(there.values()), sum(here.values())))
+     return out[::-1]
+ 
+@@ -182,14 +182,16 @@
+         if row in new and build.who[i]:
+             patients[row].add(build.who[i])
+     theirs = set().union(*patients.values())
+-    were: dict = defaultdict(set)           # (an insurer, a plan of it with a row of its own) -> the new plans' patients it paid for before
++    were: dict = defaultdict(dict)          # (an insurer, a plan of it with a row of its own) -> the new plans' patients on it, each from which month
+     for i, l in build._numbered(build.lines):
+-        row = build.row_of[l.iprod]
+-        if build.who[i] in theirs and row not in new and not row.fold and row.plan_id:
+-            were[build.products[l.iprod].family, row].add(build.who[i])
++        row, who = build.row_of[l.iprod], build.who[i]
++        if who in theirs and l.month in build.paid_months and row not in new and not row.fold and row.plan_id:
++            on = were[build.products[l.iprod].family, row]
++            on[who] = min(l.month, on.get(who, l.month))
+     for row, first in new.items():
+         insurer = row.plans[0][0]
+-        n, was = max(((len(who & patients[row]), old.plan_id) for (of, old), who in were.items() if of == insurer), default=(0, None))
++        n, was = max(((sum(1 for who in patients[row] if on.get(who, first) < first), old.plan_id) for (of, old), on in were.items() if of == insurer),
++                     default=(0, None))
+         enough = n >= im.MIN_PATIENTS and 2 * n >= len(patients[row])
+         yield row.plan_id, first, was if enough else None, n if enough else None, int(begins.get(insurer, "") >= since)
+ 
+@@ -227,6 +229,7 @@
+   lines_now           count
+   year_cents          cents
+   few_patients        flag        as in CodeRow: each of its plans' rows has it
++  asked               flag        the worklist asks for the difference on payments since: it may be a mistake
+ NewPlan: a plan that paid first in the last months. It may be one the practice knows under another name
+   plan_id             id
+   name                text
+@@ -238,6 +241,6 @@
+   was_patients        count?      how many of them: MIN_PATIENTS or more; null with was
+   insurer_new         flag        the insurer has no earlier payment on file: its remittances themselves may have begun to come then
+ """
+-SHAPES = im.read_shapes(_SHAPES, im.SHAPES)
++SHAPES = {**im.SHAPES, **im.read_shapes(_SHAPES, im.SHAPES)}
+ CHOICES = im.CHOICES
+ ANSWERS = {"/api/insurers/moves": "MovesAnswer"}
+diff --git a/remitwatch/static/insurer_moves.js b/remitwatch/static/insurer_moves.js
+index 1d4b31fecfa86b6cb4b7d193ad66db77e7519bed..51e069d2fcece058aef17104c31eb8e2d11c55c0 100644
+--- a/remitwatch/static/insurer_moves.js
++++ b/remitwatch/static/insurer_moves.js
+@@ -1,2 +1,52 @@
+ /* Prices that moved inside the last months, and plans that began to pay (insurer_moves.py).
+-   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...). */
++   A page of the Insurers map: it adds itself to the tables of insurers.js (IM_VIEWS, IM_MORE, IM_ACTS, IM_ON_PLAN...).
++   Its figures come from /api/insurers/moves. They show that a price moved, never why: the words here say no more than that. */
++const MV_LINES = 20;                             // payments that make a plan's own price (insurer_map.PRICE_LINES): on fewer a change is a question
++const MV_GROUPS = 8, MV_ROWS = 5;                // of the price lists, and of one list's codes, those shown before all are asked for
++const MV_WHY = "A payment shows what was paid, not why. A change here can be a new list of prices, a contract that ended, or a mistake. Ask the insurer before you treat it as your new price. A year is what the services of these months come to at the price since, less what they come to at the one before.";
++// more than `first` and two, and the first are shown until all are asked for (imCut has the same rule for a list's plans)
++const mvCut = (key, all, now, first) => all.length > first + 2 && !(now.wide || []).includes(key) ? all.slice(0, first) : all;
++const mvMore = (key, all, now, first, words) => all.length <= first + 2 ? '' : `<div class="mv-more">${imBtn('plans', mvCut(key, all, now, first).length < all.length ? `Show all ${n0(all.length)} ${words}` : `Show the first ${first} ${words}`, {of: key}, 'small')}</div>`;
++// what a reader has to know of a change before believing it
++function mvDoubt(r){
++  const on = [];
++  if(r.asked) on.push('the worklist asks for the difference');
++  else if(r.lines_now < MV_LINES) on.push('few: a change, or a mistake?');
++  if(r.few_patients) on.push('under 11 patients');
++  return on.map(x => `<span class="sub">${x}</span>`).join('');
++}
++function mvGroup(g, d, now, key){
++  const t = imTerm(d), rows = mvCut(key + 'rows', g.rows, now, MV_ROWS);
++  const row = r => `<tr><td>${imBtn('code', esc(r.code), {code: r.code, part: r.part, place: r.place, clinician: r.clinician}, 'link im-code', ' title="This code at every insurer"')}</td><td>${esc(r.family)}${
++    r.plan ? `<span class="sub">${imPlanLink(r.plan)} only</span>` : r.plans_n < g.plans.length ? `<span class="sub">at ${n0(r.plans_n)} of the ${n0(g.plans.length)} plans</span>` : ''}</td><td>${imWhere(r)}</td><td>${imKind(r)}</td>${
++    imNum(money2(r.before_cents))}${imNum(`<b>${money2(r.now_cents)}</b>`)}${imNum(imMoved(r.change))}${imNum(imMoved(r.medicare_change))}<td class="im-nw">${monthName(r.month)}</td>${imNum(n0(r.lines_now) + mvDoubt(r))}${imNum(imSigned(r.year_cents))}</tr>`;
++  return `<section class="mv-group"><div class="mv-head"><h3>${g.plans.length === 1 ? imPlanLink(g.plans[0]) : esc(g.name)}</h3><span class="mv-sum">${imSigned(g.year_cents)} ${t.per}</span></div>${
++    g.plans.length > 1 ? `<p class="im-text">One price list for ${n0(g.plans.length)} plans:</p>${imNames(g.plans, now)}` : ''}${
++    imTable(['Code', 'Service', 'Where', 'Clinician', '#Before', '#After', '#Change', "#Medicare's fee", 'Since', '#Payments since', `#${t.col}`], rows.map(row))}${mvMore(key + 'rows', g.rows, now, MV_ROWS, 'codes')}</section>`;
++}
++function mvPart(key, title, words, groups, d, now){
++  if(!groups.length) return '';
++  return `<section class="mv-part"><h2>${title}</h2>${words ? `<p class="im-text">${words}</p>` : ''}${
++    mvCut(key, groups, now, MV_GROUPS).map((g, i) => mvGroup(g, d, now, key + i)).join('')}${mvMore(key, groups, now, MV_GROUPS, 'of them')}</section>`;
++}
++function mvNew(d){
++  if(!d.long_enough) return `<section class="mv-part"><h2>New plans</h2><p class="im-text">A plan can be told to be new once 12 full months of payments are on file.</p></section>`;
++  const row = p => `<tr><td>${imPlanLink(p)}</td><td>${monthName(p.first_month)}</td>${imNum(n0(p.patients))}${imNum(money(p.allowed_cents))}<td>${
++    p.was ? `${n0(p.was_patients)} of them were paid for by ${imPlanLink(p.was)} before.` : p.insurer_new ? `Nothing from ${esc(p.insurer)} is on file before that month.` : imNone}</td></tr>`;
++  return `<section class="mv-part"><h2>New plans</h2>${d.new_plans.length ? `<p class="im-text">These plans paid you for the first time in the last months. It may be a plan you know under a new name. A plan with fewer than 11 patients is not named here.</p>${
++    imTable(['Plan', 'First payment', '#Patients', `#Allowed, ${imTerm(d).n}`, 'Its patients before'], d.new_plans.map(row))}`
++    : '<p class="im-text">No plan with 11 patients or more paid you for the first time in the last months.</p>'}</section>`;
++}
++function mvHtml(im){
++  const now = im.now, d = now.data, moved = [...d.down, ...d.up, ...d.medicare, ...d.apart];
++  const head = imHead('Price changes', `What an insurer allowed for a service before, and what it has allowed since. ${d.since ? `Changes from ${monthName(d.since)} on. ` : ''}${imPayments(d)}`, d);
++  if(d.failed) return head + `<div class="notice">The newest analysis could not work out the price changes (${esc(d.failed)}). The next one tries again.</div>`;
++  return head + (moved.length ? `<p class="im-text">${MV_WHY}</p>` : '<p class="im-line">No price that can be told moved in these months.</p>')
++    + mvPart('down', 'Paid less than before', '', d.down, d, now) + mvPart('up', 'Paid more than before', 'Check that your own charge is still above each new amount, so that it does not hold the payment down.', d.up, d, now)
++    + mvPart('medicare', "Moved as Medicare's fee did", "These prices moved by the same percent as Medicare's own fee from one year to the next, as a price does that is set as a share of that fee.", d.medicare, d, now)
++    + mvPart('apart', 'Drugs, skin substitutes and radiation', 'Drugs and skin substitutes are priced by the product, and radiation is counted apart. None of this is in the figures above.', d.apart, d, now)
++    + mvNew(d) + `<div class="im-folds">${imHelp(now)}</div>`;
++}
++IM_VIEWS.moves = {html: mvHtml, ask: () => ({}), name: () => 'Price changes'};
++IM_ACTS.moves = () => imGo({view: 'moves'});
++IM_MORE.push({act: 'moves', words: 'Price changes and new plans'});
+diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
+index ef305a2d10e7e9ece3cc616218959d30dc8e476a..0254e371e6a0b745fa2dd0891278f5ea5c48ca6f 100644
+--- a/remitwatch/static/rw.css
++++ b/remitwatch/static/rw.css
+@@ -2299,3 +2299,13 @@
+   .im-every > div { display: table-row-group; }
+   .im-every > .im-mark { display: table-header-group; break-inside: avoid; }
+ }
++
++/* price changes and new plans (insurer_moves.js) */
++.mv-part { margin-top: var(--sp-6); }
++.mv-part > h2 { margin: 0 0 var(--sp-1); }
++.mv-group { padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--border); }
++.mv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
++.mv-head h3 { margin: 0; min-width: 0; }
++.mv-head h3 button { height: auto; font: inherit; text-align: left; white-space: normal; }
++.mv-sum { font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); }
++.mv-more { margin-top: var(--sp-2); }
+diff --git a/tests/imap_world.py b/tests/imap_world.py
+index 40245f2308b1cd8eb09af3f0e250a60140fabc86..90dc0e6be8d64cbeea9ef0d7d97dba8255f5e277 100644
+--- a/tests/imap_world.py
++++ b/tests/imap_world.py
+@@ -580,7 +580,8 @@
+                    "medicare_years": json.dumps({y: _fee(y, code, "physician", seen) for y in ("2025", "2026", "2027")
+                                                  if year and _fee(y, code, "physician", seen)}),
+                    "moved_month": month or None, "moved_from_cents": was,
+-                   "year_moved_cents": sum(l.allowed for l in money if l.served[:4] == year and l.served[:7] < month)}, behind
++                   "year_moved_cents": _cents(was_paid * cents, was) - was_paid if (was_paid := sum(
++                       l.allowed for l in money if l.served[:4] == year and l.served[:7] < month)) else 0}, behind
+ 
+ 
+ def _fee(year: str | None, code: str, clinician: str, seen: Counter) -> int | None:
+@@ -726,10 +727,8 @@
+ 
+ def _today(c: dict) -> int:
+     """What a row's services are allowed at the price now: what an older price allowed in the year is worth this much of it."""
+-    now, out = c["price_cents"], c["year_allowed_cents"]
+-    for older, was in ((c["year_older_cents"], c["last_cents"]), (c["year_moved_cents"], c["moved_from_cents"])):
+-        out += _cents(older * now, was) - older if older and was and now else 0
+-    return out
++    now, last, older = c["price_cents"], c["last_cents"], c["year_older_cents"]
++    return c["year_allowed_cents"] + (_cents(older * now, last) - older if older and last and now else 0) + c["year_moved_cents"]
+ 
+ 
+ def _gain(c: dict, base: tuple) -> int | None:
+diff --git a/tests/test_insurer_moves.py b/tests/test_insurer_moves.py
+index 930f48c9ea2fe3a37135f6d5d500686014e39496..e411080cd62d311fa9a8314ac44f87680aa85088 100644
+--- a/tests/test_insurer_moves.py
++++ b/tests/test_insurer_moves.py
+@@ -5,16 +5,27 @@
+ store: the server's file and the image held in memory. Everything is invented: names, member numbers, plan names and amounts."""
+ from __future__ import annotations
+ 
++import calendar
++import json
+ import os
+ import random
++import shutil
++import subprocess
+ import sys
+-from datetime import date, timedelta
++from collections import defaultdict
++from datetime import date, datetime, timedelta
+ 
+ import pytest
++from fastapi.testclient import TestClient
+ 
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+-from remitwatch import insurer_moves as moves  # noqa: E402
++from remitwatch import api, insurer_map as im, insurer_map_read as read, insurer_moves as moves, runtime  # noqa: E402
++from remitwatch.store import Store  # noqa: E402
++from tests import imap_world as world  # noqa: E402
++from tests.test_insurer_map import ANTHEM, UNITED, build, cell, got, plan, staff  # noqa: E402
++from tests.test_plan_rates import DOC2, DR, NP, NR, types, visit  # noqa: E402
++from tests.test_sizes_and_rates import World  # noqa: E402
+ 
+ 
+ # ------------------------------------------------------------------------------------------------------------- the change itself
+@@ -117,5 +128,341 @@
+     assert moves.changes(on("2026-01-05", 20, 7200) + on("2026-07-06", 12, 3600), halves=False) == [("2026-07-06", 7200, 3600, 20, 12)]
+ 
+ 
++# --------------------------------------------------------------------------------------------------- a plan's price, on both kinds of store
++ANTHEM_PLAN, FEE = "Anthem commercial PPO", 8952          # Medicare's fee of 2026 for a 99213 in an office, where no office is known
++OLD_PLAN, SMALL = "Anthem commercial PPO (OAK PPO)", "Anthem commercial PPO (MAPLE PPO)"
++
++
++@pytest.fixture(params=["file", "compact"])
++def w(request, tmp_path):
++    """A store of either kind that remittances are fed to."""
++    made = World(tmp_path, request.param)
++    yield made
++    made.store.close()
++
++
++def came(w: World, *runs, payer: tuple[str, str] = ANTHEM) -> None:
++    """Visits paid in full: (the first claim's number, how many, the first day, what each was allowed, and more), a week apart and each of a
++    patient of their own. All of a month are paid on its last day."""
++    by_month = defaultdict(list)
++    for start, n, first, allowed, *more in runs:
++        kw = {"code": "99213", "charge": "160.00", "every": 7} | (more[0] if more else {})
++        code, charge, every = (kw.pop(k) for k in ("code", "charge", "every"))
++        for k in range(n):
++            day = (date.fromisoformat(first) + timedelta(days=every * k)).strftime("%Y%m%d")
++            by_month[day[:6]].append(visit(start + k, code, charge, allowed, dos=day, **kw))
++    for month, claims in sorted(by_month.items()):
++        w.remit(claims, f"{month}{calendar.monthrange(int(month[:4]), int(month[4:]))[1]}", *payer)
++
++
++def run(w: World):
++    """Detection and the map, with every insurer's newest remittance of November 6, 2026: the months are November 2025 to October 2026, or
++    as many of them as are on file."""
++    for payer in w.store.conn.execute("SELECT DISTINCT payer_name, payer_id FROM transactions").fetchall():
++        w.remit([""], "20261106", *payer)
++    det = w.run(today="2026-11-12")
++    build(det)
++    return det
++
++
++def told(w: World, name: str = ANTHEM_PLAN, **by) -> tuple:
++    r = cell(w, name, **{"code": "99213"} | by)
++    return r["price_cents"], r["price_from"], r["price_lines"], r["moved_month"], r["moved_from_cents"]
++
++
++def saved(w: World, name: str | None = None) -> list[tuple]:
++    """imap_moves: the month, whether inside a year, before, now, the lines on each side, and what a year's services come to more."""
++    where, at = ("1=1", ()) if name is None else ("cell_id IN (SELECT cell_id FROM imap_cells WHERE plan_id = ?)", (plan(w, name)["plan_id"],))
++    return [tuple(m[k] for k in ("month", "inside", "before_cents", "now_cents", "lines_before", "lines_now", "year_cents"))
++            for m in got(w.store.conn, "imap_moves", where + " ORDER BY day, inside, cell_id", *at)]
++
++
++def shown(w: World, name: str = ANTHEM_PLAN, code: str = "99213") -> dict:
++    """The plan's page: its one row of a code."""
++    (row,) = [r for r in read.plan_answer(w.store.conn, plan(w, name)["plan_id"])["rows"] if r["code"] == code]
++    return row
++
++
++JULY = (100, 20, "2026-01-05", "72.00"), (200, 12, "2026-07-06", "65.00")
++
++
++def test_the_price_now_is_the_one_since_july(w):
++    """20 visits at $72.00 until May, 12 at $65.00 from July 6: the price is $65.00, on those 12, and every figure stands on it. The year's 32
++    services come to $7.00 less each."""
++    staff(w)
++    came(w, *JULY)
++    run(w)
++    assert told(w) == (6500, "few", 12, "2026-07", 7200) and saved(w) == [("2026-07", 1, 7200, 6500, 20, 12, -32 * 700)]
++    row = shown(w)
++    assert (row["price_cents"], row["pct"], row["gain_cents"]) == (6500, round(6500 / FEE, 4), 32 * (FEE - 6500))
++    assert (row["moved_month"], row["moved_from_cents"], row["change"], row["units"], row["allowed_cents"]) == ("2026-07", 7200, None, 32, 222000)
++
++
++def test_twenty_payments_since_are_the_plans_own_price(w):
++    staff(w)
++    came(w, JULY[0], (200, 20, "2026-07-06", "65.00", {"every": 5}))
++    run(w)
++    assert told(w) == (6500, "plan", 20, "2026-07", 7200) and shown(w)["note"] is None
++
++
++def test_a_price_that_moved_back_is_the_first_one_again(w):
++    """$72.00, then $65.00 from May, then $72.00 again from August: the price is $72.00, and both changes are kept. The 35 visits of the year
++    are each worth $7.00 less at the first change, and as much more at the second."""
++    staff(w)
++    came(w, (100, 14, "2026-01-05", "72.00"), (200, 10, "2026-05-04", "65.00"), (300, 11, "2026-08-03", "72.00"))
++    run(w)
++    assert told(w) == (7200, "few", 11, "2026-08", 6500)
++    assert saved(w) == [("2026-05", 1, 7200, 6500, 14, 10, -35 * 700), ("2026-08", 1, 6500, 7200, 10, 11, 35 * 700)]
++    assert shown(w)["gain_cents"] == 35 * (FEE - 7200)
++
++
++def test_two_clinicians_prices_side_by_side_are_no_change(w):
++    staff(w)
++    types(w, (DOC2, "127.80", DR, 70))
++    came(w, (100, 20, "2026-01-05", "72.00", {"every": 14}), (200, 20, "2026-01-09", "65.00", {"every": 14, "npi": DOC2}))
++    run(w)
++    assert saved(w) == [] and told(w) == (None, "differ", 40, None, None)          # ($72.00 on 20, $65.00 on 20)
++
++
++def test_a_few_payments_at_the_end_are_told_as_what_they_are(w):
++    """Five October visits at $65.00 after 36 at $72.00. The price now is what those five say, on few payments of few people; and as the worklist
++    asks for the difference, the row says that it may be a mistake."""
++    staff(w)
++    came(w, (100, 36, "2026-01-05", "72.00"), (200, 5, "2026-10-01", "65.00", {"every": 5}))
++    run(w)
++    assert told(w) == (6500, "few", 5, "2026-10", 7200) and cell(w, ANTHEM_PLAN, code="99213")["few_patients"] == 1
++    assert shown(w)["note"] == im.NOTES["asked"]
++    ((row,),) = [g["rows"] for g in read.moves_answer(w.store.conn)["down"]]
++    assert (row["lines_now"], row["few_patients"], row["asked"]) == (5, True, True)
++    # once the item is closed nobody asks for it any more
++    w.store.conn.execute("UPDATE findings SET status = 'dismissed', status_changed_at = '9999-01-01T00:00:00+00:00'")
++    assert shown(w)["note"] is None and read.moves_answer(w.store.conn)["down"][0]["rows"][0]["asked"] is False
++
++
++def test_four_payments_at_the_end_change_nothing(w):
++    staff(w)
++    came(w, (100, 36, "2026-01-05", "72.00"), (200, 4, "2026-10-01", "65.00", {"every": 5}))
++    run(w)
++    assert told(w) == (7200, "plan", 40, None, None) and saved(w) == []
++
++
++def test_a_rise(w):
++    staff(w)
++    came(w, JULY[0], (200, 12, "2026-07-06", "80.00"))
++    run(w)
++    assert told(w) == (8000, "few", 12, "2026-07", 7200) and saved(w) == [("2026-07", 1, 7200, 8000, 20, 12, 32 * 800)]
++    row, d = shown(w), read.moves_answer(w.store.conn)
++    assert row["gain_cents"] == 32 * (FEE - 8000) and row["note"] is None and d["down"] == [] and len(d["up"]) == 1
++
++
++def test_a_nurse_practitioners_price(w):
++    """Their own row, held to 85 percent of Medicare's fee. The physicians' at the same plan stands where it was."""
++    staff(w)
++    theirs = {"npi": NP, "prov": NR}
++    came(w, (100, 20, "2026-01-05", "61.20", theirs), (200, 12, "2026-07-06", "55.25", theirs), (300, 25, "2026-01-08", "72.00"))
++    run(w)
++    assert told(w, clinician="pa_np") == (5525, "few", 12, "2026-07", 6120) and told(w, clinician="physician") == (7200, "plan", 25, None, None)
++    assert saved(w) == [("2026-07", 1, 6120, 5525, 20, 12, -32 * 595)]
++    (row,) = [r for r in read.plan_answer(w.store.conn, plan(w, ANTHEM_PLAN)["plan_id"])["rows"] if r["clinician"] == "pa_np"]
++    assert row["medicare_cents"] == 7609 and row["gain_cents"] == 32 * (7609 - 5525)
++
++
++def test_a_price_list_that_moved_moves_the_plans_on_it(w):
++    """OAK's 44 visits say that their price list moved in July. MAPLE, on the same list, was paid its price in spring and has no visit since: it is
++    told the list's price now, not the old one. ELDER was never paid the list's price, so nothing is known of what it pays now."""
++    staff(w)
++    oak = {"cls": "OAK PPO"}
++    came(w, (100, 24, "2026-01-05", "72.00", oak), (200, 20, "2026-07-06", "65.00", oak | {"every": 5}), (300, 12, "2026-02-02", "72.00", {"cls": "MAPLE PPO"}),
++         (400, 12, "2026-02-03", "58.00", {"cls": "ELDER PPO"}))
++    run(w)
++    assert told(w, OLD_PLAN) == (6500, "plan", 20, "2026-07", 7200) and told(w, SMALL) == (6500, "list", 20, "2026-07", 7200)
++    assert told(w, "Anthem commercial PPO (ELDER PPO)") == (5800, "few", 12, None, None)
++    assert saved(w, OLD_PLAN) == [("2026-07", 1, 7200, 6500, 24, 20, -44 * 700)] and saved(w, SMALL) == [("2026-07", 1, 7200, 6500, 12, 0, -12 * 700)]
++    assert shown(w, SMALL)["gain_cents"] == 12 * (FEE - 6500)
++    # one row of the page for the two, with both names, and none for the third
++    (group,) = read.moves_answer(w.store.conn)["down"]
++    (row,) = group["rows"]
++    assert [p["name"] for p in group["plans"]] == [OLD_PLAN, SMALL] and group["name"] == "Anthem / BCBS"         # (the list's own name)
++    assert (row["plans_n"], row["plan"], row["lines_before"], row["lines_now"], row["year_cents"]) == (2, None, 36, 20, -56 * 700)
++
++
++def test_a_price_list_does_not_move_because_other_patients_came(w):
++    """MAPLE's visits stop in spring at $72.00 and OAK's begin in July at $65.00: two plans with a price each, and no change of either."""
++    staff(w)
++    came(w, (100, 24, "2026-01-05", "72.00", {"cls": "MAPLE PPO"}), (200, 20, "2026-07-06", "65.00", {"cls": "OAK PPO", "every": 5}))
++    run(w)
++    assert told(w, SMALL) == (7200, "plan", 24, None, None) and told(w, OLD_PLAN) == (6500, "plan", 20, None, None) and saved(w) == []
++
++
++def test_a_plan_too_small_to_name_is_told_no_change(w):
++    """Ten people on MAPLE, paid less since July: their plan is put together with others, so no change of a price can be said to be its own."""
++    staff(w)
++    came(w, (100, 30, "2026-01-05", "72.00", {"cls": "OAK PPO"}),
++         *((300 + k, 1, f"2026-{month:02d}-{1 + k % 12:02d}", allowed, {"code": "11102", "charge": "300.00", "cls": "MAPLE PPO", "pat": 900 + k % 10})
++           for k, (month, allowed) in enumerate([(2, "100.00")] * 12 + [(8, "90.00")] * 12)))
++    run(w)
++    assert all("MAPLE" not in p["name"] for p in got(w.store.conn, "imap_plans"))
++    assert saved(w) == [] and [g["name"] for k in ("down", "up", "medicare", "apart") for g in read.moves_answer(w.store.conn)[k]] == []
++
++
++def test_the_step_from_last_years_price(w):
++    """$72.00 in 2025 and $75.60 in 2026, a change of 5 percent between the two years: one row of January. Where the price moved inside 2025 as
++    well, before the months the figures are of, that is no news."""
++    staff(w)
++    came(w, (100, 20, "2025-01-06", "60.00"), (150, 24, "2025-06-02", "72.00"), (200, 24, "2026-01-07", "75.60"))
++    run(w)
++    assert told(w) == (7560, "plan", 24, None, None) and saved(w) == [("2026-01", 0, 7200, 7560, 24, 24, 26 * 360)]
++    ((row,),) = [g["rows"] for g in read.moves_answer(w.store.conn)["up"]]
++    assert (row["month"], row["inside"], row["change"], row["asked"]) == ("2026-01", False, 0.05, False)
++
++
++# ------------------------------------------------------------------------------------------------------------------------ plans that are new
++def news(w: World) -> list[tuple]:
++    names = {p["plan_id"]: p["name"] for p in got(w.store.conn, "imap_plans")}
++    return [(names[r["plan_id"]], r["first_month"], names.get(r["was_plan_id"]), r["was_patients"], r["insurer_new"])
++            for r in got(w.store.conn, "imap_new_plans")]
++
++
++BEFORE = (100, 14, "2025-09-01", "72.00", {"every": 30, "cls": "OAK PPO"})          # 14 patients, September 2025 to September 2026
++
++
++def test_a_plan_that_began_to_pay_in_the_last_three_months(w):
++    """Twelve patients of MAPLE, the first payment in August 2026. In July it would be no news, and with ten patients it has no name."""
++    staff(w)
++    came(w, BEFORE, (300, 12, "2026-08-03", "72.00", {"cls": "MAPLE PPO"}), (400, 12, "2026-07-06", "72.00", {"cls": "ELDER PPO"}),
++         (500, 10, "2026-08-03", "72.00", {"cls": "BIRCH PPO"}))
++    run(w)
++    assert news(w) == [(SMALL, "2026-08", None, None, 0)]
++    d = read.moves_answer(w.store.conn)
++    assert d["long_enough"] and [(n["name"], n["patients"], n["was"], n["insurer_new"]) for n in d["new_plans"]] == [(SMALL, 12, None, False)]
++
++
++def test_a_plan_you_know_under_a_new_name(w):
++    """Eleven of MAPLE's twelve patients came on OAK before: the page says so. The one of UNITED's plan is that insurer's first, and the patient
++    who came on OAK only since is no sign of anything."""
++    staff(w)
++    came(w, BEFORE, *((300 + k, 1, "2026-08-03", "72.00", {"cls": "MAPLE PPO", "pat": 100 + k if k < 11 else 990}) for k in range(12)))
++    came(w, (700, 11, "2026-09-01", "70.00", {"every": 5}), payer=UNITED)
++    run(w)
++    assert sorted(news(w)) == [(SMALL, "2026-08", OLD_PLAN, 11, 0), ("UnitedHealth commercial PPO", "2026-09", None, None, 1)]
++
++
++def test_an_older_plan_with_the_same_people_since_is_not_the_one_before(w):
++    """MAPLE's twelve patients were on OAK too, but only from October on: nobody was paid for by OAK before MAPLE."""
++    staff(w)
++    came(w, BEFORE, *((300 + k, 1, "2026-08-03", "72.00", {"cls": "MAPLE PPO", "pat": 800 + k}) for k in range(12)),
++         *((330 + k, 1, "2026-10-05", "72.00", {"cls": "OAK PPO", "pat": 800 + k}) for k in range(12)))
++    run(w)
++    assert news(w) == [(SMALL, "2026-08", None, None, 0)]
++
++
++def test_no_plan_is_new_on_a_file_of_less_than_a_year(w):
++    staff(w)
++    came(w, (100, 20, "2026-01-05", "72.00", {"cls": "OAK PPO"}), (300, 12, "2026-08-03", "72.00", {"cls": "MAPLE PPO"}))
++    run(w)
++    assert news(w) == [] and read.moves_answer(w.store.conn)["long_enough"] is False
++
++
++# ------------------------------------------------------------------------------------------------------------ the answer, its address, its page
++@pytest.fixture(params=["file", "compact"])
++def practice(request, tmp_path, monkeypatch):
++    """The invented practice of tests/imap_world.py, on a store of either kind."""
++    monkeypatch.setattr(runtime, "_utc_now", lambda: datetime.fromisoformat(world.TODAY + "T18:00:00+00:00"))
++    st = Store(str(tmp_path / "s.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
++    world.write_rows(st.conn)
++    yield st.conn
++    st.close()
++
++
++def test_the_answer_of_the_invented_practice(practice):
++    """Humana's PPO: 24 biopsies, $80.00 on the 13 until June and $72.00 on the 11 since July; the year's 22 come to $8.00 less each. Aetna's two
++    PPOs of one price list: a 99214 at $95.00 in 2025 (22 visits of MAPLE) and at $100.00 in 2026 (33 of MAPLE's, 11 of BIRCH's); the year's 46 are
++    worth $5.00 more each. Medicare's fees rose by 0.8 and 8.7 percent, so neither change is its own."""
++    d = read.moves_answer(practice)
++    assert world.misfits(d, moves.ANSWERS["/api/insurers/moves"], of=moves) == []
++    plans = {p["name"]: {"plan_id": p["plan_id"], "name": p["name"]} for p in world.tables()["imap_plans"]}
++    office = {"part": "", "place": "office", "clinician": "physician", "plan": None, "few_patients": False, "asked": False}
++    assert {k: v for k, v in d.items() if k not in read.head(practice) or k == "ready"} == {
++        "ready": True, "failed": None, "since": "2025-12", "long_enough": True, "new_plans": [], "medicare": [], "apart": [],
++        "down": [{"name": "Humana commercial PPO", "insurer": "Humana", "plans": [plans["Humana commercial PPO"]], "negotiable": True, "year_cents": -22 * 800, "codes": 1,
++                  "rows": [office | {"code": "11102", "family": "Biopsies", "plans_n": 1, "month": "2026-07", "inside": True, "before_cents": 8000, "now_cents": 7200,
++                                     "change": -0.1, "medicare_change": 0.008, "lines_before": 13, "lines_now": 11, "year_cents": -22 * 800}]}],
++        "up": [{"name": "Aetna", "insurer": "Aetna", "plans": [plans["Aetna commercial PPO (MAPLE PPO)"], plans["Aetna commercial PPO (BIRCH PPO)"]], "negotiable": True,
++                "year_cents": 46 * 500, "codes": 1,
++                "rows": [office | {"code": "99214", "family": "Established patient visits", "plans_n": 2, "month": "2026-01", "inside": False, "before_cents": 9500,
++                                   "now_cents": 10000, "change": 0.0526, "medicare_change": 0.0866, "lines_before": 22, "lines_now": 44, "year_cents": 46 * 500}]}]}
++
++
++def test_a_change_of_medicares_own_percent_stands_apart(practice):
++    """The same percent as Medicare's fee, the same way and within one percent: told apart. The other way, or by more, it is the insurer's."""
++    humana = practice.execute("SELECT cell_id FROM imap_moves WHERE inside = 1").fetchone()[0]
++
++    def where(fee_before: int, fee_now: int) -> list[str]:
++        practice.execute("UPDATE imap_cells SET medicare_years = ? WHERE cell_id = ?", (json.dumps({"2025": fee_before, "2026": fee_now}), humana))
++        d = read.moves_answer(practice)
++        return [k for k in ("down", "up", "medicare", "apart") if any(g["insurer"] == "Humana" for g in d[k])]
++    assert where(10000, 9000) == ["medicare"] and where(10000, 9080) == ["medicare"] and where(10000, 9100) == ["down"]          # (-10%, -9.2%, -9%)
++    assert where(10000, 11000) == ["down"] and where(10000, 10000) == ["down"]
++    # drugs, skin substitutes and radiation are in none of the three
++    practice.execute("UPDATE imap_cells SET group_name = 'drugs' WHERE cell_id = ?", (humana,))
++    assert where(10000, 9000) == ["apart"]
++
++
++def test_a_part_that_failed_says_so(w, monkeypatch):
++    """The map stands and the page of this part says that it could not be made, with the error's type alone."""
++    staff(w)
++    came(w, *JULY)
++    monkeypatch.setattr(moves, "_moves", lambda build: {}["a value of a file"])
++    for payer in (ANTHEM, ("MEDICARE", "MEDICARE")):
++        w.remit([""], "20261106", *payer)
++    det = w.run(today="2026-11-12")
++    im.refresh(det)
++    d = read.moves_answer(w.store.conn)
++    assert (d["ready"], d["failed"], d["down"], d["new_plans"]) == (True, "KeyError", [], []) and told(w)[0] == 6500
++
++
++KEY = "a-second-long-password-9"
++
++
++@pytest.fixture
++def site(tmp_path, monkeypatch):
++    """The app over a server's store that holds the map, with an owner's password set."""
++    monkeypatch.setattr(runtime, "_utc_now", lambda: datetime.fromisoformat(world.TODAY + "T18:00:00+00:00"))
++    monkeypatch.delenv("REMITWATCH_MODE", raising=False)
++    db = str(tmp_path / "site.sqlite")
++    st = Store(db)
++    world.write_rows(st.conn)
++    st.conn.commit()
++    st.close()
++    for name, value in (("DB_PATH", db), ("USERNAME", "oda"), ("PASSWORD", "a-long-password-for-tests"), ("OWNER_PASSWORD", KEY), ("_FAILED", {}), ("_OWNER_FAILED", {})):
++        monkeypatch.setattr(api, name, value)
++    client = TestClient(api.app)
++    client.auth = ("oda", "a-long-password-for-tests")
++    return client
++
++
++def test_the_address_is_the_owners_and_only_a_server_has_the_map(site, monkeypatch):
++    assert site.get("/api/insurers/moves").status_code == 403
++    got = site.get("/api/insurers/moves", headers={"X-Owner-Password": KEY})
++    assert got.status_code == 200 and got.json()["ready"] and [g["name"] for g in got.json()["down"]] == ["Humana commercial PPO"]
++    monkeypatch.setattr(runtime, "serverless", lambda: True)
++    d = site.get("/api/insurers/moves", headers={"X-Owner-Password": KEY}).json()
++    assert d["ready"] is False and "down" not in d
++
++
++def test_the_page(practice, tmp_path):
++    """Every part of the page "Price changes", from the invented practice's own answer (tests/insurer_moves_view_check.js)."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    here = os.path.dirname(os.path.abspath(__file__))
++    (tmp_path / "answer.json").write_text(json.dumps(read.moves_answer(practice)))
++    r = subprocess.run([node, os.path.join(here, "insurer_moves_view_check.js"), os.path.join(os.path.dirname(here), "remitwatch", "static"), str(tmp_path / "answer.json")],
++                       capture_output=True, text=True, timeout=60)
++    assert r.returncode == 0, r.stdout + r.stderr
++    said = json.loads(r.stdout)
++    assert said["checks"] > 20 and said["wrong"] == {}
++
++
+ if __name__ == "__main__":
+     sys.exit(pytest.main([__file__, "-q"]))
+diff --git a/tests/insurer_moves_view_check.js b/tests/insurer_moves_view_check.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..1af812f5a47ee5b301b4ec2220e27ed812abd71b
+--- /dev/null
++++ b/tests/insurer_moves_view_check.js
+@@ -0,0 +1,103 @@
++// The page "Price changes" of the Insurers map (remitwatch/static/insurer_moves.js), drawn from the answer that tests/test_insurer_moves.py
++// hands it: node insurer_moves_view_check.js <static dir> <answer.json> [layout [folder for pictures]]. Prints {checks, wrong}; exit 1 when one is
++// wrong. With "layout" it is drawn in Chromium as wide as a laptop and a phone show it. Everything here is invented.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const dir = process.argv[2], read = f => fs.readFileSync(path.join(dir, f), 'utf8'), answer = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
++const out = {}, ok = (name, cond, detail) => { out[name] = [!!cond, cond ? '' : String(detail).slice(0, 1500)]; };
++const copy = x => JSON.parse(JSON.stringify(x));
++const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').replace(/ ([.,:;)])/g, '$1').trim();
++const has = (name, html, ...parts) => { const t = text(html), missing = parts.filter(p => !t.includes(p)); ok(name, !missing.length, 'missing: ' + missing.join(' | ') + '\nin: ' + t); };
++const hasNot = (name, html, ...parts) => { const there = parts.filter(p => p instanceof RegExp ? p.test(html) : text(html).includes(p)); ok(name, !there.length, 'there: ' + there.join(' | ')); };
++
++// The pages' own scripts, with as much of a browser as this page needs
++function site(body){
++  const index = read('index.html'), grab = re => index.match(re)[0], asked = [];
++  const ctx = {console, URLSearchParams, setTimeout, clearTimeout, state: {tab: 'insurers', meta: {}}, document: {getElementById: () => null, body: {}},
++    history: {state: null, pushState(s){ this.state = s; }, replaceState(s){ this.state = s; }}, openDetail(){}, openClaim(){}, render(){},
++    fetch: async a => { asked.push(a); return {ok: true, status: 200, json: async () => copy(a.includes('/moves') ? body : list)}; }};
++  ctx.window = Object.assign(ctx, {matchMedia: () => ({matches: false}), addEventListener(){}, getSelection: () => '', scrollTo(){}, scrollY: 0});
++  vm.createContext(ctx);
++  const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const plansOf = [^\n]*\n/, /const esc = [^\n]*\n/, /async function api\(path, opts\)\{[\s\S]*?return r\.json\(\); \}/, /function qs\(o\)[^\n]*\n/].map(grab).join('\n');
++  for(const src of [helpers, 'const palette = [];', read('providers.js'), read('insurers.js'), read('insurer_moves.js')]) vm.runInContext(src, ctx);
++  const run = code => vm.runInContext(code, ctx);
++  const draw = (now = {}) => { ctx.state.im = {trail: [], now: {view: 'moves', data: copy(body), open: {}, wide: [], ...now}}; return run('IM_VIEWS.moves.html(state.im)'); };
++  // the tab as a person opens it, and the press of a button of it
++  const v = {innerHTML: '', isConnected: true, classList: {add(){}, remove(){}}, addEventListener(){}, contains: () => false, querySelectorAll: () => [], querySelector: () => ({focus(){}, value: '', dataset: {}})};
++  const press = async act => { const tag = v.innerHTML.match(new RegExp(`<button[^>]* data-im="${act}"[^>]*>`))[0], b = {tagName: 'BUTTON', dataset: Object.fromEntries([...tag.matchAll(/ data-([a-z]+)="([^"]*)"/g)].map(m => [m[1], m[2]])), closest: s => s === '[data-im]' ? b : null};
++    await v.onclick({target: b}); };
++  return {ctx, draw, run, asked, v, press};
++}
++const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'imap_answers.json'), 'utf8')).list.body;
++const one = answer.down[0], page = site(answer);
++
++async function main(){
++  const tab = site(answer);
++  await tab.ctx.insurersTab(tab.v);
++  has('a_button_of_the_first_page', tab.v.innerHTML, 'Price changes and new plans');
++  await tab.press('moves');
++  ok('it_asks_its_address', tab.asked.filter(a => a.includes('/moves')).join() === '/api/insurers/moves', tab.asked.join());
++  has('it_is_drawn', tab.v.innerHTML, 'Price changes What an insurer allowed for a service before', 'Humana commercial PPO');
++  const html = page.draw(), [before] = html.split('How these figures');
++  has('a_cut', before, 'Paid less than before', 'Humana commercial PPO', '-$176 a year', '11102 Biopsies Office Physician $80.00 $72.00 -10% +1% Jul 2026 11 few: a change, or a mistake? -$176');
++  has('a_rise_at_two_plans_of_one_list', before, 'Paid more than before', 'Check that your own charge is still above each new amount', 'Aetna +$230 a year', 'One price list for 2 plans:',
++    'Aetna commercial PPO (MAPLE PPO)', 'Aetna commercial PPO (BIRCH PPO)', '99214 Established patient visits Office Physician $95.00 $100.00 +5% +9% Jan 2026 44 +$230');
++  has('what_it_can_and_cannot_say', before, 'A payment shows what was paid, not why.', 'Ask the insurer before you treat it as your new price.', 'Changes from Dec 2025 on.');
++  hasNot('no_claim_of_a_reason', before, 'the insurer changed', 'new contract', 'your network');
++  has('no_new_plan', before, 'New plans', 'No plan with 11 patients or more paid you for the first time in the last months.');
++  hasNot('nothing_empty', before, /undefined|NaN|\[object|null/, 'Moved as Medicare', 'Drugs, skin substitutes and radiation');
++  ok('it_is_a_page_of_the_map', page.run("IM_VIEWS.moves.name({}) + JSON.stringify(IM_VIEWS.moves.ask({})) + IM_MORE.map(x => x.act).join() + typeof IM_ACTS.moves") === 'Price changes{}' + page.run('IM_MORE.map(x => x.act).join()') + 'function'
++    && page.run("IM_MORE.some(x => x.act === 'moves')"), page.run('JSON.stringify(IM_MORE)'));
++
++  // what a reader has to know first: that the worklist asks for it, and that few people are behind it
++  const row = (r, more) => Object.assign(copy(r), more), at = (edit, now) => { const b = copy(answer); edit(b); return site(b).draw(now).split('How these figures')[0]; };
++  has('asked_for', at(b => Object.assign(b.down[0].rows[0], {asked: true, few_patients: true})), '11 the worklist asks for the difference under 11 patients -$176');
++  has('enough_payments', at(b => Object.assign(b.down[0].rows[0], {lines_now: 20})), 'Jul 2026 20 -$176');
++  has('at_one_plan_of_two', at(b => { b.up[0].rows.push(row(b.up[0].rows[0], {code: '99215', plan: b.up[0].plans[1], plans_n: 1})); }), '99215 Established patient visits Aetna commercial PPO (BIRCH PPO) only');
++  has('at_some_plans', at(b => { b.up[0].plans.push({plan_id: 'a'.repeat(12), name: 'Aetna commercial PPO (OAK PPO)'}); }), 'at 2 of the 3 plans');
++  has('as_medicare', at(b => { b.medicare = [copy(b.down[0])]; }), "Moved as Medicare's fee did", "by the same percent as Medicare's own fee from one year to the next");
++  has('drugs', at(b => { b.apart = [copy(b.down[0])]; }), 'Drugs, skin substitutes and radiation', 'None of this is in the figures above.');
++  // nothing moved, a file too short for new plans, a part that failed
++  has('nothing_moved', at(b => { b.down = []; b.up = []; }), 'No price that can be told moved in these months.');
++  has('too_short', at(b => { b.long_enough = false; }), 'A plan can be told to be new once 12 full months of payments are on file.');
++  const failed = at(b => { Object.assign(b, {failed: 'KeyError', down: [], up: []}); });
++  has('failed', failed, 'The newest analysis could not work out the price changes (KeyError). The next one tries again.');
++  hasNot('failed_says_nothing_else', failed, 'No price that can be told moved', 'New plans');
++  // new plans: what is known of each
++  const plans = [{plan_id: 'b'.repeat(12), name: 'Cigna commercial HMO', insurer: 'Cigna', first_month: '2026-10', patients: 14, allowed_cents: 123400, was: {plan_id: one.plans[0].plan_id, name: one.plans[0].name}, was_patients: 12, insurer_new: false},
++    {plan_id: 'c'.repeat(12), name: 'Oscar commercial EPO', insurer: 'Oscar', first_month: '2026-11', patients: 11, allowed_cents: 80000, was: null, was_patients: null, insurer_new: true}];
++  has('new_plans', at(b => { b.new_plans = plans; }), 'It may be a plan you know under a new name.', 'Cigna commercial HMO Oct 2026 14 $1,234 12 of them were paid for by Humana commercial PPO before.',
++    'Oscar commercial EPO Nov 2026 11 $800 Nothing from Oscar is on file before that month.');
++  // many: the first are shown until all are asked for
++  const many = (n, make) => b => { b.down = Array.from({length: n}, (_, i) => make(copy(one), i)); };
++  const lists = many(12, (g, i) => { g.plans[0].name = 'Plan ' + i; return g; }), codes = b => { b.down[0].rows = Array.from({length: 9}, (_, i) => row(one.rows[0], {code: '1110' + i})); };
++  const n = html => (html.match(/class="mv-group"/g) || []).length, rows = html => (html.split('Paid more')[0].match(/<tr><td><button/g) || []).length;
++  ok('the_first_lists', n(at(lists)) === 9 && at(lists).includes('Show all 12 of them') && n(at(lists, {wide: ['down']})) === 13 && at(lists, {wide: ['down']}).includes('Show the first 8 of them'), n(at(lists)));
++  ok('the_first_codes', rows(at(codes)) === 5 && at(codes).includes('Show all 9 codes') && rows(at(codes, {wide: ['down0rows']})) === 9, rows(at(codes)));
++  ok('two_more_are_shown', n(at(many(10, g => g))) === 11, n(at(many(10, g => g))));
++  // a server's words are text, never the page's own
++  const bad = '<img src=x onerror=alert(1)>"\'&', evil = at(b => { for(const g of [b.down[0], b.up[0]]){ g.name = bad; g.insurer = bad; g.plans.forEach(p => { p.name = bad; }); g.rows.forEach(r => { r.code = bad; r.family = bad; }); }
++    b.new_plans = plans.map(p => ({...p, name: bad, insurer: bad, was: p.was && {...p.was, name: bad}})); });
++  hasNot('escaped', evil, /<img/, /onerror=alert\(1\)>"/);
++  if(process.argv[4] === 'layout') await layout(at(b => { Object.assign(b, {new_plans: plans, medicare: [copy(b.up[0])], apart: [copy(b.down[0])]}); Object.assign(b.down[0].rows[0], {asked: true, few_patients: true});
++    b.down[0].rows.push(row(one.rows[0], {code: '11103', family: 'Biopsies', year_cents: -4000}), row(one.rows[0], {code: '88305', family: 'Pathology', part: '26', year_cents: -1200, lines_now: 31})); }));
++  const wrong = Object.fromEntries(Object.entries(out).filter(([, r]) => !r[0]));
++  console.log(JSON.stringify({checks: Object.keys(out).length, wrong}));
++  process.exit(Object.keys(wrong).length ? 1 : 0);
++}
++
++async function layout(html){
++  const browser = await require('playwright').chromium.launch();
++  for(const [screen, wide, tall, room] of [['laptop', 1280, 900, '984px'], ['phone', 390, 844, 'auto']]){
++    const p = await browser.newPage({viewport: {width: wide, height: tall}});
++    await p.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>${read('rw.css')}</style></head><body><main id="view" style="margin:0;max-width:none"><div style="width:${room}"><div class="im-page">${html}</div></div></main></body></html>`);
++    const seen = await p.evaluate(phone => { const page = document.querySelector('#view > div').getBoundingClientRect(), scrolls = e => { for(; e.id !== 'view'; e = e.parentElement) if(/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
++      const drawn = [...document.querySelectorAll('#view > div *')].filter(e => e.getClientRects().length && !e.closest('.sr-only'));
++      return {out: drawn.filter(e => e.getBoundingClientRect().right > page.right + 1 && !scrolls(e)).map(e => e.tagName + '.' + e.className + ': ' + e.textContent.slice(0, 60)).slice(0, 5),
++        pushed: [...document.querySelectorAll('#view .scroll')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => `${e.scrollWidth} in ${e.clientWidth}: ${e.textContent.slice(0, 40)}`)}; }, screen === 'phone');
++    if(process.argv[5]) await p.screenshot({path: path.join(process.argv[5], `moves-${screen}.png`), fullPage: true});
++    ok('on_a_' + screen, !seen.out.length && !seen.pushed.length, JSON.stringify(seen));
++    await p.close();
++  }
++  await browser.close();
++}
++main();
