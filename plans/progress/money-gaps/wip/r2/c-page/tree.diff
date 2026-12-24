@@ -176,7 +176,7 @@ index 3e3f75ac6fd2176c683176659c054c81f10f89a2..0938b71c99ef79d339557557d8594017
 +  .im-page table.ct-cols td:last-child { grid-column: 1 / -1; }
  }
 diff --git a/tests/contracts_view_check.js b/tests/contracts_view_check.js
-index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586aad672926 100644
+index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..7ccdc5d1bea836d419c9846379e84ccd738a2d68 100644
 --- a/tests/contracts_view_check.js
 +++ b/tests/contracts_view_check.js
 @@ -140,8 +140,8 @@
@@ -263,7 +263,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    const big = await formOf(); await big.change('ctfile', '', null, {files: [{name: 'big.pdf', size: 10 * 1024 * 1024 + 1}]}); await big.submit('ctadd'); same('a_file_too_large_is_not_sent', [big.sent('read').length, /role="alert">That file is larger than 10 MB\./.test(big.html)], [0, true]);
  
    // ---------------------------------------------------------------- a percent of Medicare's fee
-@@ -285,23 +307,30 @@
+@@ -285,25 +307,33 @@
    same('a_percent_needs_no_reading', filled(p.html), ['Save as a draft']); hasNot('a_percent_has_no_file', p.html, 'data-im="ctpick"', 'data-im="cttext"');
    has('of_which_year', p.html, '<option value="" selected>The year of each service</option><option value="2025">2025, whatever the year of service</option><option value="2026">2026, whatever the year of service</option>');
    has('another_years_fee', p.said, "Medicare's fees of 2025 and 2026 are on file. Does your contract go by the fee of another year? Then add its fees as a file.");
@@ -288,6 +288,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
 +  const hold = () => { const h = {}; h.answer = new Promise(done => { h.go = a => done(a); }); return h; }, settle = () => new Promise(done => setTimeout(done, 5));
    const r = await formOf({'/api/insurers/contracts/read': no(400)}); await r.change('ctof', `${MAPLE.insurer_id}|commercial`); r.type('ctname', 'My name for it'); await r.file(); await r.submit('ctadd');
    has('refused_the_sites_sentence', r.html, `role="alert">${LONG.detail.replace(/'/g, '&#39;')}</p>`); has('refused_what_was_typed_stays', r.html, 'value="My name for it"', 'aetna-fees-2026.xlsx', `<option value="${MAPLE.insurer_id}|commercial" selected>`); same('refused_try_again', filled(r.html), ['Read it']); hasNot('refused_not_busy', r.html, 'aria-busy');
++  await r.file('another.csv'); hasNot('another_file_drops_the_refusal', r.html, 'role="alert"'); await r.submit('ctadd'); has('refused_once_more', r.html, 'role="alert"'); await r.change('ctfrom', 'text', {k: 'text'}); hasNot('another_way_drops_it_too', r.html, 'role="alert"');
    const rs = await formOf({'/api/insurers/contracts/save': no(409)}); await rs.change('ctof', `${MAPLE.insurer_id}|commercial`); await rs.file(); await rs.submit('ctadd'); rs.type('ctstarts', '2026-01-01'); await rs.submit('ctadd');
    has('not_saved_the_sites_sentence', rs.html, 'role="alert">', 'How it was read', 'value="2026-01-01"'); same('not_saved_can_be_tried_again', filled(rs.html), ['Save as a draft']);
 +  const h5 = hold(), twice = await formOf({'/api/insurers/contracts/read': () => twice.sent('read').length === 1 ? no(400) : h5.answer}); await twice.file(); await twice.submit('ctadd'); const second = twice.submit('ctadd', false); await settle(); hasNot('asked_again_the_old_sentence_is_gone', twice.html, 'role="alert"');
@@ -297,9 +298,12 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    const down = await formOf({'/api/insurers/contracts/read': 'down'}); await down.file(); await down.submit('ctadd'); has('down', down.said, 'The site did not answer just now, or the file has changed since you chose it. Nothing was saved. Choose the file again, or try again in a moment.');
 -  const hold = () => { const h = {}; h.answer = new Promise(done => { h.go = a => done(a); }); return h; }, settle = () => new Promise(done => setTimeout(done, 5));
    const h1 = hold(), slow = await formOf({'/api/insurers/contracts/read': () => h1.answer}); await slow.file(); const first = slow.submit('ctadd', false); await settle();
-   has('slow_says_so', slow.html, /<button class="primary" data-im="ctgo" aria-busy="true">Reading it<\/button>/); await slow.submit('ctadd'); same('slow_is_not_asked_twice', slow.sent('read').length, 1);
+-  has('slow_says_so', slow.html, /<button class="primary" data-im="ctgo" aria-busy="true">Reading it<\/button>/); await slow.submit('ctadd'); same('slow_is_not_asked_twice', slow.sent('read').length, 1);
++  has('slow_says_so', slow.html, /<button class="primary" data-im="ctgo" aria-busy="true">Reading it<\/button>/); hasNot('its_boxes_stay_open', slow.html, 'disabled'); await slow.submit('ctadd'); same('slow_is_not_asked_twice', slow.sent('read').length, 1);
    slow.type('ctname', 'typed meanwhile'); h1.go(good(READ.file)); await first; has('slow_then_drawn', slow.html, 'How it was read', 'value="typed meanwhile"');
-@@ -321,8 +350,10 @@
+   // two choices in a row: the answer to the first, come late, is never drawn
+   const waits = [], race = await formOf({'/api/insurers/contracts/read': () => { if(race.sent('read').length === 1) return good(READ.file); const h = hold(); waits.push(h); return h.answer; }}); await race.file(); await race.submit('ctadd');
+@@ -321,8 +351,10 @@
    const h2 = hold(), left = await formOf({'/api/insurers/contracts/save': () => h2.answer, '/api/insurers/contracts/read': good(READ.file)}); await left.change('ctof', `${MAPLE.insurer_id}|commercial`); await left.file(); await left.submit('ctadd'); left.type('ctstarts', '2026-01-01');
    const saving = left.submit('ctadd', false); await settle(); has('saving_says_so', left.html, 'aria-busy="true">Saving it</button>'); await left.press('data-im="back"'); h2.go(good(SAVED)); await saving; ok('gone_on_is_left_where_it_is', /^Insurers What each plan pays you/.test(left.said), left.said.slice(0, 200));
    const LOCKED = {providers: {locked: true}}, h3 = hold(), l = site({'/api/insurers/contracts/read': () => h3.answer}, LOCKED); Object.assign(l.ctx.state, {ownerKey: 'invented owner words', pv: {}}); await l.open(); await l.ctx.imGo({view: 'contracts'}); await l.press('data-im="ctadd"'); await l.file(); const late = l.submit('ctadd', false); await settle();
@@ -312,7 +316,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    l.run('pvForget()'); const before = l.html; h3.go(good(READ.file)); await late; ok('locked_meanwhile_nothing_is_drawn', !l.ctx.state.im && l.html === before, l.said.slice(0, 200));
  
    // ---------------------------------------------------------------- one contract: a draft
-@@ -333,8 +364,14 @@
+@@ -333,8 +365,14 @@
    await d.press('data-k="use"'); same('use_it_is_asked_once_more', [d.sent('confirm').length, d.landed.slice(-1)[0]], [0, 'ctno']); has('what_using_it_does', d.said, 'Use it? The pages compare with it from then on, and call each payment under it short. Yes, use it Not yet'); hasNot('it_fits_so_no_doubt', d.said, 'all the same');
    await d.press('data-im="ctno"'); same('not_yet', [d.sent('confirm').length, d.landed.slice(-1)[0], filled(d.html)], [0, 'ctask use', ['Use this contract']]);
    await d.press('data-k="use"'); const asks = d.asked.length; await d.press('data-im="ctyes"'); same('then_it_is_used', [d.sent('confirm').map(x => x.sent), d.asked.length - asks, d.last.address, d.html.includes('ct-sure')], [[{contract: IDS.draft}], 2, at('draft'), false]);
@@ -327,7 +331,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    const half = await oneOf('doubt', {[at('doubt')]: good(Object.assign(copy(ONE.doubt), {contract: Object.assign(copy(HELD.doubt), {check: check('2026-01-06', '2026-11-25', 5, 5, 500, 0, 0, 1)})}))}); hasNot('half_as_agreed_is_no_doubt', half.said, 'another amount'); has('cents_under_ten_dollars', half.said, '5 were under it, $5.00 short in all.');
    const nil = await oneOf('doubt', {[at('doubt')]: good(Object.assign(copy(ONE.doubt), {contract: Object.assign(copy(HELD.doubt), {check: check('2026-01-06', '2026-11-25', 0, 0, 0, 3, 900, 1)})}))}); has('none_as_agreed', nil.said, 'Of 3 payments for services from Jan 6, 2026 to Nov 25, 2026, none was as agreed. None was under it. 3 were over it, by $9.00 in all.');
    const rd = await oneOf('draft', {'/api/insurers/contracts/confirm': no(409)}); await rd.press('data-k="use"'); await rd.press('data-im="ctyes"'); has('a_refusal_is_said_where_it_was_pressed', rd.html.slice(rd.html.indexOf('ct-sure')), 'role="alert">', 'data-im="ctyes"'); hasNot('and_nothing_changed', rd.said, 'In use since');
-@@ -346,13 +383,13 @@
+@@ -346,13 +384,13 @@
    has('in_use_what_it_is', u.said, 'For The price list Aetna (3 plans on file now) Prices 312 fees', 'Note From the amendment of last fall', 'from aetna-fees-2026.xlsx In use since Dec 3, 2026 by owner'); same('in_use_no_filled_button', filled(u.html), []);
    has('its_codes', u.said, 'Its 4 codes with a payment', 'Code Service Where Clinician Its fee Usually allowed Payments Under it Short Over it Paid by');
    const codes = rowsOf(u.html.slice(u.html.indexOf('ct-codes'))).slice(1).map(cells);
@@ -344,18 +348,18 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    await e.submit('ctend'); same('no_day_no_question', [e.sent('end').length, /role="alert">Type its last day\.</.test(e.html)], [0, true]);
    e.type('ctday', '2026-12-31'); await e.submit('ctend'); same('its_last_day_is_sent', [e.sent('end').map(x => x.sent), e.last.address], [[{contract: IDS.list, day: '2026-12-31'}], at('list')]);
    const er = await oneOf('list', {'/api/insurers/contracts/end': no(400)}); await er.press('data-k="end"'); er.type('ctday', '2024-12-31'); await er.submit('ctend'); has('a_day_refused_stays', er.html, 'value="2024-12-31"', 'role="alert">'); await er.press('data-im="ctno"'); same('and_can_be_left', [er.landed.slice(-1)[0], er.html.includes('ctday')], ['ctask end', false]);
-@@ -362,7 +399,9 @@
+@@ -362,7 +400,9 @@
    const xd = await oneOf('draft'); await xd.press('data-k="remove"'); has('a_draft_removed', xd.said, 'It is only a draft, so no page changes.');
    has('ended_and_one_payment', (await oneOf('past')).said, 'Ended Dec 31, 2025. What it found The one payment for services on Dec 19, 2025 was as agreed.', 'Change its last day'); has('no_plan_fits_it', (await oneOf('gone')).said, 'For Humana commercial PPO. No plan on file fits it any more, so it is compared with nothing');
    const long = await oneOf('list', {[at('list')]: good(Object.assign(copy(ONE.list), {rows: Array.from({length: 60}, (_, i) => Object.assign({}, ONE.list.rows[1], {code: String(11000 + i)})), without_n: 70}))}); same('the_first_forty', [rowsOf(long.html.slice(long.html.indexOf('ct-codes'))).length > 60, /Show all 60/.test(long.said), (long.html.match(/data-im="ctwho"/g) || []).length], [false, true, 40]);
 -  has('more_without_a_fee_than_listed', long.said, 'The 3 with the most allowed are listed, of 70.'); await long.press('data-im="all"'); same('all_when_asked', (long.html.match(/data-im="ctwho"/g) || []).length, 60);
 +  has('more_without_a_fee_than_listed', long.said, 'Codes it has no fee for (70)', 'The 3 with the most allowed are listed, of 70.'); await long.press('data-im="all"'); same('all_when_asked', (long.html.match(/data-im="ctwho"/g) || []).length, 60);
-+  await long.press('data-im="all"', 'data-im="all"'); same('and_the_first_forty_again', [(long.html.match(/data-im="ctwho"/g) || []).length, /Show all 60/.test(long.said)], [40, true]);
++  has('the_way_back_to_the_first', long.html, '>Show the first 40</button>'); await long.press('data-im="all"'); same('and_the_first_forty_again', [(long.html.match(/data-im="ctwho"/g) || []).length, /Show all 60/.test(long.said)], [40, true]);
 +  const rowsN = async n => { const y = await oneOf('list', {[at('list')]: good(Object.assign(copy(ONE.list), {rows: Array.from({length: n}, (_, i) => Object.assign({}, ONE.list.rows[1], {code: String(11000 + i)}))}))}); return [(y.html.match(/data-im="ctwho"/g) || []).length, y.html.includes('data-im="all"')]; }; same('a_few_more_are_shown_whole', [await rowsN(45), await rowsN(46)], [[45, false], [40, true]]);
  
    // ---------------------------------------------------------------- on a plan's page
    const on = await opened('plan', {}, {plan: MAPLE.plan_id, sort: {k: 'gain', dir: -1}});
-@@ -376,6 +415,10 @@
+@@ -376,6 +416,10 @@
    const lob = await bareplan({plan_id: SMALL.plan_id, insurer_id: SMALL.insurer_id, fold: 'lob', folded: 2, list_id: null}); await lob.press('data-im="ctfor"'); has('small_plans_of_several_lists', lob.html, '<option value="all" selected>Every Cigna commercial plan</option>');
    const mixed = await bareplan({insurer_id: null, lob: null, fold: 'all', folded: 3, list_id: null}); has('several_insurers_together', mixed.said, 'No contract of yours is on file for it'); hasNot('no_one_contract_for_them', mixed.html, 'data-im="ctfor"');
    const gov = await bareplan({negotiable: 'no'}); has('the_governments_prices', gov.said, 'These are the prices this plan paid. The government sets them, so there is no contract of yours to check them against.'); hasNot('no_contract_to_add', gov.html, 'data-im="ctfor"');
@@ -366,7 +370,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    const over = await bareplan({}, {contracts: [onPlan('past')]}); has('it_has_ended', over.said, 'Your contract Aetna PPO, 2025. Ended Dec 31, 2025.', 'It has ended, so later payments are checked against nothing. Add the contract that followed it'); const uncheck = await bareplan({}, {contracts: [onPlan('gone', null)]}); has('nothing_to_check', uncheck.said, 'No payment of this plan can be checked against it: none is on file for a service inside its dates and a code it has a fee for.');
  
    // ---------------------------------------------------------------- "your contract" as what the prices are compared with
-@@ -383,7 +426,14 @@
+@@ -383,7 +427,14 @@
    await on.press('data-im="back"');
    same('the_fee_on_the_plans_codes', [col(on, '99214')['Your contract'], col(on, '17000')['Your contract'], col(on, '11305')['Your contract'], col(on, '99213')['Your contract']], ['$100.00 none of 24 short', '$45.00 3 of 14 short, $45', '$90.00', '–']);
    has('what_is_short_is_red_and_only_that', on.html, '<span class="sub"><span class="im-bad">3 of 14 short, $45</span></span>', '<span class="sub">none of 24 short</span>');
@@ -381,7 +385,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    const c = site(); await c.open(); has('it_can_be_chosen', c.html, '<option value="contract">Your contract</option>'); await c.change('against', 'contract'); same('its_question', c.last.address, '/api/insurers?against=contract');
    has('the_heads_say_so', c.said, 'Of your contract Of your other insurers Since last year Short of your contract Short payments still open'); hasNot('it_is_no_year', c.said, 'A year at', 'more a year', 'No practice gets all of this', 'This is a contract question');
    has('the_head_says_what_they_are', c.said, "Payments of Dec 2025 to Nov 2026. The percent and the money short are of payments for services inside each contract's dates, at most 24 months back.");
-@@ -392,7 +442,7 @@
+@@ -392,7 +443,7 @@
      return [text(y.replace(/<div class="im-card">[\s\S]*?<\/div><\/div>/, '').match(/<td class="im-name">[\s\S]*?<\/td>/)[0]), ...(y.match(/<td class="num im-wide">[\s\S]*?<\/td>/g) || []).map(text)]; };
    same('a_plan_with_one', line('Commercial PPO (MAPLE PPO)').slice(3), ['99%', '89%', '–', '$45', '2, $29']); same('a_plan_paid_as_agreed', line('Commercial PPO $7,520').slice(3), ['100%', '104%', '–', '$0', '0']);
    same('a_plan_without_one', [line('UnitedHealth')[0], line('UnitedHealth')[3], line('UnitedHealth')[6]], [`UnitedHealth commercial PPO ${UNHELD}`, '–', '–']); has('what_to_do_with_them', c.said, 'Each of these payments was under the fee of a contract you added. Open a plan to see which codes, and check the fee before you ask the insurer to pay the rest.');
@@ -390,7 +394,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
    await c.press('data-im="plan"', MAPLE.plan_id); same('the_plan_keeps_it', norm(c.last.address), norm(planAt(MAPLE) + '&against=contract'));
    has('the_plans_figures', c.said, 'Of your contract 99% on 46 payments', 'Short of your contract $45 $4.10 over it on other payments, not taken off', 'inside each contract\'s dates, at most 24 months back', 'Short payments still open: 2, worth $29. These can be appealed, and some can be in the figure above too.');
    same('the_plans_codes', [col(c, '17000')['Of your contract'], col(c, '17000')['Short of your contract'], col(c, '99214')['Short of your contract'], col(c, '88305')['Of your contract']], ['93%', '$45', '$0', '100%']); ok('eleven_cells_or_twelve_heads', !/colspan="(?!12")\d+"[^>]*class="im-under/.test(c.html), 'colspan');
-@@ -453,7 +503,8 @@
+@@ -453,7 +504,8 @@
          loud: [...document.querySelectorAll('#view .sub .im-bad')].filter(e => getComputedStyle(e).fontSize !== getComputedStyle(e.closest('.sub')).fontSize).map(say),       // red is enough: the words are no larger than the line they are in
          broken: drawn.flatMap(e => [...e.childNodes].filter(t => t.nodeType === 3)).flatMap(t => [...t.data.matchAll(/[^\s\/-]+/g)].filter(m => m[0].length < 25 && !/xxx/.test(m[0]) && !/xxx$/.test(t.data.slice(0, m.index))).filter(m => { const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length); return new Set([...r.getClientRects()].map(b => Math.round(b.top))).size > 1; }).map(m => m[0])).slice(0, 5),       // a word of the page's own is never broken in the middle
          unsaid: phone ? [...document.querySelectorAll('#view .scroll table.im-s')].flatMap(t => [...t.tBodies[0].rows].flatMap(r => [...r.cells].slice(1).filter(c => c.textContent && getComputedStyle(c, '::before').display !== 'block').map(say))).slice(0, 5) : [],
@@ -400,7 +404,7 @@ index 91d0e562ae093f6961f5dec86f8a637d4ebea45b..07862db198fcd3b1a72e9d3ca895586a
          // what is chosen in a box can be read whole (the box of a plan's long name on a phone is as wide as the page)
          choice: drawn.filter(e => e.matches('.ct-form select') && e.selectedOptions.length).filter(e => { const s = getComputedStyle(e), pen = document.createElement('canvas').getContext('2d'); pen.font = s.font; const text = e.selectedOptions[0].text; return !/xxx/.test(text) && pen.measureText(text).width > e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) + 1; }).map(e => e.selectedOptions[0].text).slice(0, 5), small: phone ? drawn.filter(e => e.matches('input:not([type="radio"]), select, textarea') && e.getBoundingClientRect().height < 34).map(say) : []};
      }, phone);
-@@ -485,6 +536,9 @@
+@@ -485,6 +537,9 @@
      await press(p, '[data-im="back"]'); await p.waitForSelector('.im-list'); await press(p, `[data-im="plan"][data-plan="${MAPLE.plan_id}"]`); await wait(p, 'Starts Jan 1, 2027'); await fits(p, say('plan'), phone); await p.close();
    }
    Object.assign(state, {contracts: ALL, read: READ.file, one: null, plan: planPage()});

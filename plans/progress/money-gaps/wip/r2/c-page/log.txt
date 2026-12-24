@@ -1,0 +1,9 @@
+c470385c9f9d3b8963241a47f54192f45839e65c f0e520240f357c03b7dd89ec7dcb70e844af449e
+The contracts' pages: each part of a rule now has a check that sees it broken, a contract that has ended says "no fee now", fewer styles [skip ci]
+
+Every rule of the page was broken once in a copy. What no check saw got one (another file read as a new one, a press sent once, a reader who has
+gone on left where they are, the last day's box counting as use), and what could never matter was taken out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

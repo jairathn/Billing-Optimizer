@@ -1,3 +1,177 @@
+76064259614ab102e0b53e69c901ea96ab6e4748 62514ff83ca3c12f4c4ea40228c6e134b31ef17e b86ed985f491c69278e2faa3895a7b9e6fc6aab0
+Joined: c-rates [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b86ed985f491c69278e2faa3895a7b9e6fc6aab0 6c52c4905e4b7f0a2cf1ebeeba4c25255a60c328
+Each rule of the averages' page, the grouped lists and the second reading of the map was broken once: five that no test noticed have one now [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+62514ff83ca3c12f4c4ea40228c6e134b31ef17e dbfd02321b245197c8d00ef4e6f714b5ba4a274e d58d79c1a0b7ec758ebae1b0d9472854bd8d217f
+Joined: c-signs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dbfd02321b245197c8d00ef4e6f714b5ba4a274e 361086aed13e5df84a89955bfd4e394fad2200ac 644552cc936121e905ffc2425efdc4a34d5a7aec
+Joined: c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d58d79c1a0b7ec758ebae1b0d9472854bd8d217f c41e49a80475f9e3be50252c99713ebd99beef5c
+Clinicians not set up: more edges held by tests: who billed a whole claim, the surgery center's payments, and every visit the share is not read on [skip ci]
+
+Who billed a claim refused whole goes by the map's own rule for lines, word for word.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+644552cc936121e905ffc2425efdc4a34d5a7aec f718d4f58c33826f24b297b2f15af386695f56e7 361086aed13e5df84a89955bfd4e394fad2200ac
+Merge branch 'rel-c' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f718d4f58c33826f24b297b2f15af386695f56e7 1de93e35af5b752fb1073e2e5cc5ca5134a4f894
+The documents say what the alerts on a price and on a new plan mean, and what Ask answers of the Insurers pages [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+361086aed13e5df84a89955bfd4e394fad2200ac 58150e15cd06191c677fb582397965fce9541476 92cb7adf3f58eb11bc571bb91e35c59dda10a179
+Joined: c-ask [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+92cb7adf3f58eb11bc571bb91e35c59dda10a179 1de93e35af5b752fb1073e2e5cc5ca5134a4f894
+Ask says of a price that moved what the page Price changes says: never why, when it is a question, what the raises and the other kinds mean, and where a new plan's patients were before [skip ci]
+
+A test reads every new answer and document for an id, a file's name or a note beside a contract.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+58150e15cd06191c677fb582397965fce9541476 9e06cc48724456f9c6d82ead6e1bdefe45f16efd
+The other older comparison knows it too: a second payer's refusal of the first one's share is listed [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9e06cc48724456f9c6d82ead6e1bdefe45f16efd 4c8bcc40c1f23eaf1641b6432d65358cc1f03c0c 1de93e35af5b752fb1073e2e5cc5ca5134a4f894
+Joined: c-ask [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1de93e35af5b752fb1073e2e5cc5ca5134a4f894 33679d747b8815a731f493e0fe18e87479b5910d 4c8bcc40c1f23eaf1641b6432d65358cc1f03c0c
+Merge branch 'rel-c' into c-ask
+
+33679d747b8815a731f493e0fe18e87479b5910d f5ee76b1fa2dda9dd0595ba9c1b5395962edb49a
+Ask's section of the operations guide says what it can answer from the contracts, the price changes, the clinicians not set up and the surgery center [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4c8bcc40c1f23eaf1641b6432d65358cc1f03c0c 11cf702cecb68833e96b80fb0afea39c8791ac42 608f1cc9d991d64b96584ad5ada736a5750ea9b9
+Joined: c-center [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+608f1cc9d991d64b96584ad5ada736a5750ea9b9 8dd6ca231e1dd12ef9a86e0a39b40816d9aac75a
+The surgery center: tests for the parts of its rules that no test noticed when broken [skip ci]
+
+Each rule was broken once on purpose. Twenty-nine parts of rules went unnoticed: a payment of two taken back whole, a cent
+of rounding, impossible units, bills with nobody named, a copy that was refused after the first was paid, the largest
+procedure of an operation, prices left with too few lines once the halves are out, the weight of each code in next year's
+fee, and others. Each has a test now. The share of lines at a price is told only where there are enough of them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+11cf702cecb68833e96b80fb0afea39c8791ac42 5d0998cb62f6f71049a87943d7b8bd1f9ab64548 ce5b0510ca0f4f3a9a16778b6a40ab1fbaac820b
+Joined: c-refund [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ce5b0510ca0f4f3a9a16778b6a40ab1fbaac820b e3a5d20b1f5e5f3d4d4631ae927deb67a4c4f812
+What a payer kept is measured by what it overpaid and by what EMA posted of it [skip ci]
+
+Another insurer that paid as if it were the first and kept it all is read as the one that overpaid. A withholding EMA
+posted in part says how much of it is still to post, and the item is sized by what is still to post.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5d0998cb62f6f71049a87943d7b8bd1f9ab64548 cc04eac41a92113b9d742cd76cca9c8ec4acc159 27ec17c901e76548349cbd69a218c3162e9e8ed2
+Joined: c-moves [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cc04eac41a92113b9d742cd76cca9c8ec4acc159 160df31dbe4dd798b97e0f451d6ca976a8747085 863207c5d090c95ce3ca737938b2b8c692841b65
+Joined: c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+160df31dbe4dd798b97e0f451d6ca976a8747085 f53432497252dd54a6418f84519146d8cd60e933 c41e49a80475f9e3be50252c99713ebd99beef5c
+Joined: c-signs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f53432497252dd54a6418f84519146d8cd60e933 07d543eb28f0a0f338be15c59298834833625634 54ddf63532797b3b87290ed2736c5f22c3b1c24c
+Joined: c-contracts [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c41e49a80475f9e3be50252c99713ebd99beef5c f57b2ba166ed917e4253113a405c84a676561a84
+Clinicians not set up: a claim refused whole counts once a day, and is on the plan of its own employer group where that has one [skip ci]
+
+The same whole claim on two checks of one day counted twice, and an employer with prices of its own was put on the insurer's usual plan.
+A late answer no longer redraws the page the reader went on to.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+54ddf63532797b3b87290ed2736c5f22c3b1c24c 55d679b9cb2394edce618e8fe55ac286b1fa3247
+Contracts: no long run of digits in the tests [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+27ec17c901e76548349cbd69a218c3162e9e8ed2 1bd530f8bf8cdbe4c17cce9a8759c247c47d633a
+Alerts: one rule for a price both ways, with the plans' names, a new plan's alert, and no change told twice [skip ci]
+
+A rise is for information and says to check the practice's own charge. The day a change began no longer drifts with the window.
+An alert that ends and comes back with the same change stands as it was left; another change makes it new.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+863207c5d090c95ce3ca737938b2b8c692841b65 bbeb8476cbcaf1c8c27815865039325e2e6c8441 07d543eb28f0a0f338be15c59298834833625634
+Merge branch 'rel-c' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bbeb8476cbcaf1c8c27815865039325e2e6c8441 de8ae0bb9a0779ecf1ad19315933065e934794a9
+The documents say the page Price changes as it was built, the weekly check's version 8 and when half a contract's fee is short [skip ci]
+
+The page's five parts and the questions a row asks itself; a plan's whole price that is about half of what was agreed; money a payer kept on
+the spot in the weekly check and in the payments never posted.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 07d543eb28f0a0f338be15c59298834833625634 e878bc6fdea33163740353f185e0438405d8bf50 f5ee76b1fa2dda9dd0595ba9c1b5395962edb49a
 Joined: c-ask [skip ci]
 

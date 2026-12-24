@@ -1,14 +1,37 @@
-863207c5d090c95ce3ca737938b2b8c692841b65 bbeb8476cbcaf1c8c27815865039325e2e6c8441 07d543eb28f0a0f338be15c59298834833625634
+af5a43603d7040a27fbbb6c1880b49569c5010fd ae428190ebae28518f6c3a7b83a39b481c549024 413dcf914381fbff9f5c9b026076bc2d8ad44948
+Merge branch 'c-refund' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ae428190ebae28518f6c3a7b83a39b481c549024 a1d2f802f02d3d245b6dac258a9d2674bf039082 76064259614ab102e0b53e69c901ea96ab6e4748
 Merge branch 'rel-c' into c-docs [skip ci]
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
-bbeb8476cbcaf1c8c27815865039325e2e6c8441 de8ae0bb9a0779ecf1ad19315933065e934794a9
-The documents say the page Price changes as it was built, the weekly check's version 8 and when half a contract's fee is short [skip ci]
+a1d2f802f02d3d245b6dac258a9d2674bf039082 2117abcf6c28406b24bc14bab55fc1330be1bd7b
+A command of the troubleshooting guide stands on one line [skip ci]
 
-The page's five parts and the questions a row asks itself; a plan's whole price that is about half of what was agreed; money a payer kept on
-the spot in the weekly check and in the payments never posted.
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+413dcf914381fbff9f5c9b026076bc2d8ad44948 ce5b0510ca0f4f3a9a16778b6a40ab1fbaac820b
+Tests for the parts of the withheld money rule that no test had noticed [skip ci]
+
+Two payers that overpaid, a line of a claim, a withholding EMA holds only a part of, Medicare's day, a reading that fails.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2117abcf6c28406b24bc14bab55fc1330be1bd7b 881166429eb5fa0d462ae269459a58bbb0b4938c 62514ff83ca3c12f4c4ea40228c6e134b31ef17e
+Merge branch 'rel-c' into c-docs [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+881166429eb5fa0d462ae269459a58bbb0b4938c 644552cc936121e905ffc2425efdc4a34d5a7aec
+ARCHITECTURE names the function that leaves out a part payment by the name it has now [skip ci]
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

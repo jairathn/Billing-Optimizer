@@ -1,0 +1,155 @@
+diff --git a/remitwatch/insurer_key.py b/remitwatch/insurer_key.py
+index e9ab09a56b04eafb20163145a9a57b3df1ad751e..6b9fceca599a04c07f05c02c33d675a0bd33aaa3 100644
+--- a/remitwatch/insurer_key.py
++++ b/remitwatch/insurer_key.py
+@@ -109,6 +109,8 @@
+                  "RETIREE", "DUAL", "SNP", "GATED")
+ NAME_MIN_PATIENTS = 10      # a value this many patients carry is a plan's, never one member's number
+ NAME_MAX_CHARS = 50         # X12 allows a REF value 50 characters: a longer one is no product's name
++NUMBERS_MIN = 5             # numbers that came on so many payment days tell whether a payer numbers its payments there or its plans
++NUMBERS_ONCE = 0.9          # this share of them on one payment day only: its payments
+ EMPLOYER_POOL_MIN = 5       # a group number this long names one employer plan across the payers of one family
+ 
+ _SUPP = re.compile("|".join(SUPPLEMENT_WORDS))
+@@ -366,6 +368,24 @@
+     return {k: len(v) for k, v in seen.items()}
+ 
+ 
++def payment_numbers(seen: Iterable[tuple[str | None, str | None, str | None]]) -> set[str]:
++    """The payers whose numbers in the place of a contract class are those of their payments or claims, never a plan's. `seen`: the payer's name,
++    the class and the payment day, of every line or claim. A plan's number comes again with the next payment; these come on one payment day only,
++    all but one in ten (a claim answered again keeps its number). Told once they came on NUMBERS_MIN days, and never by a class in words."""
++    days: dict[str, dict[str, set]] = {}
++    for payer, cc, day in set(seen):
++        n = normalize_cc(cc)
++        if payer and n and is_number(n):
++            days.setdefault(payer, {}).setdefault(n, set()).add(day)
++    return {payer for payer, of in days.items() if len(set().union(*of.values())) >= NUMBERS_MIN
++            and sum(len(d) == 1 for d in of.values()) >= NUMBERS_ONCE * len(of)}
++
++
++def is_number(cc: str | None) -> bool:
++    """Whether a class (normalize_cc) is a number rather than a name: no plan is named with four digits in a row."""
++    return bool(cc and _DIGIT_RUN.search(cc))
++
++
+ # ------------------------------------------------------------------------------------------------------------ schedules
+ def local_type(p: InsurerProduct) -> str | None:
+     """The product type whose local network fees a product's lines follow in its rate base: its own type, except for a
+diff --git a/remitwatch/insurer_map.py b/remitwatch/insurer_map.py
+index e6ab1eb36e144471ff62529f4f363e2127ba5c6e..a8302e6ac8e5142b87abff6acb62e9cd55afa9a2 100644
+--- a/remitwatch/insurer_map.py
++++ b/remitwatch/insurer_map.py
+@@ -592,12 +592,22 @@
+             seen.update(dict.fromkeys(says, min(numbers)))
+         self.who = array("i", (lowest(of_claim[l.claim_key]) for l in self.lines))
+ 
++    def _drop_payment_numbers(self) -> None:
++        """Takes the contract class off the products whose payer puts the number of the payment or of the claim there: every payment run would
++        be a plan of its own. (On the map only: detection reads a price list apart by a class where enough payments agree on one.)"""
++        numbered = insurer_key.payment_numbers((l.payer_name, l.contract_class, l.payment_date or l.txn_payment_date) for l in self.lines)
++        if numbered:
++            self.products = list(self.products)
++            for i in {l.iprod for l in self.lines if l.payer_name in numbered and insurer_key.is_number(insurer_key.normalize_cc(l.contract_class))}:
++                self.products[i] = self.products[i]._replace(cc_label=None, named=None, named_kind=None)
++
+     def _plans(self) -> None:
+         """Every line's plan, and the rows of the map. A plan is detection's own product of the line without its employer group:
+         insurer, line of business, product type, contract class and price list. (A group that pays prices of its own has a
+         price list of its own, so it is a plan of its own all the same.) One with fewer than MIN_PATIENTS is folded with
+         others, step by step (FOLDS), and what no step can fold has no row."""
+         from .calculator import _negotiable
++        self._drop_payment_numbers()
+         det, products = self.det, self.products
+         lines_of = Counter(l.iprod for l in self.lines)
+         parts_of: dict[int, tuple] = {}
+diff --git a/tests/test_insurer_key.py b/tests/test_insurer_key.py
+index 4665669a6dfbe0c9c2135cf5fe80e666b0ae1571..b89657b00413572e82393801992aedbfc9678e6a 100644
+--- a/tests/test_insurer_key.py
++++ b/tests/test_insurer_key.py
+@@ -305,6 +305,27 @@
+     assert len(one) == 1
+ 
+ 
++@pytest.mark.parametrize("seen, runs", [
++    ([(f"{k}4444-26", (k,)) for k in range(10, 15)], True),                                 # five numbers, each on a payment day of its own
++    ([(f"{k}4444-26", (k,)) for k in range(10, 14)], False),                                # four: too few to tell
++    ([(f"{k}4444-26", (10 + k % 4,)) for k in range(10, 30)], False),                       # twenty on four payment days: too few days
++    ([(f"{k}4444-26", (10 + k % 5,)) for k in range(10, 30)], True),                        # on five
++    ([(f"{k}4444-26", (k,)) for k in range(10, 19)] + [("994444-26", (11, 12))], True),     # nine of ten came once: a claim paid again
++    ([(f"{k}4444-26", (k,)) for k in range(10, 18)] + [("984444", (11, 12)), ("994444", (11, 12))], False),         # eight of ten
++    ([(f"{k}4444-26", (k, k + 1)) for k in range(10, 30)], False),                          # plans' own numbers: seen again
++    ([(f"OAK {w} PPO", (k,)) for k, w in enumerate("ABCDEFGHIJ")], False),                  # words, not numbers
++    ([(f"OAK {k} PPO", (k,)) for k in range(100, 110)], False),                             # a plan's name can hold a short number
++    ([(None, (k,)) for k in range(10, 30)], False),                                         # no class at all
++    ([], False)])
++def test_whose_contract_class_is_the_number_of_a_payment(seen, runs):
++    """A payer's numbers are those of its payments, not of its plans, where nine of ten came on one payment day only, on at least five days in
++    all. One payer's say nothing of another's."""
++    rows = [("OAK FUND", cc, f"2026-01-{day:02d}") for cc, days in seen for day in days]
++    others = [("ASH FUND", f"{k}4444", f"2026-01-{day:02d}") for k in range(10, 16) for day in (k, k + 1)]
++    assert ik.payment_numbers(rows + others) == ({"OAK FUND"} if runs else set())
++    assert ik.payment_numbers(reversed(others + rows + rows)) == ({"OAK FUND"} if runs else set())
++
++
+ def test_the_employer_group_the_835s_before_sbr03_and_none_for_medicare_or_a_states_medicaid():
+     x = p("ANTHEM", "12", None, GROUP, sbr03="G0000002")
+     assert x.employer_label == ik.split_label("g", GROUP)
+diff --git a/tests/test_insurer_map.py b/tests/test_insurer_map.py
+index 5c905963bc184dc49683f3542ad7a62df36bc50b..4cbb191797ada6fe8acd75befb01d55d03c5ca56 100644
+--- a/tests/test_insurer_map.py
++++ b/tests/test_insurer_map.py
+@@ -1242,6 +1242,53 @@
+         assert sum(r["paid_cents"] for r in got(w.store.conn, "imap_uses") if r["plan_id"] in ids) == by_insurer[insurer]
+ 
+ 
++RUNS = ("20251112", "20251210", "20260114", "20260211", "20260311", "20260415")        # six days a payer paid on
++NUMBER = "7" * 8                                                                       # what a payer's own number looks like
++
++
++def test_the_number_of_a_payment_run_is_no_plan(w):
++    """Where most payers name the plan (REF*CE), some put the number of the payment run. Each run was a plan of its own on the page, with one
++    month of payments, and a new plan every few weeks. They are one plan: the prices, the money and the patients are together."""
++    staff(w)
++    for k, day in enumerate(RUNS):
++        w.remit(many(1000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}-2026"), day, "OAK MINERS FUND", "OAKMF")
++        w.remit(many(2000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k % 2}{NUMBER}-2026"), day, "ASH FUND", "ASHFD")
++    det = run(w)
++    rows = [r for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund"]
++    assert [(r["name"], r["patients"], r["fold"], r["first_month"], r["last_month"]) for r in rows] == \
++        [("Oak Miners Fund indemnity", 72, "", "2025-11", "2026-04")]
++    assert {(r["price_cents"], r["price_lines"], r["few_patients"]) for r in cells(w, rows[0]["name"], code="99213")} == {(7200, 72, 0)}
++    assert got(w.store.conn, "imap_new_plans") == []
++    # (another payer's numbers are its plans', and what detection reads a line by is left as it was)
++    assert [r["patients"] for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Ash Fund"] == [36, 36]
++    assert len({p.cc_label for p in det.products if p.family == "Oak Miners Fund"}) == 6
++    assert NUMBER not in json.dumps(tables(w.store.conn, mine=True))
++
++
++def test_a_plans_own_number_stays_a_plan(w):
++    """A plan can be named by a number too. The same number comes on one payment after another, so each stays a plan of its own; so does the
++    first payment of a plan that is new, and a class in words beside such numbers."""
++    staff(w)
++    n = 1000
++    for k in range(6):
++        for day in RUNS[k // 2:]:
++            w.remit(many(n, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}"), day, "OAK MINERS FUND", "OAKMF")
++            n += 20
++    w.remit(many(n, 12, *FULL, cfi="15", cls=f"99{NUMBER}"), PAID, "OAK MINERS FUND", "OAKMF")
++    run(w)
++    assert len([r for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund" and not r["fold"]]) == 7
++
++
++def test_a_class_in_words_stays_beside_the_numbers_of_payments(w):
++    staff(w)
++    for k, day in enumerate(RUNS):
++        w.remit(many(1000 + 20 * k, 12, *FULL, dos="20251105", cfi="15", cls=f"{40 + k}{NUMBER}"), day, "OAK MINERS FUND", "OAKMF")
++    w.remit(many(2000, 12, *FULL, cfi="15", cls="RETIREE PLAN"), PAID, "OAK MINERS FUND", "OAKMF")
++    run(w)
++    assert {(r["name"], r["patients"]) for r in got(w.store.conn, "imap_plans") if r["insurer"] == "Oak Miners Fund"} == {
++        ("Oak Miners Fund indemnity", 72), ("Oak Miners Fund indemnity (RETIREE PLAN)", 12)}
++
++
+ def test_an_insurers_small_plans_of_one_kind_are_of_that_kind(w):
+     """BlueCard and the Federal Employee Program are lines of business of their own, and both are commercial plans. "Raise the rates"
+     adds up an insurer's commercial plans, so it leaves out no money that the Insurers page counts. Of two kinds, a fold is of none."""

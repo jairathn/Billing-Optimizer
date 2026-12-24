@@ -1,634 +1,97 @@
 diff --git a/remitwatch/alerts.py b/remitwatch/alerts.py
-index cb486deacb07a0c8e2c1dc051145fd208fd0f576..ec94fe906d2eaa7d48acb5c028184915ec1a59b9 100644
+index ec94fe906d2eaa7d48acb5c028184915ec1a59b9..e9363e70a31eebb32899168bac332f10a86689a2 100644
 --- a/remitwatch/alerts.py
 +++ b/remitwatch/alerts.py
-@@ -14,6 +14,9 @@
- NEW_BEHAVIOR       a payer and signal combination never seen before
- PROVIDER_TARGETED  one provider is downcoded by a payer far more often than the rest of the practice
- RATE_CUT           a payer's usual allowed amount for a code dropped
-+RATE_RISE          a payer's usual allowed amount for a code rose (for information)
-+NEW_PLAN           a plan with 11 patients or more paid for the first time in the last three months (for information; where the
-+                   insurer map is on file: remitwatch.insurer_moves)
- NEW_REASON_CODE    a payer started using an adjustment reason code it never used before
- DEADLINE           open appealable money that reaches its filing deadline in the next 30 days (one alert per payer per week)
- STALE_FEED         no new remittance files have arrived
-@@ -36,7 +39,9 @@
- SELF_REPAIR_FAILED a self-repair rule ran out of attempts (remitwatch.repair): what failed, where, what was tried, the next step
- 
- An alert keeps one row for as long as the condition holds. When the condition
--ends it is marked cleared, and if it comes back it is raised again as new.
-+ends it is marked cleared, and if it comes back it is raised again as new. (The
-+three kinds of ONCE tell one change: the same change comes back as it was left,
-+and only another one is new.)
- Notifications (email and an optional webhook) contain payer names, counts and
- dollars only.
- 
-@@ -101,6 +106,13 @@
- UNITS_BEFORE = "COALESCE(evidence, '') NOT LIKE '%\"units_billed\"%' AND COALESCE(evidence, '') NOT LIKE '%\"clinician_by_837\"%'"
+@@ -225,8 +225,10 @@
  
  
-+# The alerts whose news is one change (a price's, a plan's first payment): the same one is never told twice, also where its alert had ended and
-+# comes back (AlertEngine._named, run). What the insurer map or two moving windows say can waver from one run to the next
-+ONCE = ("RATE_CUT", "RATE_RISE", "NEW_PLAN")
-+MOST_TOLD = 200         # the changes of one payer an alert remembers
-+CHECK_CHARGE = "A good moment to check that your own charge for these codes is still above the new amount, so that it does not hold the payment down."
-+
-+
- def _rules_of(version) -> tuple:
-     """(2, 14) of a run's version '2.14-<hash of the rule files>'; () of anything else."""
-     parts = str(version or "").split("-")[0].split(".")
-@@ -207,6 +219,16 @@
-     d = practice_date(v) if "T" in v else v[:10]
-     return day(d) if d and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else v
+ def _three(names: list[str]) -> str:
+-    """At most three names, and how many more."""
+-    return _and(names) if len(names) <= 3 else f"{', '.join(names[:3])} and {len(names) - 3} more"
++    """At most three names, each once, and how many more there are (a name several share stands for all of those)."""
++    named = list(dict.fromkeys(names))[:3]
++    more = sum(name not in named for name in names)
++    return f"{', '.join(named)} and {more} more" if more else _and(named)
  
-+def _month(month: str | None) -> str:
-+    """'Oct 2026' of 2026-10."""
-+    return date.fromisoformat(f"{month}-01").strftime("%b %Y") if month else "an earlier month"
-+
-+
-+def _three(names: list[str]) -> str:
-+    """At most three names, and how many more."""
-+    return _and(names) if len(names) <= 3 else f"{', '.join(names[:3])} and {len(names) - 3} more"
-+
-+
+ 
  def _and(parts: list[str]) -> str:
-     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+@@ -704,15 +706,16 @@
+             "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('imap_moves', 'imap_new_plans')").fetchall()) == 2
  
-@@ -597,37 +619,35 @@
-         a = self.active[_aid("SWING", "swing", after["run_id"])]
-         a["window_start"], a["window_end"] = before["started_at"], after["started_at"]       # the two runs, not a payment window
+     def _plans_moved(self, payer: str, items: list[dict], down: bool) -> str:
+-        """The plans behind a payer's change, as the Insurers page names them, the most allowed first: those it was seen at, else all of that
+-        payer's. (Never a name the practice gave a plan: an alert is mailed.)"""
+-        from .insurer_map import _same_price
++        """The plans behind a payer's change, the most allowed first: those it was seen at, else all of that payer's. In the app's own words,
++        as the sheet for an insurer has them: an alert is mailed, so never by a name the practice gave a plan, nor by a '#' label."""
+         try:
+             if not self._map():
+                 return ""
+-            plans = self.conn.execute("""SELECT p.plan_id, p.name FROM imap_plans p JOIN imap_lists l ON l.list_id = p.list_id
++            from .insurer_map import _same_price
++            from .insurer_map_read import _plain
++            plans = self.conn.execute("""SELECT p.plan_id, p.name, p.short_name FROM imap_plans p JOIN imap_lists l ON l.list_id = p.list_id
+                                          LEFT JOIN imap_uses u ON u.plan_id = p.plan_id WHERE l.base = ? AND p.fold = ''
+-                                         GROUP BY p.plan_id, p.name ORDER BY SUM(u.year_allowed_cents) DESC, p.name""", (payer,)).fetchall()
++                                         GROUP BY p.plan_id, p.name, p.short_name ORDER BY SUM(u.year_allowed_cents) DESC, p.name""", (payer,)).fetchall()
+             at = {r["plan_id"] for r in self.conn.execute("""SELECT c.plan_id, c.code, m.before_cents, m.now_cents FROM imap_moves m
+                                                              JOIN imap_cells c ON c.cell_id = m.cell_id""")
+                   if (r["now_cents"] < r["before_cents"]) == down and any(i["code"] == r["code"] and _same_price(i["new_cents"], r["now_cents"]) for i in items)}
+@@ -720,9 +723,10 @@
+             from . import runlog
+             runlog.caught(exc, "alerts:plans")
+             return ""
+-        seen = [p["name"] for p in plans if p["plan_id"] in at]
+-        names = seen or [p["name"] for p in plans]
+-        return f". {'The plans it was seen at' if seen else 'The plans of this payer'}: {_three(names)}" if names else ""
++        seen = [p for p in plans if p["plan_id"] in at]
++        named = [_plain(p["name"], p["short_name"]) for p in seen or plans]
++        s = "s" if len(named) > 1 else ""
++        return (f". Seen at the plan{s} " if seen else f". Plan{s} of this payer: ") + _three(named) if named else ""
  
--    def rate_cut_rule(self) -> None:
-+    def rate_rule(self) -> None:
-+        """RATE_CUT and RATE_RISE, one rule both ways: a payer's usual allowed amount for a code in the last 60 days of payments, against the 180
-+        days before them. One alert a payer and way, with every code that moved so. A rise asks for no work, so it is for information."""
-         recent_start = _shift(self.asof, -60)
-         base_start = _shift(recent_start, -180)
-         recent: dict[tuple, Counter] = defaultdict(Counter)
-         base: dict[tuple, Counter] = defaultdict(Counter)
--        first_seen: dict[tuple, str] = {}
-+        paid: dict[tuple, list[tuple]] = defaultdict(list)
-         kinds: dict[str, str] = {}
-         for r in self.conn.execute("SELECT * FROM rate_points WHERE day > ? AND day <= ?", (base_start, self.asof)):
-             key = (r["payer_group"], r["code"], r["tier"], r["pos_class"])
-             kinds[r["payer_group"]] = r["payer_kind"]
--            if r["day"] > recent_start:
--                recent[key][r["allowed_cents"]] += r["n"]
--                fk = key + (r["allowed_cents"],)
--                if r["day"] < first_seen.get(fk, "9999"):
--                    first_seen[fk] = r["day"]
--            else:
--                base[key][r["allowed_cents"]] += r["n"]
--        cuts: dict[str, list[dict]] = defaultdict(list)
-+            (recent if r["day"] > recent_start else base)[key][r["allowed_cents"]] += r["n"]
-+            paid[key].append((r["day"], r["allowed_cents"], r["n"]))
-+        moved: dict[tuple[str, bool], list[dict]] = defaultdict(list)       # (payer, whether down) -> the codes
-         for key, cnt in recent.items():
-             n_r, n_b = sum(cnt.values()), sum(base[key].values())
-             if n_r < 12 or n_b < 30:
-                 continue
-             mode_r, share_r = cnt.most_common(1)[0][0], cnt.most_common(1)[0][1] / n_r
-             mode_b, share_b = base[key].most_common(1)[0][0], base[key].most_common(1)[0][1] / n_b
--            if share_r < 0.5 or share_b < 0.5 or mode_r >= mode_b * 0.98:
-+            if share_r < 0.5 or share_b < 0.5 or mode_b <= 0 or mode_b * 0.98 <= mode_r <= mode_b * 1.02:
-                 continue
-             payer, code, tier, pos = key
--            cuts[payer].append({"code": code, "tier": tier, "pos_class": pos, "old_cents": mode_b, "new_cents": mode_r,
--                                "pct": round(mode_r / mode_b - 1, 4), "since": first_seen.get(key + (mode_r,), recent_start),
--                                "recent_lines": n_r, "baseline_lines": n_b, "annual_cents": int((mode_b - mode_r) * (n_r + n_b) * 365 / 240)})
--        for payer, items in cuts.items():
-+            moved[payer, mode_r < mode_b].append({
-+                "code": code, "tier": tier, "pos_class": pos, "old_cents": mode_b, "new_cents": mode_r, "pct": round(mode_r / mode_b - 1, 4),
-+                "since": self._since(code, paid[key], mode_r, recent_start), "recent_lines": n_r, "baseline_lines": n_b,
-+                "annual_cents": int(abs(mode_b - mode_r) * (n_r + n_b) * 365 / 240)})
-+        for (payer, down), items in moved.items():
-             annual = sum(i["annual_cents"] for i in items)
-             if annual < 25000:
-                 continue
-@@ -635,16 +655,95 @@
-             since = min(i["since"] for i in items)
-             follows_medicare = kinds.get(payer) in ("medicare", "medicare_advantage", "medicaid") and since[5:7] == "01"
-             codes = sorted({i["code"] for i in items})
--            lo, hi = min(i["pct"] for i in items), max(i["pct"] for i in items)
--            span = f"{-hi:.0%} to {-lo:.0%}" if round(lo, 2) != round(hi, 2) else f"{-lo:.0%}"
-+            least, most = min(abs(i["pct"]) for i in items), max(abs(i["pct"]) for i in items)
-+            span = f"{least:.0%} to {most:.0%}" if round(least, 2) != round(most, 2) else f"{most:.0%}"
-             shown = "; ".join(f"{i['code']} ${i['old_cents']/100:.2f} to ${i['new_cents']/100:.2f}" for i in items[:4])
--            self._raise("RATE_CUT", "info" if follows_medicare else ("high" if annual >= 500000 else "medium"),
--                        f"{payer} cut its usual allowed amount on {len(codes)} code{'s' if len(codes) != 1 else ''} by {span} from about {_when(since)} "
--                        f"({shown}), roughly {money(annual)} a year at current volume",
--                        {"codes": items, "since": since, "annual_cents": annual,
--                         "note": "January changes at Medicare-based payers usually follow the fee schedule update." if follows_medicare else
--                                 "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."},
--                        payer, "rate", None, None, None, sum(i["recent_lines"] for i in items), annual)
-+            what = (f"its usual allowed amount on {len(codes)} code{'s' if len(codes) != 1 else ''} by {span} from about {_when(since)} "
-+                    f"({shown}), roughly {money(annual)} a year")
-+            medicares = "January changes at Medicare-based payers usually follow the fee schedule update."
-+            detail = {"codes": items, "since": since, "annual_cents": annual}
-+            rest = (payer, "rate", None, None, None, sum(i["recent_lines"] for i in items), annual)
-+            plans = self._plans_moved(payer, items, down)
-+            if down:
-+                self._raise("RATE_CUT", "info" if follows_medicare else ("high" if annual >= 500000 else "medium"),
-+                            f"{payer} cut {what} at current volume{plans}",
-+                            detail | {"note": medicares if follows_medicare else
-+                                      "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."}
-+                            | self._named("RATE_CUT", (payer, "rate", None), items), *rest)
-+            else:
-+                self._raise("RATE_RISE", "info", f"{payer} raised {what} more at current volume{plans}",
-+                            detail | {"note": f"{medicares} {CHECK_CHARGE}" if follows_medicare else CHECK_CHARGE}
-+                            | self._named("RATE_RISE", (payer, "rate", None), items), *rest)
-+
-+    @staticmethod
-+    def _since(code: str, paid: list[tuple], now: int, recent_start: str) -> str:
-+        """The day of the first payment at a new amount. Where the payments fall into those before it and those since (insurer_moves), it is that day,
-+        whatever part of them the two windows still hold; else the first one of the last 60 days."""
-+        from .insurer_map import _same_price, is_surgical
-+        from .insurer_moves import changes
-+        got = changes(((day, per) for day, per, n in paid for _ in range(n)), is_surgical(code))
-+        return got[-1].day if got and _same_price(got[-1].now, now) else min(day for day, per, _n in paid if per == now and day > recent_start)
-+
-+    def _named(self, kind: str, key: tuple, items: list[dict]) -> dict:
-+        """What keeps the change of a price from being news twice: every change this alert has told, now or before it last ended, and the 'mail'
-+        figure, which is another one only when a change is added (_mail_again, run). The same change: the same code and the same amount since,
-+        from a day no later than the last this alert looked at."""
-+        from .insurer_map import _same_price
-+        prev = self.conn.execute("SELECT detail, window_end FROM alerts WHERE alert_id = ?", (_aid(kind, *key),)).fetchone()
-+        told, until = (_detail(prev["detail"]).get("told") or [], prev["window_end"] or "") if prev else ([], "")
-+        way = ("code", "tier", "pos_class")
-+        added = [{k: i[k] for k in (*way, "new_cents", "since")} for i in items
-+                 if not any(all(t[k] == i[k] for k in way) and _same_price(t["new_cents"], i["new_cents"]) and i["since"] <= until for t in told)]
-+        told = told[-MOST_TOLD:] + added if added else told
-+        return {"told": told, "mail": _aid(*(t[k] for t in told for k in t))}
-+
-+    def _map(self) -> bool:
-+        """Whether the insurer map is on file, with its part of moves and new plans (the serverless site has none)."""
-+        from . import insurer_map
-+        return bool(insurer_map.info(self.conn)) and len(self.conn.execute(
-+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('imap_moves', 'imap_new_plans')").fetchall()) == 2
-+
-+    def _plans_moved(self, payer: str, items: list[dict], down: bool) -> str:
-+        """The plans behind a payer's change, as the Insurers page names them, the most allowed first: those it was seen at, else all of that
-+        payer's. (Never a name the practice gave a plan: an alert is mailed.)"""
-+        from .insurer_map import _same_price
-+        try:
-+            if not self._map():
-+                return ""
-+            plans = self.conn.execute("""SELECT p.plan_id, p.name FROM imap_plans p JOIN imap_lists l ON l.list_id = p.list_id
-+                                         LEFT JOIN imap_uses u ON u.plan_id = p.plan_id WHERE l.base = ? AND p.fold = ''
-+                                         GROUP BY p.plan_id, p.name ORDER BY SUM(u.year_allowed_cents) DESC, p.name""", (payer,)).fetchall()
-+            at = {r["plan_id"] for r in self.conn.execute("""SELECT c.plan_id, c.code, m.before_cents, m.now_cents FROM imap_moves m
-+                                                             JOIN imap_cells c ON c.cell_id = m.cell_id""")
-+                  if (r["now_cents"] < r["before_cents"]) == down and any(i["code"] == r["code"] and _same_price(i["new_cents"], r["now_cents"]) for i in items)}
-+        except sqlite3.Error as exc:            # (the alert stands without its plans' names)
-+            from . import runlog
-+            runlog.caught(exc, "alerts:plans")
-+            return ""
-+        seen = [p["name"] for p in plans if p["plan_id"] in at]
-+        names = seen or [p["name"] for p in plans]
-+        return f". {'The plans it was seen at' if seen else 'The plans of this payer'}: {_three(names)}" if names else ""
-+
-+    def new_plan_rule(self) -> None:
-+        """NEW_PLAN: a plan whose first payment is of the last three months, as the insurer map has them (insurer_moves; none under 11 patients, and
-+        none where the file goes back less than a year). Told once: its key stays when its price list or its name changes."""
-+        from . import insurer_map
-+        try:
-+            plans = self.conn.execute("""SELECT p.plan_key, p.name, p.insurer, p.patients, n.first_month, n.was_patients, n.insurer_new, w.name was
-+                                         FROM imap_new_plans n JOIN imap_plans p ON p.plan_id = n.plan_id
-+                                         LEFT JOIN imap_plans w ON w.plan_id = n.was_plan_id""").fetchall() if self._map() else []
-+            until = (insurer_map.info(self.conn)["months"] or {}).get("to") if plans else None
-+        except sqlite3.Error as exc:            # (the other alerts stand; this one is as it was left once the tables can be read)
-+            from . import runlog
-+            runlog.caught(exc, "alerts:new_plans")
-+            return
-+        for p in plans:
-+            before = f"{p['was_patients']} of them were on {p['was']} before, so it may be that plan under a new name" if p["was"] else \
-+                f"Nothing from {p['insurer']} is on file before that month" if p["insurer_new"] else "It may be a plan you know under a new name"
-+            self._raise("NEW_PLAN", "info", f"New plan: {p['name']}. Its first payment came in {_month(p['first_month'])}, and {p['patients']} patients were "
-+                        f"on it by the end of {_month(until)}. {before}",
-+                        {"note": "If you know it, give it that name on the Insurers page. If you have a contract with it, check what it pays there.",
-+                         "mail": p["plan_key"]}, p["insurer"], None, None, None, None, p["patients"], None, key=(p["plan_key"],))
- 
-     def new_code_rule(self) -> None:
-         seen: dict[tuple, list] = {}
-@@ -741,7 +840,8 @@
-             self.ramp_rules()
-             self.rising_rule()
-             self.provider_rule()
--            self.rate_cut_rule()
-+            self.rate_rule()
-+            self.new_plan_rule()
-             self.new_code_rule()
-             self.deadline_rule()
-             self.swing_rule()
-@@ -801,7 +901,12 @@
-         new_ids = []
-         for aid, a in self.active.items():
-             prev = existing.get(aid)
--            if prev and prev["status"] != "cleared":
-+            # news that was told before its alert ended: it stands again as it was left, mailed or not, acknowledged or not
-+            back = prev and prev["status"] == "cleared" and a["kind"] in ONCE and mail_token(prev["detail"]) == mail_token(a["detail"]) is not None
-+            if back:
-+                new_ids.append(aid)             # (it is on the list again, so the serverless site has to make its copy again)
-+                self.conn.execute("UPDATE alerts SET status = CASE WHEN acknowledged_at IS NULL THEN 'new' ELSE 'acknowledged' END WHERE alert_id = ?", (aid,))
-+            if prev and (prev["status"] != "cleared" or back):
-                 # an alert that names lines its mail did not (the weekly self-audit's, rerun mid-week: its 'mail' figure
-                 # changed) is new again, so it is mailed again; otherwise it stands as it was mailed and acknowledged
-                 again = ", status='new', notified_at=NULL, acknowledged_at=NULL" if _mail_again(prev.get("detail"), a["detail"]) else ""
-diff --git a/remitwatch/ask_status.py b/remitwatch/ask_status.py
-index 2e36db6aaccaf09580a90652a3d4b4ffeab03958..504948784622414d82b6b0c27caff62d91703f4d 100644
---- a/remitwatch/ask_status.py
-+++ b/remitwatch/ask_status.py
-@@ -677,7 +677,8 @@
- # each kind's chip on the Alerts page (static/features.js ALERT_KIND; kept equal to it by the test); a kind it does not name
- # is shown by its code, as the page shows it
- ALERT_KIND = {"RAMP": "Ramping up", "RISING": "Climbing", "RESUMED": "Started again", "NEW_BEHAVIOR": "New behavior",
--              "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "NEW_REASON_CODE": "New reason code",
-+              "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "RATE_RISE": "Rate rise",
-+              "NEW_PLAN": "New plan", "NEW_REASON_CODE": "New reason code",
-               "DEADLINE": "Deadlines", "STALE_FEED": "Feed stopped", "SWING": "Big change in one run"}
- ALERT_STATUS = ("active", "new", "cleared", "all")
- # what the Alerts page says of its alerts (static/features.js alertsTab; kept equal to it by the test)
-diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
-index 89c879c170e4c492488621c87082b422b251aed6..0383d0d5df4501aa4d3634d25b54016bb09fb268 100644
---- a/remitwatch/static/features.js
-+++ b/remitwatch/static/features.js
-@@ -55,8 +55,8 @@
- }
- 
- // ---------------------------------------------------------------- alerts
--const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut',
--  NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
-+const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut', RATE_RISE:'Rate rise',
-+  NEW_PLAN:'New plan', NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
- async function alertsTab(v){
-   const show = state.filt.alertShow || 'active';
-   const res = await api('/api/alerts?status='+show);
+     def new_plan_rule(self) -> None:
+         """NEW_PLAN: a plan whose first payment is of the last three months, as the insurer map has them (insurer_moves; none under 11 patients, and
 diff --git a/tests/test_price_alerts.py b/tests/test_price_alerts.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..5bebe785b98d849384ed7be92d0f388689f4f962
---- /dev/null
+index 5bebe785b98d849384ed7be92d0f388689f4f962..3241fdc6155188ace646352f119caa0a0a79af0e 100644
+--- a/tests/test_price_alerts.py
 +++ b/tests/test_price_alerts.py
-@@ -0,0 +1,363 @@
-+"""The alerts of a price (remitwatch/alerts.py): RATE_CUT and RATE_RISE, one rule both ways, and NEW_PLAN. What each says, which plans it names
-+where the insurer map is on file, and that no change is ever told twice: not on the next run, not after the alert ended and came back.
-+
-+Everything is invented. What runs on a store runs on both kinds: the server's file and the image held in memory."""
-+from __future__ import annotations
-+
-+import json
-+import os
-+import sys
-+from datetime import date, timedelta
-+
-+import pytest
-+
-+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-+
-+from remitwatch import actions, alerts, insurer_names, report, runlog, runtime  # noqa: E402
-+from remitwatch.detect import ensure_schema  # noqa: E402
-+from remitwatch.store import Store  # noqa: E402
-+from tests import imap_world as world  # noqa: E402
-+
-+ANTHEM, NEWEST = "Anthem / BCBS", "2026-10-09"
-+KINDS = ("RATE_CUT", "RATE_RISE", "NEW_PLAN")
-+CUT = ("Anthem / BCBS cut its usual allowed amount on 1 code by 10% from about Aug 17, 2026 (99213 $72.00 to $65.00), roughly $617 a year at current "
-+       "volume")
-+
-+
-+@pytest.fixture(params=["file", "compact"])
-+def store(request, tmp_path, monkeypatch):
-+    monkeypatch.delenv("REMITWATCH_MODE", raising=False)
-+    st = Store(str(tmp_path / "a.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
-+    ensure_schema(st.conn)
-+    reaches(st.conn, NEWEST)
-+    yield st
-+    st.close()
-+
-+
-+@pytest.fixture
-+def conn(store):
-+    return store.conn
-+
-+
-+def reaches(conn, day: str) -> None:
-+    """The day of the newest remittance on file."""
-+    conn.execute("INSERT OR REPLACE INTO transactions (transaction_key, payment_date, superseded) VALUES ('t1', ?, 0)", (day,))
-+    conn.execute("INSERT OR REPLACE INTO files (sha256, kind, ingested_at) VALUES ('f1', '835', ?)", (day + "T00:00:00+00:00",))
-+    conn.commit()
-+
-+
-+def paid(conn, first: str, n: int, cents: int, code: str = "99213", payer: str = ANTHEM, every: int = 3, kind: str = "commercial", tier: str = "physician") -> None:
-+    """`n` clean payments at one allowed amount, one each `every` days from a day on."""
-+    for k in range(n):
-+        day = (date.fromisoformat(first) + timedelta(days=every * k)).isoformat()
-+        conn.execute("INSERT INTO rate_points VALUES (?,?,?,?,?,'office',?,1) ON CONFLICT DO UPDATE SET n = n + 1", (day, payer, kind, code, tier, cents))
-+    conn.commit()
-+
-+
-+def run(conn, today: str = "2026-10-10") -> dict:
-+    return alerts.run_alerts(conn, today=today)
-+
-+
-+def rows(conn, kind: str | None = None) -> list[dict]:
-+    """The alerts of a price on file, whatever became of them."""
-+    conn.row_factory = None
-+    cur = conn.execute(f"SELECT * FROM alerts WHERE kind IN ({','.join('?' * len(KINDS))}) ORDER BY kind, payer_group", KINDS)
-+    names = [d[0] for d in cur.description]
-+    return [r | {"detail": json.loads(r["detail"])} for r in (dict(zip(names, x)) for x in cur.fetchall()) if kind in (None, r["kind"])]
-+
-+
-+def one(conn, kind: str = "RATE_CUT") -> dict:
-+    (row,) = rows(conn, kind)
-+    return row
-+
-+
-+def cut_in_august(conn) -> None:
-+    """40 payments at $72.00, one each three days until August 14, then 18 at $65.00 from August 17: 7 dollars less on 58 payments of 240 days."""
-+    paid(conn, "2026-04-19", 40, 7200)
-+    paid(conn, "2026-08-17", 18, 6500)
-+
-+
-+# ------------------------------------------------------------------------------------------------------------------- one rule, both ways
-+def test_a_cut_says_what_it_did_and_since_when(conn):
-+    """The last 60 days begin on August 11, so two of the 20 payments in them are at the old amount. 58 payments in 240 days, $7.00 less each."""
-+    cut_in_august(conn)
-+    run(conn)
-+    a = one(conn)
-+    assert (a["title"], a["severity"], a["status"], a["payer_group"], a["family"]) == (CUT, "medium", "new", ANTHEM, "rate")
-+    assert (a["n_recent"], a["cents_recent"], a["detail"]["since"]) == (20, 700 * 58 * 365 // 240, "2026-08-17")
-+    assert a["detail"]["note"] == "No contract change explains this unless the payer sent notice; ask for the fee schedule in effect."
-+    assert [x["kind"] for x in alerts.pending_notifications(conn) if x["kind"] in KINDS] == ["RATE_CUT"]
-+
-+
-+def test_a_rise_is_for_information_and_asks_for_a_look_at_the_charge(store, conn):
-+    paid(conn, "2026-04-19", 40, 7200)
-+    paid(conn, "2026-08-17", 18, 8000)
-+    run(conn)
-+    a = one(conn, "RATE_RISE")
-+    assert (a["title"], a["severity"]) == ("Anthem / BCBS raised its usual allowed amount on 1 code by 11% from about Aug 17, 2026 (99213 $72.00 to $80.00), "
-+                                           "roughly $706 a year more at current volume", "info")
-+    assert a["detail"]["note"] == alerts.CHECK_CHARGE and "your own charge" in alerts.CHECK_CHARGE and rows(conn, "RATE_CUT") == []
-+    # nobody is mailed for it at once; it is in the weekly mail with the others
-+    assert [x for x in alerts.pending_notifications(conn) if x["kind"] in KINDS] == []
-+    assert f"- [info] {a['title']}" in report.build_report(store)
-+
-+
-+@pytest.mark.parametrize("now", [5000, 9400])
-+@pytest.mark.parametrize("before, after, more, told", [
-+    (40, 18, 0, True), (30, 18, 0, True), (29, 18, 0, False),               # 30 payments before...
-+    (40, 12, 0, True), (40, 11, 0, False),                                   # ...and 12 since
-+    (40, 12, 12, True), (40, 12, 13, False)])                                # half of them at one amount
-+def test_what_a_change_rests_on_is_the_same_both_ways(conn, now, before, after, more, told):
-+    paid(conn, "2026-03-01", before, 7200)
-+    paid(conn, "2026-08-20", after, now)
-+    for k in range(more):
-+        paid(conn, "2026-09-01", 1, 6000 + 7 * k)
-+    run(conn)
-+    assert [r["kind"] for r in rows(conn)] == ([] if not told else ["RATE_CUT" if now < 7200 else "RATE_RISE"])
-+
-+
-+@pytest.mark.parametrize("was, now, told", [(10000, 9800, False), (10000, 9799, True), (10000, 10200, False), (10000, 10201, True)])
-+def test_more_than_two_percent_both_ways(conn, was, now, told):
-+    paid(conn, "2026-03-01", 150, was, every=1)
-+    paid(conn, "2026-08-11", 60, now, every=1)
-+    run(conn)
-+    assert len(rows(conn)) == told
-+
-+
-+@pytest.mark.parametrize("now, told", [(1900, True), (1910, False), (2100, True), (2090, False)])
-+def test_two_hundred_and_fifty_dollars_a_year_both_ways(conn, now, told):
-+    """164 payments in 240 days: a dollar each is $249.42 a year... with one payment more, $250.94."""
-+    paid(conn, "2026-03-01", 110, 2000, every=1)
-+    paid(conn, "2026-08-11", 55, now, every=1)
-+    run(conn)
-+    assert 100 * 165 * 365 // 240 == 25093 and len(rows(conn)) == told
-+
-+
-+def test_one_alert_a_payer_and_way(conn):
-+    """Two codes down and one up at one payer, one up at another: three alerts, and the codes that moved most in dollars first."""
-+    cut_in_august(conn)
-+    for code, was, now in (("99214", 11000, 9900), ("11102", 9000, 10800)):
-+        paid(conn, "2026-04-19", 40, was, code)
-+        paid(conn, "2026-08-17", 18, now, code)
-+    paid(conn, "2026-04-19", 40, 7000, payer="Cigna")
-+    paid(conn, "2026-08-17", 18, 7700, payer="Cigna")
-+    run(conn)
-+    assert [(r["kind"], r["payer_group"], [c["code"] for c in r["detail"]["codes"]]) for r in rows(conn)] == [
-+        ("RATE_CUT", ANTHEM, ["99214", "99213"]), ("RATE_RISE", ANTHEM, ["11102"]), ("RATE_RISE", "Cigna", ["99213"])]
-+    assert "on 2 codes by 10% from about Aug 17, 2026 (99214 $110.00 to $99.00; 99213 $72.00 to $65.00)" in one(conn)["title"]
-+
-+
-+@pytest.mark.parametrize("now, kind", [(6500, "RATE_CUT"), (8000, "RATE_RISE")])
-+def test_january_at_a_payer_that_goes_by_medicares_fees(conn, now, kind):
-+    reaches(conn, "2027-03-05")
-+    paid(conn, "2026-08-01", 50, 7200, payer="UHC Medicare Advantage", kind="medicare_advantage")
-+    paid(conn, "2027-01-08", 18, now, payer="UHC Medicare Advantage", kind="medicare_advantage")
-+    run(conn, "2027-03-06")
-+    a = one(conn, kind)
-+    assert a["severity"] == "info" and a["detail"]["note"].startswith("January changes at Medicare-based payers usually follow the fee schedule update.")
-+    assert (alerts.CHECK_CHARGE in a["detail"]["note"]) == (kind == "RATE_RISE")
-+
-+
-+# ------------------------------------------------------------------------------------------------------------------- never the same change twice
-+def test_the_day_it_began_stays_while_the_windows_move_on(conn):
-+    """Six weeks later the last 60 days begin on September 21. The change is still of August 17."""
-+    cut_in_august(conn)
-+    run(conn)
-+    paid(conn, "2026-10-10", 14, 6500)
-+    reaches(conn, "2026-11-20")
-+    run(conn, "2026-11-21")
-+    a = one(conn)
-+    assert a["detail"]["since"] == "2026-08-17" and "from about Aug 17, 2026" in a["title"] and a["window_end"] == "2026-11-20"
-+
-+
-+def test_the_first_day_of_a_change_that_is_not_clean(conn):
-+    """One payment in five of those since is still at the old amount, more than a price that moved leaves behind: the first one of the last 60 days."""
-+    paid(conn, "2026-04-19", 38, 7200)
-+    paid(conn, "2026-08-12", 18, 6500)
-+    paid(conn, "2026-08-13", 5, 7200, every=9)
-+    run(conn)
-+    assert one(conn)["detail"]["since"] == "2026-08-12"
-+
-+
-+def test_the_same_run_twice_makes_no_second_alert(conn):
-+    cut_in_august(conn)
-+    assert run(conn)["new"] == 1
-+    alerts_before = one(conn)
-+    assert run(conn)["new"] == 0 and one(conn) | {"last_seen": 0} == alerts_before | {"last_seen": 0}
-+    actions.apply_alert_ack(conn, alerts_before["alert_id"])
-+    run(conn)
-+    assert one(conn)["status"] == "acknowledged"
-+
-+
-+def told_and_ended(conn) -> dict:
-+    """The August cut, mailed; then a day on which the payments of spring cannot be read, and the alert ends."""
-+    cut_in_august(conn)
-+    run(conn)
-+    conn.execute("UPDATE alerts SET notified_at = '2026-10-10T12:00:00+00:00'")
-+    was = one(conn)
-+    conn.execute("CREATE TEMP TABLE aside AS SELECT * FROM rate_points WHERE day < '2026-07-01'")
-+    conn.execute("DELETE FROM rate_points WHERE day < '2026-07-01'")
-+    conn.commit()
-+    assert run(conn)["cleared"] == 1 and one(conn)["status"] == "cleared"
-+    conn.execute("INSERT INTO rate_points SELECT * FROM aside")
-+    conn.commit()
-+    return was
-+
-+
-+@pytest.mark.parametrize("acknowledged", [False, True])
-+def test_an_alert_that_ends_and_comes_back_is_no_news(conn, acknowledged):
-+    was = told_and_ended(conn)
-+    if acknowledged:
-+        conn.execute("UPDATE alerts SET acknowledged_at = '2026-10-10T13:00:00+00:00'")
-+    got = run(conn)
-+    a = one(conn)
-+    assert a["status"] == ("acknowledged" if acknowledged else "new") and (a["first_seen"], a["notified_at"]) == (was["first_seen"], was["notified_at"])
-+    assert got["new"] == 1 and [x for x in alerts.pending_notifications(conn) if x["kind"] in KINDS] == []       # (on the list again, and nobody is mailed)
-+
-+
-+def test_an_alert_that_comes_back_with_another_change_is_news(conn):
-+    told_and_ended(conn)
-+    conn.execute("UPDATE alerts SET acknowledged_at = '2026-10-10T13:00:00+00:00'")
-+    paid(conn, "2026-04-19", 40, 11000, "99214")
-+    paid(conn, "2026-08-17", 18, 9900, "99214")
-+    run(conn)
-+    a = one(conn)
-+    assert (a["status"], a["acknowledged_at"], a["notified_at"]) == ("new", None, None) and "on 2 codes" in a["title"]
-+
-+
-+def test_a_second_change_under_a_standing_alert_is_news_once(conn):
-+    """The payer cuts another code while the first alert still stands, acknowledged: it is new again, once. A code that drops out is no news."""
-+    cut_in_august(conn)
-+    paid(conn, "2026-04-19", 40, 11000, "99214")
-+    run(conn)
-+    actions.apply_alert_ack(conn, one(conn)["alert_id"])
-+    conn.execute("UPDATE alerts SET notified_at = '2026-10-10T12:00:00+00:00'")
-+    paid(conn, "2026-08-17", 18, 9900, "99214")
-+    run(conn)
-+    assert (one(conn)["status"], one(conn)["notified_at"]) == ("new", None) and "on 2 codes" in one(conn)["title"]
-+    actions.apply_alert_ack(conn, one(conn)["alert_id"])
-+    conn.execute("DELETE FROM rate_points WHERE code = '99214'")
-+    run(conn)
-+    assert one(conn)["status"] == "acknowledged" and "on 1 code" in one(conn)["title"]
-+
-+
-+def test_the_same_cut_a_second_time_is_news(conn):
-+    """$65.00 from August, $72.00 again from October 20, and $65.00 once more from January: two cuts to one amount."""
-+    was = told_and_ended(conn)
-+    paid(conn, "2026-10-20", 25, 7200)
-+    reaches(conn, "2027-01-04")
-+    run(conn, "2027-01-05")
-+    assert one(conn)["status"] == "cleared"
-+    paid(conn, "2027-01-05", 20, 6500)
-+    reaches(conn, "2027-03-05")
-+    run(conn, "2027-03-06")
-+    a = one(conn)
-+    assert a["status"] == "new" and a["notified_at"] is None and a["first_seen"] >= was["first_seen"] and a["detail"]["since"] == "2027-01-05"
-+    assert [t["since"] for t in a["detail"]["told"]] == ["2026-08-17", "2027-01-05"]
-+
-+
-+def test_an_alert_of_an_older_build_stands_as_it_was(conn):
-+    """Its detail does not say what it told: no reason to mail it again when the rules change."""
-+    cut_in_august(conn)
-+    run(conn)
-+    old = one(conn)["detail"]
-+    del old["mail"], old["told"]
-+    conn.execute("UPDATE alerts SET detail = ?, status = 'acknowledged', notified_at = '2026-10-10T12:00:00+00:00'", (json.dumps(old),))
-+    run(conn)
-+    assert (one(conn)["status"], one(conn)["notified_at"] is None) == ("acknowledged", False) and one(conn)["detail"]["mail"]
-+
-+
-+# ------------------------------------------------------------------------------------------------------- with the insurer map on file
-+@pytest.fixture
-+def practice(conn, monkeypatch):
-+    """The invented practice's map (tests/imap_world.py) beside payments of its payers: Humana's 11102 at $80.00 and now $72.00, which the map saw at one
-+    plan; Aetna's 99214 at $95.00 and now $100.00, seen at two of its three; Aetna's 99213 at $90.00 and now $76.00, seen at none."""
-+    world.write_rows(conn)
-+    for payer, code, was, now in (("Humana", "11102", 8000, 7200), ("Aetna", "99214", 9500, 10000), ("Aetna", "99213", 9000, 7600)):
-+        paid(conn, "2026-04-19", 40, was, code, payer)
-+        paid(conn, "2026-08-17", 18, now, code, payer)
-+    return conn
-+
-+
-+MAPLE, BIRCH, CEDAR = (f"Aetna commercial PPO ({name} PPO)" for name in ("MAPLE", "BIRCH", "CEDAR"))
-+
-+
-+def said(conn) -> dict:
-+    """{(kind, payer): what an alert's title says after the dollars}."""
-+    alerts.AlertEngine(conn, today="2026-10-10", asof=NEWEST).run()
-+    return {(r["kind"], r["payer_group"]): r["title"].partition("current volume")[2] for r in rows(conn)}
-+
-+
-+def test_the_plans_a_change_was_seen_at_are_named(practice):
-+    assert said(practice) == {("RATE_CUT", "Humana"): ". The plans it was seen at: Humana commercial PPO",
-+                              ("RATE_RISE", "Aetna"): f". The plans it was seen at: {MAPLE} and {BIRCH}",
-+                              ("RATE_CUT", "Aetna"): f". The plans of this payer: {MAPLE}, {CEDAR} and {BIRCH}"}
-+
-+
-+def test_three_plans_at_most_and_how_many_more(practice):
-+    for k in range(2):
-+        practice.execute("INSERT INTO imap_plans (plan_id, name, short_name, list_id, fold) SELECT ?, ?, short_name, list_id, '' FROM imap_plans WHERE name = ?",
-+                         (f"{k:012d}", f"Aetna commercial PPO (#{k})", MAPLE))
-+    insurer_names.ensure_schema(practice)
-+    practice.execute("INSERT INTO plan_names SELECT plan_key, 'Our own word', 'x', 'x' FROM imap_plans WHERE name = ?", (MAPLE,))
-+    assert said(practice)["RATE_CUT", "Aetna"] == f". The plans of this payer: {MAPLE}, {CEDAR}, {BIRCH} and 2 more"
-+    assert not any("Our own word" in r["title"] + json.dumps(r["detail"]) for r in rows(practice))         # (an alert is mailed)
-+
-+
-+def test_a_change_of_another_amount_or_way_is_not_the_plans(practice):
-+    """The map saw Humana's 11102 at $72.00. Where the payments of the last weeks say another amount, that is not what was seen at the plan."""
-+    practice.execute("UPDATE imap_moves SET now_cents = 7300 WHERE inside = 1")
-+    practice.execute("UPDATE imap_moves SET before_cents = 10500 WHERE inside = 0")         # (a fall to $100.00, and the payments say a rise)
+@@ -289,9 +289,9 @@
+ 
+ 
+ def test_the_plans_a_change_was_seen_at_are_named(practice):
+-    assert said(practice) == {("RATE_CUT", "Humana"): ". The plans it was seen at: Humana commercial PPO",
+-                              ("RATE_RISE", "Aetna"): f". The plans it was seen at: {MAPLE} and {BIRCH}",
+-                              ("RATE_CUT", "Aetna"): f". The plans of this payer: {MAPLE}, {CEDAR} and {BIRCH}"}
++    assert said(practice) == {("RATE_CUT", "Humana"): ". Seen at the plan Humana commercial PPO",
++                              ("RATE_RISE", "Aetna"): f". Seen at the plans {MAPLE} and {BIRCH}",
++                              ("RATE_CUT", "Aetna"): f". Plans of this payer: {MAPLE}, {CEDAR} and {BIRCH}"}
+ 
+ 
+ def test_three_plans_at_most_and_how_many_more(practice):
+@@ -300,7 +300,7 @@
+                          (f"{k:012d}", f"Aetna commercial PPO (#{k})", MAPLE))
+     insurer_names.ensure_schema(practice)
+     practice.execute("INSERT INTO plan_names SELECT plan_key, 'Our own word', 'x', 'x' FROM imap_plans WHERE name = ?", (MAPLE,))
+-    assert said(practice)["RATE_CUT", "Aetna"] == f". The plans of this payer: {MAPLE}, {CEDAR}, {BIRCH} and 2 more"
++    assert said(practice)["RATE_CUT", "Aetna"] == f". Plans of this payer: {MAPLE}, {CEDAR}, {BIRCH} and 2 more"
+     assert not any("Our own word" in r["title"] + json.dumps(r["detail"]) for r in rows(practice))         # (an alert is mailed)
+ 
+ 
+@@ -309,7 +309,16 @@
+     practice.execute("UPDATE imap_moves SET now_cents = 7300 WHERE inside = 1")
+     practice.execute("UPDATE imap_moves SET before_cents = 10500 WHERE inside = 0")         # (a fall to $100.00, and the payments say a rise)
+     got = said(practice)
+-    assert got["RATE_CUT", "Humana"].startswith(". The plans of this payer: ") and got["RATE_RISE", "Aetna"].startswith(". The plans of this payer: ")
++    assert got["RATE_CUT", "Humana"] == ". Plan of this payer: Humana commercial PPO" and got["RATE_RISE", "Aetna"].startswith(". Plans of this payer: ")
++
++
++def test_a_label_is_no_name(practice):
++    """Two of Aetna's plans have a '#' label for a name: one name stands for both, and it is the words without the label."""
++    practice.execute("UPDATE imap_plans SET name = 'Aetna commercial PPO (#7)' WHERE name = ?", (CEDAR,))
++    practice.execute("UPDATE imap_plans SET name = 'Aetna commercial PPO (#8)' WHERE name = ?", (BIRCH,))
 +    got = said(practice)
-+    assert got["RATE_CUT", "Humana"].startswith(". The plans of this payer: ") and got["RATE_RISE", "Aetna"].startswith(". The plans of this payer: ")
-+
-+
-+def test_the_serverless_site_names_no_plan(practice, monkeypatch):
-+    monkeypatch.setattr(runtime, "serverless", lambda: True)
-+    new_plan(practice)
-+    assert set(said(practice).values()) == {""} and rows(practice, "NEW_PLAN") == []
-+
-+
-+def test_a_map_that_cannot_be_read_costs_an_alert_its_names_alone(practice, monkeypatch):
-+    seen = []
-+    monkeypatch.setattr(runlog, "caught", lambda exc, step, **kw: seen.append((type(exc).__name__, step)))
-+    practice.execute("ALTER TABLE imap_lists RENAME COLUMN base TO something")
-+    assert set(said(practice).values()) == {""} and set(seen) == {("OperationalError", "alerts:plans")}
-+
-+
-+# -------------------------------------------------------------------------------------------------------------------------- plans that are new
-+def new_plan(conn, name: str = CEDAR, was: str | None = BIRCH, insurer_new: int = 0) -> None:
-+    ids = {r[1]: r[0] for r in conn.execute("SELECT plan_id, name FROM imap_plans").fetchall()}
-+    conn.execute("INSERT INTO imap_new_plans VALUES (?, '2026-10', ?, ?, ?)", (ids[name], ids.get(was), 12 if was else None, insurer_new))
-+    conn.commit()
-+
-+
-+def test_a_new_plan_is_told_once(practice):
-+    new_plan(practice)
-+    said(practice)
-+    a = one(practice, "NEW_PLAN")
-+    assert (a["title"], a["severity"], a["payer_group"], a["n_recent"]) == (
-+        f"New plan: {CEDAR}. Its first payment came in Oct 2026, and 20 patients were on it by the end of Nov 2026. 12 of them were on {BIRCH} before, so it "
-+        "may be that plan under a new name", "info", "Aetna", 20)
-+    assert [x for x in alerts.pending_notifications(practice) if x["kind"] == "NEW_PLAN"] == []
-+    actions.apply_alert_ack(practice, a["alert_id"])
-+    said(practice)
-+    assert one(practice, "NEW_PLAN")["status"] == "acknowledged"
-+    # one build that could not make the table, and the next that could
-+    practice.execute("DELETE FROM imap_new_plans")
-+    said(practice)
-+    assert one(practice, "NEW_PLAN")["status"] == "cleared"
-+    new_plan(practice)
-+    said(practice)
-+    assert one(practice, "NEW_PLAN")["status"] == "acknowledged"
-+
-+
-+@pytest.mark.parametrize("insurer_new, words", [(0, "It may be a plan you know under a new name"), (1, "Nothing from Humana is on file before that month")])
-+def test_what_is_known_of_a_new_plan(practice, insurer_new, words):
-+    new_plan(practice, "Humana commercial PPO", None, insurer_new)
-+    said(practice)
-+    assert one(practice, "NEW_PLAN")["title"].endswith("22 patients were on it by the end of Nov 2026. " + words)
-+
-+
-+if __name__ == "__main__":
-+    sys.exit(pytest.main([__file__, "-q"]))
++    assert got["RATE_CUT", "Aetna"] == f". Plans of this payer: {MAPLE} and Aetna commercial PPO"
++    assert got["RATE_RISE", "Aetna"] == f". Seen at the plans {MAPLE} and Aetna commercial PPO"
+ 
+ 
+ def test_the_serverless_site_names_no_plan(practice, monkeypatch):
