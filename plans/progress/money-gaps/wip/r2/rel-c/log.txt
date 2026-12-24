@@ -1,3 +1,218 @@
+3fe69af67628a3d363a11187f6adf57bd8a97449 ba96142d8c73aa5a0a869ff986fc6b3e676f8d88 ed3a293610390f76686954e6650997ab1ff661f3
+Joined: c-fix-k [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ba96142d8c73aa5a0a869ff986fc6b3e676f8d88 0a27792c4cd653833f8de998dc352caca9906f56 6d44a6e1ae944348c6e1c6f4c1a3a8a505fa2d33
+Joined: c-fix-x [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0a27792c4cd653833f8de998dc352caca9906f56 582853c7d7cc255b778a9cdf7479cc6fb5427fc4 29aeb4c31c0a940a8d0f174811ec8ac17d04a7b4
+Joined: c-fix-k (the guides of a file of fees, Ask's word for it) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ed3a293610390f76686954e6650997ab1ff661f3 29aeb4c31c0a940a8d0f174811ec8ac17d04a7b4
+Asked of one plan, Ask says what Medicare's fee did at that plan beside its price that moved [skip ci]
+
+A row of the page can stand for several plans of a price list, and Medicare's own fee is another one where a plan's patients are
+seen in another state. Ask gave each of them the first plan's. A test also holds two changes of one price in one month to be told
+as one, as the page has it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6d44a6e1ae944348c6e1c6f4c1a3a8a505fa2d33 369a0de94d121299f84a4d4c770c351e736b067e 448bf2779ce8a0b5d6dd9b8cee6a1b64c30bb58d
+Joined: rel-c at 448bf277 (a price list that moved, and the plans with no payment before) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+582853c7d7cc255b778a9cdf7479cc6fb5427fc4 b14bc13ba388dc2cdd3f2c55d4992de4cf918c8d 986c62240ece0ac3127a5caab1b5ef46b37fef30
+Joined: c-fix-r [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b14bc13ba388dc2cdd3f2c55d4992de4cf918c8d dee720d85f55cd4a534decfac69e495a853b1cea 57d34e6232cce3b6ccbf1d8a05e1367a2d6c6a67
+Joined: c-fix-c [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dee720d85f55cd4a534decfac69e495a853b1cea 448bf2779ce8a0b5d6dd9b8cee6a1b64c30bb58d 369a0de94d121299f84a4d4c770c351e736b067e
+Joined: c-fix-x [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+448bf2779ce8a0b5d6dd9b8cee6a1b64c30bb58d 24632637af953715e5c37597ce2c81697265d3a6
+Price changes: about half is 45 to 55 percent, a plan that began to pay after its list moved is told none, the fewer cuts win [skip ci]
+
+An independent recount of the map proved three errors in it, none ever live:
+- a real cut to 42 or 58 percent of a price was never told. Now only 45 to 55 percent is taken for half, and 40 to 60 where most payments
+  at the lower price stand beside another procedure of the day;
+- a plan whose first payments came after its price list moved was told a step in January. It is told the list's change if it was paid the
+  list's price before, and none if it was never paid;
+- the payments behind a plan's own change were counted past the next change, and of two cuts of a year that cost the same the one with more
+  changes could win.
+Ask goes by the page's own rule for what moved as Medicare's fee did.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+29aeb4c31c0a940a8d0f174811ec8ac17d04a7b4 f18903c3b5831c59f1a04015747cececccb9d0d2 24632637af953715e5c37597ce2c81697265d3a6
+Merge branch 'rel-c' into c-fix-k [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+986c62240ece0ac3127a5caab1b5ef46b37fef30 0ef66cd74ed5522fbd0692ca6604a30ec35792cc
+A drug's fee under a dollar keeps its parts of a cent, and a line of several units is compared as a whole [skip ci]
+
+C14: a fee of $0.144 was kept as $0.14, so four units paid at $0.58, to the cent as agreed, counted as over the contract. A fee under a dollar
+is kept with four decimals of a dollar, the line is rounded to the cent once, and only then divided by its units, as the map keeps a payment.
+An insurer that rounds the fee of one unit first is as agreed too. Answers and pages stay in whole cents.
+
+No new column: contract_fees.cents may hold 14.4 now (its type says NUMERIC; no contract is on file anywhere yet).
+
+This one commit is whole on purpose. Besides the reader it changes, in the half of the file that another fixer has, Contract.fee, fee_for, judge,
+second (types alone), Tally.add, Book._held and _word (types alone), Book.fee_now and read_answer.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f18903c3b5831c59f1a04015747cececccb9d0d2 2fdd62c42cb8d4061cc4de35fe09acc146215cdd
+The guides say how a file of fees is read now, table by table, and when the page asks which column holds the fee [skip ci]
+
+Every reason a row is left out for is in docs/TROUBLESHOOTING.md, and a test holds the list to the reader's. Also as the code has it
+now: which changes of a price the table keeps and which are told, a clinician's payments held to the price of their own days, what
+is no other procedure of the day (a refused one, the surgery center's own bill), two of one procedure on one line, and two people
+who name one plan at once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+57d34e6232cce3b6ccbf1d8a05e1367a2d6c6a67 6b98d933af7d0c4ea3fdc164dbad0afb5ba8871f
+Tests that see a plan's name lost by its key, and the password box taken by late averages [skip ci]
+
+A plan's own name is held to it over real builds of the map: when its prices come to be read apart from its payer's list,
+and for two employers' plans that only their prices tell apart. And averages that come while the owner's password is
+typed leave the box, its words and the place in them as they are, on Insurers and by the address #rates.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+369a0de94d121299f84a4d4c770c351e736b067e f3c3a6219ac574debe41dd607aebb8835483b860 24632637af953715e5c37597ce2c81697265d3a6
+Joined: rel-c (the month in which a plan went with its list, on the list of moves) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+24632637af953715e5c37597ce2c81697265d3a6 9c19f7e43857c23821b2c74b594f9f188151252c 5fbfab1fe76aceaeb42fae47a0e5f8d869ddb05a
+Joined: c-fix-m (its test of a price list that moved for doctors and nurse practitioners) [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2fdd62c42cb8d4061cc4de35fe09acc146215cdd 64396b462c0dddee4c4f8d08e23cb614eebfe6ac 9c19f7e43857c23821b2c74b594f9f188151252c
+Merge branch 'rel-c' into c-fix-k [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+64396b462c0dddee4c4f8d08e23cb614eebfe6ac 56034989f069c442a1b1ed4cfcd1322f5eef4ea2
+Ask tells the prices that moved again: each plan's change stands where the page's own rule puts it [skip ci]
+
+The page's reader sorts a change by a new rule (what Medicare's change makes of the price before), and the function Ask called
+for it is gone: every question about prices that moved failed. Ask now sorts a plan's change by that same rule, so a plan whose
+Medicare fee went down too, but not by enough, is told with the cuts it belongs to. The page's sentence says "about the same
+percent" now, and so do Ask and the guide.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9c19f7e43857c23821b2c74b594f9f188151252c 509db57cb77d947226a73f498b87b1005caee310 0ef66cd74ed5522fbd0692ca6604a30ec35792cc
+Joined: c-fix-r [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+509db57cb77d947226a73f498b87b1005caee310 09bc99a564e586fb30a5a76f216238fff6d52095 6b98d933af7d0c4ea3fdc164dbad0afb5ba8871f
+Joined: c-fix-c [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0ef66cd74ed5522fbd0692ca6604a30ec35792cc 0df7cdbf0123973412fc6dcc7221eb2ff355c973 09bc99a564e586fb30a5a76f216238fff6d52095
+Joined: rel-c, with this branch's reader of fee schedules whole [skip ci]
+
+The reader (contracts.py from SEEN to the class Contract) is this branch's, which holds what the earlier commit on the pasted list of the page's
+example did. The rest of the file is rel-c's.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6b98d933af7d0c4ea3fdc164dbad0afb5ba8871f ab98ffc9db930ce970a70765b83be1d79646d12e
+The averages opened by their address keep the plan that was open behind them [skip ci]
+
+#rates typed, or a bookmark of it, while a plan is open on Insurers is a step in from that plan: the page's own way back
+and the browser's Back lead to it at the first press, where it was. The step the browser makes by itself is the only one,
+the first view of the page has its mark in the browser's history too, and an item's panel leaves that mark as it is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+56034989f069c442a1b1ed4cfcd1322f5eef4ea2 e0dbfe4c367e7287aedc3b2bdebacf0614d37579 09bc99a564e586fb30a5a76f216238fff6d52095
+Merge branch 'rel-c' into c-fix-k [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e0dbfe4c367e7287aedc3b2bdebacf0614d37579 0ffae5e37dc8566c966ca16faeb3abc1fdc47cb5
+Ask says where all a clinician was paid for a code was about half, as a second procedure of the day is [skip ci]
+
+The page of who is paid what marks no such payment as under the plan's price now. Ask gave the amount without a word, and
+its file wrote "under" beside it. Both say why now. The test of two changes alike in all but their day no longer stands in
+for the page's own answer: older changes are in the table, and neither the page nor Ask tells them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5fbfab1fe76aceaeb42fae47a0e5f8d869ddb05a 3a43d93e940102e55c51a0c0176c46be8cf17b36
+The map's build no longer stops where a price list moved for the doctors and the nurse practitioners of one plan [skip ci]
+
+A helper of the change before last had the name of a loop's counter in the same
+function: the second type of clinician of a plan found a number where the helper
+was, and the build ended with a TypeError. A large invented store showed it; no
+test had two types of clinician on a list that moved. One has now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0df7cdbf0123973412fc6dcc7221eb2ff355c973 661ed27a9e5baf04e51b6fa064ff33e6a24ae3d8
+A fee schedule is read table by table, and where it is not plain which column holds the fee the person is asked [skip ci]
+
+What the reader of fee schedules got wrong, each with a test:
+- C2: only the words of a table's own heading, or a title of nothing but such words, say for which place a fee holds. "Conversion factor",
+  "Office visits" or "Facility: ..." above the fees made every fee an office's or a facility's alone.
+- C3: where one more column holds amounts and nothing says what they are (the old rate beside the new one, a PA's, one part's), no fee is taken
+  and the person says which column it is. Charges, Medicare's fee, units, days, limits and the patient's share do not make it ask.
+- C6: 26 or TC right before the amount of a line is its modifier, wherever the words stand.
+- C7: each heading further down begins a table with columns of its own, and so does a title that names another place or other plans; tables may
+  stand side by side. A table that cannot be read is left out and says so.
+- C13: a row or a line for several codes is left out and counted, and a row with a code and an amount is never the heading.
+- C16: a list in whole dollars is read, and amounts with a decimal comma are refused with what to do.
+Found while trying other shapes: a column for the place of service or for the component of each row is read, a rate that is a percent of another
+price is no fee in dollars, and the reasons a row is left out say which of these it was.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 09bc99a564e586fb30a5a76f216238fff6d52095 eeb2d8b6c5eaaa74b7e8f8fc30c38ee84de7b8fc f3c3a6219ac574debe41dd607aebb8835483b860
 Joined: c-fix-x [skip ci]
 
