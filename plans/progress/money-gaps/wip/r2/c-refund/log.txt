@@ -1,0 +1,14 @@
+fb3f1e6b6dce4df2cbeb1359fc3cbbe7a52bdd14 ad12dea3f2c33e35f1f6296d94b00546fdb83768
+EMA's allowed amount of a line is one answer's, never its posting rows added up [skip ci]
+
+EMA repeats a line's allowed amount on every row it posts of an answer: the payment, the contractual part, the
+deductible. The summary added them, so an answer of three rows read three times too high. ema_lines.allowed is now
+what the newest answer still standing allowed, net of a reversal, one payer at a time.
+
+What reads it changes with it: a denial EMA posted as its reasons alone is worth what the payer allowed, a refused
+procedure is the day's second only beside one that was allowed more, and the weekly check gives the patient no more
+than the payer allowed. The summaries are made again once on each host (KEEP_RULE 6). Rules version 2.16.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

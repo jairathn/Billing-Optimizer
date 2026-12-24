@@ -1,0 +1,499 @@
+diff --git a/remitwatch/insurer_signs.py b/remitwatch/insurer_signs.py
+index 3ebc0b3282082c9c74ebe308a5e7f5077838cac7..d4fd27554c363f24fa3ed281f7ff851b505e6f6d 100644
+--- a/remitwatch/insurer_signs.py
++++ b/remitwatch/insurer_signs.py
+@@ -1,10 +1,490 @@
+-"""The signs that a clinician is not set up with a plan: a part of the insurer map (insurer_map.BESIDE)."""
++"""The signs that a clinician is not set up with a plan: a part of the insurer map (insurer_map.BESIDE).
++
++A plan that has a clinician wrong on its list refuses every claim of theirs until someone calls, so one call is worth making; and a
++wrong alarm costs trust. So two things count here, and nothing else:
++
++- refused: the plan paid nothing, and the reason or the remark it gave speaks of the clinician or of its network (REASONS, REMARKS). A
++  missing referral or authorization and the patient's coverage are about the service or the patient: no sign.
++- share: patients pay SHARE of the allowed amount or more on most of a clinician's visits with a plan, and not on those of the
++  practice's other clinicians with it. Where they pay it with everyone, it is the plan's own benefit.
++
++For each plan the map names and each clinician: what was refused, what of it was paid later, what the plan paid them in full before, between
++and since, and one state by rule (state_of). A service refused twice is one service. It is a view: it makes no item and changes none; what
++the worklist already has of these claims is read from findings when a page asks. What was left out is counted beside it (LEFT).
++"""
+ from __future__ import annotations
+ 
+-TABLES: tuple[str, ...] = ()
+-DDL: tuple[str, ...] = ()
++import json
++import sqlite3
++from collections import Counter, defaultdict
++from itertools import groupby
++from typing import NamedTuple
++
++from . import detect, insurer_key, insurer_map as im, insurer_map_read as read, mistakes, runtime
++from .codes import code_category
++from .detect import SECOND_ROLE, bill_of, component_of
++
++TABLES = ("imap_signs", "imap_sign_lines", "imap_signs_left")
++DDL = (
++    """CREATE TABLE IF NOT EXISTS imap_signs (              -- one row a plan, a clinician and a kind of sign
++        sign_id TEXT PRIMARY KEY,                            -- 12 hex characters, the same in every build
++        plan_id TEXT, who TEXT, kind TEXT, state TEXT,       -- who: the Providers tab's id, 'unattributed' where nobody is named
++        lines INTEGER, charge_cents INTEGER,                 -- services refused, each once; for a share, the visits at SHARE or more
++        claims INTEGER,                                      -- of them, whole claims refused with no service listed
++        answered INTEGER,                                    -- of them, paid later, or allowed later with all of it on the patient
++        unpaid_cents INTEGER,                                -- what the others were charged
++        worth_lines INTEGER, worth_cents INTEGER,            -- of the others, those the map has a price for, and what they are at it
++        first_month TEXT, last_month TEXT,                   -- of the insurer's answers
++        before_n INTEGER, between_n INTEGER, since_n INTEGER,    -- visits the plan paid this clinician in full, by the day of the visit
++        few_patients INTEGER,                                -- 1: fewer than MIN_PATIENTS behind it
++        detail TEXT)""",                                     # JSON: reasons, codes; for a share its figures
++    """CREATE TABLE IF NOT EXISTS imap_sign_lines (         -- the services behind each sign that a page lists
++        sign_id TEXT, line_key TEXT,                         -- a line's key; a claim's own where it was refused whole and lists none
++        code TEXT, reason TEXT, said TEXT, charge_cents INTEGER, worth_cents INTEGER, answered INTEGER,
++        PRIMARY KEY (sign_id, line_key)) WITHOUT ROWID""",
++    "CREATE TABLE IF NOT EXISTS imap_signs_left (why TEXT PRIMARY KEY, lines INTEGER, charge_cents INTEGER)",      # what is no sign (LEFT)
++)
++
++RECENT_MONTHS = 6               # "lately": the newest months of payments on file, the newest one among them
++ONCE_OR_TWICE = 2               # refusals that few and longer ago than that are not worth a call: counted, not listed
++AGAIN = 3                       # refusals of one code, none of it paid since, that say "still refused" of a clinician whose other work is paid
++SHARE = insurer_key.OON_COINSURANCE_SHARE       # the patient's coinsurance, of the allowed amount (insurer_key.oon_level)
++SHARE_LINES, SHARE_PATIENTS, MOST = 5, 3, 0.5   # that many visits of that many patients, and that part of the clinician's visits with the plan
++OTHERS_LINES, OTHERS_MOST = 5, 0.25             # the other clinicians' visits it is held to, and the part of them at which it is the plan's benefit
++FIRST = ("1", "19", "4")        # claim statuses of a first insurer's own answer
++NOBODY = read.NOBODY
++
++# What to ask on the call, by what the reason is about. {who}: "this clinician", or nobody's name
++ASK = {
++    "list": "Ask the plan whether {who} is on its list for this office, and since which day. If the day is wrong, ask them to correct it and "
++            "to work the claims again.",
++    "practice": "Ask the plan whether it has {who} under your practice, and since which day. If not, ask what it needs to add them, and to "
++                "work the claims again.",
++    "number": "Ask the plan which provider number (NPI) it has for {who}. Compare it with the one on your claims, have the wrong one "
++              "corrected, and ask them to work the claims again.",
++    "price": "Ask the plan whether it has your contract's prices on file for {who}, and from which day. If not, ask them to add them and to "
++             "work the claims again.",
++    "type": "Ask the plan under which type and specialty it has {who}. If that is wrong, ask them to correct it and to work the claims again. "
++            "If it is right, the plan does not pay them for this service.",
++    "network": "Ask the plan whether {who} is in its network at this office, and since which day. If the day is wrong, ask them to correct it "
++               "and to work the claims again.",
++    "contract": "Ask the plan which contract it has {who} under, and whether these services are in it.",
++    "medicaid": "Ask the state's Medicaid program whether {who} is enrolled, and since which day. If not, enroll them from the earliest day it "
++                "allows, then send the claims again.",
++    "share": "Ask the plan how it has {who} on its list for this office. Patients pay a larger part of these visits than of those with your "
++             "other clinicians.",
++}
++WHO = {True: "this clinician", False: "the clinician it means (the remittance names none)"}
++
++# The reasons (CARC) and remarks (RARC) that speak of the clinician or of the plan's network: {code: (what to ask, what the plan says)}.
++# insurer_key.SIGNAL_CARCS and SIGNAL_RARCS name more; the rest is in NEAR, with why
++REASONS = {
++    "B7": ("list", "The plan says this clinician was not approved to be paid for this service on that day"),
++    "185": ("list", "The plan says this clinician may not give this service"),
++    "208": ("number", "The plan did not find this clinician's provider number (NPI)"),
++    "147": ("price", "The plan says the price agreed with this clinician has ended, or is not on its file"),
++    "170": ("type", "The plan does not pay this type of clinician for this service"),
++    "172": ("type", "The plan changed the payment because of this clinician's specialty"),
++    "8": ("type", "The plan says the service does not fit this clinician's type or specialty"),
++    "242": ("network", "The plan says the service was not given by a clinician of its network"),
++    "256": ("contract", "The plan says its contract does not pay this service"),
++}
++REMARKS = {
++    "N570": ("list", "The plan says its approval of this clinician (credentialing) is missing or not complete"),
++    "N767": ("medicaid", "The state's Medicaid program says this clinician has to be enrolled with it first"),
++    "N198": ("practice", "The plan does not have this clinician under your practice"),
++    "N290": ("number", "The plan says this clinician's provider number (NPI) is missing or wrong"),
++    "N95": ("type", "The plan says this type of clinician may not bill this service"),
++}
++SAYS = {**REASONS, **REMARKS}
++# Reasons that name a network, a place or a provider and are not about the clinician: a referral or authorization the network or the family
++# doctor did not give (243, and 38, which stood for 242 and 243 together until 2013), the place of the service (171), the practice's
++# own number (N257). Counted as left out. (24 is no refusal at all: the visit is paid by a monthly amount, or by the patient's other plan)
++NEAR = frozenset({"243", "38", "171", "N257"})
++
++# Why a refusal that speaks of a clinician is no sign, or is not listed
++LEFT = {
++    "again": "The same service refused again: counted once",
++    "taken_back": "Taken back by the insurer, or on a claim you voided",
++    "second": "Answered as a second insurer",
++    "small": "On plans with fewer than 11 patients, too few to name",
++    "no_plan": "On whole claims whose plan is not in the map",
++    "center": "On the surgery center's own claims: about the center, not a clinician",
++    "near": "About a missing referral, the place or your practice's own number, not the clinician",
++    "old": "Once or twice, more than 6 months ago, and nothing since: not worth a call",
++    "benefit": "Patients pay 40% or more with your other clinicians too: the plan's own benefit",
++    "alone": "Patients pay 40% or more, with no other clinician to compare with",
++}
++STATES = {
++    "now": "Still happening",
++    "some": "Other services are paid, these are still refused",
++    "untold": "Long ago, and nothing paid since to tell",
++    "settled": "Looks settled",
++}
++
++
++class Refused(NamedTuple):
++    """A service the plan refused for the clinician, once however often: its newest refusal."""
++    key: str            # its line's key; its claim's where the plan listed no service
++    code: str           # '' where the plan listed no service
++    reason: str         # the one that counts, a key of SAYS
++    said: str           # all it said: 'B7, N570'
++    visit: str          # the day of the visit; of the answer where the remittance gives none
++    first: str          # the days of the first answer that refused it, and of the newest
++    day: str
++    charge: int
++    worth: int | None   # at the plan's own price or its price list's
++    answered: bool      # paid later, or allowed later with all of it on the patient
++    who: int            # the patient's number (0: nobody)
++
++
++def lately_from(newest: str | None) -> str:
++    """The first of the newest RECENT_MONTHS months of payments, the newest one among them; after every month where there is none."""
++    if not newest:
++        return "~"
++    y, m = divmod(12 * int(newest[:4]) + int(newest[5:7]) - RECENT_MONTHS, 12)
++    return f"{y:04d}-{m + 1:02d}"
++
++
++def state_of(refused: list[Refused], paid: list[tuple[str, str]], lately: str) -> tuple[str, list[str]]:
++    """The state of a clinician's refusals with a plan, and the codes that keep it from being settled. `paid`: (the day of the visit, the
++    code) of what the plan paid them in full. By the day of the visit, since a plan's list goes by it: "since" is that of the last visit
++    refused, or later; a visit paid in full that very day says that the plan has the clinician.
++    - 'old': once or twice, and not lately. Counted, never listed
++    - 'settled': every one was paid later, or something was paid in full since
++    - 'some': other services were paid since, but a code was refused AGAIN times or more, the last time lately, and not paid since
++    - 'now': the last one was lately, and nothing was paid in full since
++    - 'untold': more often than twice, not lately, and nothing was paid in full since"""
++    waits = [r for r in refused if not r.answered]
++    recent = max(r.day for r in refused)[:7] >= lately
++    if len(refused) <= ONCE_OR_TWICE and not recent:
++        return "old", []
++    if not waits:
++        return "settled", []
++    last = max(r.visit for r in refused)
++    if not any(day >= last for day, _code in paid):
++        return ("now" if recent else "untold"), []
++    of: dict[str, list[Refused]] = defaultdict(list)
++    for r in waits:
++        of[r.code].append(r)
++    stuck = sorted(code for code, rs in of.items() if code and len(rs) >= AGAIN and max(r.day for r in rs)[:7] >= lately
++                   and not any(c == code and day >= max(r.visit for r in rs) for day, c in paid))
++    return ("some", stuck) if stuck else ("settled", [])
+ 
+ 
+ def work(build) -> dict[str, list[tuple]]:
+     """{table: its rows} of one build (insurer_map._Build)."""
+-    return {}
++    return _Signs(build).rows()
++
++
++class _Signs:
++    """The signs of one build."""
++
++    def __init__(self, build):
++        self.b, self.det, self.lines = build, build.det, build.lines
++        self.lately = lately_from(build.newest_payment)
++        self.left: dict[str, list[int]] = defaultdict(lambda: [0, 0])
++        # a plan row of the map, with the insurer and line of business of the product: a fold can hold several, and what one insurer
++        # paid says nothing of another
++        self.at = {i: (row, build.products[i].family, build.products[i].lob) for i, row in build.row_of.items()}
++        self.prices = {c[1:6]: c[15] for c in build.cells if c[16] in im.COMPARED_FROM}
++
++    def _leave(self, why: str, charge: int | None, n: int = 1) -> None:
++        self.left[why][0] += n
++        self.left[why][1] += charge or 0
++
++    def _day(self, l) -> str:
++        return l.payment_date or l.txn_payment_date or ""
++
++    def _who(self, l) -> str:
++        """The clinician as the map names them: the remittance's, else the one the practice's own claim names (_Build._clinicians)."""
++        npi = l.rendering_provider_npi
++        return npi if npi in self.b.persons else self.b.sent.get(l.line_key) or NOBODY
++
++    @staticmethod
++    def _center(claim_id: str | None) -> bool:
++        from .ema_reports import is_facility_claim
++        return is_facility_claim(claim_id)
++
++    # ----------------------------------------------------------------------------------------------------- what the plan refused
++    def _says(self, adj, remarks) -> tuple[str, str] | None:
++        """(the reason that counts, all it said) of an answer that paid nothing, where it speaks of a clinician, a network or a provider: the
++        reason that took the most, the insurer's price cuts and the patient's share aside, or the remark beside it, which says it closer."""
++        took = [(cents, reason in SAYS, reason) for _group, reason, cents in adj if cents > 0 and reason not in detect.IGNORE_CARCS]
++        main = max(took)[2] if took else ""
++        said = next((r for r in SAYS if r in REMARKS and r in remarks), "")
++        reason = said or main
++        if reason not in SAYS:
++            reason = next((x for x in (main, *sorted(remarks)) if x in NEAR), "")
++        return (reason, ", ".join(dict.fromkeys(x for x in (main, said or (reason if reason != main else "")) if x))) if reason else None
++
++    def _line_says(self, l) -> tuple[str, str] | None:
++        """An answer's own reasons, or the whole claim's where the line gives none."""
++        adj, remarks = self.det.adj.get(l.line_key) or (), self.det.rem.get(l.line_key) or ()
++        if not any(cents > 0 and reason not in detect.IGNORE_CARCS for _group, reason, cents in adj):
++            adj = (*adj, *(self.det.claim_adj.get(l.claim_key) or ()))
++        return self._says(adj, remarks or self.det.claim_rem.get(l.claim_key) or ())
++
++    def _refusals(self) -> dict[tuple, dict[int, tuple[str, str]]]:
++        """The lines refused for a clinician that may be a sign, by their service: {(bill, code, day): {line: what it says}}."""
++        det, found = self.det, defaultdict(dict)
++        copies, voided, after_first = det.__dict__.get("answer_copies") or (), det.void_claims, det._refused_after_first()
++        for i, l in self.b._numbered(self.lines):
++            status, charge = l.claim_status_code, l.charge_cents or 0
++            if l.paid_cents or charge <= 0 or status not in FIRST and status not in SECOND_ROLE or not (says := self._line_says(l)):
++                continue
++            if det.whole_pt_share(l):
++                continue        # (allowed, and all of it the patient's: no refusal)
++            why = "again" if l.line_key in copies else "taken_back" if l.claim_key in voided else \
++                "second" if status in SECOND_ROLE or l.line_key in after_first or det._after_other_payer(l) else \
++                "near" if says[0] in NEAR else "center" if self._center(l.patient_control_number) else None
++            if why:
++                self._leave(why, charge)
++            else:
++                found[bill_of(l.patient_control_number), l.procedure_code or "", l.service_date][i] = says
++        return found
++
++    def _owed(self, l) -> bool:
++        """Whether an answer allowed the service with all of it on the patient: accepted, and nothing for the insurer to pay."""
++        return l.claim_status_code in ("1", "19") and not l.paid_cents and bool(self.det.whole_pt_share(l))
++
++    def _stands(self, refusals: dict[int, tuple[str, str]], answers: list[int]) -> list[tuple[int, str, bool]]:
++        """The refusals of one service by one insurer that stand: (line, the first day it refused it, whether it was paid later). In the
++        order of its answers: a refusal it took back is none, a newer refusal takes the place of an older one, and a payment that still
++        stands (or an answer that leaves it all to the patient) pays as many as it has units."""
++        lines, det, held = self.lines, self.det, []
++        for day, same in groupby(sorted(answers, key=lambda i: self._day(lines[i])), key=lambda i: self._day(lines[i])):
++            same = list(same)
++            before = [h for h in held if not h[2]]
++            units = sum(det.paid_units_of(lines[i]) or 1 for i in same if i not in refusals and (
++                lines[i].claim_status_code in FIRST and det.standing.get(lines[i].line_key) or self._owed(lines[i])))
++            for h in before:
++                if units > 0:
++                    h[2], units = True, units - det.billed_units_of(lines[h[0]])
++            for i in same:
++                if i in refusals:
++                    old = next((h for h in before if not h[2] and lines[h[0]].charge_cents == lines[i].charge_cents), None) or \
++                        next((h for h in before if not h[2]), None)
++                    if old:
++                        before.remove(old)
++                        held.remove(old)
++                        self._leave("again", lines[old[0]].charge_cents)
++                    held.append([i, old[1] if old else day, False])
++            for i in same:
++                if lines[i].claim_status_code == "22" and not lines[i].paid_cents:
++                    # (a reversal states the charge again, below zero; of two it fits, the older)
++                    back = next((h for h in held if not h[2] and (lines[h[0]].charge_cents or 0) == -(lines[i].charge_cents or 0)), None)
++                    if back:
++                        held.remove(back)
++                        self._leave("taken_back", lines[back[0]].charge_cents)
++        return [tuple(h) for h in held]
++
++    def _by_clinician(self) -> dict[tuple, list[Refused]]:
++        """What each plan refused each clinician: {(its row, insurer, line of business, who): the services}."""
++        lines, out = self.lines, defaultdict(list)
++        found = self._refusals()
++        days = {(code, day) for _bill, code, day in found}
++        answers: dict[tuple, list[int]] = defaultdict(list)
++        for i, l in self.b._numbered(lines) if found else ():
++            if (l.procedure_code or "", l.service_date) in days:
++                key = bill_of(l.patient_control_number), l.procedure_code or "", l.service_date
++                if key in found:
++                    answers[key].append(i)
++        self.bills: set[tuple] = set()          # (bill, insurer) of the services refused line by line: a whole claim of theirs is no other
++        insurer = lambda i: self.b.products[lines[i].iprod].family       # noqa: E731
++        for key, refusals in found.items():
++            by: dict[str, list[int]] = defaultdict(list)
++            for i in answers[key]:
++                by[insurer(i)].append(i)
++            for family in {insurer(i) for i in refusals}:
++                # another insurer had paid the service, or put it on the patient, by the day of the refusal: this one was asked second,
++                # whatever claim status it gives
++                paid_first = min((self._day(lines[i]) for f, of in by.items() if f != family for i in of if not self.det._after_other_payer(lines[i])
++                                  and (lines[i].claim_status_code in ("1", "19") and self.det.standing.get(lines[i].line_key) or self._owed(lines[i]))),
++                                 default="~")
++                mine = {}
++                for i, says in refusals.items():
++                    if insurer(i) == family and paid_first <= self._day(lines[i]):
++                        self._leave("second", lines[i].charge_cents)
++                    elif insurer(i) == family:
++                        mine[i] = says
++                for i, first, answered in self._stands(mine, by[family]):
++                    l, (reason, said) = lines[i], mine[i]
++                    self.bills.add((key[0], family))
++                    worth = None if answered else self._worth(l)
++                    out[(*self.at[l.iprod], self._who(l))].append(Refused(
++                        l.line_key, l.procedure_code or "", reason, said, l.service_date or self._day(l), first, self._day(l), l.charge_cents, worth,
++                        answered, self.b.who[i]))
++        self._whole_claims(out)
++        return out
++
++    def _whole_claims(self, out: dict[tuple, list[Refused]]) -> None:
++        """Adds the claims refused whole with no service listed: one for each bill and insurer, the newest, where no service of the bill was
++        refused on a line. Its plan is that of the lines with the same insurer, line of business, product type and contract class."""
++        rows = [r for r in read._rows(self.b.conn, """
++            SELECT c.claim_key, c.patient_control_number, c.claim_status_code AS status, c.charge_cents, c.statement_from,
++                   COALESCE(c.payment_date, t.payment_date, '') AS day, c.rendering_provider_npi AS npi, c.payer_name, c.payer_id,
++                   c.claim_filing_indicator, c.contract_class, c.group_number, c.patient_id, c.patient_last, c.patient_first
++            FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
++            WHERE t.superseded = 0 AND COALESCE(c.line_count, 0) = 0 AND COALESCE(c.paid_cents, 0) = 0
++              AND c.claim_status_code IN ('1', '19', '4', '22', '2', '3', '20', '21') ORDER BY day, c.claim_key""")]
++        taken = Counter((r["patient_control_number"], -(r["charge_cents"] or 0)) for r in rows if r["status"] == "22")
++        plans: dict[tuple, Counter] = {}
++        newest: dict[tuple, tuple] = {}
++        for r in rows:
++            charge = r["charge_cents"] or 0
++            if r["status"] == "22" or charge <= 0 or not (says := self._says(self.det.claim_adj.get(r["claim_key"]) or (), self.det.claim_rem.get(r["claim_key"]) or ())):
++                continue
++            if taken[r["patient_control_number"], charge] > 0 or r["claim_key"] in self.det.void_claims:
++                taken[r["patient_control_number"], charge] -= 1
++                self._leave("taken_back", charge)
++                continue
++            after = any(reason in detect.AFTER_OTHER_CARCS and group != "PR" for group, reason, _cents in self.det.claim_adj.get(r["claim_key"]) or ())
++            why = "second" if r["status"] in SECOND_ROLE or after else "near" if says[0] in NEAR else \
++                "center" if self._center(r["patient_control_number"]) else None
++            if why:
++                self._leave(why, charge)
++                continue
++            if not plans:
++                for i, n in Counter(l.iprod for l in self.lines).items():
++                    plans.setdefault(self._parts(self.b.products[i]), Counter())[i] += n
++            p = insurer_key.product_of(r["payer_name"], r["claim_filing_indicator"], r["contract_class"], r["group_number"], r["payer_id"])
++            of = plans.get(self._parts(p))
++            if not of:
++                self._leave("no_plan", charge)
++                continue
++            bill = bill_of(r["patient_control_number"]), p.family
++            if bill in self.bills or bill in newest:
++                self._leave("again", (newest[bill][0]["charge_cents"] if bill in newest else charge))
++            if bill not in self.bills:
++                first = newest[bill][3] if bill in newest else r["day"]
++                newest[bill] = r, says, min(of, key=lambda i: (-of[i], i)), first
++        if not newest:
++            return
++        paid: dict[tuple, str] = {}             # the newest day each of these bills was paid, or left to the patient
++        for i, l in self.b._numbered(self.lines):
++            bill = bill_of(l.patient_control_number), self.b.products[l.iprod].family
++            if bill in newest and (l.claim_status_code in FIRST and self.det.standing.get(l.line_key) or self._owed(l)):
++                paid[bill] = max(paid.get(bill, ""), self._day(l))
++        for bill, (r, (reason, said), i, first) in newest.items():
++            npi = r["npi"] if r["npi"] in self.b.persons else NOBODY
++            out[(*self.at[i], npi)].append(Refused(
++                r["claim_key"], "", reason, said, r["statement_from"] or r["day"], first, r["day"], r["charge_cents"], None, paid.get(bill, "") > r["day"],
++                hash((r["patient_id"], r["patient_last"], r["patient_first"])) if r["patient_id"] or r["patient_last"] else 0))
++
++    @staticmethod
++    def _parts(p) -> tuple:
++        return p.family, p.lob, p.ptype, p.cc_label
++
++    def _place(self, l) -> tuple[str, str, str, str]:
++        """How the map keeps the price of a line's service: (code, part, place, type of clinician)."""
++        kind = self.b._clinician(l) if detect.professional_service(l.procedure_code) else "any"
++        return l.procedure_code, component_of(l.modifiers_list), l.pos_class, kind
++
++    def _worth(self, l) -> int | None:
++        """What a refused service would have been allowed at the plan's own price now, or at its price list's where the plan was never billed
++        it: for the units it billed, never more than its charge. None where the map compares no price for it."""
++        row, _family, _lob = self.at[l.iprod]
++        if not l.procedure_code or not row.plan_id:
++            return None
++        code, part, place, kind = self._place(l)
++        cents = self.prices.get((row.plan_id, code, part, place, kind))
++        if cents is None:
++            listed = next(filter(None, (self.b._listed(row.group, year, code, part, place, kind) for year in self.b.years)), None)
++            cents = listed[0] if listed and row.priced else None
++        return min(im.rounded(cents * round(100 * self.det.billed_units_of(l)), 100), l.charge_cents) if cents else None
++
++    # ------------------------------------------------------------------------------------------- what the plan paid them in full
++    def _paid_in_full(self, asked: set[tuple]) -> dict[tuple, list[tuple[str, str]]]:
++        """{(row, insurer, line of business, who): (day of the visit, code) of each visit the plan paid them at its full price}: a line a
++        price is read on (_Build.per_of), or one allowed at the price the map has for it, all of it the patient's (each January the
++        deductible is, and nothing is paid)."""
++        b, out = self.b, defaultdict(list)
++        plans, owed = {key[:3] for key in asked}, []
++        for i, l in b._numbered(self.lines) if asked else ():
++            at = self.at[l.iprod]
++            if at not in plans or self._center(l.patient_control_number) or (*at, self._who(l)) not in asked:
++                continue
++            if b.per_of[i] > 0:
++                out[(*at, self._who(l))].append((l.service_date or self._day(l), l.procedure_code))
++            elif self._owed(l) and (got := self.det._rate_line(l, on_patient=True)):
++                price = self.prices.get((at[0].plan_id, *self._place(l)))
++                if price and im._same_price(got[0], price):
++                    owed.append(i)
++        again = set(b._answered_since(owed)) if owed else ()
++        for i in owed:
++            if i not in again:
++                l = self.lines[i]
++                out[(*self.at[l.iprod], self._who(l))].append((l.service_date or self._day(l), l.procedure_code))
++        return out
++
++    # ------------------------------------------------------------------------------------------------- the share the patients pay
++    def _shares(self) -> dict[tuple, dict]:
++        """The clinicians whose patients pay SHARE or more of most visits with a plan, while the other clinicians' do not. Of the year's
++        months and since, on a clinician's own services that the insurer paid something of or put a coinsurance on: a deductible or a copay
++        alone says nothing of it."""
++        b, det = self.b, self.det
++        of: dict[tuple, dict[str, list[tuple]]] = defaultdict(lambda: defaultdict(list))
++        for i, l in b._numbered(self.lines):
++            if l.month < b.first or l.claim_status_code not in ("1", "19") or not (l.allowed_cents or 0) > 0 or not self.at[l.iprod][0].plan_id \
++                    or not detect.professional_service(l.procedure_code) or self._center(l.patient_control_number):
++                continue
++            coins = sum(cents for group, reason, cents in det.adj.get(l.line_key, ()) if group == "PR" and reason == "2")
++            if (l.paid_cents or coins > 0) and (not l.paid_cents or det.standing.get(l.line_key)) and not det._after_other_payer(l):
++                of[self.at[l.iprod]][self._who(l)].append((l.service_date or self._day(l), i, coins, insurer_key.oon_level(coins, l.allowed_cents)))
++        out = {}
++        for at, by in of.items():
++            for who, seen in by.items():
++                high = [x for x in seen if x[3]]
++                if who == NOBODY or len(high) < SHARE_LINES or len(high) < MOST * len(seen) or len({b.who[x[1]] for x in high}) < SHARE_PATIENTS:
++                    continue
++                others = [x for other, xs in by.items() if other not in (who, NOBODY) for x in xs]
++                theirs = sum(1 for x in others if x[3])
++                if len(others) < OTHERS_LINES or theirs >= OTHERS_MOST * len(others):
++                    self._leave("alone" if len(others) < OTHERS_LINES else "benefit", sum(self.lines[x[1]].charge_cents or 0 for x in high), len(high))
++                    continue
++                last = max(x[0] for x in high)
++                out[(*at, who)] = {"high": high, "seen": len(seen), "others": len(others), "theirs": theirs, "last": last,
++                                   "since": sum(1 for x in seen if x[0] > last)}
++        return out
++
++    # ------------------------------------------------------------------------------------------------------------------- the rows
++    def _id(self, key: tuple, kind: str) -> str:
++        row, family, lob, who = key
++        return im.keyed_id(self.b.key, "sign", row.plan_id, family, lob, who, kind)
++
++    def rows(self) -> dict[str, list[tuple]]:
++        signs, behind = [], []
++        by = self._by_clinician()
++        for key in [key for key in by if not key[0].plan_id]:
++            for r in by.pop(key):
++                self._leave("small", r.charge)
++        paid = self._paid_in_full(set(by))
++        for key, refused in by.items():
++            state, stuck = state_of(refused, paid[key], self.lately)
++            first, last = min(r.visit for r in refused), max(r.visit for r in refused)
++            waits = [r for r in refused if not r.answered]
++            worth = [r.worth for r in waits if r.worth is not None]
++            count = Counter(r.code for r in refused if r.code)
++            sign = self._id(key, "refused")
++            signs.append((
++                sign, key[0].plan_id, key[3], "refused", state, len(refused), sum(r.charge for r in refused), sum(1 for r in refused if not r.code),
++                len(refused) - len(waits), sum(r.charge for r in waits), len(worth), sum(worth), min(r.first for r in refused)[:7],
++                max(r.day for r in refused)[:7], sum(1 for day, _c in paid[key] if day < first), sum(1 for day, _c in paid[key] if first <= day < last),
++                sum(1 for day, _c in paid[key] if day >= last), int(len({r.who for r in refused} - {0}) < im.MIN_PATIENTS),
++                json.dumps({"reasons": dict(Counter(r.reason for r in refused)), "codes": {c: count[c] for c in stuck or count}}, sort_keys=True)))
++            if state != "old":
++                behind += [(sign, r.key, r.code, r.reason, r.said, r.charge, r.worth, int(r.answered)) for r in refused]
++        for key, s in self._shares().items():
++            lines = [self.lines[x[1]] for x in s["high"]]
++            newest = max(self._day(l) for l in lines)[:7]
++            state = "settled" if s["since"] >= SHARE_LINES else "now" if newest >= self.lately else "untold"
++            sign = self._id(key, "share")
++            signs.append((
++                sign, key[0].plan_id, key[3], "share", state, len(lines), sum(l.charge_cents or 0 for l in lines), 0, 0, 0, 0, 0,
++                min(self._day(l) for l in lines)[:7], newest, 0, 0, s["since"], int(len({self.b.who[x[1]] for x in s["high"]} - {0}) < im.MIN_PATIENTS),
++                json.dumps({"codes": dict(Counter(l.procedure_code for l in lines)), "seen": s["seen"], "others": s["others"], "theirs": s["theirs"],
++                            "allowed_cents": sum(l.allowed_cents for l in lines), "patient_cents": sum(x[2] for x in s["high"])}, sort_keys=True)))
++            behind += [(sign, l.line_key, l.procedure_code, "share", "2", l.charge_cents, None, 0) for l in lines]
++        return {"imap_signs": sorted(signs), "imap_sign_lines": sorted(behind, key=lambda r: r[:2]),
++                "imap_signs_left": sorted((why, *n) for why, n in self.left.items())}
