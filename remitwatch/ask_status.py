@@ -247,7 +247,16 @@ def _counts(b: dict, td: dict) -> dict:
                                         words=TILE_WORDS["unworked"])
     other = td.get("other") or {}
     out["payments_to_post_in_ema"] = _nd(other.get("post"), "payments")
-    out["credits_to_refund"] = _nd(other.get("refund"), "credits")
+    # money paid too much, as the Data tab's three lines say it (remitwatch.refunds): what goes back, a posting to fix, and the
+    # insurers' own, which they have to ask for
+    back = other.get("refund") or {}
+    out["credits_to_refund"] = _nd(back, "credits")
+    if back.get("past_n") or back.get("next_due"):
+        out["refunds_due"] = {"past_their_due_date": _nd({"n": back.get("past_n"), "cents": back.get("past_cents")}, "credits"),
+                              "next_due_in_days": _ahead(back.get("next_due"))}
+    out["credits_to_fix_in_ema"] = dict(_nd(other.get("credit_post"), "credits"), words="Only EMA's posting is wrong: nobody is owed this money")
+    out["insurers_overpayments"] = dict(_nd(other.get("insurers"), "overpayments"),
+                                        words="What insurers paid too much. Nothing to send: each has to ask for its own")
     rj = (b.get("no_answer") or {}).get("rejected") or {}
     out["never_reached_the_payer"] = {"claims": int(rj.get("n") or 0), "dollars": _dollars(rj.get("cents")),
                                       "words": "Rejected, or still in EMA's print batch (under Fix and resubmit)"}
@@ -679,7 +688,8 @@ def tool_health(args: dict, ctx: dict) -> dict:
 ALERT_KIND = {"RAMP": "Ramping up", "RISING": "Climbing", "RESUMED": "Started again", "NEW_BEHAVIOR": "New behavior",
               "PROVIDER_TARGETED": "One provider singled out", "RATE_CUT": "Rate cut", "RATE_RISE": "Rate rise",
               "NEW_PLAN": "New plan", "NEW_REASON_CODE": "New reason code",
-              "DEADLINE": "Deadlines", "STALE_FEED": "Feed stopped", "SWING": "Big change in one run"}
+              "DEADLINE": "Deadlines", "STALE_FEED": "Feed stopped", "SWING": "Big change in one run",
+              "EVERY_DOLLAR": "Every dollar", "REMITS_NEVER_CAME": "Remittances missing"}
 ALERT_STATUS = ("active", "new", "cleared", "all")
 # what the Alerts page says of its alerts (static/features.js alertsTab; kept equal to it by the test)
 ALERTS_WORDS = ("Each run compares the last four weeks of payments with the six months before them, per payer. An alert stays until "
@@ -841,7 +851,8 @@ TOOLS = [
                                      "dollars, its new part and the follow-ups due, what in it closes within 7 days among the To do "
                                      "and Started items, its parts by service), Waiting, the items not on today's list (done, "
                                      "accepted, expired, can't be checked), EMA's automatic write-offs still appealable, items nobody "
-                                     "has worked, payments to post and credits to refund, claims that never reached the payer, and "
+                                     "has worked, payments to post, credits to refund with those past their due date, credits to fix in EMA, "
+                                     "what insurers overpaid and have to ask for, claims that never reached the payer, and "
                                      "the red count on each tab. plan: the plan's steps in order (what closes this week by kind of "
                                      "work, what EMA wrote off still inside a window, claims the payer never answered, follow-ups on "
                                      "what was sent, the biggest batch, new items with no filing date to decide). batches: one kind "

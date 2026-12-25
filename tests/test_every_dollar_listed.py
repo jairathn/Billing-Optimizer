@@ -353,7 +353,9 @@ def test_a_dollar_refused_first_never_expires_a_larger_refusal(tmp_path, kind, e
         assert (got["shortfall_cents"], got["work_state"], got["payment_date"], got["appeal_deadline"]) == (
             65_240, "work_now", _day(60), "2026-08-21"), got
         said = _drawer(s, got, today)
-        assert (said["expected_cents"], said["deadline"]) == (65_240, "2026-08-21"), said
+        # (the page is dated by the request its step asks for: Medicare's reopening, one year from the surgery's own answer)
+        assert (said["expected_cents"], said["deadline"]) == (65_240, "2027-05-01"), said
+        assert "May 1, 2027" in " ".join([said["action"], *said["steps"]]), said
 
 
 @pytest.mark.parametrize("kind", KINDS)

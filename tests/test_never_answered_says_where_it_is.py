@@ -309,6 +309,46 @@ def test_5_the_payer_is_the_one_the_claim_file_sent_it_to_not_emas_payer_today(t
     s.close()
 
 
+@pytest.mark.parametrize("sends", [1, 2])
+@pytest.mark.parametrize("kind", KINDS)
+def test_5_a_claim_that_went_to_a_plans_network_is_asked_after_there(tmp_path, kind, sends):
+    """Payer id 90210 is a network's: it passes the claims on, and the plan behind it (Testcare Life) answers them. The claim is listed under
+    that plan, whose portal never saw it under its own name; the step starts where the claim file says it went. The other claim went to
+    the plan it is listed under, by another spelling of its name: nothing to add."""
+    from tests.test_837_sends import V, _chased, _remits, _store, _visits, answer, clm837, send
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, _visits(), "20261110")
+    known = [f"CB000{n}C017" for n in range(6201, 6206)]
+    net, plan = ("RIVERBEND HEALTH NETWORK", "90210"), ("TESTCARE LIFE", "90211")
+    send(s, tmp_path, [clm837(c, V, payer=net) for c in known] + [clm837("CB0000X13C017", V, payer=net), clm837("CB0000X14C017", V, payer=plan)], "20260915")
+    if sends == 2:
+        send(s, tmp_path, [clm837("CB0000X13C017", V, payer=net)], "20261001")
+    _remits(s, tmp_path, [answer(c) for c in known], "20261110", payer="TESTCARE LIFE", payer_id="90210")
+    got = _chased(s, "t1", today="2026-11-16")
+    a, b = (drawer(s, got[c], "2026-11-16") for c in ("CB0000X13C017", "CB0000X14C017"))
+    assert got["CB0000X13C017"]["payer_group"] == got["CB0000X14C017"]["payer_group"] == "Testcare Life"
+    said = " ".join([a["action"], *a["steps"]])
+    assert "RIVERBEND HEALTH NETWORK" in said, said
+    if sends == 2:
+        assert "The claim file shows that it went to RIVERBEND HEALTH NETWORK: ask there first." in a["steps"], a["steps"]
+    assert any(x.startswith("Ask RIVERBEND HEALTH NETWORK: ") for x in a["steps"]), a["steps"]
+    if sends == 1:
+        assert a["action"].startswith("Look the claim up with RIVERBEND HEALTH NETWORK, where it was sent, and if they do not know it with Testcare Life: "
+                                      "is it on file?"), a["action"]
+    assert "RIVERBEND" not in " ".join([b["action"], *b["steps"]]) and "where it was sent" not in b["action"], b["action"]
+    s.close()
+
+
+@pytest.mark.parametrize("listed, sent_to, says", [
+    ("Humana", "HUMANA INC", None), ("Humana Medicare Advantage", "HUMANA", None), ("Anthem / BCBS", "ANTHEM BLUE CROSS", None), ("Humana", "", None),
+    ("Humana", "RIVERBEND HEALTH NETWORK", "RIVERBEND HEALTH NETWORK"), ("UnitedHealthcare", "UMR", "UMR")])
+def test_5_one_company_by_another_name_is_no_other_payer(listed, sent_to, says):
+    """The claim file writes a payer's name its own way: that is where the claim went only when it is another company's."""
+    from remitwatch import unanswered
+    f = {"signal": "NO_ANSWER", "payer_group": listed, "payer_name": sent_to, "evidence": json.dumps({"sent_837": {"payer": sent_to}})}
+    assert unanswered.went_to(f) == says
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_5_one_payer_id_two_plans_the_claim_files_payer_name_says_which(tmp_path, kind):
     """Payer id 68069 serves the marketplace plan (Ambetter, which answered five claims) and the Medicare Advantage plan of

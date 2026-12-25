@@ -48,6 +48,8 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
+from . import refunds
+
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
 
@@ -122,13 +124,18 @@ LIST_WORDS = {
     "cant_check": "the Worklist's state Can't be checked",
     "skin_policy": "the Worklist's state Skin substitutes, not pursued",
     "traced": "the Worklist's state Waiting: something happened on the claim",
+    # money paid too much, off the billers' list (the Data tab's lines, remitwatch.refunds)
+    "refunds": "money paid too much that goes back: Medicare's, Medicaid's, other government plans' and patients' own money",
+    "credit_postings": "credits that are only a posting to fix in EMA: nobody is owed that money",
 }
 # a list's name in a file, above its table
 LIST_TITLES = {"work_now": "Work now", "owner_line": "For the owner", "waiting": "Waiting", "follow_ups_due": "Follow-ups due",
                "all_listed": "Work now and waiting", "done": "Done", "accepted": "Accepted", "expired": "Expired",
                "cant_check": "Can't be checked", "skin_policy": "Skin substitutes, not pursued",
-               "traced": "Waiting, with something new on the claim"}
+               "traced": "Waiting, with something new on the claim", "refunds": "Refunds to send back",
+               "credit_postings": "Credits to fix in EMA"}
 STATE_LISTS = ("done", "accepted", "expired", "cant_check", "skin_policy", "traced")
+PAID_BACK_LISTS = ("refunds", "credit_postings")
 CATEGORIES = ("denial", "bundling", "downcoding", "underpayment", "owner")
 SERVICES = ("skin_substitute", "radiation", "other")
 # the Worklist's filing-date filter (today.js WL_DEADLINES), in its words
@@ -404,7 +411,8 @@ def _go(args: dict) -> dict:
           "waiting": lambda: {"state": "waiting", "status": "all", "deadline": ""},
           "follow_ups_due": lambda: {"state": "followup_due", "status": "all", "deadline": ""},
           "all_listed": lambda: {"state": "work_now,waiting", "status": "all", "deadline": ""},
-          **{k: (lambda k=k: {"state": k, "status": "all", "deadline": ""}) for k in STATE_LISTS}}[lst]()
+          **{k: (lambda k=k: {"state": k, "status": "all", "deadline": ""}) for k in STATE_LISTS},
+          **{k: (lambda k=k: {"state": k, "category": refunds.LIST_CATEGORIES, "status": "all", "deadline": ""}) for k in PAID_BACK_LISTS}}[lst]()
     if args.get("category") not in (None, ""):
         go["category"] = _word(args["category"], CATEGORIES, "Unknown category: use denial, bundling, downcoding, underpayment or owner.")
     if args.get("service") not in (None, ""):

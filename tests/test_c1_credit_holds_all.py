@@ -448,7 +448,8 @@ def test_a_g2211_with_no_reason_of_its_own_takes_the_claims_reason(world, tmp_pa
     rows = _mine(store, 89)
     _the_credit(rows)
     (claim,) = [r for r in rows if r["signal"] == "CLAIM_DENIED_UNPAID"]
-    assert (claim["work_state"], claim["state_rule"]) == ("work_now", "patient_paid_co"), brief(rows)
+    # (the patient paid nothing for the G2211: it is the payer's to pay, never on the refunds list with the visit's money)
+    assert (claim["work_state"], claim["state_rule"]) == ("work_now", "open"), brief(rows)
     assert json.loads(claim["evidence"])[ALONE] == [] and _work_now_dollars(rows) == 1605, (claim["evidence"], brief(rows))
 
 
@@ -473,7 +474,7 @@ def test_the_claims_work_now_dollars_beside_the_visits_credit_are_the_biopsys(wo
                                               brief(rows), [(r["signal"], r["state_basis"]) for r in listed])
     if status == "4":
         (claim,) = listed
-        assert (claim["signal"], claim["state_rule"]) == ("CLAIM_DENIED_UNPAID", "patient_paid_co"), brief(rows)
+        assert (claim["signal"], claim["state_rule"]) == ("CLAIM_DENIED_UNPAID", "open"), brief(rows)
         assert claim["expected_cents"] == 10000, claim["expected_cents"]
         basis = claim["state_basis"]
         assert basis.startswith("Counted here for 11102 only ($100.00)"), basis

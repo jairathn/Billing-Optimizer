@@ -259,6 +259,8 @@ def test_a_claim_sent_again_must_reach_the_payer_by_its_first_filing_limit(store
 @pytest.mark.parametrize("evidence,says", [
     # sent on day 20, waited for 36 days, an answer due 30 days after the send
     ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 36}, "in 36 days; Anthem / BCBS answers 95% of claims within 30 days after they are sent"),
+    # not due yet by that count: it is not told by it
+    ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 20}, "in 20 days; Anthem / BCBS answers 95% of claims within 45 days"),
     # nothing says when it was due: the payer's own time from the visit
     ({"sent": dd(20), "days_waiting": 36}, "in 36 days; Anthem / BCBS answers 95% of claims within 45 days"),
     # EMA's own measure stays as it is

@@ -336,6 +336,8 @@ def _full_disk(monkeypatch) -> None:
     def no_room(conn):
         real(conn)
         conn.execute("CREATE TABLE imap_padding AS SELECT * FROM lines")
+        # (the pages the last map's rows and the run's earlier steps gave back are room too: each row written takes more than they hold)
+        conn.execute("CREATE TEMP TRIGGER imap_pad AFTER INSERT ON main.imap_lines BEGIN INSERT INTO imap_padding SELECT * FROM lines; END")
         conn.execute(f"PRAGMA max_page_count = {conn.execute('PRAGMA page_count').fetchone()[0]}")
     monkeypatch.setattr(im, "ensure_schema", no_room)
 

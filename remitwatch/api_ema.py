@@ -50,7 +50,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from . import note_reader, runtime
+from . import note_reader, refunds, runtime
 
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
@@ -95,7 +95,11 @@ BASIS = {
     "unworked": "EMA's postings and A/R, and this site's own record: no work on the item in the 21 days to the date shown. "
                 "Dollars: an estimate against the payer's usual rate.",
     "post": "The remittance (835): the payer paid it and EMA has no posting for it.",
-    "refund": "EMA's Production report: a line paid beyond what it owed.",
+    "refund": "EMA's Production report and the remittances: Medicare's, Medicaid's, a Medicare Advantage plan's, TRICARE's or a patient's own "
+              "money, paid beyond what was owed.",
+    "credit_post": "EMA's Production report against the remittances: EMA shows a credit that is only its own posting. Nobody is owed it.",
+    "insurers": "EMA's Production report and the remittances: what insurers paid beyond what they owed. Nothing is sent: an insurer that wants "
+                "it back asks for it, or takes it out of a later payment.",
     "upper": "An upper bound: the charge less what was paid, as EMA wrote it off. No rate prices the line, so it is in no total.",
     "c1": "EMA's postings: insurance payments posted on checks no remittance on file carries.",
     "c4": "The remittances (835): payments the payer sent that EMA has no posting for.",
@@ -229,6 +233,11 @@ def condition(name: str, value: str, c: sqlite3.Connection | None = None) -> tup
                 parts.append((f"(work_state = 'work_now' OR (work_state = 'waiting' AND {due}))", []))
             elif one in STATES:
                 parts.append(("work_state = ?", [one]))
+            elif one == "insurer_asks":
+                parts.append((refunds.asks_sql(), []))
+            elif one in refunds.LISTS:
+                parts.append((f"((work_state = 'work_now' OR (work_state = 'waiting' AND {due})) AND "
+                              f"{refunds.refund_sql() if one == 'refunds' else refunds.posting_sql()})", []))
             else:
                 return None
         if not parts:
@@ -413,14 +422,34 @@ def blind(user: str = Depends(_user)):
 
 
 # --------------------------------------------------------------------------------------------------------- Today
-# the money that is not claim work: 835 payments EMA never posted (to post) and credits (to refund). Each count opens
-# its own list on the Data tab, by this very filter (/api/findings), so the number is the list's count line
+# the money that is not claim work: 835 payments EMA never posted (to post), and what was paid too much, as three lists
+# (remitwatch.refunds): money to send back, credits that are only a posting to fix, and what insurers have to ask for themselves.
+# Each count opens its own list on the Data tab, by this very filter (/api/findings), so the number is the list's count line
 OTHER_GO = {"post": {"signal": "REMIT_NOT_POSTED", "category": "fees", "status": TODO, "deadline": ""},
-            "refund": {"signal": "CREDIT_BALANCE", "category": "refund", "status": TODO, "deadline": ""}}
+            "refund": {"state": "refunds", "category": refunds.LIST_CATEGORIES, "status": "all", "deadline": ""},
+            "credit_post": {"state": "credit_postings", "category": refunds.LIST_CATEGORIES, "status": "all", "deadline": ""},
+            "insurers": {"state": "insurer_asks", "category": refunds.LIST_CATEGORIES, "status": "all", "deadline": ""}}
 
 
 def _other_counts() -> dict:
-    return {k: count(dict(go)) for k, go in OTHER_GO.items()}
+    """Each list's count and dollars. The refunds also say when the next one is due and how many are past their day; the insurers'
+    own total is what they paid too much (evidence insurer_asks), never the size of an item listed for the rest of it."""
+    out = {k: count(dict(go)) for k, go in OTHER_GO.items()}
+    for k in ("refund", "credit_post", "insurers"):
+        # (what EMA wrote off on a line nobody prices is no part of money that goes back, nor beside it)
+        out[k].update(upper_n=0, upper_cents=0)
+    today = _today()
+    with _conn() as c:
+        if "state_rule" not in _cols(c, "findings"):
+            return out
+        w, params = _where(c, OTHER_GO["refund"])
+        r = c.execute(f"""SELECT MIN(CASE WHEN appeal_deadline >= ? THEN appeal_deadline END),
+                                 COALESCE(SUM(appeal_deadline < ?),0), COALESCE(SUM(CASE WHEN appeal_deadline < ? THEN shortfall_cents END),0),
+                                 COALESCE(SUM(appeal_deadline IS NOT NULL),0) FROM findings{w}""", [today] * 3 + list(params)).fetchone()
+        out["refund"].update(next_due=r[0], past_n=r[1], past_cents=r[2], dated_n=r[3])
+        w, params = _where(c, OTHER_GO["insurers"])
+        out["insurers"]["cents"] = c.execute(f"SELECT COALESCE(SUM({refunds.asks_cents_sql()}),0) FROM findings{w}", params).fetchone()[0]
+    return out
 
 
 def _last_run_at(c: sqlite3.Connection) -> str | None:

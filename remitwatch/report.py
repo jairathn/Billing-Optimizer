@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
 
+from . import refunds
 from .store import Store
 
 WEEKLY = 7          # REMITWATCH_REPORT_EVERY_DAYS's default: the weekly summary goes out once per ISO week (report_due)
@@ -109,13 +110,16 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # what is past every date to ask for it is a row of its own too, and so is what the analysis found done or accepted though nobody
     # closed it: neither is money still to do, started or sent; an item a person took up since the run is theirs again (todo_sql)
     from .states import todo_sql
-    states = "work_state" in {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
+    fcols = {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
+    states = "work_state" in fcols
+    # money paid too much is no money to get back, whatever the item's own category (remitwatch.refunds): on the refunds list
+    paid_back = f" AND NOT (status IN ('open','in_progress','appealed') AND {refunds.aside_sql()})" if "state_rule" in fcols else ""
     over = f"status IN ('open','in_progress','appealed') AND NOT {todo_sql(store.conn, today)} AND work_state" if states else "0 AND 'x'"
     prog = q(f"""SELECT CASE WHEN {reported} THEN 'reported' WHEN {over} = 'expired' THEN 'expired' WHEN {over} IN ('done','accepted') THEN 'settled'
                              ELSE status END status, COUNT(*) n, SUM(shortfall_cents) cents,
                         SUM(recovered_cents) rec FROM findings
                  WHERE category IN ('downcoding','bundling','denial','underpayment') AND COALESCE(stale,0)=0
-                   AND NOT (status IN ('open','in_progress','appealed') AND {own}) GROUP BY 1""")
+                   AND NOT (status IN ('open','in_progress','appealed') AND {own}){paid_back} GROUP BY 1""")
     by = {r["status"]: r for r in prog}
     lines.append("## Items by status")
     lines.append("| status | items | dollars |")
@@ -150,7 +154,6 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # routine-rate reviews and repricing requests among it, whose claims close on their own days, are the owner's questions
     skin = _not_skin(store.conn)
     from .states import last_day_sql, todo_sql
-    fcols = {r[1] for r in store.conn.execute("PRAGMA table_info(findings)")}
     last = last_day_sql(today, has_legal="legal_deadline" in fcols, has_closes="closes_on" in fcols)
     # what is due and still appealable is what Work now lists (the To do and Started items the rules keep there, as
     # Today's step 1 counts them), never an item the rules put in Waiting, Done or Expired (review E-3)
@@ -384,9 +387,11 @@ def ema_section(store: Store, today: str | None = None) -> list[str]:
                 AND auto_note IS NOT NULL AND (auto_note LIKE 'EMA shows%' OR auto_note LIKE 'Rebilled to%')
                 AND status_changed_at >= ?""", (runtime.practice_day_start(runtime.practice_today(-7)),))[0]
     out.append(f"- Closed this week because EMA shows them paid: {say_items(week['n'])}, {money(week['cents'])}")
+    # (a payment the payer made twice is money paid too much, never money to post: remitwatch.refunds)
+    paid_back = f"AND category <> 'refund' AND NOT {refunds.aside_sql()}" if "state_rule" in cols else ""
     for sig, words in (("NOT_SENT", "Claims that never left EMA"), ("REMIT_NOT_POSTED", "Payments on an 835 that EMA never posted")):
         r = q(f"""SELECT COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings WHERE signal=? AND COALESCE(stale,0)=0
-                 AND status IN ('open','in_progress') AND {todo}""", (sig,))[0]
+                 AND status IN ('open','in_progress') AND {todo} {paid_back}""", (sig,))[0]
         out.append(f"- {words}: {r['n']:,}, {money(r['cents'])}")
     # still appealable by a biller: the owner's work (detect.OWNER_WORK_SIGNALS) is a contract question no biller appeals,
     # said once in the owner's own section, as Today's count of the same write-offs leaves it out

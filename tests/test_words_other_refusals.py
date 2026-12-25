@@ -54,6 +54,8 @@ def test_a_visit_the_payer_lowered_is_argued_by_its_note_on_a_surgery_center_day
     out = told(store, ledger, tmp_path, host, dd(60))
     action, all_ = out["next_step"]["action"], words(out)
     assert "The note supports 99214 as billed" in action, action
+    # nobody has read the note yet: a coder does first, and a note that does not hold the level ends it
+    assert action.startswith("Have a coder check the visit note. ") and "It does not: let it go with that reason." in action, action
     for never in ("facility rate", "surgery-center day", "supports 99213"):
         assert never not in all_, all_
 
@@ -344,11 +346,26 @@ def test_a_window_counted_from_the_first_answer_gives_the_step_its_day(store, le
     assert nx["deadline"] == "2027-03-22", nx["deadline"]
 
 
-def test_a_first_window_that_has_ended_is_said_and_the_item_kept(store, ledger, tmp_path):
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_first_window_that_has_ended_is_said_and_the_item_kept(store, ledger, tmp_path, host):
+    """And no other day is named anywhere on the page: "by June 10, 2027" (a year from the newest answer) stood in its first line and
+    beside it, above "that window ended: send it now" (the second read of the pages, 24 Dec 2026)."""
     refused_twice(store, back=True)
-    out = told(store, ledger, tmp_path, "server", dd(400))
+    out = told(store, ledger, tmp_path, host, dd(400))
+    nx = out["next_step"]
     assert "that window ended on Mar 22, 2027: send it now, and name its newest answer in the letter" in words(out), words(out)
     assert out["state"]["work_state"] == "work_now", out["state"]
+    assert nx["action"].startswith("Dispute the denial now") and nx["deadline"] is None, (nx["action"], nx["deadline"])
+    assert "window to dispute, counted from its original answer, ended on Mar 22, 2027: send it now." in out["verdict"]["sentence"], out["verdict"]
+    late = [x for x in ("Jun 10, 2027", "Jun 11, 2027", "Jun 15, 2027") if x in words(out)]
+    assert not late, words(out)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_page_says_the_first_answers_day_above_the_step_too(store, ledger, tmp_path, host):
+    refused_twice(store, back=False)
+    said = told(store, ledger, tmp_path, host, dd(120))["verdict"]["sentence"]
+    assert "Mar 22, 2027" in said and "Jun 10, 2027" not in said and "Jun 11, 2027" not in said, said
 
 
 def test_a_payer_that_counts_from_each_answer_keeps_its_day(store, ledger, tmp_path):
@@ -631,7 +648,9 @@ def test_two_parts_the_payer_does_not_take_apart_go_back_as_one_code(store, ledg
     out = told(store, ledger, tmp_path, host, dd(90))
     action, all_ = out["next_step"]["action"], words(out)
     if part == "both refused":
-        assert action.startswith("Bill 88305 once, whole, with no modifier, in place of its TC and 26 claims") and "with N390)" in action, action
+        # (the day the test looks is the last one a first claim can reach the plan, and the step is dated by it)
+        assert action.startswith("Today is the last day (May 31, 2026): do it today. Bill 88305 once, whole, with no modifier, in place of its TC "
+                                 "and 26 claims") and "with N390)" in action, action
         assert "work the other part's item with this one" in all_ and "Ask Anthem / BCBS to work 88305-TC again" not in all_, all_
     else:
         assert action.startswith("Ask Anthem / BCBS to work 88305-TC again"), action
@@ -648,3 +667,15 @@ def test_a_short_price_nothing_explains_is_asked_about_by_fee_schedule(store, le
          transaction_key=tk, **HUM)
     all_ = step(store, ledger, tmp_path, host)[1]
     assert "Then ask Humana, once for the whole claim, which fee schedule priced it." in all_, all_
+
+
+@pytest.mark.parametrize("carc, group, outcome, said", [
+    ("119", "CO", ["CO-97"], "CO-119, CO-97"),          # EMA's outcome names the line's other reason: the item's own comes first
+    ("119", "CO", ["CO-97", "CO-119"], "CO-97, CO-119"),
+    ("119", "CO", [], "CO-119"),
+    (None, None, ["CO-97"], "CO-97"),
+])
+def test_the_why_line_names_the_reason_the_step_answers(carc, group, outcome, said):
+    """The page argued the units (CO-119) while its why line said the payer had answered CO-97, the line's other reason (24 Dec 2026)."""
+    from remitwatch import states
+    assert states._carcs_text({"item": {"carc": carc, "carc_group": group}, "outcome": {"carcs": outcome}, "r835": {"rows": []}}) == said

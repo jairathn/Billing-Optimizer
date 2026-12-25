@@ -100,7 +100,7 @@ def test_a_facilitys_application_code_is_labeled_but_never_in_the_policys_scope(
     ({"signal": "CREDIT_BALANCE", "category": "refund", "state_rule": "credit_refund"}, True),
     ({"signal": "REMIT_NOT_POSTED", "category": "fees", "state_rule": "post_payment"}, True),
     ({"signal": "REMIT_NOT_POSTED", "category": "fees", "state_rule": None}, True),
-    ({"signal": "DENIED_AUTH", "category": "denial", "state_rule": "patient_paid_co"}, True),        # refund the patient, or appeal
+    ({"signal": "DENIED_AUTH", "category": "denial", "state_rule": "patient_paid_co"}, True),        # the patient's money
     ({"signal": "DENIED_AUTH", "category": "denial", "state_rule": "possible_overpayment"}, True),
     ({"signal": "TAKEBACK", "category": "fees", "state_rule": "credit_unposted_takeback"}, True),
     ({"signal": "UNDERPAID_VS_OWN_RATE", "category": "refund", "state_rule": None}, True),

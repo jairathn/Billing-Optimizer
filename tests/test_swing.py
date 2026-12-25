@@ -163,6 +163,7 @@ def test_a_run_that_drops_800_items_raises_it(kind, tmp_path):
     run_alerts(store.conn, today=DAY2)
     [a] = swings(store.conn, "new")
     assert a["severity"] == "high" and a["detail"]["change"]["n"] == -800 and a["detail"]["files"] == {}
+    assert a["detail"]["nothing_to_check"] is False and a["detail"]["action"].startswith("Before working new items")     # the same rules: not a release's doing
     assert "No files were read between the two analyses." in a["detail"]["lines"]
     store.close()
 
@@ -323,7 +324,10 @@ def test_a_release_that_changed_the_rules_gives_info_not_high(kind, tmp_path, mo
     [a] = swings(store.conn, "new")
     assert a["severity"] == "info" and a["detail"]["rules_changed"] is True
     assert "release" in a["title"]
-    assert any("The rules changed between the two analyses" in x and "9.9-invented" in x for x in a["detail"]["lines"])
+    assert any("The rules changed between the two analyses" in x and "9.9-invented" in x and "part or all of this change can come" in x
+               for x in a["detail"]["lines"])
+    # files were read as well: one of them can be the reason, so they are checked as after any other run
+    assert a["detail"]["nothing_to_check"] is False and a["detail"]["action"].startswith("Before working new items, open the Data tab")
     store.close()
 
 
@@ -356,6 +360,12 @@ def test_after_a_release_two_runs_under_the_old_rules_are_history(kind, tmp_path
     [a] = got
     assert a["detail"]["rules_changed"] is True and a["detail"]["rules"] == ["2.6-invented", detect.DETECT_VERSION]
     assert a["detail"]["change"]["n"] == -1600 and "under new rules from a release" in a["title"]
+    # nothing was read in between, so the release's rules did it all: no biller is sent to check files, on every page for a week
+    assert a["detail"]["files"] == {} and a["detail"]["nothing_to_check"] is True
+    assert a["detail"]["action"] == ("Nothing to check: no file was read between the two analyses, so the release's new rules made this "
+                                     "change. Work the list as it is.")
+    assert any("so all of this change comes from the release" in x for x in a["detail"]["lines"])
+    assert any(x.endswith("unless someone closes it.") for x in a["detail"]["lines"])
     # a flood under the new rules is raised high, as before
     read(store, write(tmp_path / "in", denials(30000, 1600), "flood-later"), "2026-11-23T09:00:00+00:00")
     detect_at(store, "r4", "2026-11-23T10:17:00+00:00")
@@ -693,6 +703,53 @@ def _check_pages(seen: dict, title: str, action: str) -> None:
         for word in PLANTED:
             assert word not in p["text"], (where, word)
     assert seen["after_ack"]["hidden"] and seen["after_ack"]["asked"] and seen["after_reload"]["hidden"] and seen["upload_after"]["hidden"]
+
+
+def test_a_note_an_earlier_release_raised_says_there_is_nothing_to_check(kind, tmp_path, monkeypatch):
+    """The live site keeps what an earlier release raised for its seven days. Those words sent a biller to check files where none was
+    read: the note takes today's words, keeps its numbers, and one where files were read keeps its own."""
+    store = new_store(kind, tmp_path)
+    _flood_under_old_rules(store, tmp_path, monkeypatch)
+    store.conn.execute("UPDATE transactions SET superseded=1 WHERE transaction_key IN (SELECT DISTINCT transaction_key FROM claims "
+                       "WHERE patient_control_number >= 'CB0010000' AND patient_control_number < 'CB0012000')")
+    store.conn.commit()
+    detect_at(store, "r3", RUN3)
+    run_alerts(store.conn, today=DAY3)
+    [a] = swings(store.conn, "new")
+    old = {k: v for k, v in a["detail"].items() if k != "nothing_to_check"}
+    old["action"] = "Before working new items, open the Data tab and check the files read since Nov 21, 2026, 5:17 AM."
+    old["lines"] = [x for x in old["lines"] if "unless someone closes it" not in x] + ["This alert stays at the top of every page for 7 days."]
+    old_id = "e" * 24
+    row = dict(store.conn.execute("SELECT * FROM alerts WHERE kind='SWING'").fetchone())
+    for aid, files in ((old_id, {}), ("f" * 24, {"835": 3})):
+        row.update(alert_id=aid, scope=aid[0], detail=json.dumps({**old, "files": files}))
+        store.conn.execute(f"INSERT INTO alerts ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+    store.conn.commit()
+    run_alerts(store.conn, today=DAY3)
+    now = {x["alert_id"]: x["detail"] for x in swings(store.conn, "new")}
+    assert len(now) == 3
+    assert now[old_id]["nothing_to_check"] is True and now[old_id]["action"] == a["detail"]["action"]
+    assert now[old_id]["change"] == a["detail"]["change"] and any(x.endswith("unless someone closes it.") for x in now[old_id]["lines"])
+    assert not any(x.startswith("This alert stays") for x in now[old_id]["lines"])
+    assert now["f" * 24]["action"] == old["action"] and not now["f" * 24].get("nothing_to_check")        # files were read: they are checked
+    store.close()
+
+
+def test_a_note_with_nothing_to_check_is_closed_with_one_press():
+    """The banner of a release's own change folds its numbers and sends nobody to the Data tab; every other one asks first."""
+    js = open(os.path.join(REPO, "remitwatch", "static", "swing.js"), encoding="utf-8").read()
+    assert "quiet = !!d.nothing_to_check" in js and "<details><summary>What changed</summary>" in js
+    assert "${quiet ? 'Close this note' : 'I checked the files: acknowledge'}" in js
+    assert "if(!b.dataset.swingQuiet && !(await window.RWShell.ask(b, 'Acknowledge only after checking the files" in js
+    # several releases in a week are one note, and one press closes them all
+    assert ".concat(notes.slice(0, 1))" in js and "b.dataset.swingQuiet ? notes.map(a => a.alert_id) : [b.dataset.swingAck]" in js
+
+
+def test_the_header_keeps_its_buttons_on_one_line():
+    """A long word about the feeds shortens; it never pushes the alerts and the help button under the search."""
+    css = open(os.path.join(REPO, "remitwatch", "static", "rw.css"), encoding="utf-8").read()
+    assert ".topbar:not(:has(> .health.press)) { flex-wrap: nowrap; }" in css and ".topbar > .health { flex: 0 1 auto; }" in css
+    assert css.index(".topbar > .health { flex: 0 1 auto; }") < css.index(".health.press { order: 20; flex: 1 1 100%;")      # the Vercel site's pill keeps its row
 
 
 @pytest.mark.skipif(not _browser_ready(), reason="needs node and Playwright for node")

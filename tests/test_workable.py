@@ -861,7 +861,8 @@ def test_a_payer_the_rules_do_not_know_is_dated_by_the_longest_limit(tmp_path):
     assert champva["appeal_deadline"] == "2027-07-01" and "38 CFR 17.276" in champva["deadline_basis"]
     assert "where you can" not in champva["deadline_basis"] and "not confirmed" not in champva["deadline_basis"]
     on_time = found["CB0000K13C017"]                                # within the shortest limit: on time whatever the limit is
-    assert on_time["appeal_deadline"] == "2027-12-28" and "by 2026-09-29 where you can, and by 2027-07-01 at the latest" in on_time["deadline_basis"]
+    assert on_time["appeal_deadline"] == "2027-07-01" and "by 2026-09-29 where you can, and by 2027-07-01 at the latest" in on_time["deadline_basis"]
+    assert "runs to 2027-12-28" in on_time["deadline_basis"], on_time["deadline_basis"]
     late = found["CB0000K14C017"]                                   # past 90 days: not shown as on time, dated by the year
     assert late["appeal_deadline"] == "2027-05-01" and "Sent on time" not in late["deadline_basis"]
     assert filing_rule("Champva-Hac Medicare Crossover", "other")["days"] == 365 and filing_rule("Champva", "other")["verified"]

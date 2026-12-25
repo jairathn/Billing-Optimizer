@@ -10,8 +10,9 @@ limit while it is ahead; past it, only with proof it was first sent on time, unt
 time is dated by the limit itself, as before.
 
 Since the hand read of the billers' list (24 Dec 2026) a limit that is days away or has passed leads the step: "Look it up
-today". The day named is still the limit, never the later one, and the proof is still asked for. The later day stays the
-item's date on every page.
+today". The day named is still the limit, never the later one, and the proof is still asked for. And while the limit is ahead
+it is the item's own date too, on its row, its page and the export (unanswered.nearest_day): the later day, kept in the
+evidence as 'proof_until', still closes it.
 
 Every claim, member number, payer id, amount and date here is invented (the builders of tests/test_837_sends.py). Each
 test runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
@@ -22,7 +23,7 @@ import json
 
 import pytest
 
-from remitwatch import story
+from remitwatch import states, story
 from tests.test_837_sends import _chased, _remits, _store, clm837, send
 from tests.test_features import claim, svc
 
@@ -47,6 +48,13 @@ def _step(s, today: str) -> tuple[dict, dict]:
     return f, story.next_step(s.conn, f["finding_id"], today=today)
 
 
+def _window(s, f: dict, today: str) -> str:
+    st = states.states_of(s.conn, [f], today=today)[f["finding_id"]]
+    lead, end = story._verdict_window(f, st, today, "call")
+    assert not lead, lead
+    return end
+
+
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("today,action", [
     ("2026-05-05", "Look the claim up on Humana's portal or call: is it on file? If not, send it again now as a new claim: it must reach "
@@ -56,15 +64,24 @@ def _step(s, today: str) -> tuple[dict, dict]:
                    "it, send it again at once as a new claim, with proof it was first sent on time (the clearinghouse acceptance report "
                    "or EMA's submission date).")])
 def test_a_claim_sent_on_time_must_reach_the_payer_by_its_first_filing_limit_not_the_later_date(tmp_path, kind, today, action):
-    """The judge's shape: sent four days after the visit, never answered. The item is dated Nov 30, 2027 (the plan's 18
-    months to dispute run past its 90-day limit of May 31, 2026); in May the step says to send it again by May 31, never by
-    the later date. On May 5 in the words of 11 Dec 2026; on May 20, with 11 days left, the limit leads the step."""
+    """The judge's shape: sent four days after the visit, never answered. The plan's 18 months to dispute run past its 90-day
+    limit of May 31, 2026, to Nov 30, 2027. In May the step, the day beside it and the sentence above it say May 31, never the
+    later date, which only closes the item. On May 5 in the words of 11 Dec 2026; on May 20, with 11 days left, the limit
+    leads the step and the item counts as closing within 14 days."""
     s = _world(tmp_path, kind)
     f, nxt = _step(s, today)
     ev = json.loads(f["evidence"])
-    assert (f["signal"], f["payer_group"], f["appeal_deadline"]) == ("NO_ANSWER", "Humana", "2027-11-30"), (
-        f["signal"], f["payer_group"], f["appeal_deadline"])
-    assert ev["file_by"] == "2026-05-31" and "file_by_early" not in ev, ev
+    assert (f["signal"], f["payer_group"], f["appeal_deadline"], f["legal_deadline"]) == ("NO_ANSWER", "Humana", "2026-05-31", None), (
+        f["signal"], f["payer_group"], f["appeal_deadline"], f["legal_deadline"])
+    assert ev["file_by"] == "2026-05-31" and "file_by_early" not in ev and ev["proof_until"] >= "2027-11-30", ev
+    assert f["closes_on"] >= "2027-11-30" and "The date shown is that limit" in f["deadline_basis"], (f["closes_on"], f["deadline_basis"])
+    # the day after the limit, before the next analysis: still open, by the later day
+    assert states.last_day(f["appeal_deadline"], f["legal_deadline"], "2026-06-01", f["closes_on"]) == f["closes_on"]
+    assert states.states_of(s.conn, [f], today="2026-06-01")[f["finding_id"]]["work_state"] == "work_now"
+    assert "2027" not in story.explain(s.conn, f["finding_id"], today=today)["verdict"]["sentence"]
+    # where the sentence above the step names a day (a note to read first), it is the same one
+    assert _window(s, f, today) == " If it has to go again, it must reach the payer by May 31, 2026, its first-filing limit."
+    assert nxt["deadline"] == "2026-05-31", nxt["deadline"]
     assert nxt["route"] == "call", nxt["route"]
     assert nxt["action"] == action, nxt["action"]
     assert "2027" not in nxt["action"]
@@ -82,7 +99,10 @@ def test_past_its_first_filing_limit_the_claim_goes_only_with_proof_it_was_sent_
     assert nxt["action"] == ("Look it up today: its first-filing limit passed on May 31, 2026. Check Humana's portal or call; if Humana has "
                              "no record of it, send it again at once as a new claim, with proof it was first sent on time (the "
                              "clearinghouse acceptance report or EMA's submission date)."), nxt["action"]
-    assert nxt["deadline"] == "2027-11-30", nxt["deadline"]
+    assert nxt["deadline"] == "2027-11-30" == f["appeal_deadline"], (nxt["deadline"], f["appeal_deadline"])
+    assert "proof_until" not in json.loads(f["evidence"]), f["evidence"]
+    assert _window(s, f, "2026-06-15") == (" Its first-filing limit passed on May 31, 2026: it can still go again with proof it was first sent on time, "
+                                           "until Nov 30, 2027.")
     s.close()
 
 

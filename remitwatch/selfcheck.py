@@ -87,6 +87,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Sequence
 
+from . import refunds
 from .archive import LINE_DAY_SQL      # an 835 line's day as detection reads it (its period or its claim's, NA10)
 
 VERSION = "1"                       # this rule set's version (the history and the decision log name it)
@@ -136,9 +137,11 @@ TRACK_ALERT_SHARE = 0.05            # a closure rule whose reopen rate passes 5%
 RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many cases, else the next level is used
 # the item states whose only work is a posting in EMA (states.py: a takeback EMA never posted, nothing owed back): worth 0
 # to recover, whatever the denial's dollars
-POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
-# the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
-OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
+POSTING_ONLY_RULES = frozenset(refunds.POSTING_RULES)    # (remitwatch.once C03)
+# the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, or an insurer's own money,
+# which it has to ask for (remitwatch.refunds), or what a patient paid for a service the payer put on the practice: worth 0 to
+# recover
+OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund", "possible_overpayment", "patient_paid_co", refunds.INSURER_ASKS})
 # the item states that are a check a person makes first, sized at $0 on purpose while the payer's rate stays the item's
 # expected amount (states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE: their sizes are in states.RATE_KEPT_SIZES): worth 0
 # to recover until a person decides them, never the rate they keep (the release review's critic-1)
@@ -1494,6 +1497,12 @@ def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, 
     return out
 
 
+def _not_paid_back(cols: Iterable[str], a: str = "") -> str:
+    """Leaves money paid too much out of a count or a check of the billers' items, whatever the item's own category (a denial
+    whose service was paid twice): it is on the refunds list, with no window and nothing to get back (remitwatch.refunds)."""
+    return f"AND NOT {refunds.aside_sql(a)} " if "state_rule" in cols else ""
+
+
 def _work_now_money(conn: sqlite3.Connection, where: str = "", args: Sequence = ()) -> list[dict]:
     cols = _findings_ok(conn)
     want = ["finding_id", "signal", "category", "status", "patient_control_number", "service_date", "procedure_code",
@@ -1502,7 +1511,8 @@ def _work_now_money(conn: sqlite3.Connection, where: str = "", args: Sequence = 
             "state_basis", "carc", "claim_key", "evidence", "payer_kind", "first_seen", "appeal_block", "modifiers", "closes_on"]
     sel = ", ".join(c if c in cols else f"NULL AS {c}" for c in want)
     cur = conn.execute(f"""SELECT {sel} FROM findings WHERE COALESCE(stale, 0) = 0 AND status = 'open'
-                           AND work_state = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment') {where}""",
+                           AND work_state = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment')
+                           {_not_paid_back(cols)}{where}""",
                        tuple(args))
     names = [d[0] for d in cur.description]
     return [dict(zip(names, r)) for r in cur.fetchall()]
@@ -1617,7 +1627,7 @@ def check_deadline_basis(conn: sqlite3.Connection, today: str) -> dict:
     basis = "deadline_basis" if "deadline_basis" in cols else "NULL"
     rows = conn.execute(f"""SELECT finding_id, COALESCE(shortfall_cents, 0), signal FROM findings
                             WHERE COALESCE(stale, 0) = 0 AND status IN ('open','in_progress','appealed') AND work_state = 'work_now'
-                              AND category IN ('denial','bundling','downcoding','underpayment')
+                              AND category IN ('denial','bundling','downcoding','underpayment') {_not_paid_back(cols)}
                               AND (appeal_deadline IS NULL OR {basis} IS NULL OR {basis} = '')""").fetchall()
     by_signal = Counter(s for _f, _c, s in rows)
     return _result("deadline_basis", [(f, c, f) for f, c, _s in rows], info={"by_signal": dict(by_signal.most_common(15))})
@@ -2744,7 +2754,8 @@ def _release_accept(conn: sqlite3.Connection, van: dict, before: dict[str, dict]
     return total
 
 
-KEPT_HINT = ("Kept by RemitWatch's self-check: the newest analysis no longer lists this item and nothing explains why "
+KEPT_LEAD = "Kept by RemitWatch's self-check"
+KEPT_HINT = (f"{KEPT_LEAD}: the newest analysis no longer lists this item and nothing explains why "
              "(no payment, no replacement, no fold). It stays until a person checks it.")
 
 
@@ -4150,7 +4161,7 @@ def blindness(conn: sqlite3.Connection, *, today: Any = None, save: bool = True)
             # a contract question nobody posts or works in EMA
             from .detect import owner_work_sql
             n, cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings
-                                       WHERE COALESCE(stale, 0) = 0 AND {ws}
+                                       WHERE COALESCE(stale, 0) = 0 AND {ws} {_not_paid_back(cols)}
                                          AND category IN ('denial','bundling','downcoding','underpayment') AND NOT {owner_work_sql()}""").fetchone()
             for key, label, as_of, d in stale:
                 sources.append({"source": key, "since": as_of, "days": d, "cents": cents, "items": n, "about": False,
@@ -4218,7 +4229,7 @@ def scoreboard(conn: sqlite3.Connection, *, today: Any = None) -> dict:
     cols = set(_cols(conn, "findings"))
     ws = "work_state = 'work_now'" if "work_state" in cols else "status = 'open'"
     risk = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0 AND {ws}
-                            AND category IN ('denial','bundling','downcoding','underpayment')
+                            {_not_paid_back(cols)}AND category IN ('denial','bundling','downcoding','underpayment')
                             AND appeal_deadline >= ? AND appeal_deadline <= ?""", (t, _add(t, 14))).fetchone() \
         if "appeal_deadline" in cols else (0, 0)
     gu = meta_get(conn, K_GIVEN_UP, {}) or {}
@@ -4837,13 +4848,13 @@ def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, st
     if dollars <= 0 and item.get("expected_cents"):
         dollars = max(0, int(item.get("expected_cents") or 0) - int(item.get("paid_cents") or 0))
     cat, sig = item.get("category"), item.get("signal")
-    if cat == "refund" or sig == "CREDIT_BALANCE":
-        return 0, 0.0, "Money owed back, not money to recover", None
     if item.get("state_rule") in POSTING_ONLY_RULES:
         # its state says what is left is a posting in EMA (a takeback EMA never posted: K9 of the review of 2026-12-01 ranked
         # one at the denial's dollars times a recovery rate): nothing to recover, so it never ranks above money to get back
-        return 0, 0.0, "A posting in EMA: nothing is owed back and nothing is to recover", None
-    if item.get("state_rule") in OWED_BACK_RULES:
+        return 0, 0.0, "A posting in EMA, not money to recover", None
+    if item.get("state_rule") == refunds.INSURER_ASKS:
+        return 0, 0.0, "Money an insurer paid too much, not money to recover", None
+    if cat == "refund" or sig == "CREDIT_BALANCE" or item.get("state_rule") in OWED_BACK_RULES:
         return 0, 0.0, "Money owed back, not money to recover", None
     if item.get("state_rule") == "listed_under":
         # it waits under the item that carries the same money (remitwatch.once): counted there, once
@@ -5081,6 +5092,12 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     link_bill = _link_bills(conn)
     cols = set(_cols(conn, "findings"))
     ws = "work_state" if "work_state" in cols else "NULL"
+    if {"work_state", "state_rule"} <= cols:
+        # money an insurer has to ask for (24 Dec 2026, remitwatch.refunds) is done by the owner's decision, not by a reading
+        # that it was settled: its item holds its line as every pattern the owner accepts does (_decided), while the rules
+        # still raise it
+        ws = (f"CASE WHEN state_rule = '{refunds.INSURER_ASKS}' AND COALESCE(stale, 0) = 0 AND work_state = 'done' "
+              "AND status IN ('open', 'in_progress', 'appealed') THEN 'accepted' ELSE work_state END")
     link = "ema_link" if "ema_link" in cols else "NULL"
     auto = "auto_note IS NOT NULL" if "auto_note" in cols else "0"
     tkc = "transaction_key" if "transaction_key" in cols else "NULL"
@@ -5200,8 +5217,16 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             whole = grp in MANY_PAYER_GROUPS and (name or "") == grp
             who = (grp, "*") if whole else g2211_who({"payer_group": grp, "payer_name": name, "payer_id": payer_id})
             by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
+    # insurers' own part of a credit that is listed for the rest of it ({EMA claim: (cents, the insurer)}: _cov_credits)
+    asks: dict[int, tuple] = {}
+    if {"evidence", "state_rule", "category", "ema_link", "stale"} <= cols:
+        for lk, cents, by in conn.execute(
+                f"""SELECT ema_link, {refunds.asks_cents_sql()}, json_extract(evidence, '$.insurer_asks.by[0][0]') FROM findings
+                    WHERE signal = 'CREDIT_BALANCE' AND ema_link IS NOT NULL AND COALESCE(stale, 0) = 0
+                    AND COALESCE(state_rule, '') <> '{refunds.INSURER_ASKS}' AND {refunds.asks_sql()}"""):
+            asks[int(lk)] = (int(cents or 0), by)
     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "whole_of": whole_of,
-            "payment": by_payment, "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211,
+            "payment": by_payment, "credit_link": by_credit, "credit_asks": asks, "fee": by_fee, "g2211": by_g2211,
             "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on, "answered": answered,
             "groups": groups, "claim_lines": by_claim_lines, "claim_names": claim_names}
 
@@ -5330,17 +5355,21 @@ def _rate_index(conn: sqlite3.Connection, cols: set, ws: str, auto: str) -> dict
 
 
 CREDIT_KEY, FEE_KEY = "credit|", "fee|"      # the keys of lines that are not services: a credit's EMA claim, a payer's month
+ASKS_PART = "|insurers"                      # after a credit's key: insurers' own part of it (_cov_credits)
 
 
 def _key_entries(idx: dict, key: Any) -> list | None:
     """The items of a line that is not a service: a credit's (its EMA claim number) or a month's payment fees (the payer's
-    name and the month); None for a service's key (bill|date|code), whose items _holders and the gap list read."""
+    name and the month); None for a service's key (bill|date|code), whose items _holders and the gap list read. Insurers' own
+    part of a credit is held by the same item as a decision holds a line: each insurer has to ask for it (remitwatch.refunds)."""
     k = str(key or "")
     if k.startswith(CREDIT_KEY):
+        link, part, _rest = k[len(CREDIT_KEY):].partition(ASKS_PART)
         try:
-            return idx["credit_link"].get(int(k[len(CREDIT_KEY):])) or []
+            ents = idx["credit_link"].get(int(link)) or []
         except ValueError:
             return []
+        return [(e[0], "accepted", *e[2:]) for e in ents] if part else ents
     if k.startswith(FEE_KEY):
         payer, _sep, month = k[len(FEE_KEY):].rpartition("|")
         return idx["fee"].get((payer, month)) or []
@@ -5827,6 +5856,7 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     cols = set(_cols(conn, "findings"))
     ws = "work_state" if "work_state" in cols else "NULL"
     wn_n, wn_cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0
+                                      {_not_paid_back(cols)}
                                       AND {ws} = 'work_now' AND category IN ('denial','bundling','downcoding','underpayment')""").fetchone()
     nl_n, nl_cents = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings WHERE COALESCE(stale, 0) = 0
                                       AND COALESCE({ws}, '') NOT IN ('work_now', 'waiting')
@@ -6070,8 +6100,10 @@ ON_TABLE_KINDS = ("collect", "post")
 # rows: the ledger's column added the rows up until its keep rule 6, so the patient seemed to owe what the payer had refused.
 # 9: a claim that went out on time and that no payer answered is dated until it can no longer go again with proof of that send
 # (codes.unanswered_until), later than the payer's window to dispute an answer: such a claim was past its window before.
+# 10: money paid too much, after the owner's decision of 24 Dec 2026 (remitwatch.refunds): an insurer's own part of a credit is
+# a line of its own, held because the insurer has to ask for it, and Medicaid's credits have Medicare's 60 days.
 # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
-AUDIT_VERSION = "9"
+AUDIT_VERSION = "10"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
                    "3": "claims denied as a whole, a second payer's denial, each lesion of one code denied, money a payer paid "
@@ -6112,7 +6144,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                    "8": "a service EMA wrote off by itself where the payer's allowed amount was counted once for each row EMA "
                         "posted it in (the patient seemed to owe the difference)",
                    "9": "a claim sent on time that no payer answered counted for as long as it can go again with proof of its "
-                        "first send (it was past its window before)"}
+                        "first send (it was past its window before)",
+                   "10": "an insurer's own part of a credit as a line of its own (held: the insurer has to ask for it); and "
+                         "Medicaid's credits due within 60 days"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
@@ -14206,10 +14240,12 @@ def _cov_credits(facts: _Facts, idx: dict) -> list[dict]:
     lines hold more than $1 more than they were owed, on the claim as a whole and on one line at least (a line's credit
     another line of the claim absorbs is a posting to the wrong line, not money owed back), the surgery center's claims
     aside: one line per claim, keyed by its EMA claim number (never a service), worth the credit, money owed back (beside
-    the money on the table, never in it: recoverable $0). Medicare's is due back 60 days after the report that shows it
-    (42 CFR 401.305); another payer's has no deadline (the owner's choice 7). Held by a credit item on the claim: listed in
-    Work now or Waiting, decided by a person; one RemitWatch set aside by itself, or none, is a gap. One pass over EMA's
-    lines, grouped by claim."""
+    the money on the table, never in it: recoverable $0). Medicare's and Medicaid's are due back 60 days after the report that
+    shows it (42 U.S.C. 1320a-7k(d); 42 CFR 401.305 for Medicare); another payer's has no deadline (the owner's choice 7). Held
+    by a credit item on the claim: listed in Work now or Waiting, decided by a person, or an insurer's own money, which it has
+    to ask for (the owner's decision of 24 Dec 2026: _item_index); one RemitWatch set aside by itself, or none, is a gap. An
+    insurer's own part of a credit that is listed for the rest of it is a line of its own, held by that decision. One pass over
+    EMA's lines, grouped by claim."""
     conn = facts.conn
     if not _has_table(conn, "ema_lines"):
         return []
@@ -14220,11 +14256,16 @@ def _cov_credits(facts: _Facts, idx: dict) -> list[dict]:
                HAVING SUM(COALESCE(balance, 0)) < -100 AND MIN(COALESCE(balance, 0)) < -100""", (SERVICE_FROM,)):
         if fac:
             continue
-        medicare = str(kind or "") == "medicare"
-        out.append({"key": f"{CREDIT_KEY}{int(link)}", "category": "credit_owed_back", "reason": "credit_balance",
-                    "payer_group": grp, "month": str(svc or "")[:7], "cents": -int(bal),
-                    "deadline": _add(as_of, 60) if medicare and as_of else None,
-                    "held": _covered(idx["credit_link"].get(int(link)))})
+        ln = {"key": f"{CREDIT_KEY}{int(link)}", "category": "credit_owed_back", "reason": "credit_balance",
+              "payer_group": grp, "month": str(svc or "")[:7], "cents": -int(bal),
+              "deadline": refunds.due_on(str(kind or ""), as_of), "held": _covered(idx["credit_link"].get(int(link)))}
+        theirs, insurer = (idx.get("credit_asks") or {}).get(int(link)) or (0, None)
+        if ln["held"] == "listed" and 0 < theirs < ln["cents"]:
+            key = ln["key"] + ASKS_PART
+            out.append(dict(ln, key=key, reason="insurer_asks", payer_group=insurer or grp, cents=theirs, deadline=None,
+                            held=_covered(_key_entries(idx, key) or [])))
+            ln["cents"] -= theirs
+        out.append(ln)
     return out
 
 
@@ -14596,7 +14637,7 @@ def audit_rows(conn: sqlite3.Connection, part: list[list], *, show_phi: bool = F
             if bits:
                 row["claim_id"] = bits[0]
             elif k.startswith(CREDIT_KEY):
-                row["claim_id"] = k[len(CREDIT_KEY):]       # the EMA claim number
+                row["claim_id"] = k[len(CREDIT_KEY):].partition(ASKS_PART)[0]       # the EMA claim number
         out.append(row)
     return out
 

@@ -651,7 +651,8 @@ def not_sent(res: dict, fx: dict, work_ev: list, put, past_all: bool) -> dict | 
 def left_it_all(det, grp: str, first: dict, second: dict, ema: dict, bill: str, left_of) -> str | None:
     """The day of the second payer's $0 answer to a bill the first payer put wholly on the deductible, where it left all of that to the
     patient: on its own remittance (its patient responsibility holds the deductible), or as EMA posted it ($0 on every line, and no
-    reason of its own beside it). None where a line has no such answer."""
+    reason of its own beside it; a bare $0 row, no answer by itself, where the patient has paid that deductible since). None where a
+    line has no such answer."""
     from . import ema_checks as ec
     days = []
     for k, (_at, x) in first.items():
@@ -664,7 +665,10 @@ def left_it_all(det, grp: str, first: dict, second: dict, ema: dict, bill: str, 
                 return None
             days.append(at[0])
             continue
-        mine = [a for a in (ema.get((bill, *k)) or {}).get("answers") or [] if ec._same_payer(a[1], grp)]
+        line = ema.get((bill, *k)) or {}
+        mine = [a for a in line.get("answers") or [] if ec._same_payer(a[1], grp)]
+        if not mine and int(line.get("pat_paid") or 0) >= owed - 100:
+            mine = [(p, g, 0, "payment") for p, g in line.get("zeros") or [] if ec._same_payer(g, grp)]
         if not mine or any(a[2] or a[3] not in ("payment", "same_check") for a in mine):
             return None
         days.append(max(a[0] for a in mine))
@@ -677,10 +681,15 @@ def other_bills(det, listed: list[tuple]) -> int:
     which it answered with $0 and left to the patient ({'svc', 'coinsurance_cents' (0 for the second kind), 'deductible_cents', 'on',
     'patient_paid'}). Supplements of some plans never pay Medicare's yearly deductible, whatever
     their names say, and their answers often come on paper: its own remittance is read, and EMA's postings where EMA names it
-    as that bill's second payer. A bill of the year on which it did pay a deductible says its plan covers one: no evidence.
+    as that bill's second payer. A bill of the year on which it did pay a deductible says its plan covers one: no evidence. The yearly
+    deductible is one for all of Original Medicare: the other bill may have gone to its contractor of another state (the second read of 24
+    Dec 2026). A coinsurance paid only in part shows it where the patient paid the deductible.
     `det`: the run; `listed`: (finding id, the first payer's line, the second payer's group). The items marked."""
     from . import ema_checks as ec, stakes
     from .detect import bill_of
+
+    def same_first(x: dict, l: dict) -> bool:
+        return ec._same_payer(x.get("payer_group"), l.get("payer_group")) or x.get("payer_kind") == l.get("payer_kind") == "medicare"
 
     def left_of(x: dict) -> tuple[int, int]:
         got = {"1": 0, "2": 0, "3": 0}
@@ -705,7 +714,7 @@ def other_bills(det, listed: list[tuple]) -> int:
                 at = (x.get("payment_date") or x.get("txn_payment_date") or "", x["line_key"])
                 if not k[0].startswith(year or "?") or x.get("claim_status_code") == "22":
                     continue
-                side = (first if x.get("claim_status_code") in ("1", "19") and ec._same_payer(x.get("payer_group"), l.get("payer_group")) else
+                side = (first if x.get("claim_status_code") in ("1", "19") and same_first(x, l) else
                         second if x.get("payer_group") and ec._same_payer(x["payer_group"], grp) else None)
                 if side is not None and (k not in side or at > side[k][0]):
                     side[k] = (at, x)
@@ -731,8 +740,8 @@ def other_bills(det, listed: list[tuple]) -> int:
                                                  "deductible_cents": ded, "on": zero,
                                                  "patient_paid": sum(int(e.get("pat_paid") or 0) for e in lines) >= ded - 100})
             continue
-        if paid <= 100 or paid < coins - 100:
-            continue            # it paid nothing, or less than the coinsurance: nothing shown of the deductible
+        if paid <= 100 or paid < coins - 100 and sum(int(e.get("pat_paid") or 0) for e in lines) < ded - 100:
+            continue            # it paid nothing, or less than the coinsurance and nobody the deductible: nothing shown of it
         on = max([at[0] for at, x in second.values() if (x.get("paid_cents") or 0) > 0] if by_835 >= by_ema else
                  [a[0] for e in lines for a in e.get("answers") or [] if (a[2] or 0) > 0], default="")
         said.setdefault(fid, []).append({"covers": paid > coins + 100, "svc": min(k[0] for k in first), "coinsurance_cents": coins,
@@ -1003,6 +1012,24 @@ def _dup_why(got: dict, second: str) -> str:
             f"{second} cannot have paid this share: ask it to process the claim again")
 
 
+def forwarded_copy(fx: dict) -> str | None:
+    """The other copy a second payer's duplicate refusal most likely points to, in a sentence: the claim the first payer sent on itself,
+    by its own remittance (the plan it named and the days). None where no remittance on file says that it did (the second
+    comparison of the pages with the hand read, 24 Dec 2026: six pages told a biller to look for "the first payment")."""
+    from . import states as S
+    f = fx["item"]
+    mine, on = f.get("payer_group"), str(f.get("payment_date") or "")[:10]
+    sent = sorted((str(x.get("date") or "")[:10], " ".join(str(x["crossover"]).split()), S.row_group(x)[0]) for x in fx["r835"]["rows"]
+                  if x.get("crossover") and x.get("status") != "22" and not S._same_payer(S.row_group(x)[0], mine) and x.get("date")
+                  and (not on or str(x["date"])[:10] < on))
+    if not sent:
+        return None
+    _day, name, first = sent[-1]
+    days = sorted({d for d, n, g in sent if (n, g) == (name, first)})
+    return (f"{first} sent the claim on itself, to {name} on {' and on '.join(S.day(d) for d in days)}: that copy is most likely the one {mine or 'the second payer'} "
+            "already has. Ask for its number, and whether, when and to whom it was paid.")
+
+
 def duplicate_step(fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]:
     """The next step of a second payer's duplicate refusal that is no duplicate (duplicate): (the action, its steps, who)."""
     from . import states as S
@@ -1013,8 +1040,8 @@ def duplicate_step(fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]
     if got["kind"] == "restore":
         return (f"Ask {second} which claim its duplicate refusal points to, and to restore the {S.usd(got['second_paid'])} it paid on "
                 f"{S.day(got['second_on'])} and took back.",
-                [f"{first} may have forwarded the claim itself too: {second} then has two copies and must pay one of them. Ask for the number of "
-                 "the other claim, and whether and when it paid.",
+                [forwarded_copy(fx) or f"{first} may have forwarded the claim itself too: {second} then has two copies and must pay one of them. Ask for "
+                 "the number of the other claim, and whether and when it paid.",
                  f"That one never paid: ask {second} to put its payment back ({owed}), or to pay the copy it kept. That one paid: find its check and "
                  "post it here.", facts], "A/R follow-up biller")
     if got["kind"] == "lesion":
@@ -1025,7 +1052,7 @@ def duplicate_step(fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]
     return (f"Ask {second} to process the claim again with {_poss(first)} remittance of {on}: it is no duplicate ({owed}).",
             [f"Send that remittance: {first} paid {S.usd(got['paid'])} and left {S.usd(got['share'])}. Say that {_poss(first)} earlier answer of "
              f"{S.day(got['was_on'])} " + ("paid nothing" if got["was_paid"] <= 0 else f"left {S.usd(got['was_share'])}")
-             + f", so {second} has not paid this share.", closing, facts], "A/R follow-up biller")
+             + f", so {second} has not paid this share.", *filter(None, [forwarded_copy(fx)]), closing, facts], "A/R follow-up biller")
 
 
 # ------------------------------------------------------------------------ what a payer asked as second payer refused
@@ -1347,6 +1374,20 @@ def rejected(fx: dict, res: dict) -> None:
          [{"source": "ar" if seconds else "production", "kind": "status", "date": on, "text": f"EMA shows the claim to {name} as Rejected"}], None)
 
 
+# what the title says of a second payer whose claim or answer the state found: never "never billed" above a step that asks for the claim
+# EMA lists or for the answer EMA holds (six rows of the second read of 24 Dec 2026)
+NEVER_BILLED = " is on file and was never billed"
+_SAID = {NOT_SENT: ": EMA lists a claim to it, and no claim file shows that it was sent", ZERO: " answered with $0: read its reason in EMA",
+         LEFT_OUT: " answered the claim and paid nothing on this line", "second_needs_new_answer": " answered before this payment came"}
+
+
+def titled(f: dict, st: dict) -> str | None:
+    """The title of a second payer's share by the state just decided, or None where it stands."""
+    said = _SAID.get(str(st.get("rule") or "")) if f.get("signal") == "SECONDARY_NOT_BILLED" else None
+    title = str(f.get("title") or "")
+    return title.replace(NEVER_BILLED, said) if said and NEVER_BILLED in title else None
+
+
 def leaves_it_title(det, listed: list[tuple]) -> int:
     """The title of a share whose second payer paid $0 on every earlier bill of the patient and left the share to the patient
     (states.second_pays_nothing): that, never "never billed", beside a step that bills the patient. The titles changed."""
@@ -1451,6 +1492,18 @@ def one_claim_words(ev: dict) -> str | None:
             "them together.")
 
 
+def deductible_part(fx: dict, second: str) -> list[str]:
+    """Of a share that is part deductible and part coinsurance, what this plan leaves to the patient by its answer on the patient's other
+    bill of the year (evidence 'second_deductible'): the deductible is the patient's at once, the rest is asked for."""
+    from . import states as S
+    other, parts = S._ev(fx["item"]).get("second_deductible"), share_parts(fx)
+    ded, rest = parts.get("1") or 0, (parts.get("2") or 0) + (parts.get("3") or 0)
+    if not other or not ded or not rest or never_the_patients(fx) or ded + rest != int(fx["item"].get("shortfall_cents") or 0):
+        return []
+    return [f"The deductible in it ({S.usd(ded)}) is the patient's: {left_on_other_bill(second, other)[0]}. Bill the patient that part, and ask {second} for "
+            f"the other {S.usd(rest)}."]
+
+
 def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str) -> tuple[str, list[str]] | None:
     """The next step of a share to bill where one of these rules has more to say than "bill it" or "ask it for its payment":
     (the action, its steps), else None."""
@@ -1461,6 +1514,9 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
     remit = f"{_poss(first)} remittance of {S.day(f.get('payment_date'))}"
     by = f", before {S.day(deadline)}, {limit_of(ev)}" if deadline and deadline >= today else ""
     said = st.get("second_said") or {}
+    # (every page that asks the second payer says when the patient is billed after all: three that looked in EMA first did not)
+    bill = [] if never_the_patients(fx) else [f"Bill the patient only when {second} says it did not cover the patient that day, or that its plan "
+                                              f"leaves the {share} to the patient."]
     if rule == REJECTED:
         got = st.get("second_rejected") or {}
         return (f"Open {_poss(second)} claim in EMA, fix what its rejection names and send it again ({owed}, {share}).",
@@ -1473,7 +1529,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                  + ("pays without an electronic remittance" if st["second_unseen"].get("paper") else "has never sent a remittance on file here")
                  + ": its payment shows in EMA alone. There: record it here as Paid.",
                  f"None in EMA either: ask {second} whether it paid, when and by which check.",
-                 f"It never had the claim: send it with {remit} attached{by}; keep the acceptance report as proof of timely filing."])
+                 f"It never had the claim: send it with {remit} attached{by}; keep the acceptance report as proof of timely filing."] + bill)
     if (st.get("second_unseen") or {}).get("why") in ("covered", "passed") and rule in _NOTHING_CAME and not two_named(ev):
         got = st["second_unseen"]
         return (f"Look in EMA for {_poss(second)} payment of the {share} ({owed}) first, and call {second} only when there is none.",
@@ -1481,7 +1537,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                  f"{S.day(got.get('seen'))} " + ("holds none for this line." if got["why"] == "covered" else
                                                  f"ends before it would show (by {S.day(got.get('due'))}): look at the claim itself."),
                  f"None in EMA either: ask {second} whether it paid, when and by which check.",
-                 f"It never had the claim: send it with {remit} attached{by}; keep the acceptance report as proof of timely filing."])
+                 f"It never had the claim: send it with {remit} attached{by}; keep the acceptance report as proof of timely filing."] + bill)
     if rule == "second_needs_new_answer" and said.get("early"):
         return (f"Send {second} {_poss(first)} new remittance and ask it to process the {share} ({owed}) again: it answered on "
                 f"{S.day(said.get('on'))}, before {_first_since(ev, first)}.",
@@ -1517,8 +1573,6 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
     if rule in ("open", "open_late") and ev.get("crossover"):
         sent = str(ev.get("forwarded_on") or f.get("payment_date") or "")[:10]
         silent, left = S._days(sent, today) or 0, S._days(today, deadline) if deadline and deadline >= today else None
-        bill = [] if never_the_patients(fx) else [f"Bill the patient only when {second} says it did not cover the patient that day, or that its plan "
-                                                  f"leaves the {share} to the patient."]
         if left is not None and left <= NEAR_DAYS:
             return (f"Send {second} the claim yourself with {_poss(first)} remittance, then call it ({owed}, {share}): its filing limit is "
                     f"{S.day(deadline)}.",

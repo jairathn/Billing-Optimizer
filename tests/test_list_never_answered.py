@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 
 import pytest
 
@@ -149,7 +150,9 @@ def _kept_for_a_check(s, det, listed, cid: str, *, size: int, share: int, plan: 
     assert nxt["expected_basis"].startswith("the share the payer before it left the patient" if size == share else
                                             "the claim at "), nxt["expected_basis"]
     owe = f"${owed / 100:,.2f}" if owed else "$0"
-    assert nxt["action"].startswith(f"Check first: by its own rate, {plan} owes {owe} on this claim"), nxt["action"]
+    # (a claim whose first-filing limit is days away says that first: unanswered.nearest_day)
+    action = re.sub(r"^Only \d+ days left \(by [^)]*\): do it today\. ", "", nxt["action"])
+    assert action.startswith(f"Check first: by its own rate, {plan} owes {owe} on this claim"), nxt["action"]
     assert "before anyone is billed" in nxt["steps"][0] and "a Medicaid member is not billed for it" in nxt["steps"][0], nxt["steps"]
     return ev
 

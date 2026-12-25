@@ -81,13 +81,18 @@ from tests.test_guard_unposted_claims import (_env, charge, kind, later, ln, loa
 from tests.test_unposted_list_fixes import _drawer, listed, said
 
 P = F.PAYERS
+# What the plan here (a commercial one) paid twice is its own to ask for (24 Dec 2026, tests/test_paid_too_much.py): done, on no list.
+# Until then it waited for the plan to take it back, and then was a refund to decide.
+ASKS = "insurer_has_to_ask"
 
 D = dt.date
 
 
 def got(store, tk):
-    """What the lists show of this payment's item: (state rule, amount)."""
-    return [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)]
+    """What the lists show of this payment's item, with what the plan has to ask for (on no list of work, but counted in the insurers'
+    total): (state rule, amount)."""
+    on = {f["finding_id"] for f in listed(store, tk)}
+    return [(f["state_rule"], f["shortfall_cents"]) for f in unposted(store, tk) if f["finding_id"] in on or f["state_rule"] == ASKS]
 
 
 # ------------------------------------------------------------------------- NP1: every payment in Production's span
@@ -1350,7 +1355,7 @@ def test_a_large_check_inside_the_rounding_with_no_claims_on_file_is_no_item(wor
 def test_a_large_check_inside_the_rounding_whose_claim_the_payer_paid_twice_is_an_overpayment(world, tmp_path):
     """The $9,540 check paid claim 3's $40 a second time: an earlier 835 of the payer paid the same line, and EMA holds
     that payment, so it posted nothing of claim 3 under this check ($40 short, inside the rounding). Read claim by claim
-    it is no money to post but an overpayment to wait on, as on any other check: an 'Overpaid' item, never "post it"."""
+    it is no money to post but an overpayment, as on any other check: an 'Overpaid' item, never "post it"."""
     store, lg = world
     three = {"pcn": F.claim_id(3), "lines": [ln("99213", 800, 40, [("CO", "45", 760)])]}
     remit(store, trace=F.check_no(2), paid_on="2026-03-10", claims=[three])
@@ -1363,7 +1368,7 @@ def test_a_large_check_inside_the_rounding_whose_claim_the_payer_paid_twice_is_a
     load(store, lg, tmp_path, rows + [later()], pairs(*range(1, 21)))
     run(store)
     assert [(f["state_rule"], f["shortfall_cents"], f["title"].split(" by ")[0]) for f in unposted(store, tk)] == \
-        [("overpaid_wait", 4000, "Overpaid $40.00")], said(store, tk)
+        [(ASKS, 4000, "Overpaid $40.00")], said(store, tk)
     s = summary(store)
     assert (s["overpaid_n"], s["overpaid_cents"], s["short_n"], s["accounted_n"]) == (1, 4000, 0, 0), s
 
@@ -2104,7 +2109,7 @@ def test_two_payments_of_one_line_with_one_taken_back_are_still_paid_twice(world
             pay(F.link_no(1), F.check_no(4), 90, posted=D(2026, 3, 7)), pay(F.link_no(1), F.check_no(2), -90, posted=D(2026, 3, 12))]
     load(store, lg, tmp_path, rows, pairs(1))
     run(store)
-    assert got(store, tk) == [("overpaid_wait", 9000)], said(store, tk)
+    assert got(store, tk) == [(ASKS, 9000)], said(store, tk)
 
 
 @pytest.mark.parametrize("case", ["reversed_before_both", "another_line_taken_back"])
@@ -2127,7 +2132,7 @@ def test_a_payment_made_twice_beside_a_takeback_of_other_money_is_still_an_overp
     tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
     load(store, lg, tmp_path, rows, pairs(1))
     run(store)
-    assert got(store, tk) == [("overpaid_wait", 9000)], said(store, tk)
+    assert got(store, tk) == [(ASKS, 9000)], said(store, tk)
     s = summary(store)
     assert (s["twice_n"], s["twice_cents"], s["overpaid_n"]) == (1, 9000, 1), s
 
@@ -2150,7 +2155,7 @@ def test_a_payment_whose_twin_the_payer_recouped_was_never_paid_twice(world, tmp
         rows.append(pay(F.link_no(1), F.check_no(4), -ema_took, posted=D(2026, 3, 30)))
     load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
     run(store)
-    lists = [("overpaid" if r.startswith("overpaid") else "missing", c) for r, c in got(store, tk)]
+    lists = [("overpaid" if r == ASKS else "missing", c) for r, c in got(store, tk)]
     assert lists == list(want.items()), said(store, tk)
     j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]       # the weekly self-audit's own reading
     assert (j["missing"], j["overpaid"]) == (want.get("missing", 0), want.get("overpaid", 0)), j
@@ -2300,7 +2305,7 @@ def test_one_recoupment_explains_one_of_two_payments_made_again(world, tmp_path,
         rows.append(pay(F.link_no(1), F.check_no(5), 90, posted=D(2026, 3, 22)))
     load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
     run(store)
-    lists = [("overpaid" if r.startswith("overpaid") else "missing", c) for tk in (second, third) for r, c in got(store, tk)]
+    lists = [("overpaid" if r == ASKS else "missing", c) for tk in (second, third) for r, c in got(store, tk)]
     assert lists == ([] if held else [("overpaid", 9000)]), (said(store, second), said(store, third))
 
 
@@ -2340,7 +2345,7 @@ MADE_AGAIN = {
     "the second insurer's share on the line": ([ONE, TWO, (4, "2026-03-28", {}, [("WO", 90)]), (12, "2026-04-02", {V: 20}, (), "TESTCARE HEALTH")],
                                                [(1, 90, V), (4, -90, V), (12, 20, V, "commercial")], {3: [("post_payment", 9000)]}),
     "the last of three posted in part": ([ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V), (3, 50, V)],
-                                         {2: [("overpaid_wait", 4000)], 3: []}),
+                                         {2: [(ASKS, 4000)], 3: []}),
     "the last of three withheld on its own check": ([ONE, (2, "2026-03-10", {V: 90}, ()), (3, "2026-03-20", {V: 90}, [("J1", 90)]),
                                                      (4, "2026-03-28", {}, [("WO", 90)])], [(1, 90, V)], {2: [], 3: []}),
     "the last of three reversed by the payer, one more recouped": (
@@ -2350,7 +2355,7 @@ MADE_AGAIN = {
         {2: [], 3: [("post_payment", 9000)]}),
     "the last of three reversed by the payer, a part of another recouped and posted": (
         [ONE, (2, "2026-03-10", {V: 90}, ()), TWO, (5, "2026-03-25", {V: -90}, ()), (4, "2026-03-28", {}, [("WO", 40)])], [(1, 90, V), (4, -40, V)],
-        {2: [("overpaid_wait", 5000)], 3: [("post_payment", 9000)]}),
+        {2: [(ASKS, 5000)], 3: [("post_payment", 9000)]}),
     "the first of three reversed by the payer, the recoupment posted": (
         [ONE, (5, "2026-03-05", {V: -90}, ()), (2, "2026-03-10", {V: 90}, ()), TWO, (4, "2026-03-28", {}, [("WO", 90)])],
         [(1, 90, V), (5, -90, V), (2, 90, V), (4, -90, V)], {1: [], 2: [], 3: [("post_payment", 9000)]}),
@@ -2408,7 +2413,7 @@ def test_a_remittance_short_on_another_claim_still_holds_the_visit_it_posted(wor
         rows += [pay(F.link_no(1), F.check_no(3), 90, posted=D(2026, 3, 22)), pay(F.link_no(3), F.check_no(4), 120, patient=2, posted=D(2026, 3, 30))]
     load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
     run(store)
-    want = {1: [("post_payment", 7000)], 3: [("overpaid_wait", 9000)]} if which == "the first" else {2: [], 3: [("post_payment", 7000)]}
+    want = {1: [("post_payment", 7000)], 3: [(ASKS, 9000)]} if which == "the first" else {2: [], 3: [("post_payment", 7000)]}
     assert {n: got(store, tks[n]) for n in want} == want, {n: said(store, t) for n, t in tks.items()}
 
 

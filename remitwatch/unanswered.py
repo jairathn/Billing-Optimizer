@@ -19,6 +19,7 @@ Rules only: no model, nothing learned, the same answer on both hosts.
 """
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from typing import Any, Mapping
@@ -133,6 +134,21 @@ def sends_on_file(ev: dict) -> tuple[int, str | None, str | None]:
     return (1 if first == last else max(2, n)), first, last
 
 
+def went_to(f: dict) -> str | None:
+    """The payer's name on the claim file, where it is another company's than the payer the claim is listed under: a network that takes the
+    claims of plans it does not pay itself, or the administrator a plan's claims go to (the second comparison with the hand read, 24 Dec
+    2026: the page sent the biller to a plan's portal for claims that had gone to its network). None where the two are one company, or no
+    claim file sent it."""
+    from .settled import same_company
+    s = _ev(f).get("sent_837")
+    name = " ".join(str(s.get("payer") or "").split()) if isinstance(s, dict) else ""
+    listed = [str(x) for x in (_payer(f), f.get("payer_group")) if x]
+    if not name or any(name.lower() == x.lower() for x in listed):
+        return None
+    group = codes.normalize_payer(name)[0]
+    return None if any(same_company(group, x) or same_company(group, codes.normalize_payer(x)[0]) for x in listed) else name
+
+
 def batch_of(f: dict) -> str | None:
     """'print' or 'sending' for a claim EMA last showed in one of its batches with nothing that says it ever went out: no
     claim file sent it and EMA gives no day it was sent. None for any other claim. Whatever check listed it: the not-sent
@@ -178,6 +194,33 @@ def with_limit(f: dict, filing: str | None) -> dict:
         return f
     early = _add(svc, r["earliest"]) if r.get("earliest") else None
     return dict(f, evidence=dict(ev, file_by=by, **({"file_by_early": early} if early and early < by else {})))
+
+
+# how both passes that list such a claim say what its later day is (detect._open_claim_dates, ema_checks.unanswered_claims)
+SHOWN_LATER = "The date shown runs the payer's appeal window past that limit"
+
+
+def nearest_day(det: Any) -> int:
+    """Dates a never-answered claim that went out on time by the day it must reach a payer that has no record of it, its first-filing
+    limit, while that day is ahead. The later day it was dated by, until which most payers take proof of its first send, is kept in its
+    evidence ('proof_until') and still closes the item (states.windows); once the limit has passed, the next run leaves it dated by that
+    day. So a claim has one last day on its row, its page, the export and Ask, and counts as closing soon when its limit is near (the
+    second read of the pages, 24 Dec 2026: 74 claims said "by March 2027" beside a step that said "by October 2026")."""
+    n = 0
+    for f in det.findings.values():
+        own = str(f.get("appeal_deadline") or "")[:10]
+        if f.get("signal") != "NO_ANSWER" or not own:
+            continue
+        ev = dict(_ev(with_limit(f, own)))
+        by = str(ev.get("file_by") or "")[:10]
+        if not by or not det.today <= by < own:         # (a claim that never got to the payer is dated by that limit already)
+            continue
+        ev["proof_until"] = max(own, str(f.get("legal_deadline") or "")[:10])
+        f.update(appeal_deadline=by, legal_deadline=None, evidence=json.dumps(ev, default=str),
+                 deadline_basis=str(f.get("deadline_basis") or "").replace(
+                     SHOWN_LATER, f"The date shown is that limit. The payer's appeal window past it runs to {ev['proof_until']}"))
+        n += 1
+    return n
 
 
 def _reach_by(ev: dict, filing: str | None, today: str, proof: bool = False) -> str:
@@ -409,8 +452,10 @@ def steps(f: dict, filing: str | None, today: str, facts: str | None = None) -> 
                           "It paid: find the money and post it.",
                           f"Nothing in EMA says who answered: ask {grp} for its answer to this claim, and for a copy of that remittance."])
     n, _first, _last = sends_on_file(ev)
+    to = went_to(f)
+    line = ([f"The claim file shows that it went to {to}: ask there first."] if to else []) + line
     if n >= 2:
-        return ([f"Ask {grp}: \"Do you have any of these claims? If not, what stopped them?\"",
+        return ([f"Ask {to or grp}: \"Do you have any of these claims? If not, what stopped them?\"",
                  "Read each send's reports at the clearinghouse (999 and 277CA): a rejection there names the reason."] + line +
                 ["On file and pending: ask what is missing and send it. Denied or paid: get the EOB and post or work it here."])
     return (line + ["On file there and pending: ask what is missing and send it. Denied or paid: get the EOB and post or work it here.",

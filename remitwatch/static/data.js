@@ -1,6 +1,7 @@
 // RemitWatch Data tab: whether the numbers can be trusted, the feeds, and EMA's reports: what each report was read as,
 // the payments EMA posted that no remittance carries (with the request to send them again), payments the payer sent that
-// EMA never posted (with the list of them to post), credits (with the list of them to refund), the A/R accounted for,
+// EMA never posted (with the list of them to post), money paid too much (what goes back and when, the credits that are only a
+// posting to fix, and the one total of what insurers have to ask for themselves), the A/R accounted for,
 // what the last run noted, and the write-off patterns waiting for the owner. The checklist, the feeds and the fixed
 // panels draw at once; EMA's panels fill their place when their answer comes. A link from another page lands on what it
 // names (state.dataAnchor). Loaded after today.js; uses index.html's helpers ($, api, esc, money, money2, qs, state,
@@ -94,7 +95,7 @@ async function dataTab(v){
 
 // a link from another page names what it is about: its list opens, and the page scrolls to it
 async function dtLand(v, anchor, ema){
-  const key = {dtPostList: 'post', dtRefundList: 'refund'}[anchor];
+  const key = Object.keys(DT_ITEMS).find(k => DT_ITEMS[k].id === anchor);
   if(key) await dtItemsOpen(v, key, ema);
   const el = v.querySelector('#' + anchor);
   if(el && el.scrollIntoView) el.scrollIntoView({block: 'start'});
@@ -269,15 +270,25 @@ function dtUnpostedHtml(e){
     ${dtItemsHtml('post', it)}</div>`;
 }
 
-// the run's items of one kind (to post, to refund): a count line that is Today's number, and the list on request (open
+// the run's items of one kind (to post, and the three kinds of money paid too much): a count line, and the list on request (open
 // when a link landed here). A row opens its item; the item's Next walks the list
 const DT_ITEMS = {post: {id: 'dtPostList', one: 'payment', what: 'to post in EMA', sort: 'paid', how: 'Each one is an item that says what to post: open it, post the payment in EMA, then mark it posted.'},
-  refund: {id: 'dtRefundList', one: 'credit', what: 'to refund or take back', sort: 'deadline', how: "Each one is an item that says who overpaid and what to send back; Medicare's 60-day ones come first."}};
+  refund: {id: 'dtRefundList', one: 'refund', what: 'to send back', sort: 'deadline', how: "Money of Medicare, Medicaid and other government plans, and patients' own money. Each item says whose money it is and what to do."},
+  credit_post: {id: 'dtCreditPostList', one: 'credit', what: 'to fix in EMA', sort: 'shortfall', how: "Only EMA's posting is wrong: nobody is owed this money. Each item says what to post."},
+  insurers: {id: 'dtInsurersList', one: 'overpayment', what: 'insurers have to ask for', sort: 'insurer_asks', how: 'Nothing to send: an insurer that wants its money back asks for it, or takes it out of a later payment. When one does, check the amount against its claim here.'}};
+// when the refunds are due: those past their day first, then the next day, then how many have none
+function dtDueHtml(it){
+  const n = it.n || 0, past = it.past_n || 0, none = it.dated_n == null ? 0 : n - it.dated_n;
+  return [past ? `<b class="sev-high">${past === 1 ? '1 is past the day it was due' : `${Number(past).toLocaleString()} are past the day they were due`}</b> (${money(it.past_cents)}).` : '',
+    it.next_due ? `The next is due ${esc(longDate(it.next_due))}.` : '',
+    none ? `${none === n ? 'No due date is' : `${Number(none).toLocaleString()} ${none === 1 ? 'has' : 'have'} no due date`} on file${none === n ? ' for these' : ''}.` : ''].filter(Boolean).join(' ');
+}
 function dtItemsHtml(key, it){
   const d = DT_ITEMS[key];
   if(!it || it.error) return it && it.error ? `<div class="small sev-high">These items did not come back (${esc(it.error)}).</div>` : '';
   if(!it.n) return '';
-  return `<div id="${d.id}" style="margin-top:6px"><div class="small"><b>${esc(pl(it.n, d.one))} ${esc(d.what)}</b>, ${money(it.cents)}. ${esc(d.how)}
+  const due = key === 'refund' ? dtDueHtml(it) : '';
+  return `<div id="${d.id}" style="margin-top:6px"><div class="small"><b>${esc(pl(it.n, d.one))} ${esc(d.what)}</b>, ${money(it.cents)}. ${due ? due + ' ' : ''}${esc(d.how)}
       <a href="#" class="dtItemsGo" data-items="${key}">List ${it.n === 1 ? 'it' : 'them'}</a></div><div class="dtItemsBody"></div></div>`;
 }
 async function dtItemsOpen(v, key, ema, page){
@@ -289,13 +300,20 @@ async function dtItemsOpen(v, key, ema, page){
   const url = off => '/api/findings?' + qs(Object.assign({live: 1, limit: size, offset: off, sort: d.sort}, go));
   let r; try { r = await api(url((page - 1) * size)); } catch(err){ body.innerHTML = `<div class="small sev-high">The items did not come back: ${esc(err.message || 'no answer from the site')}.</div>`; return; }
   const items = r.items || [], pages = Math.max(1, Math.ceil((r.total || 0) / size));
-  const due = x => x.appeal_deadline ? `${key === 'refund' ? 'send by' : 'by'} ${longDate(x.appeal_deadline)}` : '';
+  // the insurers' own part of each item, which an item listed for the rest of it is not sized at
+  const ask = key === 'insurers', cents = x => ask ? x.insurer_asks_cents : x.shortfall_cents, today = siteDay();
+  // (a refusal the patient paid, or a claim no payer answered: the item is about the payer, and the money is the patient's)
+  const own = x => key === 'refund' && ['patient_paid_co', 'patient_side_credit'].includes(x.state_rule);
+  const who = x => ask && (x.insurer_asks_by || []).length ? x.insurer_asks_by.map(b => b[0]).join(', ') : own(x) ? 'Patient' : (x.payer_group || '');
+  const day = x => (x.appeal_deadline ? (key === 'refund' && x.appeal_deadline < today ? 'was due ' : '') + longDate(x.appeal_deadline) : key === 'refund' ? 'no due date on file' : '');
+  const due = x => !x.appeal_deadline || x.appeal_deadline < today ? day(x) : `${key === 'refund' ? 'due' : 'by'} ${day(x)}`;
+  const at = x => ask ? (x.state_rule === 'insurer_has_to_ask' ? 'Nothing to send' : 'Nothing to send for this part') : (DT_STATE_WORDS[x.work_state] || '');
   const when = x => longDate(key === 'post' ? (x.payment_date || x.service_date) : (x.service_date || x.payment_date));
-  body.innerHTML = `<div class="small" style="margin:6px 0 2px">${esc(pl(r.total, d.one))} ${esc(d.what)}, ${money(r.shortfall_cents)}</div>
-    ${dtNarrow() ? `<div>${items.map(x=>`<div class="row check" tabindex="0" role="button" data-id="${esc(x.finding_id)}"><div><b>${money2(x.shortfall_cents)}</b> · ${esc(x.payer_group||'')} · ${esc(when(x))}
-        <div class="small">${esc(x.title||'')}${typeof skinTagHtml === 'function' && x.skin_kind ? ' ' + skinTagHtml(x) : ''}</div><div class="small muted">${esc(DT_STATE_WORDS[x.work_state] || '')}${due(x) ? ' · ' + esc(due(x)) : ''}</div></div></div>`).join('')}</div>`
-      : `<div class="scroll"><table class="small"><thead><tr><th>Payer</th><th>${key === 'post' ? 'Paid on' : 'Service'}</th><th class="num">Amount</th><th>What</th><th>${key === 'refund' ? 'Send by' : 'Date'}</th><th>State</th></tr></thead>
-    <tbody>${items.map(x=>`<tr class="row" tabindex="0" data-id="${esc(x.finding_id)}"><td>${esc(x.payer_group||'')}</td><td class="day">${esc(when(x))}</td><td class="num">${money2(x.shortfall_cents)}</td><td>${esc(x.title||'')}${typeof skinTagHtml === 'function' && x.skin_kind ? ' ' + skinTagHtml(x) : ''}</td><td>${esc(x.appeal_deadline ? longDate(x.appeal_deadline) : '')}</td><td>${esc(DT_STATE_WORDS[x.work_state] || '')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">None.</td></tr>'}</tbody></table></div>`}
+  body.innerHTML = `<div class="small" style="margin:6px 0 2px">${esc(pl(r.total, d.one))} ${esc(d.what)}, ${money(ask ? r.insurer_asks_cents : r.shortfall_cents)}</div>
+    ${dtNarrow() ? `<div>${items.map(x=>`<div class="row check" tabindex="0" role="button" data-id="${esc(x.finding_id)}"><div><b>${money2(cents(x))}</b> · ${esc(who(x))} · ${esc(when(x))}
+        <div class="small">${esc(x.title||'')}${typeof skinTagHtml === 'function' && x.skin_kind ? ' ' + skinTagHtml(x) : ''}</div><div class="small muted">${esc(at(x))}${due(x) ? ' · ' + esc(due(x)) : ''}</div></div></div>`).join('')}</div>`
+      : `<div class="scroll"><table class="small"><thead><tr><th>${key === 'refund' ? 'Whose money' : 'Payer'}</th><th>${key === 'post' ? 'Paid on' : 'Service'}</th><th class="num">Amount</th><th>What</th><th>${key === 'refund' ? 'Due back' : 'Date'}</th><th>State</th></tr></thead>
+    <tbody>${items.map(x=>`<tr class="row" tabindex="0" data-id="${esc(x.finding_id)}"><td>${esc(who(x))}</td><td class="day">${esc(when(x))}</td><td class="num">${money2(cents(x))}</td><td>${esc(x.title||'')}${typeof skinTagHtml === 'function' && x.skin_kind ? ' ' + skinTagHtml(x) : ''}</td><td>${esc(day(x))}</td><td>${esc(at(x))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">None.</td></tr>'}</tbody></table></div>`}
     ${pages > 1 ? `<div class="pager"><button class="dtItemsPrev" ${page<=1?'disabled':''}>‹ prev</button><span>page ${page} of ${pages}</span><button class="dtItemsNext" ${page>=pages?'disabled':''}>next ›</button></div>` : ''}`;
   const ids = items.map(x => x.finding_id), wl = 'data:' + key;
   body.querySelectorAll('.row[data-id]').forEach(tr => { const open = () => {
@@ -312,14 +330,16 @@ async function dtItemsOpen(v, key, ema, page){
 }
 const DT_STATE_WORDS = {work_now: 'Work now', waiting: 'Waiting', done: 'Done', accepted: 'Accepted', expired: 'Expired', cant_check: "Can't be checked"};
 
+// money paid too much, in three plain lines (24 Dec 2026): what goes back and when, the credits that are only a posting to fix, and
+// the one total of what insurers have to ask for themselves. The billers' pages show none of it
 function dtCreditsHtml(e){
-  const c8 = (e.reconcile || {}).c8 || {}, it = (e.items || {}).refund || {}, bs = e.basis || {};
-  const mp = c8.medicare_primary_over60 || {}, oth = c8.other_over60 || {}, ins = c8.insurance || {}, pat = c8.patient || {};
-  if(!(ins.n || pat.n || it.n)) return '';
-  return `<div class="panel" id="dtCredits"><div class="panel-head"><h2>Credits</h2><span class="small muted">Money a payer or a patient paid beyond what the line owed.</span></div>
-    ${dtItemsHtml('refund', it)}
-    ${mp.n ? `<div class="warnbox"><b>Compliance: ${esc(pl(mp.n, 'Medicare primary credit'))} over 60 days on EMA's A/R, ${money(-mp.cents)}.</b> Medicare expects an overpayment back within 60 days of finding it. A person decides each one with the compliance lead.</div>` : ''}
-    ${ins.n || pat.n ? `<div class="small" title="${esc(bs.c8 || '')}">On EMA's A/R of the newest pull: ${esc(pl(ins.n, 'insurance credit'))}, ${money(-(ins.cents||0))} · ${esc(pl(pat.n, 'patient credit'))}, ${money(-(pat.cents||0))}${oth.n ? ` · ${esc(pl(oth.n, 'other credit'))} over 60 days, ${money(-oth.cents)}` : ''}. <a href="/api/ema/credits.csv" download>Download the ${esc(pl((ins.n||0)+(pat.n||0), 'credit'))} on the A/R (CSV)</a></div>` : ''}</div>`;
+  const c8 = (e.reconcile || {}).c8 || {}, it = e.items || {}, bs = e.basis || {};
+  const mp = c8.medicare_primary_over60 || {}, ins = c8.insurance || {}, pat = c8.patient || {};
+  const lines = ['refund', 'credit_post', 'insurers'].map(k => dtItemsHtml(k, it[k])).join('');
+  if(!(ins.n || pat.n || lines)) return '';
+  return `<div class="panel" id="dtCredits"><div class="panel-head"><h2>Money paid too much</h2><span class="small muted">What a payer or a patient paid beyond what was owed. None of it is on Today or on the Worklist.</span></div>
+    ${lines}
+    ${ins.n || pat.n ? `<div class="small muted dt-ar-credits" title="${esc(bs.c8 || '')}">On EMA's A/R of the newest pull: ${esc(pl(ins.n, 'insurance credit'))}, ${money(-(ins.cents||0))}${mp.n ? ` (${esc(pl(mp.n, 'Medicare primary credit'))} over 60 days old, ${money(-mp.cents)})` : ''} · ${esc(pl(pat.n, 'patient credit'))}, ${money(-(pat.cents||0))}. <a href="/api/ema/credits.csv" download>Download the ${esc(pl((ins.n||0)+(pat.n||0), 'credit'))} on the A/R (CSV)</a></div>` : ''}</div>`;
 }
 
 function dtArHtml(e){

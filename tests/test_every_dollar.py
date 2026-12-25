@@ -1,0 +1,1276 @@
+"""
+Every dollar on the remittances, in one named place (remitwatch/every_dollar.py; plans/progress/every-dollar.md).
+
+The pass starts from the raw rows, so its tests write raw rows: each place, each holder, each proved reason and the gap,
+and a random book of invented claims whose four accounts must close to the cent whatever is in them. Every patient, claim,
+payer and amount is invented; each test runs on the server's file store and on the compact in-memory one.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import random
+
+import pytest
+
+from remitwatch import every_dollar as ed
+from remitwatch import selfcheck as sc
+from remitwatch.store import Store
+from tests import ema_fixtures as F
+
+TODAY = "2026-06-30"
+PAYER, SECOND, MEDICARE = "BLUE CROSS TEST", "TESTGAP SUPPLEMENT", "MEDICARE TEST"
+_N = itertools.count(1)
+
+
+@pytest.fixture(params=["file", "compact"])
+def store(request, tmp_path):
+    from remitwatch import detect
+    from remitwatch import ema_reports as er
+    from remitwatch import x12_837
+    s = Store(str(tmp_path / "store.sqlite")) if request.param == "file" else Store(":memory:", compact=True)
+    er.ensure_schema(s.conn)
+    detect.ensure_schema(s.conn)
+    x12_837.ensure_schema(s.conn)
+    sc.ensure_tables(s.conn)
+    yield s
+    s.close()
+
+
+# ------------------------------------------------------------------------------------------------------- builders
+def ln(code="99213", charge=20000, paid=0, adj=(), *, svc="2026-01-05", units=1, mods=None, billed=None, allowed=None):
+    """One 835 service line, in cents; adjustments as (group, reason, cents)."""
+    return dict(code=code, charge=charge, paid=paid, adj=list(adj), svc=svc, units=units, mods=mods, billed=billed, allowed=allowed)
+
+
+def person(pcn) -> tuple[str, str]:
+    """An invented patient for each bill (the claims of one bill are one patient's)."""
+    bill = sc.bill_of(pcn)
+    return "TESTPATIENT", "ALPHA" if bill in (None, F.bill_id(1)) else "BETA" + "".join(chr(65 + int(d)) for d in bill[-4:])
+
+
+def claim(pcn, *lines, st="1", charge=None, paid=None, cadj=(), cfi="12", freq="1", icn=None, svc=None, name=None, pos="11"):
+    name = name or person(pcn)
+    return dict(pcn=pcn, lines=list(lines), st=st, charge=charge, paid=paid, cadj=list(cadj), cfi=cfi, freq=freq, icn=icn, svc=svc,
+                name=name, pos=pos)
+
+
+def remit(store, *claims, on="2026-02-01", payer=PAYER, plb=(), check=None, method="ACH", superseded=0) -> str:
+    """One 835 payment written straight into the store. plb: (reason, reference, cents). `check`: the check's own amount
+    where it is not what the claims and the adjustments make."""
+    c, n = store.conn, next(_N)
+    tk = f"EDX{n:06d}"
+    totals = [cl["paid"] if cl["paid"] is not None else sum(x["paid"] for x in cl["lines"]) for cl in claims]
+    amount = sum(totals) - sum(a for _r, _f, a in plb) if check is None else check
+    c.execute("INSERT INTO transactions (transaction_key, trace_number, payment_date, payer_name, superseded, payment_method, "
+              "claim_paid_total_cents, payment_amount_cents, plb_total_cents) VALUES (?,?,?,?,?,?,?,?,?)",
+              (tk, f"T{n}", on, payer, superseded, method, sum(totals), amount, sum(a for _r, _f, a in plb)))
+    for i, (cl, paid) in enumerate(zip(claims, totals)):
+        ck = f"{tk}-{i}"
+        svc = cl["svc"] or (cl["lines"][0]["svc"] if cl["lines"] else "2026-01-05")
+        charge = cl["charge"] if cl["charge"] is not None else sum(x["charge"] for x in cl["lines"])
+        c.execute("""INSERT INTO claims (claim_key, transaction_key, patient_control_number, patient_last, patient_first, payment_date,
+                     statement_from, claim_status_code, charge_cents, paid_cents, payer_name, claim_filing_indicator, claim_frequency_code,
+                     payer_claim_control_number, facility_type_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (ck, tk, cl["pcn"], *cl["name"], on, svc, cl["st"], charge, paid, payer, cl["cfi"], cl["freq"], cl["icn"], cl["pos"]))
+        for g, r, a in cl["cadj"]:
+            c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
+                      "VALUES (?,?,NULL,'claim',?,?,?)", (tk, ck, g, r, a))
+        for j, x in enumerate(cl["lines"]):
+            lk = f"{ck}-{j}"
+            c.execute("""INSERT INTO lines (line_key, claim_key, transaction_key, line_seq, procedure_code, original_procedure_code, modifiers,
+                         service_date, charge_cents, paid_cents, allowed_cents, paid_units, patient_control_number, payment_date, payer_name,
+                         claim_status_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (lk, ck, tk, j, x["code"], x["billed"], x["mods"], x["svc"], x["charge"], x["paid"], x["allowed"], x["units"],
+                       cl["pcn"], on, payer, cl["st"]))
+            for g, r, a in x["adj"]:
+                c.execute("INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents) "
+                          "VALUES (?,?,?,'line',?,?,?)", (tk, ck, lk, g, r, a))
+    for reason, ref, amt in plb:
+        c.execute("INSERT INTO plb (transaction_key, reason_code, reference, amount_cents, payer_name, payment_date) VALUES (?,?,?,?,?,?)",
+                  (tk, reason, ref, amt, payer, on))
+    c.commit()
+    return tk
+
+
+def ema(store, n, code="99213", *, svc="2026-01-05", charges=20000, ins_paid=0, pat=0, balance=None, answers=None, second=None,
+        group="Blue Cross Blue Shield", cls=None, first="2026-01-06", as_of="2026-06-28", ins_charges=None, link=None, twin=None, bill=None):
+    """One of EMA's own claim lines (the summary Production makes)."""
+    store.conn.execute(
+        """INSERT INTO ema_lines (link, svc, cpt, bill, payer_group, payer_kind, primary_payer, secondary_payer, charges, ins_charges,
+           ins_paid, pat_paid_joined, balance, ins_answer_rows, status_class, facility, first_charge_posted, as_of, twin_link)
+           VALUES (?,?,?,?,?,'commercial',?,?,?,?,?,?,?,?,?,0,?,?,?)""",
+        (link or F.link_no(n), svc, code, bill if bill is not None else F.bill_id(n), group, F.PAYERS["bcbs"], second, charges,
+         charges if ins_charges is None else ins_charges, ins_paid, pat, charges - ins_paid - pat if balance is None else balance,
+         (1 if ins_paid else 0) if answers is None else answers, cls, first, as_of, twin))
+    store.conn.commit()
+
+
+def send(store, pcn, *lines, on="2026-01-06", freq="1", payer=PAYER, resp="P", name=None):
+    """One claim of an 837 file: lines as (code, charge) on 5 January 2026."""
+    name = name or person(pcn)
+    k = f"EDS{next(_N):06d}"
+    store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_resp, "
+                       "patient_last, patient_first, service_date) VALUES (?,?,?,?,?,?,?,?, '2026-01-05')", (k, pcn, on, freq, payer, resp, *name))
+    for i, (code, charge) in enumerate(lines):
+        store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, charge_cents, "
+                           "service_date) VALUES (?,?,?,?,?,?, '2026-01-05')", (f"{k}-{i}", k, pcn, i, code, charge))
+    store.conn.commit()
+
+
+def item(store, pcn, code="99213", *, state="work_now", status="open", signal="DENIED_OTHER", category="denial", svc="2026-01-05",
+         auto=None, group="Blue Cross Blue Shield", **more):
+    fid = f"{next(_N):024x}"
+    cols = dict(finding_id=fid, signal=signal, category=category, patient_control_number=pcn, service_date=svc, procedure_code=code,
+                payer_group=group, status=status, work_state=state, auto_note=auto, stale=0, payment_date="2026-02-01", **more)
+    store.conn.execute(f"INSERT INTO findings ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(cols.values()))
+    store.conn.commit()
+    return fid
+
+
+def look(store, **kw):
+    """The account, with every one of its four accounts closed."""
+    a = ed.account(store.conn, TODAY, **kw)
+    assert a["checks"] == {}, a["checks"]
+    raw_totals(store, a)
+    return a
+
+
+def raw_totals(store, a):
+    """The account's totals worked out again from the raw rows, by none of its code."""
+    q = lambda sql: store.conn.execute(sql).fetchone()[0] or 0      # noqa: E731
+    live = "JOIN transactions t ON t.transaction_key = c.transaction_key WHERE COALESCE(t.superseded, 0) = 0"
+    ch = a["charges"]
+    assert q(f"SELECT SUM(c.charge_cents) FROM claims c {live}") == sum(ch[k][1] for k in ("services", "again", "undone", "whole", "claim_level"))
+    assert ch["services"][1] == sum(v[1] for k, v in a["places"].items() if k != "claim_level")
+    paid = q(f"SELECT SUM(c.paid_cents) FROM claims c {live}")
+    assert a["remits"]["claims_paid"][1] == paid
+    assert a["remits"]["checks"][1] == paid - a["remits"]["adjustments"][1] + a["remits"]["off"][1] + a["remits"]["quiet"][1]
+    beside = {k: v[1] for k, v in a["beside"].items()}
+    assert paid == sum(a["places"][k][1] for k in ed.PAID_PLACES) + sum(
+        beside.get(k, 0) for k in ("over_same", "over_next", "copies", "plb_taken", "unfiled", "paid_claim_level"))
+
+
+def places(a) -> dict:
+    return {k: v[1] for k, v in a["places"].items() if v[1]}
+
+
+def gap(a) -> list:
+    return [(g["part"], g["reason"], g["cents"]) for g in a["gap"]]
+
+
+C1, C2 = F.claim_id(1), F.claim_id(1, 2)
+
+
+# ------------------------------------------------------------------------------------------------ one service, one answer
+def test_a_paid_service_is_split_into_its_places(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("CO", "253", 160), ("PR", "2", 2840)])))
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 8000, "price": 9000, "law": 160, "share_unknown": 2840}
+    assert a["gap"] == [] and a["charges"]["services"] == (1, 20000)
+
+
+def test_a_refused_service_is_money_nobody_is_working_until_an_item_holds_it(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    a = look(store)
+    assert places(a) == {"refused": 20000}
+    assert gap(a) == [("refused", "CO-197", 20000)]
+    assert a["gap"][0]["payer_group"] == sc._group_kind(PAYER, "12")[0]
+    assert a["gap_lines"][0]["line_key"].startswith("EDX") and a["gap_lines"][0]["claim_key"]
+    item(store, C1)
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("refused", "work_now")][:2] == (1, 20000)
+
+
+@pytest.mark.parametrize("state, status, auto, holder", [
+    ("work_now", "open", None, "work_now"), ("waiting", "open", None, "waiting"), ("waiting", "appealed", None, "waiting"),
+    ("accepted", "open", None, "accepted"), ("done", "dismissed", None, "accepted"), ("done", "resolved", None, "accepted"),
+    ("done", "resolved", "closed by itself", "done"), ("done", "open", None, "done"), ("expired", "open", None, "expired"),
+    ("cant_check", "open", None, "cant_check")])
+def test_who_holds_a_refusal_is_the_items_own_state(store, state, status, auto, holder):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    item(store, C1, state=state, status=status, auto=auto)
+    a = look(store)
+    assert {k: v[:2] for k, v in a["open"].items()} == {("refused", holder): (1, 20000)} and a["gap"] == []
+
+
+def test_the_item_with_work_left_names_the_holder_where_a_service_has_several(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    item(store, C1, state="expired")
+    item(store, C1, state="waiting")
+    item(store, C1, state="done", status="resolved", auto="x")
+    assert list(look(store)["open"]) == [("refused", "waiting")]
+
+
+def test_an_item_about_another_service_holds_nothing(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    item(store, C1, code="11102")
+    item(store, F.claim_id(2))
+    item(store, C1, svc="2026-01-06")
+    assert gap(look(store)) == [("refused", "CO-197", 20000)]
+
+
+def test_a_cut_on_a_paid_line_is_refused_money_and_the_price_is_not(store):
+    remit(store, claim(C1, ln(paid=5000, adj=[("CO", "45", 9000), ("CO", "97", 6000)])))
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 5000, "price": 9000, "refused": 6000}
+    assert gap(a) == [("refused", "CO-97", 6000)]
+
+
+def test_a_whole_charge_called_above_the_price_is_a_refusal(store):
+    remit(store, claim(C1, ln(adj=[("CO", "45", 20000)])))
+    assert gap(look(store)) == [("refused", "CO-45", 20000)]
+
+
+def test_a_refusal_put_on_the_patient_is_the_patients_only_for_the_reasons_the_owner_named(store):
+    remit(store, claim(C1, ln(adj=[("PR", "204", 20000)])))
+    a = look(store)
+    assert places(a) == {"put_on_patient": 20000}
+    assert a["gap"] == [] and a["proved"][("put_on_patient", "patient_side")][:2] == (1, 20000)
+    # another insurer covers it, a missing referral of a Medicaid member (never billed): work, not the patient's
+    remit(store, claim(F.claim_id(2), ln(charge=7000, adj=[("PR", "22", 7000)])))
+    remit(store, claim(F.claim_id(3), ln(charge=3000, adj=[("PR", "288", 3000)]), cfi="MC"), payer="MEDICAID TEST")
+    assert sorted(gap(look(store))) == [("put_on_patient", "PR-22", 7000), ("put_on_patient", "PR-288", 3000)]
+
+
+def test_a_line_whose_figures_do_not_add_up_is_a_visible_row_both_ways(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000)])),
+          claim(F.claim_id(2), ln(paid=8000, adj=[("CO", "45", 14000)])))
+    a = look(store)
+    assert places(a)["unexplained"] == 3000 - 2000
+    assert a["beside"]["services_off_less"] == (1, 3000) and a["beside"]["services_off_more"] == (1, 2000)
+
+
+def test_nothing_paid_and_no_reason_given_is_refused_with_no_reason(store):
+    remit(store, claim(C1, ln(), st="4"))
+    assert gap(look(store)) == [("refused", "no reason given", 20000)]
+
+
+# ---------------------------------------------------------------------------------------------------- answered several times
+def test_a_service_answered_again_is_counted_once_and_the_paid_answer_stands(store):
+    remit(store, claim(C1, ln(adj=[("CO", "16", 20000)])), on="2026-02-01")
+    remit(store, claim(C2, ln(paid=11000, adj=[("CO", "45", 9000)])), on="2026-03-01")
+    remit(store, claim(C2, ln(adj=[("CO", "18", 20000)])), on="2026-03-10")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 11000, "price": 9000} and a["gap"] == []
+    assert a["charges"]["services"] == (1, 20000) and a["charges"]["again"][1] == 40000
+
+
+def test_the_newest_refusal_is_the_payers_word_but_never_a_refusal_of_a_copy(store):
+    remit(store, claim(C1, ln(adj=[("CO", "16", 20000)])), on="2026-02-01")
+    remit(store, claim(C2, ln(adj=[("CO", "197", 20000)])), on="2026-03-01")
+    remit(store, claim(C2, ln(adj=[("OA", "18", 20000)])), on="2026-04-01")
+    assert gap(look(store)) == [("refused", "CO-197", 20000)]
+
+
+def test_a_reversal_and_its_redo_leave_the_redo(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
+          claim(C1, ln(paid=9500, adj=[("CO", "45", 10500)])), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 9500, "price": 10500}
+    assert a["charges"]["undone"][1] == 0 and a["charges"]["again"][1] == 0
+
+
+def test_a_payment_reversed_with_nothing_in_its_place_is_taken_back(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"taken_back": 8000, "price": 12000}
+    assert gap(a) == [("taken_back", "reversal", 8000)]
+
+
+def test_a_payment_reversed_and_then_refused_is_refused(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
+          claim(C1, ln(adj=[("CO", "50", 20000)])), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"refused": 20000} and gap(a) == [("refused", "CO-50", 20000)]
+
+
+def test_a_reversal_of_a_payment_not_on_file_takes_nothing_from_what_is(store):
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
+          claim(F.claim_id(2), ln(paid=5000, adj=[("CO", "45", 15000)])))
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 5000, "price": 15000}
+    assert a["beside"]["unfiled"] == (1, -8000) and a["charges"]["undone"][1] == -20000
+
+
+# a payer takes an answer back and answers again at once: what stands is the new answer (`old`: the first payment is on file)
+def back(charge, paid, *adj, **kw):
+    """The reversal of an answer: its figures turned round."""
+    return ln(charge=-charge, paid=-paid, adj=[(g, r, -a) for g, r, a in adj], **kw)
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_an_answer_reversed_and_given_again_the_same_day_is_the_new_answer(store, old):
+    if old:
+        remit(store, claim(C1, ln(charge=100000, paid=50000, adj=[("CO", "45", 50000)])), on="2026-01-20")
+    remit(store, claim(C1, back(100000, 50000, ("CO", "45", 50000)), st="22"),
+          claim(C1, ln(charge=100000, paid=50000, adj=[("CO", "45", 50100), ("CO", "144", -100)])), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 50000, "price": 50100, "law": -100} and a["gap"] == []
+    assert a["beside"].get("unfiled", (0, 0)) == ((0, 0) if old else (1, -50000))
+
+
+@pytest.mark.parametrize("old, again", [(False, "2026-03-01"), (True, "2026-03-01"), (False, "2026-04-15"), (True, "2026-04-15")])
+def test_an_answer_given_again_for_less_is_lowered_by_the_difference(store, old, again):
+    first = [ln(charge=100000, paid=50000, adj=[("CO", "45", 50000)])]
+    if old:
+        remit(store, claim(C1, *first), on="2026-01-20")
+    remit(store, claim(C1, back(100000, 50000, ("CO", "45", 50000)), st="22"), on="2026-03-01")
+    remit(store, claim(C1, ln(charge=100000, paid=30000, adj=[("CO", "45", 70000)])), on=again)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 30000, "price": 50000, "lowered": 20000}
+    assert gap(a) == [("lowered", "CO-45", 20000)] and a["gap"][0]["value_cents"] == 20000
+
+
+@pytest.mark.parametrize("why, want", [
+    (("PR", "1", 20000), {"price": 50000, "share_unknown": 20000}),        # the patient's deductible grew
+    (("CO", "97", 20000), {"price": 50000, "refused": 20000}),              # a part was refused: it is counted there
+    (("CO", "253", 20000), {"price": 50000, "law": 20000})])
+def test_a_new_answer_that_pays_less_for_another_reason_is_not_lowered(store, why, want):
+    remit(store, claim(C1, back(100000, 50000, ("CO", "45", 50000)), st="22"),
+          claim(C1, ln(charge=100000, paid=30000, adj=[("CO", "45", 50000), why])), on="2026-03-01")
+    assert places(look(store)) == {"paid_ema_silent": 30000, **want}
+
+
+def test_a_claim_corrected_to_fewer_units_is_compared_at_its_new_charge(store):
+    remit(store, claim(C1, back(100000, 50000, ("CO", "45", 50000)), st="22"),
+          claim(C1, ln(charge=60000, paid=30000, adj=[("CO", "45", 30000)]), freq="7"), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 30000, "price": 30000} and a["gap"] == []
+
+
+@pytest.mark.parametrize("again, lowered", [(10000, 0), (6000, 4000)])
+def test_a_second_payer_that_reverses_and_pays_again_is_read_the_same_way(store, again, lowered):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 2000), ("PR", "2", 10000)])), on="2026-02-01")
+    redo = [("OA", "23", 10000)] + ([("CO", "45", lowered)] if lowered else [])
+    remit(store, claim(C1, back(20000, 10000, ("OA", "23", 10000)), st="22"), claim(C1, ln(paid=again, adj=redo), st="2"),
+          on="2026-03-01", payer=SECOND)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 8000 + again, "price": 2000, **({"lowered": lowered} if lowered else {})}
+    assert gap(a) == ([("lowered", "CO-45", 4000)] if lowered else [])
+
+
+def test_a_payment_older_than_the_files_taken_back_with_nothing_in_its_place_is_named(store):
+    remit(store, claim(C1, back(20000, 8000, ("CO", "45", 12000)), st="22"), on="2026-06-01")
+    a = look(store)
+    assert gap(a) == [("taken_unfiled", "its payment is not on file", 8000)] and a["gap"][0]["deadline"] == "inside"
+    # another insurer pays the service first since: the money is that one's
+    remit(store, claim(C1, ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-06-10", payer=MEDICARE)
+    a = look(store)
+    assert a["gap"] == [] and places(a) == {"paid_ema_silent": 9000, "price": 11000}
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_an_answer_changed_twice_in_a_day_leaves_the_last_one(store, old):
+    if old:
+        remit(store, claim(C1, ln(charge=100000, paid=50000, adj=[("CO", "45", 50000)])), on="2026-01-20")
+    remit(store, claim(C1, back(100000, 50000, ("CO", "45", 50000)), st="22"),
+          claim(C1, ln(charge=100000, paid=40000, adj=[("CO", "45", 60000)])),
+          claim(C1, back(100000, 40000, ("CO", "45", 60000)), st="22"),
+          claim(C1, ln(charge=100000, paid=50000, adj=[("CO", "45", 50000)])), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 50000, "price": 50000} and a["gap"] == []
+
+
+def test_two_claims_of_one_bill_given_again_the_same_day_both_stand(store):
+    ema(store, 1, charges=40000, ins_paid=17000)
+    remit(store, claim(C1, back(20000, 8000, ("CO", "45", 12000)), st="22"), claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])),
+          claim(C2, back(20000, 9000, ("CO", "45", 11000)), st="22"), claim(C2, ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"paid_posted": 17000, "price": 23000} and a["gap"] == []
+
+
+@pytest.mark.parametrize("signal, category", [("TAKEBACK", "fees"), ("UNDERPAID", "underpayment")])
+def test_a_lowered_payment_is_held_by_the_item_that_works_it(store, signal, category):
+    remit(store, claim(C1, back(100000, 50000, ("CO", "45", 50000)), st="22"),
+          claim(C1, ln(charge=100000, paid=30000, adj=[("CO", "45", 70000)])), on="2026-03-01")
+    item(store, C1, signal=signal, category=category)
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("lowered", "work_now")][:3] == (1, 20000, 20000)
+
+
+def test_the_days_of_a_lowered_payment_count_from_the_new_answer(store):
+    for n, on in ((1, "2024-02-01"), (2, "2026-06-01")):
+        remit(store, claim(F.claim_id(n), back(100000, 50000, ("CO", "45", 50000), svc="2024-01-05"), st="22"),
+              claim(F.claim_id(n), ln(charge=100000, paid=30000, adj=[("CO", "45", 70000)], svc="2024-01-05")), on=on)
+    assert sorted(g["deadline"] for g in look(store)["gap"]) == ["inside", "past"]
+
+
+def test_a_recoupment_naming_the_claim_takes_its_payment_back(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01", plb=[("WO", C1, 8000)])
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 9000, "price": 23000, "taken_back": 8000}
+    assert gap(a) == [("taken_back", "PLB", 8000)]
+    assert a["beside"]["plb_taken"] == (1, 8000) and a["plb"]["recouped"] == (1, 8000)
+    assert a["plb_at"]["taken off a payment on file"] == (1, 8000)
+
+
+def test_every_recoupment_is_placed_once_whatever_it_names(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)]), icn="TESTICN0001"), on="2026-02-01")
+    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01",
+          plb=[("WO", f"{C1} TESTICN0001", 5000), ("WO", "TESTICN0001", 4500), ("WO", F.claim_id(9), 700), ("FB", "", 60), ("WO", "", -60)])
+    a = look(store)
+    assert places(a)["taken_back"] == 8000                  # 95.00 asked of a payment of 80.00
+    assert {k: v[1] for k, v in a["plb_at"].items() if v[1]} == {
+        "taken off a payment on file": 8000, "more than the claim's payments on file": 1500, "names no claim of that payer on file": 700}
+
+
+def test_a_recoupment_of_what_a_reversal_already_took_is_one_takeback(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
+          claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)])), on="2026-03-01")
+    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-04-01", plb=[("WO", C1, 8000)])
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 16000, "price": 23000, "lowered": 1000}
+    assert gap(a) == [("lowered", "CO-45", 1000)]           # what the new answer pays less, and no takeback beside it
+
+
+def test_one_payers_reversal_or_recoupment_never_takes_another_payers_payment(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01", payer=MEDICARE)
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])), on="2026-02-20")
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"), on="2026-03-01", payer=MEDICARE)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 8000, "price": 9000, "share_unknown": 3000} and a["gap"] == []
+    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-04-01", payer=SECOND, plb=[("WO", C1, 8000)])
+    a = look(store)
+    assert a["gap"] == [] and a["plb_at"] == {"names no claim of that payer on file": (1, 8000)}
+
+
+def test_a_recoupment_the_payer_cancels_itself_takes_nothing(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(F.claim_id(2), ln(paid=9000, adj=[("CO", "45", 11000)])), on="2026-03-01",
+          plb=[("WO", C1, 8000), ("WO", C1, -8000)])
+    assert places(look(store)) == {"paid_ema_silent": 17000, "price": 23000}
+
+
+def test_two_payers_the_second_pays_the_share_the_first_left(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "2", 3000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(paid=2500, adj=[("OA", "23", 17000), ("PR", "2", 500)]), st="2"), on="2026-02-20", payer=SECOND)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 10500, "price": 9000, "share_unknown": 500}
+    assert a["gap"] == [] and a["charges"]["again"][1] == 20000
+
+
+def test_a_second_payers_payment_settles_a_first_payers_refusal(store):
+    remit(store, claim(C1, ln(adj=[("CO", "22", 20000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(paid=9000, adj=[("CO", "45", 10000), ("PR", "3", 1000)])), on="2026-03-01", payer=MEDICARE)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 9000, "price": 10000, "share_unknown": 1000} and a["gap"] == []
+
+
+def test_the_same_payer_paying_twice_is_money_beyond_the_charge(store):
+    remit(store, claim(C1, ln(paid=20000)), on="2026-02-01")
+    remit(store, claim(C2, ln(paid=20000)), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 20000} and a["beside"]["over_same"] == (1, 20000)
+
+
+def test_a_line_answered_in_parts_is_one_service(store):
+    remit(store, claim(C1, ln(charge=14000, paid=6000, adj=[("CO", "45", 8000)]), ln(charge=6000, adj=[("CO", "B13", 6000)])))
+    a = look(store)
+    assert a["charges"]["services"] == (1, 20000)
+    assert places(a) == {"paid_ema_silent": 6000, "price": 8000, "refused": 6000}
+
+
+def test_a_second_lesion_refused_on_a_claim_of_its_own_is_counted_when_ema_billed_both(store):
+    remit(store, claim(C1, ln("11102", 15000, 9000, [("CO", "45", 6000)])), on="2026-02-01")
+    remit(store, claim(C2, ln("11102", 15000, 0, [("CO", "97", 15000)])), on="2026-02-08")
+    a = look(store)
+    assert gap(a) == []                     # one charge, answered twice: the paid answer stands
+    ema(store, 1, "11102", charges=30000, ins_paid=9000)
+    a = look(store)
+    assert gap(a) == [("refused", "CO-97", 15000)] and a["charges"]["services"] == (1, 30000)
+
+
+def test_a_remittance_delivered_again_counts_nothing_twice(store):
+    for old in (1, 0):
+        remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), superseded=old)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 8000, "price": 12000}
+    assert a["charges"]["delivered_again"] == (1, 20000, 8000) and a["remits"]["again"] == (1, 8000)
+
+
+def test_a_notice_that_moved_no_money_repeats_a_payment_and_adds_none(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-02", check=0, method="NON")
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 8000, "price": 12000}
+    assert a["beside"]["copies"] == (1, 8000) and a["remits"]["quiet"] == (1, -8000)
+
+
+def test_a_check_of_zero_whose_reversal_and_redo_even_out_is_a_payment_not_a_notice(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"),
+          claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-03-01", check=0)
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 8000, "price": 12000} and a["gap"] == [] and "copies" not in a["beside"]
+
+
+def test_a_payment_only_a_notice_shows_is_named_so(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), check=0, method="NON")
+    assert places(look(store)) == {"paid_notice": 8000, "price": 12000}
+
+
+# ---------------------------------------------------------------------------------------------------- the claim's own level
+def test_a_claim_with_no_lines_is_a_service_of_its_own(store):
+    remit(store, claim(C1, st="4", charge=30000, paid=0, cadj=[("CO", "16", 30000)]))
+    a = look(store)
+    assert gap(a) == [("refused", "CO-16", 30000)] and a["charges"]["services"] == (1, 30000)
+
+
+def test_a_claim_refused_whole_and_then_paid_by_its_lines_is_the_same_services(store):
+    remit(store, claim(C1, st="4", charge=30000, paid=0, cadj=[("CO", "16", 30000)]), on="2026-02-01")
+    remit(store, claim(C2, ln(charge=20000, paid=20000), ln("11102", 10000, 10000)), on="2026-03-01")
+    a = look(store)
+    assert a["gap"] == [] and places(a) == {"paid_ema_silent": 30000} and a["charges"]["whole"][1] == 30000
+
+
+def test_a_whole_claims_reversal_takes_back_each_of_its_services(store):
+    remit(store, claim(C1, ln(charge=20000, paid=8000, adj=[("CO", "45", 12000)]), ln("11102", 10000, 6000, [("CO", "45", 4000)])))
+    remit(store, claim(C1, st="22", charge=-30000, paid=-14000, cadj=[("CO", "45", -16000)]), on="2026-03-01")
+    a = look(store)
+    assert places(a) == {"taken_back": 14000, "price": 16000}
+    assert sorted(g["cents"] for g in a["gap_lines"]) == [6000, 8000]
+
+
+def test_a_reason_written_on_the_claim_goes_to_the_lines_it_explains(store):
+    remit(store, claim(C1, ln(charge=20000), ln("11102", 10000), paid=0, cadj=[("PI", "22", 30000)]))
+    a = look(store)
+    assert gap(a) == [("refused", "PI-22", 30000)] and a["gap"][0]["n"] == 2
+
+
+def test_money_kept_at_the_claims_level_comes_off_its_lines_payments(store):
+    remit(store, claim(C1, ln(charge=20000, paid=8000, adj=[("CO", "45", 12000)]), paid=3000, cadj=[("PI", "22", 5000)]))
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 3000, "price": 12000, "refused": 5000}
+    assert gap(a) == [("refused", "PI-22", 5000)]
+
+
+def test_interest_paid_on_the_claim_is_beside_its_lines(store):
+    remit(store, claim(C1, ln(charge=20000, paid=20000), paid=20123, cadj=[("CO", "225", -123)]))
+    a = look(store)
+    assert places(a) == {"paid_ema_silent": 20000} and a["beside"]["paid_claim_level"] == (1, 123)
+
+
+def test_a_claims_charge_its_lines_do_not_hold_is_a_row(store):
+    remit(store, claim(C1, ln(charge=20000, paid=20000), charge=26000, paid=20000))
+    a = look(store)
+    assert a["places"]["claim_level"] == (1, 6000) and a["beside"]["claims_off"] == (1, 6000)
+
+
+# ---------------------------------------------------------------------------------------------------- the checks
+def test_every_adjustment_of_a_payment_has_a_kind_and_a_check_that_does_not_add_up_is_a_row(store):
+    remit(store, claim(C1, ln(paid=20000)), plb=[("CS", "CHECK FEE", 150), ("L6", "", -75), ("FB", "BALANCE", -4000), ("90", "", 10)])
+    remit(store, claim(F.claim_id(2), ln(paid=20000)), check=19000)
+    a = look(store)
+    assert a["plb"] == {"fee": (1, 150), "interest": (1, -75), "returned": (1, -4000), "other 90": (1, 10)}
+    assert a["remits"]["off"] == (1, -1000) and a["remits"]["checks"][1] == 20000 - 150 + 75 + 4000 - 10 + 19000
+
+
+# ---------------------------------------------------------------------------------------------------- beside EMA's own lines
+def test_a_payment_is_posted_or_not_or_newer_than_emas_report(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-02-01")
+    ema(store, 1, ins_paid=8000)
+    assert places(look(store)) == {"paid_posted": 8000, "price": 12000}
+    store.conn.execute("UPDATE ema_lines SET ins_paid = 3000, balance = 5000")
+    a = look(store)
+    assert places(a) == {"paid_posted": 3000, "paid_not_posted": 5000, "price": 12000}
+    assert gap(a) == [("paid_not_posted", "in part", 5000)] and a["gap"][0]["deadline"] == "none"
+    store.conn.execute("UPDATE transactions SET payment_date = '2026-06-20'")
+    assert places(look(store)) == {"paid_posted": 3000, "paid_too_new": 5000, "price": 12000}
+
+
+def test_a_payment_posted_on_another_line_of_the_claim_is_posted(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)]), ln("11102", 10000, 6000, [("CO", "45", 4000)])))
+    ema(store, 1, ins_paid=0)
+    ema(store, 1, "11102", charges=10000, ins_paid=14000, balance=-4000)
+    assert places(look(store)) == {"paid_posted": 14000, "price": 16000}
+
+
+def test_the_payment_never_posted_is_held_by_its_payments_item(store):
+    tk = remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])))
+    ema(store, 1)
+    fid = item(store, C1, code="", signal="REMIT_NOT_POSTED", category="info")
+    store.conn.execute("UPDATE findings SET transaction_key = ? WHERE finding_id = ?", (tk, fid))
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("paid_not_posted", "work_now")][:2] == (1, 8000)
+
+
+@pytest.mark.parametrize("kw, want", [
+    (dict(ins_paid=8000, pat=3000), {"patient_paid": 3000}),
+    (dict(ins_paid=8000, pat=1000, balance=2000), {"patient_paid": 1000, "share_open": 2000}),
+    (dict(ins_paid=8000, balance=0), {"share_closed": 3000}),
+    (dict(ins_paid=10500, balance=500), {"paid_on_paper": 2500, "share_open": 500})])
+def test_the_patients_share_is_followed_in_ema(store, kw, want):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, **kw)
+    a = look(store)
+    assert places(a) == {"paid_posted": 8000, "price": 9000, **want} and a["gap"] == []
+
+
+def test_a_share_a_second_insurer_on_file_was_never_asked_for_is_a_gap(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
+    a = look(store)
+    assert gap(a) == [("share_unasked", "never asked", 3000)] and a["gap"][0]["ema"] == {"open in EMA": 3000}
+    item(store, C1, signal="SECONDARY_NOT_BILLED")
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("share_unasked", "work_now")][:2] == (1, 3000)
+
+
+def paper(store, n, code="99213", *, role="secondary", paid=0, svc="2026-01-05"):
+    """An insurer's answer EMA posted on a claim line, whatever the remittances here hold."""
+    store.conn.execute("INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, payer_group, role, ins_paid) "
+                       "VALUES (?,?,?,?, '2026-03-01', 'Testgap Supplement', 'Testgap Supplement', ?, ?)",
+                       (F.link_no(n), svc, code, F.check_no(next(_N)), role, paid))
+    store.conn.commit()
+
+
+@pytest.mark.parametrize("answered", ["835", "paid on paper", "refused on paper"])
+def test_a_second_insurer_that_answered_is_no_gap(store, answered):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, ins_paid=8000 + (3000 if answered == "paid on paper" else 0), balance=3000, second="Testgap Supplement")
+    if answered == "835":
+        remit(store, claim(C1, ln(adj=[("OA", "23", 17000), ("PR", "1", 3000)]), st="2"), on="2026-02-20", payer=SECOND)
+    elif answered == "refused on paper":
+        paper(store, 1)
+    a = look(store)
+    assert a["gap"] == [], gap(a)
+
+
+@pytest.mark.parametrize("how, reason", [("837", "claim sent, no answer"), ("19", "sent on by the first insurer, no answer"),
+                                         ("", "never asked")])
+def test_a_second_insurer_asked_and_silent_is_a_gap_once_its_answer_is_due(store, how, reason):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)]), st=how if how == "19" else "1"), on="2026-02-01")
+    ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
+    if how == "837":
+        send(store, C1, ("99213", 20000), payer=SECOND, resp="S", on="2026-02-10")
+    assert gap(look(store)) == [("share_unasked", reason, 3000)]
+    store.conn.execute("UPDATE transactions SET payment_date = '2026-06-01'")
+    if how != "837":
+        a = look(store)
+        assert (gap(a) == []) == (how == "19")          # sent on four weeks ago: not due yet; never asked: due at once
+
+
+def test_a_share_the_second_insurer_refused_is_a_gap_and_one_above_its_price_is_not(store):
+    first = ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])
+    remit(store, claim(C1, first), claim(F.claim_id(2), first), claim(F.claim_id(3), first))
+    remit(store, claim(C1, ln(adj=[("OA", "23", 17000), ("CO", "197", 3000)]), st="2"),
+          claim(F.claim_id(2), ln(adj=[("OA", "23", 17000), ("CO", "45", 3000)]), st="2"),
+          claim(F.claim_id(3), ln(paid=1000, adj=[("OA", "23", 17000), ("CO", "45", 500), ("PR", "2", 1500)]), st="2"),
+          on="2026-02-20", payer=SECOND)
+    a = look(store)
+    assert gap(a) == [("share_refused", "CO-197", 3000)]
+    assert places(a) == {"paid_ema_silent": 25000, "price": 27000, "share_refused": 3000, "share_priced": 3500, "share_unknown": 1500}
+    item(store, C1, group=sc._group_kind(SECOND, "12")[0])
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("share_refused", "work_now")][:2] == (1, 3000)
+
+
+MEDICAID = "TESTSTATE MEDICAID"
+
+
+def shared(store, n, *second, payer=SECOND, code="99213", second_name=None, svc="2026-01-05", share=3000):
+    """A service its first payer paid 80.00 of and left `share` of, and a second payer's answer to it."""
+    remit(store, claim(F.claim_id(n), ln(code, paid=8000, adj=[("CO", "45", 12000 - share), ("PR", "2", share)], svc=svc)))
+    remit(store, claim(F.claim_id(n), ln(code, adj=[("OA", "23", 20000 - share), *second], svc=svc), st="2", cfi="MC" if payer == MEDICAID else "12"),
+          on="2026-02-20", payer=payer)
+    if second_name:
+        ema(store, n, code, ins_paid=8000, balance=share, second=second_name)
+
+
+def test_medicaid_as_the_second_payer_owes_no_more_than_its_own_rate(store):
+    """Its own usual payment of the code is 85.00, and the first payer paid 80.00: of a 30.00 share it owes 5.00. At 60.00 a
+    visit it owes nothing, whatever reason it gives; with no usual payment of its own on file, nobody can say."""
+    shared(store, 3, ("CO", "96", 3000), payer=MEDICAID)
+    a = look(store)
+    assert gap(a) == [("share_refused", "CO-96", 3000)] and (a["gap"][0]["value_cents"], a["gap"][0]["unsized_n"]) == (0, 1)
+    own_rate(store, 8500)
+    a = look(store)
+    assert gap(a) == [("share_refused", "CO-96", 3000)] and a["gap"][0]["value_cents"] == 500
+    own_rate(store, 6000)
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("share_refused", "medicaid_rate")][:3] == (1, 3000, 0)
+    # a commercial second payer owes the share its first payer left: no such ceiling
+    shared(store, 4, ("CO", "96", 3000))
+    assert gap(look(store)) == [("share_refused", "CO-96", 3000)]
+
+
+def own_rate(store, cents, code="99213"):
+    """Medicaid's own payments of the code as a first payer, `cents` each."""
+    store.conn.execute("DELETE FROM transactions WHERE payer_name = ? AND trace_number LIKE 'OWN%'", (MEDICAID,))
+    store.conn.execute("DELETE FROM lines WHERE claim_key IN (SELECT claim_key FROM claims WHERE transaction_key NOT IN "
+                       "(SELECT transaction_key FROM transactions))")
+    store.conn.execute("DELETE FROM claims WHERE transaction_key NOT IN (SELECT transaction_key FROM transactions)")
+    tk = [remit(store, claim(F.claim_id(100 + i), ln(code, paid=cents, adj=[("CO", "45", 20000 - cents)]), cfi="MC"), payer=MEDICAID,
+                on="2026-01-20") for i in range(8)]
+    store.conn.executemany("UPDATE transactions SET trace_number = 'OWN' || trace_number WHERE transaction_key = ?", [(t,) for t in tk])
+    store.conn.commit()
+
+
+@pytest.mark.parametrize("reason, second, why", [
+    ("204", None, "patient_side"), ("204", SECOND, "patient_side"), ("27", None, "patient_side"), ("204", "TESTGAP OTHER PLAN", None),
+    ("22", None, None), ("109", None, None), ("16", None, None)])
+def test_a_share_the_second_plan_does_not_cover_is_the_patients(store, reason, second, why):
+    """The first payer left it to the patient, and the supplement's plan does not cover it. Not where EMA names another
+    insurer to ask, nor where the supplement wants something, or says another payer is to be billed."""
+    shared(store, 3, ("PI", reason, 3000), second_name=second)
+    a = look(store)
+    if why:
+        assert a["gap"] == [] and a["proved"][("share_refused", why)][:2] == (1, 3000)
+    else:
+        assert gap(a) == [("share_refused", f"PI-{reason}", 3000)]
+
+
+def test_a_medicaid_members_share_is_never_the_patients(store):
+    shared(store, 3, ("CO", "204", 3000), payer=MEDICAID)
+    assert gap(look(store)) == [("share_refused", "CO-204", 3000)]
+
+
+def test_a_code_the_second_payer_never_pays_needs_no_item(store):
+    """Thirty answers of the year as the second payer, not one paid: its own record is the proof. Thirty of the first payer's
+    say nothing of it, and one more it paid makes no difference to twenty-nine."""
+    for n in range(3, 32):
+        shared(store, n, ("CO", "96", 3000), code="77436")
+    a = look(store)
+    assert [g[:2] for g in gap(a)] == [("share_refused", "CO-96")] and a["gap"][0]["n"] == 29 and a["gap"][0]["value_cents"] == 87000
+    shared(store, 32, ("CO", "96", 3000), code="77436")
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("share_refused", "never_pays")][:3] == (30, 90000, 0)
+    assert a["never_pays"][0]["payer"].startswith(ed.AS_SECOND) and a["never_pays"][0]["answered"] == 30
+
+
+def test_an_earlier_payment_within_the_share_the_newest_answer_leaves_is_part_of_that_price(store):
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(adj=[("CO", "45", 9000), ("PR", "1", 11000)])), on="2026-03-01")
+    assert places(look(store)) == {"paid_ema_silent": 8000, "price": 9000, "share_unknown": 3000}
+
+
+def test_a_refusal_paid_on_paper_or_by_the_patient_is_not_open(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    ema(store, 1, ins_paid=9000, pat=1000)
+    a = look(store)
+    assert places(a) == {"paid_on_paper": 9000, "patient_paid": 1000, "refused": 10000}
+
+
+# ---------------------------------------------------------------------------------------------------- sent, never answered
+def test_a_claim_sent_with_no_answer_is_a_gap_and_its_claim_item_holds_it(store):
+    send(store, C1, ("99213", 20000), ("11102", 10000))
+    ema(store, 1)
+    ema(store, 1, "11102", charges=10000)
+    a = look(store)
+    assert sorted(gap(a)) == [("no_answer", "sent, no answer", 30000)] and a["no_answer"]["no_answer"] == (2, 30000)
+    item(store, C1, code="99213", signal="NO_ANSWER")
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("no_answer", "work_now")][:2] == (2, 30000)
+
+
+def test_a_line_emas_books_say_was_billed_and_no_file_answers_is_a_gap(store):
+    ema(store, 1)
+    assert gap(look(store)) == [("no_answer", "billed in EMA, no claim file", 20000)]
+
+
+@pytest.mark.parametrize("how, key", [
+    ("paper", "paid_on_paper"), ("paper_share", "answered_on_paper"), ("void", "cancelled"), ("void_837", "cancelled"), ("patient", "patient_only"),
+    ("pat_paid", "patient_paid"), ("whole", "claim_answered_whole"), ("other_code", "answered_other_code"), ("zero", "no_charge")])
+def test_a_service_with_no_answer_of_its_own_has_a_named_place(store, how, key):
+    kw = {"paper": dict(ins_paid=5000), "paper_share": dict(answers=1), "void": dict(cls="void"), "patient": dict(ins_charges=0), "pat_paid": dict(pat=20000),
+          "zero": dict(charges=0), "whole": dict(ins_paid=20000), "other_code": dict(ins_paid=20000)}.get(how, {})
+    ema(store, 1, **kw)
+    if how == "void_837":
+        send(store, C1, ("99213", 20000), on="2026-01-06")
+        send(store, C1, ("99213", 20000), on="2026-01-20", freq="8")
+    elif how == "whole":
+        remit(store, claim(C1, st="1", charge=20000, paid=20000))
+    elif how == "other_code":
+        remit(store, claim(C1, ln("99212", 20000, 20000)))
+    a = look(store)
+    assert a["gap"] == [], gap(a)
+    assert a["no_answer"][key][0] == 1
+
+
+def test_a_claim_sent_last_week_is_not_due_yet(store):
+    send(store, C1, ("99213", 20000), on="2026-06-25")
+    store.conn.execute("UPDATE lines_837 SET service_date = '2026-06-24'")
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("no_answer", "not_due")][:2] == (1, 20000)
+
+
+def test_a_line_closed_in_ema_with_no_answer_is_a_gap_of_its_own(store):
+    ema(store, 1, balance=0)
+    assert gap(look(store)) == [("no_answer_closed", "billed in EMA, no claim file", 20000)]
+
+
+def test_a_remittances_day_beside_the_files_is_the_same_service_on_another_day(store):
+    send(store, C1, ("99213", 20000))
+    remit(store, claim(C1, ln(svc="2026-01-06", paid=9000, adj=[("CO", "45", 11000)])))
+    a = look(store)
+    assert a["gap"] == [] and a["no_answer"] == {"answered_other_day": (1, 20000)}
+    send(store, C1, ("99213", 20000))                           # (the bill's one answer speaks for one service, never two)
+    send(store, C1, ("11102", 20000))
+    assert gap(look(store)) == [("no_answer", "the payer's answer leaves the line out", 20000)]
+
+
+def test_a_refusal_only_emas_postings_show_is_a_part_of_its_own(store):
+    ema(store, 1, answers=1, balance=15000, pat=5000)
+    link = store.conn.execute("SELECT link FROM ema_lines").fetchone()[0]
+    store.conn.execute("UPDATE ema_lines SET denial_first_posted = '2026-02-10'")
+    store.conn.execute("INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, noncontractual, rows) VALUES (?, '2026-01-05', '99213', 'CO', '197', 15000, 1)",
+                       (link,))
+    a = look(store)
+    assert gap(a) == [("refused_on_paper", "CO-197", 15000)] and a["gap"][0]["deadline"] == "inside"
+    assert a["no_answer"] == {"answered_on_paper": (1, 5000), "refused_on_paper": (1, 15000)}
+    item(store, C1, signal="EMA_DENIED")
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("refused_on_paper", "work_now")][:2] == (1, 15000)
+
+
+# ---------------------------------------------------------------------------- what detection decided on a claim never answered
+def decided(store, claim_id, verdict, why="x", *, services=None, link=None, due=None) -> None:
+    from remitwatch import claim_verdicts as cv
+    for sql in cv.DDL:
+        store.conn.execute(sql)
+    if claim_id:
+        store.conn.execute(f"INSERT INTO {cv.TABLE} (claim, bill, link, verdict, why, due, services) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (claim_id, sc.bill_of(claim_id) or claim_id, link, verdict, why, due,
+                            json.dumps([list(x) for x in services]) if services else None))
+    store.conn.commit()
+
+
+def test_a_claim_nothing_judged_is_the_gap_and_says_so(store):
+    """Three services sent months ago to a Medicare Advantage plan, on no remittance, not in EMA, with no item: once the
+    run's decisions are on file, a claim without one is one nothing judged, whatever its size."""
+    send(store, C1, ("99214", 25000), ("11102", 12000), ("88305", 9000), payer="TESTGAP MEDICARE ADVANTAGE", on="2026-03-29")
+    assert gap(look(store)) == [("no_answer", "sent, no answer", 46000)]
+    decided(store, None, None)
+    a = look(store)
+    assert gap(a) == [("no_answer", "nothing judged it: sent, no answer", 46000)] and a["verdicts"]["on"] and a["gap"][0]["n"] == 3
+
+
+@pytest.mark.parametrize("verdict, why", [("waiting", "not_due"), ("answered_in_ema", "answered_in_ema"), ("newer_bill", "another_bill"),
+                                          ("another_bill", "another_bill"), ("cancelled", "cancelled"), ("nothing_owed", "nothing_owed"),
+                                          ("policy", "never_pays")])
+def test_a_claim_detection_judged_settled_needs_no_item(store, verdict, why):
+    send(store, C1, ("99213", 20000), ("11102", 10000))
+    decided(store, C1, verdict)
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("no_answer", why)][:2] == (2, 30000)
+    store.conn.execute("DELETE FROM claim_verdicts")            # one of its services only: the other is still nobody's
+    decided(store, C1, verdict, services=[("2026-01-05", "11102")])
+    a = look(store)
+    assert gap(a) == [("no_answer", "nothing judged it: sent, no answer", 20000)] and a["proved"][("no_answer", why)][:2] == (1, 10000)
+
+
+@pytest.mark.parametrize("verdict, reason", [("listed", "listed, and no item holds the line"),
+                                             ("status_only", "EMA calls it denied or closed, no answer on file"),
+                                             ("answered", "the payer's answer leaves the line out")])
+def test_a_decision_that_settles_nothing_leaves_the_claim_in_the_gap_by_its_name(store, verdict, reason):
+    send(store, C1, ("99213", 20000))
+    decided(store, C1, verdict)
+    assert gap(look(store)) == [("no_answer", reason, 20000)]
+
+
+def test_a_claim_nothing_on_file_can_answer_is_held_apart_with_its_why(store):
+    """Counted by why, never proved settled and never a gap; a payment of the same service on another claim explains it first."""
+    send(store, C1, ("99213", 20000))
+    send(store, F.claim_id(5), ("99213", 10000), name=("TESTPATIENT", "GAMMA"))
+    decided(store, C1, "unseen", "payer_remittances_stop")
+    decided(store, F.claim_id(5), "unseen", "production_stale")
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("no_answer", "cant_check")][:2] == (2, 30000)
+    assert a["unseen"] == {"payer_remittances_stop": (1, 20000), "production_stale": (1, 10000)}
+    remit(store, claim(F.claim_id(9), ln(charge=10000, paid=6000, adj=[("CO", "45", 4000)]), name=("TESTPATIENT", "GAMMA")))
+    a = look(store)
+    assert a["unseen"] == {"payer_remittances_stop": (1, 20000)} and a["proved"][("no_answer", "another_bill")][:2] == (1, 10000)
+    assert "payer_remittances_stop" in ed.words(a)
+
+
+def test_a_decision_on_emas_claim_is_found_by_its_number(store):
+    ema(store, 1)
+    link = store.conn.execute("SELECT link FROM ema_lines").fetchone()[0]
+    decided(store, f"link:{link}", "another_bill", link=link)
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("no_answer", "another_bill")][:2] == (1, 20000)
+
+
+def test_a_claim_refused_under_another_bill_is_accounted_there(store):
+    """The same service of the same patient on a claim made again: its payer refused that one, so the first is no claim never
+    answered; the refusal itself is still the gap's."""
+    send(store, C1, ("99213", 20000), name=("TESTPATIENT", "GAMMA"))
+    remit(store, claim(F.claim_id(9), ln(adj=[("CO", "197", 20000)]), name=("TESTPATIENT", "GAMMA")))
+    a = look(store)
+    assert gap(a) == [("refused", "CO-197", 20000)] and a["proved"][("no_answer", "another_bill")][:2] == (1, 20000)
+
+
+# ---------------------------------------------------------------------------------------------------- the proved reasons
+@pytest.mark.parametrize("line, why", [
+    (ln("3074F", 1, 0, [("CO", "96", 1)]), "no_charge"), (ln("99213", 100, 0, [("CO", "97", 100)]), "no_charge"),
+    (ln("99024", 5000, 0, [("CO", "97", 5000)]), "no_charge"), (ln("G9999", 5000, 0, [("CO", "246", 5000)]), "no_charge")])
+def test_a_code_that_only_reports_needs_no_item(store, line, why):
+    remit(store, claim(C1, line))
+    a = look(store)
+    assert a["gap"] == [] and list(a["proved"]) == [("refused", why)]
+
+
+def test_a_refusal_of_a_claim_the_practice_cancelled_needs_no_item(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    send(store, C1, ("99213", 20000), on="2026-01-06")
+    send(store, C1, ("99213", 20000), on="2026-03-06", freq="8")
+    a = look(store)
+    assert a["gap"] == [] and list(a["proved"]) == [("refused", "cancelled")]
+    send(store, C2, ("99213", 20000), on="2026-03-06")          # sent again the same day under a new claim id: it stands
+    assert gap(look(store)) == [("refused", "CO-197", 20000)]
+
+
+def test_a_service_paid_on_another_claim_of_the_patient_needs_no_item(store):
+    remit(store, claim(C1, ln(adj=[("CO", "18", 20000)])))
+    remit(store, claim(F.claim_id(7), ln(paid=9000, adj=[("CO", "45", 11000)]), name=person(C1)))
+    a = look(store)
+    assert a["gap"] == [] and list(a["proved"]) == [("refused", "another_bill")]
+    # the other claim's payment taken back since: it pays nothing
+    remit(store, claim(F.claim_id(7), ln(charge=-20000, paid=-9000, adj=[("CO", "45", -11000)]), st="22", name=person(C1)),
+          on="2026-04-01")
+    assert ("refused", "CO-18", 20000) in gap(look(store))
+
+
+def test_the_readers_half_is_not_paid_by_the_laboratorys(store):
+    remit(store, claim(C1, ln("88305", adj=[("CO", "197", 20000)], mods="26")))
+    remit(store, claim(F.claim_id(7), ln("88305", paid=9000, adj=[("CO", "45", 11000)], mods="TC"), name=person(C1)))
+    assert gap(look(store)) == [("refused", "CO-197", 20000)]
+    remit(store, claim(F.claim_id(8), ln("88305", paid=9000, adj=[("CO", "45", 11000)], mods="26"), name=person(C1)))
+    assert gap(look(store)) == []
+
+
+def test_the_surgery_centers_claim_proves_nothing_of_the_practices_own(store):
+    remit(store, claim(C1, ln("11102", adj=[("CO", "197", 20000)])))
+    remit(store, claim(F.claim_id(7, facility=True), ln("11102", paid=9000, adj=[("CO", "45", 11000)]), name=person(C1)))
+    a = look(store)
+    assert gap(a) == [("refused", "CO-197", 20000)] and not a["gap"][0]["facility"]
+    remit(store, claim(F.claim_id(8, facility=True), ln("11102", charge=5000, adj=[("CO", "197", 5000)])))
+    assert {(g["facility"], g["cents"]) for g in look(store)["gap"]} == {(False, 20000), (True, 5000)}
+
+
+def test_another_patients_claim_of_the_same_day_and_code_proves_nothing(store):
+    remit(store, claim(C1, ln(adj=[("CO", "18", 20000)])),
+          claim(F.claim_id(7), ln(paid=9000, adj=[("CO", "45", 11000)]), name=("TESTPATIENT", "BETA")))
+    assert gap(look(store)) == [("refused", "CO-18", 20000)]
+
+
+def test_the_twin_of_an_ema_claim_that_was_answered_needs_no_item(store):
+    ema(store, 1, link=F.link_no(1), twin=F.link_no(2))
+    ema(store, 2, link=F.link_no(2), twin=F.link_no(1), ins_paid=9000)
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("no_answer", "another_bill")][:2] == (1, 20000)
+
+
+# ---------------------------------------------------------------------------------------------------- the payer's usual price
+def usual(store, code="99213", cents=11000, *, share=0.9, n=40, year="2026"):
+    store.conn.execute("INSERT INTO payer_rates (payer_group, payer_kind, year, code, tier, mode_cents, median_cents, n, mode_share, pos_class) "
+                       "VALUES (?, 'commercial', ?, ?, 'unknown', ?, ?, ?, ?, 'office')",
+                       (sc._group_kind(PAYER, "12")[0], year, code, cents, cents, n, share))
+    store.conn.commit()
+
+
+def test_a_refusal_is_valued_at_what_the_payer_usually_pays(store):
+    usual(store)
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    g = look(store)["gap"][0]
+    assert (g["cents"], g["value_cents"], g["unsized_n"]) == (20000, 11000, 0)
+    remit(store, claim(F.claim_id(2), ln("11102", 9000, 0, [("CO", "197", 9000)])))
+    g = look(store)["gap"][0]
+    assert (g["cents"], g["value_cents"], g["unsized_n"], g["unsized_cents"]) == (29000, 11000, 1, 9000)
+
+
+def plan_price(store, lk, cents, *, source="plan", priced=1, units=1, last=None, moved=None, was=None, year="2026", day=None):
+    """What the insurer map knows of the plan behind a line: its price for one unit (imap_cells), and the line itself
+    (imap_lines, `priced`: a full price can be read on it)."""
+    from remitwatch import insurer_map as im
+    c = store.conn
+    assert im.ensure_schema(c)
+    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (im.INFO_KEY, '{"version": "%s"}' % im.VERSION))
+    n = next(_N)
+    c.execute("INSERT INTO imap_cells (cell_id, plan_id, code, part, place, clinician, price_year, price_cents, price_from, last_cents, "
+              "moved_month, moved_from_cents) VALUES (?, ?, 'C', '', 'office', 'physician', ?, ?, ?, ?, ?, ?)",
+              (n, f"plan{n}", year, cents, source, last, moved, was))
+    on, allowed = c.execute("SELECT service_date, paid_cents FROM lines WHERE line_key = ?", (lk,)).fetchone()
+    c.execute("INSERT INTO imap_lines (cell_id, year, per_cents, line_key, priced, day, units, beside) VALUES (?,?,?,?,?,?,?,0)",
+              (n, (day or on)[:4], allowed // units, lk, priced, day or on, units))
+    c.commit()
+
+
+def test_an_allowed_amount_below_the_plans_own_price_is_short_and_a_small_one_is_not(store):
+    usual(store, cents=99900)                   # the payer group's record says nothing of this plan's price
+    tk = remit(store, claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)])), claim(F.claim_id(2), ln(paid=10950, adj=[("CO", "45", 9050)])),
+               claim(F.claim_id(3), ln(paid=11000, adj=[("CO", "45", 9000)])))
+    for i in range(3):
+        plan_price(store, f"{tk}-{i}-0", 11000)
+    a = look(store)
+    assert gap(a) == [("short", "below the plan's price", 4000)] and a["gap"][0]["value_cents"] == 4000
+    assert places(a) == {"paid_ema_silent": 28950, "short": 4000, "price": 27050}
+    assert a["price"] == {"compared": (3, 13000 + 9050 + 9000)}
+
+
+def test_a_short_payment_of_several_units_is_held_against_all_of_them(store):
+    tk = remit(store, claim(C1, ln(paid=20000, charge=60000, units=3, adj=[("CO", "45", 40000)])))
+    plan_price(store, f"{tk}-0-0", 11000, units=3)
+    assert gap(look(store)) == [("short", "below the plan's price", 13000)]
+
+
+@pytest.mark.parametrize("day, gap_cents", [("2026-01-05", 0), ("2026-05-05", 4000), ("2025-11-05", 2000), ("2024-11-05", None)])
+def test_the_price_is_the_one_of_the_day_of_service(store, day, gap_cents):
+    """The plan paid 90.00 in 2025, 70.00 until April 2026 and 110.00 since; the line was allowed 70.00."""
+    tk = remit(store, claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)], svc=day)))
+    plan_price(store, f"{tk}-0-0", 11000, last=9000, moved="2026-04", was=7000)
+    a = look(store)
+    assert [g["cents"] for g in a["gap"]] == ([gap_cents] if gap_cents else [])
+    assert a["price"] == {"no_record" if gap_cents is None else "compared": (1, 13000)}
+
+
+@pytest.mark.parametrize("kw, key", [({"source": "differ"}, "no_record"), ({"source": "few"}, "no_record"), ({"priced": 0}, "own_rule"), (None, "no_record")])
+def test_a_price_no_record_can_be_held_against_is_counted_never_called_right(store, kw, key):
+    usual(store)                                # (the payer group's record is another plan's price)
+    tk = remit(store, claim(C1, ln(paid=7000, adj=[("CO", "45", 13000)])))
+    if kw is not None:
+        plan_price(store, f"{tk}-0-0", 11000, **kw)
+    a = look(store)
+    assert a["gap"] == [] and a["price"] == {key: (1, 13000)}
+
+
+def test_a_later_procedure_paid_half_is_the_price_rule(store):
+    tk = remit(store, claim(C1, ln("17000", 40000, 30000, [("CO", "45", 10000)]), ln("11102", 20000, 5500, [("CO", "45", 14500)])))
+    plan_price(store, f"{tk}-0-0", 30000)
+    plan_price(store, f"{tk}-0-1", 11000)
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("short", "price_rule")][:2] == (1, 5500)
+
+
+# ----------------------------------------------------------------------------------- a code the payer never pays, by its own record
+def answers(store, n, paid=0, *, code="G2211", payer=PAYER, frm=100, year="2026", adj=("CO", "97"), share=False, cfi="12"):
+    """`n` answers of a payer to a code, `paid` of them paid (or left as the patient's share), the rest refused."""
+    out = []
+    for i in range(n):
+        x = [] if i >= paid else ([("PR", "1", 2000)] if share else [])
+        got = 0 if i >= paid or share else 2000
+        out.append(claim(F.claim_id(frm + i), ln(code, 2000, got, x if i < paid else [(*adj, 2000)], svc=f"{year}-01-05"), cfi=cfi))
+    remit(store, *out, on=f"{year}-02-01", payer=payer)
+
+
+@pytest.mark.parametrize("n, paid, share, never", [(30, 0, False, True), (29, 0, False, False), (50, 1, False, True), (50, 2, False, False),
+                                                   (50, 2, True, False)])
+def test_a_refusal_of_a_code_the_payer_never_pays_is_proved_by_the_payers_own_record(store, n, paid, share, never):
+    answers(store, n, paid, share=share)
+    a = look(store)
+    refused = n - paid
+    if never:
+        assert a["gap"] == [] and a["proved"][("refused", "never_pays")][:3] == (refused, refused * 2000, 0)
+        assert a["never_pays"] == [{"payer_group": sc._group_kind(PAYER, "12")[0], "payer": "", "code": "G2211", "year": "2026",
+                                    "answered": n, "paid": paid, "n": refused, "cents": refused * 2000}]
+        assert f"answered {n}, paid {paid}" in ed.words(a)
+    else:
+        assert gap(a) == [("refused", "CO-97", refused * 2000)] and a["never_pays"] == []
+
+
+def test_a_payers_record_is_that_years_and_that_payers_own(store):
+    answers(store, 30, year="2025")                                     # last year's record says nothing of this year's
+    answers(store, 5, frm=200)
+    answers(store, 30, frm=300, payer="TESTGAP SUPPLEMENT")             # two payers of one group of many payers
+    answers(store, 5, frm=400, payer="OTHERGAP SUPPLEMENT")
+    a = look(store)
+    assert a["proved"][("refused", "never_pays")][0] == 60 and sum(g["n"] for g in a["gap"]) == 10
+    assert {(r["payer"], r["year"]) for r in a["never_pays"]} == {("", "2025"), ("TESTGAP SUPPLEMENT", "2026")}
+
+
+def test_refusals_of_copies_and_second_payers_are_no_record(store):
+    answers(store, 20)
+    answers(store, 20, frm=200, adj=("OA", "18"))
+    assert ("refused", "never_pays") not in look(store)["proved"]
+
+
+def test_a_code_the_payer_never_pays_needs_no_answer_either(store):
+    answers(store, 30)
+    send(store, C1, ("G2211", 2000), on="2026-01-06")
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("no_answer", "never_pays")][:3] == (1, 2000, 0)
+
+
+def test_another_payers_price_is_never_the_usual_price_of_one_that_never_paid_the_code(store):
+    answers(store, 6, 6, code="11102", payer="OTHERGAP SUPPLEMENT")     # one payer of the group pays the code
+    answers(store, 6, code="11102", payer="TESTGAP SUPPLEMENT", frm=200)     # another refused all six it answered
+    g = look(store)["gap"]
+    assert [(x["reason"], x["n"], x["value_cents"], x["unsized_n"]) for x in g] == [("CO-97", 6, 0, 6)]
+
+
+# ---------------------------------------------------------------------------------------------------- deadlines
+def test_a_gap_is_inside_or_past_its_deadline(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])), on="2026-06-01")
+    remit(store, claim(F.claim_id(2), ln(adj=[("CO", "197", 5000)], charge=5000, svc="2024-01-05")), on="2024-02-01")
+    a = look(store)
+    assert {(g["deadline"], g["cents"]) for g in a["gap"]} == {("inside", 20000), ("past", 5000)}
+
+
+# ---------------------------------------------------------------------------------------------------- odd rows
+def test_odd_rows_never_stop_the_pass_nor_lose_a_cent(store):
+    big = 9 * 10 ** 11
+    remit(store, claim(None, ln(paid=0, adj=[("CO", "197", 20000)])), claim("", ln(paid=20000)),
+          claim("ZÜRICH-Ω", ln("", 100, 100, svc=None), name=("Ünïcode", "Ñame")),
+          claim(C1, ln(charge=0, paid=0), ln("11102", big, big - 1, [("CO", "45", 1)])),
+          claim(C1, ln(charge=0, paid=500), st="1"), claim(None, st="25", charge=0, paid=0))
+    a = look(store)
+    assert a["charges"]["services"][1] == 20000 + 20000 + 100 + big
+
+
+def test_two_claims_with_no_number_are_never_one_service(store):
+    remit(store, claim(None, ln(adj=[("CO", "197", 20000)])), claim(None, ln(paid=20000), name=("TESTPATIENT", "GAMMA")))
+    a = look(store)
+    assert a["charges"]["services"] == (2, 40000) and gap(a) == [("refused", "CO-197", 20000)]
+
+
+def test_an_empty_store_is_an_account_of_nothing(store):
+    a = look(store)
+    assert a["gap"] == [] and places(a) == {} and "NOBODY IS WORKING" in ed.words(a)
+
+
+def test_a_store_with_no_ema_and_no_837_tables_still_adds_up(tmp_path):
+    from remitwatch import detect
+    s = Store(str(tmp_path / "bare.sqlite"))
+    detect.ensure_schema(s.conn)
+    for t in ("ema_lines", "claims_837", "lines_837"):
+        s.conn.execute(f"DROP TABLE IF EXISTS {t}")
+    remit(s, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    assert gap(look(s)) == [("refused", "CO-197", 20000)]
+    s.close()
+
+
+def test_a_code_the_owner_never_pursues_is_the_owners_decision(store, monkeypatch):
+    from remitwatch import actions
+    monkeypatch.setattr(actions, "owner_codes", lambda conn: frozenset({"77600"}))
+    remit(store, claim(C1, ln("77600", adj=[("CO", "197", 20000)])))
+    a = look(store)
+    assert a["gap"] == [] and a["open"][("refused", "accepted")][:2] == (1, 20000)
+
+
+def test_the_command_reads_a_store_file_and_changes_nothing(tmp_path, capsys):
+    from remitwatch import detect
+    path = str(tmp_path / "one.sqlite")
+    s = Store(path)
+    detect.ensure_schema(s.conn)
+    remit(s, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    s.close()
+    before = open(path, "rb").read()
+    assert ed.main([path, TODAY]) == 0
+    out = capsys.readouterr().out
+    assert "CO-197" in out and "$200.00" in out and C1 not in out
+    assert open(path, "rb").read() == before
+    assert ed.main([]) == 2
+
+
+def test_the_words_hold_no_claim_id_name_or_key(store):
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    ema(store, 1)
+    send(store, F.claim_id(3), ("99213", 20000))
+    text = ed.words(look(store))
+    for secret in (C1, F.bill_id(1), F.bill_id(3), "TESTPATIENT", "ALPHA", "EDX", str(F.link_no(1)), "2026-01-05"):
+        assert secret not in text
+
+
+# ---------------------------------------------------------------------------------------------------- a random book
+def book(store, seed: int) -> None:
+    """An invented book of claims with everything a remittance can hold, in no order: resends, reversals, second payers, claims
+    with no lines, reasons on the claim, figures that do not add up, recoupments, notices, copies, EMA's lines, claim files."""
+    r = random.Random(seed)
+    codes = ["99213", "11102", "17000", "3074F", "99024", ""]
+    reasons = [("CO", "45"), ("CO", "97"), ("CO", "253"), ("PR", "1"), ("PR", "204"), ("OA", "23"), ("CO", "18"), ("PI", "22"), ("OA", "209"),
+               ("CO", "197"), ("CO", "237"), ("PR", "45")]
+    for n in range(1, 26):
+        lines = [(r.choice(codes), r.choice([0, 1, 100, 20000, 12345, 7])) for _ in range(r.randint(1, 4))]
+        told: list = []
+        for k in range(r.randint(0, 5)):
+            on = f"2026-{r.randint(1, 6):02d}-{r.randint(1, 28):02d}"
+            payer = r.choice([PAYER, PAYER, SECOND, MEDICARE])
+            pcn = r.choice([F.claim_id(n), F.claim_id(n, 2), F.claim_id(n, 1, facility=True), None if r.random() < 0.05 else F.claim_id(n)])
+            if told and r.random() < 0.3:
+                st, was, py = r.choice(told)
+                back = [dict(x, charge=-x["charge"], paid=-x["paid"], adj=[(g, c, -a) for g, c, a in x["adj"]]) for x in was["lines"]]
+                cl = dict(was, lines=back, st="22", cadj=[(g, c, -a) for g, c, a in was["cadj"]],
+                          charge=None if was["charge"] is None else -was["charge"], paid=None if was["paid"] is None else -was["paid"])
+                payer = py
+            else:
+                out = []
+                for code, charge in lines:
+                    left, adj = charge, []
+                    paid = r.choice([0, 0, charge // 2, charge, charge // 3])
+                    left -= paid
+                    while left > 0 and r.random() < 0.9:
+                        a = left if r.random() < 0.5 else r.randint(1, left)
+                        adj.append((*r.choice(reasons), a))
+                        left -= a
+                    if r.random() < 0.1:
+                        adj.append((*r.choice(reasons), -r.randint(1, 500)))
+                    out.append(ln(code, charge, paid, adj, svc=r.choice(["2026-01-05", "2026-01-05", "2026-01-06", None])))
+                st = r.choice(["1", "1", "2", "4", "19", "3", "25"])
+                cl = claim(pcn, *out, st=st, icn=r.choice([None, f"ICN{n:04d}X"]), freq=r.choice(["1", "7", "8"]))
+                how = r.random()
+                total = sum(x["paid"] for x in out)
+                if how < 0.15:
+                    cl.update(lines=[], charge=sum(x["charge"] for x in out), paid=total, cadj=[(*r.choice(reasons), r.randint(1, 30000))])
+                elif how < 0.4:
+                    cl.update(paid=total - r.randint(-300, 5000), cadj=[(*r.choice(reasons), r.randint(-300, 5000))])
+                elif how < 0.45:
+                    cl.update(charge=sum(x["charge"] for x in out) + r.randint(-500, 500))
+                told.append((st, cl, payer))
+            plb = [(r.choice(["WO", "FB", "CS", "L6", "72", "J1", "AH", "ZZ"]), r.choice([F.claim_id(n), f"ICN{n:04d}X", "", "FEE", "SOME BALANCE"]),
+                    r.randint(-9000, 9000)) for _ in range(r.choice([0, 0, 0, 1, 2]))]
+            remit(store, cl, on=on, payer=payer, plb=plb, superseded=int(r.random() < 0.1), method=r.choice(["ACH", "CHK", "NON"]),
+                  check=r.choice([None, None, None, 0, 777]))
+        for code, charge in lines:
+            if r.random() < 0.6:
+                try:
+                    ema(store, n, code, charges=charge * r.choice([1, 1, 2]), ins_paid=r.choice([0, charge // 2, charge]), pat=r.choice([0, 0, charge // 4]),
+                        balance=r.choice([None, 0, 50]), second=r.choice([None, "Testgap Supplement"]), cls=r.choice([None, None, "void"]))
+                except Exception as exc:      # noqa: BLE001  (the same code twice on the claim: EMA keeps one line of it)
+                    assert "UNIQUE" in str(exc)
+        if r.random() < 0.6:
+            send(store, F.claim_id(n), *[(c, a) for c, a in lines if c], on=f"2026-0{r.randint(1, 5)}-06", freq=r.choice(["1", "1", "8"]),
+                 resp=r.choice(["P", "S"]))
+        if r.random() < 0.4:
+            item(store, F.claim_id(n), code=lines[0][0], state=r.choice(["work_now", "waiting", "done", "expired"]))
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_a_random_book_adds_up_to_the_cent(store, seed):
+    book(store, seed)
+    a = look(store)
+    # every open part is held, proved or in the gap: nothing between
+    parts = {"refused": "refused", "taken_back": "taken_back", "short": "short", "put_on_patient": "put_on_patient",
+             "share_unasked": "share_unasked", "paid_not_posted": "paid_not_posted", "lowered": "lowered"}
+    for part, place in parts.items():
+        held = sum(v[1] for (p, _k), v in [*a["open"].items(), *a["proved"].items()] if p == part)
+        assert held + sum(g["cents"] for g in a["gap"] if g["part"] == part) == a["places"][place][1], part
+    held = sum(v[1] for (p, _k), v in [*a["open"].items(), *a["proved"].items()] if p == "taken_unfiled")
+    assert held + sum(g["cents"] for g in a["gap"] if g["part"] == "taken_unfiled") == a["beside"].get("taken_unfiled", (0, 0))[1]
+    for part in ("no_answer", "no_answer_closed"):
+        held = sum(v[1] for (p, _k), v in [*a["open"].items(), *a["proved"].items()] if p == part)
+        assert held + sum(g["cents"] for g in a["gap"] if g["part"] == part) == a["no_answer"].get(part, (0, 0))[1], part
+    assert sum(g["cents"] for g in a["gap_lines"]) == sum(g["cents"] for g in a["gap"])
+
+
+def test_both_store_kinds_give_the_same_account(tmp_path):
+    from remitwatch import detect, x12_837
+    from remitwatch import ema_reports as er
+    got = []
+    for s in (Store(str(tmp_path / "a.sqlite")), Store(":memory:", compact=True)):
+        er.ensure_schema(s.conn)
+        detect.ensure_schema(s.conn)
+        x12_837.ensure_schema(s.conn)
+        global _N
+        _N = itertools.count(1)
+        book(s, 99)
+        a = look(s)
+        a.pop("seconds")
+        got.append(a)
+        s.close()
+    assert got[0] == got[1]

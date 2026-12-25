@@ -163,7 +163,7 @@ async function todayTab(v){
     <div class="today-head"><div><span class="eyebrow">${esc(day)}</span><h1 class="page-title">Today</h1></div></div>
     <div id="tdCountsSlot">${tdStripHtml(undefined, b)}</div>
     <div id="tdOwnerSlot">${tdOwnerHtml(b)}</div>
-    <div id="tdSkinSlot">${tdSkinHtml(b)}${tdOwnerRuleHtml(b)}${tdTableHtml(b)}</div>
+    <div id="tdSkinSlot">${tdSkinHtml(b)}${tdOwnerRuleHtml(b)}${tdTableHtml(b)}${tdEveryHtml(b)}</div>
     <div id="tdMoreSlot"></div>
     ${wins ? twHeadHtml(b, hidden) + '<div class="tw" id="tdWins" aria-live="polite"><div class="tw-wait muted small">Ranking the work…</div></div>' : ''}
     <div class="section-head"><h2 id="tdPlanHead">${tdPlanHead(steps)}</h2></div>
@@ -185,6 +185,7 @@ async function todayTab(v){
   bindBatches(v, b);
   const sk = v.querySelector('[data-skin-go]'); if(sk) sk.onclick = e => { if(e) e.preventDefault(); goWork({state:'skin_policy', status:'all', deadline:'', sort:'shortfall'}); };
   tdBindTable(v);
+  tdBindEvery(v);
   tdBindOwner(v, b);
   const all = v.querySelector('#allBatches'); if(all) all.onclick = () => { v.querySelector('#batchList').innerHTML = batchRows(b, b.batches); bindBatches(v, b); all.remove(); };
   v.querySelectorAll('.seeA').forEach(x=>x.onclick=e=>{ if(e) e.preventDefault(); const a = alerts.find(y=>y.alert_id===x.dataset.id); if(a && typeof seeAlert==='function') seeAlert(a); });
@@ -412,6 +413,16 @@ function tdBindTable(v){
   const a = v.querySelector('[data-table-go]'); if(!a) return;
   a.onclick = e => { if(e) e.preventDefault(); state.resultsOpen = 'table'; state.tab = 'results'; location.hash = 'results'; render(); };
 }
+// every dollar on the remittances, in one line (every_dollar_report.home_line): it opens Results' panel of that name
+function tdEveryHtml(b){
+  const m = b && b.every_dollar;
+  if(!m || !m.text) return '';
+  return `<div class="oneline"><a href="#results" data-every-go="1" title="Results shows where every charge went, and each service nobody is working">${esc(m.text)}</a></div>`;
+}
+function tdBindEvery(v){
+  const a = v.querySelector('[data-every-go]'); if(!a) return;
+  a.onclick = e => { if(e) e.preventDefault(); state.resultsOpen = 'every'; state.tab = 'results'; location.hash = 'results'; render(); };
+}
 const TD_CHEV = '<svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#i-chev-r"/></svg>';
 
 // The strip: Work now as the whole (its count opens the Worklist's own default list), cut into what is new and the
@@ -556,7 +567,7 @@ const TD_STATES = [['todo', 'Work now', 'to work, follow-ups due included', 'Ite
   ['waiting', 'Waiting', 'on the payer', 'Sent or worked; the payer still has time to answer']];
 const TD_QUIET = [['done', 'done'], ['accepted', 'accepted'], ['expired', 'expired'], ['cant_check', "can't be checked"]];
 // where a link into the Data tab lands (data.js scrolls to it once its panels are drawn)
-const TD_DATA = {post: 'dtPostList', refund: 'dtRefundList'};
+const TD_DATA = {post: 'dtPostList'};
 // a phone (640 px or less): the board's figures in two compact lines, and step 1 names three kinds at most
 function tdNarrow(){ return typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 640; }
 
@@ -633,9 +644,9 @@ function tdMoreHtml(td){
   if(!td.ready) return '';
   const st = td.states || {}, bs = td.basis || {};
   const quiet = TD_QUIET.filter(([k]) => (st[k]||{}).n).map(([k, word]) => `<a href="#" data-td="${k}">${Number(st[k].n).toLocaleString()} ${esc(word)}</a>`);
-  const other = td.other || {}, post = other.post || {}, refund = other.refund || {}, dc = td.decide || {};
-  const also = [post.n ? `<a href="#" data-td="post" title="${esc(bs.post || '')}">${esc(pl(post.n, 'payment'))} to post in EMA</a>` : '',
-    refund.n ? `<a href="#" data-td="refund" title="${esc(bs.refund || '')}">${esc(pl(refund.n, 'credit'))} to refund</a>` : ''].filter(Boolean);
+  // money paid too much is no work of the billers': its three lines are on the Data tab alone (data.js dtCreditsHtml)
+  const other = td.other || {}, post = other.post || {}, dc = td.decide || {};
+  const also = [post.n ? `<a href="#" data-td="post" title="${esc(bs.post || '')}">${esc(pl(post.n, 'payment'))} to post in EMA</a>` : ''].filter(Boolean);
   // codes a payer almost never pays: out of Work now until the owner decides (PLAN decision 14), never out of sight
   const decide = dc.patterns ? `<a href="#policy" class="go-policy" title="${esc(bs.payer_policy || '')}">${esc(pl(dc.patterns, 'write-off pattern'))} worth ${money(dc.cents)} (est.) ${dc.patterns===1?'waits':'wait'} for the owner's decision</a>` : '';
   if(!quiet.length && !also.length && !decide) return '';
@@ -666,7 +677,7 @@ function tdEmaLine(td, ex){
     + `${extra.length ? `${parts.length || missing ? ' · ' : ''}${extra.join(' · ')}` : ''}</div>`;
 }
 // each count opens the list it was counted with: a state opens the Worklist in the Worklist's own order (the same list
-// whichever door), the payments to post and the credits to refund open their lists on the Data tab
+// whichever door), the payments to post open their list on the Data tab
 function tdBindCounts(el, td){
   const st = (td && td.states) || {}, other = (td && td.other) || {};
   const goOf = k => k === 'todo_week' ? ((st.todo || {}).due7 || {}).go : (st[k] || (td||{})[k] || other[k] || {}).go;

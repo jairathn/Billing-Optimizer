@@ -163,6 +163,17 @@ TABLES = {
                        "differ are not counted by the same rules).",
     "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
     "selfcheck_money": "The money checks' results.",
+    "every_dollar_lines": "Results' panel 'Every dollar on your remittances': each service nobody is working, as of the last check (server "
+                          "only). part (what happened to it: refused, short, no_answer and so on), payer_group, reason (the payer's code, or "
+                          "how the claim was sent), deadline (inside, past, unknown; none: paid already, it has to be posted), facility (1: the "
+                          "surgery center's own claim, counted apart on the page), last_day, bill (the claim's id), svc (date of service), code, "
+                          "cents (billed), value_cents (at the payer's usual price; empty: none on file), ema (its state in EMA). The page's "
+                          "headline counts deadline inside, unknown and none, with facility 0.",
+    "every_dollar_weeks": "The same check week by week: week, today (the day checked), figures (JSON: nobody, listed and others, each a list: "
+                          "services, cents billed, cents at the usual price, services with no usual price, their charges).",
+    "claim_verdicts": "What the last analysis decided on every claim no payer answered: claim, bill, verdict (listed, waiting, unseen, "
+                      "answered, cancelled and so on), why (in words), payer_group, sent, due (the day an answer is due by), billed_cents, "
+                      "paid_cents, services (JSON, when it is about some of the claim's alone), finding_id.",
     "selfcheck_track": "The track record of the self-checks.",
     "spot_checks": "The Results tab's daily spot checks and their answers.",
     "detection_runs": "Each analysis run: when, rules version, counts.",

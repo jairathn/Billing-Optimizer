@@ -1864,17 +1864,30 @@ def _unrelated(f: dict, fx: dict | None, t: str) -> dict:
                                          + (f". {_cap(ask)} with the note by {day(dis)}, naming that surgery." if dis else ".")],
                 "needs": [f"{record_words(f)}, showing the lesion was a new one"], "who": "Coder, then the biller", "until": cor["until"] or dis,
                 "packet": cor["way"] == "dispute"}
-    what = surgery_days._earlier_names(ar["earlier"])
-    return {"do": f"Ask {payer} which modifier on {_billed(f)} it does not accept {_named(f, fx)}, and whether it has {what} on file, whose follow-up "
-                  f"period {svc} falls in." + (f" Modifier 79 is right for a new lesion: {ask} with the note by {day(dis)}." if dis else ""),
-            "line": f"Ask the payer which modifier it does not accept and whether it has {what} on file. 79 is right for a new lesion: "
-                    f"{ask} with the note.",
-            "steps": ["Do not send the same line again: it would be refused the same way.",
-                      "79 goes on a service of the same surgeon, or of one of the same group and specialty. The clinician of this day is of another: "
-                      f"take 79 off and {cor['clause']}.",
-                      f"Only if the note shows another modifier belongs on {code} (58 for a step planned at that surgery): change it and {cor['clause']}."
-                      + (f" {' '.join(cor['steps'])}" if cor["steps"] else "")],
-            "needs": [f"{record_words(f)}, showing the lesion was a new one"], "who": "Biller", "until": dis, "packet": True}
+    # 79 speaks to the surgeon's own follow-up period, or that of one of the same group and specialty. Who did the earlier surgery decides
+    # which request comes first (the second read of 24 Dec 2026: seven pages headed "79 is right" above a step that took it off)
+    ones = [x for x in ar["earlier"] if x.get("same")]
+    what = surgery_days._earlier_names(ones or ar["earlier"])
+    planned = (f"The note shows another modifier belongs on {code} (58 for a step planned at that surgery): change it and {cor['clause']}.")
+    if ones:
+        return {"do": f"Modifier 79 is right for a new lesion on {_billed(f)}: the same clinician did {what}, whose follow-up period {svc} falls in. "
+                      + (f"{_cap(ask)} with the note by {day(dis)}, naming that surgery" if dis else f"Let it go: {_no_dispute(f)}")
+                      + f". {payer} says the modifier does not go with the code {_named(f, fx)}.",
+                "line": f"79 is right for a new lesion in the follow-up period of {what}, by the same clinician: {ask} with the note.",
+                "steps": ["Do not send the same line again: it would be refused the same way.", " ".join([planned, *cor["steps"]])],
+                "needs": [f"{record_words(f)}, showing the lesion was a new one"], "who": "Biller", "until": dis, "packet": bool(dis)}
+    by_other = any(x.get("same") is False for x in ar["earlier"])
+    day_codes = [x["code"] for x in ar["day"]] or [c for c in _other_codes(f, fx) if c in surgery_days.GLOBAL_DAYS and c not in surgery_days.EM_CODES]
+    sep = f" (with 59 or XS instead, if the note shows another lesion or site than the day's {', '.join(day_codes[:3])})" if day_codes else ""
+    return {"do": f"Check who did {what}, whose follow-up period {svc} falls in: 79 on {_billed(f)} is only for the same surgeon, or one of the same group and "
+                  f"specialty" + (", and another clinician did it" if by_other else "") + f". Not of that specialty: send {code} without 79{sep}, and "
+                  f"{cor['clause']}. {payer} says the modifier does not go with the code {_named(f, fx)}.",
+            "line": f"Check who did {what}: 79 is only for the same surgeon, or one of the same group and specialty. Another specialty: send {code} without 79, "
+                    f"and {cor['clause']}.",
+            "steps": cor["steps"] + ["The same surgeon, or one of the same group and specialty: 79 is right for a new lesion"
+                                     + (f". {_cap(ask)} with the note by {day(dis)}, naming that surgery." if dis else "."), planned],
+            "needs": [f"{record_words(f)}, showing the lesion was a new one"], "who": "Coder, then the biller", "until": cor["until"] or dis,
+            "packet": cor["way"] == "dispute"}
 
 
 def filed_before(f: dict, fx: dict | None) -> dict | None:
@@ -2010,11 +2023,16 @@ def _unpriced(f: dict, fx: dict | None, t: str) -> dict:
     by = f" by {day(dis)}" if dis else ""
     from . import surgery_days
     want = surgery_days.calls_for(f, surgery_days._around(f, fx)) if surgery_days._is_visit(f) else []
-    lack = {x["mod"] for x in surgery_days.lacking(f, surgery_days._around(f, fx))} if want else set()
-    counted = (f"It counted the visit in the day's surgery instead: send the visit note with the request, showing {surgery_days._tests(want)}."
-               + (f" The claim did not carry {surgery_days._and(sorted(lack))}: ask for {code} with {'it' if len(lack) == 1 else 'them'}." if lack else "")) if want else ""
     never, usual = S._ev(f).get("payer_has_no_rate"), int(f.get("expected_cents") or 0)
     rate = "" if never or others or not usual else f" (about {usd(usual)} by what it allows for the code elsewhere)"
+    if want and not hmo:
+        # beside a procedure that takes a visit in, the note with its modifiers is what answers a $0 price; whether a rate is loaded
+        # comes after it (the second comparison of the pages with the hand read, 24 Dec 2026)
+        told = surgery_days._visit(f, fx, t)
+        return {**told, "steps": [*([f"{surgery_days._and(others)} of the same claim {'was' if len(others) == 1 else 'were'} answered the same way: one request covers them all."]
+                                    if others else []), *(x for x in told["steps"] if x),
+                                  f"{payer} says it counted the visit in nothing, and has no rate for {code}: ask it to price the visit by its fee schedule{rate}{by}."
+                                  + (" Do not bill the patient: the payer put the amount on the practice (CO)." if _group(f, fx) == "CO" else "")]}
     if hmo:
         return {"do": f"Ask {payer} why {code} of {svc} was priced at $0{changed}: it wrote the whole charge down and allowed nothing {_named(f, fx)}."
                       + (f" No good reason: {ask}{by}." if dis else ""),
@@ -2030,7 +2048,6 @@ def _unpriced(f: dict, fx: dict | None, t: str) -> dict:
                       "Nothing allowed often means that no rate is loaded.",
                       f"It has a rate{rate}: {ask}{by} asking for {'them' if others else 'it'}"
                       + (f", with a remittance on which it paid {code}." if not never else f". No remittance on file shows it paying {code}, so quote its fee schedule."),
-                      *([counted] if counted else []),
                       "It has none: the agreement says what it pays for a code with no rate (often a share of the charge). Ask for that; let it go only if the "
                       "agreement pays nothing for it."
                       + (" Do not bill the patient: the payer put the amount on the practice (CO)." if _group(f, fx) == "CO" else "")],
@@ -2492,6 +2509,14 @@ def own(f: dict, fx: dict | None = None, today: str | None = None) -> dict | Non
         out["steps"].insert(0, f"{again}: sending the same claim again changes nothing, so something on it has to change, or the note has to go with it.")
     if end and out.get("until"):
         out["steps"].insert(0, _count_from_first(f, fx, end, t))
+        dis = dispute_day(f, fx, t) if end < t else None
+        if dis:
+            # that window has ended: no page may name a day its newest answer would give (the second read of 24 Dec 2026: "by Mar 3" in
+            # the first line, "that window ended in December: send it now" below it)
+            for a in (f" by {day(dis)}", f", before {day(dis)}", f" before {day(dis)}"):
+                out["do"] = out["do"].replace(a, " now")
+                out["steps"] = [x.replace(a, " now") for x in out["steps"]]
+            out.update(until=None, over=end)
     return out
 
 
@@ -2530,15 +2555,16 @@ def window_words(f: dict, fx: dict | None, today: str, route: str) -> str | None
     if k == "document":
         got = own(f, fx, t) or {}
         return f" The document can still go until {day(got['until'])}." if got.get("until") else None
-    if k == "unrelated":
-        dis = dispute_day(f, fx, t)
-        return f" The denial can be disputed until {day(dis)}." if dis else None
-    if k in AROUND and route in ("appeal", "decide"):
-        # the step adds a modifier first: the day of that request, never the appeal's alone
+    if k == "unrelated" or k in AROUND and route in ("appeal", "decide"):
+        # the step adds a modifier first: the day of that request, never the appeal's alone. A step that disputes at once, because every
+        # modifier went out on the claim, is dated by the dispute (the second read of 24 Dec 2026: 38 pages named the other day)
         cor = correction(f, fx, t)
-        if cor["way"] in ("reopening", "corrected") and cor["until"]:
+        if cor["way"] in ("reopening", "corrected") and cor["until"] and (own(f, fx, t) or {}).get("until") == cor["until"]:
             return (f" A reopening can be asked for until {day(cor['until'])}." if cor["way"] == "reopening" else
                     f" A corrected claim can go until about {day(cor['until'])}.")
+        if k == "unrelated":
+            dis = dispute_day(f, fx, t)
+            return f" The denial can be disputed until {day(dis)}." if dis else None
     if _medicare(f) and route == "corrected":
         # Original Medicare takes no corrected claim: the request its fix goes by, and that request's day
         cor = correction(f, fx, t)

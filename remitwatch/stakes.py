@@ -1733,7 +1733,7 @@ def money_or_paid_note(fx: dict) -> str | None:
     rule that closes an item as lost on a deadline (filed late, P5; an authorization window, P6) must leave to it. EMA shows
     the line settled with money on it (states.settled_in_ema: insurance money another payer may have paid, a share the
     payer's later answer put on the patient, or what the patient paid on a denial that leaves the service on the practice,
-    which may be owed back: 'appeal it, or refund the patient'), or a billing note read as saying the payer paid, written
+    which may be owed back: patient_paid_co), or a billing note read as saying the payer paid, written
     from the payer's answer on (note_says_paid: a person checks EMA first). The rule that lists or closes it with that
     money, or None."""
     from .states import _evidence, settled_in_ema

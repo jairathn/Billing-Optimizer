@@ -167,12 +167,13 @@ def test_one_payment_on_two_remittances_reversed_since_is_not_money_to_post(worl
 
 
 # --------------------------------------------------------------------------- 4. C04: money paid too much, backed out
-def _backed_out_world(store, lg, tmp_path, *, medicare_paid: float):
+def _backed_out_world(store, lg, tmp_path, *, medicare_paid: float, second=("SUPPLEMENT TEST CO", "Supplement Test Co")):
     """Claim 1 ($300): Medicare paid `medicare_paid` (paper, no 835); the supplement's 835 paid $150 as second payer. EMA
-    posted the $150 and a person took $50 of it back under the same check on 2026-03-10."""
-    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-05", payer="SUPPLEMENT TEST CO",
+    posted the $150 and a person took $50 of it back under the same check on 2026-03-10. second: another second payer, by
+    the name its remittance gives and the one EMA does."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-05", payer=second[0],
                claims=[{"pcn": F.claim_id(1), "status": "2", "lines": [ln("11102", 300, 150, [("OA", "23", 150)])]}])
-    sup, who = "Supplement Test Co", {"primary": P["medicare"], "secondary": "Supplement Test Co"}
+    sup, who = second[1], {"primary": P["medicare"], "secondary": second[1]}
     rows = [charge(F.link_no(1), cpt="11102", amount=300, **who),
             pay(F.link_no(1), "MCR000002", medicare_paid, cpt="11102", posted=D(2026, 3, 4), payer=P["medicare"], **who),
             pay(F.link_no(1), F.check_no(1), 150, cpt="11102", posted=D(2026, 3, 7), payer=sup, **who),
@@ -181,12 +182,29 @@ def _backed_out_world(store, lg, tmp_path, *, medicare_paid: float):
     return tk
 
 
-def test_a_payment_a_person_backed_out_with_nothing_open_waits_for_the_takeback_then_is_a_refund(world, tmp_path):
+def test_a_supplements_payment_a_person_backed_out_with_nothing_open_is_the_supplements_to_ask_for(world, tmp_path):
     """C04 (the cluster's case 2): the supplement's payment was $50 more than the claim had left, and a person backed the
-    excess out of EMA under the same check (the claim's balance is $0). It is never 'post it': it waits 60 days from the
-    backing out for the supplement to take the money back, then it is a refund to decide, ranked at $0."""
+    excess out of EMA under the same check (the claim's balance is $0). It is never 'post it'. Until 24 Dec 2026 it waited 60
+    days for the supplement to take the money back and then stood on the list as a refund to decide; the supplement has to
+    ask for its own money, so it is done from the start, on no list, with no day, and stays so."""
     store, lg = world
     tk = _backed_out_world(store, lg, tmp_path, medicare_paid=200)
+    for day in ("2026-05-03", "2026-05-10"):       # the wait ended on 2026-05-09
+        run(store, today=day)
+        assert listed(store, tk) == [], [(f["title"], f["state_rule"]) for f in listed(store, tk)]
+        (f,) = unposted(store, tk)
+        assert (f["category"], f["state_rule"], f["work_state"], f["shortfall_cents"], f["appeal_deadline"], f["follow_up_on"]) == \
+            ("refund", "insurer_has_to_ask", "done", 5000, None, None), (f["title"], f["state_rule"], f["state_basis"])
+        ev = json.loads(f["evidence"])
+        assert ev["overpaid_how"] == ["backed_out"] and ev["overpaid_on"] == "2026-03-10"
+        assert ev["insurer_asks"]["cents"] == 5000 and "Nothing to send" in f["state_basis"], (ev.get("insurer_asks"), f["state_basis"])
+
+
+def test_a_payment_a_person_backed_out_with_nothing_open_waits_for_the_takeback_then_is_a_refund(world, tmp_path):
+    """C04, a program's money that no law dates (TRICARE paid second): the same $50 waits 60 days from the backing out for
+    the payer to take it back, then it is a refund to decide, ranked at $0. Never 'post it'."""
+    store, lg = world
+    tk = _backed_out_world(store, lg, tmp_path, medicare_paid=200, second=("TRICARE TEST REGION", "Tricare Test Region"))
     run(store)
     got = listed(store, tk)
     assert [(f["state_rule"], f["work_state"], f["follow_up_on"], f["shortfall_cents"]) for f in got] == \
@@ -305,7 +323,7 @@ def test_a_paper_checks_remittance_and_the_vendors_eft_of_it_are_one_payment(wor
 
 def test_the_same_claim_number_paid_by_eft_twice_is_still_paid_twice(world, tmp_path):
     """The control: the same payer claim numbers on two EFT remittances a week apart (no paper check, no vendor) are two
-    payments: EMA holds one, the other waits for the payer's takeback as money paid too much."""
+    payments: EMA holds one, the other is money paid too much, which the plan has to ask for."""
     store, lg = world
     tk = remit(store, trace="880000033", paid_on="2026-03-20", payer="TPA TEST ADMINISTRATORS", claims=_vendor_claims())
     remit(store, trace="880000034", paid_on="2026-03-27", payer="TPA TEST ADMINISTRATORS", claims=_vendor_claims())
@@ -314,7 +332,7 @@ def test_the_same_claim_number_paid_by_eft_twice_is_still_paid_twice(world, tmp_
             pay(F.link_no(2), "880000034", 135.41, cpt="99214", patient=1, posted=D(2026, 3, 29)), later()]
     load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
     run(store)
-    assert [(f["state_rule"], f["shortfall_cents"]) for f in unposted(store, tk)] == [("overpaid_wait", 27082)]
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in unposted(store, tk)] == [("insurer_has_to_ask", 27082)]
     assert summary(store)["twice_n"] == 1 and summary(store)["copy_n"] == 0
 
 

@@ -290,6 +290,23 @@ def test_every_open_state_a_pattern_and_a_reopening_keep_their_bill(tmp_path, ki
 
 
 @pytest.mark.parametrize("kind", ["file", "compact"])
+def test_a_claim_an_insurer_may_still_ask_its_money_back_on_stays(tmp_path, kind):
+    """What an insurer paid too much is done and nothing is sent (24 Dec 2026): the takeback that may come one day is checked
+    against its claim, so the bill stays while the item is open and the rules raise it. One a person closed, and one the rules no
+    longer raise, leaves as any settled item does."""
+    store = crafted(kind, tmp_path)
+    for fid, bill, more in (("fa", "KA01AAAAA", {}), ("fb", "KB01AAAAA", {"status": "resolved"}), ("fc", "KC01AAAAA", {"stale": 1})):
+        put_claim(store, bill, "2021-03-01")
+        put_item(store, fid, bill=bill, work_state="done", **more)
+    store.conn.execute("UPDATE findings SET signal = 'CREDIT_BALANCE', category = 'refund', state_rule = 'insurer_has_to_ask'")
+    store.conn.commit()
+    freeze_all(store)
+    p = archive.plan(store.conn, today=TODAY)
+    assert sorted(b for b, *_ in p["bills"]) == ["KB01AAAAA", "KC01AAAAA"] and p["held"] == {"open item": 1}
+    store.close()
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
 def test_an_expired_item_a_longer_window_may_still_cover_keeps_its_bill_until_that_window_ends(tmp_path, kind):
     """At the 24-month floor a bill left while a window of two years from its remittance was open: its mark, and the money, left with it."""
     store = crafted(kind, tmp_path)

@@ -878,7 +878,7 @@ def test_the_pages_carry_the_flag_the_line_and_the_switch():
 
 def test_a_denial_the_patient_paid_that_the_payer_put_on_the_practice_stays_owed_back(store, ledger, tmp_path):
     """Review s-1. EMA shows the patient paid the product's $3,000 and the line settled, while the payer's CO-50 puts the
-    service on the practice: appeal it, or refund the patient (patient_paid_co). Not pursuing the appeal would leave the
+    service on the practice: the patient's money, on the refunds list (patient_paid_co). Not pursuing the denial would leave the
     refund owed, so the policy never takes it: what the practice may owe back stays in Work now."""
     tk = denied(store, code="Q4186", charge_=3000, reason=("CO", "50"))
     skin_item(store, tk)
@@ -886,7 +886,7 @@ def test_a_denial_the_patient_paid_that_the_payer_put_on_the_practice_stays_owed
                                    pay(F.link_no(1), F.check_no(1), 0, cpt="Q4186", status="Resolved/Paid"),
                                    patient_pay(3000, cpt="Q4186", posted=dt.date(2026, 4, 10)), later()])
     set_policy(store.conn, False, at="2026-11-28T16:00:00+00:00")
-    assert state(store)["rule"] == "patient_paid_co"              # control: the ordinary rule, appeal it or refund the patient
+    assert state(store)["rule"] == "patient_paid_co"              # control: the ordinary rule
     set_policy(store.conn, True, at="2026-11-28T17:00:00+00:00")
     st = state(store)
     assert (st["work_state"], st["rule"]) == ("work_now", "patient_paid_co"), st["state_basis"]

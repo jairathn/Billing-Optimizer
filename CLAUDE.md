@@ -142,6 +142,10 @@ Analysis (rules only)
   (patient_days.py): in a surgery's own payment, in an earlier surgery's follow-up period, a patient seen within three years,
   a copy of another line. refused_day.py: what a refused procedure is worth beside the day's others. plan_price.py: a payment
   that looks short and is the plan's own price. unanswered.py: a claim no payer answered, where it stands and its step.
+  refunds.py: money paid beyond what was owed: whose it is, and who has to ask for it.
+  every_dollar.py: every dollar on the remittances in one named place, from the raw rows, and what nobody is working;
+  every_dollar_report.py: what it found, kept run after run and shown. claim_verdicts.py: what each run decided on every claim
+  no payer answered. missing_remits.py: remittances that never came.
   insurer_map.py: what every insurer and plan pays for each code, made from the finished detection run (server only), and
   the parts beside it (its BESIDE), each with tables of its own: insurer_moves.py (prices that moved, plans that are new),
   insurer_signs.py (clinicians a plan may not have set up), insurer_center.py (the surgery center's fees, from EMA's

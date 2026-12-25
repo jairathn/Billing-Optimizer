@@ -78,6 +78,15 @@ def test_the_health_pill_says_what_cannot_be_checked_in_dollars_worst_first():
         assert "\u2014" not in p["text"] + p["title"]
 
 
+def test_the_pill_says_when_part_of_a_payers_remittances_never_came():
+    """The payer goes on paying, so no feed looks old: the pill says the claims it left unanswered, in dollars, on every page."""
+    never = {"key": "missing_remits", "ok": False, "n": 1, "claims": 42, "cents": 765500, "title": "Remittances from TESTGAP HEALTH PLAN never came: 42 claims"}
+    [p, none, both] = shell([["pill", {"brief": {"health": [never]}}], ["pill", {"brief": {"health": [dict(never, claims=0, cents=0)]}}],
+                             ["pill", {"brief": {"health": [never, {"key": "remits_missing", "ok": False, "cents": 10000, "title": "Paid in EMA"}]}}]])
+    assert (p["cls"], p["text"], p["anchor"]) == ("stale", "Some remittances never came · $7,655 billed with no answer", "checks") and "42 claims" in p["title"]
+    assert none["text"] == "Some remittances never came" and both["text"].startswith("$100 paid with no remittance · Some remittances never came")
+
+
 def test_on_the_vercel_site_the_pill_always_says_it_analyses_only_on_a_press():
     an = {"press_only": True, "analysed": {"at": "2026-11-20T15:04:00Z"}}
     got = shell([["pill", {"sync": an}], ["pill", {"sync": dict(an, running=True)}], ["pill", {"sync": dict(an, last_failed=True)}],

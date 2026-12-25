@@ -44,6 +44,7 @@ WHY_META = "rarely_paid:why"            # meta: the run's evidence per pattern k
 SINCE = "2025-01-01"                    # the window the payer-policy rule counts (ema_checks.POLICY_SINCE)
 MIN_ANSWERED = 20                       # ema_checks.POLICY_MIN_ANSWERED: fewer answered lines tell nothing
 MAX_PAID_SHARE = 0.05                   # ema_checks.POLICY_MAX_PAID_SHARE
+NEVER_ANSWERED, NEVER_PAID_SHARE = 30, 0.02     # one year's answers that prove a payer never pays a code (is_never)
 MAX_PAIRS = 400                         # a run keeps the evidence of this many pairs at most (the biggest first)
 VERDICTS = ("note", "claim", "never_payable", "unclear")
 VERDICT_WORDS = {
@@ -194,6 +195,17 @@ def is_rare(paid: Any, answered: Any) -> bool:
     except (TypeError, ValueError):
         return False
     return n >= MIN_ANSWERED and p <= MAX_PAID_SHARE * n
+
+
+def is_never(paid: Any, answered: Any) -> bool:
+    """Whether a payer never pays a code, by its own answers to it in one year: at least NEVER_ANSWERED of them, and at most
+    NEVER_PAID_SHARE paid (or allowed and left as the patient's share). Then a refusal of it is that payer's rule, worth
+    nothing, with those counts as the proof (every_dollar)."""
+    try:
+        p, n = int(paid or 0), int(answered or 0)
+    except (TypeError, ValueError):
+        return False
+    return n >= NEVER_ANSWERED and p <= NEVER_PAID_SHARE * n
 
 
 def period_words(period: dict | None) -> str:

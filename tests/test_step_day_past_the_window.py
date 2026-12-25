@@ -53,10 +53,10 @@ def the_item(w: World) -> dict:
     return f
 
 
-def test_an_appeal_for_a_patient_who_paid_is_dated_by_the_appeals_own_window(tmp_path, kind, plan):
-    """The payer's denial for no authorization (CO-197) puts the visit on the practice, and EMA shows the patient paid it: appeal
-    it, or refund the patient. Past the window to appeal the step still says so, dated by the day that passed. It said "by April
-    1, 2027", the day a corrected claim could go until."""
+def test_a_visit_the_patient_paid_is_a_refund_question_with_no_payers_day(tmp_path, kind, plan):
+    """The payer's denial for no authorization (CO-197) puts the visit on the practice, and EMA shows the patient paid it: their money,
+    unless they had agreed to pay for it. No payer's window is a day for it. The step was dated by the appeal's window until 24
+    Dec 2026, and once "by April 1, 2027", the day a corrected claim could go until."""
     name, payer, filed = plan
     w = World(tmp_path, kind)
     w.remit([filed(x) for x in usual("99214", "210.00", "88.00", 100)], "20260320", **payer)
@@ -73,9 +73,9 @@ def test_an_appeal_for_a_patient_who_paid_is_dated_by_the_appeals_own_window(tmp
     f = the_item(w)
     step = story.next_step(w.store.conn, f["finding_id"], today="2026-10-15")
     w.store.close()
-    assert (f["work_state"], f["state_rule"], f["late_until"]) == ("work_now", "patient_paid_co", "2027-04-01"), f["state_rule"]
-    assert "appeal it" in step["action"] and "refund the patient" in step["action"], step["action"]
-    assert step["deadline"] == f["appeal_deadline"] == {"medicare_advantage": "2026-09-07", "medicaid": "2026-08-08"}[name]
+    assert (f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("work_now", "patient_paid_co", 21000), f["state_rule"]
+    assert "the patient is owed this back" in step["action"] and "appeal" not in step["action"], step["action"]
+    assert not [f[k] for k in ("late_until", "appeal_deadline", "legal_deadline", "closes_on") if f[k]] and step["deadline"] is None, step
 
 
 def test_a_corrected_claim_denied_again_never_says_another_can_still_go(tmp_path, kind, plan):

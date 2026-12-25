@@ -385,6 +385,17 @@ never the real note's words, which are patient data.
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the
 TriZetto download, the Dropbox folder.
 
+**Every dollar on your remittances says the last run "did not finish" or "took too long"** (Results). The step `every_dollar` of a run failed
+or ran past its time budget (`every_dollar_report.BUDGET_SECONDS`). The figures shown are the last good ones, with their day.
+Nothing else is touched: the worklist, the alerts and the emails of that run are complete. The run's manifest has the step
+with its seconds and its error's name. Under memory pressure the run's `shed` lists `audit`, and this check waits with it.
+It is tried again after the next analysis, or the next day. If it stays, the diagnostic bundle has the error for the maintainer.
+
+**Every dollar on your remittances says an account does not close.** The check counts every cent twice, by two roads, and
+they do not meet. The panel names the account and the amount. It is a fault for the maintainer, never the biller's: the
+bundle's manifest holds the same amounts under `every_dollar`. On a copy, `python -m remitwatch.every_dollar <store.sqlite>`
+prints every place, part and reason, with no claim and no patient.
+
 **Money on the table says "Not measured this week"** (Results' panel, Today's line, the Data tab, the weekly email). The
 weekly self-audit did not run in this ISO week (Monday to Sunday), so the figure shown is the last one, with its date.
 The audit runs once per ISO week, and the words read the same week: a server audits in the first cycle of each week, so
@@ -429,9 +440,10 @@ patient where a second payer on file sent no answer (a deductible, or a copay or
 a payment Kentucky Medicaid took back less than 12 months after the service (version 6: the owner's answers of 22 Dec
 2026); a share the first payer put wholly on the patient where the second payer is a Medicaid plan (up to Medicaid's own
 usual price: version 7); a service EMA wrote off by itself where the payer's allowed amount was counted once for each row
-EMA posted it in (the patient seemed to owe the difference: version 8); and a claim sent on time that no payer answered
-counted for as long as it can go again with proof of its first send (it was past its window before: version 9). Most were there
-before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+EMA posted it in (the patient seemed to owe the difference: version 8); a claim sent on time that no payer answered
+counted for as long as it can go again with proof of its first send (it was past its window before: version 9); and an
+insurer's own part of a credit as a line of its own (held: the insurer has to ask for it) and Medicaid's credits due within
+60 days, as Medicare's are (version 10: no money to get back is in either). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
 the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 

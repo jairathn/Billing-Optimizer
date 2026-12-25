@@ -79,6 +79,8 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
+from . import refunds
+
 VERSION = "5"                               # the attribution rules: every figure and snapshot records it (2: money
                                             # taken back and paid again, bookkeeping, every counted dollar, rv2; 3: the
                                             # owner's work out of lost to deadlines, on a line of its own, 1 Dec 2026; 4:
@@ -968,7 +970,8 @@ def load_registry(conn: sqlite3.Connection) -> dict[str, dict]:
         d["item"] = _json(d.get("item"))
         d["item"]["finding_id"] = d["finding_id"]
         d["flag_info"] = _json(d.get("flag_info"))
-        d["returnable"] = d.get("category") in RETURN_CATEGORIES or d.get("signal") == "REMIT_NOT_POSTED"
+        # (a payment the payer made twice is category 'refund': money that goes back, or that the payer asks for, never money found)
+        d["returnable"] = d.get("category") in RETURN_CATEGORIES or (d.get("signal") == "REMIT_NOT_POSTED" and d.get("category") != "refund")
         out[d["finding_id"]] = d
     return out
 
@@ -1627,7 +1630,8 @@ def _found_postings(conn: sqlite3.Connection, items: dict[str, dict]) -> dict[st
     the amount posted beyond what EMA had posted when the item was first flagged, at most what was unposted then, dated by
     EMA's newest posting of those checks (after the flag)."""
     out: dict[str, list[dict]] = {}
-    rnp = {fid: r for fid, r in items.items() if r.get("signal") == "REMIT_NOT_POSTED" and r["item"].get("transaction_key")}
+    rnp = {fid: r for fid, r in items.items() if r.get("signal") == "REMIT_NOT_POSTED" and r["item"].get("transaction_key")
+           and r.get("category") != "refund"}       # posting a payment the payer made twice brings the practice nothing it is owed
     if not rnp or not _table(conn, "ema_checks") or "trace_key" not in _cols(conn, "ema_checks"):
         return out
     by_tk: dict[str, list] = defaultdict(list)
@@ -2459,10 +2463,12 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
     ws, st = f.get("work_state"), f.get("status")
     basis = str(f.get("state_basis") or "").lower()
     outcome = str(f.get("ema_outcome") or "")
+    rule = str(f.get("state_rule") or "")
     if ws in OPEN_STATES or ws == "cant_check" or ws is None:
         if f.get("stale"):
             return "paid" if money > 0 else "gone"
-        return None
+        # paid too much (24 Dec 2026, remitwatch.refunds): on the refunds list or a posting to fix, nothing left to get back
+        return "overpaid" if rule in OVERPAID_RULES else None
     if str(f.get("state_rule") or "") in REPORT_RULES:
         # a person said it was listed by mistake (remitwatch.mistakes): counted apart, never paid, let go or lost. A payment
         # that came after a waiting report closed it as Paid on the run's own proof (auto_closed): that one is paid
@@ -2482,7 +2488,8 @@ def _closure(r: dict, f: dict | None, money: int) -> str | None:
         return "let_go" if st in ("dismissed", "lost") and "hidden by the rule" not in basis else "policy"
     if ws == "expired":
         return "expired"
-    rule = str(f.get("state_rule") or "")
+    if rule in OVERPAID_RULES:
+        return "overpaid"       # its words can name the patient or another payer: whose money it is, never who settled it
     if rule == "share_written_off_in_ema":
         # the patient's share EMA's posting rule wrote off with nobody's decision (states.patient_side_in_ema): given up, never
         # "moved to the patient" (its words name the patient's share)
@@ -2503,7 +2510,10 @@ REPORT_RULES = ("person_reported", "person_reported_waiting", "person_reported_f
 # write-off a person posted, a charge removed, a decision not to appeal in the billing note), written out here as REPORT_RULES
 # are (tests/test_sweep_fix.py holds the two lists equal)
 STAFF_DECISION_RULES = ("staff_writeoff", "patient_share_written_off", "charge_removed", "decided_no_appeal")
+# the state rules of money paid too much, on any list (remitwatch.refunds)
+OVERPAID_RULES = frozenset(refunds.REFUND_RULES + refunds.POSTING_RULES + (refunds.INSURER_ASKS,))
 CLOSURE_LABELS = {"reported": "Listed by mistake (a person said it was already worked or paid)",
+                  "overpaid": "Paid too much (nothing left to get back)",
                   "paid": "Paid", "patient": "Moved to the patient", "patient_paid": "Paid by the patient after billing",
                   "done": "Marked done by a person", "secondary": "Settled by another payer", "policy": "Owner policy or hide rule",
                   "given_up": "Written off in EMA with no decision (counted as given up without a decision)",
@@ -2660,17 +2670,27 @@ def _ai_calls(conn: sqlite3.Connection) -> dict:
 
 
 def _credits(conn: sqlite3.Connection, today: str) -> dict:
-    """Credits to refund (CREDIT_BALANCE items): open, settled, and the Medicare ones open more than 60 days (compliance)."""
+    """Credits (CREDIT_BALANCE items): open (to send back, or a posting to fix), settled, the Medicare ones open more than 60 days
+    (compliance), and what insurers have to ask for themselves (24 Dec 2026, remitwatch.refunds: neither open nor settled), the
+    part of a credit that is open for the rest of it too."""
     if not _fx(conn):
         return {}
-    out = {"open_n": 0, "open_cents": 0, "settled_n": 0, "settled_cents": 0, "medicare_overdue_n": 0}
+    out = {"open_n": 0, "open_cents": 0, "settled_n": 0, "settled_cents": 0, "medicare_overdue_n": 0, "insurers_n": 0, "insurers_cents": 0}
     fc = _cols(conn, "findings")
     ws = "work_state" if "work_state" in fc else "NULL"
     # #674: Medicare's 60 days are the clock detection set (Medicare named, or its money nothing clears), never the kind
     # alone: a Medicare its own 835s clear, or a credit that is only a takeback EMA never posted, owes nothing back
     clock = "appeal_deadline" if "appeal_deadline" in fc else "NULL"
-    for st, wst, kind, cents, first, due in conn.execute(f"""SELECT status, {ws}, payer_kind, shortfall_cents, first_seen, {clock}
-                                                              FROM findings WHERE signal='CREDIT_BALANCE' AND COALESCE(stale,0)=0"""):
+    rule = "state_rule" if "state_rule" in fc else "NULL"
+    asks = f"CASE WHEN {refunds.asks_sql()} THEN {refunds.asks_cents_sql()} ELSE 0 END" if {"state_rule", "evidence", "category"} <= fc else "0"
+    for st, wst, kind, cents, first, due, why, ask in conn.execute(
+            f"""SELECT status, {ws}, payer_kind, shortfall_cents, first_seen, {clock}, {rule}, {asks}
+                FROM findings WHERE signal='CREDIT_BALANCE' AND COALESCE(stale,0)=0"""):
+        if ask:
+            out["insurers_n"] += 1
+            out["insurers_cents"] += int(ask)
+        if why == refunds.INSURER_ASKS and st in ("open", "in_progress", "appealed"):
+            continue
         if st == "resolved" or wst == "done":
             out["settled_n"] += 1
             out["settled_cents"] += int(cents or 0)
@@ -2904,13 +2924,15 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
     from .detect import OWNER_OPEN_STATES, owner_open_sql, owner_work_sql
     money = ",".join(f"'{c}'" for c in RETURN_CATEGORIES)
     scope = ",".join(f"'{c}'" for c in STATE_CATEGORIES)
+    paid_back = f" AND NOT {refunds.aside_sql('f.')}" if cols is None or "state_rule" in cols else ""
     if key.startswith("state:"):
         st = key.split(":", 1)[1]
         if st not in STATE_LABELS:
             raise KeyError(key)
         # an open state (Work now, Waiting) counts the billers' items: the owner's open questions are the owner_work figure.
         # A closed state keeps every item, so each item is in exactly one figure
-        billers = f" AND NOT {owner_work_sql('f.')}" if st in OWNER_OPEN_STATES else ""
+        # ... and money paid too much, whatever the item's own category, is on the refunds list, never in the billers' work
+        billers = f" AND NOT {owner_work_sql('f.')}{paid_back}" if st in OWNER_OPEN_STATES else ""
         return f"f.category IN ({scope}) AND COALESCE(f.stale,0)=0 AND f.work_state=?{billers}", [st]
     if key == "owner_work":
         # the owner's open questions (a contract question, a payment vendor's fees), said once on a line of their own
@@ -2920,7 +2942,7 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
         # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1). A biller's
         # money: the owner's work closing then is the owner's (owner_work), never at risk here
         return (f"f.category IN ({money}) AND COALESCE(f.stale,0)=0 AND f.work_state='work_now' AND {last} >= ? "
-                f"AND {last} <= ? AND NOT {owner_work_sql('f.')}", [today, _add(today, AT_RISK_DAYS)])
+                f"AND {last} <= ? AND NOT {owner_work_sql('f.')}{paid_back}", [today, _add(today, AT_RISK_DAYS)])
     if key in ("given_up", "given_up:recoverable", "given_up:past", "given_up:weeks", "given_up:skin"):
         from .states import SKIN_POLICY, SKIN_RULE
         # the owner's skin substitute policy: a write-off EMA made on a day the policy was in force carries owner_policy
@@ -3506,9 +3528,11 @@ def year_figures(conn: sqlite3.Connection, today: Any = None, *, d: dict | None 
         from .mistakes import in_force_sql
         rep = (f"AND NOT EXISTS (SELECT 1 FROM item_reports r WHERE r.finding_id = f.finding_id AND {in_force_sql('r.', 'f.')}) "
                if _table(conn, "item_reports") else "")
+        # the day on money paid too much is the day it is due back (remitwatch.refunds), never a window that closed on money owed
+        back_sql = f"AND NOT {refunds.refund_sql('f.')} AND NOT {refunds.aside_sql('f.')} " if {"state_rule", "category"} <= set(fc) else ""
         rows = conn.execute(f"""SELECT f.finding_id, f.signal, f.shortfall_cents, {last}, {lk_col}, {ev}, f.work_state, f.status
                                 FROM findings f WHERE (f.category IN ({scope}) OR f.signal IN ({sigs})) AND COALESCE(f.stale,0)=0
-                                  AND {op} <> '{SKIN_POLICY}' {rep}
+                                  AND {op} <> '{SKIN_POLICY}' {back_sql}{rep}
                                   AND ((f.work_state='expired' AND f.status IN ('open','in_progress'))
                                        OR f.status IN ('dismissed','lost','appealed')
                                        OR (f.status='resolved' AND {sr}='person_done'))""").fetchall()

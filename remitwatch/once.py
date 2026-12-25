@@ -39,6 +39,8 @@ import sqlite3
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
+from .refunds import INSURER_ASKS
+
 TOLERANCE_CENTS = 100           # a dollar: rounding between a payer's processings, never a payment of its own
 PAYING = ("1", "19", "2", "3")
 LISTED_STATES = ("work_now", "waiting")
@@ -73,6 +75,14 @@ def _company_of(group: Any, name: Any = None) -> str:
     g = group or (normalize_payer(name)[0] if name else "")
     c = payer_company(g)
     return LEDGER_COMPANIES.get(c, c)
+
+
+def company_shown(name: Any) -> str:
+    """_company_of for a payer as an item shows it (payer_label): a payer group's label, or a carrier's own name. A label is never
+    read as a payer's name: 'Medicare KY (CGS J15)' would be the company 'Medicare (other)', and a supplement group's label
+    Medicare itself."""
+    from .codes import PAYER_RULES
+    return _company_of(name) if str(name or "") in {g for _rx, g, _k in PAYER_RULES} else _company_of(None, name)
 
 
 def _bill_lines(det) -> dict:
@@ -523,6 +533,9 @@ SETTLED_CREDIT_RULE = "credit_settled_by_patient"   # a credit the patient's own
 SETTLED_CREDIT_WORDS = ("Listed under the credit balance item ({keep}), settled there: the patient paid for this service after the "
                         "payer said another payer covers it or it is not covered, so no refund is due. Counted there once. Decided "
                         "again every run")
+# a credit that is insurers' own money (remitwatch.refunds, 24 Dec 2026): done, and nothing is left to get on its lines
+ASKED_CREDIT_WORDS = ("Insurance paid more on this service than it owed, and that insurer has to ask for its money back (credit balance "
+                      "item {keep}), so nothing is left to get here. Counted there once. Decided again every run")
 
 
 def _bill(pcn: Any) -> str | None:
@@ -751,16 +764,59 @@ UNDER_CHECK_DAYS = 30           # an item waiting under another is decided again
                                 # waiting item has its follow-up day)
 
 
+def _overpaid_once(rows: dict, ev, got: dict, listed, may_wait, wait) -> None:
+    """Each overpaid dollar once (24 Dec 2026, remitwatch.refunds). A payment made twice (ema_checks._overpaid_proto) and a line
+    paid twice (archive_rules) are items of their own, and the credit balance item of the same claim can hold the same money,
+    sized from the payers' 835s (credit_by_835). The credit keeps it: what insurers have to ask for there comes off the other
+    item's part of the one total, and a payment all of whose claims a listed credit holds as that payer's waits under it."""
+    left: dict[tuple, int] = defaultdict(int)               # (bill, payer company) -> what credit items hold as insurers' own
+    back: dict[tuple, tuple] = {}                           # (bill, payer company) -> (what a listed credit sends back, its id)
+    for k, f in rows.items():
+        st = got.get(k) or {}
+        if f.get("signal") != "CREDIT_BALANCE" or f.get("stale"):
+            continue
+        b = _bill(f.get("patient_control_number"))
+        for n, c in (st.get("insurer_asks") or {}).get("by") or ():
+            left[(b, company_shown(n))] += int(c or 0)
+        by = ev(k).get("by_835")
+        if listed(k) and isinstance(by, dict):
+            for n, c in (by.get("payer_over") or {}).items():
+                back[(b, company_shown(n))] = (int(c or 0), k)
+    for fid in sorted(rows):
+        f, st = rows[fid], got.get(fid) or {}
+        if f.get("signal") == "CREDIT_BALANCE" or not (st.get("insurer_asks") or ev(fid).get("overpaid")):
+            continue
+        comp = _company_of(f.get("payer_group"), f.get("payer_name"))
+        asks = st.get("insurer_asks")
+        # (an item an earlier release listed names no claims beside its own: all of its money is on that one)
+        parts = [(b, int(c or 0)) for b, c in ev(fid).get("overpaid_bills") or ()] or \
+            [(_bill(f.get("patient_control_number")), int((asks or {}).get("cents") or f.get("shortfall_cents") or 0))]
+        if asks:
+            off = 0
+            for b, c in parts:
+                take = min(c, left.get((b, comp), 0))
+                left[(b, comp)] -= take
+                off += take
+            if off:
+                st = got[fid] = dict(st)
+                kept = max(0, int(asks.get("cents") or 0) - off)
+                st["insurer_asks"] = {"cents": kept, "by": [[n, kept] for n, _c in asks.get("by") or ()][:1]} if kept else None
+        elif may_wait(fid) and all((b, comp) in back and c <= back[(b, comp)][0] + TOLERANCE_CENTS for b, c in parts):
+            wait(fid, back[(parts[0][0], comp)][1])
+
+
 def listed_once(items: list[dict], got: dict[str, dict], today: str | None = None, conn: sqlite3.Connection | None = None) -> int:
     """C10 and F: one piece of work listed under two signals is one item. After every item's state is decided (detect's
     save, states.states_of), each item below that is listed (Work now or Waiting) beside a listed item carrying the same
     money on the same service (bill, date and code) waits under it: state waiting, rule 'listed_under', the kept item
     named, worth $0 in the totals (selfcheck.expected_value). In this order:
       F    a denial whose state is the credit on its line (credit_refund, patient_paid_co) under the credit balance item of
-           that line: the credit item carries the refund or the appeal, when it holds all of the item's money (each service
+           that line (a credit_refund also where that credit is insurers' own money, done because each has to ask for it:
+           carries): the credit item carries the refund or the appeal, when it holds all of the item's money (each service
            _services gives the item is one of its lines: C-1), and one it stays listed beside because a listed credit holds
            only some of its services is worth the services outside that credit (_beside_credit: C1-2, the review of 7 Dec
-           2026), its basis naming them; when the patient's own payment settled that credit
+           2026), its basis naming them, as is one whose state is its other services' own work (states' beside_credit); when
+           the patient's own payment settled that credit
            (credit_settled_by_patient, #677), under that verdict an item of that line decided as the credit on its line
            that is no denial, and a denial of that line whose every reason is one of NOT_OURS_OR_NOT_COVERED
            (_not_ours_only): nothing is left on the line;
@@ -803,6 +859,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
       R    before Q, the refusals of one unit, or of one share another payer left, by the same company or by the plans that
            answered for that share (_one_unit_once): one remittance that prints a service twice for two reasons, two offices of one
            second plan, two refusals of the one share still open. Two lesions one plan refused, each its own share, stay two.
+      24 Dec 2026  a payment made twice, all of whose claims a listed credit balance item holds as that payer's to send back,
+           under that credit; and what insurers have to ask for is counted on the credit alone (_overpaid_once).
     Its follow-up day is the kept item's when that one waits too, else UNDER_CHECK_DAYS from `today` (every waiting item
     has its day). A person's status on the item that would wait (In progress, Appealed, or a state a person's status
     decided) is never overwritten. The kept item is never one that waits under another in this pass, so nothing waits in a circle; when it
@@ -866,6 +924,16 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         f = rows.get(fid)
         return bool(f) and not f.get("stale") and (got.get(fid) or {}).get("work_state") in CARRIER_DECIDED
 
+    def carries(fid: str) -> bool:
+        """A credit that takes what it stands on with it: a listed one, or one that is insurers' own money (done: each insurer
+        has to ask for its own), whose lines hold more than they were owed."""
+        f = rows.get(fid)
+        return listed(fid) or bool(f) and not f.get("stale") and f.get("status") in OPEN_STATUSES \
+            and (got.get(fid) or {}).get("rule") == INSURER_ASKS
+
+    def under_credit(fid: str, keep: str) -> None:
+        wait(fid, keep, None if listed(keep) else ASKED_CREDIT_WORDS.format(keep=keep))
+
     def find(fid: str, kind: str, ok, there=listed) -> str | None:
         """A listed keeper of this kind on one of the item's services that is not itself waiting, the one with the most
         money (then the lowest id) when there are several. With `there=decided`, a keeper the rules decided instead (done
@@ -899,10 +967,14 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         # round check of 4 Dec 2026). A whole claim's denial of the visit the patient paid for and of a biopsy to correct
         # and send again holds the biopsy's money too, which the visit's credit never carries: it stays listed on its own
         yields = (got.get(fid) or {}).get("rule") in YIELD_RULES
-        need = _services(rows[fid], ev(fid)) if yields else []
-        keep = find(fid, "credit", lambda k: all(s & _svc_keys(k, ev(k["finding_id"])) for s in need)) if yields else None
+        beside = bool((got.get(fid) or {}).get("beside_credit"))         # decided as its services outside the credit (states)
+        need = _services(rows[fid], ev(fid)) if yields or beside else []
+        # (what a patient paid for a service its payer put on the practice may be theirs to get back, whatever an insurer
+        # overpaid beside it: only a listed credit carries that)
+        there = carries if (got.get(fid) or {}).get("rule") == "credit_refund" else listed
+        keep = find(fid, "credit", lambda k: all(s & _svc_keys(k, ev(k["finding_id"])) for s in need), there=there) if yields else None
         if keep:
-            wait(fid, keep)
+            under_credit(fid, keep)
         elif (yields and not _is_denial(rows[fid])) or (_is_denial(rows[fid]) and _not_ours_only(rows[fid], got.get(fid) or {}, ev(fid))):
             # the credit on its line was settled by the patient's own payment after the payer said the service is another
             # payer's or not covered (#677, the owner's decision of 4 Dec 2026): nothing is left on the line, and that
@@ -912,10 +984,10 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
             keep = find(fid, "credit", lambda k: (got.get(k["finding_id"]) or {}).get("rule") == SETTLED_CREDIT_RULE, there=decided)
             if keep:
                 wait(fid, keep, SETTLED_CREDIT_WORDS.format(keep=keep))
-        if yields and fid not in under:
-            # kept listed because the listed credit holds only some of its services: worth the services outside that credit,
-            # never the ones it carries (C1-2, the review of 7 Dec 2026), as the same claim processed would list them
-            part = find(fid, "credit", lambda k: any(s & _svc_keys(k, ev(k["finding_id"])) for s in need))
+        if (yields or beside) and fid not in under:
+            # kept listed because the credit holds only some of its services: worth the services outside that credit, never the
+            # ones it carries (C1-2, the review of 7 Dec 2026), as the same claim processed would list them
+            part = find(fid, "credit", lambda k: any(s & _svc_keys(k, ev(k["finding_id"])) for s in need), there=carries if beside else there)
             if part:
                 _beside_credit(rows[fid], ev(fid), got[fid], part, need, _svc_keys(rows[part], ev(part)))
     for fid in sorted(rows):                                            # C10: a takeback EMA posted, the credit it made
@@ -930,7 +1002,10 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
         def posted(k: dict) -> bool:
             return any((_bill(k.get("patient_control_number")), str(x[1] or "")[:10], str(x[0])) in mine
                        and int((x[3] if len(x) > 3 else 0) or 0) < cents for x in ev(k["finding_id"]).get("lines") or [] if isinstance(x, (list, tuple)))
-        keep = find(fid, "credit", posted)
+        keep = find(fid, "credit", posted, there=carries)
+        if keep and not listed(keep):
+            under_credit(fid, keep)
+            continue
         if not keep:
             # the reprocessing's denial: answered with the takeback or after it (a denial of another unit, answered before
             # the payment was taken, is other money)
@@ -1001,6 +1076,7 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     _newer_answer_once(rows, listed, may_wait, wait)
     _whole_claim_once(rows, ev, listed, may_wait, wait, under)
     _one_unit_once(rows, ev, conn, listed, may_wait, wait, under)
+    _overpaid_once(rows, ev, got, listed, may_wait, wait)
     if conn is not None:
         _one_line_once(rows, got, conn, listed, may_wait, wait, under)
     return len(under)
@@ -1286,6 +1362,24 @@ def twin_paid(det, l: dict, e: tuple, code: str | None) -> bool:
         and code in (twin.get("procedure_code"), twin.get("original_procedure_code"))
 
 
+def refusal_repeated(det, l: dict, e: tuple, code: str | None) -> float:
+    """The units the claim file billed of a service that the payer paid on one line of an answer and refused on another line of the same answer,
+    for the same charge and modifiers, where that payment covers all of them: the refused line repeats the payer's earlier refusal, and
+    nothing is left on it (Medicare Advantage plans answer a corrected claim so; the read of the whole list, 24 Dec 2026, $93.91). 0 where the claim
+    file billed more than was paid (a second lesion), or no claim file is there to say. `e`: the payment (detect.paid_events)."""
+    if not code or e[8] == l.get("line_key"):
+        return 0
+    paid = next((x for x in det.lines_by_claim.get(l.get("claim_key"), ()) if x["line_key"] == e[8]), None)
+    if paid is None or paid.get("procedure_code") != code or paid.get("charge_cents") != l.get("charge_cents") \
+            or set(paid.get("modifiers_list") or ()) != set(l.get("modifiers_list") or ()):
+        return 0
+    from .archive_rules import claim_file_units
+    from .codes import component_of
+    sent = claim_file_units(det.conn, _bill(l.get("patient_control_number")), code, l.get("service_date"), component_of(l.get("modifiers_list")),
+                            cache=det.__dict__.setdefault("_billed_837", {}), lines=1)
+    return sent if 0 < sent <= det.paid_units_of(paid) else 0
+
+
 # ------------------------------------------------------------- the visit paid on another claim (K16), a complication
 # inside a surgery's global period (K15)
 NOT_PROCEDURES = frozenset({"G2211", "99024", "99211", "36415"})     # a visit's add-ons and a blood draw: no procedure
@@ -1451,8 +1545,8 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     sized above EMA's credit (the independent check of 2 Dec 2026). What is left of EMA's credit is a posting EMA made
     that nobody is owed ('posting_gap_cents').
     None (today's sizing stands) where the 835s cannot size it: insurer money in EMA no 835 on file carries (a hand-keyed
-    payment, a plan that sends no 835), a line no first payer's 835 answered, the patient's payments shared with other
-    claims, a second payer paying above the share the first payer left (the owner's question of 2 Dec 2026: Medicaid
+    payment, a plan that sends no 835), or a refund EMA shows was sent, a line no first payer's 835 answered, the patient's
+    payments shared with other claims, a second payer paying above the share the first payer left (the owner's question of 2 Dec 2026: Medicaid
     paying up to its own allowed is not decided here), a reversal on the services (which payment stands is the correction
     netting's question), a payer's payments of other amounts or a newest answer of $0 beside a payment (an increment, a
     repricing, a reprocessing: not the same payment twice), or money received above what the first payer's newest answer
@@ -1514,12 +1608,14 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
         over[comp] += max(0, held - final)
         received += held
         if any(l.get("claim_status_code") in ("1", "19") for l in last):
-            when = max(_when(l) for l in last)
-            if k not in newest_first or when > newest_first[k][0]:
-                # every PR amount is the patient's to pay: counting only the cost share (1, 2, 3, 187) read a non-covered
-                # service the patient paid (PR-96, 204, 27) as their overpayment (the independent check of 2 Dec 2026)
-                pr = sum(int(a or 0) for l in last for g, _rc, a in adj.get(l.get("line_key"), ()) if g == "PR")
-                newest_first[k] = (when, pr, final)
+            # every PR amount is the patient's to pay: counting only the cost share (1, 2, 3, 187) read a non-covered
+            # service the patient paid (PR-96, 204, 27) as their overpayment (the independent check of 2 Dec 2026)
+            pr = sum(int(a or 0) for l in last for g, _rc, a in adj.get(l.get("line_key"), ()) if g == "PR")
+            # an answer that paid or left a share says what the patient owes; a refusal that leaves them nothing does not
+            # take that back, whoever sent it and whenever (24 Dec 2026)
+            rank = (final > 0 or pr > 0, max(_when(l) for l in last))
+            if k not in newest_first or rank > newest_first[k][0]:
+                newest_first[k] = (rank, pr, final, ck)
         elif any(l.get("claim_status_code") in SECOND_PAYING for l in last):
             second[k] += final
             if final > 0:
@@ -1537,6 +1633,9 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
     try:
         ema = det.conn.execute("""SELECT payer_group, payer, SUM(COALESCE(ins_paid, 0)) FROM ema_line_payments WHERE link = ?
                                   GROUP BY payer_group, payer""", (link,)).fetchall()
+        sent_back = det.conn.execute("""SELECT 1 FROM ema_line_payments WHERE link = ? AND trace_key IS NULL AND COALESCE(in_835, 0) = 0
+                                        GROUP BY payer_group, payer, check_no HAVING SUM(COALESCE(ins_paid, 0)) < ?""",
+                                     (link, -TOLERANCE_CENTS)).fetchone()
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "once.credit_by_835", level="warning")
@@ -1546,14 +1645,21 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
         held_ema[_company_of(grp, payer)] += int(cents or 0)
     if any(cents > gross.get(comp, 0) + TOLERANCE_CENTS for comp, cents in held_ema.items()):
         return None                                    # insurer money in EMA that no 835 on file carries
+    if sent_back:
+        return None                                    # and money that went back already, which no 835 says (25 Dec 2026: a refund
+                                                       # the practice had sent and posted was asked for once more)
     payer_over = {comp: c for comp, c in over.items() if c > TOLERANCE_CENTS}
-    left = sum(max(0, share[k] - second[k]) for k in keys)
+    # a share sent for the claim as a whole (a PR amount beside the claim, on no line) is theirs to pay too, once a claim
+    of_claim = sum(int(a or 0) for ck in {newest_first[k][3] for k in keys}
+                   for g, _rc, a in (getattr(det, "claim_adj", None) or {}).get(ck, ()) if g == "PR")
+    left = sum(max(0, share[k] - second[k]) for k in keys) + max(0, of_claim)
     pat_over = max(0, int(patient_paid or 0) - left)
     pat_over = pat_over if pat_over > TOLERANCE_CENTS else 0
     if pat_over > credit + TOLERANCE_CENTS:
         return None                                    # a patient's refund above EMA's credit: today's sizing (the credit)
     owed_back = sum(payer_over.values()) + pat_over
-    allowed = sum(newest_first[k][2] + newest_first[k][1] for k in keys)       # the first payer's newest answer: paid + share
+    # the first payer's newest answer: paid + share
+    allowed = sum(newest_first[k][2] + newest_first[k][1] for k in keys) + max(0, of_claim)
     if received - allowed > owed_back + TOLERANCE_CENTS:
         return None                                    # money above what was owed no rule here assigns (two payers paying
                                                        # one share, a second payer's own reading of the share): not sized
@@ -1577,13 +1683,354 @@ def credit_by_835(det, link: Any, keys: Iterable[tuple], credit: int, patient_pa
         names_sent = sorted(sent.get(comp) or ())
         return names_sent[0] if len(names_sent) == 1 else label
     over_by: dict[str, int] = {}
+    kinds: dict[str, list] = {}                        # each payer named -> its group and kind (refunds.claim_plans reads whose money)
     for c, v in sorted(payer_over.items()):
         over_by[shown(c)] = over_by.get(shown(c), 0) + v
-    return {"payer_over": over_by, "payer_over_cents": sum(payer_over.values()),
+        kinds.setdefault(shown(c), [names[c][0], names[c][1]])
+    return {"payer_over": over_by, "payer_over_cents": sum(payer_over.values()), "payer_over_kinds": kinds,
             "payer": shown(top) if top else None, "payer_group": names[top][0] if top else None,
             "payer_kind": names[top][1] if top else None,
             "patient_over_cents": pat_over, "patient_share_cents": left, "posting_gap_cents": max(0, credit - owed_back),
             "owed_back_cents": owed_back, "processings": sum(len(v) for v in procs.values())}
+
+
+def answered_here(det, key: tuple) -> bool:
+    """Whether any 835 on file answers this service (bill, day, code) of a claim, under the code billed or the one sent."""
+    b, day, code = key
+    return any(str(l.get("service_date") or "")[:10] == str(day)[:10] and str(code) in (
+        str(l.get("procedure_code") or ""), str(l.get("original_procedure_code") or "")) for l in _claim_index(det).get(b, ()))
+
+
+def patient_share(det, keys: Iterable[tuple], held: Iterable[tuple]) -> tuple[int, int] | None:
+    """What the patient owes of a claim by the payers' 835s, for a credit the 835s do not size (credit_by_835 gave None): (the
+    share the first payer's newest answer left them on the claim's services, what is left of it after the money EMA holds of
+    the other insurers), or None where it is not known. `keys`: the services (bill, day, code) of the claim's EMA lines;
+    `held`: (payer group, payer, cents, the key of the 835 payment it came on or None) of the insurers' money EMA holds on it.
+    EMA can name a payer otherwise than its 835s do, so an EMA name is the payer whose 835 a payment under it came on; and a
+    claim has one traditional Medicare, whatever its contractor is called. Money another insurer took back pays nothing of the
+    share, posted in EMA or not: of an insurer whose 835s take money back, only what still stands counts.
+
+    Until 24 Dec 2026 the share was the largest one any answer had left, the second insurer's payment never coming off it, so
+    money a patient paid beside that insurer, or above a share the payer had since made smaller, was read as an insurer's.
+    A service's share is read from its newest first payer's answer (claim status 1 or 19) that still stands: a payment taken
+    back in full, or an answer its payer reversed later, says nothing any more (a reversal undoes the answer whose claim number
+    it carries; one that carries no answer's number, every answer before it). A refusal that leaves the patient nothing
+    counts only where no answer paid or left a share. Every PR amount counts, on the line or for the claim as a whole. Not
+    known: a service no first payer answered, one whose payment was taken back with no answer since, or two companies that
+    each paid it as the first payer. A refusal that says only that another payer or plan has to answer (its coverage ended,
+    another payer is first: _not_this_plan) sets no share where another company's answer stands: it says nothing of what the
+    patient owes for the service (25 Dec 2026: a second plan's 'coverage ended' put the whole charge on the patient, and all
+    they had paid was read as theirs to get back)."""
+    read = _shares(det, keys, held)
+    return (read["share"], read["left"]) if read else None
+
+
+def _still_standing(det, lines: Iterable[dict]) -> dict:
+    """What is left of each payment among these 835 lines, {line key: cents}: detect.standing, which lets the answers of a
+    takeback's own day stand, since they correct what it took back. A payer that split a claim in two answers takes both back
+    and pays it whole on one day: where the takeback finds nothing earlier left to take, and two answers of the service came that
+    day, it undid the one of its own amount (25 Dec 2026: both were read as standing, and one was asked back)."""
+    ledger, still = getattr(det, "standing", None), {}
+    services: dict[tuple, tuple] = defaultdict(lambda: ([], []))        # a payer's lines of one service: its payments, its takebacks
+    whole: dict[str, int] = defaultdict(int)           # an answer -> all it paid
+    for l in lines:
+        cents = int(l.get("paid_cents") or 0)
+        k = (l.get("patient_control_number"), _day(l), str(l.get("procedure_code") or ""), _medicare_is_one(l.get("payer_group"), l.get("payer_name")))
+        if l.get("claim_status_code") in PAYING and cents > 0:
+            still[l.get("line_key")] = _standing_of(ledger, l)
+            whole[str(l.get("claim_key"))] += cents
+            services[k][0].append(l)
+        elif l.get("claim_status_code") == "22" and cents < 0:
+            services[k][1].append(l)
+    for paid, back in services.values():
+        over = -sum(int(l["paid_cents"]) for l in back) - sum(int(l["paid_cents"]) - still[l.get("line_key")] for l in paid)
+        for day in sorted({_when(l) for l in back}) if over > TOLERANCE_CENTS else ():
+            answers: dict[str, list] = defaultdict(list)
+            for l in paid:
+                if _when(l) == day and still[l.get("line_key")] > 0:
+                    answers[str(l.get("claim_key"))].append(l)
+            same = [ck for ck, v in answers.items() if abs(sum(still[l.get("line_key")] for l in v) - over) <= TOLERANCE_CENTS]
+            if len(answers) > 1 and same:
+                # (the answer that paid the whole claim is the last word: the part of it is the one undone)
+                for l in answers[min(same, key=lambda ck: (whole[ck], ck))]:
+                    still[l.get("line_key")] = 0
+                break
+    return still
+
+
+def _shares(det, keys: Iterable[tuple], held: Iterable[tuple]) -> dict | None:
+    """patient_share's reading: {'share', 'left', 'paid': what those newest standing first payer's answers paid, 'owed': what the
+    other insurers owed beside them by the second payer's own answer, or None where it does not say, 'says': what a payer that
+    answered second leaves the patient by its own answer where the two answers disagree (else 0), 'policy': what of the first
+    payer's money came from a second policy with it, by its 835s, 'again': the second payer where EMA
+    holds its amount once more under another insurer's name, 'firsts': the companies that gave the first answers, 'names': {EMA's
+    name of a payer: the company whose 835 its payment came on}}, or None."""
+    keys = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
+    if not keys:
+        return None
+    idx = _claim_index(det)
+    still = _still_standing(det, (l for b in sorted({k[0] for k in keys}) for l in idx.get(b, ())))
+    adj = getattr(det, "adj", None) or {}
+    whole = getattr(det, "claim_adj", None) or {}
+    answers: dict[tuple, dict[tuple, list]] = defaultdict(lambda: defaultdict(list))     # service -> (company, claim key) -> lines
+    seconds: dict[tuple, dict[tuple, list]] = defaultdict(lambda: defaultdict(list))     # the same, of the payers after the first
+    undone: dict[tuple, list] = defaultdict(list)      # (service, company) -> its reversals: (day, claim key)
+    sent_on: dict[str, str] = {}                       # an 835 payment's key -> the company that sent it
+    stood: dict[str, int] = defaultdict(int)           # a company -> what of its 835s' payments of these services still stands
+    took: dict[str, int] = defaultdict(int)            # and what it took back of them
+    for b in sorted({k[0] for k in keys}):
+        for l in idx.get(b, ()):
+            sent_on.setdefault(str(l.get("transaction_key") or ""), _medicare_is_one(l.get("payer_group"), l.get("payer_name")))
+            day = str(l.get("service_date") or "")[:10]
+            k = next(((b, day, c) for c in (str(l.get("procedure_code") or ""), str(l.get("original_procedure_code") or ""))
+                      if (b, day, c) in keys), None)
+            if k is None:
+                continue
+            comp = _medicare_is_one(l.get("payer_group"), l.get("payer_name"))
+            if l.get("claim_status_code") in PAYING and int(l.get("paid_cents") or 0) > 0:
+                stood[comp] += still[l.get("line_key")]
+                took[comp] += int(l.get("paid_cents") or 0) - still[l.get("line_key")]
+            if l.get("claim_status_code") == "22":
+                undone[(k, comp)].append((_when(l), str(l.get("claim_key") or "")))
+            elif l.get("claim_status_code") in ("1", "19", *SECOND_PAYING):
+                (seconds if l.get("claim_status_code") in SECOND_PAYING else answers)[k][
+                    (comp, str(l.get("claim_key") or l.get("line_key")))].append(l)
+    number = _claim_numbers(det, {ck for v in undone.values() for _d, ck in v}
+                            | {ck for by in (answers, seconds) for v in by.values() for _c, ck in v}) if undone else {}
+
+    def reversed_later(k: tuple, comp: str, ck: str, when: str) -> bool:
+        known = {number.get(c) for by in (answers, seconds) for co, c in by.get(k, {}) if co == comp} - {None, ""}
+        return any(day > when and (number.get(rk) not in known or number.get(rk) == number.get(ck)) for day, rk in undone.get((k, comp), ()))
+
+    def left_by(lines: list) -> int:
+        return sum(int(a or 0) for l in lines for g, _rc, a in adj.get(l.get("line_key"), ()) if g == "PR")
+
+    share, paid_too, firsts, claims, newest = 0, 0, set(), set(), {}
+    for k in sorted(keys):
+        best, paid_by, gone = None, set(), False
+        for (comp, ck), lines in sorted(answers.get(k, {}).items()):
+            if _copy_denial(lines, adj):
+                continue                               # a copy's denial leaves the answer it repeats standing
+            if _not_this_plan(lines, adj) and any(co != comp and not _not_this_plan(v, adj) for (co, _c), v in answers[k].items()):
+                continue                               # another plan covers the patient: that plan's answer says the share
+            paid = sum(int(l.get("paid_cents") or 0) for l in lines)
+            stands = sum(still.get(l.get("line_key"), 0) for l in lines if int(l.get("paid_cents") or 0) > 0)
+            when = max(_when(l) for l in lines)
+            if (paid > 0 and stands <= 0) or reversed_later(k, comp, ck, when):
+                gone = True
+                continue
+            pr = left_by(lines)
+            of_claim = sum(int(a or 0) for g, _rc, a in whole.get(ck, ()) if g == "PR")
+            if paid > 0:
+                paid_by.add(comp)
+            rank = (paid > 0 or pr > 0 or of_claim > 0, when, ck)
+            if best is None or rank > best[0]:
+                best = (rank, pr, comp, ck, of_claim, paid)
+        if best is None or len(paid_by) > 1 or (gone and not best[0][0]):
+            return None
+        share += best[1]
+        paid_too += best[5]
+        firsts.add(best[2])
+        newest[k] = (best[0][1], best[1])
+        if best[3] not in claims:
+            claims.add(best[3])
+            share += best[4]
+    held = [(_medicare_is_one(g, p), int(c or 0), sent_on.get(str(tk or "")), str(at[0] or "")[:10] if at else "") for g, p, c, tk, *at in held or ()]
+    called = {comp: by for comp, _c, by, _d in held if by in firsts}      # EMA's name -> the first payer whose 835 came under it
+    beside: dict[str, list] = {}                       # another insurer, as EMA names it -> [its money, the part on no 835, its 835s' names,
+    since = max((d for d, _s in newest.values()), default="")             # the part on no 835 posted since the first payer's last answer]
+    for comp, c, by, posted in held:
+        if called.get(comp, comp) not in firsts:
+            x = beside.setdefault(comp, [0, 0, set(), 0])
+            x[0], x[1], x[3] = x[0] + c, x[1] + (0 if by else c), x[3] + (c if not by and posted > since else 0)
+            x[2].add(by or comp)
+    money = {comp: min(c, sum(stood[b] for b in by) + max(0, paper)) if sum(took[b] for b in by) > TOLERANCE_CENTS else c
+             for comp, (c, paper, by, _s) in beside.items()}
+    # (a second policy with the first payer's own company pays of the share like any other insurer: its 835 says it answered second)
+    policy = sum(still.get(l.get("line_key"), 0) for by in seconds.values() for (comp, _c), v in by.items() if comp in firsts
+                 for l in v if int(l.get("paid_cents") or 0) > 0)
+    others = max(0, sum(money.values())) + policy
+    out = {"share": share, "left": max(0, share - others), "owed": None, "says": 0, "policy": policy, "paid": paid_too, "firsts": firsts,
+           "names": {comp: by for comp, _c, by, _d in held if by}}
+
+    # the second payer's own answer says what it owed and what it left the patient (25 Dec 2026: a supplement that paid its answer
+    # twice made the patient's own share look paid by it, and what they rightly paid was read as theirs to get back)
+    said_by: dict[str, dict[tuple, tuple]] = defaultdict(dict)     # payer -> service -> its newest answer: (day, paid, left on the patient,
+    for k, by in seconds.items():                                  # lines, rank: a refusal counts only where it said nothing else)
+        for (comp, ck), lines in sorted(by.items()):
+            paid, pr, when = sum(int(l.get("paid_cents") or 0) for l in lines), left_by(lines), max(_when(l) for l in lines)
+            stands = sum(still.get(l.get("line_key"), 0) for l in lines if int(l.get("paid_cents") or 0) > 0)
+            if (paid > 0 and stands <= 0) or _copy_denial(lines, adj) or reversed_later(k, comp, ck, when):
+                continue                               # taken back, or a copy's denial
+            rank = (paid > 0 or pr > 0, when, ck)
+            if k not in said_by[comp] or rank > said_by[comp][k][4]:
+                said_by[comp][k] = (when, paid, pr, lines, rank)
+    for by in (said_by[comp] for comp in firsts if comp in said_by):
+        if sum(x[1] + x[2] for x in by.values()) - sum(newest[k][1] for k in by) > TOLERANCE_CENTS:
+            out["says"] = max(out["says"], sum(x[2] for x in by.values()))      # that second policy answered as if it were the first
+    paying = [comp for comp, by in said_by.items() if comp not in firsts and any(x[4][0] for x in by.values())]
+    said = said_by[paying[0]] if len(paying) == 1 else {}
+    shared = [k for k in keys if newest[k][1] > TOLERANCE_CENTS or k in said]
+    if not said or any(k not in said for k in shared):
+        return out                                     # no second payer's 835, more than one, or a share it never answered
+    comp = paying[0]
+    # (of the claim as a whole: a payer can spread its payment over the services otherwise than the share)
+    asked, paid, pr = (sum(x) for x in zip(*((newest[k][1], said[k][1], said[k][2]) for k in shared)))
+    # the first payer's older answers of each service, those taken back since included: a second payer's answer can be to one of them
+    older = {k: [(when, own) for when, own in ((max(_when(l) for l in v), left_by(v)) for (co, _c), v in answers[k].items()
+                                               if co in firsts and not _copy_denial(v, adj)) if when <= said[k][0]] for k in shared}
+    replaced = [max((x for x in older[k] if x != newest[k]), default=None) for k in shared]
+    if all(said[k][0] >= newest[k][0] for k in shared) and (abs(paid + pr - asked) <= TOLERANCE_CENTS or None in replaced
+                                                            or abs(paid + pr - sum(x[1] for x in replaced)) > TOLERANCE_CENTS):
+        if asked - paid - pr > TOLERANCE_CENTS and stood[comp] - paid > TOLERANCE_CENTS:
+            return out                                 # it added to an older payment of its own: together they are its answer
+        if paid + pr - asked > TOLERANCE_CENTS:
+            return dict(out, says=pr)                  # it allows more than the first payer did: the two answers disagree on what the
+                                                       # patient owes, and the first plan's price is what the practice agreed to
+        left, due = max(0, share - paid), paid
+    else:
+        # it answered an answer the first payer has taken back since, and paid once more on no 835: where the newer payment alone
+        # leaves the patient what the older answer left, it paid the claim again and the older payment is the one too much
+        newer = sum(s for c, (_m, _p, by, s) in beside.items() if c == comp or comp in by)
+        before = [max((x for x in older[k] if x != newest[k]), default=None) for k in shared]
+        if newer <= TOLERANCE_CENTS or paid <= TOLERANCE_CENTS or None in before:
+            return out
+        left, due = share - newer, newer
+        if left < 0 or abs(left - (sum(b[1] for b in before) - paid)) > TOLERANCE_CENTS:
+            return out
+    # money of a third insurer pays what the second left, but the second's own amount once more is its payment again under another name
+    third = max(0, sum(m for c, m in money.items() if c != comp and comp not in beside[c][2]))
+    again = comp if third > TOLERANCE_CENTS and abs(third - due) <= 1 else None
+    third = 0 if again else min(third, left)
+    return dict(out, left=left - third, owed=due + third, again=again)
+
+
+def _not_this_plan(lines: list, adj: dict) -> bool:
+    """A refusal that paid nothing and says only that another payer or plan has to answer (detect.OTHER_PAYER_CARCS)."""
+    if any(int(l.get("paid_cents") or 0) for l in lines):
+        return False
+    from .detect import OTHER_PAYER_CARCS
+    reasons = {str(rc) for l in lines for _g, rc, _a in adj.get(l.get("line_key"), ())}
+    return bool(reasons) and reasons <= OTHER_PAYER_CARCS
+
+
+def really_overpaid(det, keys: Iterable[tuple], held: Iterable[tuple], patient_paid: int, link: Any = None) -> dict | None:
+    """What was paid on a claim beyond what it was owed, by the payers' own 835s and the patient's payments, never by EMA's
+    balance: the most a refund can ask for (25 Dec 2026: write-offs EMA had posted twice were read as an insurer's money, and a
+    payment of another claim posted on this one as a second payer's). {'insurers_cents', 'patient_cents': what each paid too
+    much; 'received_cents': [the insurers' money, the patient's]; 'owed_cents': [what the first payer's newest standing answers
+    paid, the share they left] or None where the 835s do not say it (then all that came in is the most that can go back);
+    'to_post_cents': what the insurers took back that EMA still holds as paid; 'elsewhere': [[cents, day posted, the check's
+    last digits, payer]], payments EMA holds here whose own 835 pays another claim; 'over_by': {a payer as the item shows it: its
+    own part}, of the one first payer and of the one insurer that paid beside it, empty where EMA (`link`) or its money says that
+    one may have been the one to pay first, with its takebacks EMA never posted; 'second': the proof where the second payer's own
+    answer says what it owed ({'payer', 'held_cents', 'owed_cents', 'left_cents': what it left the patient, 'to_post_cents': what it
+    took back that EMA still holds, and 'other_name' where EMA holds the same amount under another insurer's}) or None;
+    'second_left': what the second payer's own answer leaves the patient where that is more than the share its money left, or
+    None}. None where the claim's services are not known.
+    `keys`, as in patient_share; `held`: its rows with the day posted and the check number after them. The insurers' money is
+    what still stands of their 835s' payments on the claim's bill after every takeback (detect.standing), and what EMA holds
+    that no 835 on file carries. Where a reading is in doubt it counts the money as received, so a doubt never makes a
+    refund smaller: an 835 that names another claim of the same day may be this visit's under another number; a refund or a
+    recoupment EMA posted comes off only where the payer's own 835s took none of this claim's payments back (it would count
+    twice)."""
+    held = [tuple(h) for h in held or ()]
+    services = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
+    if not services:
+        return None
+    read = _shares(det, services, held)
+    idx = _claim_index(det)
+    bills, days = {k[0] for k in services}, {k[1] for k in services}
+    still = _still_standing(det, (l for b in sorted(bills) for l in idx.get(b, ())))
+    stands: dict[str, int] = defaultdict(int)          # a company -> what its 835s' payments of the claim still come to
+    shown: dict[str, str] = {}                         # and the name the item shows it by
+    took: dict[str, int] = defaultdict(int)            # and what it took back of them
+    on: set[str] = set()                               # the 835 payments that answer the claim
+    for b in sorted(bills):
+        for l in idx.get(b, ()):
+            on.add(str(l.get("transaction_key") or ""))
+            if l.get("claim_status_code") in PAYING and int(l.get("paid_cents") or 0) > 0:
+                comp, left = _medicare_is_one(l.get("payer_group"), l.get("payer_name")), still[l.get("line_key")]
+                stands[comp] += left
+                took[comp] += int(l["paid_cents"]) - left
+    named = (read or {}).get("names") or {}
+    for g, p, c, *_at in sorted(held, key=lambda h: (-int(h[2] or 0), str(h[1]))):
+        comp = _medicare_is_one(g, p)
+        shown.setdefault(named.get(comp, comp), payer_label(g, p)[0])
+    elsewhere: list[list] = []
+    ema: dict[str, int] = defaultdict(int)             # what EMA holds of each company's money, a payment of another claim left out
+    for g, p, c, tk, *at in held:
+        cents, tk = int(c or 0), str(tk or "")
+        comp = _medicare_is_one(g, p)
+        comp = named.get(comp, comp)
+        ema[comp] += cents
+        if tk and tk in on or not cents:
+            continue                                   # the 835's own lines say what it paid
+        if tk and cents > 0 and _of_another_claim(det, tk, bills, days):
+            ema[comp] -= cents
+            elsewhere.append([cents, str(at[0] or "")[:10] if at else "", str(at[1] or "").strip()[-4:] if len(at) > 1 else "",
+                              payer_label(g, p)[0]])
+        elif cents > 0 or took[comp] <= TOLERANCE_CENTS:
+            stands[comp] += cents
+    patient = max(0, int(patient_paid or 0))
+    insurers = max(0, sum(stands.values()))
+    # where EMA holds more of the insurers' money than stands, that is a takeback to post as far as they took money back, and
+    # above that a payment EMA posted twice
+    holds = sum(int(h[2] or 0) for h in held) - sum(x[0] for x in elsewhere)
+    to_post = lambda stood: max(0, min(sum(took.values()), holds - stood))      # noqa: E731
+    beside = {"received_cents": [insurers, patient], "elsewhere": elsewhere}
+    if read is None:
+        return dict(beside, insurers_cents=insurers, patient_cents=patient, owed_cents=None, to_post_cents=to_post(insurers))
+    first = sum(c for comp, c in stands.items() if comp in read["firsts"]) - read["policy"]
+    others = max(0, sum(c for comp, c in stands.items() if comp not in read["firsts"])) + read["policy"]
+    # the first payer's money above what its newest standing answers paid, and the other insurers' above what they owed beside it
+    # (their own answer where it says so, never more than the share otherwise)
+    owed = read["owed"]
+    firsts_over, others_over = max(0, first - read["paid"]), max(0, others - (read["share"] if owed is None else owed))
+    over_by, second_said = {}, None
+    one, two = ([x for x in stands if stands[x] > 0 and (x in read["firsts"]) == f] for f in (True, False))
+    kept_back = lambda c: max(0, min(took[c], ema[c] - stands[c]))              # what it took back that EMA still holds  # noqa: E731
+    negative = any(l.get("claim_status_code") in PAYING and int(l.get("paid_cents") or 0) < 0 for b in bills for l in idx.get(b, ()))
+    if owed is not None and (others_over > TOLERANCE_CENTS or read["left"] - max(0, read["share"] - others) > TOLERANCE_CENTS):
+        it = two[0] if len(two) == 1 else read["again"] if len(two) == 2 and read["again"] in two else None
+        if shown.get(it):
+            second_said = {"payer": shown[it], "held_cents": others, "owed_cents": owed, "left_cents": read["left"],
+                           "to_post_cents": kept_back(it), **{"other_name": shown[x] for x in two if x != it and shown.get(x)}}
+    if not negative and len(one) == len(two) == len(read["firsts"]) == 1 and shown.get(one[0]) and shown.get(two[0]):
+        kinds = {named.get(_medicare_is_one(g, p), _medicare_is_one(g, p)): payer_label(g, p)[2] for g, p, *_x in held}
+        # (an insurer whose own 835 says it answered second did not pay as a first payer, whatever it paid)
+        second = any(l.get("claim_status_code") in SECOND_PAYING and _medicare_is_one(l.get("payer_group"), l.get("payer_name")) == two[0]
+                     for b in bills for l in idx.get(b, ()))
+        if not _another_paid_first(det, link, "medicare" if not second and kinds.get(one[0]) in ("medicare", "medicare_advantage") else None,
+                                   [(two[0], kinds.get(two[0]), stands[two[0]])], read["share"]):
+            over_by = {shown[one[0]]: firsts_over + kept_back(one[0]), shown[two[0]]: others_over + kept_back(two[0])}
+    # (a later check that keeps back what a reversal took already takes nothing more of the newest answer: what it paid stood)
+    left = read["left"] if owed is not None else max(0, read["share"] - others)
+    return dict(beside, insurers_cents=firsts_over + others_over, patient_cents=max(0, patient - left), over_by=over_by, second=second_said,
+                second_left=read["says"] if read["says"] - left > TOLERANCE_CENTS else None,
+                owed_cents=[read["paid"], read["share"]], to_post_cents=to_post(insurers + max(0, read["paid"] - first)))
+
+
+def _of_another_claim(det, tk: str, bills: set, days: set) -> bool:
+    """Whether the 835 payment `tk` is on file and pays other claims only: none of its claims is one of these bills, and each says a
+    day that is none of these (one of the same day may be this visit's, sent under another number; one with no day may be too)."""
+    from .ema_reports import bill_of_claim
+    try:
+        rows = det.conn.execute("""SELECT c.patient_control_number, c.statement_from, l.service_date FROM claims c
+                                   LEFT JOIN lines l ON l.claim_key = c.claim_key WHERE c.transaction_key = ?""", (tk,)).fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.another_claim", level="warning")
+        return False
+    return bool(rows) and all((f or d) and bill_of_claim(p) not in bills and str(f or "")[:10] not in days and str(d or "")[:10] not in days
+                              for p, f, d in rows)
+
+
+def _medicare_is_one(group: Any, payer: Any) -> str:
+    """_company_of, with traditional Medicare's contractors as one payer: EMA can hold a claim's Medicare money under another
+    contractor's name than the 835 carries, and no claim has two of them."""
+    name, g, kind = payer_label(group, payer)
+    return "=medicare" if kind == "medicare" and re.match(r"(?:Railroad )?Medicare\b", str(g or name or "")) else _company_of(group, payer)
 
 
 def _group_kind(group: Any, payer: Any) -> str:
@@ -1631,7 +2078,7 @@ def credit_medicare_beside(det, link: Any, keys: Iterable[tuple], ins_over: int)
     comp = _company_of(g, p)
     name, group, _kind = payer_label(g, p)
     cents = sum(int(c or 0) for g2, p2, c in rows if _company_of(g2, p2) == comp)
-    return None, {"payer": name, "group": group, "ema_cents": cents}
+    return None, {"payer": name, "group": group, "ema_cents": cents, "payer_group": g, "payer_name": p}
 
 
 SECOND_TO_MEDICARE = ("supplement", "tricare", "medicaid")     # kinds of plan that pay after Medicare by law
@@ -1670,53 +2117,15 @@ def credit_overpayer(det, link: Any, keys: Iterable[tuple], named: tuple, ins_ov
     and not a whole number of shares (it paid as a primary plan would, and under the Medicare Secondary Payer rules
     Medicare's own payment is then the one owed back), unless it is a supplement, TRICARE or Medicaid, which pay after
     Medicare by law (sweep 3, 3 Dec 2026)."""
-    keys = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
-    ledger = getattr(det, "standing", None)
-    if not keys or ledger is None or int(ins_over or 0) <= TOLERANCE_CENTS:
+    if int(ins_over or 0) <= TOLERANCE_CENTS:
         return None
     first = _company_of(named[0], named[1])
-    idx = _claim_index(det)
-    adj = getattr(det, "adj", None) or {}
-    mine: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))    # service -> claim key -> the first payer's lines
-    for b in sorted({k[0] for k in keys}):
-        for l in idx.get(b, ()):
-            day = str(l.get("service_date") or "")[:10]
-            k = next(((b, day, c) for c in (str(l.get("procedure_code") or ""), str(l.get("original_procedure_code") or ""))
-                      if (b, day, c) in keys), None)
-            if k is not None and _company_of(l.get("payer_group"), l.get("payer_name")) == first:
-                mine[k][str(l.get("claim_key") or l.get("line_key"))].append(l)
-    final = stand = share = 0
-    answered = ""
-    for k in sorted(keys):
-        by_claim = mine.get(k)
-        if not by_claim:
-            return None                    # a service it never answered: what it owed there is not known
-        lines = [l for v in by_claim.values() for l in v]
-        # an answer carrying its own negative line, or a reversal sent without the amount it takes back, leaves a payment
-        # standing that its newest answer does not count: the standing check below refuses those
-        paying = [l for l in lines if l.get("claim_status_code") in PAYING and int(l.get("paid_cents") or 0) > 0]
-        revs = [l for l in lines if l.get("claim_status_code") == "22"]
-        answers = [c for c, v in by_claim.items() if not any(l.get("claim_status_code") == "22" for l in v) and not _copy_denial(v, adj)]
-        if not answers:
-            return None
-        ck = max(answers, key=lambda c: (max(_when(l) for l in by_claim[c]), c))
-        last = by_claim[ck]
-        if not all(l.get("claim_status_code") in ("1", "19") for l in last):
-            return None                    # its newest answer is not a first payer's: the share it left is not read here
-        if revs and max(_when(l) for l in revs) > max(_when(l) for l in last):
-            return None                    # a reversal after its newest answer
-        final += sum(int(l.get("paid_cents") or 0) for l in last)
-        share += sum(int(a or 0) for l in last for g, _rc, a in adj.get(l.get("line_key"), ()) if g == "PR")
-        answered = max(answered, max(_when(l) for l in last))
-        stand += sum(_standing_of(ledger, l) for l in paying)
-    if abs(stand - final) > TOLERANCE_CENTS:
+    said = _first_payer_said(det, keys, first)
+    if said is None or abs(said["stand"] - said["final"]) > TOLERANCE_CENTS:
         return None                        # its payments still standing are not what its newest answers paid
-    try:
-        ema = det.conn.execute("""SELECT payer_group, payer, SUM(COALESCE(ins_paid, 0)) FROM ema_line_payments WHERE link = ?
-                                  GROUP BY payer_group, payer ORDER BY payer_group, payer""", (link,)).fetchall()
-    except sqlite3.Error as exc:
-        from . import runlog
-        runlog.caught(exc, "once.credit_overpayer", level="warning")
+    final, share, answered = said["final"], said["share"], said["answered"]
+    ema = _ema_money(det, link)
+    if ema is None:
         return None
     from .detect import MANY_PAYER_GROUPS
     held_first = 0
@@ -1741,23 +2150,174 @@ def credit_overpayer(det, link: Any, keys: Iterable[tuple], named: tuple, ins_ov
         one = None                         # it holds no more above the share than part of the credit: who paid it is not clear
     if any(label[k][2] == "medicare" for k in holders if k != one):
         return None                        # Medicare money that no rule here names: its 60 days are never dropped
-    primaries = _ema_primaries(det, link)
-    if primaries is None or any(k[0] in primaries for k in holders):
-        return None                        # a plan EMA registers as the claim's primary insurance holds money: the first payer's
-                                           # own payment may be the one owed back (Medicare paid as a second payer's should be)
-    if _group_kind(named[0], named[1]) == "medicare":
-        for k, c in holders.items():
-            if label[k][2] in SECOND_TO_MEDICARE or c <= 2 * share + TOLERANCE_CENTS:
-                continue
-            m = round(c / share) if share > TOLERANCE_CENTS else 0
-            if m < 1 or abs(c - m * share) > TOLERANCE_CENTS:
-                return None                # it paid as a first payer would, not as Medicare's second: it may be the patient's
-                                           # primary insurance (Medicare Secondary Payer), Medicare's payment then the one owed back
+    if _another_paid_first(det, link, _group_kind(named[0], named[1]), [(k[0], label[k][2], c) for k, c in holders.items()], share):
+        return None                        # the first payer's own payment may be the one owed back
     named_label = named[0] or named[1] or "the first payer"
     return {"payer": label[one][0] if one else None, "group": label[one][1] if one else None, "kind": label[one][2] if one else None,
             "ema_cents": holders[one] if one else None, "share_cents": share, "answered_on": answered[:10] or None,
             "settled": {named_label: held_first},
             "holders": {label[k][0]: c for k, c in sorted(holders.items(), key=lambda kv: (-kv[1], kv[0][0], str(kv[0][1])))}}
+
+
+def _first_payer_said(det, keys: Iterable[tuple], first: str) -> dict | None:
+    """What a claim's first payer (the company `first`) says of its services (`keys`: bill, day, code) by its 835s: 'final', what its
+    newest answers paid; 'stand', its payments still standing after every reversal and recoupment; 'share', what those answers
+    put on the patient; 'answered', the day of the last one; 'negative', whether one of them carries a negative line of its
+    own. An answer it reversed later says nothing any more, as patient_share reads it (24 Dec 2026: a second payment taken back
+    under its own claim number left the first one standing, and the whole credit was read as money owed back). None where it
+    never answered a service, its newest answer still standing is not a first payer's, or no answer of it stands."""
+    keys = {(b, str(s_ or "")[:10], str(c)) for b, s_, c in keys or () if b and s_ and c}
+    ledger = getattr(det, "standing", None)
+    if not keys or ledger is None:
+        return None
+    idx = _claim_index(det)
+    adj = getattr(det, "adj", None) or {}
+    mine: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))    # service -> claim key -> the first payer's lines
+    for b in sorted({k[0] for k in keys}):
+        for l in idx.get(b, ()):
+            day = str(l.get("service_date") or "")[:10]
+            k = next(((b, day, c) for c in (str(l.get("procedure_code") or ""), str(l.get("original_procedure_code") or ""))
+                      if (b, day, c) in keys), None)
+            if k is not None and _company_of(l.get("payer_group"), l.get("payer_name")) == first:
+                mine[k][str(l.get("claim_key") or l.get("line_key"))].append(l)
+    turned = any(l.get("claim_status_code") == "22" for v in mine.values() for ls in v.values() for l in ls)
+    number = _claim_numbers(det, {c for v in mine.values() for c in v}) if turned else {}
+    final = stand = share = 0
+    answered, negative = "", False
+    for k in sorted(keys):
+        by_claim = mine.get(k)
+        if not by_claim:
+            return None                    # a service it never answered: what it owed there is not known
+        lines = [l for v in by_claim.values() for l in v]
+        # an answer carrying its own negative line, or a reversal sent without the amount it takes back, leaves a payment
+        # standing that its newest answer does not count: the standing check below refuses those
+        paying = [l for l in lines if l.get("claim_status_code") in PAYING and int(l.get("paid_cents") or 0) > 0]
+        when = {c: max(_when(l) for l in v) for c, v in by_claim.items()}
+        revs = [(when[c], number.get(c)) for c, v in by_claim.items() if any(l.get("claim_status_code") == "22" for l in v)]
+        answers = [c for c, v in by_claim.items() if not any(l.get("claim_status_code") == "22" for l in v) and not _copy_denial(v, adj)]
+        # a reversal undoes the answer whose claim number it carries; one that carries no answer's number, every answer before it
+        known = {number.get(c) for c in answers} - {None, ""}
+        answers = [c for c in answers if not any(d > when[c] and (no not in known or no == number.get(c)) for d, no in revs)]
+        if not answers:
+            return None                    # every answer was taken back since: what it owes now is not known
+        last = by_claim[max(answers, key=lambda c: (when[c], c))]
+        if not all(l.get("claim_status_code") in ("1", "19") for l in last):
+            return None                    # its newest answer is not a first payer's: the share it left is not read here
+        final += sum(int(l.get("paid_cents") or 0) for l in last)
+        share += sum(int(a or 0) for l in last for g, _rc, a in adj.get(l.get("line_key"), ()) if g == "PR")
+        answered = max(answered, max(_when(l) for l in last))
+        negative = negative or any(int(l.get("paid_cents") or 0) < 0 for l in last)
+        stand += sum(_standing_of(ledger, l) for l in paying)
+    return {"final": final, "stand": stand, "share": share, "answered": answered, "negative": negative}
+
+
+def _ema_money(det, link: Any) -> list | None:
+    """Each insurer's money EMA holds on a claim, its takebacks taken off: (payer group, payer, cents); None when it cannot be read."""
+    try:
+        return det.conn.execute("""SELECT payer_group, payer, SUM(COALESCE(ins_paid, 0)) FROM ema_line_payments WHERE link = ?
+                                   GROUP BY payer_group, payer ORDER BY payer_group, payer""", (link,)).fetchall()
+    except sqlite3.Error as exc:
+        from . import runlog
+        runlog.caught(exc, "once.credit_overpayer", level="warning")
+        return None
+
+
+def _another_paid_first(det, link: Any, first_kind: Any, holders: Iterable[tuple], share: int) -> bool:
+    """Whether another plan holding money on the claim may be the one that should have paid first, so that the first payer's own
+    payment is the one paid too much. `holders`: (payer company, kind, cents) of the others. EMA registers it as the claim's primary
+    insurance (Medicare paid as a second payer's should be), or that cannot be read; or, beside Medicare, it holds more than twice
+    the share and not a whole number of shares: it paid as a first payer would (Medicare Secondary Payer)."""
+    holders = list(holders)
+    primaries = _ema_primaries(det, link)
+    if primaries is None or any(comp in primaries for comp, _k, _c in holders):
+        return True
+    for _comp, kind, c in holders if first_kind == "medicare" else ():
+        if kind in SECOND_TO_MEDICARE or c <= 2 * share + TOLERANCE_CENTS:
+            continue
+        m = round(c / share) if share > TOLERANCE_CENTS else 0
+        if m < 1 or abs(c - m * share) > TOLERANCE_CENTS:
+            return True
+    return False
+
+
+def credit_split(det, link: Any, keys: Iterable[tuple], named: tuple, ins_over: int, plans: dict[str, str],
+                 cleared: dict | None = None, kept: bool = False, over_by: dict | None = None) -> tuple[list[list], dict | None] | None:
+    """Whose money the insurers' part of a credit (`ins_over`, cents) is, where the payers' 835s did not size it (credit_by_835) and
+    more than one insurer holds money on the claim in EMA (24 Dec 2026, remitwatch.refunds). `named`: (payer group, payer) of the
+    one today's rules name, `plans`: {payer as the item shows it: its plan}, `cleared`: credit_overpayer's answer where the first
+    payer is cleared, `kept`: Medicare is named because nothing clears it beside a payer that holds more
+    (credit_medicare_beside). Returns ([[payer, cents, plan]], the proof or None), adding up to ins_over; None where all of it stays as
+    today's rules name it.
+
+    Until then one payer was named for all of it: Medicare for its own double payment and the supplement's beside it, or a
+    commercial plan for its own and what Medicaid paid too much. In this order:
+      - A program that pays after a member's other insurance (Medicaid, TRICARE) paid first, and an insurer that is no supplement
+        paid too: the program's money comes first, up to what it paid.
+      - The 835s say what each was paid too much (`over_by`, really_overpaid), and that explains all of it: each has its own part
+        (25 Dec 2026: a copy of a claim answered in part left Medicare named for the supplement's money too). Where EMA's credit
+        is less than what both were paid too much, a program's part comes first.
+      - EMA holds more of the named payer's money than its newest answers paid (a payment made twice, or a takeback EMA never posted):
+        that is its part, and the rest is the others', who paid above the share it left. Not where another plan may have been the
+        one to pay first: then all of it may be the first payer's.
+      - An insurer is named, its own answers do not show it was paid twice, and a program (or a plan not known) holds money too: that
+        money first, up to what EMA holds of it. A doubt never makes a program's part smaller.
+    No part is more than EMA holds of that payer's money, and none is a dollar or less."""
+    from . import refunds
+    held: dict[str, list] = {}                         # company -> [the payer as the item shows it, cents, kind]
+    for grp, payer, cents in _ema_money(det, link) or ():
+        n, _g, k = payer_label(grp, payer)
+        x = held.setdefault(_company_of(grp, payer), [n, 0, k])
+        x[1] += int(cents or 0)
+    held = {comp: x for comp, x in held.items() if x[1] > TOLERANCE_CENTS}
+    first, ins_over = _company_of(named[0], named[1]), int(ins_over or 0)
+    if first not in held or len(held) < 2 or ins_over <= TOLERANCE_CENTS:
+        return None
+    name, mine_held, _kind = held.pop(first)
+    plan_at = lambda n: plans.get(str(n), refunds.UNKNOWN)
+    plan, beside, proof = plan_at(name), sum(x[1] for x in held.values()), None
+    asks = lambda x: refunds.is_insurers(plan_at(x[0]))
+    pays_last = plan in refunds.PAYS_LAST and all(asks(x) and x[2] != "supplement" for x in held.values())
+    by = over_by or {}
+    explained = str(name) in by and sum(by.values()) >= ins_over - TOLERANCE_CENTS
+    if cleared and not pays_last and not (explained and not cleared["payer"]):
+        return None
+    said = None if cleared or kept else _first_payer_said(det, keys, first)
+    if said and (said["negative"] or _another_paid_first(det, link, "medicare" if plan in (refunds.MEDICARE, refunds.MEDICARE_ADVANTAGE) else None,
+                                                         [(comp, x[2], x[1]) for comp, x in held.items()], said["share"])):
+        said = None
+    own = mine_held - said["final"] if said else 0
+    part = {"payer": name, "ema_cents": mine_held, "paid_cents": said["final"], "share_cents": said["share"]} if said else None
+    if pays_last or kept:
+        mine = min(ins_over, mine_held)
+    elif explained:
+        mine = int(by[str(name)])
+        if refunds.is_insurers(plan) and not all(asks(x) for x in held.values()):
+            mine = max(0, ins_over - (sum(by.values()) - mine))
+        proof = part if own > TOLERANCE_CENTS and abs(own - mine) <= TOLERANCE_CENTS else None
+    elif own > TOLERANCE_CENTS:
+        mine, proof = own, part
+    elif refunds.is_insurers(plan) and not all(asks(x) for x in held.values()):
+        mine = ins_over - min(ins_over, sum(x[1] for x in held.values() if not asks(x)))
+    else:
+        return None
+    mine = min(max(mine, ins_over - beside), mine_held, ins_over)
+    if ins_over - mine <= TOLERANCE_CENTS:
+        return ([[name, ins_over, plan]], None) if cleared else None
+    if mine <= TOLERANCE_CENTS:
+        mine = 0
+    parts, rest = [[name, mine, plan]] if mine else [], ins_over - mine
+    order = {p: i for i, p in enumerate((*refunds.GOVERNMENT, refunds.UNKNOWN))}
+    for x in sorted((x for x in held.values() if not asks(x)), key=lambda x: (order.get(plan_at(x[0]), 99), -x[1], str(x[0]))):
+        c = min(rest, x[1])
+        if c > 0:
+            parts.append([x[0], c, plan_at(x[0])])
+        rest -= max(0, c)
+    theirs = sorted({str(x[0]) for x in held.values() if asks(x)})
+    if rest > TOLERANCE_CENTS and theirs:
+        parts.append([" or ".join(theirs), rest, refunds.INSURER])
+    elif rest > 0 and parts:
+        parts[-1][1] += rest
+    return parts, proof
 
 
 COPY_REASONS = frozenset({"18", "B13"})       # a duplicate claim or service; paid before
@@ -1771,31 +2331,78 @@ def _copy_denial(lines: list, adj: dict) -> bool:
     return bool(reasons) and reasons <= COPY_REASONS
 
 
-def credit_decided(ev: dict, whole: int, res: dict, put, due: str = "") -> dict | None:
+def credit_decided(ev: dict, whole: int, res: dict, put, due: str = "", rows: list | None = None) -> dict | None:
     """states._decide's hook for a CREDIT_BALANCE item sized from the 835s (credit_by_835 on its evidence), after the
-    takebacks EMA never posted: nothing owed back is a posting to fix (credit_posting_gap, worth $0); else the refund to
-    decide, each part named, the posting difference beside it."""
+    takebacks EMA never posted, each part by whose money it is (evidence owed_to, remitwatch.refunds):
+      nobody is owed anything       a posting to fix (credit_posting_gap, worth $0);
+      insurers' own money, alone    nothing to send (refunds.asks_done), or, where EMA's credit is more than the 835s explain,
+                                    that difference alone is the posting to fix, sized at it;
+      a government program's, a plan nobody can name yet, or the patient's
+                                    the refund to decide, each part named, worth what goes back; the insurers' part and the
+                                    posting difference beside it.
+    `rows`: the proof of a credit nothing is sent for."""
+    from . import refunds
     b = ev.get("by_835")
     if not isinstance(b, dict):
         return None
     payer_over, pat_over = int(b.get("payer_over_cents") or 0), int(b.get("patient_over_cents") or 0)
+    payer_over, pat_over = (x if x > TOLERANCE_CENTS else 0 for x in (payer_over, pat_over))
     gap = int(b.get("posting_gap_cents") or 0)
-    if payer_over <= TOLERANCE_CENTS and pat_over <= TOLERANCE_CENTS:
+    if not payer_over and not pat_over:
         res["credit_cents"] = 0
         return put("work_now", POSTING_GAP_RULE,
                    f"EMA shows a credit of {_usd(whole)}, but the payers' 835s show no payer paid more than it owed and the patient "
                    f"paid no more than their share: EMA's postings differ from the 835s by {_usd(gap)}. Fix the posting; nobody is owed")
-    parts = ([f"{b.get('payer') or 'a payer'} paid {_usd(payer_over)} more than it owed (its 835s)"] if payer_over > TOLERANCE_CENTS else []) \
-        + ([f"the patient paid {_usd(pat_over)} more than their share"] if pat_over > TOLERANCE_CENTS else [])
+    asks, back = refunds.split(_owed_to(ev, b), payer_over)
+    asked, returned = sum(c for _n, c in asks), sum(c for _n, c, _p in back)
+    if asked:
+        res["insurer_asks"] = refunds.asked_of(asks)
+    if asked and not returned and not pat_over:
+        if gap <= TOLERANCE_CENTS:
+            return refunds.asks_done(res, put, f"EMA shows a credit of {_usd(whole)} on this claim", asks, list(rows or []))
+        # EMA's own posting is wrong too: that is the work, and all of it
+        refunds.no_clock(res)
+        res["credit_cents"], res["size_cents"], res["size_by"] = 0, gap, "posting_to_fix"
+        return put("work_now", POSTING_GAP_RULE,
+                   f"EMA shows a credit of {_usd(whole)} on this claim, and {_usd(gap)} of it is EMA's own posting, which differs from the "
+                   f"payers' 835s: fix it; nobody is owed that.{refunds.beside_words(asks)}", list(rows or []))
+    many = len({n for n, _c, _p in back}) > 1
+    parts = ([f"{refunds.names_of(back)} paid {_usd(returned)} more than {'they' if many else 'it'} owed ({'their' if many else 'its'} 835s)"]
+             if returned else []) + ([f"the patient paid {_usd(pat_over)} more than their share"] if pat_over else [])
+    unsure = any(n and p == refunds.UNKNOWN for n, _c, p in back)
     # #676: the patient's money is refunded to them, never recouped; only a payer's is refunded or recouped
-    end = ("refund it to them (owner)." if payer_over <= TOLERANCE_CENTS else
-           "decide the payer's refund or recoupment and refund the patient (owner)." if pat_over > TOLERANCE_CENTS else
+    end = ("refund it to them (owner)." if not returned else
+           "decide the payer's refund or recoupment and refund the patient (owner)." if pat_over else
+           # its remittances do not say what kind of plan it is, and that decides whether anything is sent
+           f"check what kind of plan it is. {refunds.KIND_DECIDES}" if unsure else
            "decide refund or recoupment (owner).")
     text = f"EMA shows a credit of {_usd(whole)} on this claim: {' and '.join(parts)}; {end}"
+    also = refunds.beside_words(asks)
+    fix = f" The other {_usd(gap)} is EMA's own posting: fix it; nobody is owed it." if gap > TOLERANCE_CENTS else ""
+    if len(f"{text}{also}{fix}{due}") > 300:
+        # the words of a state are cut at 300 characters: the parts that go back and the day stay whole
+        also = f" Another {_usd(asked)} is an insurer's to ask for." if asked else ""
+        fix = f" {_usd(gap)} is EMA's own posting." if fix else ""
+        if len(f"{text}{also}{fix}{due}") > 300:
+            text, also, fix, due = text + due, also, fix, ""
+    res["credit_cents"], res["goes_back"], res["patient_back"] = returned + pat_over, back, pat_over
     if gap > TOLERANCE_CENTS:
-        text += f" The other {_usd(gap)} is EMA's own posting: fix it; nobody is owed it."
-    res["credit_cents"] = payer_over + pat_over
-    return put("work_now", "credit_refund", (text + due).rstrip())
+        res["gap_cents"] = gap                              # the page's steps say what to correct (story._own_posting_steps)
+    if asked:
+        res["size_cents"], res["size_by"] = returned + pat_over, "credit_to_return"
+    return put("work_now", "credit_refund", f"{text}{also}{fix}{due}".rstrip(), refunds.asked_rows(asks, ev.get("ema_as_of")))
+
+
+def _owed_to(ev: dict, b: dict) -> list[list]:
+    """The payers of a credit the 835s sized, each with its cents and whose money it is (evidence owed_to). An item saved before
+    detection read the plans says who they are by the payer's name, group and kind alone."""
+    from . import refunds
+    if ev.get("owed_to"):
+        return ev["owed_to"]
+    kinds = b.get("payer_over_kinds") or {}
+    one = [b.get("payer_group"), b.get("payer_kind")]
+    return [[n, int(c or 0), refunds.plan_of(n, *(kinds.get(n) or one)[:2])] for n, c in (b.get("payer_over") or {}).items()] \
+        or [[b.get("payer"), int(b.get("payer_over_cents") or 0), refunds.plan_of(b.get("payer"), *one) if b.get("payer") else refunds.UNKNOWN]]
 
 
 # #700 (4 Dec 2026): an answer's reasons that never take money off what a claim is owed. Reason 23 is the earlier payer's own

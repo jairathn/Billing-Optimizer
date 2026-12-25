@@ -320,8 +320,8 @@ The patient is the one the claim's 837 names, by name and birth date; by name al
 day and code. A patient who paid less than the payer would pay, money still open there, or a service EMA holds nowhere
 keeps the claim listed. So does a Medicaid plan's member, and the owner's switch patient_paid_settles turns the rule off.
 When the patient's payments and what was taken off their balance there come to more than the charge (a credit on the
-patient's side), no payer owes the claim, but the patient may be owed the credit: the item is on Work now as a check of the
-patient's account, at $0 from the payer (rule patient_side_credit). Its step says to refund the credit or apply it to
+patient's side), no payer owes the claim, but the patient may be owed the credit: the item is a check of the patient's
+account, among the refunds on the Data tab, at $0 from the payer (rule patient_side_credit). Its step says to refund the credit or apply it to
 another balance, then mark it Done; never to ask the payer. A person's Started keeps that step and the $0, with the
 Started named on top. A person who marked it Sent first (the claim sent again) ends the check: a Started after that works
 what they sent, at the payer's dollars. A Sent the person then set back to To do ends nothing: To do shows the credit
@@ -448,10 +448,10 @@ limit applies). A payer the rules do not know is dated by the longest
 common limit (1 year), so a guess never makes its item expire, and the item names 90 days as the date to send it by
 where possible. A claim sent on time keeps its item after that date: the payer still owes a claim it has, and most take
 proof of timely filing (EMA's submission date, or the clearinghouse's acceptance report) for one they have no record of,
-so its date runs the payer's appeal window past that limit (marked not confirmed), and its note says to send it again by
-the limit. Its next step says the same: if the payer has no record of the claim, send it again by the first-filing limit,
-never by the later date, which is only for disputing a timely-filing denial; once the limit has passed, send it only with
-proof it was first sent on time. No payer answered such a claim, so none of a payer's own windows has started. Where the
+so it stays for the payer's appeal window past that limit (marked not confirmed). While the limit is ahead, the item is dated
+by the limit: a payer with no record of the claim has to get it by then, and its row, its page, the export and Ask all name
+that one day. Once the limit has passed, it is dated by the later day, which is only for disputing a timely-filing denial:
+send it only with proof it was first sent on time. No payer answered such a claim, so none of a payer's own windows has started. Where the
 payer's first-filing limit is shorter than a year (WellCare's and Indiana Medicaid's 180 days, a commercial plan's 90), the
 item therefore stays in Work now past the date it shows, until a year from the visit and then the payer's window to dispute,
 180 days at most. Its row says "late", its reason names that day, and it expires the day after. A payer's own later day is
@@ -1007,6 +1007,87 @@ money is still missing it stays on the list, even when that money is no longer l
 another check of the payer, or an 835 with no trace whose claims RemitWatch no longer finds in EMA. Then the person
 closes it.
 
+While EMA's newest Production report is more than 14 days old, no payment is judged anew. The payments already listed stay,
+each with the day of the report it was judged on, and the first step is to look in EMA whether it was posted since. Today's
+rules still decide each of them on every run: a payment an insurer made twice moves to "Overpayments insurers have
+to ask for" (below) even before the next report, and one whose remittance was replaced leaves.
+
+### Money paid too much (Dec 24, 2026)
+
+The billers' pages show money owed to the practice. What a payer or a patient paid beyond what was owed is not on Today, on
+the Worklist or in any count of money to get. It is on the Data tab, in the panel "Money paid too much", in three lines. Each
+line gives its number of items and its dollars, and opens to exactly those items. A line with nothing in it is not drawn.
+
+- **Refunds to send back.** Money of Medicare, Medicaid, a Medicare Advantage plan, TRICARE, the VA or a federal employees'
+  plan, and a patient's own money, for whoever handles refunds. The line says how many are past their day, when the next one
+  is due and how many have no due date on file; the list starts with the earliest day. Medicare's and Medicaid's money is due
+  back within 60 days of the day the overpayment was identified (42 U.S.C. 1320a-7k(d); for Medicare also 42 CFR 401.305).
+  RemitWatch counts them from the first report that showed the overpayment, and a later report of the same overpayment does
+  not move the day. Every other item says "no due date on file": RemitWatch holds no date for it. A payer whose remittances
+  and name do not say which kind of plan paid is on this list too, with that question first.
+- **Credits to fix in EMA.** EMA shows a credit only because of a posting: a takeback it never posted, or a payment or an
+  adjustment posted wrong. Nobody is owed this money. Each item says what to post.
+- **Overpayments insurers have to ask for.** One total of what commercial plans, Medicare supplements and other insurers paid
+  too much. There is nothing to send: an insurer that wants its money back asks for it, or takes it out of a later payment.
+  When one does, open the claim from this list and check that it takes the right amount, once. If a contract asks the
+  practice to report an overpayment it knows of, follow the contract. The total opens to its claims, the largest first, each
+  with the insurer and its part. These items are done (rule insurer_has_to_ask): they carry no day and no step.
+
+**Whose money it is.** The payers' own remittances for the claim say who paid too much and by how much. The plan is read from
+the payer's name, then from the filing indicator and the plan its remittances for the claim name. One credit can hold money
+of several kinds, and then it is told apart: a takeback the payer made and EMA never posted comes off that payer's part
+first; where Medicaid or TRICARE paid first beside an insurer that is no supplement, the program's money comes first, since
+it pays after a member's other insurance. The item stays on the refunds list for the part that goes back, and names in one
+sentence what an insurer paid beside it. That part is in the insurers' total, and no dollar is in it twice: a payment made
+twice that the claim's credit also holds is counted once.
+
+**Never more than was really paid too much (Dec 25, 2026).** EMA's credit can also hold what EMA itself posted wrong: a
+write-off posted twice, a share written off that the patient owes, a payment posted twice, a payment of another claim. That
+money came from nobody. So a refund asks for no more than what the insurers and the patient paid beyond what the claim was
+owed, and the first payer's newest answer says what that was: what it pays, and the share it leaves. The item names the rest
+of EMA's credit as EMA's own posting and says what to correct; a payment whose own remittance pays another claim is named
+with its day and its check's last digits, to move there. Where nobody was paid too much, the item is a credit to fix in EMA,
+not a refund. Where a payment's remittance is not on file, the payment EMA shows counts as received, so a doubt never makes a
+refund smaller; and where one payment of the patient's may belong to several claims, a person checks it first.
+
+**Whose money it is, when a second insurer paid too.** The second insurer's own answer says what it owed and what it left the
+patient. Where that fits the share the first payer left, anything more it paid is its own, a payment it made twice for example:
+it has to ask for it, and the patient is not paid back what they rightly paid. The credit is named after the payer whose
+remittances show the money, never after the first payer because it holds more. Where the second insurer allows more than the
+first, or pays as if it were first, the two answers disagree on what the patient owes. The first payer's price then decides,
+the refund stays on the list for a person, and its first step is to ask the second insurer which is right.
+
+**A patient's own money.** What the patient paid beyond their newest share, less what another insurer paid of that share,
+is the patient's, and no payer is named for it. A share a payer took back when it answered the claim again no longer counts,
+and neither does another insurer's payment that it took back, posted in EMA or not: that money paid nothing of the share.
+
+**A patient who paid for a service the payer refused.** Where the payer's refusal puts the service on the practice (group CO)
+and the patient paid for it, the item leaves the Worklist for the refunds list, at what the patient paid, with no due date
+(rule patient_paid_co). Its step: look for the patient's signed agreement to pay for this service (an ABN for Medicare, a
+waiver for another plan). If there is one, close the item; if not, the patient is owed this back. Two cases are no refund, and
+RemitWatch closes them itself (done, rule moved_to_patient):
+
+- The payment is this visit's own copay or deductible. The payer left that share to the patient on another line of the same
+  answer, the patient paid no more than it, and the only lines refused have no price of their own: an add-on code refused as
+  part of the visit (CO-97 on G2211, for example) or a tracking code billed at a cent (99024). What the patient paid beyond
+  the share was for the refused line, and only that is on the list.
+- The price was left to the patient. The payer answered again and put the service on them, or EMA's posting of the refusal wrote
+  the line down by contract to exactly what they paid. EMA's posting alone does not settle a refusal for medical necessity (50),
+  a missing authorization or referral, or late filing (29): the service stays the practice's, so the question stays.
+
+A patient who paid only their share, beside a refused service nobody paid, leaves that refusal on the Worklist. So does a claim
+refused whole whose visit is in credit: the credit item holds the visit's money, and the other services stay the payer's to pay.
+
+**A person's status comes first.** A refund someone sent, closed or let go stays as they left it. An insurer's overpayment
+someone started stays on the refunds list, in front of them, and says that there is nothing to send, until they set it back
+to To do. A refund closed as paid adds nothing to the money recovered.
+
+**The rest of the claim.** A denial or a short payment on a service that was paid too much is not money to get, so it leaves
+the billers' lists with it. A service of the same claim that nobody paid stays on the Worklist, worth its own price. Results
+never counts money paid too much as at risk, lost or recovered (an item closed for it reads "Paid too much (nothing left to
+get back)"), the weekly summary's open work leaves it out, and the archive keeps the claim while the insurer may still ask.
+Ask answers with the same three lines.
+
 ### Skin substitutes (the label, and the owner's policy)
 
 Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
@@ -1032,8 +1113,8 @@ The owner's policy of Nov 28, 2026, when turned on: skin substitutes are not pur
 The rules apply it at every analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
 Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
 same day, and its work is getting money back: a denial, a short payment, a rate pattern on products only. These stay where
-they are: a credit (a patient's credit on a claim no payer answered too: refund it or apply it), a refund, a takeback, a payment to post, a denial the patient already paid (appeal it or refund the
-patient), an item someone started, sent, let go or faxed, an item someone worked or decided in EMA (an appeal or a
+they are: a credit (a patient's credit on a claim no payer answered too: refund it or apply it), a refund, a takeback, a payment to post, a denial the patient already paid (the refunds
+list), an item someone started, sent, let go or faxed, an item someone worked or decided in EMA (an appeal or a
 corrected claim sent, a call, a billing note, a follow-up date, a decision not to appeal), and an item already done or
 expired (one lost to its deadline before stays lost).
 
@@ -1487,6 +1568,52 @@ Both hosts show the same figures from the same rules: the serverless site reads 
 that came after RemitWatch flagged an item needs the Results figures an analysis works out; a copy without them counts
 every closing payment as money back and says the part is worked out by the first run.
 
+### Every dollar on your remittances
+
+A check that runs by itself on the server after each analysis, and once a day without one. It does not start from any
+list. It reads every remittance, every claim sent and every line of EMA's reports, and puts each cent in one named place.
+Results' panel "Every dollar on your remittances" shows it, Today says it in one line, and an alert says when it grew.
+
+- **Does every account close.** Four accounts have to come out to the cent: each check against its claims, every charge
+  counted once, each service's charge against the places it went, and the payments. When one does not, the panel says so
+  with the amount, and an alert is raised. That is a fault of the software or of a file, for the maintainer.
+- **Who has the money that needs someone.** Money refused, cut, taken back, paid short, never answered, never posted, or
+  left to a second insurer: on the worklist, decided or done, explained, too late, or cannot be checked. "Explained"
+  means the rows on file prove why nobody has to work it (the panel's last list names each reason).
+- **Nobody is working it.** No item holds it, nothing on file explains it, and no known last day has passed. This is the
+  list to read. Each row is one payer and one reason, and says what to do. Press "See the services" for the claims and the
+  last day of each, or "Download the list for a biller" for all of them as a spreadsheet (the claims are named only where
+  the site shows names). Work each one in EMA the usual way: it leaves the row by itself once EMA or a remittance shows it.
+  RemitWatch cannot put a service on the worklist from here; if the same reason fills a row, tell the maintainer: a rule is
+  missing.
+- **Nothing judged it.** A row that says so holds claims no rule has looked at. There should be none. Work them, and tell
+  the maintainer.
+- **Paid already.** The part of it a payer paid and nobody posted in EMA is said apart. It needs no appeal, only posting.
+- **What it is worth.** Each service counts at what its payer usually allows for the code. One with no usual price on file
+  is said with its charge, never as $0.
+- **The surgery center's own claims** are counted in a row of their own and not in the headline. Its remittances can come
+  another way, so a missing answer there says less.
+- **Week by week.** The last check of each week is kept for two years. A week counted by other rules than the week before
+  says so: a release that counts more finds money that was there before.
+- **How complete, how right.** The share of the money that needs someone which the lists or a decision hold, by kind, and
+  the share of Work now with no sign of being settled, by the rules of the weekly self-audit. Neither is a person's check;
+  Results' spot checks are.
+- **When it does not finish.** The analysis is not touched. The panel keeps the last figures with their day and says that
+  the last run did not finish. The next analysis or the next day tries again.
+
+It differs from "Money on the table" below, which starts from the audit's own rules of what can be recovered. Where this
+check finds money the audit does not, the audit leaves something out, and the other way around.
+
+**Remittances that never came.** The same step looks at each payer's own record for two signs: a day of the week it always
+paid on that brings nothing any more while its other days go on, and a week of claims it left unanswered far above its
+usual share. Either is said in the status line at the top of every page, in the Data tab's checks and as an alert, with
+the claims behind it: how many EMA shows an answer to, how many are on the worklist, and how many nothing shows an answer
+to. The dollars are those of the last group alone: a refusal or a short payment there would not be seen. A payer that only
+moved its paying day is not flagged, and the alert ends once the files stopped missing and every claim's answer is known.
+To do: ask TriZetto (or the payer) for the remittances of those days and put the files in the Dropbox folder.
+
+No setting. Rules only: no model reads anything here.
+
 ### Money on the table (the weekly self-audit, by kind)
 
 Once a week the self-audit walks every line of a service from January 1, 2025 that its own rules (never the detection
@@ -1916,9 +2043,11 @@ dropped.
   as before, and so is a next payer's denial, which another rule lists. The next good analysis counts them.
 - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
-  owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
-  back 60 days after the report that shows it (42 CFR 401.305); another payer's has no deadline (the owner's choice 7).
-  A credit item on the claim in Work now or Waiting lists it.
+  owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's and
+  Medicaid's are due back 60 days after the report that shows them (42 U.S.C. 1320a-7k(d); for Medicare also 42 CFR
+  401.305); another payer's line carries no date. A credit item on the claim in Work now or Waiting lists it. One that is
+  all an insurer's own to ask for ("Money paid too much" above) is held by that decision: no gap, and never read as an item
+  the rules found settled.
 - **Payment fees and the payments' account.** Every dollar of the 835s' payment adjustments (PLB) of 2025 or later is in
   one named bucket: fees (AH, or CS, 72 or J1 whose reference names a fee), recouped (WO, FB, J1 above $0), returned (WO
   or FB below $0), interest (L6), claim adjustments (CS, 72), and every other reason by its code with its dollars, said on
@@ -2573,6 +2702,8 @@ After each cycle the last four weeks of payments are compared with the six month
 | New reason code | a payer started using an adjustment reason it never used |
 | Deadlines | open appealable money reaching its filing deadline within 30 days |
 | Feed stopped | no new remittances |
+| Remittances missing | a payer goes on paying, and the remittances of some of its days or weeks never came. Section 4, "Every dollar on your remittances", says what to do |
+| Every dollar | the money nobody is working grew by $500 and 5 percent or more since the week before, or an account of the check does not close to the cent. The button opens the panel on Results |
 
 When a release changes what the rules list, nothing changed at the payer. Since Dec 22, 2026 payments 3 to 5 percent or $1 to $2 short, and cuts called "bundled" inside a paid line, are listed too. The first two alerts count them only once every payment they compare arrived after those rules began; until then they count the short payments both versions list. Items closed as paid that new rules open again are not counted as payments taken back. In the first week under new rules, the alert on money written off with no decision says that part of its rise can be money counted for the first time.
 
@@ -2580,7 +2711,7 @@ New alerts go to `REPORT_TO` by email and to `ALERT_WEBHOOK_URL` if set (Slack a
 
 What is marked "info" is on the Alerts tab and in the weekly email, and no email goes out for it alone: a rate rise, a new plan, and a rate cut in January at a payer that goes by Medicare's fees. A rate cut, a rate rise and a new plan are each told once. When such an alert ends and the same change comes back, it stands as you left it. Only another change makes it new.
 
-**Big change in one run.** When one analysis run adds or removes far more open items or dollars than a run normally does, whatever the reason (one wrong file is enough), a red banner sits at the top of every page, on both sites, and every alert email leads with it. It says how many open items and dollars there were before and after, by category, and how many files of each kind were read since the run before; it gives the alarm levels too (they were set from the practice's own history, above the largest change a normal day or week of remittances makes). What to do: before working new items, open the Data tab and check the files read since the time the banner gives. If one is wrong, tell the practice owner and do not work the new items yet. The banner stays for seven days after the run, even when the next runs are quiet, unless someone presses "I checked the files: acknowledge". After a release that changed the rules it is amber, not red: a release re-checks every claim once. It only warns: nothing is held or changed. Status changes people make themselves between two runs are not counted as the run's.
+**Big change in one run.** When one analysis run adds or removes far more open items or dollars than a run normally does, whatever the reason (one wrong file is enough), a red banner sits at the top of every page, on both sites, and every alert email leads with it. It says how many open items and dollars there were before and after, by category, and how many files of each kind were read since the run before; it gives the alarm levels too (they were set from the practice's own history, above the largest change a normal day or week of remittances makes). What to do: before working new items, open the Data tab and check the files read since the time the banner gives. If one is wrong, tell the practice owner and do not work the new items yet. The banner stays for seven days after the run, even when the next runs are quiet, unless someone presses "I checked the files: acknowledge". After a release that changed the rules it is amber, not red: a release re-checks every claim once. When no file was read between the two runs, the new rules made the whole change: the banner says that there is nothing to check, folds its numbers under "What changed", and "Close this note" takes it off every page. It only warns: nothing is held or changed. Status changes people make themselves between two runs are not counted as the run's.
 
 ## 6. Appeal packets from the visit note
 

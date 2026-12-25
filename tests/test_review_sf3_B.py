@@ -144,7 +144,7 @@ def test_b3_p5_never_bills_the_patient_for_a_charge_ema_took_off_the_claim(world
 def test_b4_what_the_patient_paid_on_a_practice_liable_denial_stays_owed_back_never_done(world, tmp_path, reason):
     """P5's pattern (the payer's first answer allowed $98.00, all on the deductible, since reversed) where the payer's denial
     leaves the service on the practice: late filing (CO-29) or no authorization (CO-197). The patient paid the $98.00 and
-    nothing is open. The release keeps such an item listed whatever the patient paid ('appeal it, or refund the patient',
+    nothing is open. The release keeps such an item listed whatever the patient paid (the refund to them:
     patient_paid_co: guard A's PRACTICE_LIABLE, settled_in_ema, and sweep fix 2's mend in stakes.money_or_paid_note;
     tests/test_sweep_fix2.py test_m1_*, tests/test_guard_a_settled.py test_e_a_denial_that_leaves_the_service_on_the_practice_*).
     P5 runs first and closes it as done (payer_share_was_patients): money the practice may owe back is taken off the list."""

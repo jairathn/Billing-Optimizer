@@ -22,6 +22,7 @@ const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', 
 // the reason a line with no item is on the list, in plain words (any other: its code with spaces)
 const OP_REASON = {check_not_posted: 'a check EMA never posted', posted_short: 'EMA posted less than the check paid',
   below_own_rate: 'paid below the payer\'s own rate', taken_back: 'taken back', credit_balance: 'a credit on the claim',
+  insurer_asks: 'an insurer paid too much and has to ask for it',
   fee: 'fees kept from the payments', '209_to_second_payer': 'the payer says the patient cannot be billed: bill the second payer',
   second_payer: 'the second payer was never billed', crossover_no_answer: 'crossed over, no answer', posting_rule: 'EMA\'s posting rule',
   share_written_off: 'EMA wrote off the share the next payer owes'};

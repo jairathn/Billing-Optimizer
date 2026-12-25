@@ -78,7 +78,8 @@ def test_a_first_payer_no_rule_knows_is_dated_by_the_longest_limit_and_names_the
     f = _item(s, "2026-12-24")
     ev = json.loads(f["evidence"])
     assert f["payer_kind"] == "commercial", f["payer_kind"]
-    assert (ev["file_by"], ev["file_by_early"], f["appeal_deadline"]) == ("2027-03-02", "2026-05-31", "2027-08-29"), f["deadline_basis"]
+    assert (ev["file_by"], ev["file_by_early"], ev["proof_until"]) == ("2027-03-02", "2026-05-31", "2027-08-29"), f["deadline_basis"]
+    assert f["appeal_deadline"] == "2027-03-02" and f["closes_on"] >= "2027-08-29", (f["appeal_deadline"], f["closes_on"])
     assert (f["work_state"], f["state_rule"]) == ("work_now", "open"), f["state_basis"]
     assert "limit is not known" in f["deadline_basis"], f["deadline_basis"]
     s.close()

@@ -696,6 +696,24 @@ def test_detection_and_the_audit_read_two_services_of_one_charge_paid_again_with
     w.store.close()
 
 
+@pytest.mark.parametrize("wkind", ["file", "compact"])
+def test_a_second_payment_of_one_service_is_no_payment_of_the_other_one_taken_back(tmp_path, wkind):
+    """Testcare answered 11103 ($100 charged, $50 paid) and 11104 ($120, $40) both as 11102. On Jun 10 it reversed 11104's answer and in the
+    same remittance paid $50 on a $100 charge again: 11103's money a second time, not 11104's, so nothing of it is short."""
+    w = World(tmp_path, wkind)
+    bill = f"{WORLD_BILL}C017"
+    w.remit(clean_visits(1, 25, "11102", "150.00", "90.00") + clean_visits(30, 25, "11103", "100.00", "50.00")
+            + clean_visits(60, 25, "11104", "120.00", "40.00"), "20260301", **TESTCARE)
+    paid = (_svc_line("11102", "150.00", "90.00") + _svc_line("11102", "100.00", "50.00", "11103") + _svc_line("11102", "120.00", "40.00", "11104"))
+    w.remit([_answer_as(bill, "1", "370.00", "180.00", paid, "12")], "20260520", **TESTCARE)
+    w.remit([_answer_as(bill, "22", "-120.00", "-40.00", _svc_line("11102", "-120.00", "-40.00"), "12"),
+             _answer_as(bill, "1", "100.00", "50.00", _svc_line("11102", "100.00", "50.00"), "12", ctl="PC2")], "20260610", **TESTCARE)
+    items, got = _both_read(w)
+    assert ("DOWNCODE_CHARGE", "done") in items and ("DOWNCODE_CHARGE", "work_now") not in items, items
+    assert got == [("listed", "taken_back_in_window", 4000)], got
+    w.store.close()
+
+
 def test_an_answer_of_the_other_service_before_the_takeback_stays_that_services(kind):
     """The third review of TB14, the date. Both services charged $100: on Mar 10 Testcare paid ZZ00T0394C001's 11102 $90 and
     11103 answered as 11102 (SVC06 11103) $50. On Apr 1 it reversed 11102's $90 and denied it again in the same remittance

@@ -164,7 +164,7 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
     "DENIED_PLAN_EXCLUSION": ("Denied: the plan excludes this service", "Check the plan's exclusion; bill the patient only if the plan allows it (never a Medicaid member)."),
     "DENIED_CONTRACT_RATE": ("Denied: no contracted rate for this clinician", "Ask the payer to load the clinician on the agreement, then have the claim paid at the contracted rate."),
     "SECONDARY_NOT_BILLED": ("Second payer never billed", "Send the claim to the second payer with the first payer's remittance."),
-    "CREDIT_BALANCE": ("Insurance paid more than was owed", "Decide with the owner: refund the payer, or let it recoup. Medicare credits are due back within 60 days."),
+    "CREDIT_BALANCE": ("Paid more than was owed", "The item says whose money it is. Medicare's, Medicaid's and a patient's goes back; an insurer has to ask for its own."),
 }
 STATUS_LABELS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
 # A claim the never-answered check lists on evidence that says otherwise (ema_checks.unanswered_claims): the payer answered
@@ -199,7 +199,7 @@ SHORT_LABELS: dict[str, str] = {
     "FORWARDED_TO_CARRIER": "Sent on to another carrier", "SECONDARY_NOT_BILLED": "Second payer never billed",
     "DENIED_REFERRAL": "No referral", "DENIED_COVERAGE_DATES": "Not covered that day", "DENIED_PLAN_EXCLUSION": "Plan excludes it",
     "DENIED_CONTRACT_RATE": "No contracted rate",
-    "CREDIT_BALANCE": "Credit to refund or recoup",
+    "CREDIT_BALANCE": "Paid too much",
 }
 
 
@@ -629,11 +629,13 @@ def _billers() -> str:
 
 
 def _not_skin(conn: sqlite3.Connection) -> str:
-    """' AND <not an item the owner's skin substitute policy holds>' as SQL over findings ('' on a store without the
-    columns): the policy's items are out of the work and Today's plan, as they are out of Work now, and their lists leave
-    them out the same way (api._filters); skin_held_sql says which they are."""
+    """' AND <not an item the owner's skin substitute policy holds, nor money paid too much>' as SQL over findings ('' on a store
+    without the columns): the policy's items are out of the work and Today's plan, as they are out of Work now, and their
+    lists leave them out the same way (api._filters); skin_held_sql says which they are. Money paid too much (24 Dec 2026,
+    remitwatch.refunds) is out of them too, whatever the item's own category: it is on the Data tab's refunds list."""
+    from .refunds import aside_sql
     held = skin_held_sql(conn)
-    return f" AND NOT {held}" if held else ""
+    return f" AND NOT {held} AND NOT {aside_sql()}" if held else ""
 
 
 def _in_live(live: tuple | None, but: str = "") -> tuple[str, tuple]:
@@ -1476,6 +1478,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                       "title": f"{weeks} {'week' if weeks == 1 else 'weeks'} of remittances look missing from {len(short)} {'payer' if len(short) == 1 else 'payers'}",
                       "detail": f"About {missing:,} claims those weeks would have paid are not in the site.",
                       "who": "Billing lead, with TriZetto: send the files for those weeks again."})
+    from . import missing_remits            # a payer that goes on paying while part of its remittances stopped arriving
+    items += missing_remits.data_health(conn)
     ema = _meta(conn, "ema:coverage") or {}
     thin = [w for w in ema.get("weeks") or [] if w.get("claims", 0) >= ema.get("min_claims", 30) and w.get("in_ema", 0) < ema.get("share", 0.8) * w["claims"]]
     if thin:

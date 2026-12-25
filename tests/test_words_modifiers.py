@@ -95,8 +95,8 @@ def test_79_names_the_surgery_whose_period_it_answers(store, ledger, tmp_path, h
     run_keeps(store)
     out, all_ = step(store, ledger, tmp_path, host)
     act = out["next_step"]["action"]
-    assert "whether it has the 14041 of Feb 9, 2026 and the 14040 of Jan 18, 2026 on file, whose follow-up period Mar 2, 2026 falls in" in act, all_
-    assert "The clinician of this day is of another: take 79 off" in all_, all_
+    assert act.startswith("Check who did the 14041 of Feb 9, 2026 and the 14040 of Jan 18, 2026, whose follow-up period Mar 2, 2026 falls in"), all_
+    assert "Not of that specialty: send 17000 without 79" in act and "The same surgeon, or one of the same group and specialty: 79 is right" in all_, all_
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -160,9 +160,13 @@ def test_a_takeback_no_surgery_explains_is_still_asked_about(store, ledger, tmp_
 def test_a_visit_priced_at_nothing_beside_a_graft_may_be_counted_in_it(store, ledger, tmp_path, host):
     refused(store, payer=HUM, carc="45", rarc="", mods="57", signal="DENIED_OTHER", category="denial", actionable="review", beside=("15260", "17311"))
     out, all_ = step(store, ledger, tmp_path, host)
-    assert out["next_step"]["action"].startswith("Ask Humana to price 99213"), all_
-    assert "It counted the visit in the day's surgery instead: send the visit note with the request, showing that the decision for 15260" in all_, all_
-    assert "The claim did not carry 25: ask for 99213 with it." in all_, all_
+    act = out["next_step"]["action"]
+    assert act.startswith("If the visit note of ") and "25 " in act or act.startswith("Read the visit note of ") and "25 if the note shows" in act, act
+    assert "99213 went out with 57" in act and "57 was on the claim and answers 15260" in all_, all_
+    assert "took the whole charge as the contract's reduction (CO-45), allowed nothing and gave no other reason" in act, act
+    # whether a rate is loaded is asked after the note, not before it
+    assert "Humana says it counted the visit in nothing, and has no rate for 99213: ask it to price the visit by its fee schedule" in all_, all_
+    assert "Ask Humana to price 99213" not in act, act
 
 
 def test_a_procedure_priced_at_nothing_is_only_asked_for_its_price(store, ledger, tmp_path):

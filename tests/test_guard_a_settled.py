@@ -295,8 +295,8 @@ def test_d1_k11_the_payers_own_processing_to_the_deductible_settles_its_copies(s
 
 def test_e_c05_a_service_the_patient_paid_in_full_is_settled_by_the_patient(store, ledger, tmp_path):
     """0d9c062c: the payer denied 96904 CO-96 N640 and the patient paid the whole charge; the line closed at $0. Done,
-    settled by the patient, EMA's line as proof. The owner's switch patient_paid_settles off keeps the old 'appeal it, or
-    refund the patient'."""
+    settled by the patient, EMA's line as proof. With the owner's switch patient_paid_settles off it is the patient's money to
+    give back unless they had agreed to pay."""
     denial(store, code="96904", reason=("CO", "96"), amount=56, signal="DENIED_NONCOVERED", cat="denial", rarc="N640")
     load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="96904", amount=56),
                                    pay(F.link_no(1), F.check_no(1), 0, cpt="96904", posted=D(2026, 3, 31)),
@@ -319,6 +319,49 @@ def test_c05_no_answer_and_the_patient_paid_the_visit_is_done(store, ledger, tmp
     # with no payer answer the item closes on guard B's path (states.settled_in_ema's patient_paid), under the same owner's
     # switch and Medicaid guard as settled.settled_by_patient (states._patient_paid_may_settle)
     assert (x["work_state"], x["rule"]) == ("done", "patient_paid_no_answer"), x["state_basis"]
+
+
+@pytest.mark.parametrize("signal", ["REJECTED_PRE_PAYER", "NO_ANSWER"])
+def test_d2_a_second_payer_that_never_answered_denied_nothing(store, ledger, tmp_path, signal):
+    """Medicare put the visit's $99.00 on the deductible; the claim to the second plan was rejected before it got there (or is unanswered). The page
+    said "bill the patient": nobody denied anything, so the claim is fixed and sent again first (the read of 24 Dec 2026, $79.22)."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", payer=MEDICARE,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 0, [("CO", "45", 51), ("PR", "1", 99)], allowed=99)]}])
+    assert tk
+    item(store, signal=signal, category="denial", carc=None, line_key=None, claim_key=None, transaction_key=None, payment_date=None, payer_group="Champva - Hac",
+         payer_name="CHAMPVA - HAC", payer_kind="government", procedure_code="99213", billed_code="99213", charge_cents=15000, expected_cents=9900, shortfall_cents=9900,
+         evidence={"sent": "2026-04-04", "answer_due": "2026-05-04", "lines": [["99213", S]], "ema_link": F.link_no(1)})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150, payer=P["medicare"]), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 30), payer=P["medicare"]),
+                                   adj(F.link_no(1), "CO-45", 51, posted=D(2026, 3, 30), payer=P["medicare"]), later()])
+    x = st(store, "2026-06-01")
+    assert x["rule"] != "bill_patient_denial" and "denied it" not in x["state_basis"] and "bill the patient" not in x["state_basis"], (x["rule"], x["state_basis"])
+    assert x["work_state"] not in ("done", "accepted", "expired"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("paid, status, zero, done", [
+    (90, "Resolved/Paid", True, True),           # the plan's usual price to the dollar
+    (87, "Resolved/Paid", True, True),           # 97% of it: what is still open is the contract's reduction nobody posted
+    (80, "Resolved/Paid", True, False),          # 89% of it: some of it may still be the plan's to pay
+    (120, "Resolved/Paid", True, False),         # more than its price: nothing says what the plan put on them
+    (87, "Open/Pending", True, False),           # EMA does not call the line settled
+    (87, "Resolved/Paid", False, False),         # no answer of the plan posted: nothing says that it put its price on the patient
+])
+def test_c05_a_zero_answer_in_ema_with_the_plans_price_paid_by_the_patient_is_done(store, ledger, tmp_path, paid, status, zero, done):
+    """No remittance answers the claim, EMA holds the plan's $0 answer, and the patient paid the plan's price ($90.00): the plan put it on
+    them. The claim was listed as never answered while EMA still showed the reduction open (the hand read of 24 Dec 2026, $325.45)."""
+    ev = {"sent": "2026-03-04", "answer_due": "2026-04-03", "lines": [["99213", S]], "ema_link": F.link_no(1)}
+    if zero:
+        ev["ema_bare_zero"] = {"on": "2026-03-20", "check_tail": "0007"}
+    item(store, signal="NO_ANSWER", category="denial", carc=None, line_key=None, claim_key=None, transaction_key=None, payment_date=None,
+         procedure_code="99213", billed_code="99213", charge_cents=15000, expected_cents=9000, shortfall_cents=9000, evidence=ev)
+    rows = [charge(F.link_no(1), amount=150, status=status),
+            F.production_row(link=F.link_no(1), cpt="99213", svc=D(2026, 3, 2), posted=D(2026, 3, 25), payer="Patient", pat_paid=paid, status=status)]
+    load(store, ledger, tmp_path, rows + [later()])
+    x = st(store, "2026-06-01")
+    assert ((x["work_state"], x["rule"]) == ("done", "patient_paid_no_answer")) is done, (x["work_state"], x["rule"], x["state_basis"])
+    if done:
+        assert "the payer's usual price" in x["state_basis"] and len(x["state_basis"]) <= 300, x["state_basis"]
+        assert f"the ${150 - paid:.2f} still open is the contract's reduction, which nobody posted" in x["state_basis"], x["state_basis"]
 
 
 def test_c05_with_the_owners_switch_off_the_patients_payment_closes_nothing(store, ledger, tmp_path):
@@ -692,7 +735,7 @@ def test_p_an_appeal_filed_is_not_lost_when_the_windows_to_file_close(store, led
 
 def test_e_a_denial_that_leaves_the_service_on_the_practice_keeps_what_the_patient_paid_as_owed_back_liable(store, ledger, tmp_path):
     """Review s-1's rule kept: no authorization (CO-197), and the patient paid the whole charge: the practice may owe it
-    back, so it stays 'appeal it, or refund the patient' whatever the owner's switch says."""
+    back, so it is on the refunds list whatever the owner's switch says."""
     denial(store, code="17311", reason=("CO", "197"), amount=600, signal="DENIED_AUTH", cat="denial")
     load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17311", amount=600),
                                    pay(F.link_no(1), F.check_no(1), 0, cpt="17311", posted=D(2026, 3, 31)),

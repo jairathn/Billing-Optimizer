@@ -352,10 +352,13 @@ def applied_to_share(fx: dict, put) -> dict | None:
     if tot["n"] and not tot["several"] and tot["pat_paid"] > 0 and tot["pat_paid"] + tot["pat_adj"] + 100 >= share > 0 \
             and tot["balance"] <= 0:
         off = f" and {_usd(tot['pat_adj'])} taken off the patient's balance" if tot["pat_adj"] > 0 else ""
+        then = "has not answered it" if f.get("signal") in S.CLAIM_SIGNALS else f"then denied it ({S._carcs_text(fx)})"
         text = (f"{grp} allowed the service and put all {_usd(share)} on the patient ({_share_words(first)}); {mine or 'this payer'} "
-                f"then denied it ({S._carcs_text(fx)}), and EMA shows {_usd(tot['pat_paid'])} paid by the patient{off} and the line "
+                f"{then}, and EMA shows {_usd(tot['pat_paid'])} paid by the patient{off} and the line "
                 "closed: settled by the patient")
         return put("done", "paid_by_patient_after_first_payer", text, rows + [_reconcile(tot)])
+    if f.get("signal") in S.CLAIM_SIGNALS:
+        return None             # the second payer never saw the claim, or has not answered it: it denied nothing (24 Dec 2026)
     if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
         return None             # a Medicaid plan's member owes nothing: the denial stays the plan's to work
     if not tot["n"] or tot["several"]:
@@ -1059,7 +1062,8 @@ def settled_by_patient(fx: dict, put) -> dict | None:
     """E and C05: EMA shows the patient paid the whole charge of the service (or paid most of it and the rest was taken
     off the patient's balance), no insurance money, the line closed at $0, after a payer's denial or with no answer from
     the payer: settled by the patient, done, with EMA's line as proof. Never for a Medicaid plan's member (payment in
-    full: what the member paid is a refund question). The owner's switch patient_paid_settles turns it off."""
+    full: what the member paid is a refund question), nor where the payer counted the service into another one (CO-97 and its
+    kin: no patient owes that). The owner's switch patient_paid_settles turns it off."""
     if not switch_on(fx, "patient_paid_settles"):
         return None
     f = fx["item"]
@@ -1067,8 +1071,9 @@ def settled_by_patient(fx: dict, put) -> dict | None:
         return None
     if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
         return None
-    if str(f.get("carc") or "") in PRACTICE_LIABLE:
-        return None             # the patient's payment may be owed back: appeal it, or refund the patient (patient_paid_co)
+    from .ema_ledger import reason_class
+    if str(f.get("carc") or "") in PRACTICE_LIABLE or reason_class("CO", str(f.get("carc") or "")) == "bundling":
+        return None             # the patient's payment may be owed back (patient_paid_co, on the refunds list)
     se = S.settled_in_ema(fx)
     if se and se.get("kind") != "patient_co":
         return None             # the payer's answer put nothing on the practice: settled_in_ema's own words (moved_to_patient)
@@ -1264,6 +1269,7 @@ def copy_on_another_claim(fx: dict, put) -> dict | None:
     codes = " and ".join(str(x) for x in c.get("codes") or []) or f.get("procedure_code") or "the service"
     share = int(c.get("share_cents") or 0)
     did = (f"put all {_usd(share)} it allowed on the patient, paying nothing" if c.get("how") == "to_patient" else
+           "took its whole price off for what the other plan had paid (CO-22), paying nothing" if c.get("how") == "other_plan_paid" else
            "applied the first payer's result and paid nothing (OA-23)")
     text = (f"Answered on another claim: {grp} processed {codes} of this day on claim {c['claim']} on {_day(c['date'])} and {did}. This refusal "
             f"({S._carcs_text(fx)}) is of a copy of it: nothing is owed on the copy")

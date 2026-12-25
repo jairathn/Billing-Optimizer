@@ -8,6 +8,10 @@ The Results tab: what RemitWatch brings back (remitwatch.results does the work; 
                                           without a decision, week by week (unit C2 shows it)
     GET  /api/results/mistakes            "Listed by mistake": people's reports that an item was already worked or paid,
                                           by reason, week by week and by pattern, with the items like each still on Work now
+    GET  /api/results/every-dollar        "Every dollar on your remittances": where every charge and payment went, what
+                                          nobody is working by payer and reason, week by week (remitwatch.every_dollar_report)
+    GET  /api/results/every-dollar/lines?part=&deadline=&payer=&reason=&facility=&page=&per=   the services behind one row
+    GET  /api/results/every-dollar/lines.csv?part=&deadline=&payer=&reason=&facility=          ... all of them, as a list to work from
     GET  /api/results/list?key=&page=&per=    the exact items behind one figure (its count is the list's length)
     GET  /api/results/list.csv?key=       the same list as CSV (no patient details; the claim id only with names on)
     GET  /api/results/settings            the owner's minutes and costs, with every earlier version
@@ -266,6 +270,50 @@ def results_mistakes(_: str = Depends(_user)):
     for p in fig["patterns"]:
         p["similar"] = api.similar_listed(p["pattern"])
     return JSONResponse(fig, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/results/every-dollar")
+def results_every_dollar(_: str = Depends(_user)):
+    """"Every dollar on your remittances" (every_dollar_report.page): what the last run of the check kept, never worked out
+    in the request. Counts and dollars by payer and reason: no patient, claim or note in it."""
+    from . import every_dollar_report
+    conn = _api().db()
+    try:
+        out = every_dollar_report.page(conn, _today())
+    finally:
+        conn.close()
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/results/every-dollar/lines")
+def results_every_dollar_lines(part: str = Query(..., pattern=r"^[a-z_]{2,30}$"), deadline: str = Query(..., pattern=r"^[a-z]{2,10}$"),
+                               payer: Optional[str] = Query(None, max_length=200), reason: Optional[str] = Query(None, max_length=200),
+                               facility: bool = Query(False), page: int = Query(0, ge=0, le=100000), per: int = Query(50, ge=1, le=500),
+                               _: str = Depends(_user)):
+    """The services behind one row of what nobody is working; the claim's number and its day only where the site shows names."""
+    from . import every_dollar_report
+    conn = _api().db()
+    try:
+        out = every_dollar_report.lines(conn, part=part, payer=payer, reason=reason, deadline=deadline, facility=facility, page=page, per=per,
+                                        show_phi=bool(_api().SHOW_PHI))
+    finally:
+        conn.close()
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/results/every-dollar/lines.csv")
+def results_every_dollar_csv(part: str = Query(..., pattern=r"^[a-z_]{2,30}$"), deadline: str = Query(..., pattern=r"^[a-z]{2,10}$"),
+                             payer: Optional[str] = Query(None, max_length=200), reason: Optional[str] = Query(None, max_length=200),
+                             facility: bool = Query(False), _: str = Depends(_user)):
+    """Every service behind one row, as a list a biller works from; the claims only where the site shows names."""
+    from . import every_dollar_report
+    conn = _api().db()
+    try:
+        text = every_dollar_report.lines_csv(conn, part=part, payer=payer, reason=reason, deadline=deadline, facility=facility, show_phi=bool(_api().SHOW_PHI))
+    finally:
+        conn.close()
+    return Response(text, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="nobody-is-working-{part}.csv"',
+                                                          "Cache-Control": "no-store"})
 
 
 @router.get("/api/results/list")

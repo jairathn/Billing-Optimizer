@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 import time
 import zipfile
@@ -202,6 +203,9 @@ def test_no_address_of_a_person_or_a_payer_reaches_the_store(tmp_path, kind):
     blobs = [dump.encode()]
     if kind == "file":
         blobs += [open(tmp_path / f, "rb").read() for f in os.listdir(tmp_path) if f.startswith("s.sqlite")]
+    # the store's own keys (hashes, some with a key of the store's own) and its clock hold any five digits by chance: they are taken out first
+    blobs = [re.sub(rb"\d{4}-\d\d-\d\dT[\d:.]+", b"", re.sub(rb"(?<![0-9a-f])[0-9a-f]{16,64}(?![0-9a-f])", b"", b)) for b in blobs]
+    assert any(b"46204" in b for b in blobs), "what is left still holds the office's own ZIP"
     for planted in PLANTED + ("40999", "40998", "46299", "40988", "46288"):
         assert not any(planted.encode() in b for b in blobs), planted
 

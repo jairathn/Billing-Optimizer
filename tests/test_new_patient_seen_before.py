@@ -153,7 +153,7 @@ def test_a_level_only_the_claim_or_the_charge_shows_is_read_the_same_way(tmp_pat
         assert "coder" in said and "99214 in place of 99204" in said and "not owed" in said, said
     else:
         assert (r["signal"], r["actionable"], r["expected_cents"], r["shortfall_cents"]) == (AS_LEVEL[how], "appeal", 18000, 6000), r["title"]
-        assert "coder" not in said.lower(), said
+        assert "99214 in place of 99204" not in said and "not owed" not in said and "99204 as billed" in said, said
     w.store.close()
 
 

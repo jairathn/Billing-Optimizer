@@ -213,6 +213,24 @@ def test_the_share_the_next_payer_paid_is_not_billed_to_the_patient_too(store, l
     assert (says in st["state_basis"]) if says else ("has paid" not in st["state_basis"]), st["state_basis"]
 
 
+@pytest.mark.parametrize("who,on,paid,asks,says", [
+    ("TEST MEDIGAP LIFE", "2026-04-20", 25, "$72.00", "has paid it"), ("TEST MEDIGAP LIFE", "2026-04-02", 18, "$90.00", None), (MEDICARE, "2026-04-20", 6, "$90.00", None)],
+    ids=["more_than_the_share", "before_that_answer", "the_same_payer"])
+def test_only_what_the_next_payer_paid_of_the_share_since_comes_off_it(store, ledger, tmp_path, who, on, paid, asks, says):
+    """More than the share takes off the share alone (the payer's $72.00 is still with the patient); a payment from before that answer
+    was for an earlier one, and the same payer's own small payment is not the next payer's."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", payer=MEDICARE, claims=[{"pcn": F.claim_id(1), "cfi": "MB", "pccn": "PCN-A",
+        "received": "2026-03-05", "lines": [ln(CODE, 200, 0, [("CO", "16", 200)], lcn="1")]}])
+    remit(store, trace=F.check_no(2), paid_on="2026-04-10", payer=MEDICARE, claims=[{"pcn": F.claim_id(1), "cfi": "MB", "pccn": "PCN-B",
+        "received": "2026-04-01", "lines": [ln(CODE, 200, 0, [("CO", "45", 110), ("OA", "100", 72), ("PR", "2", 18)], lcn="1")]}])
+    remit(store, trace=F.check_no(3), paid_on=on, payer=who, claims=[{"pcn": F.claim_id(1), "status": "1" if who == MEDICARE else "2", "pccn": "SUP-A",
+        "received": on, "lines": [ln(CODE, 200, paid, [("OA", "23", 200 - paid)], lcn="1")]}])
+    _denied_item(store, tk, payer_group="Medicare KY (CGS J15)", payer_kind="medicare")
+    st = state(store)
+    assert st["rule"] == "bill_patient" and f"bill the patient their share ({asks})" in st["state_basis"], (st["rule"], st["state_basis"])
+    assert (says in st["state_basis"]) if says else ("has paid" not in st["state_basis"]), st["state_basis"]
+
+
 @pytest.mark.parametrize("patient,done", [(60, True), (10, False)], ids=["reaches_the_price", "still_short"])
 def test_the_same_payers_payment_and_the_patients_reach_the_price(store, ledger, tmp_path, patient, done):
     """Refused, then answered again on a check with no remittance on file: the payer paid $20.00 of the usual $90.00, the patient the

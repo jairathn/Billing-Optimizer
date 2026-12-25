@@ -746,9 +746,10 @@ function rsDraw(v, d, score){
     ${rsSumHtml()}${RS_BOARD_HEAD}<div id="rsBoard"></div>${rsTableHtml(d.table)}
     ${(d.errors || []).length ? `<div class="warnbox">Part of these figures could not be worked out: ${esc(d.errors[0])}</div>` : ''}
     ${d.update_error ? `<div class="warnbox">The figures could not be brought up to date (${esc(d.update_error)}): these are the last ones worked out.</div>` : ''}
-    ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}<div id="rsColl"></div>${rsSpotHtml(d)}<div id="rsMistakes"></div>${rsCostsHtml(d)}</div>`;
+    ${rsDueHtml(d)}${rsMoneyHtml(d)}${rsRoiHtml(d)}${rsScoreHtml(score)}${rsLiftHtml(d)}${rsWorkHtml(d)}${rsOutcomesHtml(d)}${rsHoursHtml(d)}${rsDenialsHtml(d)}<div id="rsEvery"></div><div id="rsColl"></div>${rsSpotHtml(d)}<div id="rsMistakes"></div>${rsCostsHtml(d)}</div>`;
   rsBind(v, d);
   rsMistakesLoad(v);
+  if(typeof edLoad === 'function') edLoad(v);       // "Every dollar on your remittances" (static/every.js)
   rsCollLoad(v);
   // the money scoreboard and the items by state, under the week (moved here from Today: static/today.js tdBoard)
   if(typeof tdBoard === 'function') tdBoard(v.querySelector('#rsBoard'));
@@ -789,6 +790,7 @@ async function resultsTab(v){
     const k = RS_KEY_OF[state.resultsOpen] || state.resultsOpen; state.resultsOpen = null;
     if(k === 'spot'){ const s = v.querySelector('#rs-spot'); if(s) s.scrollIntoView({block: 'start'}); const b = v.querySelector('.rs-spot .actions:not([hidden]) .rs-agree'); if(b) b.focus(); }
     else if(k === 'table'){ const s = v.querySelector('#rs-table'); if(s) s.scrollIntoView({block: 'start'}); }   // Today's line
+    else if(k === 'every'){ state.everyGo = true; const s = v.querySelector('#rsEvery'); if(s) s.scrollIntoView({block: 'start'}); if(s && s.firstElementChild) state.everyGo = false; }
     else rsOpenList(k, rsTitle(k));
   }
 }

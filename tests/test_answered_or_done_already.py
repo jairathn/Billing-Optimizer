@@ -13,6 +13,7 @@ Invented data only, on the file store and the compact image.
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import pytest
 
@@ -132,7 +133,7 @@ def test_a_copy_refused_after_the_second_payer_answered_at_nothing_is_no_denial(
 
 # ------------------------------------------------------------------------- 2b. the copy went out under another claim id
 from tests.test_expected_amounts import DOS, KINDS, World, usual  # noqa: E402
-from tests.test_refused_procedure_size import CLAIM, MEMBER, OTHER, PLAN, answer, paid, refused, sv  # noqa: E402
+from tests.test_refused_procedure_size import CLAIM, MEMBER, OTHER, PLAN, answer, paid, refused, sent, sv  # noqa: E402
 
 VISIT, ADD_ON = "99213", "G2211"
 DEDUCTIBLE = "CAS*CO*45*60.00~CAS*PR*1*60.00~"
@@ -194,6 +195,149 @@ def test_a_duplicate_of_nothing_on_file_stays_listed(tmp_path, kind, case):
     assert not [r for r in got if r["state_rule"] == "copy_of_an_answered_claim"], [(r["state_rule"], r["state_basis"]) for r in got]
     assert any(r["procedure_code"] in (VISIT, None) and r["work_state"] == "work_now" for r in got) or case == "answered after the refusal", \
         [(r["procedure_code"], r["work_state"], r["state_rule"]) for r in got]
+
+
+# ------------------------------------------------------------------- 2c. the member's other plan answered the visit
+THIRD, ELSEWHERE = "CB0000903C017", {"payer": "AETNA", "payer_id": "60054"}
+OTHER_CLINICIAN = "1999999999"
+
+
+def _other_plan(tmp_path, kind, *, carc: str = "24", when: str = "20260505", charge: str = "120.00", npi: str | None = None, payer: dict = ELSEWHERE,
+                who=None, unnamed: bool = False, code: str = VISIT) -> list[dict]:
+    """Refused whole by the plan on Apr 20, 2026 (`carc`); the same visit paid on another claim, under the other plan's own member number.
+    `unnamed`: the refusal names no clinician; `code`: what was refused and paid."""
+    w = World(tmp_path, kind)
+    w.remit(usual(VISIT, "120.00", "60.00", 300, n=25, payer_cfi="16"), "20260320", **PLAN)
+    first = answer(CLAIM, sv(code, "120.00", "0.00", 1, f"CAS*CO*{carc}*120.00~", DOS), status="4")
+    named = re.compile(r"NM1\*82\*[^~]*~|REF\*HPI\*[^~]*~")
+    assert named.search(first)
+    w.remit([named.sub("", first) if unnamed else first], "20260420", **PLAN)
+    kw = {**({"npi": npi} if npi else {}), **({"who": who} if who else {})}
+    w.remit([answer(THIRD, sv(code, charge, "55.00", 1, f"CAS*CO*45*{float(charge) - 55:.2f}~", DOS, allowed="55.00"), member="Q00000777", **kw)], when, **payer)
+    w.run()
+    got = w.rows("patient_control_number=?", CLAIM)
+    w.store.close()
+    return got
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_visit_the_members_other_plan_paid_settles_the_refusal_that_named_it(tmp_path, kind):
+    """Two plans never share a member number. Medicaid says that the member's managed care plan is the one to bill (CO-24), that plan pays
+    the visit two weeks later: nothing is left to ask of the first (the hand read of 24 Dec 2026)."""
+    got = _other_plan(tmp_path, kind)
+    assert got and all(r["status"] != "open" and r["work_state"] != "work_now" for r in got), [(r["status"], r["work_state"], r["state_rule"]) for r in got]
+    assert any("Paid on a later remittance under claim " + THIRD in (r["auto_note"] or "") for r in got), [r["auto_note"] for r in got]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_refused_visit_that_names_no_clinician_is_the_visit_the_other_plan_paid(tmp_path, kind):
+    """Medicaid's refusal named no clinician: a person has one such visit a day, so the name, the day, the visit and its charge say which."""
+    got = _other_plan(tmp_path, kind, unnamed=True, npi=OTHER_CLINICIAN)
+    assert got and all(r["status"] != "open" and r["work_state"] != "work_now" for r in got), [(r["status"], r["work_state"], r["state_rule"]) for r in got]
+
+
+@pytest.mark.parametrize("case", ["another reason", "another clinician", "another charge", "another person", "the same company", "a procedure of no clinician"])
+def test_a_payment_under_another_number_is_only_a_hint_where_nothing_ties_the_two(tmp_path, case):
+    got = _other_plan(tmp_path, KINDS[0], **{"a procedure of no clinician": dict(unnamed=True, code="11102"), "another reason": dict(carc="16"), "another clinician": dict(npi=OTHER_CLINICIAN), "another charge": dict(charge="180.00"),
+                                             "another person": dict(who=("PATIENT902", "TEST")), "the same company": dict(payer=PLAN)}[case])
+    assert [r["status"] for r in got if r["signal"] != "REMIT_NOT_POSTED"] == ["open"], [(r["signal"], r["status"], r["auto_note"]) for r in got]
+
+
+@pytest.mark.parametrize("codes,clinician,want", [([VISIT], None, True), ([VISIT, "99202"], None, False), (["11102"], None, False),
+                                                  ([VISIT, "11102"], OTHER_CLINICIAN, True), ([VISIT], "1777777772", False)],
+                         ids=["one visit", "two services", "a procedure", "all of a named clinician's", "another clinician"])
+def test_only_one_refused_visit_is_matched_without_its_clinician(codes, clinician, want):
+    """A person has one visit of a code a day; a procedure, or two services, can be somebody else's work of that day."""
+    from types import SimpleNamespace
+
+    from remitwatch import detect
+    line = lambda c, who, group: {"procedure_code": c, "service_date": "2026-04-06", "charge_cents": 12000, "rendering_provider_npi": who, "payer_group": group}      # noqa: E731
+    det = SimpleNamespace(lines_by_claim={"K": [line(c, OTHER_CLINICIAN, "Aetna") for c in codes]})
+    f = {"carc": "24", "payer_group": "Bigco Medicaid"}
+    assert detect.Detector._one_visit(det, f, [line(c, clinician, "Bigco Medicaid") for c in codes], "K") is want
+
+
+def _priced_for_the_other_plan(tmp_path, kind, *, other: str | None = "20260405", reason: str = "CAS*CO*45*60.00~CAS*CO*22*60.00~") -> list[dict]:
+    """The other plan paid the visit; the plan then priced it and took its whole price off for that payment (CO-22), as Medicaid does; the
+    copy sent to it later is refused as a duplicate."""
+    w = World(tmp_path, kind)
+    w.remit(usual(VISIT, "120.00", "60.00", 300, n=25, payer_cfi="16"), "20260320", **PLAN)
+    if other:
+        w.remit([answer(THIRD, sv(VISIT, "120.00", "75.00", 1, "CAS*CO*45*45.00~", DOS, allowed="75.00"), member="Q00000777")], other, **ELSEWHERE)
+    w.remit([answer(OTHER, _visit(reason))], "20260410", **PLAN)
+    w.remit([answer(CLAIM, sv(VISIT, "120.00", "0.00", 1, "CAS*OA*18*120.00~", DOS), status="4")], "20260420", **PLAN)
+    w.run()
+    got = [r for r in w.rows("patient_control_number=?", CLAIM)]
+    w.store.close()
+    return got
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_copy_of_a_visit_priced_at_nothing_beside_the_other_plans_payment_is_done(tmp_path, kind):
+    got = _priced_for_the_other_plan(tmp_path, kind)
+    assert [(r["work_state"], r["state_rule"]) for r in got if r["status"] == "open"] == [("done", "copy_of_an_answered_claim")], got
+    assert all("what the other plan had paid (CO-22)" in r["state_basis"] and len(r["state_basis"]) <= 300 for r in got if r["status"] == "open"), got
+
+
+@pytest.mark.parametrize("case", [dict(other=None), dict(other="20260415"), dict(reason="CAS*CO*45*60.00~CAS*CO*22*40.00~CAS*CO*96*20.00~")],
+                         ids=["no other payment", "paid after that answer", "part of it for another reason"])
+def test_a_price_taken_off_for_no_payment_on_file_answers_nothing(tmp_path, case):
+    got = _priced_for_the_other_plan(tmp_path, KINDS[0], **case)
+    assert not [r for r in got if r["state_rule"] == "copy_of_an_answered_claim"], [(r["state_rule"], r["state_basis"]) for r in got]
+
+
+# ------------------------------------------------------------- 2d. the refusal repeated in the very answer that pays the service
+FREEZE = "77437"
+
+
+def _paid_and_refused(tmp_path, kind, *, lines: int | None = 1, charge: str = "140.00", mods: str = "") -> list[dict]:
+    """Refused on Apr 20, 2026 (CO-96). The plan's answer to the corrected claim, of Jun 20, pays the service on one line and refuses it on
+    another with the same reason. lines: how many lines of it the claim file billed (None: no claim file)."""
+    w = World(tmp_path, kind)
+    w.remit(usual(FREEZE, "140.00", "70.00", 300, n=25, payer_cfi="16"), "20260320", **PLAN)
+    if lines:
+        sent(w, tmp_path, CLAIM, *[(FREEZE, "70.00", "")] * lines)
+    no = sv(FREEZE, charge, "0.00", 1, f"CAS*CO*96*{charge}~", DOS, mods=mods)
+    w.remit([answer(CLAIM, sv(FREEZE, "140.00", "0.00", 1, "CAS*CO*96*140.00~", DOS))], "20260420", **PLAN)
+    w.remit([answer(CLAIM, sv(FREEZE, "140.00", "68.00", 1, "CAS*CO*45*72.00~", DOS, allowed="68.00"), no)], "20260620", **PLAN)
+    w.run()
+    got = w.rows("patient_control_number=? AND category IN ('denial', 'bundling') AND work_state = 'work_now'", CLAIM)
+    w.store.close()
+    return got
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_refusal_repeated_beside_the_payment_of_the_same_service_is_nothing_to_work(tmp_path, kind):
+    """The claim billed the service once. The plan paid it and repeated its old refusal on a second line of the same answer ($93.91 on the
+    billers' list, the hand read of 24 Dec 2026)."""
+    assert _paid_and_refused(tmp_path, kind) == []
+
+
+@pytest.mark.parametrize("case", [dict(lines=2), dict(lines=None), dict(charge="180.00"), dict(mods="59")],
+                         ids=["billed twice", "no claim file", "another charge", "another modifier"])
+def test_a_second_lesion_refused_beside_the_first_ones_payment_stays_listed(tmp_path, case):
+    got = _paid_and_refused(tmp_path, KINDS[0], **case)
+    assert len(got) == 1
+    # (one line of the answer never says how many of the two were paid: only the claim file can, and it billed no more than were paid)
+    assert "partly_paid" not in (got[0]["evidence"] or "") and "Partly paid" not in (got[0]["hint"] or ""), (got[0]["hint"], got[0]["evidence"])
+
+
+@pytest.mark.parametrize("lines,want", [(1, 1), (2, 0), (None, 0)], ids=["billed once", "billed twice", "no claim file"])
+def test_the_payment_beside_a_repeated_refusal_covers_every_unit_the_claim_file_billed(tmp_path, lines, want):
+    from remitwatch import once
+    w = World(tmp_path, KINDS[0])
+    w.remit(usual(FREEZE, "140.00", "70.00", 300, n=25, payer_cfi="16"), "20260320", **PLAN)
+    if lines:
+        sent(w, tmp_path, CLAIM, *[(FREEZE, "140.00", "")] * lines)
+    w.remit([answer(CLAIM, sv(FREEZE, "140.00", "68.00", 1, "CAS*CO*45*72.00~", DOS, allowed="68.00"),
+                    sv(FREEZE, "140.00", "0.00", 1, "CAS*CO*96*140.00~", DOS))], "20260620", **PLAN)
+    det = w.run()
+    det.lines_by_claim = {}
+    for l in det.lines:
+        det.lines_by_claim.setdefault(l["claim_key"], []).append(l)
+    paid, no = sorted((l for l in det.lines if l["patient_control_number"] == CLAIM), key=lambda l: -(l["paid_cents"] or 0))
+    assert once.refusal_repeated(det, no, (None,) * 8 + (paid["line_key"],), FREEZE) == want
+    w.store.close()
 
 
 @pytest.mark.parametrize("held", [True, False], ids=["both on the first claim", "one of them only"])

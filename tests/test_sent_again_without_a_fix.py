@@ -53,7 +53,7 @@ def _send(s, day: str, *, freq: str = "1", lines=VISIT, resp: str = "P", payer: 
 
 
 def _world(s, ledger, tmp_path, *, again: dict | None = None, signal: str = "EM_BUNDLED_MOD25", carc: str = "97", rarc: str | None = "M144",
-           answers: list | None = None) -> None:
+           answers: list | None = None, ar: list | None = None) -> None:
     """The claim went on day 8; the plan answered on day 20 (the visit CO-{carc}, the surgery paid); it went again on day 40
     (`again`: how that one looked); answers: what the plan answered since [(day, reasons, paid)]."""
     _send(s, dd(8))
@@ -71,7 +71,7 @@ def _world(s, ledger, tmp_path, *, again: dict | None = None, signal: str = "EM_
          evidence={"carc_group": "CO"}, line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk)
     load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=180, svc=DAY, status="Denied", primary="Bigco Test", payer="Bigco Test"),
                                pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=DAY, posted=D(2026, 3, 3), payer="Bigco Test", reason=f"CO-{carc}"),
-                               later(posted=D(2026, 7, 20))])
+                               later(posted=D(2026, 7, 20))], ar)
 
 
 def _state(s, today: str = TODAY) -> dict:
@@ -127,6 +127,59 @@ def test_a_duplicate_refusal_still_waits_for_the_claims_own_answer_until_the_pay
     _world(store, ledger, tmp_path, again={"freq": "7"}, answers=[(dd(44), [("CO", "18", 180)], 0)])
     x = _state(store, today=dd(47))
     assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+
+
+# ------------------------------------------------------------------ the claim sent again was rejected before the payer took it in
+FIX = dict(signal="DENIED_MISSING_INFO", carc="16", rarc="M76", again={"freq": "7"})        # a diagnosis: no claim file on file shows it
+
+
+def _ar(status: str = "Rejected", as_of: int = 90, coverage: str = "Primary") -> list[dict]:
+    """EMA's A/R line of the visit; its report's day is the newest aging day it holds."""
+    return [F.ar_row(link=F.link_no(1), claim=F.claim_id(1), status=status, cpt="99213", svc=DAY, coverage=coverage, primary="Bigco Test",
+                     aging=DAY + dt.timedelta(days=as_of), follow=None)]
+
+
+def _as_of(s) -> str:
+    return s.conn.execute("SELECT MAX(as_of) FROM ema_ar").fetchone()[0]
+
+
+@pytest.mark.parametrize("freq", ["1", "7"])
+def test_a_claim_sent_again_and_rejected_leaves_the_refusal_to_work(store, ledger, tmp_path, freq):
+    """The page said "Follow up on the claim sent again" of a claim the clearinghouse had turned away (four refusals of the billers' list): the
+    refusal's own fix leads, after the rejection is read."""
+    _world(store, ledger, tmp_path, **dict(FIX, again={"freq": freq}), ar=_ar())
+    assert _as_of(store) > dd(40)
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("work_now", states.RESEND_UNCHANGED_RULE), (x["rule"], x["state_basis"])
+    assert "shows it as Rejected" in x["state_basis"] and "no answer" not in x["state_basis"], x["state_basis"]
+    assert any(r["source"] == "ar" and "Rejected" in r["text"] for r in x["evidence"]), x["evidence"]
+    step = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)["next_step"]
+    assert "diagnosis" in step["action"] and "Follow up" not in step["action"], step["action"]
+    assert step["steps"][0].startswith("EMA's A/R of ") and "Open that rejection in EMA first" in step["steps"][0], step["steps"][:2]
+
+
+def test_a_rejected_claim_is_not_waited_for(store, ledger, tmp_path):
+    _world(store, ledger, tmp_path, **FIX, ar=_ar(as_of=43))
+    on = _as_of(store)
+    assert dd(40) < on
+    assert _state(store, today=max(on, dd(45)))["rule"] == states.RESEND_UNCHANGED_RULE
+
+
+@pytest.mark.parametrize("ar", [_ar("Payment Pending"), _ar(as_of=30), _ar(coverage="Secondary"), _ar() + _ar("Payment Pending")],
+                         ids=["not rejected", "an A/R from before the send", "the second payer's claim", "one line of two"])
+def test_only_that_claims_own_rejection_counts(store, ledger, tmp_path, ar):
+    _world(store, ledger, tmp_path, **FIX, ar=ar)
+    assert _state(store)["rule"] == "follow_up_due"
+
+
+def test_a_resend_for_a_missing_authorization_keeps_its_own_rules_though_ema_rejected_it(store, ledger, tmp_path):
+    """What an authorization's resend has to carry is judged from the claim itself (resend_unchanged), never from EMA's status alone."""
+    _world(store, ledger, tmp_path, **{**FIX, "signal": "DENIED_AUTH", "carc": "197"}, ar=_ar())
+    f = dict(store.conn.execute("SELECT * FROM findings").fetchone())
+    row = {"source": "837", "kind": "resubmitted", "date": dd(40)}
+    fx = states.facts_of(store.conn, [f])["F1"]
+    assert states.resend_rejected(fx, row) is None
+    assert states.resend_rejected({**fx, "item": {**f, "signal": "DENIED_MISSING_INFO", "carc": "16"}}, row) is not None
 
 
 @pytest.mark.parametrize("place", ["S", "T"])

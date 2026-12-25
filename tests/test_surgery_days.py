@@ -14,7 +14,8 @@ import sqlite3
 
 import pytest
 
-from remitwatch import answer_steps, appeals, states, story
+from remitwatch import answer_steps, appeals, states, story, surgery_days
+from remitwatch.states import day
 from tests import ema_fixtures as F
 from tests.test_guard_a import send_837
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
@@ -93,6 +94,101 @@ def test_a_plan_gets_a_corrected_claim_with_57_and_25(store, ledger, tmp_path, h
     assert "frequency 7" in all_ and "naming 57 for 14060 and 25 for 17311" in all_, all_
     assert "57 was on the claim and answers 14060" in all_, all_
     assert "Appeal to" not in out["next_step"]["action"] and "in place of 57" not in all_, all_
+
+
+@pytest.mark.parametrize("payer", [HUM, ANT, MED])
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("mods", ["57", "25,57"])
+def test_the_page_names_one_last_day_the_one_of_the_request_its_step_asks_for(store, ledger, tmp_path, host, payer, mods):
+    """A corrected claim or a reopening has a day of its own, and the dispute another. With 25 still to add the first is asked for, and with
+    both on the claim the dispute: the day beside the step and the sentence above it are that request's (the second read of the pages, 24
+    Dec 2026: 133 pages of refused visits named one day in the step and another beside it)."""
+    late = dd(145) if payer is MED else dd(565)
+    refused(store, payer=payer, mods=mods, rarc="", beside=("14060", "17311"), deadline=late)
+    out, all_ = step(store, ledger, tmp_path, host)
+    nx, said = out["next_step"], out["verdict"]["sentence"]
+    asked = {"Humana": dd(365), "Anthem / BCBS": dd(90)}.get(payer["payer_group"], dd(20 + 365)) if mods == "57" else late
+    other = late if mods == "57" else None
+    assert nx["deadline"] == asked, (nx["deadline"], asked, all_)
+    assert day(asked) in said and not (other and day(other) in said), (day(asked), said)
+    if mods == "25,57":
+        assert f"by {day(late)}" in nx["action"] and "corrected claim can go" not in said, (nx["action"], said)
+
+
+@pytest.mark.parametrize("payer", [HUM, MED])
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("mods", ["57", "25,57"])
+def test_the_decision_for_the_flap_alone_is_argued_on_57_alone(store, ledger, tmp_path, host, payer, mods):
+    """The note may show only that the flap was decided at this visit, with no other problem beside the Mohs. The visit is still owed on 57,
+    and the page said to let it go or to prove both (11 rows of the second read)."""
+    refused(store, payer=payer, mods=mods, rarc="", beside=("14060", "17311"))
+    _out, all_ = step(store, ledger, tmp_path, host)
+    until = day(dd(145) if payer is MED else dd(200))
+    ask = "file a redetermination with the note" if payer is MED else "dispute the denial with the note"
+    assert f"The note shows only that 14060 was decided at this visit, and no problem of its own: {ask}, on 57 alone, by {until}." in all_, all_
+    assert "The visit at which a surgery with a 90-day period is decided is paid beside it." in all_, all_
+
+
+def test_a_day_without_a_major_surgery_has_no_57_to_argue_alone(store, ledger, tmp_path):
+    refused(store, payer=HUM, mods="25", rarc="", beside=("17000",), signal="EM_BUNDLED_MOD25")
+    _out, all_ = step(store, ledger, tmp_path)
+    assert "on 57 alone" not in all_, all_
+
+
+@pytest.mark.parametrize("mods,signal", [("57", "EM_BUNDLED_MOD57_MAJOR"), ("25", "EM_BUNDLED_MOD25")])
+def test_a_day_with_the_flap_and_nothing_smaller_argues_57_once(store, ledger, tmp_path, mods, signal):
+    """57 is all the day calls for, on the claim or left off it: the step argues it already, and says it no second time as the lesser way
+    out."""
+    refused(store, payer=HUM, mods=mods, rarc="", beside=("14060",), signal=signal)
+    _out, all_ = step(store, ledger, tmp_path)
+    assert "57" in all_ and "on 57 alone" not in all_ and "The note shows only that" not in all_, all_
+    assert mods == "57" or f"send a corrected claim with 25 and 57 on {VISIT}" in all_, all_
+
+
+@pytest.mark.parametrize("own,want", [
+    ({"until": dd(365), "basis": "its corrected-claim limit"}, (dd(365), "its corrected-claim limit")),
+    ({"until": dd(365)}, (dd(365), "the last day of the request the step asks for first")),
+    ({"until": dd(20)}, (dd(500), "the item's own")), ({}, (dd(500), "the item's own")),
+    ({"until": dd(365), "basis": "its corrected-claim limit", "over": True}, (None, None))],
+    ids=["the request's day", "a request that names no basis", "a request whose day has passed", "a step with no day", "the first answer's window has ended"])
+def test_the_one_day_of_a_page(own, want):
+    """The page is dated by the request its step asks for, while that day is ahead; by nothing where the payer counts from an answer whose
+    window has ended (it goes now); else by the item's own day. An item with no day is given none."""
+    assert story._one_day(own, dd(500), "the item's own", dd(60)) == want
+    assert story._one_day(own, None, None, dd(60)) == (None, None)
+
+
+ONE, OTHER = "1777777772", "1999999999"          # invented clinicians
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("who", ["same", "another", "not known"])
+def test_who_did_the_earlier_surgery_decides_what_a_refused_79_calls_for(store, ledger, tmp_path, host, who):
+    """79 is only for the surgeon of the earlier surgery, or one of the same group and specialty. The page was headed "79 is right: dispute"
+    above a step that took it off, whoever did that surgery (seven rows of the second read, 24 Dec 2026)."""
+    refused(store, "17000", payer=HUM, mods="79", carc="4", rarc="", signal="DENIED_CODING", category="denial", actionable="correct_and_resubmit",
+            before=((30, "14040"),))
+    if who != "not known":
+        store.conn.execute("UPDATE claims SET rendering_provider_npi = ?", (ONE,))
+        if who == "another":
+            store.conn.execute("UPDATE claims SET rendering_provider_npi = ? WHERE patient_control_number LIKE ?", (OTHER, F.claim_id(3) + "%"))
+        store.conn.commit()
+    run_keeps(store)
+    out = told(store, ledger, tmp_path, host, dd(60))
+    nx, all_, said = out["next_step"], words(out), out["verdict"]["sentence"]
+    act = nx["action"]
+    assert "the 14040 of Jan 31, 2026" in act, all_
+    if who == "same":
+        assert act.startswith("Modifier 79 is right for a new lesion on 17000-79: the same clinician did the 14040"), act
+        # (Humana's own time for a dispute runs past the year a corrected claim has)
+        assert f"Dispute the denial with the note by {day(nx['deadline'])}" in act and nx["deadline"] > dd(365), (nx["deadline"], act)
+        assert "without 79" not in all_, all_
+        assert "The denial can be disputed until" in said, said
+        return
+    assert act.startswith("Check who did the 14040") and "Not of that specialty: send 17000 without 79, and send a corrected claim." in act, act
+    assert ("another clinician did it" in act) == (who == "another"), act
+    assert "79 is right for a new lesion. Dispute the denial with the note by" in all_ and "Modifier 79 is right" not in all_, all_
+    assert nx["deadline"] == dd(365) and day(dd(365)) in said, (nx["deadline"], said)
 
 
 def test_the_mohs_on_the_days_other_bill_counts_and_is_named_with_its_bill(store, ledger, tmp_path):
@@ -382,3 +478,20 @@ def test_a_person_at_work_on_it_keeps_it_open(store, ledger, tmp_path, host, evi
     out, all_ = step(store, ledger, tmp_path, host)
     assert out["state"]["work_state"] != "done", out["state"]
     assert out["state"]["rule"] == ("ema_follow_up" if ahead else "note_unread"), out["state"]
+
+
+# ------------------------------------------------------------------------------------- a claim whose modifiers are on no file here
+@pytest.mark.parametrize("mods,says,never", [
+    (None, "If EMA shows the claim did not carry 25, ask for 99213 with it", "The claim did not carry"),
+    (set(), "The claim did not carry 25: ask for 99213 with it", "If EMA shows"),
+])
+def test_what_a_claim_lacked_is_only_said_where_the_claim_is_on_file(mods, says, never):
+    """A refusal EMA alone holds, past the plan's own limit for a corrected claim: the page said "the claim did not carry 25" beside "what it went
+    out with is not on file here" (the second comparison with the hand read, 24 Dec 2026)."""
+    f = dict(finding_id="F1", signal="EMA_DENIED", category="bundling", actionable="appeal", carc="97", carc_group="CO", rarc=None, procedure_code=VISIT,
+             billed_code=VISIT, service_date=dd(0), payment_date=dd(20), appeal_deadline=dd(200), deadline_basis="the plan's window to dispute",
+             evidence="{}", expected_cents=9900, shortfall_cents=9900, charge_cents=21000, **HUM)
+    around = dict(day=[{"code": PROCEDURE, "days": 10, "here": True, "bill": None, "date": dd(0)}], next=[], earlier=[], before={}, mods=mods)
+    got = surgery_days._visit(f, dict(item=f, around=around, r835=dict(rows=[], bill_rows=[]), ema=dict(lines=[], pays=[], reasons=[]), s837=[]), dd(400))
+    assert got["do"].startswith("If the visit note of ") and "dispute the denial by " in got["do"], got["do"]
+    assert says in got["do"] and never not in got["do"], got["do"]

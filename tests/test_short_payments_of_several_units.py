@@ -545,8 +545,12 @@ def test_the_other_units_of_a_line_paid_for_one_are_counted_once(w, what):
     if what == "after another payer":
         assert not w.rows(SHORT) and det.ema_counts["after_other_payer_not_rated"] == 1, dict(det.ema_counts)
     elif what != "taken back":
-        row = w.one(SHORT)                              # one unit's price, whatever the second delivery makes of what is left of it
-        assert row["expected_cents"] == 2000 and "units_billed" not in row["ev"], row["title"]
+        row = w.one(SHORT)
+        assert "units_billed" not in row["ev"], row["title"]
+        if what == "delivered again":                   # paid twice, as far as the files say: the insurer's to ask back, $15.00, and nobody's work
+            assert (row["work_state"], row["state_rule"], row["shortfall_cents"]) == ("done", "insurer_has_to_ask", 1500), (row["state_rule"], row["shortfall_cents"])
+        else:
+            assert row["expected_cents"] == 2000, row["title"]              # one unit's price
 
 
 def test_the_payers_own_count_of_units_paid_proves_it_pays_several(tmp_path, kind):

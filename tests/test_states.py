@@ -508,19 +508,40 @@ def test_a_duplicate_denial_restating_a_payment_ema_posted_before_it_is_done(sto
     assert (st["work_state"], st["rule"]) == ("done", "paid_before_duplicate") and st["proof"]["cents"] == 12000
 
 
-def test_a_credit_on_the_line_is_a_refund_to_decide_never_an_appeal(store, ledger, tmp_path):
-    """C05: insurance paid more than the line was owed."""
-    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
-        "lines": [ln("99204", 290, 100, [("CO", "45", 125), ("PR", "2", 65)], lcn="1", allowed=165)]}])
+# a payer whose money goes back (remitwatch.refunds): its name on the remittance, in EMA, its group, kind and filing indicator
+MEDICARE_PAYER = {"era": "MEDICARE TEST REGION", "ema": P["medicare"], "group": "Medicare (other)", "kind": "medicare", "cfi": "MB"}
+BCBS_PAYER = {"era": "BLUE CROSS TEST", "ema": P["bcbs"], "group": BCBS, "kind": "commercial", "cfi": "12"}
+
+
+def credit_on_the_line(store, ledger, tmp_path, who=BCBS_PAYER):
+    """An underpayment item (F1) whose line the payer `who` paid twice in EMA ($100.00 and $165.00 of a $165.00 price)."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", payer=who["era"], claims=[
+        {"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05", "cfi": who["cfi"],
+         "lines": [ln("99204", 290, 100, [("CO", "45", 125), ("PR", "2", 65)], lcn="1", allowed=165)]}])
     item(store, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", carc=None, procedure_code="99204", billed_code="99204",
          paid_cents=10000, allowed_cents=16500, expected_cents=18000, shortfall_cents=1500, line_key=line_key(store, tk),
-         claim_key=f"{tk}-0", transaction_key=tk)
-    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99204", amount=290), pay(F.link_no(1), F.check_no(1), 100, cpt="99204"),
-                                   adj(F.link_no(1), "CO-45", 125, cpt="99204", contractual=True),
-                                   pay(F.link_no(1), "SECOND01", 165, cpt="99204", posted=D(2026, 4, 20)), later()])
+         claim_key=f"{tk}-0", transaction_key=tk, payer_name=who["era"], payer_group=who["group"], payer_kind=who["kind"])
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99204", amount=290), pay(F.link_no(1), F.check_no(1), 100, cpt="99204", payer=who["ema"]),
+                                   adj(F.link_no(1), "CO-45", 125, cpt="99204", contractual=True, payer=who["ema"]),
+                                   pay(F.link_no(1), "SECOND01", 165, cpt="99204", posted=D(2026, 4, 20), payer=who["ema"]), later()])
+
+
+def test_a_credit_on_the_line_is_never_an_appeal_and_goes_back_only_where_it_is_a_programs_money(store, ledger, tmp_path):
+    """C05: insurance paid more than the line was owed. Medicare's money is a refund to decide. A commercial plan has to ask for
+    its own (24 Dec 2026): the item is done, with no day, and asks for nothing."""
+    credit_on_the_line(store, ledger, tmp_path, MEDICARE_PAYER)
     st = state(store)
-    assert (st["work_state"], st["rule"]) == ("work_now", "credit_refund")
+    assert (st["work_state"], st["rule"]) == ("work_now", "credit_refund"), st["state_basis"]
     assert st["credit_cents"] == 10000 and st["appeal_block"] == "credit" and "refund or recoupment" in st["state_basis"]
+
+
+def test_a_commercial_plans_credit_on_the_line_is_its_own_to_ask_for(store, ledger, tmp_path):
+    """The same line paid by a commercial plan (24 Dec 2026): nothing is sent, so the item is done, with no day, and stays out of
+    every appeal."""
+    credit_on_the_line(store, ledger, tmp_path)
+    st = state(store)
+    assert (st["work_state"], st["rule"], st["deadline"]) == ("done", "insurer_has_to_ask", None), st["state_basis"]
+    assert st["appeal_block"] == "credit" and "Nothing to send: it has to ask for it" in st["state_basis"], st["state_basis"]
 
 
 # ================================================================================================ waiting and follow-up
@@ -1020,7 +1041,7 @@ def test_a_denial_of_a_copy_paid_before_is_done_and_the_credit_ema_shows_on_its_
     """The same payer paid the line before this denial of a copy (rule 1, proven), and EMA shows a credit on the line (two
     payments posted against one service). Before, the denial was listed as a refund to decide, beside the claim's own credit
     item (CREDIT_BALANCE): done, the credit named as the claim's to refund or recoup. An underpayment with a credit on its
-    line stays a refund to decide (C05)."""
+    line is the credit's (C05): a commercial plan's own money, for that plan to ask for."""
     tk = _paid_then_denied(store)
     item(store, signal="DENIED_TIMELY_FILING", carc="29", payment_date="2026-04-10", patient_control_number=F.claim_id(1, sub=2),
          expected_cents=9000, shortfall_cents=0, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
@@ -1034,4 +1055,4 @@ def test_a_denial_of_a_copy_paid_before_is_done_and_the_credit_ema_shows_on_its_
                                       "not work on this denial"), st["state_basis"]
     item(store, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", carc=None, paid_cents=3000, line_key=line_key(store, tk),
          claim_key=f"{tk}-0", transaction_key=tk, evidence={"archive_rule": _settled_hint()})
-    assert state(store)["rule"] == "credit_refund"
+    assert state(store)["rule"] == "insurer_has_to_ask"

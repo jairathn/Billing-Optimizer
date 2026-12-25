@@ -87,6 +87,8 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
+from .refunds import INSURER_ASKS
+
 # ------------------------------------------------------------------------------------------------------------ constants
 FORMAT = "remitwatch-archive"
 FORMAT_VERSION = 1
@@ -833,19 +835,22 @@ def _ema_named(conn: sqlite3.Connection) -> int:
 
 def _held_bills(conn: sqlite3.Connection, today: str) -> dict[str, str]:
     """Bills that stay hot whatever their age, with the reason: an open item (an expired one too while a longer window of its
-    payer's may still cover it: states.longer_mark), a worked or open pattern listing one of their lines, a never-answered claim
+    payer's may still cover it: states.longer_mark; and what an insurer paid too much and has to ask for: remitwatch.refunds), a
+    worked or open pattern listing one of their lines, a never-answered claim
     counted unseen, a recent reopening, a reopening asked for, EMA's reports still listing the bill."""
     held: dict[str, str] = {}
     if _have(conn, "findings"):
         fcols = set(_cols(conn, "findings"))
         sel = ", ".join(c if c in fcols else f"NULL AS {c}" for c in
                         ("finding_id", "patient_control_number", "claim_key", "status", "work_state", "stale", "notes",
-                         "appealed_at", "evidence", "line_key", "transaction_key", "longer_until"))
+                         "appealed_at", "evidence", "line_key", "transaction_key", "longer_until", "state_rule"))
         need_claims: list[str] = []
         pattern_lines: list[str] = []
         remits: list[str] = []
-        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn, longer in conn.execute(f"SELECT {sel} FROM findings"):
-            is_open = _is_open(status, ws, stale) or (ws == "expired" and not stale and str(longer or "") >= today)
+        for fid, pcn, ck, status, ws, stale, notes, appealed, ev, lk, txn, longer, rule in conn.execute(f"SELECT {sel} FROM findings"):
+            # (what an insurer paid too much is done, and its bill stays: the takeback that comes one day is checked against it)
+            is_open = _is_open(status, ws, stale) or (ws == "expired" and not stale and str(longer or "") >= today) \
+                or (rule == INSURER_ASKS and not stale and str(status or "open") in ACTIVE_STATUSES)
             if is_open and txn and not ck and not lk:
                 remits.append(txn)          # a remittance-level item (a payment EMA never posted): its remittance stays whole
             if ev and '"line_keys"' in ev and not pcn and not ck:

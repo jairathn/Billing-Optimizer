@@ -55,23 +55,26 @@ def _days_of(code: Any) -> int | None:
     return GLOBAL_DAYS.get(c) if c not in EM_CODES else None
 
 
-def _add(out: dict, code: Any, svc: Any, dos: str, *, bill: str | None, here: bool, answered: bool) -> None:
+def _add(out: dict, code: Any, svc: Any, dos: str, *, bill: str | None, here: bool, answered: bool, same: bool | None = None) -> None:
     """One procedure of the patient: on the day, the day after (a 90-day surgery only), or an earlier one whose period covers
     the day and that a payer took as done (paid or allowed: a refused surgery starts no period; it is kept apart, 'refused', for a line
-    that carried a modifier of such a period itself: gather)."""
+    that carried a modifier of such a period itself: gather). same: whether the clinician of the refused line did it (None: not known)."""
     g, n = _days_of(code), S._days(str(svc or "")[:10], dos)
     c = str(code or "").split(" ")[0].upper()
     if g is None or n is None:
         return
-    x = {"code": c, "date": str(svc)[:10], "days": g, "here": here, "bill": bill}
+    x = {"code": c, "date": str(svc)[:10], "days": g, "here": here, "bill": bill, "same": same}
     where = "day" if n == 0 else "next" if n == -1 and g == 90 else ("earlier" if answered else "refused") if g in (10, 90) and 1 <= n <= g else None
     if not where:
         return
     old = next((y for y in out.setdefault(where, []) if (y["code"], y["date"]) == (c, x["date"])), None)
     if old is None:
         out[where].append(x)
-    elif here and not old["here"]:
+        return
+    known = old.get("same") if same is None else same or old.get("same")
+    if here and not old["here"]:
         old.update(x)               # the item's own bill names it best
+    old["same"] = known
 
 
 def _saw(out: dict, code: Any, svc: Any, dos: str) -> None:
@@ -104,17 +107,22 @@ def _remitted(conn: Any, todo: list[dict], out: dict[str, dict]) -> dict[str, se
             [(fid, ck, S._add(span[fid], -90), S._add(span[fid], 1) + "~") for fid, f in by.items() if f.get("claim_key")
              for ck in [f["claim_key"], *(others.get(f["claim_key"]) or [])]])
     sent: dict[str, set[str]] = {}
-    for fid, pcn, status, code, svc, mods, paid, allowed in conn.execute(
-            """SELECT t.fid, c.patient_control_number, c.claim_status_code, l.procedure_code, l.service_date, l.modifiers,
-                      COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0)
-               FROM temp.sd_cl t JOIN claims c ON c.claim_key = t.ck JOIN lines l ON l.claim_key = t.ck
-               WHERE l.service_date BETWEEN t.lo AND t.hi""").fetchall():
+    npi = "COALESCE(l.rendering_provider_npi, c.rendering_provider_npi)" if "rendering_provider_npi" in S._cols(conn, "claims") & S._cols(conn, "lines") else "NULL"
+    rows = conn.execute(
+        f"""SELECT t.fid, c.patient_control_number, c.claim_status_code, l.procedure_code, l.service_date, l.modifiers,
+                   COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0), {npi}, l.line_key
+            FROM temp.sd_cl t JOIN claims c ON c.claim_key = t.ck JOIN lines l ON l.claim_key = t.ck
+            WHERE l.service_date BETWEEN t.lo AND t.hi""").fetchall()
+    # who did the refused line itself: 79 is a modifier of the same clinician, or of one of the same group and specialty
+    did = {r[0]: r[8] for r in rows if r[8] and r[9] == by[r[0]].get("line_key")}
+    for fid, pcn, status, code, svc, mods, paid, allowed, who, _lk in rows:
         f, b, got = by[fid], S.bill_of(pcn), A._set(mods)
         here = bool(b) and b == S.bill_of(f.get("patient_control_number"))
         if here and status != "22" and str(svc or "")[:10] == span[fid] and str(code or "").upper() == A._code(f):
             sent.setdefault(fid, set()).update(got)
         if "26" not in got:             # (the reading of a study: no surgery of the practice's)
-            _add(out[fid], code, svc, span[fid], bill=b, here=here, answered=paid > 0 or allowed > 0)
+            _add(out[fid], code, svc, span[fid], bill=b, here=here, answered=paid > 0 or allowed > 0,
+                 same=who == did[fid] if who and did.get(fid) else None)
             if status != "22":
                 _saw(out[fid], code, svc, span[fid])
     S._drop(conn, "sd_cl")
@@ -360,7 +368,8 @@ def as_line(f: dict, fx: dict | None = None) -> dict:
 
 def kept(ar: dict) -> dict:
     """gather()'s answer in the form the evidence keeps."""
-    out = {k: [[x["code"], x["days"], int(x["here"]), x["bill"], x["date"]] for x in ar[k]] for k in ("day", "next", "earlier") if ar[k]}
+    out = {k: [[x["code"], x["days"], int(x["here"]), x["bill"], x["date"]] + ([int(x["same"])] if x.get("same") is not None else [])
+               for x in ar[k]] for k in ("day", "next", "earlier") if ar[k]}
     if ar.get("before"):
         out["before"] = [ar["before"]["date"], sorted(ar["before"]["codes"])]
     return dict(out, mods=sorted(ar["mods"]) if ar["mods"] is not None else None)
@@ -376,7 +385,8 @@ def from_evidence(f: dict) -> dict:
     held = ev.get("around")
     if isinstance(held, dict):
         for k in ("day", "next", "earlier"):
-            out[k] = [{"code": x[0], "days": x[1], "here": bool(x[2]), "bill": x[3], "date": x[4]} for x in held.get(k) or []]
+            out[k] = [{"code": x[0], "days": x[1], "here": bool(x[2]), "bill": x[3], "date": x[4], "same": bool(x[5]) if len(x) > 5 else None}
+                      for x in held.get(k) or []]
         if held.get("before"):
             out["before"] = {"date": held["before"][0], "codes": list(held["before"][1])}
         if held.get("mods") is not None:
@@ -582,6 +592,9 @@ def _why(f: dict, fx: dict | None) -> str:
     """What the payer said, in plain words with its codes."""
     c, r, payer = A._carc(f), A.remarks(f), A._payer(f)
     said = A._named(f, fx, *sorted(r & (BUNDLE_REMARKS | {"N130"})))
+    if c == "45":
+        # (no reason but the contract's reduction: the payer did not say it counted the visit in, its $0 does)
+        return f"{payer} took the whole charge as the contract's reduction {said}, allowed nothing and gave no other reason, as where it counts a visit in the day's surgery"
     if c in RULES_CARCS:
         return f"{payer} points to its rules for care around a surgery {said}: that is the question, not whether the visit was needed"
     if r & PERIOD_REMARKS:
@@ -664,12 +677,24 @@ def _mods_said(mods: set[str] | None) -> str:
     return _and(sorted(mods)) if mods else "no modifier"
 
 
+def _on_57_alone(f: dict, want: list, dis: str | None) -> str | None:
+    """What a visit is owed where the note shows only that a major surgery of that day was decided at it, and no problem of its own beside
+    the day's smaller procedures: 57 alone. None where the day calls for nothing else, or no dispute can go."""
+    major = next((x for x in want if x["mod"] == "57"), None)
+    if not major or len(want) < 2 or not dis:
+        return None
+    name = str(major["for"]).split(" (")[0]
+    return (f"The note shows only that {name} was decided at this visit, and no problem of its own: {A.dispute_words(f)} with the note, on 57 alone, "
+            f"by {day(dis)}. The visit at which a surgery with a 90-day period is decided is paid beside it.")
+
+
 def _visit(f: dict, fx: dict | None, t: str) -> dict:
     ar, payer, code, svc = _around(f, fx), A._payer(f), A._code(f), day(f.get("service_date"))
     want, lack = calls_for(f, ar), lacking(f, ar)
     known = ar["mods"] is not None
     dis = A.dispute_day(f, fx, t)
     note = f"the visit note of {svc}"
+    alone = _on_57_alone(f, want, dis)
     proof = "; ".join(f"{x['mod']} for {x['for']}: {x.get('test') or x['shows']}" for x in want)
     if not lack:
         # every modifier the day calls for was on the claim: argued as billed, never as medical necessity
@@ -677,7 +702,7 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
         do = (f"{A._cap(A.dispute_words(f))} by {day(dis)}" if dis else f"Let it go: {A._no_dispute(f)}")
         return {"do": f"{do} with {note}: {_because(want)}. {code} went out with {have}, so the note is what answers it. {_why(f, fx)}." if dis else f"{do}.",
                 "line": f"{A._cap(A.dispute_words(f))} with the visit note: {_because(want)}. All of it was on the claim." if dis else f"{do}.",
-                "steps": [f"What the note has to show, by modifier: {proof}.", _let_go(want, ar)],
+                "steps": [f"What the note has to show, by modifier: {proof}.", alone, _let_go(want, ar)],
                 "needs": [note] + (["the operative note"] if any(x["mod"] == "57" for x in want) else []), "who": "Coder, then the biller", "until": dis,
                 "packet": bool(dis)}
     cor = A.correction(f, fx, t)
@@ -700,8 +725,9 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
                f"send a corrected claim with {code} carrying {'its ' + _and(keep) + ' and ' if keep else ''}what the note supports")
     elif dis:
         # past the corrected claim's own limit: the dispute asks for the line with every modifier the day calls for
-        how = (f"{A.dispute_words(f)} by {day(dis)}: {_because(want)}. The claim did not carry {add}: ask for {code} with {'it' if one else 'them'}"
-               + (" in place of 57" if swap else ""))
+        # (what EMA's own refusals went out with is on no file here: the claim in EMA says it)
+        how = (f"{A.dispute_words(f)} by {day(dis)}: {_because(want)}. {'The' if known else 'If EMA shows the'} claim did not carry {add}"
+               f"{':' if known else ','} ask for {code} with {'it' if one else 'them'}" + (" in place of 57" if swap else ""))
     else:
         how = f"let it go: {A._no_dispute(f)}"
     if one:
@@ -721,7 +747,7 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
     if cor["way"] in ("reopening", "corrected") and dis:
         again = "it is refused, or no answer comes in time" if cor["way"] == "reopening" else "it is refused again, or a corrected claim is no longer taken"
         steps.append(f"If {again}: {A.dispute_words(f)} with the note by {day(dis)}, naming {_for_each(want)}.")
-    steps.append(_let_go(want, ar))
+    steps += [alone, _let_go(want, ar)]
     row = (f"If the visit note shows {_tests(want)}, {how}." if one else f"Read the visit note, then {how}: {_each(lack)}.")
     return {"do": do, "line": row, "steps": steps, "needs": [note], "who": "Coder, then the biller", "until": cor["until"] or dis,
             "packet": cor["way"] == "dispute"}

@@ -1001,26 +1001,30 @@ def test_c03_a_credit_only_emas_postings_made_is_a_posting_to_fix_and_nobody_is_
 
 
 def test_c03_a_payer_that_paid_the_claim_twice_owes_back_one_payment(world, tmp_path):
-    """The first payer paid the claim twice under two claim numbers and never reversed either: it owes back one payment
-    ($60.00), whatever EMA's credit shows ($40.00, the patient's $20.00 share still open in EMA)."""
+    """The first payer paid the claim twice under two claim numbers and never reversed either: one payment ($60.00) is its
+    own, whatever EMA's credit shows ($40.00, the patient's $20.00 share still open in EMA). A commercial plan's own money
+    since 24 Dec 2026: nothing is sent, so the item is done, with no day, at what the plan has to ask for."""
     store, lg = world
     cid = credit_claim(store, lg, tmp_path, n=42, svc=D(2026, 1, 5), twice=True)
     run(store, today="2026-04-01")
     r, ev = credit_item(store, cid)
     assert ev["credit_cents"] == 4000 and ev["by_835"]["payer_over_cents"] == 6000, ev
     assert ev["insurance_over_cents"] == 6000 and r["shortfall_cents"] == 6000, (ev["insurance_over_cents"], r["shortfall_cents"])
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), r["state_basis"]
-    assert "$60.00" in r["state_basis"] and "decide refund or recoupment" in r["state_basis"], r["state_basis"]
+    assert (r["work_state"], r["state_rule"]) == ("done", "insurer_has_to_ask"), r["state_basis"]
+    assert ev["insurer_asks"] == {"cents": 6000, "by": [["Anthem / BCBS", 6000]]} and r["appeal_deadline"] is None, ev["insurer_asks"]
+    assert "paid $60.00 more than it was owed. Nothing to send: it has to ask for it" in r["state_basis"], r["state_basis"]
 
 
-def test_c03_control_insurer_money_in_ema_with_no_835_keeps_todays_words(world, tmp_path):
-    """Control: EMA holds $15.00 of insurer money no 835 on file carries (a hand-keyed payment, CHAMPVA or Tricare never on
-    an 835): the 835s cannot size the credit, so it keeps today's sizing and words."""
+def test_c03_insurer_money_in_ema_with_no_835_counts_and_the_rest_is_emas_own_posting(world, tmp_path):
+    """EMA holds $15.00 of insurer money no 835 on file carries (a hand-keyed payment, CHAMPVA or Tricare never on an 835): the
+    835s alone cannot size the credit, and EMA's $35.00 was read as the plan's. It paid $15.00 beyond its answer, a commercial
+    plan's own money, which it has to ask for; the other $20.00 is EMA's own posting (25 Dec 2026, once.really_overpaid)."""
     store, lg = world
     cid = credit_claim(store, lg, tmp_path, n=43, svc=D(2026, 1, 12), ema_only=15)
     run(store, today="2026-04-01")
     r, ev = credit_item(store, cid)
-    assert "by_835" not in ev and r["state_rule"] == "credit_refund", (sorted(ev), r["state_rule"])
+    assert "by_835" not in ev and ev["credit_cents"] == 3500, (sorted(ev), ev["credit_cents"])
+    assert (r["state_rule"], r["shortfall_cents"], ev["insurer_asks"]["cents"]) == ("credit_posting_gap", 2000, 1500), brief([r])
 
 
 def test_c03_a_copy_the_payer_denied_as_a_duplicate_is_not_its_answer(world, tmp_path):
@@ -1092,7 +1096,10 @@ def test_c03_controls_a_reversal_or_a_second_payment_of_another_amount_keep_toda
     run(store, today="2026-05-01")
     for cid in (rev, inc):
         r, ev = credit_item(store, cid)
-        assert "by_835" not in ev and r["state_rule"] in ("credit_refund", "credit_unposted_takeback"), (sorted(ev), r["state_rule"])
+        assert "by_835" not in ev, sorted(ev)
+        # whose money it is, since 24 Dec 2026: the plan's own is for the plan to ask for, the patient's goes back to them
+        got = (r["state_rule"], r["shortfall_cents"], ev["insurer_asks"]["cents"], ev["credit_cents"])
+        assert got == (("insurer_has_to_ask", 4000, 4000, 4000) if cid == rev else ("credit_refund", 2000, 1000, 3000)), (got, r["state_basis"])
 
 
 def test_c12_control_the_same_part_on_two_bills_is_two_units_never_netted(world):
@@ -1132,7 +1139,10 @@ def test_c03_control_two_payers_paying_one_share_keeps_todays_sizing(world, tmp_
     load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=svc + dt.timedelta(days=50))])
     run(store, today="2026-05-01")
     r, ev = credit_item(store, cid)
-    assert ev["credit_cents"] == 2000 and "by_835" not in ev and r["state_rule"] == "credit_refund", (sorted(ev), r["state_rule"])
+    assert ev["credit_cents"] == 2000 and "by_835" not in ev and r["shortfall_cents"] == 2000, (sorted(ev), r["shortfall_cents"])
+    # (both are commercial plans: whichever it was has to ask for it, so nothing is left to do and no payer is accused)
+    assert r["state_rule"] == "insurer_has_to_ask" and ev["insurer_asks"]["cents"] == 2000, (r["state_rule"], ev.get("insurer_asks"))
+    assert " or " in r["state_basis"] and "Nothing to send" in r["state_basis"], r["state_basis"]
 
 
 def test_c03_control_a_second_payers_own_reading_of_the_share_keeps_todays_sizing(world, tmp_path):

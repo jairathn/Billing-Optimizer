@@ -285,6 +285,9 @@ p, .line, .b-text { text-wrap: pretty; }
   border-bottom: 1px solid var(--border);
 }
 .topbar > * { flex: none; }
+/* one line: the pill and the search shorten before the bell and the help button drop below them. Only the Vercel site's pill has a row of its own */
+.topbar:not(:has(> .health.press)) { flex-wrap: nowrap; }
+.topbar > .health { flex: 0 1 auto; }
 .topbar .grow { flex: 1 1 0; min-width: var(--sp-2); }
 .topbar-title { display: none; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-semibold); letter-spacing: -.011em; color: var(--text); white-space: nowrap; }
 .topbar label.small { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-xs); }
@@ -1920,6 +1923,12 @@ table.wl.wk tr.wk-longer td { color: var(--text-2); font-weight: var(--fw-regula
 /* Results: Listed by mistake */
 .rs-mis-table td.num, .rs-mis-table th.num { text-align: right; }
 .rs-mis-table td { vertical-align: top; }
+/* "Every dollar on your remittances" (static/every.js): a figure's words wrap under it, so the money stays on a phone's screen */
+#rs-every td { vertical-align: top; }
+#rs-every td.num > div { white-space: normal; min-width: 7em; }
+#rs-every .ed-do { max-width: 46em; margin: 2px 0; }
+/* EMA's own credits, under the Data tab's list of money paid too much */
+.dt-ar-credits { margin-top: 6px; }
 .wk-gname { color: var(--text); }
 .wk-copy { height: 24px; margin-left: var(--sp-3); padding: 0 var(--sp-2); font-size: var(--fs-xs); }
 .wk-owner td { color: var(--text-2); font-weight: var(--fw-medium); }

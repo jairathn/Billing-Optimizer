@@ -919,7 +919,7 @@ def test_m1_what_the_patient_paid_on_a_claim_filed_late_stays_owed_back_never_lo
         today = "2026-07-01"
     x = st(store, today)
     assert (x["work_state"], x["rule"]) == ("work_now", "patient_paid_co"), (x["work_state"], x["rule"], x["state_basis"])
-    assert "refund the patient" in x["state_basis"], x["state_basis"]
+    assert "the patient is owed this back" in x["state_basis"], x["state_basis"]
 
 
 def test_m1_a_note_read_as_paid_on_a_claim_filed_late_is_checked_in_ema_first(store, ledger, tmp_path):

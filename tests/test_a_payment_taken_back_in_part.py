@@ -170,16 +170,22 @@ def test_a_short_payment_topped_up_recovers_what_still_stands_of_it(w):
 
 
 def test_a_service_paid_twice_and_cut_since_is_overpaid_by_what_still_stands(w):
-    """The payer paid $80, then the whole $120, and took back $50: it still paid $30 more than the $120 it owes once, not $80 more."""
+    """The payer paid $80, then the whole $120, and took back $50: it still paid $30 more than the $120 it owes once, not $80 more.
+    A commercial plan's own money (24 Dec 2026): it has to ask for the $30, so the item is done at that, on no list, the
+    remittances' words its proof."""
     w.remit([paid("80.00", ctl="PC301")], "20260405")
     w.remit([paid("120.00", ctl="PC302")], "20260410")
     take(w, "50.00")
     w.run("r1", today=TODAY)
     f = w.rows("signal='UNDERPAID_VS_OWN_RATE' AND service_date='2026-04-01'")[0]
-    assert f["shortfall_cents"] == 0 and items(w) == [], brief(w.rows("service_date='2026-04-01'"))
-    assert "paid this line again on 2026-04-10 ($120.00)" in f["state_basis"], f["state_basis"]
+    assert items(w) == [], brief(w.rows("service_date='2026-04-01'"))
+    assert (f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("done", "insurer_has_to_ask", 3000), brief([f])
+    assert "($30.00 too much)" in f["state_basis"] and "Nothing to send" in f["state_basis"], f["state_basis"]
+    from remitwatch import states
+    said = " ".join(x["text"] for x in states.state_of(w.store.conn, dict(f), today=TODAY)["evidence"] if x.get("kind") == "proof")
+    assert "paid this line again on 2026-04-10 ($120.00)" in said, said
     assert ("it has now paid $150.00 (after the $50.00 it took back since) for a service it owes $120.00 once, a possible overpayment of $30.00"
-            in f["state_basis"]), f["state_basis"]
+            in said), said
 
 
 def test_a_payment_above_the_usual_amount_asks_only_for_what_falls_below_it(w):

@@ -346,6 +346,8 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
         from . import states as S_
         if S_.patient_credit(f, st):
             return none         # #676: the patient's money goes back to the patient; no payer is asked for anything
+        if st.get("goes_back") and not any(x[0] for x in st["goes_back"]):
+            return none         # several insurers hold the money and none is known to have paid too much: nobody to write to yet
         return out("overpayment_refund", "Money is owed back to the payer.")
     if route == "call":
         first = _first_level(conn, f, st)

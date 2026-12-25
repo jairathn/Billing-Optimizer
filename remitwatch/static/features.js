@@ -55,7 +55,7 @@ async function refreshHeader(){
 }
 
 // ---------------------------------------------------------------- alerts
-const ALERT_KIND = {RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut', RATE_RISE:'Rate rise',
+const ALERT_KIND = {EVERY_DOLLAR:'Every dollar', REMITS_NEVER_CAME:'Remittances missing', RAMP:'Ramping up', RISING:'Climbing', RESUMED:'Started again', NEW_BEHAVIOR:'New behavior', PROVIDER_TARGETED:'One provider singled out', RATE_CUT:'Rate cut', RATE_RISE:'Rate rise',
   NEW_PLAN:'New plan', NEW_REASON_CODE:'New reason code', DEADLINE:'Deadlines', STALE_FEED:'Feed stopped', SWING:'Big change in one run'};
 async function alertsTab(v){
   const show = state.filt.alertShow || 'active';
@@ -67,6 +67,7 @@ async function alertsTab(v){
     ${res.items.map(alertCard).join('') || '<div class="muted">Nothing to show.</div>'}</div>`;
   v.querySelector('#alShow').onchange = e => { state.filt.alertShow = e.target.value; render(); };
   v.querySelectorAll('[data-ack]').forEach(b => b.onclick = async () => { await post('/api/alerts/'+b.dataset.ack+'/ack'); await refreshHeader(); render(); });
+  v.querySelectorAll('[data-see-every]').forEach(b => b.onclick = () => { state.resultsOpen = 'every'; state.tab = 'results'; location.hash = 'results'; render(); });
   v.querySelectorAll('[data-see]').forEach(b => b.onclick = () => { const a = res.items.find(x=>x.alert_id===b.dataset.see); seeAlert(a); });
 }
 function alertCard(a){
@@ -81,11 +82,11 @@ function alertCard(a){
   if(d.by_payer) facts.push(d.by_payer.slice(0,8).map(p=>`${esc(p.payer_group)} ${p.n} / ${money(p.cents)}`).join('; '));
   if(d.note) facts.push(d.note);
   if(a.kind==='SWING'){ if(d.action) facts.push(d.action); if(Array.isArray(d.lines)) facts.push(...d.lines); }
-  const can = a.family && a.family!=='feed' && a.family!=='rate' && a.family!=='reason_code' && a.family!=='swing';
+  const can = a.family && a.family!=='feed' && a.family!=='rate' && a.family!=='reason_code' && a.family!=='swing' && a.family!=='remits' && a.family!=='every_dollar';
   return `<div class="alert ${a.status}"><div class="row1"><span class="chip sev-${a.severity}">${a.severity}</span><span class="chip">${ALERT_KIND[a.kind]||a.kind}</span>
     <span class="muted small">first seen ${typeof practiceDate === 'function' ? practiceDate(a.first_seen) : String(a.first_seen).slice(0,10)} · last checked ${typeof practiceDate === 'function' ? practiceDate(a.last_seen) : String(a.last_seen).slice(0,10)}${a.status==='acknowledged'?' · acknowledged':''}${a.status==='cleared'?' · cleared':''}</span></div>
     <div class="ttl">${esc(a.title)}</div>${facts.length?`<div class="small muted">${facts.map(esc).join(' · ')}</div>`:''}
-    <div class="actions" style="margin-top:6px">${can?`<button data-see="${a.alert_id}">See the lines</button>`:''}${a.status==='new'?`<button data-ack="${a.alert_id}">Acknowledge</button>`:''}</div></div>`;
+    <div class="actions" style="margin-top:6px">${can?`<button data-see="${a.alert_id}">See the lines</button>`:''}${a.kind==='EVERY_DOLLAR'?'<button data-see-every="1">See it in Results</button>':''}${a.status==='new'?`<button data-ack="${a.alert_id}">Acknowledge</button>`:''}</div></div>`;
 }
 function seeAlert(a){
   if(a.kind==='DEADLINE') return goWork({deadline:'month', sort:'deadline'});
@@ -562,15 +563,16 @@ function paidCents(typed, charge, zeroOk){
   return {cents};
 }
 // The items whose Paid can carry $0.00, as the site decides it (api._zero_paid_ok, review people-3): a payment EMA never
-// posted, a credit that is only a takeback EMA never posted, a line the run found paid before the item was listed (its next
+// posted, money paid too much (a credit, a payment made twice), a line the run found paid before the item was listed (its next
 // step says to close it as Paid with $0.00 recovered), or a line whose state shows a payment that settles it. A payment
 // that came after the item was listed is typed: it is what was recovered.
-const PAID_ZERO_BLOCKS = new Set(['post', 'credit', 'paid']), PAID_ZERO_RULES = new Set(['post_payment', 'credit_unposted_takeback']);
+const PAID_ZERO_BLOCKS = new Set(['post', 'credit', 'paid']), PAID_ZERO_RULES = new Set(['post_payment', 'credit_unposted_takeback', 'credit_posting_gap',
+  'credit_refund', 'overpaid_refund', 'possible_overpayment', 'patient_side_credit', 'patient_paid_co']);
 const PAID_RECOVERED = new Set(['paid_later_ema', 'paid_later_835', 'rebilled_paid', 'forwarded_paid', 'second_payer_paid', 'claim_paid_in_ema',
   'paid_on_corrected_claim']);
 function paidZeroOk(f, x){
   f = f || {};
-  if(PAID_ZERO_BLOCKS.has(f.appeal_block) || PAID_ZERO_RULES.has(f.state_rule)) return true;
+  if(PAID_ZERO_BLOCKS.has(f.appeal_block) || PAID_ZERO_RULES.has(f.state_rule) || f.signal === 'CREDIT_BALANCE') return true;
   if(f.signal === 'REMIT_NOT_POSTED' && f.appeal_block !== 'call' && !((f.evidence || {}).informational)) return true;
   const proof = (((x || {}).explain || {}).state || {}).proof;
   return !!(proof && proof.rule && proof.rule !== 'moved_to_patient_open' && !(PAID_RECOVERED.has(proof.rule) && (proof.cents || 0) > 0));

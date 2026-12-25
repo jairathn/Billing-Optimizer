@@ -567,8 +567,8 @@ ORDINARY = (
 @pytest.fixture(scope="module")
 def every_table(tmp_path_factory):
     """The invented patients' store with every table a run makes, among them all that Ask may not read."""
-    from remitwatch import (actions, activity, archive, contracts, ema_reports, hindsight, insurer_map, insurer_names, link, mistakes, notes, ratebook, repair, results,
-                            runlog, selfcheck, uploads, x12_837)
+    from remitwatch import (actions, activity, archive, claim_verdicts, contracts, ema_reports, every_dollar_report, hindsight, insurer_map, insurer_names, link, mistakes,
+                            notes, ratebook, repair, results, runlog, selfcheck, uploads, x12_837)
     tmp = tmp_path_factory.mktemp("every")
     patient_store(tmp)
     db = str(tmp / "s.sqlite")
@@ -576,7 +576,8 @@ def every_table(tmp_path_factory):
     for ensure in (x12_837.ensure_schema, ema_reports.ensure_schema, actions.ensure_hide_rules, actions.ensure_fax_tables, results.ensure_schema,
                    insurer_map.ensure_schema, uploads.ensure_schema, notes.ensure_packets, archive.ensure_schema, ratebook.ensure_schema,
                    repair.ensure_schema, runlog.ensure_schema, selfcheck.ensure_tables, activity.ensure_schema, hindsight.ensure_schema,
-                   mistakes.ensure_schema, contracts.ensure_schema, insurer_names.ensure_schema, lambda c: c.executescript(link.DDL)):
+                   mistakes.ensure_schema, contracts.ensure_schema, insurer_names.ensure_schema, every_dollar_report.ensure_schema, lambda c: c.executescript(link.DDL),
+                   lambda c: [c.execute(x) for x in claim_verdicts.DDL]):
         ensure(c)
     c.commit()
     c.close()
@@ -871,7 +872,8 @@ def test_every_name_the_schemas_words_give_can_be_read(every_table, tmp_path):
     """The words of a table name its columns, and a query is written from them: `units` for lines.paid_units cost a trial's question a failed
     query. Each name with an underscore is a column of that table, another table, or one of the values listed here."""
     from remitwatch import ask_query, cloud
-    values = {"findings": {"work_now", "cant_check"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"}}
+    values = {"findings": {"work_now", "cant_check"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"},
+              "every_dollar_lines": {"no_answer"}}
     served, have = str(tmp_path / "served.sqlite"), {}
     cloud.empty_serving(served)
     for path in (every_table, served):          # (between them, every table there is)

@@ -117,6 +117,7 @@ def test_once_emas_report_reaches_that_day_the_share_is_work_as_before(w):
     verdict, action, steps, _title, _why = said(w, "2026-06-10")
     assert action.startswith("Look in EMA for TEST MEDIGAP LIFE's payment") and "only when there is none" in action, action
     assert "EMA's report of Jun 5, 2026 holds none" in steps + verdict, (steps, verdict)
+    assert "Bill the patient only when TEST MEDIGAP LIFE says it did not cover the patient that day, or that its plan leaves the coinsurance" in steps, steps
 
 
 def test_a_payer_whose_payments_come_with_remittances_is_asked_as_before(w):
@@ -246,13 +247,13 @@ def test_a_claim_sent_to_the_second_payer_after_its_zero_waits_as_before(w):
 
 
 # ============================================================ 4: a supplement that does not cover the deductible
-def other_bill(w, *, patient_paid_it=True, second_pays=20, year=2026, member="MEMBER000001"):
+def other_bill(w, *, patient_paid_it=True, second_pays=20, year=2026, member="MEMBER000001", payer=None):
     """The same patient's visit of Jan 12: Medicare put $100 on the deductible (99213) and left $20 coinsurance on a 17110; the
     supplement paid `second_pays` of it on paper, and the patient the deductible."""
     svc = D(year, 1, 12)
     lines = [(svc.isoformat(), "99213", 150, 0, [("CO", "45", 50), ("PR", "1", 100)], {"allowed_cents": 10000}),
              (svc.isoformat(), "17110", 200, 80, [("CO", "45", 100), ("PR", "2", 20)], {"allowed_cents": 10000})]
-    remit(w.s, trace=F.check_no(309), paid_on=f"{year}-02-02", payer=MED835, status="19",
+    remit(w.s, trace=F.check_no(309), paid_on=f"{year}-02-02", payer=payer or MED835, status="19",
           claims=[{"pcn": F.claim_id(9), "last": "SAMPLE", "first": "DELTA", "member": member, "crossover": SUP, "lines": lines}])
     kk = dict(second=SUP, primary=P["medicare"], payer=P["medicare"], svc=svc, posted=D(year, 2, 4), check=F.check_no(309))
     rows = ema_claim(9, paid=0, co45=50, **kk) + ema_claim(9, paid=80, co45=100, cpt="17110", amount=200, **kk)
@@ -279,10 +280,32 @@ def test_a_deductible_the_plan_left_on_another_bill_is_the_patients(w):
     assert json.loads(item(w)["evidence"])["second_deductible"]["deductible_cents"] == 10000
 
 
-@pytest.mark.parametrize("how", ["pays it", "pays nothing", "last year", "another member"])
+@pytest.mark.parametrize("other", [dict(payer="KY MEDICARE TEST"), dict(second_pays=15)], ids=["another Medicare contractor", "a part of the coinsurance"])
+def test_the_other_bill_speaks_whichever_contractor_paid_it_and_whatever_part_of_the_coinsurance_came(w, other):
+    """Medicare's yearly deductible is one, whichever state's contractor read the bill; and a plan that paid most of the coinsurance and left the
+    deductible, which the patient paid, covers none (two rows of the second read of 24 Dec 2026)."""
+    w.load(other_bill(w, **other) + deductible_claim(w) + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    assert state(w) == ("work_now", "second_skips_deductible", 9000), (w.snb(), w.wiring())
+
+
+def test_of_a_mixed_share_the_deductible_is_the_patients_and_the_rest_is_asked_for(w):
+    """A line that is part deductible, part coinsurance, at a plan that covers no deductible: one page asked the plan for both."""
+    mixed = [(S, "99213", 150, 40, [("CO", "45", 60), ("PR", "1", 40), ("PR", "2", 10)], {"allowed_cents": 9000})]
+    medicare_crossed(w, 8, lines=mixed)
+    w.load(other_bill(w) + ema_claim(8, second=SUP, primary=P["medicare"], payer=P["medicare"], paid=40, co45=60) + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    assert state(w) == ("work_now", "open", 5000), (w.snb(), w.wiring())
+    _verdict, _action, steps, _title, _why = said(w, "2026-07-10")
+    assert "The deductible in it ($40.00) is the patient's: on this patient's bill of Jan 12, 2026" in steps, steps
+    assert "Bill the patient that part, and ask TEST MEDIGAP LIFE for the other $10.00." in steps, steps
+
+
+@pytest.mark.parametrize("how", ["pays it", "pays nothing", "pays a part and nobody the rest", "last year", "another member"])
 def test_a_deductible_is_asked_of_the_plan_where_its_record_does_not_say_so(w, how):
     """The other bill shows the plan paid the deductible too, or nothing at all; or it is last year's, or another patient's."""
-    rows = other_bill(w, second_pays={"pays it": 120, "pays nothing": 0}.get(how, 20), year=2025 if how == "last year" else 2026,
+    part = how == "pays a part and nobody the rest"
+    rows = other_bill(w, second_pays={"pays it": 120, "pays nothing": 0}.get(how, 15 if part else 20), patient_paid_it=not part, year=2025 if how == "last year" else 2026,
                       member="MEMBER000099" if how == "another member" else "MEMBER000001") + deductible_claim(w)
     w.load(rows + [late(D(2026, 7, 8))])
     w.run("2026-07-10")
@@ -318,6 +341,7 @@ def test_a_second_payer_that_answered_the_first_refusal_gets_the_new_remittance(
     w.load(ema_medicare(8, posted=D(2026, 5, 3)) + [on_paper(8, 0, posted=D(2026, 3, 30)), late(D(2026, 7, 8))])
     w.run("2026-07-10")
     assert state(w) == ("work_now", "second_needs_new_answer", 1800), w.snb()
+    assert " answered before this payment came" in item(w)["title"] and "never billed" not in item(w)["title"], item(w)["title"]
     verdict, action, steps, _title, why = said(w, "2026-07-10")
     assert "answered before Medicare" in why and "Send TEST MEDIGAP LIFE Medicare" in why and "new remittance" in why, why
     assert "never billed" not in verdict + action and "new remittance" in action and "May 1, 2026" in steps, (verdict, action, steps)
@@ -428,6 +452,7 @@ def test_a_second_claim_ema_lists_and_no_file_holds_is_checked_then_billed(w):
     listed_in_ema(w)
     w.run("2026-07-10")
     assert state(w) == ("work_now", "second_claim_not_seen", 1800), w.snb()
+    assert item(w)["title"].endswith(": EMA lists a claim to it, and no claim file shows that it was sent"), item(w)["title"]
     verdict, action, steps, _title, why = said(w, "2026-07-10")
     assert "no claim file shows it was sent" in why and "if it did not, bill TEST MEDIGAP LIFE with Medicare" in why, why
     assert "Ask TEST MEDIGAP LIFE whether it has the claim" in action and "look at its submission history" in steps, (action, steps)
@@ -599,7 +624,8 @@ def test_a_share_paid_then_taken_back_as_a_duplicate_is_asked_back(w, code):
     assert state_ == ("work_now", "open", 1800), state_
     assert "paid $18.00 of this share on Apr 20, 2026, took it back on May 20, 2026" in why, why
     assert "which claim its duplicate refusal points to" in action and "restore the $18.00" in action, action
-    assert "may have forwarded the claim itself too" in steps, steps
+    # Medicare's remittance names the plan it sent the claim on to, and the day: the other copy, by name
+    assert f"sent the claim on itself, to {SEC} on " in steps and "may have forwarded" not in steps, steps
     assert "keep billing G2211" not in action + steps + verdict and "modifier 25" not in action + steps, (action, steps)
 
 
@@ -615,14 +641,46 @@ def test_a_duplicate_refusal_of_a_share_ema_holds_on_the_patient_is_the_patients
     assert (f["work_state"], f["state_rule"]) == ("done", "patient_billed_in_ema"), (f["work_state"], f["state_rule"], f["state_basis"])
 
 
-def test_a_plain_duplicate_refusal_is_asked_for_the_first_payment_as_before(w):
-    first_payer(w, 8, payer=MED835, lines=PAID)
+@pytest.mark.parametrize("forwarded", [None, "2026-04-02", "2026-06-01"])
+def test_a_plain_duplicate_refusal_is_asked_for_the_first_payment_as_before(w, forwarded):
+    """Where Medicare's own remittance says that it sent the claim on, the steps name that copy, its plan and its day; a copy sent on after the
+    refusal is not what the refusal points to."""
+    first_payer(w, 8, payer=MED835, lines=PAID, **({"status": "19", "crossover": SEC, "paid_on": forwarded} if forwarded else {}))
     second_835(w, 3, "2026-05-20", AGAIN)
     w.load(in_ema(posted=D(2026, 4, 3)))
     w.run("2026-07-10")
-    state_, why, action, _steps, _verdict = refusal(w)
+    if forwarded == "2026-06-01":
+        assert not w.items("signal = 'DENIED_DUPLICATE_UNPAID' AND work_state = 'work_now'") or "sent the claim on itself" not in refusal(w)[3]
+        return
+    state_, why, action, steps, _verdict = refusal(w)
     assert state_ == ("work_now", "open", 1800) and "Not a duplicate" not in why, (state_, why)
     assert "find the first payment this denial points to" in action, action
+    assert (f"sent the claim on itself, to {SEC} on Apr 2, 2026: that copy is most likely the one" in steps) is bool(forwarded), steps
+
+
+@pytest.mark.parametrize("change,named", [
+    ({}, True), ({"date": "2026-05-20"}, False), ({"date": "2026-06-01"}, False), ({"status": "22"}, False), ({"payer": SEC}, False), ({"crossover": None}, False)],
+    ids=["sent on before", "on the day of the refusal", "after it", "that answer was taken back", "the second payer's own answer", "not sent on"])
+def test_the_other_copy_is_the_one_the_first_payer_sent_on_before_the_refusal(change, named):
+    rows = [{"crossover": "INVENTED PLAN", "status": "19", "date": "2026-04-02", "payer": MED835, "cfi": "MB", **change}]
+    f = {"payer_group": states.row_group({"payer": SEC, "cfi": "CI"})[0], "payment_date": "2026-05-20"}
+    said = sp.forwarded_copy({"item": f, "r835": {"rows": rows}})
+    assert bool(said) is named, said
+    assert not named or "to INVENTED PLAN on Apr 2, 2026" in said, said
+
+
+@pytest.mark.parametrize("change,split", [
+    ({}, True), ({"shortfall_cents": 3000}, False), ({"remark": "N781"}, False), ({"kind": "medicaid"}, False), ({"known": False}, False)],
+    ids=["both parts are open", "a part of it is paid", "a Qualified Medicare Beneficiary", "a Medicaid plan is second", "nothing shows what the plan leaves"])
+def test_the_deductible_in_a_share_is_the_patients_only_where_nothing_forbids_it(change, split):
+    """A share of $40.00 deductible and $10.00 coinsurance at a plan that left the deductible to the patient on another bill of the year."""
+    other = {"svc": "2026-01-12", "on": "2026-02-02", "deductible_cents": 10000, "coinsurance_cents": 2000, "patient_paid": True}
+    f = {"line_key": "L1", "shortfall_cents": change.get("shortfall_cents", 5000), "payer_group": "Medicare",
+         "evidence": json.dumps({"second_payer_kind": change.get("kind", "supplement"), **({"second_deductible": other} if change.get("known", True) else {})})}
+    row = {"line_key": "L1", "adj": [("CO", "45", 6000), ("PR", "1", 4000), ("PR", "2", 1000)], "rmk": change.get("remark"), "crmk": None}
+    said = sp.deductible_part({"item": f, "r835": {"rows": [row]}}, "INVENTED PLAN")
+    assert bool(said) is split, said
+    assert not split or ("The deductible in it ($40.00) is the patient's" in said[0] and "ask INVENTED PLAN for the other $10.00." in said[0]), said
 
 
 # ============================================================ 10: what the first payer paid does not pay the second payer's share
@@ -845,6 +903,20 @@ def test_an_adjustment_that_leaves_the_whole_share_open_is_no_work_on_it(w):
     for today in ("2026-06-10", "2026-07-10"):
         w.run(today)
         assert state(w) == ("work_now", "open", 1800), (today, w.snb())
+
+
+@pytest.mark.parametrize("rule,end", [("second_claim_not_seen", ": EMA lists a claim to it, and no claim file shows that it was sent"),
+                                      ("second_answered_zero", " answered with $0: read its reason in EMA"),
+                                      ("second_left_this_line", " answered the claim and paid nothing on this line"),
+                                      ("second_needs_new_answer", " answered before this payment came"), ("open", None)])
+def test_a_title_never_says_never_billed_above_a_claim_or_an_answer_on_file(rule, end):
+    from remitwatch import second_payer
+    f = {"signal": "SECONDARY_NOT_BILLED", "title": "99213: Medicare paid and left $18.00 (coinsurance); HUMANA is on file and was never billed; EMA wrote "
+                                                    "the share off"}
+    want = end and f"99213: Medicare paid and left $18.00 (coinsurance); HUMANA{end}; EMA wrote the share off"
+    assert second_payer.titled(f, {"rule": rule}) == want
+    assert second_payer.titled(dict(f, signal="NO_ANSWER"), {"rule": rule}) is None
+    assert second_payer.titled(dict(f, title="99213: crossed over to HUMANA, nothing paid by it yet"), {"rule": rule}) is None
 
 
 # ============================================================ 31: a second payer that always leaves the share to the patient

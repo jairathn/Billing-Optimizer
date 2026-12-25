@@ -1031,6 +1031,16 @@ def _before(x: Ans, a: Ans) -> bool:
     return (x.paid_on or "") < (a.paid_on or "")
 
 
+def _another_services(a: Ans, arch: Archive) -> Ans | None:
+    """The answer of ANOTHER service this payment gives back, or None: the payer had answered 11103 as 11102, reversed that answer
+    and paid it again under 11102 in the same remittance, and no longer says that 11103 was billed. Its code, charge and payment
+    are the reversed answer's, so it is no second payment of the 11102 billed beside it."""
+    gone = arch.cancelled()
+    return next((c for c in (arch.lines.get(k) for k, r in gone.items() if r.txn == a.txn)
+                 if c is not None and c.line_key != a.line_key and (c.bill, c.dos, c.code, c.charge, c.paid) == (a.bill, a.dos, a.code, a.charge, a.paid)
+                 and c.billed_code != a.billed_code and _same_payer(c, a)), None)
+
+
 # ------------------------------------------------------------------------------------- 1. the same payer paid before
 def _restates(x: Ans, pays: Sequence[Ans]) -> Ans | None:
     """The earlier standing payment a B13 restatement piece repeats (its amount within $1 or 3%), if the archive has it."""
@@ -1289,6 +1299,8 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
             # dollars already leave out (what it denied, never more than the service brings less what was paid), not a
             # second payment of it
             continue
+        if (f.get("paid_cents") or 0) > 0 and _another_services(a, arch):
+            continue            # it pays another service again, which the payer answered under this code: no second payment
         ans = arch.answers_of(a)
         gm = _groups(a)
         same = [x for x in ans if x.line_key != a.line_key and _same_payer(x, a) and x.status != REVERSAL_STATUS]
@@ -3017,7 +3029,7 @@ def hide_key(rule: Mapping) -> str:
 ANY_PAYER = "*"
 OWED_BACK_SIGNALS = frozenset({"CREDIT_BALANCE", "REMIT_NOT_POSTED"})
 OWED_BACK_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "credit_posting_gap", "possible_overpayment", "post_payment",
-                             "patient_paid_co"})
+                             "patient_paid_co", "overpaid_wait", "overpaid_refund", "patient_side_credit", "insurer_has_to_ask"})
 # an item about one code that names it nowhere else (a payer's G2211 denials, counted per year)
 SIGNAL_CODES = {"G2211_DENIED": "G2211"}
 _CODE_SHAPE = re.compile(r"[A-Z0-9]{3,7}")

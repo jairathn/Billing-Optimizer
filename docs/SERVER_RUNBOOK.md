@@ -69,8 +69,8 @@ The same as on Vercel, wherever Vercel has them:
   group RemitWatch knows, as JSON (`{"the name in EMA": "the payer group"}`), for a payer EMA names in a way RemitWatch
   does not match to that payer's remittances. Unset, RemitWatch's own payer rules decide. The names are the practice's
   own: never in the repository.
-- `REMITWATCH_BULK_APPEAL`: leave it unset. Faxing many appeals at once stays off until RemitWatch reads EMA's payments;
-  one appeal a person opens and checks still goes.
+- `REMITWATCH_BULK_APPEAL`: leave it unset. Faxing many appeals at once stays off until the owner turns it on, once the list
+  measures at least 98% right and the letters have been checked; one appeal a person opens and checks still goes.
 - `REMITWATCH_SERVER_SITE`: Vercel only, leave it out here. The server's store holds every claim, so Find a claim needs no
   other site to point to.
 

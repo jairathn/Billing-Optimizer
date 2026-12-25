@@ -57,18 +57,17 @@ def test_a1_a_takeback_on_a_remittance_delivered_twice_is_one_takeback(world, tm
 
 def test_a1_a_takeback_the_payer_gave_back_is_no_takeback_when_its_check_came_twice(world, tmp_path):
     """The control test_a_control_a_takeback_the_payer_gave_back_is_no_takeback (the supplement took its $138.59 back and
-    gave it back on a later check: nothing is taken back, so EMA's $138.59 credit is the supplement's double payment, a
-    refund to decide), with the takeback's check delivered twice. The 835s still net to nothing taken back: the item stays
-    a refund to decide. On the merge the hidden copy's PLB counts again (+$138.59 twice, -$138.59 once): the credit reads
-    as a takeback EMA never posted, 'nothing is owed back', and a person told to post a $138.59 takeback would erase a
-    refund the practice owes."""
+    gave it back on a later check: nothing is taken back, so EMA's $138.59 credit is the supplement's double payment, its own
+    to ask for), with the takeback's check delivered twice. The 835s still net to nothing taken back: the item stays the
+    supplement's money. On the merge the hidden copy's PLB counts again (+$138.59 twice, -$138.59 once): the credit reads
+    as a takeback EMA never posted, and a person told to post a $138.59 takeback would erase money EMA rightly holds."""
     store, lg = world
     _cid, link = a_world(store, lg, tmp_path, n=42, supp_returned=True)
     _supp_check_again(store, 42)
     run(store, TODAY_A)
     r = credit_of(store, link)
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
-    assert not state_now(store, r, TODAY_A).get("takeback")
+    assert (r["work_state"], r["state_rule"]) == ("done", "insurer_has_to_ask"), (r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 13859 and not state_now(store, r, TODAY_A).get("takeback"), r["shortfall_cents"]
 
 
 # ===================================================== P5: the share a reversed answer put on the patient, three edges

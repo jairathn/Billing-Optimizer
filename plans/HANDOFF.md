@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 24 Dec 2026, 23:00 UTC (the "Now" block: the worklist after a read of every claim on it).
+Last updated: 25 Dec 2026, 03:10 UTC (the "Now" block: every dollar accounted for, and overpayments off the billers' list).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,63 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (24 Dec 2026, 23:00 UTC, session on `claude/epic-davinci-imb6tj`): the worklist after a read of every claim on it
+### Now (25 Dec 2026, 03:10 UTC, session on `claude/epic-davinci-imb6tj`): every dollar accounted for, and overpayments off the billers' list
+
+**Start here.** The owner, 24 Dec: "Where's the check to account for every dollar? Shouldn't the software be self sustaining?" And billers are to see only the money the
+practice is owed, not what payers paid too much. This release is both, on top of the evening's first one (the worklist after a read of every claim, below), with the rest
+of what that read asked for. /api/health says which commit the server runs. The next session reads this block and the one below it.
+
+**The check that accounts for every dollar** (`every_dollar.py`, `every_dollar_report.py`, `claim_verdicts.py`, `missing_remits.py`; Results tab, "Every dollar on your
+remittances"). After each analysis the server goes over every service on every remittance, and every claim that was sent, by rules alone. Each charge ends in named places
+that add up to the cent; each dollar that still needs somebody is on the list, decided, explained by the rows on file, past its last day, or shown as "nobody is working
+it" with the payer, the reason, what to do and a list a biller can download. `missing_remits.py` names the payers and weeks whose remittances look to be missing, and says of their
+claims how many EMA answers, how many are on the worklist, and the dollars of those nothing shows an answer to.
+On the copy of 24 Dec: 296,187 services on 34,766 checks. 21 checks do not add up by themselves ($740.19), and the page says so. Nobody is working 1,106 services worth $36,196.08 at the payers' usual prices, and 250 more with no usual price on file ($26,609.63 charged); $7,162.43 of it is paid already and only has to be posted in EMA. 2,875 claims have no remittance because the files of some days or weeks never came: EMA answers 2,806 of them, 50 are on the worklist, and nothing shows an answer to 19 ($4,190.70).
+
+**Overpayments** (`refunds.py`). They left the billers' list and every figure of money to get. A commercial plan's or a supplement's own overpayment is that insurer's to ask
+for: it is done, with nothing to send, and counts in one total on the Data tab ("Money paid too much"). Medicare's and Medicaid's goes back within 60 days
+(42 U.S.C. 1320a-7k(d)), and Medicare Advantage's, TRICARE's, the VA's and the patients' own money has no day by that law: these are a short list of their own, for whoever
+sends refunds. A credit that is only a posting to fix in EMA is a third list. **A refund never asks for more than was really paid too much** (`once.really_overpaid`):
+EMA's credit also holds what EMA posted wrong (a write-off posted twice, a payment of another claim), and that was asked back as an insurer's or a patient's money. The
+first payer's newest answer says what the claim was owed; what the insurers and the patient paid beyond it is the most that goes back, and the rest is a posting to fix, with
+its step. The second insurer's own answer says what it owed and what it left the patient (`once._shares`): what it paid beyond that is its own to ask for, and no patient is
+paid back what they rightly paid. Where the two answers disagree on the patient's part (a second plan that allows more than the first, or pays as if it were first), the first
+plan's price decides, the refund stays for a person, and the page says to ask the second insurer first. On the same copy: 96 refunds to send back ($6,619), 64 credits to fix in EMA ($18,506), and 161 overpayments the insurers have to ask for ($12,134).
+
+**The worklist, the rest of the read:**
+- One last day on a page: the step, the day beside it and the sentence above it name the same one (`story._one_day`, `_verdict_window`). A corrected claim's usual 90 days and the
+  dispute's own later day may both be named, each as what it is.
+- Six more kinds of row leave the list, each with its proof (`settled.py`, `second_payer.py`, `once.py`), and a claim resent and rejected again before the payer is worked.
+- An unanswered claim says where it was sent and to whom.
+- The "big change in one run" note after a release says there is nothing to check when no file was read, and folds its lines away. The top bar stays on one line.
+- EMA's Production report judges payments nobody posted only while it is at most 14 days old. What it listed before stays on record and is judged by today's rules
+  (`detect._carry_unposted`), and so is every item the self-check keeps (`detect._restate_kept`): before, those kept the words an older release had given them.
+On the same copy, against the hand read: none of the first 20 rows is wrong; 5 of the first 200 are ($144.30); 45 of the whole list's 2,507 money rows are ($2,666.07; 252 rows, $9,639, before the read). No row that belongs on the list was lost.
+
+Detection's rules are 2.18 and the weekly check's 10, so the first analysis after the release reads every claim again (about 11 minutes, and the check of every dollar about one more).
+
+**Checks:** the whole suite (34,883 tests) in the four environments on GitHub's machines, on the code of this release (after it came only this
+file and tests: nine more for the refund rule, run in all four environments here). 3.13, 3.12 and the pinned libraries gave the same: 34,832 passed, 50 skipped, one
+expected failure, none failed. On 3.11 with SQLite 3.40.0 the tests that make a store image cannot run, because that build has no `Connection.serialize`: 434 stop at that call,
+each one's own failure read, and no other test fails. The refund rule was broken on purpose in 36 ways: the 14 no test noticed at first have their tests now. The six
+page checks (node), the page widths in a browser, and the panel and the note on the private copy: nothing wrong. A whole analysis on the private copy, AI off: no failed step, nothing
+held, and the billers' list is the same rows in the same order as before the refund rule. Every credit it changed was worked out by hand from its remittances. The docs
+tests and the privacy scans on the release tree: clean.
+
+**Known and left, in the order they matter** (next to the lists below):
+1. Of the claims read by hand, 45 rows ($2,666) that should not be listed still are, some of them a matter of judgement: the second insurer's remittance that carries the first one's result (OA-23), a strap over the day's surgical
+   wound with no diagnosis on file, a visit before a planned surgery where only EMA holds the refusal, and single cases.
+2. A course of radiation refused day by day, or several unanswered claims at one plan, is still one row a day: one request or one call could carry them all.
+3. A refusal only EMA holds counts its last day from the claim's send, not from the day EMA posted the refusal.
+4. A supplement known by name whose remittance does not say what kind of plan it is stays on the refunds list as a plan "not known" (four, about $68): refunds.plan_of. On a
+   posting to fix, the step does not yet name EMA's charge when it is less than the claim billed.
+5. `detect.ON_PATIENT_RATE` (off): it would hold a line put wholly on the patient's deductible to the plan's price. It needs the owner's yes.
+6. A later answer of the same insurer as SECOND payer that puts the share on the patient should answer its interim OA-133; a CS adjustment above zero that names the claim is
+   not read as a takeback.
+
+**The owner's part:** as below (missing remittances, fresh EMA reports, six late-filing write-offs, fee schedules, the surgery center's own remittances, the Vercel project's deletion).
+
+### Earlier on 24 Dec (23:00 UTC, same session): the worklist after a read of every claim on it
 
 **Start here.** The owner, 24 Dec: "I want you to work every claim. All 2300." "Each by hand." And: "Are you encoding all the new patterns to look for, so this
 doesn't happen again when you're not here to check? The software should be able to find all of these." So every claim on the billers' list was read against its

@@ -57,8 +57,8 @@ def _filed_late(store):
 def test_1_a_co_denial_the_patient_paid_in_ema_is_refunded_or_appealed_never_lost_to_timely_filing(store, ledger, tmp_path):
     """Before EMA's report the item is lost to timely filing (filed_late): nothing on file settles it, and guard JLM's rule
     decides as before. EMA's report then shows the patient paid the whole $150.00 and the line closed: the payer's CO-29
-    puts the service on the practice, so the practice holds the patient's money for it. That is work (refund the patient,
-    or appeal: patient_paid_co), never a loss the scoreboard counts with the patient's money left in the account."""
+    puts the service on the practice, so the practice holds the patient's money for it. That is work on the refunds list
+    (patient_paid_co), never a loss the scoreboard counts with the patient's money left in the account."""
     _filed_late(store)
     st = TS.state(store, today="2026-07-01")
     assert (st["work_state"], st["rule"]) == ("expired", "filed_late"), st["state_basis"]
@@ -67,14 +67,14 @@ def test_1_a_co_denial_the_patient_paid_in_ema_is_refunded_or_appealed_never_los
                                       TS.patient_pay(150, posted=D(2026, 6, 20)), TS.later(posted=D(2026, 6, 25))])
     st = TS.state(store, today="2026-07-01")
     assert (st["work_state"], st["rule"]) == ("work_now", "patient_paid_co"), (st["rule"], st["state_basis"])
-    assert "$150.00" in st["state_basis"] and "refund the patient" in st["state_basis"]
+    assert "$150.00" in st["state_basis"] and "the patient is owed this back" in st["state_basis"]
 
 
 def test_1_a_post_op_visit_the_patient_paid_is_refunded_or_appealed_never_nothing_at_stake(store, ledger, tmp_path):
     """The post-op visit 99024 charged $1.50, denied CO-197: nothing at stake by its code (accepted) while nothing else is
     on file (the owner's decision of 2 Dec 2026 set no dollar floor, so the code, not the charge, decides). EMA then shows
     the patient paid the $1.50 and the line closed: a denial the payer put on the practice that the patient paid is the
-    patient's money to refund (or the denial to appeal), never accepted as nothing at stake."""
+    patient's money, never accepted as nothing at stake."""
     tk = TS.denied(store, code="99024", charge_=1.50, reason=("CO", "197"))
     TS.item(store, signal="DENIED_AUTH", procedure_code="99024", billed_code="99024", charge_cents=150, expected_cents=None,
             shortfall_cents=0, line_key=TS.line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)

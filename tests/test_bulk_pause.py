@@ -1,5 +1,5 @@
 """
-Bulk appeal faxing stays off until RemitWatch reads EMA's payments (REMITWATCH_BULK_APPEAL unset). Until then RemitWatch cannot
+Bulk appeal faxing stays off until the owner turns it on (REMITWATCH_BULK_APPEAL unset). When it was written RemitWatch could not
 tell a line paid on a check with no remittance from an unpaid one, so "Appeal everything appealable" and "Appeal by fax" on
 ticked items would fax payers about claims already paid. One appeal a person opens and checks still goes. Invented data only.
 """
@@ -19,7 +19,7 @@ def test_bulk_appeals_are_paused_by_default(site):
     c, line = site.c, site.line
     _number(c)
     a = c.get("/api/appeals/appealable").json()
-    assert a["items"] == [] and a["payers"] == [] and "paused" in a and "EMA" in a["paused"]
+    assert a["items"] == [] and a["payers"] == [] and "switched off" in a["paused"] and "98% right" in a["paused"], a["paused"]
     rate_id = site.ids["UNDERPAID_VS_OWN_RATE"]          # needs no note: it would go at once if bulk were on
     r = c.post("/api/appeals/send", json={"finding_id": rate_id, "bulk": True}, headers=XHR).json()
     assert r["status"] == "held" and r["code"] == "bulk_paused" and "Open an item" in r["reason"]

@@ -2441,20 +2441,31 @@ def _own_offset_proto(d: dict, j: dict, ev: dict, claim: dict, payer: str) -> di
 def _overpaid_proto(d: dict, j: dict, ev: dict, claim: dict, payer: str) -> dict:
     """C04: the REMIT_NOT_POSTED item of a payment whose claims EMA holds, less money they show paid too much: the same
     lines paid twice by the payer with EMA holding the other payment, or a payment a person backed out of EMA with nothing
-    left open on the claim. Its evidence ('overpaid', 'overpaid_cents', 'overpaid_on', 'overpaid_how') lets states.py hold it
-    while the payer may still take the money back, then list it as a refund to decide."""
+    left open on the claim. Its evidence ('overpaid', 'overpaid_cents', 'overpaid_on', 'overpaid_how', and the claims it is
+    on, 'overpaid_bills') lets states.py decide what is left to do by whose money it is (remitwatch.refunds; detection adds
+    'owed_to'): an insurer's own is that insurer's to ask for, Medicare's and Medicaid's goes back within 60 days, and any
+    other waits for the payer to take it back, then is a refund to decide. Its category is a credit's, 'refund': money paid
+    too much is never a payment to post, nor a takeback or a fee to dispute."""
     over, on, how = int(j["overpaid"]), j.get("overpaid_on") or d["paid_on"], list(j.get("overpaid_how") or [])
-    words = {"twice": "the payer paid the same lines twice and EMA holds the other payment",
-             "backed_out": "a person backed it out of EMA, which has nothing left open on the claim"}
-    ev = dict(ev, overpaid=True, overpaid_cents=over, overpaid_on=on, overpaid_how=how)
-    ev["steps"] = [f"Confirm in EMA why {_usd(over)} of this payment is not posted: " + "; or ".join(words[h] for h in how if h in words) + ".",
-                   f"Wait for {payer} to take it back (a takeback on a later remittance closes this), or refund it if it asks.",
-                   "If it was owed after all, post it in EMA under this payment's trace."]
+    ev = dict(ev, overpaid=True, overpaid_cents=over, overpaid_on=on, overpaid_how=how,
+              overpaid_bills=[[b, c] for b, c in sorted((j.get("overpaid_bills") or {}).items())])
+    ev["steps"] = overpaid_steps(over, how, payer)
     title = (f"Overpaid {_usd(over)} by {payer} on {d['paid_on']} ({_trace_words(d['trace'])}): "
-             + "; ".join(words[h] for h in how if h in words))
-    hint = "Money paid too much, not money to post: wait for the payer's takeback, or refund it"
-    return _proto("REMIT_NOT_POSTED", "fees", "medium", "review", title, key_parts=(d["tk"],), claim=claim, expected=over,
-                  shortfall=over, evidence=ev, source="835", hint=hint)
+             + "; ".join(OVERPAID_HOW[h] for h in how if h in OVERPAID_HOW))
+    return _proto("REMIT_NOT_POSTED", "refund", "medium", "review", title, key_parts=(d["tk"],), claim=claim, expected=over,
+                  shortfall=over, evidence=ev, source="835", hint=OVERPAID_HINT)
+
+
+OVERPAID_HOW = {"twice": "the payer paid the same lines twice and EMA holds the other payment",
+                "backed_out": "a person backed it out of EMA, which has nothing left open on the claim"}
+OVERPAID_HINT = "Money paid too much, not money to post"
+
+
+def overpaid_steps(over: int, how: list, payer: str) -> list[str]:
+    """What to do about a payment made too much, for a new item and for one an earlier release listed (detect._carry_unposted)."""
+    return [f"Confirm in EMA why {_usd(over)} of this payment is not posted: " + "; or ".join(OVERPAID_HOW[h] for h in how if h in OVERPAID_HOW) + ".",
+            f"A takeback by {payer} on a later remittance closes this.",
+            "If it was owed after all, post it in EMA under this payment's trace."]
 
 
 def _funded_twins(conn: sqlite3.Connection, diffs: list[dict]) -> set[str]:
@@ -3187,9 +3198,11 @@ def _patient_shares(conn: sqlite3.Connection, cks: Iterable[str]) -> dict[str, i
     return out
 
 
-def _overpaid(res: dict, cents: int, on: str, how: str) -> None:
-    """Count money a payment's claims show paid too much (paid twice, or backed out by a person) on its judgement."""
+def _overpaid(res: dict, cents: int, on: str, how: str, bill: str) -> None:
+    """Count money a payment's claims show paid too much (paid twice, or backed out by a person) on its judgement, and the
+    claim it is on: one payment can pay the members of several plans, and the claim says which plan's money it is."""
     res["overpaid"] += cents
+    res["overpaid_bills"][bill] = res["overpaid_bills"].get(bill, 0) + cents
     res["overpaid_on"] = max(res["overpaid_on"], str(on or "")[:10])
     if how not in res["overpaid_how"]:
         res["overpaid_how"].append(how)
@@ -3581,7 +3594,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
         lo, hi = _add(day, -ELSEWHERE_BEFORE) or "", _add(day, ELSEWHERE_AFTER) or "~"
         mine = checks_of.get(tk, set())
         res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
-               "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
+               "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "overpaid_bills": {},
+               "offset_self": 0,
                "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
                "blind": (0, 0), "beyond": 0, "untaken": {}, "seen": 0}
         here: dict[str, list] = defaultdict(list)       # bill -> what this 835 did there, and what the other 835s of its check
@@ -3904,7 +3918,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             if dup > 100:
                 # C04: the same payer paid the same lines twice and EMA holds the other payment: money the practice may owe
                 # back, dated by the later of the two payments
-                _overpaid(res, dup, max(day, twice_on), "twice")
+                _overpaid(res, dup, max(day, twice_on), "twice", b)
             # money EMA took back under the check is a person's doing only beyond what the check took back of the claim itself
             by_person = -sum(r[6] for r in rows if (r[2], r[3]) in mine and r[6] < 0) > 100 + x["took"] - sum(
                 p[3] for p in beside.get(b) or () if p[3] < 0)
@@ -3913,7 +3927,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
                 # in credit: an overpayment the practice decided not to keep, never money to post
                 over, on = _backed_out(rows, mine, kept, left, sum(bal_of.get(lk, 0) for lk in links))
                 if over:
-                    _overpaid(res, over, on, "backed_out")
+                    _overpaid(res, over, on, "backed_out", b)
                     left -= over
             if left > 100:
                 res["missing"] += left
@@ -5578,7 +5592,7 @@ def whole_check_words(ip: dict, label: str) -> str | None:
 def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, skip_claim_ids: Iterable[str] = (),
                       rate: Callable | None = None, parts: Callable | None = None, keep_skipped: bool = False,
                       unseen: bool = False, in_part: Callable | None = None, left_out: Callable | None = None,
-                      elsewhere: list | None = None) -> list[dict]:
+                      elsewhere: list | None = None, other_bill: list | None = None) -> list[dict]:
     """G8: claims no payer answered, found in Production (the A/R lists only 30 days of activity). One NO_ANSWER item per
     EMA claim when all hold: it has insurance charge rows (no product or patient-only rows); no insurance payment, $0
     answer or reason code was ever posted on it (line_answered_sql: a bare $0 row under a check, with no reason, allowed
@@ -5607,7 +5621,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
     accepted as the payer's policy: detect._in_part); by default answered_in_part itself. left_out(claims): the same for the
     lines a remittance leaves out (detect._left_out: left_out_by_835 less the codes the payer never pays). elsewhere: gets
     (claim id, EMA claim number) of each claim whose every line left out so is answered or paid on another bill of the
-    patient's, for the caller to name why its item leaves."""
+    patient's, for the caller to name why its item leaves. other_bill: gets the same of every claim left out because another
+    claim of the patient's answers or pays its services."""
     _prepare(conn)
     fr = freshness(conn, today)
     t = fr["today"]
@@ -5742,9 +5757,13 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
             if not lines[lk]:
                 if elsewhere is not None:
                     elsewhere.append((cid_of.get(lk), lk))
+                if other_bill is not None:
+                    other_bill.append((cid_of.get(lk), lk))
                 continue
         ls = lines[lk]
         if any(on_835(ln) for ln in ls) or (ls and all(paid_there(ln) for ln in ls)):
+            if other_bill is not None:
+                other_bill.append((cid_of.get(lk), lk))
             continue
         cid = cid_of.get(lk)
         held = bool(cid and cid in skip)

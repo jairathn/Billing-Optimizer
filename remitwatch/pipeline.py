@@ -1024,6 +1024,21 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
             if audit and not audit.get("skipped"):
                 out["self_audit"] = sc.audit_figures(audit)
                 ran.append("audit")
+        # every dollar on the remittances in one place (every_dollar): what no item holds and nothing explains, kept with the
+        # week's figures; and the remittances that never came. Each is a step of its own that can never stop the cycle. The
+        # pass takes under a minute on 300,000 services: put off with the self-audit under pressure
+        from . import every_dollar_report, missing_remits
+        if "audit" not in plan["skip"] and every_dollar_report.due(store.conn, today, "detect" in out):
+            heartbeat(store.conn, token)
+            with rl.step("every_dollar"):
+                every = _ema_step(out, "every_dollar", every_dollar_report.refresh, store.conn, today=today, run_id=rl.run_id)
+            if every:
+                out["every_dollar"] = every_dollar_report.for_log(every)
+                rl.set("every_dollar", out["every_dollar"])
+            heartbeat(store.conn, token)
+        never = _ema_step(out, "missing_remits", missing_remits.refresh, store.conn, today)
+        if never and never.get("payers"):
+            out["missing_remits"] = {"payers": len(never["payers"]), "claims": sum(p["claims"] for p in never["payers"])}
         out["housekeeping"] = _ema_step(out, "housekeeping_error", sc.housekeeping, mode="server", db_path=db_path,
                                         conn=store.conn, archive_result=out.get("archive_compact"), uploads=False)
         store.conn.commit()

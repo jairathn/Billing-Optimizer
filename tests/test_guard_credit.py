@@ -25,10 +25,13 @@ Credit balances: the list's amount and the payer named (sweep 3, the judged list
       another balance they owe), beside what they paid against their share (the share every PR line of the 835s sets);
       no payer is asked, called or recouping, and no payer's deadline or card. A credit both overpaid splits into each
       part, refunded to whoever paid it (the payer's card asks only its part). A part within the dollar goes with the
-      other one; a payer's part a takeback EMA never posted took back leaves the credit the patient's; a credit nobody
-      is named for keeps its whole amount on the payer's card.
+      other one; a payer's part a takeback EMA never posted took back leaves the credit the patient's.
+  Since 24 Dec 2026 whose money it is decides what is done (remitwatch.refunds): an insurer's own (commercial plans and
+      supplements) is that insurer's to ask for, so nothing is sent, no card asks for it and no day runs; Medicare's,
+      Medicaid's, other government plans' and a patient's own go back. tests/test_paid_too_much.py holds those rules; the
+      cards and the split of a refund are held here with a Medicaid plan as the payer.
 
-Controls: Medicare's money in EMA above its own 835s keeps today's naming and clock; two other insurers holding money,
+Controls: Medicare's money in EMA above its own 835s is Medicare's only as far as that; two other insurers holding money,
 neither named alone; a supplement holding no more than the share is never named; no takeback left unposted keeps EMA's
 credit as the amount. Medicare is cleared only when its newest answers, reversals, standing payments and EMA's postings
 all agree, a reversal read by the money it takes back: one restating a line Medicare paid nothing on, or a negative line
@@ -113,76 +116,83 @@ def test_m1_m2_a_supplements_double_payment_beside_medicares_correction_names_th
     """The judged list's supplement crossovers (17 items listed at EMA's whole credit, Medicare named, Medicare's 60 days):
     Medicare's newest answer paid $480.00, its standing payments are $480.00 after the reversal, and EMA holds $480.00:
     Medicare overpaid nothing. The supplement is the one other insurer and holds $240.00 against the $120.00 share: it is
-    named. The list's amount is $100.00, EMA's $120.00 credit less the $20.00 takeback EMA never posted. No Medicare clock.
+    named, with no Medicare clock. $100.00 of it, EMA's $120.00 credit less the $20.00 takeback EMA never posted, is the
+    supplement's own to ask for (24 Dec 2026: nothing is sent); what is left to do is EMA's posting, listed at its $20.00.
     Across a year end."""
     store, lg = world
     cid = crossover_credit(store, lg, tmp_path, n=21, svc=D(2025, 12, 30))
     run(store, today="2026-11-15")
     r, ev = credit_item(store, cid)
     assert ev["credit_cents"] == 12000, ev
-    assert r["shortfall_cents"] == 10000, (r["shortfall_cents"], r["state_rule"], r["state_basis"])
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 2000, (r["shortfall_cents"], r["state_rule"], r["state_basis"])
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_unposted_takeback"), (r["state_rule"], r["state_basis"])
+    assert ev["insurer_asks"] == {"cents": 10000, "by": [[SUPP_EMA, 10000]]}, ev["insurer_asks"]
     assert ev["overpaid_by"] == SUPP_EMA, ev["overpaid_by"]       # the carrier by its name (a group of many carriers)
-    assert f"{SUPP_EMA} paid more than" in r["title"] and "KY" not in r["title"], r["title"]
+    assert r["title"].startswith("Credit of $120.00: $20.00 of it is a takeback EMA never posted ("), r["title"]
     assert (r["payer_name"], r["payer_group"], r["payer_kind"]) == (SUPP_EMA, "Medicare Supplement carriers", "supplement"), r["payer_name"]
     assert r["appeal_deadline"] is None and "60 days" not in (r["deadline_basis"] or ""), (r["appeal_deadline"], r["deadline_basis"])
     basis = r["state_basis"]
     from remitwatch import story
     store.conn.row_factory = None
-    assert f"{SUPP_EMA} paid more than it was owed" in basis and "Medicare expects" not in basis, basis
+    assert f"{SUPP_EMA} also paid $100.00 too much: nothing to send for that, it has to ask." in basis, basis
+    assert "Medicare expects" not in basis, basis
     cleared = "Medicare KY (CGS J15) paid what its 835s say it owed, and EMA holds just that ($480.00): it overpaid nothing"
     holds = f"{SUPP_EMA} holds $240.00 in EMA, against the $120.00 share Medicare KY (CGS J15) left on the patient"
     from remitwatch import states
     store.conn.row_factory = sqlite3.Row
     item = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id=?", (r["finding_id"],)).fetchone())
-    proof = [x["text"] for x in states.state_of(store.conn, item, today="2026-11-15")["evidence"] if x.get("kind") == "proof"]
-    assert proof == [cleared, holds], proof
+    rows = states.state_of(store.conn, item, today="2026-11-15")["evidence"]
+    proof = [x["text"] for x in rows if x.get("kind") == "proof"]
+    # what each insurer holds in EMA, its takebacks beside its payments; and what the supplement has to ask for
+    assert proof[0] == "EMA: Medicare KY (CGS J15) paid $480.00 on this claim", proof
+    assert proof[1] == "EMA: Medicare Supplement carriers paid $340.00 on this claim and took back $100.00", proof
+    assert [x["text"] for x in rows if x.get("kind") == "insurer_asks"] == \
+        [f"{SUPP_EMA} paid $100.00 too much: nothing to send, it has to ask for it"], rows
     store.conn.row_factory = None
-    # the drawer's verdict carries the same proof (the reason line is cut at 300 characters; the verdict is not)
+    # the drawer's verdict says the same (the reason line is cut at 300 characters; the verdict is not)
     verdict = story.explain(store.conn, r["finding_id"], today="2026-11-15")["verdict"]["sentence"]
-    assert cleared in verdict and holds in verdict, verdict
-    assert "Of it, Medicare Supplement carriers' takeback of $20.00" in basis and "was never posted in EMA" in basis, basis
-    assert "the other $100.00 was overpaid" in basis and "\u2014" not in basis and len(basis) <= 300, basis
+    assert verdict.startswith("Posting problem in EMA, not money owed back: ") and "it has to ask" in verdict, verdict
+    assert "EMA never posted Medicare Supplement carriers' takeback of $20.00" in basis and "post the takeback" in basis, basis
+    assert "\u2014" not in basis and len(basis) <= 300, basis
     # the proof: the payer cleared, by its 835s and EMA, and what the named one holds against the share
     who = ev["overpayer"]
     assert who["settled"] == {"Medicare KY (CGS J15)": 48000} and who["share_cents"] == 12000, who
     assert (who["payer"], who["kind"], who["ema_cents"]) == (SUPP_EMA, "supplement", 24000), who
     nxt = story.explain(store.conn, r["finding_id"], today="2026-11-15")["next_step"]
-    assert "Overpaid by $100.00" in nxt["action"] and f"let {SUPP_EMA} recoup" in nxt["action"], nxt["action"]
+    assert nxt["action"].startswith("Posting problem in EMA: post Medicare Supplement carriers' takeback of $20.00"), nxt["action"]
+    assert "Nothing is sent for the rest" in nxt["action"], nxt["action"]
+    assert any(s.startswith(f"Nothing to send for the $100.00 {SUPP_EMA} paid too much: it has to ask for it") for s in nxt["steps"]), nxt["steps"]
 
 
-def test_m2_control_medicare_money_in_ema_above_its_835s_keeps_todays_naming_and_clock(world, tmp_path):
-    """Control: EMA holds $80.00 more of Medicare's money than its 835s do (the corrected payment posted twice). Medicare is
-    not cleared by its 835s, so the item keeps today's naming (Medicare) and Medicare's 60 days. The list's amount is still
-    EMA's credit ($200.00) less the $20.00 takeback EMA never posted."""
+def test_m2_medicares_part_is_only_what_ema_holds_above_its_835s_and_a_takeback_never_posted_takes_it_off(world, tmp_path):
+    """EMA holds $80.00 more of Medicare's money than its 835s do (the corrected payment posted twice, the reversal never
+    posted). Medicare's 835s do not clear it, so until 24 Dec 2026 the item named Medicare for all of EMA's $200.00 credit
+    less the takebacks EMA never posted ($100.00), with Medicare's 60 days. Medicare's part is that $80.00 alone (once.credit_split),
+    and the reversal EMA never posted takes it off: Medicare is owed nothing. The other $120.00 is the supplement's double
+    payment, $20.00 of it taken back since: the supplement asks for its $100.00 itself, and what is left to do is to post
+    the two takebacks."""
     store, lg = world
     cid = crossover_credit(store, lg, tmp_path, n=22, svc=D(2026, 1, 5), ema_medicare_again=80)
     run(store, today="2026-11-15")
     r, ev = credit_item(store, cid)
-    # EMA's $200.00 credit less what EMA never posted of the takebacks: the correction check's $80.00 above its 835 (a
-    # reversal EMA never posted) and the supplement's $20.00 recoupment; each payer's part named, never under one name
-    assert ev["credit_cents"] == 20000 and r["shortfall_cents"] == 10000, (ev["credit_cents"], r["shortfall_cents"], r["state_basis"])
-    assert ev["overpaid_by"] == "Medicare KY (CGS J15)" and "overpayer" not in ev, (ev["overpaid_by"], ev.get("overpayer"))
-    assert r["appeal_deadline"] and "Medicare expects its overpayment" in r["deadline_basis"], r["deadline_basis"]
-    basis = r["state_basis"]
-    # the whole sentence would pass the reason line's 300 characters: the short one keeps the amounts and Medicare's date
-    assert "Of it, $100.00 are takebacks EMA never posted; the other $100.00 was overpaid." in basis, basis
-    from remitwatch import states
-    assert f"Medicare expects it back by {states.day(r['appeal_deadline'])}." in basis and len(basis) <= 300, basis
-    # each payer's part of the takebacks stays in the next step and the proof rows
-    from remitwatch import story
-    nxt = story.explain(store.conn, r["finding_id"], today="2026-11-15")["next_step"]
-    first = nxt["steps"][0]
-    assert first.startswith("First post takebacks of $100.00 (Medicare KY (CGS J15) $80.00, Medicare Supplement carriers $20.00) in EMA: "
-                            "EMA never posted them"), first
+    assert ev["owed_to"] == [["Medicare KY (CGS J15)", 8000, "medicare"], [SUPP_EMA, 12000, "insurer"]], ev["owed_to"]
+    assert ev["own_part"] == {"payer": "Medicare KY (CGS J15)", "ema_cents": 56000, "paid_cents": 48000, "share_cents": 12000}, ev["own_part"]
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "credit_unposted_takeback", 10000), (r["state_rule"], r["state_basis"])
+    assert ev["credit_cents"] == 20000 and ev["insurer_asks"] == {"cents": 10000, "by": [[SUPP_EMA, 10000]]}, (ev["credit_cents"], ev.get("insurer_asks"))
+    assert r["appeal_deadline"] is None and "Medicare expects" not in r["state_basis"], (r["appeal_deadline"], r["state_basis"])
+    assert ("EMA never posted takebacks of $100.00 (Medicare KY (CGS J15) $80.00, Medicare Supplement carriers $20.00): post them."
+            in r["state_basis"]), r["state_basis"]
+    assert f"{SUPP_EMA} also paid $100.00 too much: nothing to send for that, it has to ask." in r["state_basis"], r["state_basis"]
 
 
 def test_m2_controls_two_other_insurers_or_one_holding_only_the_share_are_never_named(world, tmp_path):
     """Controls: (a) a third insurer also holds money on the claim ($30.00, none of its answers on file): Medicare is
     cleared, but which of the two others paid too much the 835s cannot say: nobody is named ('check who overpaid'), and no
-    Medicare clock. (b) The supplement paid the share once ($120.00 net) and EMA's contractual is $120.00 too high, so EMA
-    shows a $120.00 credit nobody paid: Medicare is cleared, and the supplement holds no more than the share, so it is never
-    named either. On a leap day."""
+    Medicare clock. Neither is a government plan, so whichever it was has to ask for its $130.00 (24 Dec 2026), and what
+    is left to do is the $20.00 takeback EMA never posted. (b) The supplement paid the share once ($120.00 net) and EMA's
+    contractual is $120.00 too high, so EMA shows a $120.00 credit nobody paid: Medicare's money is what it owed and the
+    supplement's no more than the share: the credit is EMA's own posting to fix, nobody's money (25 Dec 2026: named
+    'nobody', no longer 'check who overpaid'). On a leap day."""
     store, lg = world
     svc = D(2024, 2, 29)
     a, rows_a, ar_a = crossover(store, n=23, svc=svc, other_paid=30)
@@ -192,24 +202,31 @@ def test_m2_controls_two_other_insurers_or_one_holding_only_the_share_are_never_
     run(store, today="2024-12-20")
     for cid in (a, b):
         r, ev = credit_item(store, cid)
-        assert ev["overpaid_by"] == "check who overpaid", (cid, ev["overpaid_by"], r["title"])
-        assert ev["overpayer"]["payer"] is None and ev["overpayer"]["settled"] == {"Medicare KY (CGS J15)": 48000}, ev["overpayer"]
-        assert "check who overpaid" in r["title"] and r["appeal_deadline"] is None, (r["title"], r["appeal_deadline"])
-        assert "Medicare expects" not in (r["state_basis"] or ""), r["state_basis"]
-    ra, _ = credit_item(store, a)
-    rb, _ = credit_item(store, b)
-    assert (ra["shortfall_cents"], rb["shortfall_cents"]) == (13000, 12000), brief([ra, rb])
+        assert r["appeal_deadline"] is None and "Medicare expects" not in (r["state_basis"] or ""), (r["appeal_deadline"], r["state_basis"])
+    ra, ea = credit_item(store, a)
+    rb, eb = credit_item(store, b)
+    assert ea["overpaid_by"] == "check who overpaid", (ea["overpaid_by"], ra["title"])
+    assert ea["overpayer"]["payer"] is None and ea["overpayer"]["settled"] == {"Medicare KY (CGS J15)": 48000}, ea["overpayer"]
+    assert eb["overpaid_by"] == "nobody" and eb["real_over"]["received_cents"] == [60000, 0] and eb["real_over"]["owed_cents"] == [48000, 12000], eb
+    one_of = f"{SUPP_EMA} or {OTHER_EMA}"
+    assert (ra["state_rule"], ra["shortfall_cents"], ea["insurer_asks"]) == \
+        ("credit_unposted_takeback", 2000, {"cents": 13000, "by": [[one_of, 13000]]}), (brief([ra]), ea.get("insurer_asks"))
+    assert f"{one_of} also paid $130.00 too much: nothing to send for that" in ra["state_basis"], ra["state_basis"]
+    assert (rb["state_rule"], rb["shortfall_cents"], eb.get("insurer_asks")) == ("credit_posting_gap", 12000, None), brief([rb])
+    assert "nobody paid too much" in rb["state_basis"] and "nothing is owed back" in rb["title"], (rb["state_basis"], rb["title"])
 
 
 def test_m1_control_a_credit_with_no_takeback_left_unposted_keeps_emas_credit_as_its_amount(world, tmp_path):
     """Control: the supplement's second recoupment was never made (nothing left unposted): the supplement is named at EMA's
-    whole credit, $120.00, the money it holds above the share. Its words never say "check who overpaid paid more"."""
+    whole credit, $120.00, the money it holds above the share, which it has to ask for itself (24 Dec 2026). Its words
+    never say "check who overpaid paid more"."""
     store, lg = world
     cid = crossover_credit(store, lg, tmp_path, n=25, svc=D(2026, 2, 2), unposted=0)
     run(store, today="2026-12-01")
     r, ev = credit_item(store, cid)
     assert ev["credit_cents"] == 12000 and r["shortfall_cents"] == 12000, (ev["credit_cents"], r["shortfall_cents"])
-    assert ev["overpaid_by"] == SUPP_EMA and r["state_rule"] == "credit_refund", (ev["overpaid_by"], r["state_rule"])
+    assert ev["overpaid_by"] == SUPP_EMA and (r["work_state"], r["state_rule"]) == ("done", "insurer_has_to_ask"), (ev["overpaid_by"], r["state_rule"])
+    assert ev["insurer_asks"]["cents"] == 12000 and r["appeal_deadline"] is None, (ev["insurer_asks"], r["appeal_deadline"])
     assert "takeback" not in r["state_basis"] and "who overpaid paid" not in r["state_basis"], r["state_basis"]
 
 
@@ -232,13 +249,13 @@ def test_m3_a_payment_taken_back_in_full_is_never_counted_as_held(world, tmp_pat
 
 
 def test_m3_control_both_payments_standing_still_owe_one_back(world, tmp_path):
-    """Control: no recoupment: both $60.00 payments stand, so the payer owes one back ($60.00), as before."""
+    """Control: no recoupment: both $60.00 payments stand, so one of them ($60.00) is the payer's to ask for."""
     store, lg = world
     cid = credit_claim(store, lg, tmp_path, n=27, svc=D(2026, 3, 9), twice=True)
     run(store, today="2026-08-01")
     r, ev = credit_item(store, cid)
     assert ev["by_835"]["payer_over_cents"] == 6000 and r["shortfall_cents"] == 6000, (ev.get("by_835"), r["shortfall_cents"])
-    assert r["state_rule"] == "credit_refund", r["state_rule"]
+    assert r["state_rule"] == "insurer_has_to_ask" and ev["insurer_asks"]["cents"] == 6000, (r["state_rule"], ev.get("insurer_asks"))
 
 
 MEDICARE_IN_EMA = "Medicare of Indiana - J8"
@@ -291,13 +308,15 @@ def test_m2_controls_medicare_is_cleared_only_when_its_answers_reversals_and_sta
     judged list, were Medicare cleared), and one of Medicare's checks fails, so today's naming and Medicare's 60 days
     stand: (a) a line of the claim Medicare never answered; (b) Medicare's answer carries a negative line of its own;
     (c) a reversal that takes back nothing; (d) Medicare's newest answer is a second payer's (status 2); (e) a reversal
-    after Medicare's newest answer; (f) Medicare paid the claim twice and both payments stand (EMA posted one): it
-    overpaid, by its own 835s."""
+    after Medicare's newest answer whose claim number is no answer's, so nothing says which one it takes back; (f) Medicare
+    paid the claim twice and both payments stand (EMA posted one): it overpaid, by its own 835s. The number tells (24 Dec
+    2026): (g) is (e) with the first answer's own number on the reversal. The second stands at the $480.00 it owed, which is
+    what EMA holds, so Medicare is cleared and the $120.00 is the supplement's to ask for."""
     store, lg = world
     svc = D(2025, 10, 6)
     supp = [(SUPP_EMA, 120), (SUPP_EMA, 120)]
     built = []
-    for n in (41, 42, 43, 44, 45, 46):
+    for n in (41, 42, 43, 44, 45, 46, 47):
         if n == 42:
             answer(store, n, svc, lines=[ln("17311", 1000, 480, SHARE, svc=svc.isoformat()),
                                          ln("17311", 0, -50, [("CO", "45", 50)], svc=svc.isoformat())])
@@ -308,22 +327,23 @@ def test_m2_controls_medicare_is_cleared_only_when_its_answers_reversals_and_sta
         if n == 43:
             answer(store, n, svc, k=2, status="22", paid=0, after=60, icn=f"AN{n}01",
                    lines=[ln("17311", -1000, 0, [("CO", "45", -1000)], svc=svc.isoformat())])
-        if n in (45, 46):
+        if n in (45, 46, 47):
             answer(store, n, svc, k=2, after=30)                       # the same claim paid again under another number
-        if n == 45:
-            answer(store, n, svc, k=3, status="22", paid=-480, after=150, icn=f"AN{n}01")
+        if n in (45, 47):
+            answer(store, n, svc, k=3, status="22", paid=-480, after=150, icn=f"AN{n}{'01' if n == 47 else '77'}")
         built.append(ema_claim(n, svc, supp, first_paid=430 if n == 42 else 480, unanswered=[("17312", 500)] if n == 41 else ()))
     load_claims(store, lg, tmp_path, built, svc)
     run(store, today="2026-06-01")
     for n, why in zip((41, 42, 43, 44, 45, 46), "abcdef"):
         medicare_kept(store, F.claim_id(n), why)
+    cleared_for_supplement(store, F.claim_id(47), credit=12000, settled=48000, share=12000, held=24000)
 
 
 def cleared_for_supplement(store, cid, *, credit, settled, share, held):
-    """Medicare is cleared and the supplement named, at EMA's credit, with no Medicare clock."""
+    """Medicare is cleared and the supplement named, at EMA's credit, with no Medicare clock: the supplement's to ask for."""
     r, ev = credit_item(store, cid)
     assert ev["credit_cents"] == credit and r["shortfall_cents"] == credit, (cid, ev["credit_cents"], r["shortfall_cents"])
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (cid, r["state_rule"], r["state_basis"])
+    assert (r["work_state"], r["state_rule"]) == ("done", "insurer_has_to_ask"), (cid, r["state_rule"], r["state_basis"])
     assert ev["overpaid_by"] == SUPP_EMA, (cid, ev["overpaid_by"], ev.get("overpayer"))
     who = ev["overpayer"]
     assert who["settled"] == {"Medicare KY (CGS J15)": settled} and who["share_cents"] == share, (cid, who)
@@ -387,11 +407,12 @@ def test_m2_a_reversal_is_read_by_the_money_it_takes_back_not_by_a_zero_line(wor
 
 def test_m2_controls_no_other_insurer_another_medicare_or_the_registered_primary_keep_todays_naming(world, tmp_path):
     """Controls where Medicare is cleared by its 835s and EMA, yet no other payer can be named in its place, so today's
-    naming and Medicare's 60 days stand: (a) no other insurer holds money (Medicare took its first answer back and paid
-    again at the corrected amount, which the 835s' sizing leaves alone; EMA's contractual is $180.00 too high): if an
-    insurer was paid too much it is Medicare; (b) another Medicare contractor holds money beside the supplement: its
+    naming and Medicare's 60 days stand: (b) another Medicare contractor holds money beside the supplement: its
     money is Medicare's too; (c) the plan holding twice the share is the one EMA registers as the claim's primary
-    insurance (Medicare as its second): Medicare's own payment may be the one owed back. Across a year end."""
+    insurance (Medicare as its second): Medicare's own payment may be the one owed back. And (a) no other insurer holds money:
+    Medicare took its first answer back and paid again at the corrected amount, which is all that stands, and EMA wrote $300.00
+    too much off. Nobody paid too much, so nobody is named and no 60 days run (25 Dec 2026: Medicare was named for the $180.00
+    EMA shows, 'if an insurer was paid too much it is Medicare'). Across a year end."""
     store, lg = world
     svc = D(2025, 12, 31)
     answer(store, 51, svc, paid=400, lines=[ln("17311", 1000, 400, [("CO", "45", 500), ("PR", "2", 100)], svc=svc.isoformat())])
@@ -407,8 +428,9 @@ def test_m2_controls_no_other_insurer_another_medicare_or_the_registered_primary
     load_claims(store, lg, tmp_path, built, svc)
     run(store, today="2026-05-01")
     r, ev = credit_item(store, F.claim_id(51))
-    assert ev["credit_cents"] == 18000, ev
-    medicare_kept(store, F.claim_id(51), "a")
+    assert ev["credit_cents"] == 18000 and ev["overpaid_by"] == "nobody" and ev["real_over"]["owed_cents"] == [48000, 12000], ev
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "credit_posting_gap", 18000), brief([r])
+    assert r["appeal_deadline"] is None and "Medicare" not in r["state_basis"], (r["deadline_basis"], r["state_basis"])
     medicare_kept(store, F.claim_id(52), "b")
     r, ev = credit_item(store, F.claim_id(53))
     assert ev["overpaid_by"] == "Medicare KY (CGS J15)" and "overpayer" not in ev, (ev["overpaid_by"], ev.get("overpayer"))
@@ -619,28 +641,31 @@ BCBS = "Anthem / BCBS"
 SHARE_LINE = [("CO", "45", 400), ("PR", "2", 120)]
 
 
-def bcbs_answer(store, n, svc, k, after, *, icn=None, status="1", sign=1, plb=(), others=False):
+MEDICAID_835, MEDICAID_EMA, MEDICAID = "KENTUCKY MEDICAID", "Medicaid of Kentucky", "Medicaid KY"
+
+
+def bcbs_answer(store, n, svc, k, after, *, icn=None, status="1", sign=1, plb=(), others=False, payer="BLUE CROSS TEST"):
     """A remittance of BLUE CROSS TEST (Anthem / BCBS), check k of claim n, `after` days after the service: by default it
     pays the claim $480.00 of $1,000.00 (CO-45 $400.00, PR-2 $120.00); sign -1 reverses that answer (status 22). plb:
     its provider-level adjustments, (reason, reference, dollars). others: the check pays another patient's claim instead
-    (a recoupment naming this claim is taken from it)."""
+    (a recoupment naming this claim is taken from it). payer: another payer answers instead."""
     if others:
         claims = [{"pcn": F.claim_id(9), "last": "OTHERPATIENT",
                    "lines": [ln("99213", 600, 500, [("CO", "45", 100)], svc=_day(svc, after - 20).isoformat())]}]
     else:
         claims = [{"pcn": F.claim_id(n), "icn": icn or f"BX{n}{k:02d}", "status": status,
                    "lines": [ln("17311", 1000 * sign, 480 * sign, [(g, r, a * sign) for g, r, a in SHARE_LINE], svc=svc.isoformat())]}]
-    remit(store, trace=f"88900{n}{k:02d}", paid_on=_day(svc, after).isoformat(), plb=list(plb), claims=claims)
+    remit(store, trace=f"88900{n}{k:02d}", paid_on=_day(svc, after).isoformat(), plb=list(plb), claims=claims, payer=payer)
 
 
-def bcbs_ema(n, svc, pays, *, contractual=400, patient=120, others=()):
+def bcbs_ema(n, svc, pays, *, contractual=400, patient=120, others=(), payer=F.PAYERS["bcbs"]):
     """EMA's side: the $1,000.00 charge, its contractual and the patient's payment, and each (check k, dollars, days after
     the service) of `pays` posted from the payer under that check's number; each (payer, dollars) of `others` posted from
     another insurer (none of its answers on file). EMA registers the payer first and Testcare Health second."""
     link = F.link_no(n)
-    m = {"primary": F.PAYERS["bcbs"], "secondary": OTHER_EMA}
+    m = {"primary": payer, "secondary": OTHER_EMA}
     rows = [charge(link, "17311", 1000, svc=svc, contractual=contractual, pat_paid=patient, **m)]
-    rows += [pay(link, f"88900{n}{k:02d}", dollars, "17311", svc=svc, posted=_day(svc, after), **m) for k, dollars, after in pays]
+    rows += [pay(link, f"88900{n}{k:02d}", dollars, "17311", svc=svc, posted=_day(svc, after), payer=payer, **m) for k, dollars, after in pays]
     rows += [pay(link, f"OT{n}{j:02d}", dollars, "17311", svc=svc, posted=_day(svc, 45 + j), payer=who, **m)
              for j, (who, dollars) in enumerate(others)]
     return rows, [F.ar_row(claim=F.claim_id(n), link=link, svc=svc, current=0, aging=_day(svc, 160))]
@@ -985,9 +1010,11 @@ def test_p1_a_credit_the_patient_overpaid_is_refunded_to_the_patient_never_recou
     call the payer about a recoupment and to let the payer recoup it, gave a payer's refund deadline, and the route card
     asked the payer for a refund: the payer holds none of it. It says to refund the patient (or apply the money to another
     balance they owe, if they agree), with what the patient paid against the share, and names no payer, no payer's
-    deadline and no payer's card. (b) The payer paid the claim twice ($480.00 under each of two checks, nothing taken back)
-    and the patient paid $200.00: the payer's $480.00 is refunded or recouped as before (its card asks for $480.00, not the
-    $560.00 credit) and the patient's $80.00 gets its own refund step. (c) No 835 answered the claim: EMA's figures name
+    deadline and no payer's card. (b) A Medicaid plan paid the claim twice ($480.00 under each of two checks, nothing taken
+    back) and the patient paid $200.00: the plan's $480.00 is refunded or recouped (its card asks for $480.00, not the
+    $560.00 credit) within Medicaid's 60 days, and the patient's $80.00 gets its own refund step. (b2) The same claim with a
+    commercial plan: the plan has to ask for its $480.00 (24 Dec 2026), so the item is the patient's $80.00 alone, listed
+    at that, with no payer's card. (c) No 835 answered the claim: EMA's figures name
     the patient, and the step says to check the share on the payer's answer before refunding. (d) The payer's 835 set the
     share; EMA holds $478.00 of the payer's $480.00 and $2.00 from another insurer no 835 carries, so the 835s do not size
     the credit and EMA's figures do: the 835's share is the one named beside them."""
@@ -996,9 +1023,12 @@ def test_p1_a_credit_the_patient_overpaid_is_refunded_to_the_patient_never_recou
     bcbs_answer(store, 61, svc, 1, 19)
     bcbs_answer(store, 62, svc, 1, 19)
     bcbs_answer(store, 62, svc, 2, 33, icn="BX6202")
+    bcbs_answer(store, 63, svc, 1, 19, payer=MEDICAID_835)
+    bcbs_answer(store, 63, svc, 2, 33, payer=MEDICAID_835)
     bcbs_answer(store, 66, svc, 1, 19)
     load_claims(store, lg, tmp_path, [bcbs_ema(61, svc, [(1, 480, 21)], patient=200),
                                       bcbs_ema(62, svc, [(1, 480, 21), (2, 480, 35)], patient=200),
+                                      bcbs_ema(63, svc, [(1, 480, 21), (2, 480, 35)], patient=200, payer=MEDICAID_EMA),
                                       bcbs_ema(65, svc, [(1, 480, 21)], patient=200),
                                       bcbs_ema(66, svc, [(1, 478, 21)], patient=200, others=((OTHER_EMA, 2),))], svc)
     run(store, today=today)
@@ -1008,7 +1038,9 @@ def test_p1_a_credit_the_patient_overpaid_is_refunded_to_the_patient_never_recou
         r, ev, st = credit_state(store, F.claim_id(n), today)
         ex = story.explain(store.conn, r["finding_id"], today=today)
         nxt = ex["next_step"]
+        listed[n] = (r["shortfall_cents"], r["payer_group"], r["appeal_deadline"])
         return ev, st, nxt, " ".join([nxt["action"]] + nxt["steps"]), routes.card(store.conn, r["finding_id"], explain=ex, today=today)
+    listed = {}
 
     # (a) the 835 sets the share and every insurer dollar EMA holds is on it
     ev, st, nxt, text, card = look(61)
@@ -1023,17 +1055,28 @@ def test_p1_a_credit_the_patient_overpaid_is_refunded_to_the_patient_never_recou
         assert word not in text, (word, text)
     assert nxt["deadline"] is None and nxt["basis"].startswith("No payer deadline: the money is the patient's"), nxt["basis"]
     assert card is None, card
-    # (b) the payer paid twice and the patient paid above the share: each part goes back to whoever paid it
-    ev, st, nxt, text, card = look(62)
-    assert (ev["credit_cents"], st["rule"]) == (56000, "credit_refund") and ev["overpaid_by"] == f"{BCBS} ($480.00) and the patient ($80.00)", ev["overpaid_by"]
-    assert st["state_basis"].endswith("; decide the payer's refund or recoupment and refund the patient (owner)."), st["state_basis"]
-    assert nxt["action"] == (f"Overpaid by $560.00: decide whether to refund $480.00 or let {F.PAYERS['bcbs']} recoup it, and refund the "
+    # (b) the plan paid twice and the patient paid above the share: each part goes back to whoever paid it
+    ev, st, nxt, text, card = look(63)
+    assert (ev["credit_cents"], st["rule"]) == (56000, "credit_refund") and ev["overpaid_by"] == f"{MEDICAID} ($480.00) and the patient ($80.00)", ev["overpaid_by"]
+    assert "decide the payer's refund or recoupment and refund the patient (owner)." in st["state_basis"], st["state_basis"]
+    assert nxt["action"] == (f"Overpaid by $560.00: decide whether to refund $480.00 or let {MEDICAID_EMA} recoup it, and refund the "
                              "patient the $80.00 they paid above their share. Do not appeal or ask for more on this line."), nxt["action"]
     assert nxt["steps"][2].startswith("Refund the patient the $80.00 they paid above their share"), nxt["steps"]
-    assert nxt["steps"][1].startswith("Call the payer") and nxt["basis"].startswith("Commercial plans usually ask"), (nxt["steps"], nxt["basis"])
+    assert nxt["steps"][1].startswith("Call the payer"), nxt["steps"]
+    assert nxt["basis"].startswith("Medicaid expects its overpayment ($480.00) back within 60 days of finding it"), nxt["basis"]
+    assert listed[63][0] == 56000 and listed[63][1] == MEDICAID and nxt["deadline"] == listed[63][2] is not None, (listed[63], nxt["deadline"])
     assert card and card["request"] == "overpayment_refund", card
     import json
     assert "Refund amount: $480.00" in card["copy_all"] and "$560.00" not in json.dumps(card), card["copy_all"]
+    # (b2) the plan's part is its own to ask for: the patient's refund is what is listed
+    ev, st, nxt, text, card = look(62)
+    assert (ev["credit_cents"], st["rule"], listed[62]) == (56000, "credit_refund", (8000, "Patient", None)), (st["rule"], listed[62])
+    assert ev["insurer_asks"] == {"cents": 48000, "by": [[BCBS, 48000]]}, ev["insurer_asks"]
+    assert st["state_basis"] == ("EMA shows a credit of $560.00 on this claim: the patient paid $80.00 more than their share; refund it to them "
+                                 f"(owner). {BCBS} also paid $480.00 too much: nothing to send for that, it has to ask."), st["state_basis"]
+    assert nxt["action"].startswith("The patient paid more than their share: refund them $80.00, or"), nxt["action"]
+    assert nxt["steps"][-1].startswith(f"Nothing to send for the $480.00 {BCBS} paid too much: it has to ask for it"), nxt["steps"]
+    assert "Call the payer" not in text and nxt["deadline"] is None and card is None, (text, nxt["deadline"], card)
     # (c) no 835 answered the claim: EMA's figures name the patient; the payer's answer confirms the share before a refund
     ev, st, nxt, text, card = look(65)
     assert (ev["overpaid_by"], bool(ev.get("by_835")), st["rule"]) == ("the patient", False, "credit_refund"), (ev["overpaid_by"], st["rule"])
@@ -1051,7 +1094,9 @@ def test_p1_a_credit_the_patient_overpaid_is_refunded_to_the_patient_never_recou
     assert st["state_basis"] == ("EMA shows a credit of $80.00 on this claim: the patient paid more than their share; refund it to them "
                                  "(owner)."), st["state_basis"]
     assert nxt["action"].startswith("The patient paid more than their share: refund them $80.00, or"), nxt["action"]
-    assert nxt["steps"][0] == "What the patient paid: $200.00 in EMA, against a share of $120.00 on the payer's 835.", nxt["steps"]
+    # (what the other insurer paid of the share is the patient's no more: 24 Dec 2026)
+    assert nxt["steps"][0] == ("What the patient paid: $200.00 in EMA. The payer's 835 left them a share of $120.00, and another insurer "
+                               "paid $2.00 of it: $118.00 was theirs to pay."), nxt["steps"]
     assert "recoup" not in text and card is None, (text, card)
 
 
@@ -1060,19 +1105,24 @@ def test_p2_a_patient_part_within_a_dollar_stays_in_the_payers_refund(world, tmp
     835s) and the patient paid 50 cents above the $120.00 share. Within the dollar the app treats as noise the patient is
     never named (detection names the payer alone), so the next step says to refund or let the payer recoup the whole
     $480.50: the payer's card asks for the same $480.50, never $480.00 (the card took the patient's 50 cents out while the
-    step kept them in)."""
+    step kept them in). A commercial plan in the same place has to ask for the whole $480.50 (24 Dec 2026)."""
     store, lg = world
     svc, today = D(2025, 12, 31), "2026-07-01"
-    bcbs_answer(store, 67, svc, 1, 19)
-    load_claims(store, lg, tmp_path, [bcbs_ema(67, svc, [(1, 480, 21), (2, 480, 35)], patient=120.5)], svc)
+    bcbs_answer(store, 67, svc, 1, 19, payer=MEDICAID_835)
+    bcbs_answer(store, 64, svc, 1, 19)
+    load_claims(store, lg, tmp_path, [bcbs_ema(67, svc, [(1, 480, 21), (2, 480, 35)], patient=120.5, payer=MEDICAID_EMA),
+                                      bcbs_ema(64, svc, [(1, 480, 21), (2, 480, 35)], patient=120.5)], svc)
     run(store, today=today)
     from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(64), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], ev["insurer_asks"]["cents"]) == \
+        (48050, BCBS, 50, "insurer_has_to_ask", 48050) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
     r, ev, st = credit_state(store, F.claim_id(67), today)
     assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], st["credit_cents"]) == \
-        (48050, BCBS, 50, "credit_refund", 48050) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
+        (48050, MEDICAID, 50, "credit_refund", 48050) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
     ex = story.explain(store.conn, r["finding_id"], today=today)
     nxt = ex["next_step"]
-    assert nxt["action"] == (f"Overpaid by $480.50: decide whether to refund it or let {F.PAYERS['bcbs']} recoup it. Do not appeal or ask "
+    assert nxt["action"] == (f"Overpaid by $480.50: decide whether to refund it or let {MEDICAID_EMA} recoup it. Do not appeal or ask "
                              "for more on this line."), nxt["action"]
     assert not any(s.startswith("Refund the patient") for s in nxt["steps"]), nxt["steps"]
     card = routes.card(store.conn, r["finding_id"], explain=ex, today=today)
@@ -1080,12 +1130,12 @@ def test_p2_a_patient_part_within_a_dollar_stays_in_the_payers_refund(world, tmp
     assert "Refund amount: $480.50" in card["copy_all"], card["copy_all"]
 
 
-def test_p3_a_credit_nobody_is_named_for_keeps_its_whole_amount_on_the_payers_card(world, tmp_path):
+def test_p3_what_two_other_insurers_paid_of_the_share_comes_off_it_so_the_credit_is_the_patients(world, tmp_path):
     """#676: the payer paid its $480.00 once and EMA holds that; two other insurers EMA holds money from ($60.00 and $50.00,
-    none of their answers on file) and the patient's $300.00 against the 835's $120.00 share make a $290.00 credit. The
-    payer is cleared and neither other insurer alone holds the $110.00 above what was owed, so detection names nobody
-    ('check who overpaid'), though its figures put $180.00 on the patient. The next step never splits off a patient's
-    refund detection did not name: it and the payer's card both carry the whole $290.00."""
+    none of their answers on file) and the patient's $300.00 against the 835's $120.00 share make a $290.00 credit. The two
+    insurers paid $110.00 of the $120.00 share, no more than it, so they overpaid nothing: $10.00 was the patient's to pay
+    and the whole $290.00 is theirs. Until 24 Dec 2026 what a second insurer paid never came off the share: nobody was named
+    ('check who overpaid'), $110.00 read as insurers' money, and a payer's card asked for the whole $290.00."""
     store, lg = world
     svc, today = D(2025, 12, 31), "2026-07-01"
     bcbs_answer(store, 68, svc, 1, 19)
@@ -1094,13 +1144,14 @@ def test_p3_a_credit_nobody_is_named_for_keeps_its_whole_amount_on_the_payers_ca
     from remitwatch import routes, story
     r, ev, st = credit_state(store, F.claim_id(68), today)
     assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], st["credit_cents"]) == \
-        (29000, "check who overpaid", 18000, "credit_refund", 29000) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("patient_over_cents"), st["rule"])
+        (29000, "the patient", 29000, "credit_refund", 29000) and not ev.get("by_835"), (ev["overpaid_by"], ev.get("patient_over_cents"), st["rule"])
+    assert (ev["patient_share_835_cents"], ev["patient_share_left_cents"], r["payer_group"]) == (12000, 1000, "Patient"), (ev, r["payer_group"])
     ex = story.explain(store.conn, r["finding_id"], today=today)
     nxt = ex["next_step"]
-    assert nxt["action"].startswith("Overpaid by $290.00: decide whether to refund it or let "), nxt["action"]
-    assert not any(s.startswith("Refund the patient") for s in nxt["steps"]) and "$180.00" not in " ".join(nxt["steps"]), nxt["steps"]
-    card = routes.card(store.conn, r["finding_id"], explain=ex, today=today)
-    assert card and card["request"] == "overpayment_refund" and "Refund amount: $290.00" in card["copy_all"], card
+    assert nxt["action"].startswith("The patient paid more than their share: refund them $290.00, or"), nxt["action"]
+    assert nxt["steps"][0] == ("What the patient paid: $300.00 in EMA. The payer's 835 left them a share of $120.00, and another insurer "
+                               "paid $110.00 of it: $10.00 was theirs to pay."), nxt["steps"]
+    assert routes.card(store.conn, r["finding_id"], explain=ex, today=today) is None and r["appeal_deadline"] is None
 
 
 def test_p4_the_patients_share_beside_their_refund_is_every_pr_line_the_835_sets(world, tmp_path):
@@ -1118,7 +1169,7 @@ def test_p4_the_patients_share_beside_their_refund_is_every_pr_line_the_835_sets
     from remitwatch import routes, story
     r, ev, st = credit_state(store, F.claim_id(n), today)
     assert (ev["credit_cents"], ev["overpaid_by"], (ev.get("by_835") or {}).get("patient_share_cents"), ev.get("patient_share_835_cents"),
-            st["rule"], st["credit_cents"]) == (18000, "the patient", 12000, 10000, "credit_refund", 18000), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
+            st["rule"], st["credit_cents"]) == (18000, "the patient", 12000, 12000, "credit_refund", 18000), (ev["overpaid_by"], ev.get("by_835"), st["rule"])
     ex = story.explain(store.conn, r["finding_id"], today=today)
     nxt = ex["next_step"]
     assert nxt["action"].startswith("The patient paid more than their share: refund them $180.00, or"), nxt["action"]
@@ -1161,25 +1212,32 @@ def test_p5_a_payers_part_a_takeback_ema_never_posted_took_back_leaves_the_patie
 
 
 def test_p6_a_credit_both_overpaid_by_emas_figures_says_so_and_splits_the_refunds(world, tmp_path):
-    """#676: EMA posted the payer's $480.00 under two checks (one 835 on file, so EMA's figures size the credit) and the
-    patient paid $300.00 against the $120.00 share: detection names both, the payer for $480.00 and the patient for
+    """#676: EMA posted a Medicaid plan's $480.00 under two checks (one 835 on file, so EMA's figures size the credit) and
+    the patient paid $300.00 against the $120.00 share: detection names both, the plan for $480.00 and the patient for
     $180.00. The item's words said the two 'paid more than it was owed; decide refund or recoupment', with no word of
     the patient's refund: they say the payer's refund or recoupment and the patient's refund are both to decide, the
-    step splits the two, and the payer's card asks for the payer's $480.00 alone."""
+    step splits the two, and the payer's card asks for the payer's $480.00 alone. A commercial plan in the same place has to
+    ask for its $480.00 (24 Dec 2026): the item is the patient's $180.00."""
     store, lg = world
     n, svc, today = 71, D(2025, 12, 31), "2026-07-01"
-    bcbs_answer(store, n, svc, 1, 19)
-    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35)], patient=300)], svc)
+    bcbs_answer(store, n, svc, 1, 19, payer=MEDICAID_835)
+    bcbs_answer(store, 72, svc, 1, 19)
+    load_claims(store, lg, tmp_path, [bcbs_ema(n, svc, [(1, 480, 21), (2, 480, 35)], patient=300, payer=MEDICAID_EMA),
+                                      bcbs_ema(72, svc, [(1, 480, 21), (2, 480, 35)], patient=300)], svc)
     run(store, today=today)
     from remitwatch import routes, story
+    r, ev, st = credit_state(store, F.claim_id(72), today)
+    assert (ev["credit_cents"], ev["overpaid_by"], st["rule"], st["credit_cents"], r["shortfall_cents"], r["payer_group"]) == \
+        (66000, f"{BCBS} ($480.00) and the patient ($180.00)", "credit_refund", 18000, 18000, "Patient"), (ev["overpaid_by"], st["rule"], r["shortfall_cents"])
+    assert ev["insurer_asks"] == {"cents": 48000, "by": [[BCBS, 48000]]}, ev["insurer_asks"]
     r, ev, st = credit_state(store, F.claim_id(n), today)
     assert (ev["credit_cents"], ev["overpaid_by"], ev["patient_over_cents"], st["rule"], st["credit_cents"]) == \
-        (66000, f"{BCBS} ($480.00) and the patient ($180.00)", 18000, "credit_refund", 66000) and not ev.get("by_835"), (ev["overpaid_by"], st["rule"])
-    assert st["state_basis"] == (f"EMA shows a credit of $660.00 on this claim: {BCBS} ($480.00) and the patient ($180.00) paid more than "
-                                 "they were owed; decide the payer's refund or recoupment and refund the patient (owner)."), st["state_basis"]
+        (66000, f"{MEDICAID} ($480.00) and the patient ($180.00)", 18000, "credit_refund", 66000) and not ev.get("by_835"), (ev["overpaid_by"], st["rule"])
+    assert st["state_basis"].startswith(f"EMA shows a credit of $660.00 on this claim: {MEDICAID} ($480.00) and the patient ($180.00) paid more "
+                                        "than they were owed; decide the payer's refund or recoupment and refund the patient (owner)."), st["state_basis"]
     ex = story.explain(store.conn, r["finding_id"], today=today)
     nxt = ex["next_step"]
-    assert nxt["action"] == (f"Overpaid by $660.00: decide whether to refund $480.00 or let {F.PAYERS['bcbs']} recoup it, and refund the "
+    assert nxt["action"] == (f"Overpaid by $660.00: decide whether to refund $480.00 or let {MEDICAID_EMA} recoup it, and refund the "
                              "patient the $180.00 they paid above their share. Do not appeal or ask for more on this line."), nxt["action"]
     assert nxt["steps"][2].startswith("Refund the patient the $180.00 they paid above their share"), nxt["steps"]
     card = routes.card(store.conn, r["finding_id"], explain=ex, today=today)

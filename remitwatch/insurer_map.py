@@ -245,6 +245,20 @@ def info(conn: sqlite3.Connection) -> dict:
     return got if got.get("version") == VERSION else {}
 
 
+def price_on(price_year: str | None, price_cents: int | None, price_from: str | None, last_cents: int | None, moved_month: str | None,
+             moved_from_cents: int | None, day: str | None) -> int | None:
+    """What a row of imap_cells says its plan paid for one unit on a day of service: its price of that year (from the month it moved in,
+    else what it was before), or the price of the year before. None where no one price is known for that day."""
+    year = str(day or "")[:4]
+    if not price_year or not year.isdigit():
+        return None
+    if year == price_year:
+        if moved_month and str(day)[:7] < moved_month:
+            return moved_from_cents
+        return price_cents if price_from in COMPARED_FROM else None
+    return last_cents if year == _year_before(price_year) else None
+
+
 def part_failed(made: dict, part: str) -> str:
     """The error's type where the newest build could not make a part (BESIDE) of the map `made` (info), else ''."""
     return (made.get("parts") or {}).get(part, "")

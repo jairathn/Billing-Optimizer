@@ -1139,7 +1139,7 @@ def test_nothing_of_the_insurers_page_sticks_out_of_a_laptops_or_a_phones_screen
                        capture_output=True, text=True, timeout=180)
     assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-3000:]
     out = json.loads(r.stdout)
-    assert out["checks"] == 23 and out["wrong"] == {}
+    assert out["checks"] == 24 and out["wrong"] == {}
 
 
 def test_the_insurers_page_has_its_place_and_the_overview_says_where_one_year_is():

@@ -26,6 +26,7 @@ const ctx = { console, state: { brief: { today: '2026-05-03', labels: {}, work_t
 vm.createContext(ctx);
 for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('claim.js'), read('results.js'), read('ops.js'), read('policy.js'),
                    read('data.js')]) vm.runInContext(src, ctx);
+vm.runInContext("if(typeof siteDay === 'undefined') siteDay = () => state.brief.today", ctx);      // (today.js's: the practice's day)
 const BRIEF = { today: '2026-05-03', work_types: [], claim_kinds: {}, labels: { DENIED_MEDICAL_NECESSITY: { label: 'Not medically necessary', work: 'appeal' } } };
 const base = { finding_id: 'r1', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', status: 'open', payer_group: 'Plan A', appeal_deadline: '2026-09-01',
                shortfall_cents: 300000, work_state: 'work_now', state_rule: 'open', procedure_code: 'Q4186', billed_code: 'Q4186', carc: '50', line_key: 'TESTLINE1' };

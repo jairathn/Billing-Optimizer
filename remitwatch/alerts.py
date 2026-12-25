@@ -22,6 +22,10 @@ DEADLINE           open appealable money that reaches its filing deadline in the
 STALE_FEED         no new remittance files have arrived
 REMITS_MISSING     a payer group's checks in one posted month that EMA posted and no 835 carries, though the payer's 835
                    series shows the remittances exist ($2,000 on at least 2 checks; remitwatch.ema_checks)
+REMITS_NEVER_CAME  a payer goes on paying while the remittances of some days of the week, or those that answer some weeks'
+                   claims, stopped arriving (remitwatch.missing_remits): since when, the claims and the dollars
+EVERY_DOLLAR       money nobody is working grew since the week before, or an account of the every-dollar check does not close to
+                   the cent (remitwatch.every_dollar_report): the dollars, by payer
 EMA_STALE          EMA's A/R or Production report is more than 8 days old (it clears itself when a newer one arrives)
 SAFE_MODE          a run was held by RemitWatch's self-check: the worklist from before it is kept, its closures held
                    (remitwatch.selfcheck; the rest of these kinds are the self-check's too)
@@ -358,6 +362,21 @@ def _swing_files(files: dict, since: str) -> str:
     return f"Read since the analysis before ({_when(since)}): {_and(parts)}."
 
 
+# A change the rules of a release made alone: no file was read between its two runs, so there is none to check.
+SWING_NOTHING_TO_CHECK = ("Nothing to check: no file was read between the two analyses, so the release's new rules made this change. "
+                          "Work the list as it is.")
+SWING_NOTE_STAYS = f"This note stays at the top of every page for {SWING_DAYS} days after the analysis, unless someone closes it."
+
+
+def _swing_raised_before(detail: str | None) -> str | None:
+    """The detail of a change an earlier release raised, with today's words when there is no file to check. Its numbers stay."""
+    d = json.loads(detail or "{}")
+    if not d.get("rules_changed") or d.get("files") != {} or d.get("nothing_to_check"):
+        return detail
+    lines = [SWING_NOTE_STAYS if str(x).startswith("This alert stays at the top") else x for x in d.get("lines") or ()]
+    return json.dumps({**d, "lines": lines, "action": SWING_NOTHING_TO_CHECK, "nothing_to_check": True}, default=str)
+
+
 def _swing_levels() -> str:
     return (f"Alarm levels for one analysis: more than {SWING_RISE_ITEMS:,} open items or {money(SWING_RISE_CENTS)} added, or more than "
             f"{SWING_FALL_ITEMS:,} items or {money(SWING_FALL_CENTS)} removed, in all; in one category, more than "
@@ -577,10 +596,12 @@ class AlertEngine:
                 self.active[r["alert_id"]] = {k: r[k] for k in ("alert_id", "kind", "severity", "title", "detail", "payer_group", "family",
                                                                "scope", "metric", "baseline", "n_recent", "cents_recent",
                                                                "window_start", "window_end")}
+                self.active[r["alert_id"]]["detail"] = _swing_raised_before(r["detail"])
 
     def _raise_swing(self, m: dict) -> None:
         before, after, t = m["before"], m["after"], m["total"]
         changed = (before.get("version") or "") != (after.get("version") or "")
+        ours = changed and not m["files"]      # nothing was read in between: a release's rules did it all, and no file is to be checked
         since, at = _utc(before["started_at"]), _utc(after["started_at"])
         lead = _swing_lead(m)
         title = f"{lead} under new rules from a release" if changed else f"{lead}, far more than an analysis normally does"
@@ -603,20 +624,22 @@ class AlertEngine:
         lines.append(_swing_files(m["files"], since))
         if changed:
             lines.append(f"The rules changed between the two analyses (version {before.get('version') or 'unknown'} to "
-                         f"{after.get('version') or 'unknown'}): a release re-checks every claim once, so part or all of this "
-                         "change can come from the release.")
-        lines.append(f"This alert stays at the top of every page for {SWING_DAYS} days after the analysis, unless someone acknowledges it "
+                         f"{after.get('version') or 'unknown'}): a release re-checks every claim once, so "
+                         f"{'all' if ours else 'part or all'} of this change {'comes' if ours else 'can come'} from the release.")
+        lines.append(SWING_NOTE_STAYS if ours else
+                     f"This alert stays at the top of every page for {SWING_DAYS} days after the analysis, unless someone acknowledges it "
                      "once the files are checked.")
         lines.append(_swing_levels())
-        action = (f"Before working new items, open the Data tab and check the files read since {_when(since)}. "
-                  f"If one is wrong, tell {SWING_CONTACT} and do not work the new items yet.")
+        action = SWING_NOTHING_TO_CHECK if ours else \
+            (f"Before working new items, open the Data tab and check the files read since {_when(since)}. "
+             f"If one is wrong, tell {SWING_CONTACT} and do not work the new items yet.")
         detail = {"run": after["run_id"], "run_before": before["run_id"], "at": after["started_at"], "since": before["started_at"],
                   "rules": [before.get("version"), after.get("version")], "rules_changed": changed,
                   "before": {"n": t["before_n"], "cents": t["before_cents"]}, "after": {"n": t["after_n"], "cents": t["after_cents"]},
                   "people": {"n": t["people_n"], "cents": t["people_cents"]}, "change": {"n": t["change_n"], "cents": t["change_cents"]},
                   "by_category": m["by_category"], "over": m["over"], "files": m["files"], "moves": m.get("moves"),
                   "headline": lead, "lines": lines,
-                  "action": action}
+                  "action": action, "nothing_to_check": ours}
         self._raise("SWING", "info" if changed else "high", title, detail, None, "swing", after["run_id"], t["change_n"], None,
                     abs(t["change_n"]), abs(t["change_cents"]), key=("swing", after["run_id"]))
         a = self.active[_aid("SWING", "swing", after["run_id"])]
@@ -862,6 +885,8 @@ class AlertEngine:
             self.deadline_rule()
             self.swing_rule()
         self.stale_rule()
+        self.never_came_rule()
+        self.every_dollar_rule()
         if "ema_report_files" in tables:
             self.ema_rule()
         self.repair_rule()
@@ -882,6 +907,34 @@ class AlertEngine:
         for a in cands:
             self._raise(a["kind"], a.get("severity") or "medium", a["title"], a.get("detail") or {}, a.get("payer_group"),
                         "selfcheck", None, None, None, a.get("n"), a.get("cents"), key=tuple(a["key"]))
+
+    def never_came_rule(self) -> None:
+        """REMITS_NEVER_CAME: a payer goes on paying while the remittances of some days, or of some weeks' claims, stopped
+        arriving (remitwatch.missing_remits, worked out after each analysis). It clears by itself once they are in."""
+        try:
+            from . import missing_remits
+            cands = missing_remits.alert_candidates(self.conn)
+        except Exception as exc:        # noqa: BLE001  (logged; the other alerts stand)
+            from . import runlog
+            runlog.caught(exc, "alerts:missing_remits", level="warning")
+            return
+        for a in cands:
+            self._raise(a["kind"], a["severity"], a["title"], a["detail"], a["payer_group"], "remits", None, None, None, a["n"], a["cents"],
+                        key=tuple(a["key"]))
+
+    def every_dollar_rule(self) -> None:
+        """EVERY_DOLLAR: money the every-dollar check cannot place, or more that nobody is working than the week before
+        (remitwatch.every_dollar_report, worked out after each analysis). It clears by itself."""
+        try:
+            from . import every_dollar_report
+            cands = every_dollar_report.alert_candidates(self.conn)
+        except Exception as exc:        # noqa: BLE001  (logged; the other alerts stand)
+            from . import runlog
+            runlog.caught(exc, "alerts:every_dollar", level="warning")
+            return
+        for a in cands:
+            self._raise(a["kind"], a["severity"], a["title"], a["detail"], a["payer_group"], "every_dollar", None, None, None, a["n"], a["cents"],
+                        key=tuple(a["key"]))
 
     def repair_rule(self) -> None:
         """SELF_REPAIR_FAILED: a self-repair rule (remitwatch.repair) ran out of attempts. The title says what failed,

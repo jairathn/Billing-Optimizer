@@ -264,7 +264,7 @@
   const FEED_SHORT = {'835': 'Remittances', ar: "EMA's A/R", production: "EMA's Production report"};
   // Everything the pill says, from the answers the page has (any may be missing): {cls, text, title, anchor}. Safe mode
   // first, then what the app cannot see in dollars, then a feed that reaches less far than the newest payment, payments
-  // with no remittance, overdue EMA exports. On the Vercel site it always says when the site last analysed and that it
+  // with no remittance, remittances that never came, overdue EMA exports. On the Vercel site it always says when the site last analysed and that it
   // analyses only on a press (the owner's decision 1).
   function pill(x){
     x = x || {}; const meta = x.meta || {}, st = x.sync || {}, b = x.brief || {}, bl = x.blind && x.blind.blind ? x.blind : null;
@@ -286,6 +286,9 @@
     }
     const rm = (b.health || []).find(h => h && h.key === 'remits_missing' && h.ok === false && h.cents);
     if(rm && !bl){ parts.push(`${money(rm.cents)} paid with no remittance`); worse('stale'); titles.push(rm.title || ''); anchor = anchor || 'dtMissing'; }
+    // a payer goes on paying and part of its remittances never came (remitwatch.missing_remits): no feed looks old then
+    const nc = (b.health || []).find(h => h && h.key === 'missing_remits' && h.ok === false);
+    if(nc){ parts.push('Some remittances never came' + (nc.cents ? ` · ${money(nc.cents)} billed with no answer` : '')); worse('stale'); titles.push(nc.title || ''); anchor = anchor || 'checks'; }
     const late = ((x.exports || {}).exports || []).filter(e => e && e.overdue);
     if(late.length && cls === 'ok'){ parts.push(`${late.length} EMA ${late.length === 1 ? 'export' : 'exports'} overdue`); worse('stale'); titles.push(late.map(e => e.title).join(', ')); anchor = anchor || 'dtReports'; }
     if(st.press_only){

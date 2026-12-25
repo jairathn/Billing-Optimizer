@@ -338,13 +338,13 @@ def test_a_control_a_payers_reversal_recouped_on_a_later_check_is_one_takeback(w
 
 def test_a_control_a_takeback_the_payer_gave_back_is_no_takeback(world, tmp_path):
     """Control: the supplement took its $138.59 back and gave it back on a later check (PLB WO of -$138.59): nothing is
-    taken back, so EMA's $138.59 credit is the supplement's double payment, a refund to decide."""
+    taken back, so EMA's $138.59 credit is the supplement's double payment, its own to ask for (24 Dec 2026)."""
     store, lg = world
     _cid, link = a_world(store, lg, tmp_path, n=36, supp_returned=True)
     run(store, TODAY_A)
     r = credit_of(store, link)
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
-    assert not state_now(store, r, TODAY_A).get("takeback")
+    assert (r["work_state"], r["state_rule"]) == ("done", "insurer_has_to_ask"), (r["state_rule"], r["state_basis"])
+    assert r["shortfall_cents"] == 13859 and not state_now(store, r, TODAY_A).get("takeback"), r["shortfall_cents"]
 
 
 def forward_world(store, lg, tmp_path, *, n):
@@ -392,10 +392,10 @@ def test_a_control_a_reversals_balance_recouped_in_parts_on_later_checks_is_no_t
     assert not st.get("takeback") and st["credit_cents"] == 2162, (st.get("takeback"), st["credit_cents"])
 
 
-def test_a_a_takeback_ema_posted_as_four_rows_on_one_day_is_posted_and_the_rest_is_a_refund_to_decide(world, tmp_path):
+def test_a_a_takeback_ema_posted_as_four_rows_on_one_day_is_posted_and_the_rest_is_the_supplements_to_ask_for(world, tmp_path):
     """EMA posted the supplement's $138.59 takeback as four negative rows on one day ($40.00, $40.00, $40.00, $18.59, on
     three lines) and holds $60.00 of supplement money no 835 carries: the takeback reads as posted, and the $60.00 credit
-    left is still a refund to decide."""
+    left is the supplement's own money, which it has to ask for (24 Dec 2026)."""
     store, lg = world
     posted = SVC_A + dt.timedelta(days=86)
     _cid, link = a_world(store, lg, tmp_path, n=33, ema_extra=60.0,
@@ -403,7 +403,7 @@ def test_a_a_takeback_ema_posted_as_four_rows_on_one_day_is_posted_and_the_rest_
     run(store, TODAY_A)
     r = credit_of(store, link)
     assert json.loads(r["evidence"])["credit_cents"] == 6000
-    assert (r["work_state"], r["state_rule"]) == ("work_now", "credit_refund"), (r["state_rule"], r["state_basis"])
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("done", "insurer_has_to_ask", 6000), (r["state_rule"], r["state_basis"])
     st = state_now(store, r, TODAY_A)
     assert st["credit_cents"] == 6000 and not st.get("takeback"), (st["credit_cents"], st.get("takeback"))
     assert "never posted" not in r["state_basis"], r["state_basis"]
@@ -1216,6 +1216,18 @@ def test_p5_control_a_coordination_of_benefits_denial_stays_a_task_to_find_the_f
     cid = p5_world(store, lg, tmp_path, n=65, reason="22")
     run(store, TODAY_P5)
     assert not [r for r in p5_items(store, cid) if r["state_rule"] in ("payer_share_was_patients", "bill_patient")], brief(p5_items(store, cid))
+
+
+def test_p5_a_coordination_refusal_of_a_share_the_patient_paid_is_done(world, tmp_path):
+    """The payer first put its whole price ($98.00) on the patient, who paid it; a year later it took that answer back and said that
+    another plan pays first (CO-22), taking no money. The practice holds its price: nothing to chase (the read of the whole list,
+    24 Dec 2026). What another plan would pay is the patient's, and the page says so."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=66, reason="22", patient_paid=True)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("done", "payer_share_was_patients"), (r["work_state"], r["state_rule"], r["state_basis"])
+    assert "$98.00 paid by them" in r["state_basis"] and "that money is the patient's" in r["state_basis"] and len(r["state_basis"]) <= 300, r["state_basis"]
 
 
 def test_p2_a_store_summarized_before_the_charge_off_the_link_was_kept_is_summarized_again_once(world, tmp_path):

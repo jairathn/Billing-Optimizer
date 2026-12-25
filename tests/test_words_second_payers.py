@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import sqlite3
 
 import pytest
@@ -18,7 +19,7 @@ from remitwatch import second_payer, states, story
 from tests import ema_fixtures as F
 from tests.test_ema_wiring import adj, pay, remit
 from tests.test_second_payer_read_by_hand import (AGAIN, DED, MCD, MED835, PAID, REFUSED, S, SEC, SUP, SVC, _env, ema_claim, ema_medicare,  # noqa: F401
-                                                  first_payer, in_ema, late, listed_in_ema, medicare_crossed, on_paper, one, pays_on_paper, said,
+                                                  first_payer, in_ema, late, listed_in_ema, medicare_crossed, on_paper, one, patient_paid, pays_on_paper, said,
                                                   second_835, state, to_second, w)
 
 D = dt.date
@@ -406,9 +407,9 @@ def test_only_a_blue_plan_that_is_not_anthems_is_one_of_its_own(name, own):
 
 
 # ============================================================ a deductible the plan leaves to the patient
-def deductible_bill(w, *, answer=None, posted=None, reason=None, allowed=None, year=2026):
+def deductible_bill(w, *, answer=None, posted=None, reason=None, allowed=None, year=2026, patient=None):
     """The same patient's bill of Jan 12, wholly on Medicare's deductible ($100.00). `answer`: the supplement's lines on a remittance of
-    its own; `posted`: what EMA shows posted from it, with the amount it `allowed` or a `reason` of its own."""
+    its own; `posted`: what EMA shows posted from it, with the amount it `allowed` or a `reason` of its own; `patient`: what the patient paid."""
     svc = D(year, 1, 12)
     lines = [(svc.isoformat(), "88305", 150, 0, [("CO", "45", 50), ("PR", "1", 100)], {"allowed_cents": 10000})]
     remit(w.s, trace=F.check_no(309), paid_on=f"{year}-02-02", payer=MED835, status="19",
@@ -424,13 +425,16 @@ def deductible_bill(w, *, answer=None, posted=None, reason=None, allowed=None, y
         rows.append(pay(F.link_no(9), "PAPER-9", posted, **dict(by, **({"allowed": allowed} if allowed else {}))))
     if reason:
         rows.append(adj(F.link_no(9), reason, 100, **by))
+    if patient:
+        rows.append(patient_paid(9, patient * 100, on_link=True, posted=D(year, 3, 1), svc=svc, cpt="88305", primary=P["medicare"], secondary=SUP))
     return rows
 
 
 LEFT = (0, [("OA", "23", 50), ("PR", "1", 100)])
 
 
-@pytest.mark.parametrize("shown", [dict(answer=LEFT), dict(posted=0, allowed=100)], ids=["its remittance", "EMA alone"])
+@pytest.mark.parametrize("shown", [dict(answer=LEFT), dict(posted=0, allowed=100), dict(posted=0, patient=100)],
+                         ids=["its remittance", "EMA alone", "EMA's $0 and the patient's payment"])
 def test_a_deductible_bill_the_plan_answered_with_nothing_says_that_it_covers_none(w, shown):
     """The patient's other bill of the year was all deductible, and the supplement paid nothing of it and left it to the patient."""
     medicare_crossed(w, 8, lines=DED)
@@ -445,7 +449,9 @@ def test_a_deductible_bill_the_plan_answered_with_nothing_says_that_it_covers_no
 
 @pytest.mark.parametrize("shown", [
     dict(answer=(0, [("CO", "16", 150)])), dict(answer=(100, [("OA", "23", 50)])), dict(posted=100), dict(posted=0, reason="CO-16"), dict(posted=0), dict(),
-    dict(answer=LEFT, year=2025)], ids=["a denial", "it pays one", "EMA shows it pays one", "EMA shows a denial", "EMA shows $0 and nothing more", "no answer", "last year's"])
+    dict(posted=0, patient=40), dict(patient=100), dict(answer=LEFT, year=2025)],
+    ids=["a denial", "it pays one", "EMA shows it pays one", "EMA shows a denial", "EMA shows $0 and nothing more", "no answer", "the patient paid a part",
+         "the patient paid and it said nothing", "last year's"])
 def test_a_deductible_bill_that_does_not_say_so_changes_nothing(w, shown):
     medicare_crossed(w, 8, lines=DED)
     w.load(deductible_bill(w, **shown) + ema_claim(8, second=SUP, primary=P["medicare"], payer=P["medicare"], paid=0, co45=60) + [late(D(2026, 7, 8))])
@@ -516,6 +522,9 @@ def test_a_pending_claim_the_second_payer_answered_on_the_old_refusal_goes_out_w
     verdict, action, steps, _title, why = said(w, "2026-07-10")
     assert action.startswith(f"Send {HAVE} Medicare") and "new remittance" in action and "it answered on Apr 10, 2026, before Medicare" in action, action
     assert "its remittance of Apr 10, 2026 paid $0" in why and "a date nobody recorded" not in action + steps + verdict, (why, steps)
+    assert re.search(r"before Medicare[^.]* paid\b", action) and re.search(r"before Medicare[^.]* paid\b", why), (action, why)
+    assert second_payer._first_since({}, "Medicare") == "Medicare paid"
+    assert second_payer._first_since({"wholly_on_patient": True}, "Medicare") == "Medicare answered", "it paid nothing: the deductible took it all"
 
 
 @pytest.mark.parametrize("crossover", [True, False])

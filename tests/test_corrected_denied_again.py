@@ -166,3 +166,19 @@ def test_the_drawer_says_not_to_send_it_again_and_to_read_the_note(tmp_path, hos
     assert n["action"].startswith("Do not send it again: the corrected claim of Mar 8, 2025"), n["action"]
     assert "visit note" in n["action"] and "Let go" in n["action"] and "fix and resubmit" not in n["action"], n["action"]
     assert f"by {story.day(n['deadline'])}" in n["action"], (n["deadline"], n["action"])
+
+
+def test_the_page_is_dated_by_the_day_its_step_names(store, ledger, tmp_path, monkeypatch):
+    """The step counts from the payer's first refusal. An answer with a step of its own (a course of treatment, a visit) dated the page by its
+    own day, 78 to 99 days after the one the step named (7 pages of 25 Dec 2026)."""
+    from remitwatch import answer_steps
+    _world(store, ledger, tmp_path)
+    real = answer_steps.own
+
+    def own(f, fx, today):
+        out = real(f, fx, today)
+        return dict(out or {"kind": "course", "do": "Dispute it", "line": "", "steps": [], "needs": [], "who": "Biller", "packet": True}, until=dd(700))
+    monkeypatch.setattr(answer_steps, "own", own)
+    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    n = out["next_step"]
+    assert n["deadline"] == dd(812) and f"by {story.day(n['deadline'])}" in n["action"], (n["deadline"], n["action"])

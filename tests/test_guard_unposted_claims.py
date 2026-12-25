@@ -282,9 +282,9 @@ def test_a_later_answer_that_values_the_claim_lower_and_says_it_was_paid_before_
 def test_a_payment_made_twice_with_ema_holding_one_is_not_money_to_post(world, tmp_path):
     """Pattern 4. A paper check paid two claims $135.41 each; a week later the same payer adjudicated both again, under new
     claim numbers of its own, and paid them by ACH, line for line. EMA posted the ACH and nothing under the paper check: the
-    claims are paid once in EMA. The second payment is a possible refund, never money to post; it is counted on its own,
-    and (C04 of the review of 2026-12-01) its item says it was paid too much and waits for the payer to take it back, never
-    "post it". (The same adjudication sent twice, a paper check and the vendor's EFT of it, is one payment: see
+    claims are paid once in EMA. The second payment is never money to post; it is counted on its own, and (C04 of the review
+    of 2026-12-01) its item says it was paid too much, never "post it". A commercial plan's own money (24 Dec 2026): the plan
+    has to ask for it, so the item is done, where it waited for the plan to take it back and then was a refund to decide. (The same adjudication sent twice, a paper check and the vendor's EFT of it, is one payment: see
     tests/test_guard_b_ema_side.py.)"""
     store, lg = world
     tk = remit(store, trace="PAPER7777", paid_on="2026-03-20", method="CHK", payer="TPA TEST ADMINISTRATORS",
@@ -303,7 +303,7 @@ def test_a_payment_made_twice_with_ema_holding_one_is_not_money_to_post(world, t
     load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
     run(store)
     got = unposted(store, tk)
-    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("overpaid_wait", "waiting", 27082)], \
+    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("insurer_has_to_ask", "done", 27082)], \
         [(f["title"], f["state_rule"]) for f in got]
     assert json.loads(got[0]["evidence"])["overpaid_how"] == ["twice"] and got[0]["title"].startswith("Overpaid $270.82")
     s = summary(store)

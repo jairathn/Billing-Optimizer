@@ -570,12 +570,18 @@ def test_a1_controls_stay_as_before(world, tmp_path, variant):
     """Controls: the patient's money does not come to what the claims leave open ($50.80 paid, the $23.30 not: nothing is
     tied, so EMA still shows this line open); the corrected claim's CO-129 carries no N770 (a denial of its own, not the
     note that the original claim was processed); EMA's posting of the payer's answer came before the note (it answers the
-    original claim's first copy, not the processing the note names). None is closed by these rules."""
+    original claim's first copy, not the processing the note names). None is closed by these rules. Without the note
+    (no_notice) the answer EMA posted after the denial still priced the line and left the patient the $23.30 they paid: done
+    since 24 Dec 2026, under the rule for what a patient paid (states._own_share_paid), never as the note's own answer."""
     store, lg = world
     kw = {"short": {"pat": (30.00, 20.80)}, "no_notice": {"notice": False}, "paper_before": {"paper_after": False}}[variant]
     a1_world(store, lg, tmp_path, n=47, **kw)
     run(store, TODAY_A1)
     r = a1_item(store)
+    if variant == "no_notice":
+        assert (r["work_state"], r["state_rule"]) == ("done", "moved_to_patient"), (r["state_rule"], r["state_basis"])
+        assert "$61.20 written down by contract" in r["state_basis"] and "not on a remittance here" in r["state_basis"], r["state_basis"]
+        return
     assert r["state_rule"] != "paper_answer" and r["work_state"] == "work_now", (r["state_rule"], r["state_basis"])
 
 

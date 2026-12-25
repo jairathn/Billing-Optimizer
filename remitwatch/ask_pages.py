@@ -73,8 +73,9 @@ VIEWS = {
                    "the last five analysis runs, and what this site does (fax, TriZetto, uploads, bulk appeals)."),
     "ema_data": ((), "The Data tab's EMA panels: how fresh each report is, payments EMA posted with no remittance and 835 "
                      "payments EMA never posted, credits, the A/R accounted for by bucket, the re-send requests by payer "
-                     "and month, the write-off patterns waiting for the owner, and the payments to post and credits to "
-                     "refund."),
+                     "and month, the write-off patterns waiting for the owner, the payments to post, and money paid too much: "
+                     "what goes back, with its due dates, credits that are only a posting to fix, and what insurers have to "
+                     "ask for."),
     "coverage": ((), "The Data tab's remittance weeks that look missing (a payer that pays every week sent next to nothing, "
                      "then resumed) and how complete the newest months of service are."),
     "appealable": (("payer", "service"), "The Faxes page's \"Appeal everything appealable\": the batch it would send by payer "

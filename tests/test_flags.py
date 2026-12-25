@@ -79,7 +79,7 @@ ROWS = {
     "R10": dict(recovery_rate=0.1, recovery_n=40, shortfall_cents=500_000, appeal_deadline="2026-06-12", item_flags=""),
     "R00": dict(recovery_rate=0.0, recovery_n=30, shortfall_cents=800_000, appeal_deadline="2026-06-12", item_flags=""),
     # no rate on record: an even chance on little evidence (flags.PRIOR_LOW): after a strong record, before 1 of 10 and 0 of
-    # 30; by dollars among themselves. Nothing to win (owed back) last
+    # 30; by dollars among themselves. Nothing to win (owed back): off the billers' list
     "NONE_BIG": dict(signal="UNDERPAID_VS_OWN_RATE", category="underpayment", carc="45", recovery_rate=None, recovery_n=None,
                      shortfall_cents=1_000_000, appeal_deadline="2026-06-12", item_flags=""),
     "OWED": dict(signal="DENIED_MEDICAL_NECESSITY", carc="50", procedure_code="Q4186", billed_code="Q4186", service_family="skin_substitute",
@@ -123,10 +123,9 @@ ROWS = {
                   shortfall_cents=2_000_000, appeal_deadline="2026-06-12", item_flags=""),
 }
 # the billers' Work now in the default order: certain, then by the Wilson bound (equal: dollars, then the day due), a rate
-# not on record as an even chance on little evidence (flags.PRIOR_LOW, by dollars), nothing to win last; flagged after
-# every unflagged item, in the same order among themselves
-UNFLAGGED_ORDER = ["CERT", "R95", "R90A", "R90C", "R90B", "OLD80", "R22", "NONE_BIG", "MEDICAID", "OLD_288", "NONE_SMALL", "R10", "R00",
-                   "OWED"]
+# not on record as an even chance on little evidence (flags.PRIOR_LOW, by dollars); flagged after every unflagged item, in
+# the same order among themselves. Money owed back (OWED) is on the refunds list (remitwatch.refunds, 24 Dec 2026)
+UNFLAGGED_ORDER = ["CERT", "R95", "R90A", "R90C", "R90B", "OLD80", "R22", "NONE_BIG", "MEDICAID", "OLD_288", "NONE_SMALL", "R10", "R00"]
 FLAGGED_ORDER = ["F_SKIN", "F_RAD", "F_77600_BC", "F_77600_UHC", "OLD_SKIN", "F_BILL", "OLD_BILL", "OLD_77600"]
 FLAGS_OF = {"F_SKIN": ["skin_sub"], "F_77600_UHC": ["radiation_77600"], "F_77600_BC": ["radiation_77600"], "F_RAD": ["radiation"],
             "F_BILL": ["bill_patient"], "OLD_SKIN": ["skin_sub"], "OLD_BILL": ["bill_patient"], "OLD_77600": ["radiation_77600"]}
@@ -487,6 +486,8 @@ def test_the_default_order_is_the_likeliest_win_first_on_both_hosts(site):
     assert billers == UNFLAGGED_ORDER + FLAGGED_ORDER, billers
     assert got[-1] == "OWNER"                                   # the owner's work after every item a biller works
     assert "F_BILL_SENT" not in got and "WAIT" not in got
+    # what a patient paid for a service the payer put on the practice goes back: it is on the refunds list alone
+    assert "OWED" not in got and names(worklist(site, state="refunds", category=None)["items"]) == ["OWED"]
 
 
 def test_each_row_says_its_chance_in_words_with_its_basis(site):
@@ -502,8 +503,9 @@ def test_each_row_says_its_chance_in_words_with_its_basis(site):
     from remitwatch import flags
     assert rows["NONE_BIG"]["likely"]["low"] == flags.PRIOR_LOW and 0.25 < flags.PRIOR_LOW < 0.3
     assert rows["R22"]["likely"]["low"] > flags.PRIOR_LOW > rows["R10"]["likely"]["low"] >= rows["R00"]["likely"]["low"] == 0.0
-    assert "even chance" in rows["NONE_BIG"]["likely"]["basis"] and rows["OWED"]["likely"]["low"] == 0.0
-    assert rows["OWED"]["likely"]["words"] == "Nothing to win"
+    assert "even chance" in rows["NONE_BIG"]["likely"]["basis"]
+    owed = site.c.get(f"/api/findings/{fid('OWED')}").json()["finding"]["likely"]
+    assert owed["low"] == 0.0 and owed["words"] == "Nothing to win"
     assert all("—" not in r["likely"]["basis"] for r in rows.values())
 
 

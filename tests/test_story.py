@@ -18,8 +18,8 @@ import pytest
 from remitwatch import cloud, ema_checks as ec, ema_ledger as el, ema_reports as er, states, story
 from remitwatch.store import Store
 from tests import ema_fixtures as F
-from tests.test_states import (BCBS, S, SVC, TODAY, _secondary_world, adj, charge, denied, event, item, later, line_key, ln, load,
-                               new_store, pay, patient_pay, remit, short_window_item)
+from tests.test_states import (BCBS, BCBS_PAYER, MEDICARE_PAYER, S, SVC, TODAY, _secondary_world, adj, charge, credit_on_the_line, denied,
+                               event, item, later, line_key, ln, load, new_store, pay, patient_pay, remit, short_window_item)
 
 D = dt.date
 P = F.PAYERS
@@ -550,9 +550,11 @@ def test_moved_to_the_patient_names_the_reversal_and_the_patients_payment(store,
     assert out["next_step"]["appeal_ok"] is False and out["next_step"]["route"] == "nothing"
 
 
-def test_a_coordination_of_benefits_denial_is_a_task_to_find_the_first_payer(store, ledger, tmp_path):
+@pytest.mark.parametrize("paid", [40, 107])
+def test_a_coordination_of_benefits_denial_is_a_task_to_find_the_first_payer(store, ledger, tmp_path, paid):
     """C13: the payer first put the visit on the patient, then reversed that and said another plan pays first; EMA never
-    posted the reversal."""
+    posted the reversal. A patient who paid the whole price has settled it (the read of the whole list, 24 Dec 2026): the practice has its
+    money, and what another plan ever pays is theirs."""
     remit(store, trace=F.check_no(1), paid_on="2026-03-10", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-04",
         "lines": [ln("17110", 180, 0, [("PR", "1", 107), ("CO", "45", 73)], lcn="1", allowed=107)]}])
     tk = remit(store, trace=F.check_no(2), paid_on="2026-04-20", claims=[
@@ -564,12 +566,18 @@ def test_a_coordination_of_benefits_denial_is_a_task_to_find_the_first_payer(sto
          line_key=f"{tk}-1-0", claim_key=f"{tk}-1", transaction_key=tk)
     load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="17110", amount=180), pay(F.link_no(1), F.check_no(1), 0, cpt="17110", posted=D(2026, 3, 12)),
                                    adj(F.link_no(1), "CO-45", 73, cpt="17110", contractual=True, posted=D(2026, 3, 12)),
-                                   patient_pay(107, cpt="17110", posted=D(2026, 3, 20)),
+                                   patient_pay(paid, cpt="17110", posted=D(2026, 3, 20)),
+                                   *([F.production_row(link=F.link_no(1), cpt="17110", payer="Patient", pat_adj=107 - paid, posted=D(2026, 3, 25))] if paid < 107 else []),
                                    pay(F.link_no(1), F.check_no(2), 0, cpt="17110", posted=D(2026, 4, 22)), later()])
     out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
     v, n = out["verdict"], out["next_step"]
+    if paid == 107:
+        assert v["state"] == "done" and v["sentence"].startswith("Paid by the patient: the payer first allowed $107.00 and put all of it on the patient's "
+                                                                  "deductible, and EMA shows $107.00 paid by them"), v["sentence"]
+        assert "if one ever pays, that money is the patient's" in v["sentence"] and not n["appeal_ok"], v["sentence"]
+        return
     assert v["sentence"].startswith("Coordination of benefits: Anthem / BCBS says another plan pays first (CO-22)")
-    assert "reversed that answer on Apr 20, 2026" in v["sentence"] and "The patient has paid $107.00 on this line." in v["sentence"]
+    assert "reversed that answer on Apr 20, 2026" in v["sentence"] and "The patient has paid $40.00 on this line." in v["sentence"]
     assert "EMA never posted the reversal" in v["sentence"]
     assert n["route"] == "cob" and not n["appeal_ok"] and n["expected_cents"] == 10700
     assert any("timely-filing exception" in s_ for s_ in n["steps"]) and any("coordination of benefits" in s_ for s_ in n["steps"])
@@ -694,20 +702,28 @@ def test_an_appealed_write_off_is_reversed_when_the_appeal_goes_out(store, ledge
 
 
 def test_never_an_appeal_for_a_line_paid_credited_reprocessed_or_waiting(store, ledger, tmp_path):
-    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
-        "lines": [ln("99204", 290, 100, [("CO", "45", 125), ("PR", "2", 65)], lcn="1", allowed=165)]}])
-    item(store, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", carc=None, procedure_code="99204", billed_code="99204",
-         paid_cents=10000, allowed_cents=16500, expected_cents=18000, shortfall_cents=1500, line_key=line_key(store, tk),
-         claim_key=f"{tk}-0", transaction_key=tk)
-    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99204", amount=290), pay(F.link_no(1), F.check_no(1), 100, cpt="99204"),
-                                   adj(F.link_no(1), "CO-45", 125, cpt="99204", contractual=True),
-                                   pay(F.link_no(1), "SECOND01", 165, cpt="99204", posted=D(2026, 4, 20)), later()])
+    credit_on_the_line(store, ledger, tmp_path, MEDICARE_PAYER)
     out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
     n = out["next_step"]
     assert (n["route"], n["appeal_ok"], n["expected_cents"], n["who"]) == ("refund", False, 0, "Billing lead; owner decides")
-    assert n["action"].startswith(f"Overpaid by $100.00: decide whether to refund it or let {P['bcbs']} recoup it. Do not appeal")
-    assert n["steps"][0].startswith(f"Who paid: $100.00 from {P['bcbs']} posted Mar 31, 2026; $165.00 from {P['bcbs']} posted Apr 20, 2026")
+    assert n["action"].startswith(f"Overpaid by $100.00: decide whether to refund it or let {P['medicare']} recoup it. Do not appeal")
+    assert n["steps"][0].startswith(f"Who paid: $100.00 from {P['medicare']} posted Mar 31, 2026; $165.00 from {P['medicare']} posted Apr 20, 2026")
     assert out["verdict"]["sentence"].startswith("Overpaid: EMA shows a credit of $100.00 on this line")
+
+
+def test_a_commercial_plans_credit_on_the_line_leaves_nothing_to_do(store, ledger, tmp_path):
+    """24 Dec 2026: the plan has to ask for its own money. No refund, no call, no appeal and no payer's card; the step says what to
+    check if it asks."""
+    from remitwatch import routes
+    credit_on_the_line(store, ledger, tmp_path)
+    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    n = out["next_step"]
+    assert (n["route"], n["appeal_ok"], n["expected_cents"], n["who"]) == ("nothing", False, 0, "Biller"), n
+    assert n["action"].startswith("Nothing to do: EMA shows a credit of $100.00 on this line"), n["action"]
+    assert "Nothing to send: it has to ask for it" in n["action"] and n["deadline"] is None, n
+    assert any("compare the amount with this claim's payments" in s for s in n["steps"]), n["steps"]
+    assert not [w for w in ("refund it", "Call the payer", "recoup it") if w in " ".join([n["action"]] + n["steps"])], n
+    assert routes.card(store.conn, "F1", explain=out, today=TODAY) is None
 
 
 def test_a_timely_filing_denial_with_no_earlier_submission_on_file_is_let_go(store):
@@ -1180,18 +1196,34 @@ def test_a_refund_lists_who_paid_and_never_dates_it_by_the_appeal_window(store):
     assert n["route"] == "refund" and not n["appeal_ok"]
 
 
-def test_a_possible_overpayment_is_a_refund_to_decide_never_a_rate_request(store):
-    """Practice-manager H2: the archive shows the payer paid the line twice; asking it to reprocess at the usual rate would
-    grow the overpayment. A $0 shortfall is worth $0."""
-    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
-               "lines": [ln("99213", 150, 40, [("CO", "45", 110)], allowed=40, lcn="1")]}])
+def _paid_twice_item(store, who):
+    """An underpayment item (F1) whose line the archive shows the payer `who` paid twice, $40.00 too much."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", payer=who["era"], claims=[
+        {"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05", "cfi": who["cfi"],
+         "lines": [ln("99213", 150, 40, [("CO", "45", 110)], allowed=40, lcn="1")]}])
     hint = {"rule": "short_pay_topped_up", "reclass": "overpaid", "label": "Paid more than the payer owes",
-            "hint": "Blue Cross Test paid this line again on 2026-04-20 ($90.00) and both payments stand: a possible overpayment of $40.00. "
+            "hint": f"{who['ema']} paid this line again on 2026-04-20 ($90.00) and both payments stand: a possible overpayment of $40.00. "
                     "Settle it with the payer; do not ask for more.", "state_hint": "work_now", "strength": "proven",
             "possible_overpayment_cents": 4000, "proof": []}
     item(store, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc=None, paid_cents=4000, allowed_cents=4000,
          expected_cents=9000, shortfall_cents=0, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
-         hint=hint["hint"], evidence={"archive_rule": hint})
+         payer_name=who["era"], payer_group=who["group"], payer_kind=who["kind"], hint=hint["hint"], evidence={"archive_rule": hint})
+
+
+def test_a_commercial_plans_line_paid_twice_is_its_own_to_ask_for(store):
+    """24 Dec 2026: the plan paid the line twice, and it has to ask for the $40.00 itself: nothing to do, no request of any kind."""
+    _paid_twice_item(store, BCBS_PAYER)
+    out = story.explain(store.conn, "F1", today=TODAY)
+    n = out["next_step"]
+    assert (out["state"]["work_state"], out["state"]["rule"], n["route"], n["appeal_ok"]) == ("done", "insurer_has_to_ask", "nothing", False), n
+    assert n["action"].startswith("Nothing to do: Its remittances pay this service twice ($40.00 too much)"), n["action"]
+    assert "Nothing to send" in n["action"] and "reprocess" not in n["action"] and n["expected_cents"] == 0, n["action"]
+
+
+def test_a_possible_overpayment_is_a_refund_to_decide_never_a_rate_request(store):
+    """Practice-manager H2: the archive shows the payer paid the line twice; asking it to reprocess at the usual rate would
+    grow the overpayment. A $0 shortfall is worth $0. (A program's money: a commercial plan has to ask for its own.)"""
+    _paid_twice_item(store, MEDICARE_PAYER)
     out = story.explain(store.conn, "F1", today=TODAY)
     n = out["next_step"]
     assert out["state"]["rule"] == "possible_overpayment" and n["route"] == "refund" and not n["appeal_ok"], n["action"]
@@ -1201,7 +1233,7 @@ def test_a_possible_overpayment_is_a_refund_to_decide_never_a_rate_request(store
     plain(out)
     assert "Apr 20, 2026 ($90.00)" in n["action"] and "$40.00" in n["action"], n["action"]
     assert n["action"].lower().count("do not ask for more") == 1, n["action"]
-    assert n["action"].startswith("Paid twice: Blue Cross Test paid this line again"), n["action"]
+    assert n["action"].startswith("Paid twice: Medicare Test Region paid this line again"), n["action"]
     assert n["headline"].startswith("Paid twice: ") and n["why"], n
 
 
@@ -1630,6 +1662,8 @@ def test_a_short_payments_figure_is_the_usual_rate_less_what_was_allowed(store):
     assert n["expected_basis"] == "RemitWatch's estimate: the payer's usual rate for 99214 less what it allowed (the patient's part included)"
     # one request lists every claim, and each claim it lists is marked: marking one alone left the others in Work now
     assert "one request can list every claim for the code" in n["action"]
+    # which price applied is the first question, not the last: with the contract's own there is nothing to ask for
+    assert n["action"].startswith("Ask ") and "which fee schedule priced 99214. If it was not the one in this practice's contract, ask it to reprocess" in n["action"], n["action"]
     assert any(s.startswith("Once it is sent, mark every claim it lists as sent: tick them in the Worklist") for s in n["steps"]), n["steps"]
 
 
@@ -1697,9 +1731,9 @@ def test_the_copy_never_says_it_reconciles_where_the_server_shows_a_gap(store, l
     mem.close()
 
 
-def test_a_patient_who_paid_a_denial_the_payer_put_on_the_practice_is_appealed_or_refunded(store, ledger, tmp_path):
+def test_a_patient_who_paid_a_denial_the_payer_put_on_the_practice_is_owed_it_unless_they_agreed(store, ledger, tmp_path):
     """Money review 7: EMA shows the line settled by the patient's $150.00 while the payer's CO-50 puts the service on the
-    practice: never 'unpaid and nobody worked it', never done; appeal it and refund the patient, or refund the patient."""
+    practice: never 'unpaid and nobody worked it', never done, no payer's day; the patient's signed agreement decides."""
     tk = denied(store, reason=("CO", "50"))
     item(store, signal="DENIED_MEDICAL_NECESSITY", carc="50", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
     load(store, ledger, tmp_path, [charge(F.link_no(1), status="Resolved/Paid"), pay(F.link_no(1), F.check_no(1), 0, status="Resolved/Paid"),
@@ -1707,7 +1741,8 @@ def test_a_patient_who_paid_a_denial_the_payer_put_on_the_practice_is_appealed_o
     out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
     assert (out["verdict"]["state"], out["state"]["rule"], out["state"]["appeal_block"]) == ("work_now", "patient_paid_co", "patient_paid")
     assert out["verdict"]["sentence"].startswith("EMA shows the patient paid $150.00 and the line settled")
-    assert "refund the patient" in out["next_step"]["action"] and not out["next_step"]["appeal_ok"]
+    assert "the patient is owed this back" in out["next_step"]["action"] and not out["next_step"]["appeal_ok"]
+    assert out["next_step"]["deadline"] is None and "build_packet" not in out["next_step"]["buttons"], out["next_step"]
     assert "nobody has worked it" not in out["verdict"]["sentence"]
 
 

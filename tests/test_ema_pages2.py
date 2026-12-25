@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import itertools
+import html
 import json
 import os
 import re
@@ -1045,7 +1046,7 @@ const ids = (v, sel) => v.querySelectorAll(sel + ' [data-id]').map(e => e.datase
   out.ask_buttons = v.querySelectorAll('.dtAsk').length;
   // a link from Today lands on its list: the list opens, the page scrolls to it
   out.landing = {};
-  for (const [anchor, key] of [['dtPostList', 'post'], ['dtRefundList', 'refund']]) {
+  for (const [anchor, key] of [['dtPostList', 'post'], ['dtRefundList', 'refund'], ['dtCreditPostList', 'credit_post'], ['dtInsurersList', 'insurers']]) {
     v = new El('main'); scrolled.length = 0; went.length = 0; ctx.state.dataAnchor = anchor;
     await ctx.dataTab(v);
     const row = v.querySelector(`#${anchor} .row[data-id]`);
@@ -1128,9 +1129,11 @@ def page_run(worlds, tmp_path, monkeypatch):
         answers["/api/ema/ar?"] = c.get("/api/ema/ar", params={"bucket": next(b for b, x in d["reconcile"]["w4"]["buckets"].items() if x["n"])}).json()
         answers["/api/ema/policy/items?"] = c.get("/api/ema/policy/items", params={"pattern": answers["/api/ema/policy"]["patterns"][1]["pattern"]}).json()
         answers["/api/ema/policy"] = answers["/api/ema/policy"]
-        # the two lists the Data tab opens (the payments to post, the credits to refund), as the real route answers them
+        # the lists the Data tab opens (the payments to post, and money paid too much: the refunds, the credits to fix in EMA and
+        # what insurers have to ask for), as the real route answers them
         for key, item in (d.get("items") or {}).items():
-            answers[f"/api/findings?|signal={item['go']['signal']}"] = c.get("/api/findings", params=dict(item["go"], live=1, limit=25)).json()
+            asked = f"signal={item['go']['signal']}" if item["go"].get("signal") else f"state={item['go']['state']}"
+            answers[f"/api/findings?|{asked}"] = c.get("/api/findings", params=dict(item["go"], live=1, limit=25)).json()
         answers.update(extra or {})
         f = tmp_path / "answers.json"
         f.write_text(json.dumps(answers), encoding="utf-8")
@@ -1146,7 +1149,8 @@ def page_run(worlds, tmp_path, monkeypatch):
 def test_today_draws_the_counts_the_routes_give_and_each_opens_its_list(page_run):
     """The counts by state and the scoreboard are Results' board now (the premium pass moved Today's nine tiles there
     without losing a figure): each tile shows its route's number and opens the list it was counted with. Today keeps
-    what is not on today's list, the payments to post and the credits to refund."""
+    what is not on today's list and the payments to post. Money paid too much is not on it (24 Dec 2026: the billers see
+    money owed to the practice), though the route counts one: the Data tab has those lines."""
     out, ans = page_run()
     t = ans["/api/ema/today"]
     assert out["board_tiles"][:5] == ["todo", "followup_due", "waiting", "auto_written_off", "unworked"]
@@ -1164,9 +1168,10 @@ def test_today_draws_the_counts_the_routes_give_and_each_opens_its_list(page_run
     assert "Auto write-offs still appealable" in b and "Nobody has worked these" in b
     assert 'class="tile' not in h and 'data-score' not in h                     # none of the nine is left on Today
     assert "Not on today's list" in h and ">1 done</a>" in h
-    assert "1 payment</a>" not in h and "1 payment to post in EMA" in h and "1 credit to refund" in h
-    assert [(out["today_clicks"][k][-1]["tab"], out["today_clicks"][k][-1]["anchor"]) for k in ("post", "refund")] == \
-        [("data", "dtPostList"), ("data", "dtRefundList")]
+    assert "1 payment</a>" not in h and "1 payment to post in EMA" in h
+    assert (out["today_clicks"]["post"][-1]["tab"], out["today_clicks"]["post"][-1]["anchor"]) == ("data", "dtPostList")
+    assert t["other"]["refund"]["n"] == 1 and "refund" not in out["today_clicks"]
+    assert not re.search(r"refund|credit|overpa|paid too much", h, re.I), re.search(r".{40}(refund|credit|overpa|paid too much).{40}", h, re.I)
     # the scoreboard: a figure the route gives, and a dash (never a zero) for one it does not
     assert out["board_score"] == ["recovered", "lost", "at_risk", "given_up"]
     assert "$1,234" in b and b.count(">–</span>") >= 2
@@ -1235,12 +1240,12 @@ def test_today_gives_no_all_clear_while_the_real_meta_says_safe_mode(page_run):
 def test_the_data_tab_draws_each_panel_and_its_lists(page_run):
     out, ans = page_run()
     h = out["data_html"]
-    for title in ("EMA's reports", "Payments with no remittance", "Payments the payer sent that EMA never posted", "Credits",
+    for title in ("EMA's reports", "Payments with no remittance", "Payments the payer sent that EMA never posted", "Money paid too much",
                   "The A/R accounted for", "Denials written off in EMA"):
         assert title in h, title
     assert '<section id="ops-panels"></section>' in h
     assert out["decide_button"] == "heldfile1" and "This A/R lists far fewer lines" in h
-    assert "Compliance: 1 Medicare primary credit over 60 days on EMA's A/R, $25." in h
+    assert "None of it is on Today or on the Worklist." in h and "(1 Medicare primary credit over 60 days old, $25)" in h
     assert "1 payment</b> not posted, $85" in h
     assert out["buckets"] == [b for b in ["waiting", "chase", "paid_elsewhere", "denied_todo", "denied_started", "denied_sent", "denied_worked",
                                          "denied_no_item", "not_sent", "settled", "facility", "unbilled", "other", "credits"]
@@ -1630,8 +1635,8 @@ def test_what_only_a_later_window_holds_is_counted_apart_from_still_appealable(s
 
 def test_the_payments_to_post_and_the_credits_to_refund_open_lists_that_hold_them(server):
     """Both reviews: Today's "N payments to post in EMA" and "N credits to refund" opened pages that list neither. The
-    Data tab now carries the same two counts, each with the filter of the list it opens; that list is exactly the items
-    counted."""
+    Data tab carries the same counts (the refunds since 24 Dec 2026 on it alone), each with the filter of the list it opens;
+    that list is exactly the items counted."""
     c, db = server.c, server.db
     t = c.get("/api/ema/today").json()["other"]
     d = c.get("/api/ema/data").json()["items"]
@@ -1801,19 +1806,58 @@ def test_today_stays_blind_and_ticks_nothing_when_its_counts_do_not_come_back(pa
 
 
 def test_the_payments_to_post_and_the_credits_to_refund_land_on_lists_of_exactly_those_items(page_run, worlds):
-    """Both reviews: Today's "1 payment to post in EMA" and "1 credit to refund" open the Data tab on a list of exactly
-    the items counted (the count line says Today's number), and an item opened there walks that list."""
+    """Both reviews: Today's "1 payment to post in EMA" opens the Data tab on a list of exactly the items counted (the
+    count line says Today's number), as the Data tab's own "1 refund to send back" does, and an item opened there walks
+    that list. A line with nothing in it is not drawn."""
     out, ans = page_run()
     db = worlds["fresh"]
     for key, signal, line in (("post", "REMIT_NOT_POSTED", "1 payment to post in EMA, $85"),
-                              ("refund", "CREDIT_BALANCE", "1 credit to refund or take back, $60")):
+                              ("refund", "CREDIT_BALANCE", "1 refund to send back, $60")):
         want = [r[0] for r in rows(db, "SELECT finding_id FROM findings WHERE signal=? AND COALESCE(stale,0)=0", signal)]
         got = out["landing"][key]
         anchor = {"post": "dtPostList", "refund": "dtRefundList"}[key]
         assert got["ids"] == want and anchor in got["scrolled"] and line in got["html"], (key, got)
         assert got["opened"] == [{"open": want[0], "worklist": want, "total": 1}]
+    assert out["landing"]["credit_post"]["ids"] == out["landing"]["insurers"]["ids"] == []
+    assert "to fix in EMA" not in out["data_html"] and "insurers have to ask for" not in out["data_html"]
     assert "Fees &amp; takebacks" not in out["data_html"]
     assert "On EMA's A/R of the newest pull" in out["data_html"]        # the A/R's own credits, said apart
+
+
+def test_money_paid_too_much_is_three_plain_lines_that_each_open_to_their_items(page_run):
+    """24 Dec 2026: the refunds with what is past its day, the next day due and how many have none; the credits that are only
+    a posting to fix; and one total of what insurers have to ask for, which says nothing has to be sent and opens to its
+    claims, each with the insurer and that insurer's own part."""
+    _out, ans = page_run()
+    d = json.loads(json.dumps(ans["/api/ema/data"]))
+    asked = {"category": "refund", "status": "all", "deadline": ""}
+    d["items"] = {"post": dict(d["items"]["post"], n=0, cents=0),
+                  "refund": {"n": 3, "cents": 21000, "past_n": 1, "past_cents": 6000, "next_due": "2027-01-15", "dated_n": 2, "go": dict(asked, state="refunds")},
+                  "credit_post": {"n": 1, "cents": 4000, "go": dict(asked, state="credit_postings")},
+                  "insurers": {"n": 2, "cents": 9000, "go": dict(asked, state="insurer_asks")}}
+    row = dict(title="Credit balance", service_date="2026-03-02", payment_date="2026-04-01", work_state="work_now", state_rule="credit_refund", appeal_deadline=None)
+    lists = {"refunds": {"total": 3, "shortfall_cents": 21000, "items": [
+                 dict(row, finding_id="r1", payer_group="Medicare KY", shortfall_cents=6000, appeal_deadline="2026-06-01"),
+                 dict(row, finding_id="r2", payer_group="Medicaid KY", shortfall_cents=5000, appeal_deadline="2027-01-15"),
+                 dict(row, finding_id="r3", payer_group="Patient", shortfall_cents=10000)]},
+             "credit_postings": {"total": 1, "shortfall_cents": 4000, "items": [dict(row, finding_id="p1", payer_group="Testcare Health", shortfall_cents=4000)]},
+             "insurer_asks": {"total": 2, "shortfall_cents": 13000, "insurer_asks_cents": 9000, "items": [
+                 dict(row, finding_id="i1", payer_group="Testcare Health", shortfall_cents=6500, work_state="done", state_rule="insurer_has_to_ask",
+                      insurer_asks_cents=6500, insurer_asks_by=[["Testcare Health", 6500]]),
+                 dict(row, finding_id="i2", payer_group="Medicare KY", shortfall_cents=6500, insurer_asks_cents=2500, insurer_asks_by=[["Supplement Test Life", 2500]])]}}
+    out, _ = page_run(dict({"/api/ema/data": d}, **{f"/api/findings?|state={k}": v for k, v in lists.items()}))
+    text = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", out["data_html"].split('id="dtCredits"')[1].split('class="panel"')[0])))
+    assert "3 refunds to send back, $210. 1 is past the day it was due ($60). The next is due" in text and "1 has no due date on file." in text
+    assert "1 credit to fix in EMA, $40. Only EMA's posting is wrong: nobody is owed this money." in text
+    assert "2 overpayments insurers have to ask for, $90. Nothing to send:" in text
+    got = {k: out["landing"][k] for k in ("refund", "credit_post", "insurers")}
+    assert {k: v["ids"] for k, v in got.items()} == {"refund": ["r1", "r2", "r3"], "credit_post": ["p1"], "insurers": ["i1", "i2"]}
+    seen = {k: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", v["html"])) for k, v in got.items()}
+    refund_rows = seen["refund"].split("Whose money")[1]
+    assert "was due" in refund_rows and refund_rows.count("no due date on file") == 1 and "Patient" in refund_rows
+    # an insurer's part is what it paid too much, beside whoever the item is listed for, and nothing has to be sent
+    assert "Supplement Test Life" in seen["insurers"] and "$25.00" in seen["insurers"] and "Medicare" not in seen["insurers"]
+    assert "Nothing to send for this part" in seen["insurers"] and "$65.00" in seen["insurers"] and "Work now" not in seen["insurers"]
 
 
 def test_a_held_report_is_decided_safely_and_offered_again_when_a_run_left_it_held(page_run):

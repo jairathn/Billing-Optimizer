@@ -106,7 +106,7 @@ def test_a_takeback_ema_never_posted_is_ranked_at_nothing_to_recover(world):
     selfcheck.apply_expected_values(store.conn, rates)
     ev, rate, basis = store.conn.execute(
         "SELECT expected_value_cents, recovery_rate, recovery_basis FROM findings WHERE finding_id='F1'").fetchone()
-    assert (ev, rate) == (0, 0.0) and "nothing is owed back" in basis, (ev, rate, basis)
+    assert (ev, rate) == (0, 0.0) and basis == "A posting in EMA, not money to recover", (ev, rate, basis)
     # control: the same denial with its ordinary state keeps its dollars times the rate
     store.conn.execute("UPDATE findings SET state_rule='open' WHERE finding_id='F1'")
     store.conn.commit()
