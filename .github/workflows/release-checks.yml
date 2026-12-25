@@ -3,11 +3,8 @@
 # commit plans/progress/money-gaps/ci/ref.txt names: one of this branch, or one a saved worktree's bundle holds. "newest" is
 # the development machine's own Python 3.13 with the library versions installed there (ci/newest.txt). Invented data only.
 name: release checks
-# (on again on 24 Dec 2026 for one release's final tests, with the owner's word of 23 Dec: "You can run final tests on Github if you want")
-on:
-  push:
-    branches: [claude/epic-davinci-imb6tj]
-    paths: [plans/progress/money-gaps/ci/ref.txt]
+# It starts only by hand. (On 24 and 25 Dec 2026 it ran on a push of ref.txt, for the final tests of that night's releases.)
+on: workflow_dispatch
 permissions:
   contents: read
 concurrency:
