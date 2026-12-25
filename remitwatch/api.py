@@ -39,7 +39,7 @@ from fastapi.staticfiles import StaticFiles
 import asyncio
 from contextvars import ContextVar
 
-from . import __version__, contract_questions, flags, refunds, runlog, runtime
+from . import __version__, claim_numbers, contract_questions, flags, refunds, runlog, runtime
 from .actions import STATUSES, apply_alert_ack, apply_status
 from .codes import CARC, RARC, SERVICE_FAMILIES, member_core, member_number
 from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
@@ -1606,6 +1606,10 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
     if q:
         clause = "patient_control_number LIKE ? OR title LIKE ? OR payer_name LIKE ? OR procedure_code LIKE ? OR carc LIKE ? OR rarc LIKE ?"
         params += [f"%{q}%"] * 6
+        links = _links_typed(q)
+        if links:       # an item EMA's postings made carries the visit's number: its row shows the claim's (_with_number)
+            clause += f" OR (claim_key IS NULL AND COALESCE(patient_control_number,'')='' AND ema_link IN ({','.join('?' * len(links))}))"
+            params += links
         words = [w for w in re.split(r"[\s,]+", q) if w][:6]
         if SHOW_PHI and words:
             # by patient: every word typed must be in the name as the row shows it ("smith john", "John Smith" and
@@ -1673,6 +1677,34 @@ def _name(last: str | None, first: str | None, middle: str | None = None) -> str
     """The patient's name as the payer wrote it: LAST, FIRST M."""
     out = ", ".join(x.strip() for x in (last or "", first or "") if x and x.strip())
     return f"{out} {middle.strip()}" if out and middle and middle.strip() else out
+
+
+def _links_typed(text: str) -> list[int]:
+    """EMA's visit numbers of the claim whose number is typed (whole, or its bill's nine characters or more), else none. Any
+    other text (a member number, a name) is never looked up: with names hidden, no such search may read the claims."""
+    up = re.sub(r"[\s\-#]+", "", text).upper()
+    if not claim_numbers.shaped(up) or "ema_link" not in _columns():
+        return []
+    conn = db()
+    try:
+        return sorted(claim_numbers.links_of(conn, claim_numbers.bill_of(up)))
+    finally:
+        conn.close()
+
+
+def _with_number(items: list[dict]) -> list[dict]:
+    """The claim number of an item that names none (a denial EMA's postings show has EMA's visit number alone), from EMA's
+    reports or the claim file we sent (remitwatch.claim_numbers), in the answer only: the item keeps what the analysis gave it."""
+    bare = [r for r in items if not r.get("claim_key") and not r.get("patient_control_number") and r.get("ema_link") is not None]
+    if bare:
+        conn = db()
+        try:
+            got = claim_numbers.by_link(conn, [r["ema_link"] for r in bare])
+        finally:
+            conn.close()
+        for r in bare:
+            r["patient_control_number"] = got.get(claim_numbers.visit_no(r["ema_link"]))
+    return items
 
 
 def _with_patient(items: list[dict]) -> list[dict]:
@@ -1826,27 +1858,53 @@ def _sent_people(claim_ids: list) -> dict[str, dict]:
     return found
 
 
+def _every_word(expr: str, words: list[str]) -> tuple[str, list]:
+    """The condition that every word typed is in the name `expr` gives, in any letter case a word may be stored in."""
+    conds, ps = [], []
+    for w in words:
+        forms = list(dict.fromkeys([w, w.upper()]))
+        conds.append("(" + " OR ".join(f"{expr} LIKE ?" for _ in forms) + ")")
+        ps += [f"%{x}%" for x in forms]
+    return " AND ".join(conds), ps
+
+
+_SENT_NAME = "(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))"
+
+
+def _sent_named(words: list[str], number: str) -> tuple[str, list]:
+    """The condition that a send (claims_837 s) is for a patient of that name, or was billed under a member ID that holds the
+    number typed, with or without the plan's prefix (_member_search_forms)."""
+    cond, ps = _every_word(_SENT_NAME, words)
+    if number:
+        forms = _member_search_forms(number)
+        cond = f"({cond})" + "".join(" OR REPLACE(REPLACE(s.subscriber_id,'-',''),' ','') LIKE ?" for _ in forms)
+        ps = ps + [f"%{n}%" for n in forms]
+    return cond, ps
+
+
+def _claims_named(words: list[str], number: str) -> list[dict]:
+    """{'pcn', 'day'} of the claims our claim files (837) and EMA's A/R report name such a patient of, the newest first: a
+    claim no remittance answers is found by its patient through these alone."""
+    out: list[dict] = []
+    cols = {r["name"] for r in rows("PRAGMA table_info(claims_837)")} if words else set()
+    if "patient_last" in cols:
+        cond, ps = _sent_named(words, number)
+        out += rows(f"SELECT DISTINCT s.patient_control_number pcn, s.service_date day FROM claims_837 s WHERE {cond} ORDER BY day DESC LIMIT 500", tuple(ps))
+    if words and "patient_name" in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
+        cond, ps = _every_word("COALESCE(a.patient_name,'')", words)
+        out += rows(f"SELECT DISTINCT a.claim_id pcn, a.svc day FROM ema_ar a WHERE a.claim_id IS NOT NULL AND {cond} ORDER BY day DESC LIMIT 500", tuple(ps))
+    return out
+
+
 def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
     """The search's clause for items with no remittance of their own, by the names the 837s and EMA's A/R report give
     (every word typed in the name, any letter case a word may be stored in) and, from the 837s, the member ID it was
     billed under. None on a copy that keeps neither name."""
     parts: list[str] = []
     params: list = []
-
-    def every(expr: str) -> tuple[str, list]:
-        conds, ps = [], []
-        for w in words:
-            forms = list(dict.fromkeys([w, w.upper()]))
-            conds.append("(" + " OR ".join(f"{expr} LIKE ?" for _ in forms) + ")")
-            ps += [f"%{x}%" for x in forms]
-        return " AND ".join(conds), ps
+    every = lambda expr: _every_word(expr, words)       # noqa: E731
     if words and has_table("claims_837") and "patient_last" in {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
-        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
-        if number:
-            # or part of the member ID the claim was billed under, with or without the plan's prefix (_member_search_forms)
-            forms = _member_search_forms(number)
-            cond = f"({cond})" + "".join(" OR REPLACE(REPLACE(s.subscriber_id,'-',''),' ','') LIKE ?" for _ in forms)
-            ps = ps + [f"%{n}%" for n in forms]
+        cond, ps = _sent_named(words, number)
         parts.append(f"patient_control_number IN (SELECT s.patient_control_number FROM claims_837 s WHERE {cond})")
         params += ps
     if words and has_table("ema_ar") and "patient_name" in {r["name"] for r in rows("PRAGMA table_info(ema_ar)")}:
@@ -1858,7 +1916,7 @@ def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
             params += ps
     # ... and the name of another 837 of the same patient, for a send read before the name was kept (_sent_people)
     if words and has_table("claims_837") and {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
-        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        cond, ps = every(_SENT_NAME)
         parts.append("patient_control_number IN (SELECT o.patient_control_number FROM claims_837 o JOIN claims_837 s "
                      f"ON s.person_key = o.person_key WHERE o.person_key IS NOT NULL AND {cond})")
         params += ps
@@ -1866,7 +1924,7 @@ def _loose_search(words: list[str], number: str) -> tuple[str, list] | None:
     if words and has_table("ema_lines") and has_table("claims_837") \
             and "person" in {r["name"] for r in rows("PRAGMA table_info(ema_lines)")} \
             and {"person_key", "patient_last"} <= {r["name"] for r in rows("PRAGMA table_info(claims_837)")}:
-        cond, ps = every("(COALESCE(s.patient_last,'') || ' ' || COALESCE(s.patient_first,'') || ' ' || COALESCE(s.patient_middle,''))")
+        cond, ps = every(_SENT_NAME)
         who = f"SELECT l.{{col}} FROM ema_lines l JOIN claims_837 s ON s.person_key = l.person WHERE l.person IS NOT NULL AND {cond}"
         parts.append(f"patient_control_number IN ({who.format(col='claim_id')})")
         params += ps
@@ -2029,13 +2087,6 @@ def _ema_people(claim_ids: list) -> dict[str, dict]:
     return out
 
 
-def _ema_first(claim_ids: list) -> dict:
-    """_ema_people for a bill's submissions: the newest one that names the patient, else the newest with a member ID."""
-    people = _ema_people(claim_ids)
-    found = [people[c] for c in sorted(people, reverse=True)]
-    return next((p for p in found if p.get("patient_last")), None) or next((p for p in found if p.get("member_id")), {})
-
-
 def _who_ema(e: dict) -> dict:
     """_who for a claim known only from EMA's rows (_ema_people): initials, or with names shown the name and member ID."""
     if not SHOW_PHI:
@@ -2125,7 +2176,7 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
             conn.close()
     data = rows(f"SELECT {_finding_cols()} FROM findings{listed} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
                 tuple(params) + tuple(order_params) + (limit, offset))
-    shown, data = len(data), _with_skin(_with_patient(data + opened))
+    shown, data = len(data), _with_skin(_with_patient(_with_number(data + opened)))
     _with_worked_by(data)               # "Sent by <name>": who set each status, where a person did (ui-words)
     _with_similar_reports(data)         # the hint on a still-listed item like one a person reported (remitwatch.mistakes)
     _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
@@ -2195,7 +2246,7 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
                          _extra(request), patient_of, kind, bool(live), paid, min, ema=ema, state=state or work_state, ema_outcome=ema_outcome,
                          source=source, owner=owner or None, pattern=pattern, family=family, flag=flag, figure=figure)
     part = f', {_figure_part_sql(figure)} "{PART_CSV_COLUMN}"' if figure else ""
-    data = _with_skin(rows(f"SELECT {_finding_cols()}{part} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params)))
+    data = _with_skin(_with_number(rows(f"SELECT {_finding_cols()}{part} FROM findings{w} ORDER BY payer_group, shortfall_cents DESC", tuple(params))))
     for r in data:
         # the flags in their labels (remitwatch.flags), never the stored keys
         r[FLAGS_CSV_COLUMN] = ", ".join(flags.LABELS[k] for k in flags.keys_of(r))
@@ -2435,6 +2486,7 @@ def finding_detail(finding_id: str, _: str = "ok"):
         _not_found(finding_id)
     f["evidence"] = json.loads(f["evidence"]) if f.get("evidence") else {}
     _with_skin([f])                 # the Skin substitute label (a row saved before its column is labeled by the same rule)
+    _with_number([f])               # the claim it is, where the analysis had only EMA's visit number
     from .appeals import next_step
     f["next_step"] = next_step(f)
     out: dict[str, Any] = {"finding": f}
@@ -2480,8 +2532,7 @@ def finding_detail(finding_id: str, _: str = "ok"):
             out["claim"] = dict(_who(e), from_remit=True)
         elif e.get("patient_last") or (SHOW_PHI and e.get("member_id")):
             out["claim"] = dict(_who_ema(e), **{f"from_{e['from']}": True})
-    from .detect import bill_of
-    bill = bill_of(f["patient_control_number"]) if f.get("patient_control_number") else (_bill_of_reference((f["evidence"] or {}).get("reference")) if f.get("signal") == "TAKEBACK" else None)
+    bill = claim_numbers.bill_of(f["patient_control_number"]) if f.get("patient_control_number") else (_bill_of_reference((f["evidence"] or {}).get("reference")) if f.get("signal") == "TAKEBACK" else None)
     if bill and _bill_ok(bill):
         out["bill"] = bill                  # the whole claim opens from the drawer: "See the whole claim"
     if f.get("transaction_key"):        # the remittance it came from (a takeback or a payment fee has one and no claim)
@@ -2611,8 +2662,8 @@ def finding_explain(finding_id: str, _: str = Depends(require_auth)):
     finding itself, so the item's own facts show at once. On a server the posting ledger is opened read-only and the story
     lists every EMA posting; on Vercel the dashboard's copy shows EMA's summaries and says the postings are kept on the
     server (and that the state shown was worked out on the daily run's full store)."""
-    f = one("SELECT finding_id, patient_control_number, ema_link FROM findings WHERE finding_id=?", (finding_id,)) \
-        if "ema_link" in _columns() else one("SELECT finding_id, patient_control_number FROM findings WHERE finding_id=?", (finding_id,))
+    f = one("SELECT finding_id, patient_control_number, claim_key, ema_link FROM findings WHERE finding_id=?", (finding_id,)) \
+        if "ema_link" in _columns() else one("SELECT finding_id, patient_control_number, claim_key FROM findings WHERE finding_id=?", (finding_id,))
     if not f:
         if api_ops.is_archived_finding(finding_id):     # its panel opens from the archive (ops.js) and needs no story
             return {"finding_id": finding_id, "archived": True, "explain": None}
@@ -2643,13 +2694,13 @@ def _say(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
 
 
-def _explained(f: dict, *, claim_key: str | None = None, bill: str | None = None) -> dict:
+def _explained(f: dict, *, claim_key: str | None = None, bill: str | None = None, links: list[int] | None = None) -> dict:
     """{'explain': {'story', 'verdict', 'next_step', 'state'}, 'ema_block': claim_block} for an item (f) or, with claim_key,
-    for a whole claim ({'claim_story', 'ema_block'}). A story that cannot be put together leaves the rest of the panel as it
-    is and says why ('explain_error'), and the server's log names the item and the kind of error."""
+    for a whole claim ({'claim_story', 'ema_block'}; links: EMA's visit numbers of it). A story that cannot be put together
+    leaves the rest of the panel as it is and says why ('explain_error'), and the server's log names the item and the kind
+    of error."""
     from . import ema_checks as ec
     from . import story as story_mod
-    from .detect import bill_of
     out: dict[str, Any] = {}
     lg = _ledger_readonly()
     conn = db()
@@ -2657,7 +2708,7 @@ def _explained(f: dict, *, claim_key: str | None = None, bill: str | None = None
     try:
         try:
             if claim_key:
-                out["claim_story"] = story_mod.item_story(conn, claim_key=claim_key, ledger=lg, today=_day(0))
+                out["claim_story"] = story_mod.item_story(conn, claim_key=claim_key, links=links or (), ledger=lg, today=_day(0))
             else:
                 out["explain"] = story_mod.explain(conn, f["finding_id"], ledger=lg, today=_day(0))
         except Exception as exc:        # noqa: BLE001  (shown on the panel and logged: the item's own facts still show)
@@ -2668,7 +2719,10 @@ def _explained(f: dict, *, claim_key: str | None = None, bill: str | None = None
             # built from the same next step, on the copy the page reads (the server's store, Vercel's dashboard copy)
             try:
                 from . import routes
-                out["route_card"] = routes.card(conn, f["finding_id"], explain=out["explain"], today=_day(0), show_names=SHOW_PHI)
+                [who] = _with_number([dict(f)])
+                person = _loose_people([(who.get("patient_control_number"), f.get("ema_link"))])[0] if SHOW_PHI and not f.get("claim_key") else None
+                out["route_card"] = routes.card(conn, f["finding_id"], explain=out["explain"], today=_day(0), show_names=SHOW_PHI,
+                                                claim_id=who.get("patient_control_number"), person=person)
             except Exception as exc:        # noqa: BLE001  (logged; the rest of the panel shows, and the card says why it is missing)
                 runlog.caught(exc, "api.route_card")
                 out["route_card"] = None
@@ -2676,8 +2730,8 @@ def _explained(f: dict, *, claim_key: str | None = None, bill: str | None = None
                 _say(f"api: route card failed for item {f.get('finding_id')}: {type(exc).__name__}")
         try:
             pcn = (f or {}).get("patient_control_number")
-            links = [int(f["ema_link"])] if (f or {}).get("ema_link") not in (None, "") else []
-            out["ema_block"] = ec.claim_block(conn, claim_id=pcn, bill=bill or (bill_of(pcn) if pcn else None), links=links, ledger=lg)
+            links = list(links or []) or [x for x in [claim_numbers.visit_no((f or {}).get("ema_link"))] if x is not None]
+            out["ema_block"] = ec.claim_block(conn, claim_id=pcn, bill=bill or (claim_numbers.bill_of(pcn) if pcn else None), links=links, ledger=lg)
         except Exception as exc:        # noqa: BLE001  (a store with no EMA tables yet, or a damaged one: said on the panel)
             out["ema_block"] = None
             out["ema_block_error"] = f"EMA's reports for this claim could not be read ({type(exc).__name__})."
@@ -3608,12 +3662,11 @@ def _ref_tokens(ref: str | None) -> list[str]:
 def _bill_of_reference(ref: str | None) -> str | None:
     """The bill a payer's provider-level adjustment (a takeback) names in its reference: a claim ID, or the payer's claim
     number of one."""
-    from .detect import bill_of
     for tok in _ref_tokens(ref):
         r = one("SELECT patient_control_number pcn FROM claims WHERE patient_control_number=? LIMIT 1", (tok,)) \
             or one("SELECT patient_control_number pcn FROM claims WHERE payer_claim_control_number=? LIMIT 1", (tok,))
         if r and r["pcn"]:
-            return bill_of(r["pcn"])
+            return claim_numbers.bill_of(r["pcn"])
     return None
 
 
@@ -3627,19 +3680,38 @@ def _who(raw: dict) -> dict:
 def _bill_ids(bill: str) -> list[str]:
     """Every claim ID (submission) of one EMA bill: the bill ID plus a submission suffix, C017, C024 and so on. Any other
     claim ID is its own bill."""
-    from .detect import bill_of
     found = rows("SELECT DISTINCT patient_control_number pcn FROM claims WHERE patient_control_number >= ? AND patient_control_number < ?",
                  (bill, bill + "\uffff"))
-    return sorted(r["pcn"] for r in found if r["pcn"] and bill_of(r["pcn"]) == bill)
+    return sorted(r["pcn"] for r in found if r["pcn"] and claim_numbers.bill_of(r["pcn"]) == bill)
 
 
-def _ema_ids(bill: str) -> list[str]:
-    """The bill's claim IDs in the EMA exports, answered by a payer or not."""
-    from .detect import bill_of
-    if not has_table("ema_rows"):
-        return []
-    found = rows("SELECT DISTINCT claim_id FROM ema_rows WHERE claim_id >= ? AND claim_id < ?", (bill, bill + "\uffff"))
-    return sorted(r["claim_id"] for r in found if r["claim_id"] and bill_of(r["claim_id"]) == bill)
+def _bill_held(bill: str) -> tuple[list[str], list[int], dict | None]:
+    """One bill wherever it is held (remitwatch.claim_numbers), answered by a payer or not: its claim IDs, EMA's visit
+    numbers, and the first send of it."""
+    conn = db()
+    try:
+        return claim_numbers.of_bill(conn, bill), sorted(claim_numbers.links_of(conn, bill)), claim_numbers.sent(conn, bill)
+    finally:
+        conn.close()
+
+
+def _bill_who(ids: list[str], links: list[int]) -> dict:
+    """Who a bill no payer has answered is about: the first source that names the patient (_loose_people), its newest
+    submission first, else the member ID one of them gives."""
+    found = [e for e in _loose_people([(x, None) for x in reversed(ids)] + [(None, x) for x in links]) if e]
+    best = next((e for e in found if e.get("patient_last")), None) or next((e for e in found if e.get("member_id")), {})
+    return _who(best) if best.get("from") == "remit" else _who_ema(best)
+
+
+def _bill_items(ids: list[str], links: list[int], cols: str, where: str = "") -> list[dict]:
+    """The items on a bill, f its findings row: by its claim IDs, and the ones that carry EMA's visit number alone."""
+    join = "FROM findings f LEFT JOIN claims c ON c.claim_key = f.claim_key"
+    out = rows(f"SELECT {cols} {join} WHERE f.patient_control_number IN ({','.join('?' * len(ids))}){where} "
+               "ORDER BY f.payment_date, f.finding_id", tuple(ids)) if ids else []
+    if links and "ema_link" in _columns():
+        out += rows(f"SELECT {cols} {join} WHERE f.ema_link IN ({','.join('?' * len(links))}) AND f.claim_key IS NULL "
+                    f"AND COALESCE(f.patient_control_number,'')=''{where} ORDER BY f.service_date, f.finding_id", tuple(links))
+    return out
 
 
 def _bill_remits(pcns: list[str]) -> list[dict]:
@@ -3698,20 +3770,23 @@ def _bill_extras(pcns: list[str], payer_numbers: set, line_keys: set) -> tuple[l
 @app.get("/api/claims/search")
 def claims_search(q: Optional[str] = None, request: Request = None, _: str = Depends(require_auth)):
     """Find a claim by its claim ID (any submission of the bill, or the start of the ID), the payer's claim number, or, with
-    names shown, the patient's name or member number. The page sends the text in the X-Search header, never in the
-    address. One row per bill, the most recently paid first, at most 25."""
-    from .detect import bill_of
+    names shown, the patient's name or member number, wherever one is held: a remittance, the claim file we sent, EMA's
+    exports and reports, an item (remitwatch.claim_numbers). The page sends the text in the X-Search header, never in the
+    address. One row per bill, the newest first (paid, or sent and not answered), at most 25."""
     text = (_search_text(request, q) or "").strip()[:200]
     if len(text) < 3:
         return {"items": [], "more": False}
     up = re.sub(r"\s+", "", text).upper()
     # a claim ID typed the way it looks elsewhere: dashes, a leading '#', a trailing period or comma do not matter
     bare = re.sub(r"[-#]+", "", up).rstrip(".,;:")
-    found = []
-    for key in dict.fromkeys(k for k in (up, bare) if len(k) >= 3):
-        found += rows("SELECT patient_control_number pcn FROM claims WHERE patient_control_number >= ? AND patient_control_number < ? LIMIT 500",
-                      (key, key + "\uffff"))
-        found += [{"pcn": b} for b in (bill_of(key), key)]                # any submission of a bill, answered or not
+    found: list[dict] = []
+    conn = db()
+    try:
+        for key in dict.fromkeys(k for k in (up, bare) if len(k) >= 3):
+            # any submission of a bill, answered or not
+            found += [{"pcn": x} for x in [*claim_numbers.starting_with(conn, key), claim_numbers.bill_of(key), key]]
+    finally:
+        conn.close()
     # the payer's claim number however it is typed: case, spaces, dashes and slashes do not matter; a start of 6 or more
     # characters, or any 8 in a row, also finds it
     norm = re.sub(r"[\s\-/]+", "", text).upper()
@@ -3732,20 +3807,19 @@ def claims_search(q: Optional[str] = None, request: Request = None, _: str = Dep
             params += [f"%{x}%" for x in forms]
         clause = "(" + " AND ".join(parts) + ")" if parts else "0"
         number = re.sub(r"[\s\-]", "", text)
-        if re.search(r"\d", number) and len(number) >= 4:
+        number = number if re.search(r"\d", number) and len(number) >= 4 else ""
+        if number:
             bare = "REPLACE(REPLACE(c.{k}_id,'-',''),' ','')"
             for n in _member_search_forms(number):      # with or without the payer's plan prefix
                 clause += (f" OR ({bare.format(k='patient')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='patient')})"
                            f" OR ({bare.format(k='insured')} LIKE ? AND {_MEMBER_SQL.format(a='c', k='insured')})")
                 params += [f"%{n}%"] * 2
-        found += rows(f"SELECT c.patient_control_number pcn FROM claims c WHERE {clause} LIMIT 500", tuple(params))
-    # and claims EMA holds that no payer has answered yet
-    if has_table("ema_rows"):
-        for key in dict.fromkeys(k for k in (up, bare) if len(k) >= 3):
-            found += rows("SELECT DISTINCT claim_id pcn FROM ema_rows WHERE claim_id >= ? AND claim_id < ? LIMIT 200", (key, key + "\uffff"))
+        named = rows("SELECT c.patient_control_number pcn, COALESCE(c.statement_from, c.payment_date) day FROM claims c "
+                     f"WHERE {clause} ORDER BY day DESC LIMIT 500", tuple(params)) + _claims_named(words, number)
+        found += sorted(named, key=lambda r: str(r["day"] or ""), reverse=True)     # a patient's newest visits first
     bills: list[str] = []
     for r in found:
-        b = bill_of(r["pcn"]) if r["pcn"] else None
+        b = claim_numbers.bill_of(r["pcn"]) if r["pcn"] else None
         if b and _bill_ok(b) and b not in bills:
             bills.append(b)
     items = []
@@ -3754,37 +3828,39 @@ def claims_search(q: Optional[str] = None, request: Request = None, _: str = Dep
             break
         pcns = _bill_ids(b)
         rem = _bill_remits(pcns)
-        ema_ids = _ema_ids(b)
-        if not rem and not ema_ids:
+        ids, links, went = _bill_held(b)
+        if not rem and not ids and not links:
             continue
-        open_ids = set()
-        ids = sorted(set(pcns) | set(ema_ids))      # a submission no payer has answered has items too (Chase, Fix and resubmit)
-        if ids:
-            q2 = ",".join("?" * len(ids))
-            open_ids = {r["finding_id"] for r in rows(f"""SELECT finding_id FROM findings WHERE patient_control_number IN ({q2})
-                                                           AND status IN ('open','in_progress') AND COALESCE(stale,0)=0""", tuple(ids))}
+        # a submission no payer has answered has items too (Chase, Fix and resubmit)
+        open_ids = {r["finding_id"] for r in _bill_items(ids, links, "f.finding_id", " AND f.status IN ('open','in_progress') AND COALESCE(f.stale,0)=0")}
         if pcns:
             keys = [x["claim_key"] for x in rem]
             lks = {r["line_key"] for r in rows(f"SELECT line_key FROM lines WHERE claim_key IN ({','.join('?' * len(keys))})", tuple(keys))} if keys else set()
             _plb, tbs, pats = _bill_extras(pcns, {x["payer_claim_control_number"] for x in rem if x.get("payer_claim_control_number")}, lks)
             open_ids |= {x["finding_id"] for x in tbs + pats if x["status"] in ("open", "in_progress")}
-        who = _who(rem[-1]) if rem else _who_ema(_ema_first(ema_ids))
-        items.append(dict(who, bill=b, claim_ids=sorted(set(pcns) | set(ema_ids)), payers=sorted({x["payer_name"] for x in rem if x["payer_name"]}), remits=len(rem),
+        who = _who(rem[-1]) if rem else _bill_who(ids, links)
+        items.append(dict(who, bill=b, claim_ids=ids, payers=sorted({x["payer_name"] for x in rem if x["payer_name"]}), remits=len(rem),
+                          sent=went if not rem else None,
                           first_payment=rem[0]["payment_date"] if rem else None, last_payment=rem[-1]["payment_date"] if rem else None,
                           charge_cents=max(((x["charge_cents"] or 0) for x in rem), default=0), paid_cents=sum((x["paid_cents"] or 0) for x in rem),
                           open_findings=len(open_ids), exact=(b == up)))
-    items.sort(key=lambda x: (not x["exact"], -(int((x["last_payment"] or "0000-00-00").replace("-", "")))))
-    if len(items) < 25:
-        try:        # older settled claims the archive took (remitwatch.archive): by claim id, bill or payer claim number
+    items.sort(key=lambda x: x["last_payment"] or (x["sent"] or {}).get("on") or "", reverse=True)
+    items.sort(key=lambda x: not x["exact"])
+    try:
+        # EMA's reports go on naming a settled claim the archive took: it is the archive's, never one still to be answered
+        took = api_ops.archived_among([x["bill"] for x in items if not x["remits"]])
+        items = [dict(took[x["bill"]], patient=x["patient"], exact=x["exact"]) if x["bill"] in took else x for x in items]
+        if len(items) < 25:     # older settled claims the archive took (remitwatch.archive): by claim id, bill or payer claim number
             items += api_ops.archived_search(text, {x["bill"] for x in items})[:25 - len(items)]
-        except sqlite3.Error as exc:
-            runlog.caught(exc, "claims_search:archive", level="warning")
+    except sqlite3.Error as exc:
+        runlog.caught(exc, "claims_search:archive", level="warning")
     out = {"items": items, "more": len(bills) > len(items) and len(items) >= 25}
     if not items and runtime.serverless():
         # this host's copy holds the claims of bills with items only: "nothing matches" would be a guess
         site = (os.environ.get("REMITWATCH_SERVER_SITE") or "").strip()
         out["partial"] = ("The copy of the data on this site holds only the claims that have items, so a paid claim with no item "
-                          "does not show here. Look it up " + (f"on the practice's server site ({site}) or " if site else "") + "in EMA.")
+                          "does not show here, and an item EMA's postings made may show no claim number. Look it up "
+                          + (f"on the practice's server site ({site}) or " if site else "") + "in EMA.")
     return out
 
 
@@ -3796,16 +3872,17 @@ def claim_view(request: Request, _: str = Depends(require_auth)):
     comes in the X-Claim header, never in the address. The same allowlist of claim columns as the finding detail, and the
     patient as it shows them."""
     from urllib.parse import unquote
-    from .detect import bill_of
     raw = unquote(request.headers.get("x-claim") or "").strip().upper()
-    bill = bill_of(raw) if raw else ""
+    bill = claim_numbers.bill_of(raw) if raw else ""
     if not _bill_ok(bill):
         raise HTTPException(400, "That is not a claim ID.")
     out = _claim_view(bill)
-    if out is None:     # an older settled bill the archive took (remitwatch.archive): opened whole from its record
-        out = _archived_claim_view(bill)
+    if out is None or not out["remits"]:
+        # an older settled bill the archive took (remitwatch.archive) opens whole from its record, though EMA's reports in
+        # the store still name it
+        out = _archived_claim_view(bill) or out
     if out is None:
-        raise HTTPException(404, "No remittance in the files and no EMA row has that claim ID.")
+        raise HTTPException(404, "No remittance, no claim file (837) we sent and none of EMA's reports has that claim ID.")
     return out
 
 
@@ -3841,8 +3918,8 @@ def _claim_view(bill: str) -> dict | None:
     """claim_view's answer for one bill from the store at hand (db()), or None when nothing there names it."""
     pcns = _bill_ids(bill)
     rem = _bill_remits(pcns)
-    ema_ids = _ema_ids(bill)
-    if not rem and not ema_ids:
+    ids, links, went = _bill_held(bill)     # with the submissions no payer has answered: their items are on the bill too
+    if not rem and not ids and not links:
         return None
     keys = [r["claim_key"] for r in rem] or [""]
     qk = ",".join("?" * len(keys))
@@ -3866,32 +3943,27 @@ def _claim_view(bill: str) -> dict | None:
                    lines=[dict(l, adjustments=[a for a in adjs if a["line_key"] == l["line_key"]], remarks=[x for x in rems if x["line_key"] == l["line_key"]])
                           for l in lines if l["claim_key"] == r["claim_key"]])
         remits.append(out)
-    findings = []
-    ids = sorted(set(pcns) | set(ema_ids))      # with the submissions no payer has answered: their items are on the bill too
-    if ids:
-        qp = ",".join("?" * len(ids))
-        have = _columns()
-        state_cols = (", " + ", ".join(_state_cols(have, "f."))) if {"work_state", "follow_up_on", "state_basis"} <= have else ""
-        # what the payer answered, for the item's words (_with_said), beside what the page shows of it
-        said = "".join(f", f.{c}" for c in ("carc", "rarc", "modifiers", "actionable", "payer_group", "payer_kind", "payment_date", "deadline_basis")
-                       if c in have)
-        findings = [dict(f, via="line") for f in rows(f"""SELECT f.finding_id, f.signal, f.category, f.status, f.shortfall_cents, f.appeal_deadline, f.procedure_code,
-                                                                f.claim_key, f.line_key, f.stale, c.payment_date remit_date, c.payer_name remit_payer{said}{state_cols}
-                                                         FROM findings f LEFT JOIN claims c ON c.claim_key = f.claim_key
-                                                         WHERE f.patient_control_number IN ({qp}) ORDER BY f.payment_date, f.finding_id""", tuple(ids))]
+    have = _columns()
+    state_cols = (", " + ", ".join(_state_cols(have, "f."))) if {"work_state", "follow_up_on", "state_basis"} <= have else ""
+    # what the payer answered, for the item's words (_with_said), beside what the page shows of it
+    said = "".join(f", f.{c}" for c in ("carc", "rarc", "modifiers", "actionable", "payer_group", "payer_kind", "payment_date", "deadline_basis")
+                   if c in have)
+    findings = [dict(f, via="line") for f in _bill_items(ids, links, "f.finding_id, f.signal, f.category, f.status, f.shortfall_cents, f.appeal_deadline, "
+                                                         "f.procedure_code, f.claim_key, f.line_key, f.stale, c.payment_date remit_date, "
+                                                         f"c.payer_name remit_payer{said}{state_cols}")]
     plb, takebacks, patterns = _bill_extras(pcns, {r["payer_claim_control_number"] for r in rem if r.get("payer_claim_control_number")},
                                             {l["line_key"] for l in lines})
     qe = ",".join("?" * len(ids))
     ema = rows(f"""SELECT claim_id, family, source_name, service_date, cpt, modifiers, units, charges_cents, payments_cents, adjustments_cents, allowed_cents,
                           claim_status, activity_type, carc, rarc, adjustment_status, denial_category, posted_date, claim_submission_date, transaction_date
                    FROM ema_rows WHERE claim_id IN ({qe}) ORDER BY claim_id, family, service_date, row_index""", tuple(ids)) if has_table("ema_rows") and ids else []
-    who = _who(rem[-1]) if rem else _who_ema(_ema_first(ema_ids))     # a bill no payer has answered yet: EMA says who
+    who = _who(rem[-1]) if rem else _bill_who(ids, links)     # a bill no payer has answered yet: the claim we sent, or EMA, says who
     # the claim's story (every remittance and EMA posting on its lines, the balance) and EMA's block for the whole bill
-    newest = (pcns or ema_ids or [bill])[-1]
-    told = _explained({"patient_control_number": newest}, claim_key=newest, bill=bill)
+    newest = (pcns or ids or [bill])[-1]
+    told = _explained({"patient_control_number": newest}, claim_key=newest, bill=bill, links=links)
     _label_skin(findings + takebacks + patterns)
     _with_said(findings)
-    return dict(who, bill=bill, claim_ids=ids, answered=pcns, remits=remits, findings=findings + takebacks + patterns, taken_back=plb, ema=ema,
+    return dict(who, bill=bill, claim_ids=ids, answered=pcns, sent=went, remits=remits, findings=findings + takebacks + patterns, taken_back=plb, ema=ema,
                 story=told.get("claim_story"), ema_block=told.get("ema_block"),
                 **({"story_error": told["explain_error"]} if told.get("explain_error") else {}))
 

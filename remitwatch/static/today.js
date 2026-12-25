@@ -881,7 +881,11 @@ async function moreTab(v){
 
 // ---------------------------------------------------------------- Data: the checklist above the existing page
 // remittances and claim files to ask for (remitwatch.missing_remits): a line a payer, a button that copies them as one request, and what shows it, folded
-function checkAsksText(h){ return `Please send these ${h.asks_for} again:\n` + h.asks.map(a => `- ${a.who}: ${a.what}`).join('\n'); }
+// (never "again" alone: a remittance TriZetto sends the account again can reach ModMed twice, and its payments be posted twice)
+function checkAsksText(h){
+  return `Please send copies of these ${h.asks_for} to us only, not to ModMed again. If you can't keep them from ModMed, please don't send anything and tell us what else you can do.\n`
+    + h.asks.map(a => `- ${a.who}: ${a.what}`).join('\n');
+}
 function checkAsksHtml(h){
   return `<div class="small asks-head">Ask for these first: <button class="small" data-copy-asks="${esc(h.key)}">Copy the request</button></div>
     <ul class="small asks">${h.asks.map(a => `<li><b>${esc(a.who)}</b>: ${esc(a.what)}</li>`).join('')}</ul>

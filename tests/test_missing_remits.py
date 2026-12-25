@@ -762,7 +762,7 @@ def test_weekends_nobody_fetched_are_one_request_for_every_payer(store):
     assert h["asks"] == [{"who": "Every payer", "what": f"every remittance dated on a Saturday or Sunday since {said(first)}"}]
     # (each of the four is a payer whose days stopped: named with its claims, not asked for again)
     assert h["title"].endswith(f". Also missing: those of every weekend since {said(first)} from all") and h["n"] == 4
-    assert h["who"].startswith("Billing lead: from now on, download the files of Saturdays and Sundays too, not only Monday to Friday. Download the missing remittances")
+    assert h["who"].startswith("Billing lead: from now on, download the files of Saturdays and Sundays too, not only Monday to Friday. Get the missing remittances")
     assert h["shown"][0].startswith(f"No payer's remittance dated on a Saturday or Sunday has come since {said(first)}. Before, 100% of those days had one")
     assert "Monday to Friday only" in h["shown"][0] and "Saturday or Sunday" in h["shown"][1] and len(h["shown"]) == 5
     run_alerts(store.conn, today=today)
@@ -804,7 +804,7 @@ def test_weeks_nobody_fetched_anything_in_are_not_said_to_be_weekends_only():
     said_ = mr._weekends_said(w)
     assert said_.endswith("Before, 100% of those days had one. Most business days of that time have none either: no files may have been downloaded then at all.")
     [item] = mr._remits_item({"weekends": [dict(w, to=None)]})
-    assert item["who"].startswith("Billing lead: download the missing remittances") and "Monday to Friday" not in " ".join(item["shown"])
+    assert item["who"].startswith("Billing lead: get the missing remittances") and "Monday to Friday" not in " ".join(item["shown"])
 
 
 @pytest.mark.parametrize("had, missing, words", [
@@ -859,7 +859,7 @@ def test_weekends_with_missing_days_and_without_any_payer(store):
     assert len(asked) == 1
     titles = lambda: [a["title"] for a in mr.alert_candidates(store.conn)]     # noqa: E731
     told(weekends=[ended])
-    assert mr.data_health(store.conn)[0]["who"].startswith("Billing lead: download the missing remittances")
+    assert mr.data_health(store.conn)[0]["who"].startswith("Billing lead: get the missing remittances")
     assert titles() == ["Remittances missing from every payer: those of every weekend from Sep 6, 2025 to Sep 28, 2025"]
     meta_set(store.conn, mr.META, dict(base, as_of="2026-10-10", weekends=[ended]))
     assert titles() == []
@@ -1212,12 +1212,12 @@ def test_the_data_tab_asks_for_the_claim_files(store, monkeypatch):
                              "May 2, 2025: no claim file is here for that day. Insurers answered 170 claims that are in no file.",
                              "Jun 9, 2025: no claim file is here for that day. Insurers answered 1,200 claims that are in no file.",
                              "A claim in a missing file that no insurer ever answers can only be noticed in EMA's reports."]
-    assert "of those days from TriZetto again" in item["who"]
+    assert "get the claim files (837s) of those days from TriZetto" in item["who"] and "ask it in writing" in item["who"] and "again" not in item["who"]
     monkeypatch.setattr(ask_status, "_say", lambda v, n=600: v)
     assert ask_status._health_item(item)["to_ask_for"] == ["Claim files: all of those made on May 1 to May 2, 2025 and Jun 9, 2025"]
     meta_set(store.conn, mr.META, dict(got, claim_files=got["claim_files"][1:2]))
     [one] = mr.data_health(store.conn)
-    assert one["title"].startswith("Claim files are missing for 1 day: insurers answered 170 claims") and "of that day from TriZetto again" in one["who"]
+    assert one["title"].startswith("Claim files are missing for 1 day: insurers answered 170 claims") and "(837s) of that day from TriZetto" in one["who"]
 
 
 def test_the_data_tab_lists_what_to_ask_for_and_copies_it():
@@ -1248,7 +1248,7 @@ def test_days_without_files_raise_one_alert_until_they_are_in(store):
     mr.refresh(store.conn, today)
     [a] = mr.alert_candidates(store.conn)
     assert a["title"] == f"Remittances missing from most payers that usually have one: the files of {said(old)} and {said(thu)}" and a["payer_group"] is None
-    assert a["severity"] == "high" and "download the missing remittances from TriZetto again" in a["detail"]["note"] and said(old) in a["detail"]["note"]
+    assert a["severity"] == "high" and "get the missing remittances from TriZetto" in a["detail"]["note"] and said(old) in a["detail"]["note"]
     [b] = files_of(thu)
     assert b["title"].endswith(f"the files of {said(old)}") and b["key"] != a["key"]
     assert files_of(old) == [] and mr.saved(store.conn)["empty"] == [] and mr.data_health(store.conn) == []
@@ -1350,3 +1350,92 @@ def test_the_data_checks_and_the_alert_name_it_and_the_alert_clears(store):
 
 def test_an_empty_store_has_nothing_missing(store):
     assert mr.find(store.conn, "2025-07-28")["payers"] == [] and mr.saved(store.conn) == {} and mr.alert_candidates(store.conn) == []
+
+
+OLD_FILE = "archived or already downloaded"
+
+
+def test_an_old_file_is_asked_for_and_never_downloaded_again():
+    """Downloading an archived 835 in TriZetto's portal again can send it to ModMed again, and its payments could be posted
+    twice (docs/TRIZETTO_REQUEST.md). The Data tab's checks, their alerts, the copied request, the Upload page and the
+    documents all say the same: a new file is downloaded the usual way; for one shown as archived or already downloaded,
+    TriZetto is asked in writing for a copy that does not go to ModMed. (The checks said "download ... again", and the
+    Upload page said never to download any.)"""
+    import os
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    flat = lambda *p: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", open(os.path.join(root, *p), encoding="utf-8").read()))     # noqa: E731
+    for weekends_on in (False, True):
+        who = mr._who(weekends_on)
+        assert "Files that are new in TriZetto are downloaded the usual way." in who, who
+        assert f"Where it shows one as {OLD_FILE}, do not download it again: that can send it to ModMed a second time." in who, who
+        assert "Ask TriZetto in writing (the portal's Contact Us) for a copy that does not go to ModMed." in who, who
+    said_in = {"the Upload page": flat("remitwatch", "static", "upload.html"), "OPERATIONS": flat("docs", "OPERATIONS.md"),
+               "TRIZETTO_REQUEST": flat("docs", "TRIZETTO_REQUEST.md")}
+    for where, text in said_in.items():
+        assert OLD_FILE in text, where
+        assert not re.search(r"from TriZetto again|not even archived ones", text), where
+    code = open(os.path.join(root, "remitwatch", "missing_remits.py"), encoding="utf-8").read()
+    assert "from TriZetto again" not in code
+
+
+def _sentences_a_person_reads():
+    """(where, sentence) of the pages, and of the texts in the code: no docstring and no comment."""
+    import ast
+    import pathlib
+    import re
+    here = pathlib.Path(__file__).resolve().parent.parent / "remitwatch"
+    for p in sorted([*here.glob("*.py"), *here.glob("static/*.js"), *here.glob("static/*.html")]):
+        src = p.read_text(encoding="utf-8")
+        if p.suffix == ".py":
+            tree = ast.parse(src)
+            notes = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.body and isinstance(n.body[0], ast.Expr)}
+            said = [(n.lineno, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in notes]
+        else:
+            said = [(i, x) for i, x in enumerate(src.splitlines(), 1) if not x.strip().startswith("//")]
+        for no, text in said:
+            for one in re.split(r"(?<=[.!?:;])\s+", re.sub(r"<[^>]+>", " ", text)):
+                yield f"{p.name}:{no}", one
+
+
+def test_nobody_is_told_to_have_a_remittance_sent_a_second_time():
+    """The review of 25 Dec 2026: with the checks corrected, the panel of payments with no remittance still copied "Please send
+    again the 835 remittances", and eight more sentences asked TriZetto for files again. EMA posted those payments from the
+    first copy, so a second one that reaches ModMed can be posted twice."""
+    import re
+    asks = re.compile(r"\b(?:send|sends|sent|get|ask|download)\b.*\bagain\b|\bre-?sen[dt]\b|\bre-?download", re.I)
+    about = re.compile(r"\b(?:TriZetto|835s?|ERAs?|the files|(?:these|this|the|whole|missing) remittances?)\b")
+    fine = re.compile(r"\b(?:not|never|nobody|nothing)\b|\bclaims? again\b|\bpassword\b|remittances? the payer sent again", re.I)
+    found = [(where, one.strip()[:200]) for where, one in _sentences_a_person_reads() if asks.search(one) and about.search(one) and not fine.search(one)]
+    assert not found, found
+
+
+def test_every_place_that_asks_for_a_missing_remittance_says_how(store):
+    """The checks of the Data tab, its panel's advice, the alert, an item's request and the repair step name a copy that does
+    not go to ModMed, in the one saying's words where the files can be old ones."""
+    import json
+    from remitwatch import api_ema, repair
+    from remitwatch.detect import REVERSALS_NOT_ON_FILE_META
+    from remitwatch.insights import data_health
+    c = store.conn
+    assert "copies that do not go to ModMed" in api_ema.CHECK_CAUSES["feed_gap"][1]
+    assert "a copy that does not go to ModMed" in repair.REMEDIES["unreadable_file"].next_step
+    for key, value in ((REVERSALS_NOT_ON_FILE_META, {"claims": 2, "cents": 12300, "lines": 2, "entries": 2}),
+                       ("activity:info", {"gaps": [{"payer_id": "90210", "payer": "TESTCARE LIFE", "weeks": 2, "missing": 30}]})):
+        c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+    c.commit()
+    health = {x["key"]: x for x in data_health(c, None, "2026-06-12")}
+    for key in ("reversal_not_on_file", "missing_weeks"):
+        assert mr.OLD_FILES in health[key]["who"], (key, health[key]["who"])
+
+
+def test_no_page_calls_the_claim_files_unneeded_while_the_checks_ask_for_them():
+    """The Data tab said "Not needed: 837 claim files" under a check that asks for the claim files of the days that never
+    came: a claim no insurer answers is noticed through them alone."""
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for p in (("remitwatch", "static", "data.js"), ("remitwatch", "static", "index.html"), ("docs", "MISSING_DATA.md")):
+        text = open(os.path.join(root, *p), encoding="utf-8").read()
+        assert "Not needed: 837" not in text and "- **837 claim files.** A remittance has to" not in text, p
+        assert "claim files (837)" in text.lower(), p

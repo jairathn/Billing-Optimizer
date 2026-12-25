@@ -177,8 +177,8 @@ def test_the_pages_act_on_the_item_they_show_once_and_say_what_they_saw(tmp_path
     assert "Remittances reach Sep 1, 2026 for most payers" in out["header"], out["header"]
     assert "Newest payment Nov 10, 2026 (83 days ago)." in out["header_title"], out["header_title"]
     # H10: a partial copy says so; the server keeps its words, and the serverless site's own answer says its copy is partial
-    assert "holds only the claims that have items" in out["find_partial"] and "Nothing in the remittance files" not in out["find_partial"]
+    assert "holds only the claims that have items" in out["find_partial"] and "none of EMA's reports" not in out["find_partial"]
     if host == "server":
-        assert "Nothing in the remittance files or the EMA exports matches" in out["find_server"]
+        assert "no remittance, no claim file (837) we sent and none of EMA's reports" in out["find_server"]
     else:
-        assert "holds only the claims that have items" in out["find_server"] and "Nothing in the remittance files" not in out["find_server"]
+        assert "holds only the claims that have items" in out["find_server"] and "none of EMA's reports" not in out["find_server"]

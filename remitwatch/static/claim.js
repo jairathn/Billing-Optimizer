@@ -1,6 +1,6 @@
 // RemitWatch: one claim, all of it. "Find a claim" in the header takes a claim ID (any submission of the bill, or the start
-// of the ID), the payer's claim number however it is typed or, with names shown, a patient; it opens the whole bill in the
-// drawer: every remittance for every submission in the payer's order, with every line, adjustment and remark in words;
+// of the ID), the payer's claim number however it is typed or, with names shown, a patient, of any claim on file: answered,
+// sent and not answered (the claim files), or only in EMA; it opens the whole bill in the drawer: every remittance for every submission in the payer's order, with every line, adjustment and remark in words;
 // the items found on it (its own, the takebacks and routine-rate patterns that name it); the money taken back on it; the
 // EMA rows, also of submissions no payer has answered yet. Every item's drawer links here. The claim ID travels in a
 // header, never in an address. Loaded after desk.js; uses index.html's and today.js's helpers.
@@ -33,11 +33,15 @@ async function findClaim(text){
   if(r.items.length === 1 || (r.items[0] && r.items[0].exact)) return openClaim(r.items[0].bill);
   // on the serverless site the copy holds only the claims that have items: it says so rather than "nothing matches"
   if(!r.items.length){ claimShell('Find a claim', '', r.partial ? `<div class="note">Nothing here matches “${esc(text)}”. ${esc(r.partial)}</div>`
-    : `<div class="note">Nothing in the remittance files or the EMA exports matches “${esc(text)}”. Check the claim ID in EMA, or try the payer's claim number from the payer's portal.</div>`); return; }
-  const d = claimShell('Find a claim', r.more ? `More than 25 claims start with “${esc(text)}”: type more of the ID. The 25 most recently paid of those found:` : `${pl(r.items.length, 'claim')} match`,
+    : `<div class="note">Nothing matches “${esc(text)}”: no remittance, no claim file (837) we sent and none of EMA's reports. Check the claim ID in EMA, or try the payer's claim number from the payer's portal.</div>`); return; }
+  const d = claimShell('Find a claim', r.more ? `More than 25 claims match “${esc(text)}”: type more of it. Here are 25 of them:` : `${pl(r.items.length, 'claim')} match`,
     `<div class="scroll"><table class="small"><thead><tr><th>Claim</th><th>Patient</th><th>Payer</th><th>Last paid</th><th class="num">Remittances</th><th class="num">Open items</th></tr></thead>
-     <tbody>${r.items.map(x=>`<tr class="row" tabindex="0" data-bill="${esc(x.bill)}"><td class="code"><b>${esc(x.bill)}</b>${x.claim_ids.length>1?`<div class="small muted">${pl(x.claim_ids.length,'submission')}</div>`:''}</td><td>${esc(x.patient||'')}</td><td>${esc(x.archived ? 'in the archive (an older, settled claim)' : ((x.payers||[]).join(', ') || 'no remittance yet'))}</td><td class="day">${x.last_payment ? esc(longDate(x.last_payment)) : '–'}</td><td class="num">${num(x.remits)}</td><td class="num">${x.open_findings ? num(x.open_findings) : '–'}</td></tr>`).join('')}</tbody></table></div>`);
+     <tbody>${r.items.map(x=>`<tr class="row" tabindex="0" data-bill="${esc(x.bill)}"><td class="code"><b>${esc(x.bill)}</b>${x.claim_ids.length>1?`<div class="small muted">${pl(x.claim_ids.length,'submission')}</div>`:''}</td><td>${esc(x.patient||'')}</td><td>${esc(x.archived ? 'in the archive (an older, settled claim)' : ((x.payers||[]).join(', ') || claimSent(x.sent, 'no remittance yet')))}</td><td class="day">${x.last_payment ? esc(longDate(x.last_payment)) : '–'}</td><td class="num">${num(x.remits)}</td><td class="num">${x.open_findings ? num(x.open_findings) : '–'}</td></tr>`).join('')}</tbody></table></div>`);
   d.querySelectorAll('tr[data-bill]').forEach(tr=>{ tr.onclick = () => openClaim(tr.dataset.bill); tr.onkeydown = e => { if(e.key==='Enter'){ e.preventDefault(); openClaim(tr.dataset.bill); } }; });
+}
+// a claim no insurer has answered: whom it went to and when, from the claim file (837) we sent, then `rest`
+function claimSent(sent, rest){
+  return sent ? `sent${sent.payer ? ' to ' + sent.payer : ''}${sent.on ? ' on ' + longDate(sent.on) : ''}, ${rest}` : rest;
 }
 function adjText(list){ return (list||[]).map(a=>`<div>${esc(a.group_code)}-${esc(a.reason_code)} ${money2(a.amount_cents)} <span class="muted">${esc(a.text||'')}</span></div>`).join(''); }
 function remText(list){ return (list||[]).map(x=>`<div class="muted">${esc(x.code)} ${esc(x.text||'')}</div>`).join(''); }
@@ -70,8 +74,8 @@ async function openClaim(id, backTo){
   const emaOnly = !c.remits.length;
   const lastEma = (c.ema||[]).slice().sort((x,y)=>String(x.posted_date||x.transaction_date||'').localeCompare(String(y.posted_date||y.transaction_date||''))).pop();
   const body = `${backTo ? `<button class="ghost" id="claimBack">‹ Back to the item</button>` : ''}
-    ${emaOnly ? `<div class="note">No remittance in the files yet${lastEma && lastEma.claim_status ? `; EMA says ${esc(lastEma.claim_status)}${lastEma.posted_date||lastEma.transaction_date ? ' as of '+esc(longDate(String(lastEma.posted_date||lastEma.transaction_date).slice(0,10))) : ''}` : ''}.</div>` : ''}
-    ${unanswered.length && !emaOnly ? `<div class="small muted">In EMA with no remittance in the files: ${unanswered.map(esc).join(', ')}.</div>` : ''}
+    ${emaOnly ? `<div class="note">${esc(claimSent(c.sent, 'no remittance in the files yet').replace(/^./, x => x.toUpperCase()))}${lastEma && lastEma.claim_status ? `; EMA says ${esc(lastEma.claim_status)}${lastEma.posted_date||lastEma.transaction_date ? ' as of '+esc(longDate(String(lastEma.posted_date||lastEma.transaction_date).slice(0,10))) : ''}` : ''}.</div>` : ''}
+    ${unanswered.length && !emaOnly ? `<div class="small muted">Sent or in EMA, with no remittance in the files: ${unanswered.map(esc).join(', ')}.</div>` : ''}
     ${c.archived && typeof opArchivedHtml === 'function' ? opArchivedHtml(c.reopen, c.archived_at) : ''}
     ${c.story && typeof xpStoryHtml === 'function' ? xpStoryHtml(c.story, []) : ''}${c.story_error ? `<div class="small muted">${esc(c.story_error)}</div>` : ''}
     ${c.ema_block && typeof xpEmaHtml === 'function' ? xpEmaHtml(c.ema_block) : ''}

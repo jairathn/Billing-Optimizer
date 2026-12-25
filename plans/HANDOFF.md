@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 25 Dec 2026, 08:07 UTC (the "Now" block: which remittances never came, day by day).
+Last updated: 25 Dec 2026, 16:50 UTC (the "Now" block: Find a claim finds every claim on file).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,9 +32,39 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (25 Dec 2026, 06:45 UTC, session on `claude/epic-davinci-imb6tj`): which remittances never came, day by day
+### Now (25 Dec 2026, 16:50 UTC, session on `claude/epic-davinci-imb6tj`): Find a claim finds every claim on file
 
-**Start here.** A very small update on top of the one below: the Data tab's sentences about remittances that never came, and the alert (`missing_remits.py`, version 3). Somebody sends those
+**Start here.** The practice's staff got five emails with claim and check numbers to work from, for Monday 28 December, and they work them in RemitWatch. This update makes the site do
+what those emails count on. No rule of the analysis changes (DETECT_RULES stays 2.19). /api/health says which commit the server runs.
+
+- **What was wrong.** "Find a claim" read the remittances and the weekly exports. A claim no insurer ever answered was "not found" (about 10,000 sent claims, and about 100 of the claims staff
+  were asked to work that week), and an item EMA's postings made carries EMA's visit number and no claim number, so its row had none to copy and its panel no claim to open.
+- **`remitwatch/claim_numbers.py`** (new, read only): every table that holds a claim number, and the number of a visit EMA ties to none. EMA's own reports come first; else the claim file
+  does, where one claim we sent holds the visit's patient, day, codes and charges and bills nothing the visit lacks. Two claims that fit give no number, nor does a claim another visit fits as
+  well, or one EMA ties to another visit. Tried on 30,000 visits whose claim is known: 29,397 right, 598 with no answer, 5 wrong (billed again on a claim that is in no claim file). Of the
+  402 items that had only a visit number, 385 have a claim number now. What is shown never changes the store: the analysis does not use it (a deeper idea for later: let it).
+- **The pages.** The box, the claim page (to whom and when it was sent, EMA's own lines), the lists, the exports and the card for the payer (the claim, and with names shown the patient and
+  the member number, which a payer asks for first) all use it. The surgery center's own numbers (F and the usual shape) are one bill there. A claim the archive took stays the archive's,
+  though EMA's reports still name it, and the center's submissions, which the archive files one by one, open and come back together (`api_ops._filed_as`). With names hidden nothing is
+  found by a name or member number, as before, and such a text never reads the claims.
+- **Old remittance files.** Downloading a file TriZetto shows as archived or already downloaded can send it to ModMed a second time, and the payment could be posted twice. The Data tab
+  said to download them again, and the messages its two buttons copy asked TriZetto to send them "again". Every page, alert and document says the same now (`missing_remits.OLD_FILES`):
+  files that are new there the usual way, any other in writing, to us only. A test reads every sentence a person can see and refuses one that asks for a remittance a second time.
+- **One reviewer tried to refute it before the release** and proved nine errors (one claim given to two visits, the center's archived claims not opening, the second button, the member number
+  missing on some cards, and rarer ones). Each is fixed with a test that failed first.
+- **An archived claim's page** lists money an insurer took back on a later check too (`archive.claim_db` now keeps the check with the entry); nothing is in the archive on the real data yet.
+
+Checked on the private copy of 24 Dec, analysed as of 28 Dec: every item of the emails' lists that has a claim number opens from the box (229 of 229), and so do 300 unanswered claims picked
+at random and every claim only EMA's reports hold. A whole number answers in about 0.2 seconds, as before.
+
+**Being built next** (each on a branch of its own, for the release after this one, which raises DETECT_RULES to 2.20): lines wholly on the patient's deductible allowed for fewer units
+than were billed (`s-units`; the owner said yes, and the hand read of 17 claims showed that only this part is right); Medicare's money taken back and returned by an entry of its own
+(`s-returns`: 20 items ask for money that came back); a drug Medicare refused for a missing JZ or JW modifier (`s-drugs`: the step names it), and one question to the owner for each drug billed at a cent a
+unit that is also paid at a real price.
+
+### Earlier on 25 Dec (06:45 UTC, same session): which remittances never came, day by day
+
+A very small update on top of the one below: the Data tab's sentences about remittances that never came, and the alert (`missing_remits.py`, version 3). Somebody sends those
 sentences to TriZetto, so they have to be true to the day, and for six payers they were not. /api/health says which commit the server runs.
 
 - **What was wrong.** A payer's one short gap (no Thursday remittance for three weeks) was joined to weeks of unanswered claims months later: "no remittance on a Thursday" from February to

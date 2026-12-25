@@ -904,7 +904,7 @@ def c1_summary(conn: sqlite3.Connection, date_from: str | None = None, date_to: 
 def checks_csv(conn: sqlite3.Connection, *, cause: str | None = None, date_from: str | None = None,
                date_to: str | None = None) -> Iterator[list]:
     """/api/ema/checks.csv: the checks no 835 carries (check number, first posted date, EMA payer, amount, cause), what
-    TriZetto or the payer needs to send the remittances again. No patient data."""
+    TriZetto or the payer needs to find the remittances. No patient data."""
     _prepare(conn)
     yield ["check_number", "first_posted", "last_posted", "ema_payer", "payer_group", "amount", "cause", "claims"]
     where, args = ["match = 'none'", "COALESCE(ins_paid, 0) <> 0"], []
@@ -8747,7 +8747,8 @@ def _remits_missing(conn: sqlite3.Connection, fr: dict) -> dict:
     return {"key": "remits_missing", "ok": ok, "month": month, "cents": gap, "matched_cents": matched,
             "title": f"Payments without a remittance in {month}: {_usd(gap)}",
             "detail": "" if ok else "EMA posted these payments, and no 835 for them reached RemitWatch: the remittance or the payer's ERA enrollment is missing.",
-            "who": "Billing lead, with TriZetto: send checks.csv (Data tab) and ask for the missing remittances; enroll VA ERAs."}
+            "who": "Billing lead, with TriZetto: send checks.csv (Data tab) and ask in writing for copies of the missing remittances that do not go to "
+                   "ModMed, as EMA has posted these payments; enroll VA ERAs."}
 
 
 def alert_candidates(conn: sqlite3.Connection, *, today: str | None = None) -> list[dict]:
@@ -8763,7 +8764,8 @@ def alert_candidates(conn: sqlite3.Connection, *, today: str | None = None) -> l
         out.append({"kind": "REMITS_MISSING", "severity": "high" if cents >= 5 * ALERT_FEED_GAP_CENTS else "medium",
                     "payer_group": grp, "key": ("REMITS_MISSING", grp, month), "n": n, "cents": cents,
                     "title": f"{grp}: {_usd(cents)} paid in {month} on {n} checks whose remittances never arrived",
-                    "detail": "The check numbers follow this payer's own 835 series, so the remittances exist: ask TriZetto to send them (checks.csv)."})
+                    "detail": "The check numbers follow this payer's own 835 series, so the remittances exist: ask TriZetto in writing for copies "
+                              "that do not go to ModMed (checks.csv)."})
     for label, days in (("A/R report", fr["ar_days"]), ("Production report", fr["production_days"])):
         if days is not None and days > STALE_DAYS:
             out.append({"kind": "EMA_STALE", "severity": "medium", "payer_group": None, "key": ("EMA_STALE", label), "n": days,

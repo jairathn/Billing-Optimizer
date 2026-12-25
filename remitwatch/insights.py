@@ -1286,6 +1286,7 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
     """What in the data is hiding money, most urgent first. Each item says what to do and who does it. The feed check goes
     by the day the remittances reach for most payers (`feed`, else feed_day's), not the newest payment: one stray newer
     file, or the newest week put in after weeks that are missing, does not make the payments current."""
+    from . import missing_remits
     items = []
     reach = (feed or feed_day(conn, today) or newest or "")[:10]
     if reach:
@@ -1316,8 +1317,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                           "since then may still show as open." if later else
                           "Payments after that date are not in the site, so items worked and paid since then still show as open."
                           + (f" Files did arrive on {got[:10]}, but none holds a later payment." if recent else "")),
-                      "who": ("Billing lead: put the TriZetto downloads of those weeks in the Dropbox folder (if TriZetto no longer shows "
-                              "them, ask TriZetto for them)." if gap else
+                      "who": ("Billing lead: get the files of those weeks from TriZetto and put them in the Dropbox folder. "
+                              + missing_remits.OLD_FILES if gap else
                               "Billing lead, with TriZetto: ask whether newer remittances exist and why they are not in the downloads." if recent
                               else "Billing lead: put the latest TriZetto downloads in the Dropbox folder.")})
     # One payer's remittances stopped while the feed goes on (misuse check CH-8): the claims sent to it and due since its last
@@ -1381,8 +1382,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                       "detail": (f"RemitWatch counts the complete version and leaves out the copy that is cut short or does not add up, "
                                  f"so {claims} {'claim' if claims == 1 else 'claims'} only on that copy {'is' if claims == 1 else 'are'} not "
                                  f"counted (${cents / 100:,.2f} paid). {listed(lost)}"),
-                      "who": "Billing lead: ask TriZetto for the whole remittance again, or look it up on the payer's portal, and check "
-                             "those claims before anyone chases them."})
+                      "who": "Billing lead: look the remittance up on the payer's portal, or ask TriZetto in writing for a whole copy that does "
+                             "not go to ModMed, and check those claims before anyone chases them."})
     # A payer took back a payment no remittance on file shows: a reversal (trace finding T-I5), or a recoupment withheld from
     # a later check naming the claim (money-1). For a service after the payer's first remittance on file, the remittance that
     # paid it is missing. The analysis saves the counts (detect.REVERSALS_NOT_ON_FILE_META)
@@ -1404,8 +1405,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                                      "to match to the payer's letter.") if rc_n else "")
                                  + (f" {old_n} more {'claim takes back a payment' if old_n == 1 else 'claims take back payments'} made before "
                                     f"the remittances on file begin (${old_cents / 100:,.2f}): that is expected." if old_n else "")),
-                      "who": "Billing lead, with TriZetto: ask for the remittances that paid those claims (the payer's portal shows each "
-                             "payment) and put them in the Dropbox folder."})
+                      "who": "Billing lead: get the remittances that paid those claims from TriZetto (the payer's portal shows each payment) and "
+                             "put them in the Dropbox folder. " + missing_remits.OLD_FILES})
     # A recoupment with no listing of its own (a WO under $500, an FB or a J1 naming the claim) took part of a payment and
     # left the rest standing. One that left the service short of the payer's usual amount is on the work list (the owner's
     # decision of 23 Dec 2026); every other dollar of them is here, with the reason (detect.TAKEN_IN_PART_META)
@@ -1477,9 +1478,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
         items.append({"key": "missing_weeks", "ok": False, "n": len(gaps), "weeks": weeks, "payers": len(short), "claims": missing,
                       "title": f"{weeks} {'week' if weeks == 1 else 'weeks'} of remittances look missing from {len(short)} {'payer' if len(short) == 1 else 'payers'}",
                       "detail": f"About {missing:,} claims those weeks would have paid are not in the site.",
-                      "who": "Billing lead, with TriZetto: send the files for those weeks again."})
-    from . import missing_remits            # a payer that goes on paying while part of its remittances stopped arriving
-    items += missing_remits.data_health(conn)
+                      "who": "Billing lead: get the files of those weeks from TriZetto and put them in the Dropbox folder. " + missing_remits.OLD_FILES})
+    items += missing_remits.data_health(conn)       # a payer that goes on paying while part of its remittances stopped arriving
     ema = _meta(conn, "ema:coverage") or {}
     thin = [w for w in ema.get("weeks") or [] if w.get("claims", 0) >= ema.get("min_claims", 30) and w.get("in_ema", 0) < ema.get("share", 0.8) * w["claims"]]
     if thin:

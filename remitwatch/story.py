@@ -1233,10 +1233,11 @@ def _twin(fx: dict) -> dict | None:
     return {"rows": rows, "insurer_paid_cents": sum(r["insurer_paid_cents"] or 0 for r in rows), "note": " ".join(note)}
 
 
-def item_story(conn: sqlite3.Connection, finding_id: str | None = None, *, claim_key: str | None = None, ledger: Any = None,
-               today: str | None = None) -> dict:
+def item_story(conn: sqlite3.Connection, finding_id: str | None = None, *, claim_key: str | None = None, links: Sequence[int] = (),
+               ledger: Any = None, today: str | None = None) -> dict:
     """The story of one item (finding_id) or of a whole claim (claim_key: an 835 claim key, a claim id, or 'link:<n>' for
-    an EMA claim number): rows, the balance line, whether it reconciles and the gap. See the module docstring."""
+    an EMA claim number; links: EMA's claim numbers the claim file ties to it, remitwatch.claim_numbers): rows, the balance
+    line, whether it reconciles and the gap. See the module docstring."""
     if finding_id:
         f = _load(conn, finding_id)
         if f is None:
@@ -1244,14 +1245,14 @@ def item_story(conn: sqlite3.Connection, finding_id: str | None = None, *, claim
         return _story(conn, _gather(conn, f, today), ledger)
     if not claim_key:
         return {"rows": [], "balance": {}, "reconciles": False, "gap_cents": 0, "twin": None, "notes": ["Nothing named."]}
-    f = _claim_item(conn, claim_key)
+    f = _claim_item(conn, claim_key, links)
     out = _story(conn, _gather(conn, f, today), ledger)
     out["finding_id"] = None
     out["rows"] = [r for r in out["rows"] if r["source"] != "remitwatch" or r["kind"] != "raised"]
     return out
 
 
-def _claim_item(conn: sqlite3.Connection, claim_key: str) -> dict:
+def _claim_item(conn: sqlite3.Connection, claim_key: str, links: Sequence[int] = ()) -> dict:
     """A stand-in item for a whole claim: every code and date the claim's lines carry."""
     f: dict = {"finding_id": f"claim:{claim_key}", "signal": "CLAIM", "category": "claim", "status": "open"}
     lines: list = []
@@ -1269,6 +1270,8 @@ def _claim_item(conn: sqlite3.Connection, claim_key: str) -> dict:
             f.update(claim_key=r[0], patient_control_number=r[1], payer_name=r[2], service_date=r[3])
         else:
             f["patient_control_number"] = claim_key
+        if links and not f.get("claim_key"):
+            f["ema_link"] = links[0]        # a claim no payer answered: EMA's rows may name the visit and not the claim
     if _one_visit(f.get("patient_control_number")):
         # every service of the bill: each line any 835 answered (every submission and payer: a payer that answered the
         # bill's lines on two remittances), and each line EMA holds for it, so the whole claim's balance counts every one
@@ -6648,7 +6651,8 @@ def _main_procedure_step(conn: sqlite3.Connection, f: dict, fx: dict, std: list[
 
 
 def _era_request(conn: sqlite3.Connection, fx: dict, proof: dict) -> str | None:
-    """The text of a request for a missing ERA (payer, check date, amount): one request covers every claim on the check."""
+    """The text of a request for a missing ERA (payer, check date, amount): one request covers every claim on the check. EMA has
+    posted the payment, so TriZetto is asked for a copy ModMed does not get (missing_remits.OLD_FILES)."""
     if not proof.get("check_tail"):
         return None
     pay = next((p for p in fx["ema"]["pays"] if p["check_tail"] == proof.get("check_tail") and not p["in_835"]), None)
@@ -6664,9 +6668,10 @@ def _era_request(conn: sqlite3.Connection, fx: dict, proof: dict) -> str | None:
             total, claims = r[0], r[1]
     who = proof.get("payer") or pay.get("payer") or "the payer"
     fwd = S._forwarded(fx) if proof.get("rule") == "forwarded_paid" else None
-    text = (f"Ask {who} (through its portal, or TriZetto's ERA re-send) for the ERA of the check ending {proof['check_tail']}, posted "
-            f"{day(pay.get('posted'))}" + (f", {usd(total)} in all for {claims} claim{'s' if claims != 1 else ''}" if total is not None and claims else
-                                           (f", {usd(total)} in all" if total is not None else "")) + ", so the archive has it: one request covers every claim on that check.")
+    text = (f"Get the ERA of the check ending {proof['check_tail']}, posted {day(pay.get('posted'))}"
+            + (f", {usd(total)} in all for {claims} claim{'s' if claims != 1 else ''}" if total is not None and claims else
+               (f", {usd(total)} in all" if total is not None else ""))
+            + f", from {_poss(who)} portal, or ask TriZetto in writing for a copy that does not go to ModMed. One request covers every claim on that check.")
     if fwd:
         text += (f" The claim was forwarded to {fwd['carrier']}: check that TriZetto is enrolled for that carrier's ERAs, so its next payments "
                  "reach RemitWatch.")

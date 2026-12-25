@@ -871,21 +871,26 @@ def values(conn: sqlite3.Connection, f: dict, claim: dict, line: dict, nx: dict,
     The patient's name and member number only with the names switch on (REMITWATCH_SHOW_PHI); '' where the store has
     nothing. extra: what the card worked out around the item ('refund_cents', the amount the next step says is owed back;
     'first_day', the day the payer turned down the first request; 'references', the reference numbers a person recorded
-    with I sent it or I asked the payer, newest first)."""
+    with I sent it or I asked the payer, newest first; 'person', who the panel says a claim no payer answered is about)."""
     extra = extra or {}
     v: dict[str, str] = {k: "" for k in HINTS}
     if show_names:
-        if not claim:
-            claim = _ema_person(conn, f.get("patient_control_number"))       # a claim no payer answered: EMA's rows say who
-        last, first = str(claim.get("patient_last") or "").strip(), str(claim.get("patient_first") or "").strip()
+        # a claim no payer answered has no remittance to say who it is about: the panel's own answer does (the claim file we
+        # sent, EMA's reports), else EMA's rows
+        p = extra.get("person") or {}
+        member = p.get("member_id") or codes.member_number(p)       # another payer's remittance for the claim gives it its own way
+        who = claim or ({"patient_last": p.get("patient_last"), "patient_first": p.get("patient_first"), "patient_id": member,
+                         "patient_id_qual": "MI"} if p.get("patient_last") or member else
+                        _ema_person(conn, f.get("patient_control_number")))
+        last, first = str(who.get("patient_last") or "").strip(), str(who.get("patient_first") or "").strip()
         v["patient_name"] = ", ".join(x for x in (last, first) if x)
         v["patient_last"], v["patient_first"] = last, first
         v["patient_initial"] = first[:1].upper()
         v["patient_last6"] = re.sub(r"[^A-Za-z]", "", last)[:6].upper()
         v["patient_last_initial"] = f"{last} {first[:1]}".strip()
-        ins = ", ".join(x for x in (str(claim.get("insured_last") or "").strip(), str(claim.get("insured_first") or "").strip()) if x)
+        ins = ", ".join(x for x in (str(who.get("insured_last") or "").strip(), str(who.get("insured_first") or "").strip()) if x)
         v["insured_name"] = ins or v["patient_name"]
-        v["member_id"] = codes.member_number(claim) if claim else ""
+        v["member_id"] = codes.member_number(who) if who else ""
     mods = _mods(f.get("modifiers") or line.get("modifiers") or "")
     code = str(f.get("procedure_code") or "")
     # a downcode is disputed for the code billed, not the payer's lower one (review routes-r2-1): every code field copies the
@@ -1313,9 +1318,10 @@ def _answer_line(conn: sqlite3.Connection, claim_key: str, f: dict) -> dict:
 
 
 def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = None, today: str | None = None,
-         show_names: bool = False) -> dict | None:
+         show_names: bool = False, claim_id: str | None = None, person: dict | None = None) -> dict | None:
     """The drawer's route card for one item, or None when its work goes to no payer (or the item is not on this copy).
-    explain: story.explain's answer for the item (its next step and state), so the card follows the same route."""
+    explain: story.explain's answer for the item (its next step and state), so the card follows the same route. claim_id
+    and person: the claim's number and who it is about as the panel gives them, for an item with no remittance."""
     from .runtime import practice_today
     today = today or practice_today()
     explain = explain or {}
@@ -1332,6 +1338,8 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
     request, why, also = req["request"], req["why"], req["also"]
     if request is None:
         return None
+    if claim_id and not f.get("claim_key") and not f.get("patient_control_number"):
+        f["patient_control_number"] = claim_id      # EMA's posting names the visit alone: the claim file gives the claim's number
     route = nx.get("route") or st.get("route") or ""
     a = st.get("answered") or {}
     from . import states as S_
@@ -1353,7 +1361,7 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
     t = table()
     first = req["first"] or {}
     extra = {"refund_cents": _refund_cents(f, explain) if route == "refund" else 0, "first_day": first.get("day"),
-             "references": _references(conn, finding_id)}
+             "references": _references(conn, finding_id), "person": person}
     base = {"checked": t["checked"], "request": request, "request_label": t["requests"][request], "request_why": why,
             "route": route or None, "deadline": nx.get("deadline"), "deadline_basis": nx.get("basis"),
             "names_shown": bool(show_names), "payer_group": f.get("payer_group"), "fallback": None,

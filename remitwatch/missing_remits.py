@@ -710,12 +710,19 @@ def words(p: dict) -> str:
     return " ".join(out)
 
 
+# Downloading an archived 835 in TriZetto's portal again, or having it sent again, can send it to ModMed again
+# (docs/TRIZETTO_REQUEST.md), and its payments could be posted twice there. Every page and document says this one thing about it
+# (tests/test_missing_remits.py).
+OLD_FILES = ("Files that are new in TriZetto are downloaded the usual way. Where it shows one as archived or already downloaded, do not download it "
+             "again: that can send it to ModMed a second time. Ask TriZetto in writing (the portal's Contact Us) for a copy that does not go to ModMed.")
+
+
 def _who(weekends_on: bool = False) -> str:
     """Who does what; first what keeps the weekends from going missing again."""
-    return ("Billing lead: " + ("from now on, download the files of Saturdays and Sundays too, not only Monday to Friday. Download" if weekends_on else "download")
-            + " the missing remittances from TriZetto again, or ask TriZetto for them (a payer's own site often has them too), and put the files in "
-              "the Dropbox folder. RemitWatch reads them on its next run and names what is still missing then. The check numbers EMA posted are "
-              "in the Data tab's Payments with no remittance.")
+    return ("Billing lead: " + ("from now on, download the files of Saturdays and Sundays too, not only Monday to Friday. Get" if weekends_on else "get")
+            + f" the missing remittances from TriZetto (a payer's own site often has them too) and put the files in the Dropbox folder. {OLD_FILES} "
+              "RemitWatch reads the files on its next run and names what is still missing then. The check numbers EMA posted are in the Data tab's "
+              "Payments with no remittance.")
 
 
 def _weekend_of(gap: dict, w: dict) -> bool:
@@ -760,8 +767,9 @@ def _claim_files_item(days: list[dict], times: list[dict] = ()) -> dict:
     return {"key": "missing_claim_files", "ok": False, "n": len(sure) + len(times), "days": len(sure), "claims": claims + more, "title": title,
             "detail": f"To ask for: Claim files: {what}.", "asks": [{"who": "Claim files", "what": what}], "asks_for": "claim files (837 files)",
             "shown": shown + ["A claim in a missing file that no insurer ever answers can only be noticed in EMA's reports."],
-            "who": f"Billing lead: download the claim files (837s) of {'that day' if len(days) == 1 and not times else 'those days'} from TriZetto again and put them in "
-                   "the Dropbox folder. RemitWatch reads them on its next run."
+            "who": f"Billing lead: get the claim files (837s) of {'that day' if len(days) == 1 and not times else 'those days'} from TriZetto and put them in "
+                   "the Dropbox folder. Where TriZetto shows none to download, ask it in writing (the portal's Contact Us) for copies. RemitWatch reads them "
+                   "on its next run."
                    + (f" Where TriZetto has no other files of the days {then}, those claims are sent another way and nothing is missing." if times else "")}
 
 

@@ -72,7 +72,8 @@ PRODUCTION_STALE_DAYS = 14      # EMA's Production report older than this is sta
 PAGE = 50                       # rows per page of the lists here
 # the causes of a check EMA posted that no 835 carries (ema_checks.classify_checks), in plain words, and what to ask for
 CHECK_CAUSES = {
-    "feed_gap": ("The remittance exists but never reached RemitWatch", "Ask TriZetto to send these remittances again."),
+    "feed_gap": ("The remittance exists but never reached RemitWatch",
+                 "Ask TriZetto in writing (the portal's Contact Us) for copies that do not go to ModMed: EMA has posted these payments already."),
     "after_feed": ("Posted after the newest remittance on file", "The remittance feed is behind: get the newest TriZetto downloads into the folder."),
     "no_era": ("This payer sends no electronic remittance here", "Enroll this payer's electronic remittances (ERA) with TriZetto."),
     "no_era_va": ("VA community care sends no electronic remittance here", "Enroll VA's electronic remittances (ERA) with TriZetto."),
@@ -647,7 +648,7 @@ def _upper_bound(c: sqlite3.Connection) -> dict:
 @router.get("/api/ema/data")
 def data(user: str = Depends(_user)):
     """The Data tab's EMA panels: the reports on file, freshness, the reconcile summary (payments with no remittance,
-    835 payments EMA never posted, credits, the A/R accounted for), the re-send requests, what the run noted, and the
+    835 payments EMA never posted, credits, the A/R accounted for), the requests for copies, what the run noted, and the
     write-off patterns waiting for the owner. A panel whose figures cannot be read says so by the fault's kind."""
     from .insights import unseen_summary
     with _conn() as c:
@@ -726,7 +727,7 @@ def ar(bucket: str = Query(..., max_length=40), page: int = Query(1, ge=1, le=10
 def checks(cause: Optional[str] = Query(None, max_length=40), month: Optional[str] = Query(None, max_length=7),
            payer: Optional[str] = Query(None, max_length=200), page: int = Query(1, ge=1, le=100000), user: str = Depends(_user)):
     """One page of the checks EMA posted that no 835 carries (C1), newest first: check number, first posted, EMA's payer,
-    amount, cause. What TriZetto or the payer needs to send the remittances again. No patient data."""
+    amount, cause. What TriZetto or the payer needs to find the remittances. No patient data."""
     if cause and cause not in CHECK_CAUSES:
         raise HTTPException(400, "There is no such cause.")
     if month and not re.fullmatch(r"\d{4}-\d{2}", month):

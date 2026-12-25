@@ -1,7 +1,7 @@
 """
 The EMA pages (unit C2): remitwatch/api_ema.py and the page scripts it feeds (static/today.js, static/data.js,
 static/policy.js). Today's counts by state, EMA's automatic write-offs still appealable, the items nobody has worked and
-the blind spot; the Data tab's catalog of EMA's reports, the payments with no remittance and their re-send requests, the
+the blind spot; the Data tab's catalog of EMA's reports, the payments with no remittance and their requests for copies, the
 A/R accounted for, credits and the CSVs; the owner's write-off policy table, its decisions on both hosts, and the items
 of a pattern.
 

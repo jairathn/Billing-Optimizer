@@ -244,7 +244,9 @@ def test_no_era_is_asked_for_a_number_that_stands_for_an_835_on_file(store, ledg
                                    pay(F.link_no(1), "NOERA01", 90, posted=D(2026, 4, 20)), later()])
     fx = states.facts_of(store.conn, [dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())], today=TODAY)["F1"]
     proof = {"check_tail": "RA01", "payer": P["bcbs"], "rule": "claim_paid_in_ema"}
-    assert story._era_request(store.conn, fx, proof).startswith(f"Ask {P['bcbs']} (through its portal, or TriZetto's ERA re-send) for the ERA")
+    assert story._era_request(store.conn, fx, proof) == (
+        f"Get the ERA of the check ending RA01, posted Apr 20, 2026, $90.00 in all for 1 claim, from {P['bcbs']}'s portal, or ask TriZetto in writing "
+        "for a copy that does not go to ModMed. One request covers every claim on that check.")
     store.conn.execute("UPDATE ema_checks SET cause='misnumbered', pair_trace=? WHERE check_no='NOERA01'", (tk,))
     assert story._era_request(store.conn, fx, proof) is None
 
@@ -460,8 +462,8 @@ def test_paid_later_on_a_check_with_no_835_names_the_row_and_asks_for_the_era(st
     assert row["decisive"] and "no 835 is on file for this check" in row["text"]
     assert (v["state"], n["route"], n["expected_cents"], n["appeal_ok"]) == ("done", "nothing", 0, False)
     assert "request_era" in n["buttons"]
-    era = next(s_ for s_ in n["steps"] if s_.startswith("Ask "))
-    assert "the ERA of the check ending RA01, posted Apr 20, 2026, $90.00 in all for 1 claim" in era
+    era = next(s_ for s_ in n["steps"] if s_.startswith("Get the ERA "))
+    assert "the ERA of the check ending RA01, posted Apr 20, 2026, $90.00 in all for 1 claim" in era and "a copy that does not go to ModMed" in era
 
 
 def test_listed_twice_names_the_other_item(store, ledger, tmp_path):

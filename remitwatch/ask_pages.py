@@ -5,7 +5,7 @@ Each view runs the page's own route function, called the way the page calls it, 
   progress        the Progress tab: api.progress (GET /api/progress)
   loaded          the Data tab's What is loaded and Analysis runs: api.meta (GET /api/meta)
   ema_data        the Data tab's EMA panels (payments with no remittance, 835 payments EMA never posted, credits, the A/R
-                  accounted for, the re-send requests): api_ema.data (GET /api/ema/data)
+                  accounted for, the requests for copies): api_ema.data (GET /api/ema/data)
   coverage        the Data tab's remittance weeks that look missing and the newest months' completeness: api.coverage
                   (GET /api/coverage)
   appealable      the Faxes page's "Appeal everything appealable": api.appeals_appealable (GET /api/appeals/appealable)
@@ -72,7 +72,7 @@ VIEWS = {
                    "first and newest payment, total), the lines (first and newest date of service), EMA's rows by kind, "
                    "the last five analysis runs, and what this site does (fax, TriZetto, uploads, bulk appeals)."),
     "ema_data": ((), "The Data tab's EMA panels: how fresh each report is, payments EMA posted with no remittance and 835 "
-                     "payments EMA never posted, credits, the A/R accounted for by bucket, the re-send requests by payer "
+                     "payments EMA never posted, credits, the A/R accounted for by bucket, the requests for copies by payer "
                      "and month, the write-off patterns waiting for the owner, the payments to post, and money paid too much: "
                      "what goes back, with its due dates, credits that are only a posting to fix, and what insurers have to "
                      "ask for."),

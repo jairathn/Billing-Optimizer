@@ -1,5 +1,5 @@
 // RemitWatch Data tab: whether the numbers can be trusted, the feeds, and EMA's reports: what each report was read as,
-// the payments EMA posted that no remittance carries (with the request to send them again), payments the payer sent that
+// the payments EMA posted that no remittance carries (with the request for copies), payments the payer sent that
 // EMA never posted (with the list of them to post), money paid too much (what goes back and when, the credits that are only a
 // posting to fix, and the one total of what insurers have to ask for themselves), the A/R accounted for,
 // what the last run noted, and the write-off patterns waiting for the owner. The checklist, the feeds and the fixed
@@ -69,14 +69,14 @@ async function dataTab(v){
         <li><b>EMA's A/R and Production reports every Monday</b>, and the three weekly exports: the Upload page lists each one, with its filters and columns.</li>
         <li><b>Executed payer contracts and fee schedules</b> with effective dates, Anthem commercial and Humana Medicare Advantage first, then UnitedHealthcare, Aetna, Cigna and UMWA, so "below contract" can replace "below the payer's usual rate".</li>
         <li><b>ModMed's all-patient EHI export, once</b> (free; request it through ModMed support). Nothing on this site reads it yet; it is the next reader to build once a copy is in hand.</li>
-        <li><b>The remittance files for any weeks listed as missing</b>, from TriZetto.</li>
+        <li><b>The remittance files (835) and claim files (837) for any days or weeks listed as missing</b>, from TriZetto. A claim no payer ever answers is known through the claim file alone.</li>
         <li><b>Zelis / Optum Pay / Payspan enrollment status</b> for each payer, to stop fee-bearing payments.</li>
         <li><b>Provider roster</b> (NPI, credential, start date) to replace the inferred physician / non-physician tiers.</li>
         <li><b>The EMA appointment export</b> (scheduled, arrived, no-show, cancelled, with clinician and office). Nothing on this site reads it yet.</li>
         <li><b>Remittances for VA community care</b>, if TriZetto can supply them. None has ever arrived, so those visits are in no count here.</li>
         <li><b>The 2026 MIPS payment adjustment file</b> (qpp.cms.gov, Performance Feedback).</li>
       </ol>
-      <div class="note">Not needed: 837 claim files (the remittance reports the billed code whenever the payer changes it, and the EMA charge export holds the rest) and the CMS fee schedule files (public).</div></details></div>`;
+      <div class="note">Not needed: the CMS fee schedule files (public).</div></details></div>`;
   // the checklist and the feeds come from the brief and the sync status: they never wait for EMA's figures
   // EMA's exports and reports in one line (moved here from Today: static/today.js tdEmaInto)
   const fixed = Promise.all([dataChecks(v.querySelector('#checks')), feedPanel(v.querySelector('#feedPanel')),
@@ -104,7 +104,7 @@ async function dtLand(v, anchor, ema){
 function dtGapsHtml(cov){
   cov = cov || {gaps: []};
   const gaps = (cov.gaps||[]).length ? `<div class="panel"><h2>Remittance weeks that look missing</h2>
-    <div class="note">A payer that pays every week sent next to nothing in these weeks and then started again, and the visits those weeks would have paid are still short. Either its remittance files for those weeks never reached the Dropbox folder or it paid nothing. Ask TriZetto to send the files again.</div>
+    <div class="note">A payer that pays every week sent next to nothing in these weeks and then started again, and the visits those weeks would have paid are still short. Either its remittance files for those weeks never reached the Dropbox folder or it paid nothing. Files that are new in TriZetto are downloaded the usual way. Where it shows one as archived or already downloaded, do not download it again: that can send it to ModMed a second time. Ask TriZetto in writing (the portal's Contact Us) for a copy that does not go to ModMed.</div>
     <div class="scroll"><table><thead><tr><th>Payer</th><th>Payer ID</th><th>From</th><th>To</th><th class="num">Weeks</th><th class="num">Claims received</th><th class="num">Usual for those weeks</th><th>Visits still short, about</th></tr></thead>
     <tbody>${cov.gaps.map(g=>`<tr><td>${esc(g.payer)}</td><td class="small muted">${esc(g.payer_id)}</td><td>${dtDay(g.from)}</td><td>${dtDay(g.to)}</td><td class="num">${esc(g.weeks)}</td><td class="num">${Number(g.seen||0).toLocaleString()}</td><td class="num">${Number(g.usual||0).toLocaleString()}</td>
       <td>${Object.entries(g.missing_by_month||{}).map(([mo,n])=>`${Number(n).toLocaleString()} claims for ${esc(rwMonth(mo))}`).join(', ')}</td></tr>`).join('')}</tbody></table></div></div>` : '';
@@ -419,7 +419,8 @@ function dtApplyWords(x){
     + `.${x.status_reason ? '\n\nIt was held because: ' + x.status_reason : ''}\n\nThe safe way is to pull it again from EMA with no filter and upload that; then discard this one.`;
 }
 
-// the facts TriZetto or the payer needs to send remittances again: payer, month, and each check (number, date, amount)
+// the facts TriZetto or the payer needs to find remittances: payer, month, and each check (number, date, amount). EMA has posted
+// these payments, so TriZetto is asked for copies ModMed does not get, in the words of the checks' own request (today.js, checkAsksText)
 async function dtRequestText(x){
   const lines = [];
   let page = 1, got;
@@ -431,7 +432,7 @@ async function dtRequestText(x){
   const one = lines.length === 1;
   const head = x.cause === 'no_era' || x.cause === 'no_era_va'
     ? `Please set up electronic remittances (835) for ${x.payer_group}. ${one ? 'This payment' : `These ${lines.length} payments`} posted in ${rwMonth(x.month)} came with no remittance:`
-    : `Please send again the 835 ${one ? 'remittance for this check' : `remittances for these ${lines.length} checks`} from ${x.payer_group}, posted in ${rwMonth(x.month)} (${money2(x.cents)} in all):`;
+    : `Please send ${one ? 'a copy of the 835 remittance for this check' : `copies of the 835 remittances for these ${lines.length} checks`} from ${x.payer_group}, posted in ${rwMonth(x.month)} (${money2(x.cents)}${one ? '' : ' in all'}), to us only, not to ModMed again. If you can't keep ${one ? 'it' : 'them'} from ModMed, please don't send anything and tell us what else you can do.`;
   return head + '\n' + lines.join('\n');
 }
 

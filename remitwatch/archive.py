@@ -2445,16 +2445,18 @@ def search(conn: sqlite3.Connection, text: str, *, limit: int = 25) -> list[dict
     return out
 
 
-def claim_db(conn: sqlite3.Connection, claim_or_bill: str, *, sink: Any) -> sqlite3.Connection | None:
+def claim_db(conn: sqlite3.Connection, claim_or_bill: str | list[str], *, sink: Any) -> sqlite3.Connection | None:
     """An in-memory database holding one archived bill under the store's own table names and schema (plus the store's
     meta, less any secret), so the claim view's and the story's own queries run on it unchanged. None when the bill is
-    not archived. The caller closes it."""
-    got = lookup_claim(conn, claim_or_bill, sink=sink)
-    if got is None:
+    not archived. A list gives them all in one: the surgery center's submissions are filed each as a bill of its own. The
+    caller closes it."""
+    records = [x for x in (lookup_claim(conn, n, sink=sink) for n in ([claim_or_bill] if isinstance(claim_or_bill, str) else claim_or_bill))
+               if x is not None]
+    if not records:
         return None
     db = sqlite3.connect(":memory:", check_same_thread=False)
     db.row_factory = sqlite3.Row
-    tables = set(got["tables"]) | {"claims", "lines", "adjustments", "remarks", "findings", "finding_events", "transactions"}
+    tables = {t for x in records for t in x["tables"]} | {"claims", "lines", "adjustments", "remarks", "findings", "finding_events", "transactions"}
     for name, sql in conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL"):
         if name in tables or name in ("meta", "plb", "payer_rates", "ema_report_files", "detection_runs") or name.startswith("ema_"):
             try:
@@ -2466,7 +2468,7 @@ def claim_db(conn: sqlite3.Connection, claim_or_bill: str, *, sink: Any) -> sqli
             db.execute(sql)
         except sqlite3.Error:
             pass
-    for table, rows in got["tables"].items():
+    for table, rows in [(t, r) for x in records for t, r in x["tables"].items()]:
         if not rows or not _have(db, table):
             continue
         have = set(_cols(db, table))
@@ -2487,14 +2489,20 @@ def claim_db(conn: sqlite3.Connection, claim_or_bill: str, *, sink: Any) -> sqli
     # the payers' provider-level adjustments that name one of the bill's claim ids (takebacks, held money): they stay in
     # the store with the remittances, and the claim view and the story read them by reference
     if _have(conn, "plb") and _have(db, "plb") and "reference" in _cols(conn, "plb"):
-        ids = {str(r.get("patient_control_number")) for t in ("claims", "claims_837") for r in got["tables"].get(t, [])
-               if r.get("patient_control_number")} | {str(r.get("claim_id")) for r in got["tables"].get("ema_rows", []) if r.get("claim_id")}
+        ids = {str(r.get("patient_control_number")) for x in records for t in ("claims", "claims_837") for r in x["tables"].get(t, [])
+               if r.get("patient_control_number")} | {str(r.get("claim_id")) for x in records for r in x["tables"].get("ema_rows", []) if r.get("claim_id")}
         ids = {i for i in ids if len(i) >= 3}
         cols = _cols(conn, "plb")
         refs = cols.index("reference")
         hits = [r for r in conn.execute(f"SELECT {','.join(cols)} FROM plb WHERE reference IS NOT NULL")
                 if any(i in str(r[refs]) for i in ids)]
         db.executemany(f"INSERT OR IGNORE INTO plb ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [tuple(r) for r in hits])
+        # ... each with the check that carried it, often a later one of another file: the page lists no entry without its check
+        if hits and _have(conn, "transactions"):
+            on, tcols = cols.index("transaction_key"), [c for c in _cols(conn, "transactions") if c in set(_cols(db, "transactions"))]
+            for tk in sorted({r[on] for r in hits}):
+                db.executemany(f"INSERT OR IGNORE INTO transactions ({','.join(tcols)}) VALUES ({','.join('?' * len(tcols))})",
+                               conn.execute(f"SELECT {','.join(tcols)} FROM transactions WHERE transaction_key = ?", (tk,)).fetchall())
     db.commit()
     return db
 

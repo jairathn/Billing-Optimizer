@@ -73,9 +73,9 @@ REMEDIES: dict[str, Remedy] = {
                                 f"run tries again by itself. If it keeps failing, {BUNDLE_STEP}."),
     "unreadable_file": Remedy("unreadable_file", "a file that could not be read", attempts=2, backoff=(0, 6 * 3600),
                               runs_before_alert=1,
-                              next_step="Open the Data tab: the file is listed as held with the reason. Export it again from EMA (or "
-                                        "download the remittance again) and drop the new copy in the folder; discard the held one. "
-                                        f"If a fresh copy is held too, {BUNDLE_STEP}."),
+                              next_step="Open the Data tab: the file is listed as held with the reason. Export it again from EMA and drop the new "
+                                        "copy in the folder; for a remittance, ask TriZetto in writing (the portal's Contact Us) for a copy that "
+                                        f"does not go to ModMed. Discard the held one. If a fresh copy is held too, {BUNDLE_STEP}."),
     "derived_table": Remedy("derived_table", "a table built from the data that failed its check", attempts=1, backoff=(0, 3600),
                             runs_before_alert=1,
                             next_step="RemitWatch is in safe mode: the worklist shows the last good run and automatic closures are "

@@ -381,16 +381,18 @@ def archive_reopen(request: Request, body: dict = Body(...), user: str = Depends
             row = c.execute("SELECT bill FROM archive_findings WHERE finding_id = ?", (fid,)).fetchone() \
                 if c.execute("SELECT 1 FROM sqlite_master WHERE name='archive_findings'").fetchone() else None
             claim = row[0] if row else ""
-        bill = archive.resolve_bill(c, claim) if claim else None
-    if not bill:
+        filed = _filed_as(c, claim) if claim else []
+    if not filed:
         raise HTTPException(404, "That claim is not in the archive.")
     if runtime.serverless():
         from .cloud import record_action
-        record_action(_state(), archive.journal_entry(bill, actor=_api().acting(request, user), reason=reason, finding_id=fid or None))
+        for bill in filed:
+            record_action(_state(), archive.journal_entry(bill, actor=_api().acting(request, user), reason=reason, finding_id=fid or None))
     else:
         conn = _api().db()
         try:
-            archive.request_restore(conn, bill, actor=_api().acting(request, user), reason=reason, finding_id=fid or None, status="open")
+            for bill in filed:
+                archive.request_restore(conn, bill, actor=_api().acting(request, user), reason=reason, finding_id=fid or None, status="open")
         finally:
             conn.close()
     return {"queued": True, "text": ("It comes back with the next analysis: press Run the analysis now on the Data tab."
@@ -415,16 +417,53 @@ def is_archived_finding(finding_id: str) -> bool:
         return c.execute("SELECT 1 FROM archive_findings WHERE finding_id = ?", (finding_id,)).fetchone() is not None
 
 
+def _filed_as(c, number: str) -> list[str]:
+    """The bills the archive files a claim under, by any number of it (its bill, a submission, the payer's own). One, but for
+    the surgery center's claims (an F before the number): the archive files each of their submissions as a bill of its own,
+    and the pages count them one claim (remitwatch.claim_numbers), so they are looked up, opened and brought back together."""
+    from . import archive, claim_numbers
+    bill = claim_numbers.bill_of(re.sub(r"\s+", "", str(number or "")).upper())
+    filed = {b for i, b in c.execute("SELECT id, bill FROM archive_ids WHERE kind IN ('pcn','ema','837') AND id >= ? AND id < ?",
+                                     (bill, bill + "\uffff")) if claim_numbers.bill_of(i) == bill} if bill else set()
+    own = None if filed else archive.resolve_bill(c, number)
+    return sorted(filed) or ([own] if own else [])
+
+
+def _archived_row(c, bill: str, exact: bool) -> dict | None:
+    """One archived claim with the fields the page's table draws for any claim: the archive's index holds no payer, patient or
+    payment date (those are blank until the claim is opened), its 835 claims stand for the remittances, and an archived
+    bill has no open item."""
+    filed = _filed_as(c, bill)
+    held = f"FROM archive_bills WHERE bill IN ({','.join('?' * len(filed))})"
+    n, lo, hi, at, claims = c.execute(f"SELECT COUNT(*), MIN(svc_lo), MAX(svc_hi), MAX(archived_at), SUM(claims) {held}", filed).fetchone()
+    if not n:
+        return None
+    ids = [i for (i,) in c.execute(f"SELECT DISTINCT id FROM archive_ids WHERE bill IN ({','.join('?' * len(filed))}) "
+                                   "AND kind IN ('pcn','ema','837') ORDER BY id", filed)]
+    return {"bill": bill, "claim_ids": ids, "svc_lo": lo, "svc_hi": hi, "archived_at": at, "exact": exact, "archived": True, "payers": [],
+            "patient": "", "last_payment": None, "remits": int(claims or 0), "open_findings": 0}
+
+
 def archived_search(text: str, have: set) -> list[dict]:
-    """Archived bills Find a claim names (by claim id, bill or payer claim number; never by name or member number), with
-    the fields the page's table draws for any claim: the archive's index holds no payer, patient or payment date (those
-    are blank until the claim is opened), its 835 claims stand for the remittances, and an archived bill has no open item."""
-    from . import archive
+    """Archived claims Find a claim names (by claim id, bill or payer claim number; never by name or member number), less the
+    ones the page has already."""
+    from . import archive, claim_numbers
     with _Conn() as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='archive_ids'").fetchone():
             return []
-        return [dict(x, archived=True, payers=[], patient="", last_payment=None, remits=int(x.get("claims") or 0),
-                     open_findings=0) for x in archive.search(c, text) if x.get("bill") not in have]
+        bills = dict.fromkeys(claim_numbers.bill_of(x["bill"]) for x in archive.search(c, text))
+        typed = claim_numbers.bill_of(re.sub(r"\s+", "", str(text or "")).upper())
+        return [x for x in (_archived_row(c, b, b == typed) for b in bills if b not in have) if x]
+
+
+def archived_among(bills: list[str]) -> dict[str, dict]:
+    """{bill: its row as archived_search gives it} for the ones of `bills` the archive holds."""
+    if not bills:
+        return {}
+    with _Conn() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='archive_bills'").fetchone():
+            return {}
+        return {b: x for b, x in ((b, _archived_row(c, b, False)) for b in bills) if x}
 
 
 REOPEN_TEXT = ("This older, settled claim left the lists for the archive. Bringing it back puts it and its items in the "
@@ -432,17 +471,17 @@ REOPEN_TEXT = ("This older, settled claim left the lists for the archive. Bringi
 
 
 def archived_claim(bill: str) -> tuple[Any, dict] | None:
-    """One archived bill's rows in an in-memory database under the store's own table names (archive.claim_db; the caller
+    """One archived claim's rows in an in-memory database under the store's own table names (archive.claim_db; the caller
     closes it) and {'bill', 'archived_at'}, or None when the archive does not hold it."""
-    from . import archive
+    from . import archive, claim_numbers
     with _Conn() as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='archive_bills'").fetchone():
             return None
-        found = archive.resolve_bill(c, bill)
-        if not found:
+        filed = _filed_as(c, bill)
+        if not filed:
             return None
-        row = c.execute("SELECT archived_at FROM archive_bills WHERE bill = ?", (found,)).fetchone()
-        adb = archive.claim_db(c, found, sink=archive_sink())
+        [at] = c.execute(f"SELECT MAX(archived_at) FROM archive_bills WHERE bill IN ({','.join('?' * len(filed))})", filed).fetchone()
+        adb = archive.claim_db(c, filed, sink=archive_sink())
     if adb is None:
         return None
-    return adb, {"bill": found, "archived_at": row[0] if row else None}
+    return adb, {"bill": claim_numbers.bill_of(filed[0]), "archived_at": at}

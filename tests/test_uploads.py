@@ -1152,18 +1152,19 @@ def test_the_page_and_its_guide_need_the_login(site, monkeypatch):
     assert site.c.get("/api/meta").json()["report_uploads"] is True
 
 
-def test_the_guide_never_sends_anyone_to_download_remittances_in_the_portal(site):
-    """docs/TRIZETTO_REQUEST.md: nobody downloads, re-downloads or re-sends a remittance in TriZetto's portal ("Show
-    Archived", then "Download Selected"), because that can send it to ModMed a second time. Missing ERAs are asked for in
-    writing and re-sent to RemitWatch's own login. ERA files the practice already has can still be dropped on the page."""
+def test_the_guide_never_sends_anyone_to_download_an_old_remittance_again(site):
+    """docs/TRIZETTO_REQUEST.md: nobody downloads an archived remittance again or re-sends one in TriZetto's portal ("Show
+    Archived", then "Download Selected"), because that can send it to ModMed a second time. A new file is downloaded the
+    usual way; an old one is asked for in writing. ERA files the practice already has can still be dropped on the page."""
     page = site.c.get("/upload").text
     words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))
     guide = words[words.index("When remittances stop coming"):words.index("Visit notes, as items need them")]
-    assert ("Ask TriZetto in writing (the portal's Contact Us) to re-send the missing ERA (835) files to the RemitWatch login "
+    assert "Files that are new in TriZetto are downloaded the usual way." in guide
+    assert "Where it shows one as archived or already downloaded, do not download it again: that can send it to ModMed a second time." in guide
+    assert ("Ask TriZetto in writing (the portal's Contact Us) for a copy that goes to you or to the RemitWatch login, not to ModMed "
             "(docs/TRIZETTO_REQUEST.md, point 4).") in guide
-    assert "Do not download them in the portal yourself, not even archived ones: that can send them to ModMed again." in guide
     assert "ERA files you already have can be dropped here" in guide
-    # no sentence on the page tells anyone to download from the portal: each that names both forbids it
+    # no sentence on the page tells anyone to download an old one from the portal: each that names both forbids it
     for sentence in re.split(r"(?<=[.!?])\s+", words):
         if "portal" in sentence.lower() and "download" in sentence.lower():
             assert sentence.startswith("Do not"), sentence

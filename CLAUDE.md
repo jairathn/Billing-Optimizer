@@ -126,6 +126,7 @@ Feeds and readers
   ema_reports.py: EMA's A/R and Production reports (recognition, streaming readers, keyed hashes for matching, the A/R's
   patient names, the report catalog). note_reader.py: the A/R's billing notes read once each into fixed facts (Claude Haiku; the rules decide).
   ema_ledger.py: the Production postings ledger and the summaries the store keeps. link.py: 835 lines to EMA rows.
+  claim_numbers.py: every claim ID on file (Find a claim), and the claim ID of a visit EMA's reports name without one.
 The store
 - store.py: the SQLite store (a file on a server; a compact in-memory image on Vercel). state.py: the serverless state
   folder (LocalState for tests, DropboxState live). cloud.py: the serverless cycle, the store image, the dashboard's copy
