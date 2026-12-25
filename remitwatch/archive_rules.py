@@ -1214,6 +1214,21 @@ def _persons_items(conn: sqlite3.Connection, since: Mapping[str, str]) -> set[st
     return out
 
 
+def _noted_only(conn: sqlite3.Connection, ids: Iterable[str]) -> set[str]:
+    """The items among `ids` on which a person wrote a note and did nothing else: still open, nothing sent, no fax being prepared."""
+    ids = sorted(ids)
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('faxes', 'meta')")}
+    out: set[str] = set()
+    for part in _chunks(ids):
+        q = ",".join("?" * len(part))
+        out |= {r[0] for r in conn.execute(f"SELECT finding_id FROM findings WHERE finding_id IN ({q}) AND status = 'open' AND appealed_at IS NULL", part)}
+        if "faxes" in have:
+            out -= {r[0] for r in conn.execute(f"SELECT DISTINCT finding_id FROM faxes WHERE direction = 'out' AND finding_id IN ({q})", part)}
+        if "meta" in have:
+            out -= {r[0][len("fax:prep:"):] for r in conn.execute(f"SELECT key FROM meta WHERE key IN ({q})", [f"fax:prep:{i}" for i in part])}
+    return out
+
+
 def owed_in_second_role(lines: Sequence[Mapping], others_paid: int, expected: int | None,
                         others_left: int | None = None, known_zero: bool = False) -> dict | None:
     """What a payer owes for a service it answered in another role than the one it denied it in (as secondary after a
@@ -2616,6 +2631,14 @@ def _wrong_payer(a: Ans) -> bool:
     return any(r == "109" for _g, r, _c in a.denial_reasons())
 
 
+def _kept_words(holds: str | None, noted: bool, answer: str) -> str:
+    """What the hint of an item a person worked says about the payer's newer answer of the same service (once.listed_once lists the two once)."""
+    if noted:
+        return " A person wrote a note on this item, so it is kept; the new answer's own item is the one to work."
+    return " This item stays listed because a person worked it" + (
+        ", and the new answer is worked here: its own item waits under this one." if holds else f": carry the work over to {answer}.")
+
+
 def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: Archive | None = None,
                         standing: Mapping[str, int] | None = None, worked: set[str] | None = None) -> list[dict]:
     """One item per service (trace finding T-N2): a payer's denials of one billed line (bill, billed code, date of service,
@@ -2626,7 +2649,9 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     the service is not this payer's to pay (CARC 109: send it to the correct payer or contractor) folds into the newest
     listing of the same line by a payer that answered it since. The lines of the newest remittance stay as they are (each
     is a unit of that answer). Nothing is hidden: the newest denial stays. A listing a person has worked (worked_ids: a
-    status, a note, a fax) is never folded: it stays listed with the newer answer named on it (reclassify 'replaced').
+    status, a note, a fax) is never folded: it stays with the newer answer named on it (reclassify 'replaced'), and one of the
+    two is listed (once.listed_once): the person's where they started, sent or decided it ('holds' names the newer answer's
+    item, which waits under it), the newer answer's where they only wrote a note ('noted').
     Where the payer only reprocessed the same claim number, the dispute window runs from its first decision (C26): the
     fold carries the older listing's deadlines, and apply_actions puts the earliest on the item that stays."""
     items = list(items)
@@ -2668,12 +2693,21 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     lone = [f["finding_id"] for k, v in groups.items() if len(v) < 2 and k in moved for f, _a in v]
     if lone:
         worked = set(worked) | set(worked_ids(conn, lone))
+    # the items a person holds against the payer's newest answer: worked, or decided on its day or later (_persons_items). A note alone holds
+    # nothing: the newest answer is the one to work, and the item with the note waits under it (once.listed_once)
+    since = {f["finding_id"]: heads[k][1] for k, v in groups.items() if len(v) > 1 and k not in moved for f, _a in v if f["finding_id"] in worked}
+    held = _persons_items(conn, since) if since else set()
+    noted = _noted_only(conn, held)
+    held -= noted
     out = []
     for k, v in groups.items():
         if len(v) < 2 and k not in moved:
             continue
         carriers, _newest = heads[k]
         here = k not in moved
+        # the newest answer's own items nobody works: each waits under one earlier item a person works (once.listed_once), unit for unit,
+        # the one of the same money first (a second lesion is worth half)
+        free = {c["finding_id"]: int(c.get("shortfall_cents") or 0) for c, _x in carriers if c["finding_id"] not in worked} if here else {}
         for f, a in sorted(v, key=lambda p: (p[1].paid_on or "", p[1].line_key)):
             if here and any(f is c for c, _x in carriers):
                 continue                # the lines of the payer's newest answer stay as they are
@@ -2695,10 +2729,16 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
                         f"the one to work; this earlier listing ({what}) is part of that item.")
             proof = [_proof(a, _kind(a), True, f"Denied before on {a.paid_on} ({_reasons_text(a)})")]
             if f["finding_id"] in worked:
-                # a person's work is never folded away: the item stays listed with the newer answer named on it
-                out.append(_reclass(R_FOLD, f, "replaced", "Replaced by a new answer",
-                                    note + " This item stays listed because a person worked it: carry the work over to that answer.",
-                                    None, "work_now", proof + [_proof(carrier_ans, _kind(carrier_ans), True)], new_item=carrier["finding_id"]))
+                # a person's work is never folded away: the item stays listed with the newer answer named on it, and that answer's own
+                # item, which nobody works, waits under it: the same money, on the list once (25 Dec 2026: every appeal a person marked
+                # Sent was listed twice once the payer had refused it again)
+                holds = min(free, key=lambda x: (abs(free[x] - int(f.get("shortfall_cents") or 0)), x)) \
+                    if free and f["finding_id"] in held and id(f) not in again else None
+                free.pop(holds, None)
+                only_noted = here and f["finding_id"] in noted
+                out.append(_reclass(R_FOLD, f, "replaced", "Replaced by a new answer", note + _kept_words(holds, only_noted, "that answer"),
+                                    None, "work_now", proof + [_proof(carrier_ans, _kind(carrier_ans), True)], new_item=holds or carrier["finding_id"],
+                                    **({"holds": holds} if holds else {"noted": True} if only_noted else {})))
                 continue
             # a reprocessing under the payer's same claim number: its dispute clock may run from this first decision (C26)
             same_number = bool(here and a.claim.pccn and a.claim.pccn == carrier_ans.claim.pccn)
@@ -3509,14 +3549,17 @@ def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Ma
                 cur = primary.get(act["finding_id"])
                 if cur is None or rank(act) < rank(cur):
                     primary[act["finding_id"]] = act
-    # a person's work is never folded away: the payer's new answer is named on the worked item, which stays listed
+    # a person's work is never folded away: the payer's new answer is named on the worked item, which stays listed, and that answer's own
+    # item waits under it (rule 7 pairs them, unit for unit: an appeal is mostly turned down by a reversal and a new refusal)
+    paired = {a["finding_id"]: {k: a[k] for k in ("holds", "noted") if a.get(k)} for a in by_rule.get(R_FOLD, ()) if a["action"] == "reclassify"}
     for fid, act in list(primary.items()):
         if act["action"] == "fold_into" and fid in worked:
             f = by_id.get(fid) or {"finding_id": fid}
+            pair = paired.get(fid) or {}
             primary[fid] = _reclass(act["rule"], f, "replaced", "Replaced by a new answer",
-                                    act.get("note", "") + " This item stays listed because a person worked it: carry the work over to "
-                                    "the payer's new answer.", None, "work_now", act["proof"], act.get("strength") or "proven",
-                                    new_item=act.get("into"))
+                                    act.get("note", "") + _kept_words(pair.get("holds"), bool(pair.get("noted")), "the payer's new answer"),
+                                    None, "work_now", act["proof"], act.get("strength") or "proven",
+                                    new_item=pair.get("holds") or act.get("into"), **pair)
     closed = {fid for fid, a in primary.items() if a["action"] == "close_with_proof"}
     folds: dict[str, dict] = {fid: a for fid, a in primary.items() if a["action"] == "fold_into"}
     for act in [a for a in by_rule.get(R_FOLD, []) + by_rule.get(R_PR, []) if a["action"] == "fold_into"]:
@@ -3705,7 +3748,7 @@ def _merge_evidence(f: dict, key: str, value: Any) -> None:
 
 ARCHIVE_RULE_KEYS = ("rule", "reclass", "label", "state_hint", "strength", "proof", "possible_overpayment_cents", "paid_by",
                      "units_billed", "units_paid", "patient_share_left_cents", "patient_share_cents", "prior_payer_cents",
-                     "secondary_paid_cents", "taken_back_cents", "new_item", "held_by", "new_reason", "who_should_pay", "what_to_fix")
+                     "secondary_paid_cents", "taken_back_cents", "new_item", "held_by", "holds", "noted", "new_reason", "who_should_pay", "what_to_fix")
 
 
 def _kept_proof(proof: Sequence[dict] | None) -> list[dict]:

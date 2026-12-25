@@ -140,7 +140,7 @@ The center's own remittances go to another payee and never reach this feed, so e
 | version | what it stands for | what a new one does |
 |---|---|---|
 | `insurer_map.VERSION` ("3") | the map's tables and how they are filled | the tables are dropped, and the server's next cycle analyses once, though nothing new came in. Contracts and names stay |
-| `detect.DETECT_RULES` ("2.18") | detection's rules | every claim is read again in the next analysis. 2.17: the read of every claim on the list, 24 Dec 2026, turned into rules. 2.18: money paid too much is on a list of its own, and each page names one last day |
+| `detect.DETECT_RULES` ("2.19") | detection's rules | every claim is read again in the next analysis. 2.17: the read of every claim on the list, 24 Dec 2026, turned into rules. 2.18: money paid too much is on a list of its own, and each page names one last day. 2.19: a refusal fixed by a corrected claim or a reopening is due by the appeal's day where that one ends first |
 | `ema_ledger.KEEP_RULE` ("6") | the summaries the store keeps of EMA's postings | they are made once more from the posting ledger in the next cycle (`_ledger_changed`): a minute or less on a year and a half of postings |
 
 ## Detection

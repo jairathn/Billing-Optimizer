@@ -194,7 +194,8 @@ ANSWERS = {
     # 8. hospice: Medicare itself, and a Medicare Advantage plan
     "hospice, refused by Medicare itself": (
         dict(code="99214", carc="B9", rarc="N90", payer=MED, signal="DENIED_NONCOVERED", mods="25"),
-        ["if the visit had nothing to do with the terminal illness", "for a reopening to add modifier GW to 99214, by Mar 22, 2027"], ["the hospice pays for it"],
+        ["if the visit had nothing to do with the terminal illness", "for a reopening to add modifier GW to 99214, by Jul 25, 2026"],
+        ["the hospice pays for it", "Medicare takes one until Mar 22, 2027, but if it refuses, the appeal has to go in by Jul 25, 2026."],
         [*NOT_COVERED, "Bill Original Medicare"]),
     "hospice, refused by a Medicare Advantage plan": (
         dict(code="99214", carc="B9", signal="DENIED_NONCOVERED"),
@@ -388,6 +389,56 @@ def test_a_refusal_paid_later_and_then_taken_back_is_no_longer_argued_as_the_old
     # one last day on the whole page: the item's own, while it is ahead
     assert "by Jul 25, 2026" in act and "by Jul 25, 2026" in why, (act, why)
     assert "nobody has worked it" not in words(out) + why, words(out)
+
+
+def kept_back(store, paid: str, paid_cents: int, paid_on: int, *, on: int, cents: int | None = None, payer: dict = MED, k: int = 9) -> dict:
+    """A later check of the payer's, cut by a payment it had made on the remittance `paid` (a provider-level WO that names the claim), and what
+    a run keeps of it on the item (detect._taken_back_detail). cents: what it kept, all of the payment unless said."""
+    kept = paid_cents if cents is None else cents
+    remit(store, trace=F.check_no(k), paid_on=dd(on), payer=payer["payer_name"], claims=[
+        {"pcn": F.claim_id(9), "cfi": "MB", "lines": [ln("99212", 500, 400, [("CO", "45", 100)], svc=dd(1))]}],
+        plb=[("WO", f"Q{F.claim_id(1)}/123456789012345", kept / 100)])
+    return {"taken_back": {"date": dd(on), "cents": kept, "payer": payer["payer_name"], "reasons": ["WO"],
+                           "paid": {"date": dd(paid_on), "cents": paid_cents, "claim": F.claim_id(1), "trace": F.check_no(7)}},
+            "taken_back_lines": [line_key(store, paid)]}
+
+
+def refused_paid_and_kept_back(store, change: str = "all of it") -> None:
+    """Medicare refused 11606 on day 20 and paid it $160.00 on day 40; on day 60 another check of its was cut by that very payment."""
+    cl = {"pcn": F.claim_id(1), "cfi": "MB", "pccn": "PCN-A", "received": dd(5)}
+    paid = lambda n, k: remit(store, trace=F.check_no(k), paid_on=dd(n), payer=MED["payer_name"], claims=[      # noqa: E731
+        dict(cl, status="1", lines=[ln("11606", 410, 160, [("CO", "45", 250)], svc=dd(0), lcn="1")])])
+    tk = paid(40, 7)
+    if change == "another payment stands":
+        paid(45, 8)
+    kept = kept_back(store, tk, 16000, 41 if change == "a payment of another day" else 40, on=60, cents=6000 if change == "a part of it" else None)
+    refused(store, "11606", "B15", payer=MED, signal="DENIED_OTHER", actionable="appeal", answers=(20,), evidence=kept, claims=[
+        dict(cl, status="1", lines=[ln("11606", 410, 0, [("CO", "B15", 410)], svc=dd(0), lcn="1")])])
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_payment_a_later_check_kept_back_leaves_the_line_refused(store, ledger, tmp_path, host):
+    """No answer of its own says that the money went back, and the page argued the line as never paid (four pages of the third comparison with
+    the hand read, 25 Dec 2026)."""
+    refused_paid_and_kept_back(store)
+    out = told(store, ledger, tmp_path, host, dd(70))
+    says, act, why = out["verdict"]["sentence"], out["next_step"]["action"], out["state"]["state_basis"]
+    for w in ("paid 11606 $160.00 on Apr 11, 2026", "took the payment back on May 1, 2026 and left it refused"):
+        assert w in says and w in act, (w, says, act)
+    assert says.startswith("Paid, then taken back:") and act.startswith("Ask Medicare KY (CGS J15) why it took its payment back, then file a redetermination by"), act
+    assert "took the payment back on May 1, 2026 and left it refused" in why, why
+    assert not [w for w in ("nobody has worked it", "never paid", "duplicate") if w in words(out) + why], words(out)
+
+
+@pytest.mark.parametrize("change", ["all of it", "a part of it", "a payment of another day", "another payment stands"])
+def test_a_line_is_called_taken_back_only_where_none_of_its_payment_may_stand(store, change):
+    refused_paid_and_kept_back(store, change)
+    was, store.conn.row_factory = store.conn.row_factory, __import__("sqlite3").Row
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    store.conn.row_factory = was
+    got = answer_steps.taken_back(f, states.facts_of(store.conn, [f], today=dd(70))["F1"])
+    assert bool(got) is (change == "all of it"), got
+    assert not got or (got["kept"], got["paid"], got["on"], got["back_on"], got["since"]) == (True, 16000, dd(40), dd(60), True), got
 
 
 @pytest.mark.parametrize("host", HOSTS)

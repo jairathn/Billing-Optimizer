@@ -57,7 +57,7 @@ from . import unanswered
 from .actions import OWNER_RULE_BACK
 from .appeals import SUPPLY_RARCS
 from .refunds import INSURER_ASKS
-from .codes import is_radiation_code
+from .codes import GLOBAL_DAYS, is_radiation_code
 from .states import day, tail, usd
 
 SOURCES = ("837", "835", "production", "ar", "weekly", "claim_status", "remitwatch")
@@ -2109,14 +2109,14 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         ns = _mark(rows, "pay_no835", "pay_835", limit=2) + _mark(rows, "own_remit")
         return done(f"Partly paid: EMA shows {usd((o.get('paid_after_same') or 0) + (o.get('paid_after_other') or 0))} paid since {_refs(ns)}, less "
                     f"than half of what this should bring.{window}", ns)
-    back = answer_steps.taken_back(f, fx) if answer_steps.kind(f, fx) == "taken_back" else None
+    back = answer_steps.taken_back(f, fx)
     if back:
         # the refusing payer's own payment, taken back (the read of 24 Dec 2026): never "a duplicate or a second payer's answer"
         ns = _decide_rows(rows, _mark(rows, "own_remit") + [r["n"] for r in rows if r["source"] == "835" and (r["date"] or "")[:10] in (
             back["on"], back["back_on"])])
         payer = f.get("payer_group") or "the payer"
         return done(f"Paid, then taken back: {payer} paid {f.get('procedure_code') or 'the line'} {usd(back['paid'])} on {day(back['on'])}, "
-                    f"{answer_steps._back_said(back)} and refused it ({carcs}) {_refs(ns)}.{more}{window}", ns, "proven")
+                    f"{answer_steps._back_whole(back)} ({carcs}) {_refs(ns)}.{more}{window}", ns, "proven")
     if S.paid_before_open(fx) or rule == "paid_before":
         ns = _decide_rows(rows, _mark(rows, "own_remit") + [r["n"] for r in rows if r["kind"] == "payment"
                                                             and (r["date"] or "") < (f.get("payment_date") or "")])
@@ -3496,6 +3496,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         price = f" {price}." if price else ""
         na = (st.get("work") or {}).get("new_answer") if rule == "second_needs_new_answer" else None
         from . import second_payer
+        two = second_payer.deductible_split(fx)
+        asked = f"{usd(two[1])}, {two[2]}" if two else f"{usd(owed)}, {share}"        # (a deductible in it that is the patient's has a step of its own)
         said = None if na else second_payer.bill_step(fx, st, S.second_payer_named(fx)[0], deadline, t)
         if said:
             action = said[0] + price
@@ -3510,7 +3512,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             action = (f"Ask {second} for its answer: {first_payer} {S.first_payer_left(f, share=share)}, and forwarded the claim, and nothing "
                       f"from {second} is on file.{price}" if ev.get("wholly_on_patient") else
                       f"Ask {second} for its payment: {first_payer} paid on {day(f.get('payment_date'))} and forwarded the claim, and nothing from "
-                      f"{second} is on file ({usd(owed)}, {share}).")
+                      f"{second} is on file ({asked}).")
             steps.append(f"Check {_poss(second)} portal or call about the claim; if it has no record of it, bill it from EMA with {_poss(first_payer)} "
                          "remittance attached.")
         elif ev.get("first_remittance") == "not on file":
@@ -3528,7 +3530,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             also = f" and paid {usd(since.get('cents'))} since" if since else ""
             action = (f"Bill {second}: {first_payer} {S.first_payer_left(f, share=share)}, and {second} is on file and was never billed.{price}"
                       if price else
-                      f"Bill {second} for {usd(owed)} ({share}): {first_payer} "
+                      f"Bill {second} for {asked.replace(', ', ' (', 1)}): {first_payer} "
                       + (f"put the whole allowed amount on the patient on {day(f.get('payment_date'))}{also}" if ev.get("wholly_on_patient") else
                          f"paid on {day(f.get('payment_date'))}{', paid ' + usd(since.get('cents')) + ' more since' if since else ''} and left it")
                       + f", and {second} is on file and was never billed.")
@@ -3655,6 +3657,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         elif rule == "work_answered" and (st.get("answer_window") or {}).get("date"):
             aw = st["answer_window"]
             deadline, basis = aw["date"], aw["basis"]
+            # the request its step asks for may end first (counted from an earlier answer, or a corrected claim's own limit): that day, then
+            said = _answered_own(f, fx, st, t)
+            upheld = bool(said and said["packet"] and (st.get("work") or {}).get("kind") == "appeal")      # (that step is the next level, _call_step)
+            if said and not upheld and t <= str(said.get("until") or "")[:10] < str(deadline)[:10]:
+                deadline, basis = _one_day(said, deadline, basis, t)
     elif route == "eob_first":
         # the reason EMA posted (or the weekly exports hold) says what the step is, as a remittance's would (ema_only)
         said = answer_steps.own(f, fx, t)
@@ -3904,6 +3911,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             # nobody has read the note yet: a coder does, before anything says that it supports the level (the read of 24 Dec 2026)
             said, _c, test = first_sentence[0].rstrip(".").partition(": ")
             action = f"Have a coder check the visit note. {said} ({test}): appeal to {grp}. It does not: let it go with that reason."
+            done = [c for c in _beside_codes(f, fx) if c in GLOBAL_DAYS]
+            if done:
+                # the usual work around a procedure is in the procedure's price, never in the visit's level (the third comparison, 25 Dec 2026)
+                steps.append(f"The claim also has {surgery_days._and(done)} for that day: count only the visit's own work toward {f.get('billed_code') or f.get('procedure_code')} "
+                             "(a problem of its own, or the decision for the surgery), and mark those lines of the note.")
         if S.paid_as_billed(f):
             mods_ = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
             billed = f"{f.get('procedure_code')}-{mods_}" if mods_ else f.get("procedure_code")
@@ -4421,7 +4433,7 @@ def _refund_step(f: dict, fx: dict, st: dict, bal: dict, deadline: str | None, b
         named = (S._ev(f).get("overpayer") or {}).get("payer") if f.get("signal") == "CREDIT_BALANCE" else None
         asked = {str(n) for n, _c in (st.get("insurer_asks") or {}).get("by") or []}
         named = (refunds.names_of(back) if back and (asked or len(back) > 1 or f.get("signal") != "CREDIT_BALANCE") else named) \
-            or ", ".join(p for p in payers if p not in asked) or grp
+            or (refunds.names_of(back) if back and len(payers) > 1 else ", ".join(p for p in payers if p not in asked)) or grp      # (whose part goes back, never all who paid)
         # its remittances do not say what kind of plan it is, or which of several insurers it was: that decides whether anything
         # is sent (an item saved before 24 Dec 2026 says neither, and keeps its words)
         unsure = [x for x in back if x[2] == refunds.UNKNOWN]
@@ -5612,6 +5624,20 @@ def short_step(f: dict, today: str | None = None) -> str | None:
     return _clean(said) if said else None
 
 
+def _answered_own(f: dict, fx: dict, st: dict, today: str) -> dict | None:
+    """The step the payer's newest answer asks for (answer_steps.own) on an item worked by phone or answered again, else None: another
+    payer's answer, or Medicare's crossover, is not this payer's reason."""
+    a, work = st.get("answered") or {}, st.get("work") or {}
+    if st.get("work_state") != "work_now" or work.get("crossover"):
+        return None
+    # (an answer under another product's name of the same company is still that payer's answer to this item)
+    from .settled import same_company
+    if st.get("rule") == "work_answered" and a.get("group") and not S._same_payer(a.get("group"), f.get("payer_group")) \
+            and not same_company(a.get("group"), f.get("payer_group")):
+        return None
+    return answer_steps.own(_newest_reason(f, st, fx), fx, today)
+
+
 def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str) -> tuple[str, list[str], str]:
     # (a claim no payer answered names the plan itself: a supplement's or an administrator's group is no payer to call)
     grp = _payer_words(f) if f.get("signal") in S.CLAIM_SIGNALS else f.get("payer_group") or "the payer"
@@ -5634,10 +5660,7 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
     verb = S.WORK_WHEN.get(work.get("kind") or "", "sent")
     when = day(work.get("date")) if work.get("dated_by") not in ("first_report",) and work.get("date") else "on a date nobody recorded"
     fallback = _work_fallback(conn, f, fx, st)
-    # (an answer under another product's name of the same company is still that payer's answer to this item)
-    from .settled import same_company
-    theirs = not switched or same_company(a.get("group"), f.get("payer_group"))
-    own = answer_steps.own(_newest_reason(f, st, fx), fx, today) if st.get("work_state") == "work_now" and theirs and not xover else None
+    own = _answered_own(f, fx, st, today)
     if own and own["kind"] in answer_steps.NOT_BY_PHONE and rule in ("work_stale", "follow_up_due", "person_reported_follow_up", "stored_person",
                                                                     "work_answered") and (
             own["kind"] == "returned" or work.get("kind") in ("call", "note", "follow_up")) and not (a.get("paid") or 0):

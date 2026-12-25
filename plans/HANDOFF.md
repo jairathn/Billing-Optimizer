@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 25 Dec 2026, 03:10 UTC (the "Now" block: every dollar accounted for, and overpayments off the billers' list).
+Last updated: 25 Dec 2026, 05:20 UTC (the "Now" block: a page's last day is the day a right is lost).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,51 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (25 Dec 2026, 03:10 UTC, session on `claude/epic-davinci-imb6tj`): every dollar accounted for, and overpayments off the billers' list
+### Now (25 Dec 2026, 05:20 UTC, session on `claude/epic-davinci-imb6tj`): a page's last day is the day a right is lost
+
+**Start here.** A small update on top of the one below. The 628 pages the last two releases changed were compared once more with the read of every claim. Most of what was
+found is one mistake of the release before it: a page that asks for a correction first (Medicare's reopening, a plan's corrected claim) was dated by the correction's own last
+day, up to a year away, although the right to appeal behind it ended in days or weeks (72 pages, $7,085). /api/health says which commit the server runs.
+
+**What changed:**
+- **The day** (`answer_steps.correction`, `detect._dated`). Neither a reopening nor a corrected claim holds the window to appeal the same answer, and Medicare's refusal to reopen
+  cannot be appealed. So the step, the day beside it and the list's Due column are the appeal's day while it is ahead and ends first; the request's own last day is still named.
+  Once the appeal's day has passed, the item is due by the correction's own last day again. A claim Medicare returned as unprocessable (MA130) and a payer that takes no appeal keep
+  the day they had. A refusal only EMA holds is dated by the payer's dispute window whatever fixes it.
+- **A visit beside a surgery** (`surgery_days._decided_only`): where the note shows only that the surgery was decided at the visit, the page asks first for the modifiers the claim
+  did not carry (57, and 24 inside an earlier surgery's period), and disputes only what went out on the claim. It argued a 57 that was never sent.
+- **Paid, then taken back** (`answer_steps._kept_out`, `paid_first`): a payment a later check kept back is one the payer made. The page says so, and its own payment is part of the argument.
+- **A share the first payer sent on with an older answer** (`second_payer.sent_before`): the second insurer has the claim, with the old figures. The page called it "never billed"; now it asks
+  for the new remittance to be sent, and to look first for what the second insurer paid on the old one.
+- **A refusal a person is working that the payer refuses again** (`archive_rules.fold_repeat_denials` names it in 'holds', `archive_rules.evaluate` for one the payer took back first,
+  `once._newer_answer_once` applies it, K15 in `once.listed_once` for a whole claim): the person's item came back to Work now with the new answer, and the new remittance made an item of
+  its own for the same money, so every appeal turned down would have been listed twice. The new item now waits under the person's, unit for unit. With only a note on the older item
+  ('noted') the newest answer stays and the older one waits. It had not happened yet on the copy: nobody has marked an item Sent there.
+- **The day of an answer to the practice's own request**: the page names the day of the step it gives where that comes before the payer's window ends (`story._answered_own`), and a payer's
+  shorter second level of appeal (Aetna's 60 days) is the list's day too (`detect._second_level_day`).
+- Smaller: a second insurer is asked for the coinsurance only, where the deductible is the patient's; a refund's question names the insurer whose money goes back; an unanswered claim
+  past its filing limit says until when proof of an on-time claim is taken; a refused visit level beside a procedure counts only the visit's own work.
+
+Measured on the private copy of 24 Dec with this code: the billers' list is the same before and after, item for item and to the cent (2,744 items, $232,377.88). The stored last day moved on 26 listed items, all to an earlier day: 23 where the right to appeal ends before the corrected claim's or the reopening's year, and three where the payer's second level is shorter than its first. Of the pages whose own day was later than an appeal day the same page names (72 before, $7,085), one is left ($16.50, both days more than a year ahead). "Checks" says how the list behaves once billers have worked it.
+
+Detection's rules are 2.19, so the first analysis after the release reads every claim again (about 10 minutes).
+
+**Checks:** the whole suite (35,099 tests) in the four environments on GitHub's machines, on the code of this release (after it came only this file and one test's date). One test failed,
+in all four, by the calendar: its report of Nov 24 holds for 30 days, and they ended at midnight (tests/test_press_during_run.py; the day now follows today, and the file passes in all
+four). Nothing else failed; on 3.11 with SQLite 3.40.0 the tests that make a store image stop, because that build has no `Connection.serialize`. Two runs before it each found one
+mistake, fixed since: the words of a refund's question, and the older of two refusals kept on the list where a person had only written a note. The new rules were broken on purpose in
+about 70 ways: every one is noticed by a test, and those that were not at first have their tests now. A whole analysis on the private copy that holds the live release's own results,
+AI off: no failed step, nothing held, the same list. A second copy, on which a made-up biller marked 891 items Sent, 464 Started and 246 Let go and wrote a note on 233, got the newest
+files after that: no service is on its list more often than on the copy nobody worked. The words of every listed item's page were compared with the release before (2,452 pages, 336 differ):
+only the changes above. The docs tests and the privacy scans on the release tree: clean.
+
+**Known and left:** the list of the block below, and from this comparison: a second insurer's $0 that EMA posted without a check number is not seen (the store keeps the postings that have one; two
+rows, $107); a claim that waits for the patient's own answer about other insurance (N702) does not say so (two rows, $64); a day with two first Mohs stages, the second refused for its modifier,
+needs 59 or XS (one row).
+
+**The owner's part:** as in the block below.
+
+### Earlier on 25 Dec (03:10 UTC, same session): every dollar accounted for, and overpayments off the billers' list
 
 **Start here.** The owner, 24 Dec: "Where's the check to account for every dollar? Shouldn't the software be self sustaining?" And billers are to see only the money the
 practice is owed, not what payers paid too much. This release is both, on top of the evening's first one (the worklist after a read of every claim, below), with the rest

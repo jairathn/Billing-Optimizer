@@ -1343,7 +1343,9 @@ def test_a_visit_corrected_since_leaves_the_cut_its_year(tmp_path, kind, today, 
     w.run(today)
     f = w.one(f"signal = '{SIG}'")
     assert (f["work_state"], f["actionable"], f["shortfall_cents"]) == ("work_now", "correct_and_resubmit", 9000), f["state_rule"]
-    assert f["appeal_deadline"] == "2027-04-15"
+    # (due by the redetermination's last day while that can still go: a reopening does not stop its 120 days. 25 Dec 2026)
+    early = today < "2026-08-18"
+    assert f["appeal_deadline"] == ("2026-08-18" if early else "2027-04-15") and (not early or f["legal_deadline"] == "2027-04-15"), dict(f)
     said, act, row, pack = _said(w, f, today)
     assert "went out without modifier 25" in said and "99213-25" in said, said
     for words in ("reopening of the 77280's own claim", "99213-25", "May 10, 2026", "$90.00 more", "Read the note"):

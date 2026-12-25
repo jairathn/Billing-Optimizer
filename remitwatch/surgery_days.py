@@ -677,15 +677,29 @@ def _mods_said(mods: set[str] | None) -> str:
     return _and(sorted(mods)) if mods else "no modifier"
 
 
-def _on_57_alone(f: dict, want: list, dis: str | None) -> str | None:
-    """What a visit is owed where the note shows only that a major surgery of that day was decided at it, and no problem of its own beside
-    the day's smaller procedures: 57 alone. None where the day calls for nothing else, or no dispute can go."""
-    major = next((x for x in want if x["mod"] == "57"), None)
-    if not major or len(want) < 2 or not dis:
+def _decided_only(f: dict, ar: dict, want: list[dict], lack: list[dict], dis: str | None, cor: dict | None = None) -> str | None:
+    """What a visit is owed where the note shows only that a major surgery was decided at it, and no problem of its own beside the day's smaller
+    procedures: the same visit without the 25. A dispute argues what went out on the claim. A 57 the claim did not carry is added first, and a
+    visit inside an earlier surgery's period needs its 24 as well (the third comparison with the hand read, 25 Dec 2026: 29 pages disputed
+    on a 57 the claim did not carry, and 67 left the 24 out). None where the day calls for no 25, or nothing can go."""
+    mods = {x["mod"]: x for x in want}
+    if "57" not in mods or "25" not in mods:
         return None
-    name = str(major["for"]).split(" (")[0]
-    return (f"The note shows only that {name} was decided at this visit, and no problem of its own: {A.dispute_words(f)} with the note, on 57 alone, "
-            f"by {day(dis)}. The visit at which a surgery with a 90-day period is decided is paid beside it.")
+    left = sorted({x["mod"] for x in lack} - {"25"})
+    name, period = str(mods["57"]["for"]).split(" (")[0], mods.get("24")
+    says = (f"The note shows only that {name} was decided at this visit, and no problem of its own"
+            + (f" ({name} itself has nothing to do with {period['for']})" if period else ""))
+    ask = f"{A.dispute_words(f)} with the note, on {'57 and 24' if period else '57 alone'}, by {day(dis)}" if dis else None
+    if left and cor and cor["way"] in ("reopening", "corrected"):
+        first = "ask for the reopening" if cor["way"] == "reopening" else "send the corrected claim"
+        way = f"{first} to add {_and(left)}" + (", and not 25" if any(x["mod"] == "25" for x in lack) else " all the same")
+        if ar["mods"] is None and ask:
+            way += f". If EMA shows {_and(left)} went out on the claim, {ask}"
+    elif ask:
+        way = ask
+    else:
+        return None
+    return f"{says}: {way}. The visit at which a surgery with a 90-day period is decided is paid beside it."
 
 
 def _visit(f: dict, fx: dict | None, t: str) -> dict:
@@ -694,7 +708,6 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
     known = ar["mods"] is not None
     dis = A.dispute_day(f, fx, t)
     note = f"the visit note of {svc}"
-    alone = _on_57_alone(f, want, dis)
     proof = "; ".join(f"{x['mod']} for {x['for']}: {x.get('test') or x['shows']}" for x in want)
     if not lack:
         # every modifier the day calls for was on the claim: argued as billed, never as medical necessity
@@ -702,7 +715,7 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
         do = (f"{A._cap(A.dispute_words(f))} by {day(dis)}" if dis else f"Let it go: {A._no_dispute(f)}")
         return {"do": f"{do} with {note}: {_because(want)}. {code} went out with {have}, so the note is what answers it. {_why(f, fx)}." if dis else f"{do}.",
                 "line": f"{A._cap(A.dispute_words(f))} with the visit note: {_because(want)}. All of it was on the claim." if dis else f"{do}.",
-                "steps": [f"What the note has to show, by modifier: {proof}.", alone, _let_go(want, ar)],
+                "steps": [f"What the note has to show, by modifier: {proof}.", _decided_only(f, ar, want, lack, dis), _let_go(want, ar)],
                 "needs": [note] + (["the operative note"] if any(x["mod"] == "57" for x in want) else []), "who": "Coder, then the biller", "until": dis,
                 "packet": bool(dis)}
     cor = A.correction(f, fx, t)
@@ -745,9 +758,10 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
                      + ("" if one else f" What was on it needs its own proof in the note too: {_tests(carried)}."))
     steps += cor["steps"]
     if cor["way"] in ("reopening", "corrected") and dis:
-        again = "it is refused, or no answer comes in time" if cor["way"] == "reopening" else "it is refused again, or a corrected claim is no longer taken"
+        again = ("it is refused, or no answer comes in time" if cor["way"] == "reopening" else "it is refused again, or no answer comes in time"
+                 if cor["until"] == dis else "it is refused again, or a corrected claim is no longer taken")
         steps.append(f"If {again}: {A.dispute_words(f)} with the note by {day(dis)}, naming {_for_each(want)}.")
-    steps += [alone, _let_go(want, ar)]
+    steps += [_decided_only(f, ar, want, lack, dis, cor), _let_go(want, ar)]
     row = (f"If the visit note shows {_tests(want)}, {how}." if one else f"Read the visit note, then {how}: {_each(lack)}.")
     return {"do": do, "line": row, "steps": steps, "needs": [note], "who": "Coder, then the biller", "until": cor["until"] or dis,
             "packet": cor["way"] == "dispute"}
@@ -817,4 +831,6 @@ def _apart(f: dict, fx: dict | None, t: str) -> dict:
 
 def step(f: dict, fx: dict | None, t: str) -> dict:
     # (a whole claim's visit is argued here too where its signal's own words would stand: ema_only.kind)
-    return {"visit": _visit, "period": _period, "apart": _apart}[kind(f, fx) or ("visit" if _is_visit(f) else "period")](f, fx, t)
+    out = {"visit": _visit, "period": _period, "apart": _apart}[kind(f, fx) or ("visit" if _is_visit(f) else "period")](f, fx, t)
+    before = A.paid_first(f, fx)
+    return dict(out, steps=[before] + list(out.get("steps") or [])) if before else out

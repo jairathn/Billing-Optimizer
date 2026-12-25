@@ -388,7 +388,8 @@ def test_detection_dates_each_plan_by_its_own_window(tmp_path, compact):
     f = item("UNITEDHEALTHCARE", "87726", "12", sig="DENIED_MISSING_MODIFIER", line=MODIFIER)
     assert (f["appeal_deadline"], f["legal_deadline"]) == ("2026-08-18", "2027-06-01")       # DOS + 90 days; the 12-month dispute after
     f = item("TRICARE FOR LIFE", "TDDIR", "CH", sig="DENIED_MISSING_MODIFIER", line=MODIFIER)
-    assert (f["appeal_deadline"], f["legal_deadline"]) == ("2027-05-20", None)                # a year from the service
+    # a corrected claim is taken for a year from the service, and it does not hold the 90 days to dispute the answer: due when those end
+    assert (f["appeal_deadline"], f["legal_deadline"]) == ("2026-08-30", "2027-05-20")
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])

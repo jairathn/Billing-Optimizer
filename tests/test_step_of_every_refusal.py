@@ -473,9 +473,10 @@ def test_a_course_under_a_coverage_policy_names_the_kx_and_the_day_it_paid(store
     other_day(store, 2, -7, "77437", payer=MED, paid=300, mods="KX")
     refused(store, "77437", "96", "N115", payer=MED, signal="DENIED_NONCOVERED")
     action, all_ = step(store, ledger, tmp_path, host)
-    assert action.startswith("Ask Medicare KY (CGS J15) for a reopening to add KX to 77437, by Mar 22, 2027: the patient's other lines of the course carry it "
+    assert action.startswith("Ask Medicare KY (CGS J15) for a reopening to add KX to 77437, by Jul 25, 2026: the patient's other lines of the course carry it "
                              "(77437 of Feb 23, 2026)"), action
     assert "A reopening does not hold the appeal's day" in all_ and "file a redetermination with the treatment record by Jul 25, 2026" in all_, all_
+    assert "Medicare takes one until Mar 22, 2027, but if it refuses, the appeal has to go in by Jul 25, 2026." in all_, all_
     assert "Compare the diagnosis" not in all_, all_
 
 

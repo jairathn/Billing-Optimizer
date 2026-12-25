@@ -20,7 +20,7 @@ from tests import ema_fixtures as F
 from tests.test_guard_a import send_837
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
 from tests.test_states import adj, charge, item, later, line_key, ln, load, pay, remit
-from tests.test_step_by_answer import ANT, HOSTS, HUM, INDIANA, MED, REDETERMINATION, dd, told, words
+from tests.test_step_by_answer import ANT, HOSTS, HUM, INDIANA, MED, REDETERMINATION, dd, kept_back, told, words
 from tests.test_story import _env, ledger  # noqa: F401  (fixtures, as the suite imports them)
 
 SERVICE = dt.date(2026, 3, 2)
@@ -78,11 +78,13 @@ def test_medicare_is_asked_to_add_25_beside_the_57_the_visit_carried(store, ledg
     action = out["next_step"]["action"]
     # (the decision for the flap is the first thing the note has to show, the problem of its own beside the Mohs the second)
     assert ("shows that the decision for 14060 (on this bill) was made at this visit, and a problem of its own, beside 17311 (on this bill), "
-            "ask Medicare KY (CGS J15) for a reopening to add 25 to 99213, by Mar 22, 2027") in action, action
+            "ask Medicare KY (CGS J15) for a reopening to add 25 to 99213, by Jul 25, 2026") in action, action
     assert "57 was on the claim and answers 14060" in all_ and "naming 57 for 14060 and 25 for 17311" in all_, all_
     assert "file a redetermination with the note by Jul 25, 2026" in all_, all_
     assert "send a corrected claim" not in all_.lower() and "in place of 57" not in all_ and "57 to 25" not in all_, all_
-    assert "A reopening can be asked for until Mar 22, 2027" in out["verdict"]["sentence"]
+    # the reopening does not stop the appeal's clock, and its refusal cannot be appealed: the page is dated by the appeal, which ends first
+    assert out["next_step"]["deadline"] == dd(145) and "If the reopening is refused, an appeal has to go in by Jul 25, 2026." in out["verdict"]["sentence"]
+    assert "Do not wait: Medicare takes one until Mar 22, 2027, but if it refuses, the appeal has to go in by Jul 25, 2026." in all_, all_
 
 
 @pytest.mark.parametrize("payer", [HUM, ANT])
@@ -102,13 +104,14 @@ def test_a_plan_gets_a_corrected_claim_with_57_and_25(store, ledger, tmp_path, h
 def test_the_page_names_one_last_day_the_one_of_the_request_its_step_asks_for(store, ledger, tmp_path, host, payer, mods):
     """A corrected claim or a reopening has a day of its own, and the dispute another. With 25 still to add the first is asked for, and with
     both on the claim the dispute: the day beside the step and the sentence above it are that request's (the second read of the pages, 24
-    Dec 2026: 133 pages of refused visits named one day in the step and another beside it)."""
+    Dec 2026: 133 pages of refused visits named one day in the step and another beside it). A Medicare appeal ends long before the year a
+    reopening has, so there the one day is the appeal's in both cases."""
     late = dd(145) if payer is MED else dd(565)
     refused(store, payer=payer, mods=mods, rarc="", beside=("14060", "17311"), deadline=late)
     out, all_ = step(store, ledger, tmp_path, host)
     nx, said = out["next_step"], out["verdict"]["sentence"]
-    asked = {"Humana": dd(365), "Anthem / BCBS": dd(90)}.get(payer["payer_group"], dd(20 + 365)) if mods == "57" else late
-    other = late if mods == "57" else None
+    asked = {"Humana": dd(365), "Anthem / BCBS": dd(90)}.get(payer["payer_group"], late) if mods == "57" else late
+    other = late if mods == "57" and payer is not MED else dd(20 + 365) if payer is MED else None
     assert nx["deadline"] == asked, (nx["deadline"], asked, all_)
     assert day(asked) in said and not (other and day(other) in said), (day(asked), said)
     if mods == "25,57":
@@ -127,6 +130,67 @@ def test_the_decision_for_the_flap_alone_is_argued_on_57_alone(store, ledger, tm
     ask = "file a redetermination with the note" if payer is MED else "dispute the denial with the note"
     assert f"The note shows only that 14060 was decided at this visit, and no problem of its own: {ask}, on 57 alone, by {until}." in all_, all_
     assert "The visit at which a surgery with a 90-day period is decided is paid beside it." in all_, all_
+
+
+@pytest.mark.parametrize("payer", [HUM, MED])
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("mods", ["", "25", None])
+def test_a_57_the_claim_did_not_carry_is_added_and_never_disputed_on(store, ledger, tmp_path, host, payer, mods):
+    """No dispute can argue a modifier that never went out: where 57 was left off, the correction adds it (the third comparison with the hand
+    read, 25 Dec 2026: 29 pages said to dispute "on 57 alone" though the claim had no 57)."""
+    refused(store, payer=payer, mods=mods, rarc="", beside=("14060", "17311"), signal="EM_BUNDLED_MOD25" if mods else "EM_BUNDLED_NO_MODIFIER")
+    _out, all_ = step(store, ledger, tmp_path, host)
+    ask = "ask for the reopening" if payer is MED else "send the corrected claim"
+    alone = f"The note shows only that 14060 was decided at this visit, and no problem of its own: {ask} to add 57" + (" all the same" if mods else ", and not 25")
+    assert alone + "." in all_ and "on 57 alone" not in all_, all_
+
+
+@pytest.mark.parametrize("payer", [HUM, MED])
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("mods", ["24,57", "57"])
+def test_a_visit_in_an_earlier_surgerys_period_keeps_its_24_beside_the_57(store, ledger, tmp_path, host, payer, mods):
+    """57 alone is refused again inside the earlier surgery's follow-up period: 24 goes with it (67 pages left it out). Added first where
+    the claim did not carry it."""
+    refused(store, payer=payer, mods=mods, rarc="", beside=("14060", "17311"), before=[(40, "14040")])
+    run_keeps(store)
+    _out, all_ = step(store, ledger, tmp_path, host)
+    until = day(dd(145) if payer is MED else dd(200))
+    says = "The note shows only that 14060 was decided at this visit, and no problem of its own (14060 itself has nothing to do with the 14040 of Jan 21, 2026): "
+    ask = "file a redetermination with the note" if payer is MED else "dispute the denial with the note"
+    want = (f"{ask}, on 57 and 24, by {until}." if "24" in mods else
+            f"{'ask for the reopening' if payer is MED else 'send the corrected claim'} to add 24, and not 25.")
+    assert says + want in all_ and "on 57 alone" not in all_, all_
+
+
+def test_a_flap_in_an_earlier_period_with_nothing_smaller_has_no_lesser_way(store, ledger, tmp_path):
+    """24 and 57 are all the day calls for: the step argues both, and no second sentence drops one of them."""
+    refused(store, payer=HUM, mods="24,57", rarc="", beside=("14060",), before=[(40, "14040")])
+    _out, all_ = step(store, ledger, tmp_path)
+    assert "24" in all_ and "57" in all_ and "The note shows only that" not in all_, all_
+
+
+@pytest.mark.parametrize("payer", [HUM, MED])
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("how", ["refused anew", "kept back by a later check", "never paid"])
+def test_a_visit_paid_and_taken_back_argues_with_the_payers_own_payment(store, ledger, tmp_path, host, payer, how):
+    """The payer paid the visit, took the payment back and refused it beside the day's surgery. The page argued the modifiers and never said
+    that the payer had paid it once (four pages of the third comparison with the hand read, 25 Dec 2026): that payment is part of the proof."""
+    one = {"pcn": F.claim_id(1), "status": "1", "cfi": CFI.get(payer["payer_kind"], "12"), "received": dd(5)}
+    visit = lambda sign: ln(VISIT, 210 * sign, 77 * sign, [("CO", "45", 133 * sign)], svc=dd(0), lcn="1", mods="57")      # noqa: E731
+    paid = 10 if how == "refused anew" else 30
+    tk = remit(store, trace=F.check_no(7), paid_on=dd(paid), payer=payer["payer_name"], claims=[dict(one, lines=[visit(1)])]) if how != "never paid" else None
+    if how == "refused anew":
+        remit(store, trace=F.check_no(8), paid_on=dd(20), payer=payer["payer_name"], claims=[dict(one, status="22", lines=[visit(-1)])])
+    kept = kept_back(store, tk, 7700, 30, on=40, payer=payer) if how == "kept back by a later check" else None
+    refused(store, payer=payer, mods="57", rarc="", beside=("14060", "17311"), evidence=kept)
+    out, all_ = step(store, ledger, tmp_path, host)
+    name, back = payer["payer_group"], dd(20) if how == "refused anew" else dd(40)
+    first = (f"{name} paid it $77.00 on {day(dd(paid))} and took the payment back on {day(back)}: ask why, and send its own remittance of "
+             f"{day(dd(paid))} with the note.")
+    assert (first in out["next_step"]["steps"]) is (how != "never paid"), all_
+    says = out["verdict"]["sentence"]
+    assert says.startswith("Paid, then taken back:") is (how != "never paid"), says
+    assert "25" in out["next_step"]["action"] and "99213" in out["next_step"]["action"], out["next_step"]["action"]     # (what to argue stays the step)
 
 
 def test_a_day_without_a_major_surgery_has_no_57_to_argue_alone(store, ledger, tmp_path):

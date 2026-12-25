@@ -98,7 +98,7 @@ def test_past_its_first_filing_limit_the_claim_goes_only_with_proof_it_was_sent_
     assert f["work_state"] == "work_now", f["state_basis"]
     assert nxt["action"] == ("Look it up today: its first-filing limit passed on May 31, 2026. Check Humana's portal or call; if Humana has "
                              "no record of it, send it again at once as a new claim, with proof it was first sent on time (the "
-                             "clearinghouse acceptance report or EMA's submission date)."), nxt["action"]
+                             "clearinghouse acceptance report or EMA's submission date). It can go that way until Nov 30, 2027."), nxt["action"]
     assert nxt["deadline"] == "2027-11-30" == f["appeal_deadline"], (nxt["deadline"], f["appeal_deadline"])
     assert "proof_until" not in json.loads(f["evidence"]), f["evidence"]
     assert _window(s, f, "2026-06-15") == (" Its first-filing limit passed on May 31, 2026: it can still go again with proof it was first sent on time, "

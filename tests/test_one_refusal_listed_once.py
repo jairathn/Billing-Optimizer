@@ -241,5 +241,24 @@ def test_a_whole_claims_refusal_stays_where_its_lines_rows_do_not_carry_it(conn,
     assert after([claim, line], conn)["ww"] == LISTED
 
 
+
+@pytest.mark.parametrize("worked, kept", [((), "w3"), (("w1",), "w1"), (("w2",), "w2"), (("w1", "w2"), "w2")],
+                         ids=["nobody works one", "the first worked", "the second worked", "both older ones worked"])
+def test_a_whole_claim_refused_three_times_is_one_row_the_one_a_person_works(conn, worked, kept):
+    """Three refusals of one whole claim: the newest carries it, unless a person works an older one. Every other row nobody works waits under
+    the row that stays, never under one that waits itself; a second row a person works stays theirs."""
+    items = [refusal(fid, 9000, on=on, carc="16", code=None, ev={"codes": ["99213", "17110"]}, signal="CLAIM_DENIED_UNPAID", line_key=None, claim_key="C" + fid,
+                     status="appealed" if fid in worked else "open") for fid, on in (("w1", "2026-04-10"), ("w2", "2026-05-10"), ("w3", "2026-06-10"))]
+    got = after(items, conn)
+    assert got == {fid: LISTED if fid == kept or fid in worked else ("waiting", kept) for fid in ("w1", "w2", "w3")}, got
+
+
+def test_a_whole_claims_refusal_by_another_insurer_is_not_put_under_the_one_a_person_works(conn):
+    whole = dict(carc="16", code=None, ev={"codes": ["99213"]}, signal="CLAIM_DENIED_UNPAID", line_key=None)
+    items = [refusal("w1", 9000, on="2026-04-10", status="appealed", claim_key="C1", **whole),
+             refusal("w2", 9000, on="2026-05-10", payer=OTHER, claim_key="C2", **whole)]
+    assert after(items, conn) == {"w1": LISTED, "w2": LISTED}
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

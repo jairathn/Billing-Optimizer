@@ -1190,3 +1190,18 @@ def test_ask_answers_with_the_three_lists_figures(world, tmp_path, site):
     assert {k: cn["credits_to_fix_in_ema"][k] for k in ("credits", "dollars")} == {"credits": 1, "dollars": 60.0}
     assert {k: cn["insurers_overpayments"][k] for k in ("overpayments", "dollars")} == {"overpayments": 4, "dollars": 175.0}
     assert "Nothing to send" in cn["insurers_overpayments"]["words"]
+
+
+@pytest.mark.parametrize("whose, named", [("KY MEDICARE", "it or let KY MEDICARE recoup it"), (None, "let KY MEDICARE, MUTUAL TEST recoup it")],
+                         ids=["whose part goes back is known", "an item saved before it was kept"])
+def test_a_refund_names_whose_part_goes_back_never_everyone_who_paid(whose, named):
+    """Both insurers paid and one of them too much: the step said to refund it or let either of the two recoup it (the third comparison with the
+    hand read, 25 Dec 2026)."""
+    from remitwatch import refunds, story
+    f = {"finding_id": "F1", "signal": "CREDIT_BALANCE", "payer_group": "Medicare", "payer_kind": "medicare", "evidence": "{}"}
+    pays = [{"cents": 6127, "payer": "KY MEDICARE", "posted": "2026-04-01"}, {"cents": 3706, "payer": "MUTUAL TEST", "posted": "2026-04-20"}]
+    st = {"rule": "credit_refund", "credit_cents": 3706, **({"goes_back": [[whose, 3706, refunds.MEDICARE]]} if whose else {})}
+    action, steps, *_rest = story._refund_step(f, {"ema": {"pays": pays}, "r835": {"rows": []}, "item": f}, st, {}, None, None)
+    assert named in action, action
+    assert not whose or "MUTUAL TEST" not in action, action
+    assert "MUTUAL TEST" in steps[0], steps          # (who paid stays said, with every payment)

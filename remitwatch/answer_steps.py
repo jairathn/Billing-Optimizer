@@ -465,9 +465,15 @@ def dispute_day(f: dict, fx: dict | None, today: str | None = None) -> str | Non
         return None                 # a payer that takes no appeal of an ordinary denial is never offered one (states.no_appeal_step)
     it = f.get("_item") or f
     own_day = str(S._deadline(it)[0] or "")[:10]
-    if it.get("actionable") != "correct_and_resubmit" and own_day >= t:
+    # (a refusal known only from EMA is dated by the payer's dispute window whatever fixes it: ema_checks.denial_window)
+    ema = f.get("_ema_only") or it.get("signal") == "EMA_DENIED"
+    if (it.get("actionable") != "correct_and_resubmit" or ema) and own_day >= t:
         return own_day
     d = _windows(f, fx).get("appeal")
+    # (the payer answered some days before EMA posted it: past the safe day, the payer's own last day counts that delay too, and so does the step)
+    legal = str(it.get("legal_deadline") or "")[:10] if ema else ""
+    if d and t <= legal < d:
+        return legal
     return d if d and d >= t else None
 
 
@@ -491,11 +497,19 @@ def dispute_words(f: dict) -> str:
     return "file a redetermination" if _medicare(f) else "dispute the denial"
 
 
+def _ends_first(own_day: str, dis: str | None) -> bool:
+    """The appeal behind a correction ends before the correction's own last day. Neither a reopening nor a corrected claim stops the appeal's
+    clock, and Medicare's refusal to reopen cannot be appealed: one asked for after that day and refused leaves nothing."""
+    return bool(dis and dis < own_day)
+
+
 def correction(f: dict, fx: dict | None, today: str | None = None) -> dict:
     """How a correction goes to this payer: {'way', 'clause', 'steps', 'until'} and 'limit', the sentence of a corrected claim's
     limit alone where only the agreement gives it. The clause finishes 'Correct the diagnosis and ...'. Original Medicare takes no corrected claim: a claim it returned goes again as a new claim, any other error is a
     reopening. Every other payer: a corrected claim while its own limit is open; where that limit is not on file, the step says
-    so and names the dispute as the other way; past it, the dispute carries the correction (point 6 of the read)."""
+    so and names the dispute as the other way; past it, the dispute carries the correction (point 6 of the read).
+    'until' is the day to send it by: its own last day ('own_until'), or the appeal's behind it where that one ends first (the third comparison
+    with the hand read, 25 Dec 2026: 72 pages gave a year for a reopening whose appeal ended in days or weeks)."""
     t = S._today(today)
     payer = _payer(f)
     dis = dispute_day(f, fx, t)
@@ -505,9 +519,13 @@ def correction(f: dict, fx: dict | None, today: str | None = None) -> dict:
     if _medicare(f):
         reopen = S._add(f.get("payment_date"), S.REOPENING_DAYS)
         if reopen and reopen >= t:
-            return {"way": "reopening", "until": reopen, "clause": f"ask {payer} for a reopening to change it, by {day(reopen)}",
+            first = _ends_first(reopen, dis)
+            until = dis if first else reopen
+            hurry = f" Do not wait: Medicare takes one until {day(reopen)}, but if it refuses, the appeal has to go in by {day(dis)}." if first else ""
+            return {"way": "reopening", "until": until, "own_until": reopen, "hurry": hurry,
+                    "clause": f"ask {payer} for a reopening to change it, by {day(until)}",
                     "steps": [f"Ask for the reopening on {_portal(f)} or by phone, and write its number in Mark sent (Medicare takes no corrected "
-                              "claims)."]}
+                              "claims)." + hurry]}
         return {"way": "dispute", "until": dis, "clause": "file a redetermination with the correction" + (f" by {day(dis)}" if dis else ""),
                 "steps": []}
     lim = corrected_limit(f, t)
@@ -523,23 +541,29 @@ def correction(f: dict, fx: dict | None, today: str | None = None) -> dict:
         # a payer that takes no appeal of an ordinary denial (Kentucky Medicaid, 907 KAR 1:671): the corrected claim is the only way, and
         # the step says so with its rule
         none = str(S.no_appeal_step(f) or "").split("; ", 1)
-        return {"way": "corrected", "until": lim["date"], "clause": "send a corrected claim",
-                "steps": [f"{frequency} {about}"] + ([_cap(none[1]) + "."] if len(none) == 2 else [])}
+        first = _ends_first(lim["date"], dis)
+        return {"way": "corrected", "until": dis if first else lim["date"], "own_until": lim["date"], "clause": "send a corrected claim",
+                "steps": [f"{frequency} {about}" + (f" Do not wait for it: if {payer} refuses, the dispute has to go in by {day(dis)}." if first else "")]
+                + ([_cap(none[1]) + "."] if len(none) == 2 else [])}
     if lim["state"] in ("unknown", "common_passed"):
         # only the participation agreement gives the limit, and it is not on file: the usual 90 days says which request is the
         # likely one, and the step says how to check
         usual = lim["date"] or S._add(f.get("service_date"), USUAL_LIMIT_DAYS)
         where = f"{_poss(payer)} last day for a corrected claim is in the participation agreement and is not on file here"
         if usual and usual >= t:
-            limit = f"{where}; the usual {USUAL_LIMIT_DAYS} days from the visit end on {day(usual)}. Past it: {past}."
-            return {"way": "corrected", "until": usual, "clause": "send a corrected claim", "steps": [f"{frequency} {limit}"],
-                    "limit": _cap(limit)}
+            first = _ends_first(usual, dis)
+            limit = f"{where}; the usual {USUAL_LIMIT_DAYS} days from the visit end on {day(usual)}. " + (
+                f"Do not wait for it: if {payer} refuses, the dispute has to go in by {day(dis)}." if first else f"Past it: {past}.")
+            return {"way": "corrected", "until": dis if first else usual, "own_until": usual, "clause": "send a corrected claim",
+                    "steps": [f"{frequency} {limit}"], "limit": _cap(limit)}
         # (what changes on the claim goes on a corrected claim; the dispute is for a payer that no longer takes one, and the day is
         # the dispute's: the comparison of 24 Dec 2026, four rows that said only "dispute the denial with it")
         return {"way": "check", "until": dis, "clause": (f"send a corrected claim, or dispute the denial with it by {day(dis)} if {payer} no longer takes one" if dis else
                                                          f"send a corrected claim if {_poss(payer)} agreement still allows one"),
                 "steps": [f"Ask first whether {payer} still takes a corrected claim: {where}, and the usual {USUAL_LIMIT_DAYS} days from the visit "
-                          f"ended on {day(usual)}. It does: {_low(frequency)}"]}
+                          f"ended on {day(usual)}. It does: {_low(frequency)}"
+                          # (a corrected claim does not stop the dispute's clock: 25 Dec 2026, a page with seven days left offered it alone)
+                          + (f" File the dispute by {day(dis)} all the same, unless the corrected claim is paid before then." if dis else "")]}
     return {"way": "dispute", "until": dis, "clause": (f"dispute the denial with it by {day(dis)}" if dis else "let it go: every window has closed"),
             "steps": [f"Do not send a corrected claim: {_poss(payer)} limit for one passed on {day(lim['date'])}."]}
 
@@ -558,7 +582,8 @@ def coverage_policy(f: dict) -> list[str]:
 
 def taken_back(f: dict, fx: dict | None) -> dict | None:
     """The refusing payer paid this line, took the payment back and left it refused: {'paid', 'on', 'back_on', 'parts', 'since'},
-    by its own remittances (each payment of the service a later reversal answered, none left standing), else None. 'parts': it
+    by its own remittances (each payment of the service a later reversal answered, or a later check kept back: _kept_out; none left
+    standing), else None. 'parts': it
     went back in more than one step; 'since': the item's own answer came before the payment, so what the payer last said is the
     takeback's day (row 143). The read of 24 Dec 2026: such a line said it 'was paid before this denial, which may be a
     duplicate or a second payer's answer', or was argued as never paid."""
@@ -571,10 +596,12 @@ def taken_back(f: dict, fx: dict | None) -> dict | None:
             and _set(x.get("modifiers")) & part == _mods(f) & part]
     back = {x.get("line_key"): str(x.get("date") or "")[:10] for x in mine if x["status"] == "22"}
     got = sorted((x for x in mine if x["status"] != "22" and (x.get("paid") or 0) > 0), key=lambda x: str(x.get("date") or ""))
-    if not got or any(back.get(x.get("reversed_by") or "") is None for x in got):
+    left = [x for x in got if back.get(x.get("reversed_by") or "") is None]
+    kept = _kept_out(f, left) if left else None
+    if not got or left and not kept:
         return None                 # nothing paid, or a payment of its own still stands
     first, amounts = got[0], {int(x["paid"]) for x in got}
-    on, gone = str(first.get("date") or "")[:10], max(back[x["reversed_by"]] for x in got)
+    on, gone = str(first.get("date") or "")[:10], max([back[x["reversed_by"]] for x in got if x not in left] + ([kept] if kept else []))
     # what the payer said last of it: its newest refusal on or after the takeback, whose reason leads the step
     last = max((x for x in mine if x["status"] != "22" and not (x.get("paid") or 0) and str(x.get("date") or "")[:10] >= gone),
                key=lambda x: (str(x.get("date") or ""), x.get("line_key") or ""), default=None)
@@ -585,8 +612,20 @@ def taken_back(f: dict, fx: dict | None) -> dict | None:
         top = max([z for z in adj if z[1] not in IGNORE_CARCS] or adj, key=lambda z: abs(z[2] or 0), default=None)
         if top:
             said = {"grp": top[0], "carc": top[1], "rarc": sorted(last.get("rmk") or []), "on": str(last["date"])[:10]}
-    return {"paid": max(amounts), "on": on, "back_on": gone, "parts": len(amounts) > 1, "since": gone > answer, "said": said,
+    return {"paid": max(amounts), "on": on, "back_on": gone, "parts": len(amounts) > 1, "since": gone > answer, "said": said, "kept": bool(kept),
             "received": min((str(x["received"])[:10] for x in got if x.get("received")), default=None)}
+
+
+def _kept_out(f: dict, left: list[dict]) -> str | None:
+    """The day a later check kept back the one payment no reversal answered: a provider-level adjustment that names the claim, as the run
+    found it on this item (evidence 'taken_back'), for that very payment and all of it. The third comparison with the hand read (25 Dec 2026):
+    four pages argued such a line as never paid. None where any of it may still stand."""
+    tb = S._ev(f).get("taken_back")
+    if not isinstance(tb, dict) or len(left) != 1:
+        return None
+    paid, x = tb.get("paid") or {}, left[0]
+    same = str(paid.get("date") or "")[:10] == str(x.get("date") or "")[:10] and int(paid.get("cents") or 0) == int(x["paid"])
+    return str(tb.get("date") or "")[:10] or None if same and int(tb.get("cents") or 0) >= int(x["paid"]) else None
 
 
 def _back_said(tb: dict) -> str:
@@ -594,10 +633,26 @@ def _back_said(tb: dict) -> str:
         f"took the payment back on {day(tb['back_on'])}")
 
 
+def _back_whole(tb: dict) -> str:
+    """'took the payment back on Jun 30, 2026 and refused it'. A later check that kept it back gave no new answer: the refusal before the
+    payment stands again."""
+    return f"{_back_said(tb)} and {'left it refused' if tb.get('kept') else 'refused it'}"
+
+
+def paid_first(f: dict, fx: dict | None) -> str | None:
+    """The step of a refusal argued on other words (a visit beside a surgery) where the payer first paid it and took the payment back: its own
+    payment is part of the argument, and the reason it changed its mind is asked for."""
+    tb = taken_back(f, fx)
+    if not tb:
+        return None
+    return (f"{_payer(f)} paid it {usd(tb['paid'])} on {day(tb['on'])} and took the payment back on {day(tb['back_on'])}: ask why, and send its own "
+            f"remittance of {day(tb['on'])} with the note.")
+
+
 def back_words(f: dict, fx: dict | None) -> str | None:
     """'Medicare KY paid it on Mar 22, 2026, took the payment back on Jun 30, 2026 and refused it', for the state's reason."""
     tb = taken_back(f, fx) if kind(f, fx) == "taken_back" else None
-    return f"{_payer(f)} paid it {usd(tb['paid'])} on {day(tb['on'])}, {_back_said(tb)} and refused it" if tb else None
+    return f"{_payer(f)} paid it {usd(tb['paid'])} on {day(tb['on'])}, {_back_whole(tb)}" if tb else None
 
 
 def refusals(f: dict, fx: dict | None) -> list[str]:
@@ -1220,18 +1275,18 @@ def _course_policy(f: dict, fx: dict | None, t: str, p: dict | None, kx: list) -
     with and this one did not, and the payment of the same code (the read of 24 Dec 2026, 24 rows)."""
     payer, code, dis = _payer(f), _code(f), dispute_day(f, fx, t)
     ask, pol = dispute_words(f), coverage_policy(f)
-    reopen = S._add(f.get("payment_date"), S.REOPENING_DAYS) if _medicare(f) else None
+    cor = correction(f, fx, t)
+    reopen = cor["until"] if cor["way"] == "reopening" else None
     seen = f"{kx[0][1]} of {day(kx[0][0])}" if kx else ""
     record = ("The record has to show the diagnosis with its pathology report, the lesion's size and site, the plan with the number of sessions, and the "
               f"treatment given on {day(f.get('service_date'))}.")
     named = _named(f, fx, *pol)
     needs = ["the treatment record of the course", "the pathology report", "the coverage policy with the criteria met marked"]
-    if kx and reopen and reopen >= t:
+    if kx and reopen:
         return {"do": f"Ask {payer} for a reopening to add KX to {code}, by {day(reopen)}: the patient's other lines of the course carry it ({seen}) and this one went "
                       f"out without it. {payer} refused it under its coverage policy {named}" + (f", though {_paid_words(f, p)}" if p else "") + ".",
                 "line": f"Ask the payer for a reopening to add KX to {code}: the patient's other lines of the course carry it.",
-                "steps": ["KX says that the record meets the policy's conditions: add it only where the treatment record shows them.",
-                          f"Ask for the reopening on {_portal(f)} or by phone, and write its number in Mark sent (Medicare takes no corrected claims)."]
+                "steps": ["KX says that the record meets the policy's conditions: add it only where the treatment record shows them.", *cor["steps"]]
                 + ([f"A reopening does not hold the appeal's day. No answer yet, or a refusal: {ask} with the treatment record by {day(dis)}. {record}"] if dis else [])
                 + ([_attach_paid(f, p)] if p else []),
                 "needs": needs, "who": "Coder, then the biller", "until": reopen, "packet": False}
@@ -1536,13 +1591,14 @@ def _hospice(f: dict, fx: dict | None, t: str) -> dict:
                     "line": "File a redetermination with the note showing the visit had nothing to do with the terminal illness.",
                     "steps": [related], "needs": [f"the visit note of {svc} showing a problem unrelated to the terminal illness"],
                     "who": "Biller", "until": dis, "packet": True}
-        reopen = S._add(f.get("payment_date"), S.REOPENING_DAYS)
-        can = bool(reopen and reopen >= t)
+        cor = correction(f, fx, t)
+        reopen = cor["until"] if cor["way"] == "reopening" else None
+        can = bool(reopen)
         do = (f"Read the note: if the visit had nothing to do with the terminal illness, ask {payer} for a reopening to add modifier GW to {code}"
               + (f", by {day(reopen)}" if can else "") + f". The patient was in hospice that day {_named(f, fx)}." if can else
               f"Read the note: if the visit had nothing to do with the terminal illness, file a redetermination asking for modifier GW on {code}. The "
               f"patient was in hospice that day {_named(f, fx)}.")
-        steps = [f"Ask for it on {_portal(f)} or by phone, and write its number in Mark sent."
+        steps = [f"Ask for it on {_portal(f)} or by phone, and write its number in Mark sent." + (cor["hurry"] if can else "")
                  + (f" If it asks for a new claim instead, send one with GW on {code} by {day(until)}." if until and until >= t else ""), related]
         return {"do": do, "line": "If the visit had nothing to do with the terminal illness, ask Medicare for a reopening to add modifier GW.",
                 "steps": steps, "needs": [], "who": "Coder, then the biller", "until": reopen if can else None,
@@ -1679,7 +1735,7 @@ def _taken_back(f: dict, fx: dict | None, t: str) -> dict:
         # the payer's newest answer after the takeback gives another reason than the item's: that one leads
         f = dict(f, carc=said["carc"], carc_group=said["grp"], rarc=",".join(said["rarc"]) or None)
     same = tb["since"] or tb["back_on"] == str(f.get("payment_date") or "")[:10]
-    why = f"it paid {code} {usd(tb['paid'])} on {day(tb['on'])}, {_back_said(tb)} and refused it" + (
+    why = f"it paid {code} {usd(tb['paid'])} on {day(tb['on'])}, {_back_whole(tb)}" + (
         "" if same else f" on {day(f.get('payment_date'))}")
     ask = "file a redetermination" if _medicare(f) else "dispute the takeback"
     r = remarks(f)
@@ -2450,7 +2506,7 @@ def _main(f: dict, fx: dict | None, t: str) -> dict:
                   f"{where} on {day(m['on'])}.",
             "line": "Ask the payer to work the add-on again: it paid the main code it adds to that day.",
             "steps": [f"Quote its remittance of {day(m['on'])} with the line of {m['code']}."] + fix,
-            "needs": [f"{_poss(payer)} remittance of {day(m['on'])}"], "who": "Biller", "until": dispute_day(f, fx, t) or cor["until"], "packet": False}
+            "needs": [f"{_poss(payer)} remittance of {day(m['on'])}"], "who": "Biller", "until": cor["until"] or dis, "packet": False}
 
 
 def _foot_care(f: dict, fx: dict | None, t: str) -> dict:
@@ -2501,6 +2557,12 @@ def own(f: dict, fx: dict | None = None, today: str | None = None) -> dict | Non
     out = (surgery_days.step if k in AROUND else ema_only.STEPS.get(k) or _STEPS[k])(f, fx, t)
     out.update(kind=k, steps=[x for x in out["steps"] if x])
     out.setdefault("basis", None)
+    if out.get("until"):
+        cor = correction(f, fx, t)
+        if cor.get("own_until") and cor["until"] == out["until"] and _ends_first(cor["own_until"], cor["until"]):
+            # why this day, for the page's tooltip: it is the appeal's, though the step asks for the correction first
+            out["basis"] = (f"the last day to {'appeal' if cor['way'] == 'reopening' else 'dispute the answer'}: the "
+                            f"{'reopening' if cor['way'] == 'reopening' else 'corrected claim'} asked for first does not hold it")
     if item.get("signal") == ema_only.WHOLE:
         ema_only.whole_claim(item, fx, out, t)
     again = again_words(f, fx) if k not in ("returned", "taken_back") else None
@@ -2524,6 +2586,14 @@ def one_line(f: dict, today: str | None = None) -> str | None:
     """The step in a sentence or two, for a row, the export, Ask and the item's box, from the item alone."""
     got = own(f, None, today)
     return got.get("line") if got else None
+
+
+def _correction_day(cor: dict) -> str:
+    """The window sentence of a step that corrects first: the correction's own last day, or the appeal's behind it where that one ends first."""
+    again = cor["way"] == "reopening"
+    if _ends_first(cor["own_until"], cor["until"]):
+        return f" If the {'reopening' if again else 'corrected claim'} is refused, {'an appeal' if again else 'a dispute'} has to go in by {day(cor['until'])}."
+    return f" A {'reopening can be asked for until' if again else 'corrected claim can go until about'} {day(cor['until'])}."
 
 
 def window_words(f: dict, fx: dict | None, today: str, route: str) -> str | None:
@@ -2560,16 +2630,16 @@ def window_words(f: dict, fx: dict | None, today: str, route: str) -> str | None
         # modifier went out on the claim, is dated by the dispute (the second read of 24 Dec 2026: 38 pages named the other day)
         cor = correction(f, fx, t)
         if cor["way"] in ("reopening", "corrected") and cor["until"] and (own(f, fx, t) or {}).get("until") == cor["until"]:
-            return (f" A reopening can be asked for until {day(cor['until'])}." if cor["way"] == "reopening" else
-                    f" A corrected claim can go until about {day(cor['until'])}.")
+            return _correction_day(cor)
         if k == "unrelated":
             dis = dispute_day(f, fx, t)
             return f" The denial can be disputed until {day(dis)}." if dis else None
     if _medicare(f) and route == "corrected":
         # Original Medicare takes no corrected claim: the request its fix goes by, and that request's day
         cor = correction(f, fx, t)
-        return (f" A {'reopening' if cor['way'] == 'reopening' else 'redetermination'} can be asked for until {day(cor['until'])}."
-                if cor["until"] else None)
+        if cor["way"] == "reopening":
+            return _correction_day(cor)
+        return f" A redetermination can be asked for until {day(cor['until'])}." if cor["until"] else None
     if route == "corrected" and corrected_limit(f, t)["state"] == "unknown":
         dis = dispute_day(f, fx, t)
         return (f" {_cap(_poss(payer))} last day for a corrected claim is in the participation agreement, not on file here"

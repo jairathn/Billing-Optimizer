@@ -830,7 +830,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            same line that a person worked before the payer took it all back (detect._fold_measured folds one nobody worked); a
            payment taken back in part is short by what was taken beside what it was short by before, two sums, so neither waits;
       K15  an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day under the newest one, when the newest
-           lists every code the older one does: one claim-level item per bill;
+           lists every code the older one does: one claim-level item per bill; the newest under an older one that a person works
+           or decided about since, when that one lists every code the newest does;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the items that already carry its remainder
            (remainder_also_on) and nothing of its own is left. A claim to the visit's second payer (evidence
@@ -859,6 +860,10 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
       R    before Q, the refusals of one unit, or of one share another payer left, by the same company or by the plans that
            answered for that share (_one_unit_once): one remittance that prints a service twice for two reasons, two offices of one
            second plan, two refusals of the one share still open. Two lesions one plan refused, each its own share, stay two.
+      P1   before W, R and Q, the payer's newer answer of a service a person is working already (its earlier answer's item is
+           Started, Sent, noted or faxed): paid short again, or refused again. The person's item keeps the work, its history and the
+           new answer, whose own item waits under it, unit for unit (_newer_answer_once). Refused again with nothing but a note on
+           the earlier item: the newest answer is the one to work, and the item with the note waits under it;
       24 Dec 2026  a payment made twice, all of whose claims a listed credit balance item holds as that payer's to send back,
            under that credit; and what insurers have to ask for is counted on the credit alone (_overpaid_once).
     Its follow-up day is the kept item's when that one waits too, else UNDER_CHECK_DAYS from `today` (every waiting item
@@ -947,14 +952,29 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
 
     from .states import _same_payer
     whole: dict[tuple, list] = defaultdict(list)                       # K15: one item per bill for a whole claim's denial
+    decided_whole: dict[tuple, list] = defaultdict(list)               # (and those a person let go, or marked lost or paid)
     for fid, f in rows.items():
-        if f.get("signal") == "CLAIM_DENIED_UNPAID" and not f.get("line_key") and listed(fid):
-            whole[(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10])].append(fid)
+        if f.get("signal") == "CLAIM_DENIED_UNPAID" and not f.get("line_key") and (listed(fid) or (not f.get("stale") and decided_there(f))):
+            (whole if listed(fid) else decided_whole)[(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10])].append(fid)
     for key, fids in sorted(whole.items()):
-        if len(fids) < 2 or not key[0]:
+        if len(fids) + len(decided_whole.get(key, ())) < 2 or not key[0]:
             continue
         newest = max(fids, key=lambda k: (str(rows[k].get("payment_date") or ""), k))
         mine = _svc_keys(rows[newest], ev(newest))
+        if may_wait(newest):
+            # a person works the item of the same payer's older answer, which holds every code of the newest, or decided about it since:
+            # the newest waits under that one, as a line's refusal does (_newer_answer_once: 25 Dec 2026)
+            on = rows[newest].get("payment_date")
+            same = [k for k in sorted([*fids, *decided_whole.get(key, ())], key=lambda k: (str(rows[k].get("payment_date") or ""), k), reverse=True)
+                    if k != newest and mine <= _svc_keys(rows[k], ev(k)) and _same_payer(rows[k].get("payer_group"), rows[newest].get("payer_group"))]
+            theirs = next((k for k in same if listed(k) and not may_wait(k)), None)
+            how = next(((k, w) for k in same if not listed(k) for w in (decided_there(rows[k], on),) if w), None)
+            if theirs:
+                wait(newest, theirs, NEWER_ANSWER_WORDS.format(keep=theirs))
+                newest, mine = theirs, _svc_keys(rows[theirs], ev(theirs))
+            elif how:
+                wait(newest, how[0], PERSON_WORDS.format(what="the item of the payer's earlier answer", keep=how[0], how=how[1]))
+                continue
         for fid in sorted(fids):
             # an older answer of the bill whose every code the newest answer lists again is that answer's history
             if fid != newest and may_wait(fid) and _svc_keys(rows[fid], ev(fid)) <= mine:
@@ -1142,14 +1162,24 @@ def _newer_answer_once(rows: dict, listed, may_wait, wait) -> None:
     """P1 (22 Dec 2026): a payer's newer answer of a service it paid short before, still short, whose earlier answer's item
     a person holds (archive_rules.same_payer_paid_before, 'held_by'): the rest is one piece of work, so the newer answer's
     item waits under the person's while that one is listed, or under what they decided since the newer answer came (let go,
-    lost, paid: decided_there)."""
+    lost, paid: decided_there). The same for a service the payer refused again (fold_repeat_denials: the person's item names the
+    newer answer's in 'holds'): an appeal marked Sent and refused was listed twice, once as the answer to work and once as new.
+    An item a person only wrote a note on waits under the newer answer instead ('noted')."""
+    held = {}                                   # the newer answer's item -> the person's
     for fid in sorted(rows):
+        text = str(rows[fid].get("evidence") or "")
+        if '"held_by"' in text and rows[fid].get("category") in ("underpayment", "downcoding"):
+            held.setdefault(fid, (_ev(rows[fid]).get("archive_rule") or {}).get("held_by"))
+        if '"holds"' in text:
+            held.setdefault((_ev(rows[fid]).get("archive_rule") or {}).get("holds"), fid)
+        if '"noted"' in text:
+            rule = _ev(rows[fid]).get("archive_rule") or {}
+            if rule.get("noted") and rule.get("new_item") in rows and rule["new_item"] != fid and may_wait(fid) and listed(rule["new_item"]):
+                wait(fid, rule["new_item"])
+    for fid, keep in sorted(held.items(), key=str):
+        if fid not in rows or keep not in rows or keep == fid or not may_wait(fid):
+            continue
         f = rows[fid]
-        if f.get("category") not in ("underpayment", "downcoding") or '"held_by"' not in str(f.get("evidence") or "") or not may_wait(fid):
-            continue
-        keep = (_ev(f).get("archive_rule") or {}).get("held_by")
-        if keep not in rows or keep == fid:
-            continue
         how = None if listed(keep) else decided_there(rows[keep], f.get("payment_date"))
         if listed(keep):
             wait(fid, keep, NEWER_ANSWER_WORDS.format(keep=keep))

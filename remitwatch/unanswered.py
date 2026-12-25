@@ -392,8 +392,10 @@ def says(f: dict, filing: str | None, today: str) -> str | None:
     if near and ev.get("file_by"):
         when = f"passed on {_day(limit)}" if near == "passed" else f"is {_day(limit)}"
         from .story import PROOF_SENT
+        # (past the limit the proof is taken only so long: the third comparison, 25 Dec 2026, two pages named no day for it)
+        until = f" It can go that way until {_day(filing)}." if near == "passed" and filing and str(filing)[:10] >= today else ""
         return (f"Look it up today: its first-filing limit {when}. Check {_poss(grp)} portal or call; if {grp} has no record of it, send it "
-                f"again at once as a new claim, with proof it was first sent on time ({PROOF_SENT}).")
+                f"again at once as a new claim, with proof it was first sent on time ({PROOF_SENT}).{until}")
     return None
 
 

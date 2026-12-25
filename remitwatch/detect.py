@@ -126,7 +126,8 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
-DETECT_RULES = "2.18"           # 2.18: money paid too much is on a list of its own, and an insurer has to ask for its part
+DETECT_RULES = "2.19"           # 2.19: a refusal fixed by a reopening or a corrected claim is due by the appeal's day where that one ends first.
+                                #      2.18: money paid too much is on a list of its own, and an insurer has to ask for its part
                                 #      (remitwatch.refunds); a page names one last day; the rest of what the read by hand showed.
                                 #      2.17: every claim of the list read by hand, 24 Dec 2026: a refusal already answered, a visit in
                                 #      a surgery's own payment, a price that is the plan's own and work somebody did leave Work
@@ -7997,6 +7998,19 @@ class Detector:
                                  "basis": used["label"] + ("" if used["verified"] else " (not confirmed against the payer's current manual)")}
                     legal = disp
                     deadline_basis += f". After that, a dispute of the payer's answer stays open until {disp}: {used['label']}"
+            # neither a corrected claim nor a reopening stops the appeal's clock, and Medicare's refusal to reopen cannot be appealed: while
+            # the appeal can still go and ends first, the item is due that day, and the request's own last day stays the payer's limit. The
+            # third comparison with the hand read (25 Dec 2026): 20 items stood in the list under a day up to a year after the right to appeal
+            # was lost. A claim Medicare returned (MA130) has no appeal to lose
+            if pay_date and deadline and not no_appeal and not (kind == "medicare" and "MA130" in rems):
+                ends = legal_deadline(pay_date, rule) or window_end(pay_date, rule)
+                if ends and self.today <= ends < deadline:
+                    used = rule_at(pay_date, rule)
+                    legal = max(deadline, legal or deadline)
+                    deadline = ends
+                    deadline_basis = (used["label"] + ("" if used["verified"] else " (not confirmed against the payer's current manual)")
+                                      + f". The {'reopening' if kind == 'medicare' else 'corrected claim'} this item asks for first can go until {legal} and "
+                                      f"does not stop that clock: {deadline_basis}")
         elif actionable in ("appeal", "correct_and_resubmit") or signal == "TAKEBACK" or (category in END_DATED_CATEGORIES and pay_date):
             # a takeback is disputed inside the payer's appeal window from the remittance that took the money back; any other
             # money item from a remittance (a non-covered or timely-filing denial to review, a claim sent on to another
@@ -23856,6 +23870,17 @@ class Detector:
                               (POLICY_SUMMARY_KEY, json.dumps({"at": self.now, "patterns": pol[:500]}, default=str)))
             self.conn.commit()
 
+    def _second_level_day(self, r: dict, st: dict, states) -> None:
+        """The day in the list of a claim whose payer turned down the practice's request and gives its second level fewer days than its first
+        (Aetna: 60 days from that answer): that day while it is ahead, the first window staying as the payer's own limit. The page of three
+        claims said 3, 5 and 17 days, and the list 123, 124 and 137 (25 Dec 2026)."""
+        second, own = states.second_level(st), str(r.get("appeal_deadline") or "")[:10]
+        if st.get("work_state") != "work_now" or not second or not self.today <= second < own:
+            return
+        r["legal_deadline"] = max(own, str(r.get("legal_deadline") or "")[:10])
+        r["appeal_deadline"] = second
+        r["deadline_basis"] = f"{r.get('payer_group') or 'The payer'} takes the appeal of its newest answer until {second}, its second level. {r.get('deadline_basis') or ''}".strip()
+
     def _set_states(self, rows: list[dict], moved: dict[str, str] | None = None) -> None:
         """Each item's state (remitwatch.states, the one place it is decided: work now, waiting with its follow-up day,
         done, accepted, expired, can't be checked), with the fact that decided it and why a bulk appeal must leave it out.
@@ -23914,6 +23939,7 @@ class Detector:
                 self._credit_takeback_only(r, st, states)
             self._overpayment(r, st, states)
             r["closes_on"] = states.saved_last_day(st)
+            self._second_level_day(r, st, states)
             r["owner_policy"] = st.get("owner_policy")
             late = st.get("late_window") or {}
             r["late_until"], r["late_kind"] = (late.get("date"), late.get("process")) if late.get("date") else (None, None)

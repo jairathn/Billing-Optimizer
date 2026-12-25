@@ -296,9 +296,61 @@ def test_of_a_mixed_share_the_deductible_is_the_patients_and_the_rest_is_asked_f
     w.load(other_bill(w) + ema_claim(8, second=SUP, primary=P["medicare"], payer=P["medicare"], paid=40, co45=60) + [late(D(2026, 7, 8))])
     w.run("2026-07-10")
     assert state(w) == ("work_now", "open", 5000), (w.snb(), w.wiring())
-    _verdict, _action, steps, _title, _why = said(w, "2026-07-10")
-    assert "The deductible in it ($40.00) is the patient's: on this patient's bill of Jan 12, 2026" in steps, steps
+    _verdict, action, steps, _title, _why = said(w, "2026-07-10")
+    assert "The deductible of this line ($40.00) is the patient's: on this patient's bill of Jan 12, 2026" in steps, steps
     assert "Bill the patient that part, and ask TEST MEDIGAP LIFE for the other $10.00." in steps, steps
+    # the request itself is for the coinsurance alone (25 Dec 2026: it asked for the whole share, above a step that gives part of it to the patient)
+    assert "$10.00" in action and "coinsurance" in action and "$50.00" not in action and "deductible" not in action, action
+
+
+def changed_answer(w, *, first=(54, 36), sent_to=SUP, again=None, n=8):
+    """Medicare answers claim 8 on Apr 1 and sends it on; on May 10 it takes that answer back and answers again: $72 paid, $18 left."""
+    line = lambda paid, left, sign=1: (S, "99213", 150 * sign, paid * sign, [("CO", "45", 60 * sign)] + ([("PR", "2", left * sign)] if left else [])      # noqa: E731
+                                       + ([("CO", "50", 90 * sign)] if not paid and not left else []), {"allowed_cents": 9000 * sign})
+    first_payer(w, n, payer=MED835, status="19", crossover=sent_to, lines=[line(*first)], trace=F.check_no(301))
+    who = {"pcn": F.claim_id(n), "last": "SAMPLE", "first": "DELTA"}
+    remit(w.s, trace=F.check_no(100 + n), paid_on="2026-05-10", payer=MED835, claims=[dict(who, status="22", lines=[line(*first, sign=-1)]),
+                                                                                    dict(who, status="1", crossover=again, lines=[line(72, 18)])])
+
+
+@pytest.mark.parametrize("first, words", [((54, 36), "had left $36.00 of this service to pay. If it paid that, nothing more is due: let this go with that reason."),
+                                          ((80, 10), "had left $10.00 of this service to pay. If it paid that, only the difference is still due."),
+                                          ((0, 0), "had left nothing of this service to pay then.")], ids=["more", "less", "refused"])
+def test_a_share_the_first_payer_sent_on_with_an_older_answer_needs_the_new_one(w, first, words):
+    """The page said "on file and was never billed" and to bill it, beside a remittance that names the insurer the claim went to (seven shares of
+    the third comparison with the hand read, 25 Dec 2026). That insurer holds the old answer, and may have paid the old share."""
+    changed_answer(w, first=first)
+    w.load(ema_medicare(8, posted=D(2026, 5, 12)) + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    assert state(w) == ("work_now", "second_needs_new_answer", 1800), (w.snb(), w.wiring())
+    verdict, action, steps, title, why = said(w, "2026-07-10")
+    assert action.startswith("Send TEST MEDIGAP LIFE") and "new remittance and ask it to process the coinsurance ($18.00) again" in action, action
+    assert "sent it the claim on Apr 1, 2026 with its first answer, and changed that answer on May 10, 2026" in action, action
+    assert words in steps and "a corrected claim (or the new EOB" in steps, steps
+    assert "it has not seen the new one" in verdict and "Not billed" not in verdict, verdict
+    assert "never billed" not in title and "old answer" in title, title
+    assert "sent TEST MEDIGAP LIFE" in why and "changed that answer on May 10, 2026" in why, why
+
+
+def test_a_billing_note_nobody_read_comes_before_the_new_answer_and_ends_with_it(w):
+    changed_answer(w)
+    w.load(ema_medicare(8, posted=D(2026, 5, 12)) + [late(D(2026, 7, 8))],
+           [ar(8, current=18, note="WO per LM", second=SUP, primary=P["medicare"], aging=D(2026, 5, 12))])
+    w.run("2026-07-10")
+    assert state(w) == ("work_now", "note_unread", 1800), (w.snb(), w.wiring())
+    _verdict, action, steps, _title, _why = said(w, "2026-07-10")
+    assert action.startswith("Read EMA's billing note on this claim first") and "; otherwise send TEST MEDIGAP LIFE" in action, action
+    assert "sent it the claim on Apr 1, 2026 with its first answer" in action and "bill TEST MEDIGAP LIFE" not in action, action
+    assert "had left $36.00 of this service to pay" in steps, steps
+
+
+@pytest.mark.parametrize("how", ["the new answer went on too", "the first one never went on"])
+def test_a_changed_answer_is_sent_again_only_where_the_old_one_alone_went_on(w, how):
+    changed_answer(w, sent_to=None if how == "the first one never went on" else SUP, again=SUP if how == "the new answer went on too" else None)
+    w.load(ema_medicare(8, posted=D(2026, 5, 12)) + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    assert state(w)[1] != "second_needs_new_answer", (w.snb(), w.wiring())
+    assert "with its first answer" not in said(w, "2026-07-10")[1]
 
 
 @pytest.mark.parametrize("how", ["pays it", "pays nothing", "pays a part and nobody the rest", "last year", "another member"])
@@ -680,7 +732,7 @@ def test_the_deductible_in_a_share_is_the_patients_only_where_nothing_forbids_it
     row = {"line_key": "L1", "adj": [("CO", "45", 6000), ("PR", "1", 4000), ("PR", "2", 1000)], "rmk": change.get("remark"), "crmk": None}
     said = sp.deductible_part({"item": f, "r835": {"rows": [row]}}, "INVENTED PLAN")
     assert bool(said) is split, said
-    assert not split or ("The deductible in it ($40.00) is the patient's" in said[0] and "ask INVENTED PLAN for the other $10.00." in said[0]), said
+    assert not split or ("The deductible of this line ($40.00) is the patient's" in said[0] and "ask INVENTED PLAN for the other $10.00." in said[0]), said
 
 
 # ============================================================ 10: what the first payer paid does not pay the second payer's share

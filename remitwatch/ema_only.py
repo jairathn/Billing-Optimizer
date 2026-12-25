@@ -230,8 +230,9 @@ def reading(f: dict, fx: dict | None = None) -> dict:
         # several lines under one posting: the visit, where the reason counts it in a surgery, else the first of them
         lines = [str(x[0]).split(" ")[0].upper() for x in S._ev(f).get("lines") or [] if x and x[0]]
         code = next((c for c in lines if carc in surgery_days.BUNDLE_CARCS and c in EM_CODES), None) or (lines or [None])[0]
+    # (`_ema_only`: dated by the payer's dispute window whatever puts the refusal right: answer_steps.dispute_day)
     return dict(f, procedure_code=code, carc=carc or None, carc_group=grp or None, rarc=f.get("rarc") or ",".join(got.get("rarc") or []) or None,
-                modifiers=f.get("modifiers") or (",".join(sorted(mods)) if mods else None))
+                modifiers=f.get("modifiers") or (",".join(sorted(mods)) if mods else None), _ema_only=f.get("signal") == SIGNAL)
 
 
 def as_answered(f: dict, fx: dict | None = None) -> dict | None:

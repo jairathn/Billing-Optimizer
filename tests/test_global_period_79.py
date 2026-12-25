@@ -85,7 +85,8 @@ def test_medicare_reopens_to_add_the_79_its_paid_twin_line_carries(tmp_path, kin
     ev = json.loads(f["evidence"])
     assert f["signal"] == "DENIED_MISSING_MODIFIER" and f["finding_id"] == _fid("PROCEDURE_BUNDLED", f["line_key"]), f["signal"]
     assert (f["actionable"], ev["global_79"]["code"]) == ("correct_and_resubmit", "15220"), ev
-    assert f["appeal_deadline"] == "2027-04-14", (f["appeal_deadline"], f["deadline_basis"])
+    # (due by the end of the appeal, which a reopening does not hold; the reopening's own year stays the payer's limit: 25 Dec 2026)
+    assert (f["appeal_deadline"], f["legal_deadline"]) == ("2026-08-17", "2027-04-14"), (f["appeal_deadline"], f["deadline_basis"])
     assert _kind(f) == "fix"
     nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
     words = _words(nxt)

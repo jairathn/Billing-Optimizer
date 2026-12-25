@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +21,8 @@ from remitwatch.store import Store  # noqa: E402
 from tests.test_runlog import denial_files, file_store  # noqa: E402
 
 NOTE = "Appeal sent by fax"
-AT = "2026-11-24T15:00:00+00:00"
+# yesterday: a report that something waits holds for 30 days, so a fixed day would be over some day and the item back on the list
+AT = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0).isoformat()
 # the steps of a run, in its order. The store is free (a change is saved at once) until the save writes the items, and after it
 STEPS = ["load", "build_baselines", "run_line_rules", "run_aggregate_rules", "hook_archive_rules", "resolve_elsewhere", "run_more_rules",
          "_rarely_paid_step", "_review_heirs", "_keep_replaced", "_set_states", "_changed_meanwhile", "_save_exposure", "_after_save_checks",

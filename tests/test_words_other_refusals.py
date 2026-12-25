@@ -29,11 +29,14 @@ ANT_MA = dict(payer_name="BLUE CROSS MEDICARE TEST", payer_group="Anthem / BCBS 
 
 
 # --------------------------------------------------------------------------- a visit whose level the payer lowered itself
-def lowered(store, *, signal: str, code: str, billed: str | None, original: str | None, carc: str, paid: int, payer=ANT, place="facility", **kw) -> None:
-    """A visit the payer paid at a lower level (or refused for its level), on a day whose place of service is a facility."""
+def lowered(store, *, signal: str, code: str, billed: str | None, original: str | None, carc: str, paid: int, payer=ANT, place="facility",
+            beside=(), **kw) -> None:
+    """A visit the payer paid at a lower level (or refused for its level), on a day whose place of service is a facility. `beside`: the
+    claim's other codes, each paid."""
     tk = remit(store, trace=F.check_no(1), paid_on=dd(20), payer=payer["payer_name"], claims=[
         {"pcn": F.claim_id(1), "status": "1", "cfi": "12", "received": dd(8), "pccn": "PCN-0",
-         "lines": [ln(code, 210, paid, [("CO", carc, 210 - paid)], svc=dd(0), lcn="1", ocode=original, allowed=paid or None)]}])
+         "lines": [ln(code, 210, paid, [("CO", carc, 210 - paid)], svc=dd(0), lcn="1", ocode=original, allowed=paid or None)]
+         + [ln(c, 100, 60, [("CO", "45", 40)], svc=dd(0), lcn=str(2 + k), allowed=60) for k, c in enumerate(beside)]}])
     item(store, signal=signal, category="downcoding", carc=carc, carc_group="CO", actionable="appeal", title="Paid at a lower level", procedure_code=code,
          billed_code=billed, original_procedure_code=original, charge_cents=21000, paid_cents=paid * 100, allowed_cents=paid * 100, expected_cents=13000,
          shortfall_cents=13000 - paid * 100, payment_date=dd(20), service_date=dd(0), appeal_deadline=dd(200), deadline_basis="the plan's window to dispute",
@@ -58,6 +61,19 @@ def test_a_visit_the_payer_lowered_is_argued_by_its_note_on_a_surgery_center_day
     assert action.startswith("Have a coder check the visit note. ") and "It does not: let it go with that reason." in action, action
     for never in ("facility rate", "surgery-center day", "supports 99213"):
         assert never not in all_, all_
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("beside, said", [(("17000", "17110"), "17000 and 17110"), (("88305",), None), ((), None)], ids=["procedures", "a slide", "alone"])
+def test_a_refused_level_counts_only_the_visits_own_work_beside_a_procedure(store, ledger, tmp_path, beside, said, host):
+    """The step asked only whether the note supports the level (the third comparison with the hand read, 25 Dec 2026): the usual work around a
+    procedure of the day belongs to the procedure."""
+    lowered(store, **LOWERED["refused for its level"], beside=beside)
+    all_ = words(told(store, ledger, tmp_path, host, dd(60)))
+    if said:
+        assert f"The claim also has {said} for that day: count only the visit's own work toward 99214" in all_, all_
+    else:
+        assert "count only the visit's own work" not in all_, all_
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -392,6 +408,28 @@ def test_aetnas_second_level_is_sixty_days_from_its_answer(store, ledger, tmp_pa
     assert out["state"]["rule"] == "work_answered" and nx["deadline"] == dd(114), (out["state"], nx["deadline"])
     assert "Aetna takes the appeal of its answer to a reconsideration within 60 days of that answer: by Jun 24, 2026" in words(out), words(out)
     assert "Oct 22, 2026" not in words(out), words(out)
+
+
+@pytest.mark.parametrize("appealed", [False, True], ids=["a request", "an appeal"])
+def test_an_appeal_the_payer_upheld_is_due_by_the_next_levels_day(store, ledger, tmp_path, monkeypatch, appealed):
+    """A request the payer answered again: the step is the one its answer asks for, due by that step's own day. An appeal (EMA's note says so)
+    goes to the next level instead, so its day is that level's, never the first level's."""
+    refused(store, "99213", "50", "", payer=HUM, signal="DENIED_MEDICAL_NECESSITY", actionable="appeal")
+    remit(store, trace=F.check_no(8), paid_on=dd(54), payer=HUM["payer_name"], claims=[
+        {"pcn": F.claim_id(1), "status": "1", "cfi": "12", "received": dd(45), "pccn": "PCN-0", "lines": [ln("99213", 210, 0, [("CO", "50", 210)], svc=dd(0), lcn="1")]}])
+    event(store, "F1", "manual", at="2026-04-10T15:00:00", frm="open", to="appealed")
+    store.conn.execute("UPDATE findings SET status='appealed', appealed_at='2026-04-10'")
+    real = story._state_of
+    if appealed:
+        monkeypatch.setattr(story, "_state_of", lambda *a: (lambda st: dict(st, work=dict(st["work"], kind="appeal")))(real(*a)))
+    asked = {"kind": "policy", "packet": True, "until": dd(90), "do": "Send Humana the note.", "steps": ["Send it."], "who": "Biller"}
+    monkeypatch.setattr(story, "_answered_own", lambda *a: asked)
+    out = told(store, ledger, tmp_path, "server", dd(70))
+    assert out["state"]["rule"] == "work_answered", out["state"]
+    if appealed:
+        assert out["next_step"]["deadline"] > dd(90) and "take it to the next level" in words(out), (out["next_step"], words(out))
+    else:
+        assert out["next_step"]["deadline"] == dd(90) and "Send Humana the note." in words(out), (out["next_step"], words(out))
 
 
 def test_past_the_second_level_the_item_keeps_its_first_window(store, ledger, tmp_path):

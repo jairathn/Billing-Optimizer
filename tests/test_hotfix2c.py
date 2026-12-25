@@ -438,7 +438,8 @@ def test_detection_dates_each_item_by_its_payers_own_words(tmp_path, compact):
     m = _detect(tmp_path, med, "20260721", "KY MEDICARE", "15004", compact)
     assert m["DENIED_MEDICAL_NECESSITY"] == "2026-11-23"                                 # redetermination: 125 days
     assert m["DENIED_MISSING_INFO"] == "2026-11-23"                                      # records go in a redetermination: 125 days
-    assert m["DENIED_MISSING_MODIFIER"] == "2027-07-21"                                  # a reopening: a year from the remittance
+    # a reopening is asked for first, for a year from the remittance; it does not hold the redetermination's 125 days, which end first
+    assert m["DENIED_MISSING_MODIFIER"] == "2026-11-23"
 
 
 # --------------------------------------------------------------------------- F5: the live stores re-detect once

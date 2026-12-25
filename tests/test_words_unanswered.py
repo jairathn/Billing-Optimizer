@@ -249,7 +249,9 @@ def test_a_claim_sent_again_must_reach_the_payer_by_its_first_filing_limit(store
     load(store, ledger, tmp_path, [ema_charge(F.link_no(1), cpt="99213", amount=210), later(posted=D.fromisoformat(dd(today)))])
     out = told(store, ledger, tmp_path, host, dd(today))
     action = out["next_step"]["action"]
-    assert says in action and day(820) not in action, action
+    # (past the limit, the last day it is still taken with the proof stands apart: never as the day a first claim has to arrive by)
+    assert says in action and (f"It can go that way until {day(820)}." in action) is (today == 120), action
+    assert action.count(day(820)) == int(today == 120), action
     assert ("send it again at once as a new claim, with proof it was first sent on time" in action) is (today > 40), action
     f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone(), work_state="work_now", state_rule="open")
     assert today == 40 or says in (story.short_step(f, dd(today)) or ""), story.short_step(f, dd(today))
