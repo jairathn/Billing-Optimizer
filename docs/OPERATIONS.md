@@ -1587,7 +1587,9 @@ Results' panel "Every dollar on your remittances" shows it, Today says it in one
   with the amount, and an alert is raised. That is a fault of the software or of a file, for the maintainer.
 - **Who has the money that needs someone.** Money refused, cut, taken back, paid short, never answered, never posted, or
   left to a second insurer: on the worklist, decided or done, explained, too late, or cannot be checked. "Explained"
-  means the rows on file prove why nobody has to work it (the panel's last list names each reason).
+  means the rows on file prove why nobody has to work it (the panel's last list names each reason). An answer counts as due
+  by the day the remittances on file reach: while no new files arrive, nobody can see whether it came, so it stays "not due
+  yet" and this figure does not grow by itself.
 - **Nobody is working it.** No item holds it, nothing on file explains it, and no known last day has passed. This is the
   list to read. Each row is one payer and one reason, and says what to do. Press "See the services" for the claims and the
   last day of each, or "Download the list for a biller" for all of them as a spreadsheet (the claims are named only where
@@ -1612,13 +1614,38 @@ Results' panel "Every dollar on your remittances" shows it, Today says it in one
 It differs from "Money on the table" below, which starts from the audit's own rules of what can be recovered. Where this
 check finds money the audit does not, the audit leaves something out, and the other way around.
 
-**Remittances that never came.** The same step looks at each payer's own record for two signs: a day of the week it always
-paid on that brings nothing any more while its other days go on, and a week of claims it left unanswered far above its
-usual share. Either is said in the status line at the top of every page, in the Data tab's checks and as an alert, with
-the claims behind it: how many EMA shows an answer to, how many are on the worklist, and how many nothing shows an answer
-to. The dollars are those of the last group alone: a refusal or a short payment there would not be seen. A payer that only
-moved its paying day is not flagged, and the alert ends once the files stopped missing and every claim's answer is known.
-To do: ask TriZetto (or the payer) for the remittances of those days and put the files in the Dropbox folder.
+**Remittances that never came.** The same step looks for five signs. Three are in a payer's own record: a day of the week
+it always paid on that brings nothing any more while its other days go on; a stretch of a week or more with nothing at all
+from a payer that has a remittance on most business days; and a week of claims it left unanswered far above its usual
+share. Two are in everyone's: a business day on which most of the payers that nearly always have a remittance on that day of
+the week have none (that day's files never came, whoever pays), and Saturdays and Sundays that nearly always had one from
+somebody and stopped for all payers at once (the files are most likely downloaded for Monday to Friday only: a download has
+to cover the whole week; where most business days of that time have none either, no files were downloaded then at all, and
+the check says so). The newest days are judged only by payers whose later remittances are in, and a payer that pays no more
+is not missed. Each is said with its own dates in the Data tab's checks and as an alert, and the status line at
+the top of every page says that some never came. A payer's gap is said with the claims behind it: how many EMA shows an
+answer to, how many are on the worklist, and how many nothing shows an answer to. The dollars are those of the last group
+alone: a refusal or a short payment there would not be seen. A payer that only moved its paying day, or paused and then
+answered every claim, is not flagged, nor is a bank holiday. The alert ends once the files are in, or once a payer's gap is
+over and every claim's answer is known.
+To do: the check lists what to ask for, one line a payer, and "Copy the request" copies the whole list. Send it to TriZetto
+(a payer's own site often has its files too), or download those days from TriZetto again, and put the files in the Dropbox
+folder. The list asks for the days most payers have none on and the weekends nobody has first, then for each payer's own
+dates, then for the weeks of claims none of them can explain. Weeks those files can explain are left out of it; "What shows
+it" names them all. Once the files are in, the list is worked out again and names only what is still missing. Claims sent to
+a payer that never sends remittances here are not on it: they are under Payments with no remittance.
+
+**Claim files that never came.** The same step looks at the claim files (837s). An insurer's answer says the day it received
+the claim. A day on which far more of the answered claims than usual are in no claim file on file is a day whose claim files
+are missing, all of them or some. The Data tab's checks name those days of the last year with the claims that show it, and
+"Copy the request" copies the days to ask for. Where the claims can have been sent on the business day before (they were
+received on a weekend, or that day has no claim file at all), that day is asked for as well. It matters because a claim in a
+missing file that no insurer ever answers can only be noticed in EMA's reports. To do: download the claim files of those days
+from TriZetto again and put them in the Dropbox folder. A few claims are always in no file (sent on paper, or entered on a
+payer's site) and are not flagged, nor is a practice that puts in no claim files. Where, for three weeks or more, day after
+day has such claims although its own files are here, the check says that once, from the first day on: one of each day's
+files is not downloaded any more, or those claims are sent another way (on an insurer's own site), and then nothing is
+missing. See whether TriZetto shows more files for those days than the Dropbox folder holds.
 
 No setting. Rules only: no model reads anything here.
 

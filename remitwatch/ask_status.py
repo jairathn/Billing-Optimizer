@@ -433,6 +433,9 @@ def _health_item(h: dict) -> dict:
         out["severity"] = h["severity"]
     if h.get("key") not in HEALTH_NO_DETAIL and h.get("detail"):
         out["detail"] = _say(h.get("detail"))
+    if h.get("key") in ("missing_remits", "missing_claim_files") and h.get("asks"):
+        # payers, days of the week and the dates of files that never came, in the rules' own words: of no claim, so the days stay days
+        out["to_ask_for"] = [f"{a['who']}: {a['what']}" for a in h["asks"]]
     for k in HEALTH_NUMBERS:
         if _num(h.get(k)) is not None:
             out[k] = h[k]

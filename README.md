@@ -229,7 +229,7 @@ remitwatch/
   every_dollar.py every dollar on the remittances in one named place, from the raw rows: four accounts that close to the cent, who holds the money that needs someone, and what nobody is working
   every_dollar_report.py what that check found, kept run after run and week by week, and its words on Results, Today and the alerts
   claim_verdicts.py what the last analysis decided on every claim no payer answered, one row a decision, for that check to read
-  missing_remits.py remittances that never came: the days of the week a payer stopped arriving on, and the weeks of claims nobody answered
+  missing_remits.py remittances that never came: a payer's days and stretches without any, the weeks of claims nobody answered, the days most payers' files are missing, and weekends nobody downloaded; and the days whose claim files are missing
   results.py      the Results tab's figures, by fixed rules and each with the exact items behind it: money recovered through RemitWatch (paid after someone worked the item in RemitWatch; money that came back with no work there is shown apart and never counted as RemitWatch's), lift against similar unworked items, ROI, work done, spot checks, and the scoreboard's weeks since Jan 1, 2026 (items worked, money back, lost to deadlines, given up)
   practice_collections.py the Results tab's Collections panel: the practice's money by the month EMA posted it and by payer (EMA's Production report), EMA's A/R by age, by who owes it and insurance's by payer group, each report's as-of date, every dollar reconciled to the posting ledger
   ratebook.py     the Insurers page's averages by payer and code: allowed and collected per unit by code, payer and plan, the gap's reason, every line reconciled

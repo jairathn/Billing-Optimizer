@@ -1037,8 +1037,10 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
                 rl.set("every_dollar", out["every_dollar"])
             heartbeat(store.conn, token)
         never = _ema_step(out, "missing_remits", missing_remits.refresh, store.conn, today)
-        if never and never.get("payers"):
-            out["missing_remits"] = {"payers": len(never["payers"]), "claims": sum(p["claims"] for p in never["payers"])}
+        if never and any(never.get(k) for k in ("payers", "empty", "weekends", "claim_files", "claim_times")):
+            out["missing_remits"] = {"payers": len(never["payers"]), "claims": sum(p["claims"] for p in never["payers"]), "days": len(never["empty"]),
+                                     "weekends": len(never["weekends"]), "claim_file_days": len(never["claim_files"]),
+                                     "claims_in_no_file": sum(x["claims"] for x in (*never["claim_files"], *never["claim_times"]))}
         out["housekeeping"] = _ema_step(out, "housekeeping_error", sc.housekeeping, mode="server", db_path=db_path,
                                         conn=store.conn, archive_result=out.get("archive_compact"), uploads=False)
         store.conn.commit()

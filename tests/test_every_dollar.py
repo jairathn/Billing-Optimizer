@@ -93,6 +93,11 @@ def remit(store, *claims, on="2026-02-01", payer=PAYER, plb=(), check=None, meth
     return tk
 
 
+def files_until(store, day) -> None:
+    """The remittances on file reach this day: another payer's notice, with no claim and no money on it."""
+    remit(store, on=day, payer="FEEDGAP LIFE", method="NON")
+
+
 def ema(store, n, code="99213", *, svc="2026-01-05", charges=20000, ins_paid=0, pat=0, balance=None, answers=None, second=None,
         group="Blue Cross Blue Shield", cls=None, first="2026-01-06", as_of="2026-06-28", ins_charges=None, link=None, twin=None, bill=None):
     """One of EMA's own claim lines (the summary Production makes)."""
@@ -649,6 +654,7 @@ def test_a_second_insurer_asked_and_silent_is_a_gap_once_its_answer_is_due(store
     ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
     if how == "837":
         send(store, C1, ("99213", 20000), payer=SECOND, resp="S", on="2026-02-10")
+    files_until(store, TODAY)
     assert gap(look(store)) == [("share_unasked", reason, 3000)]
     store.conn.execute("UPDATE transactions SET payment_date = '2026-06-01'")
     if how != "837":
@@ -800,6 +806,48 @@ def test_a_claim_sent_last_week_is_not_due_yet(store):
     assert a["gap"] == [] and a["proved"][("no_answer", "not_due")][:2] == (1, 20000)
 
 
+# while no new files arrive, an answer that came since cannot be seen here: the figure must not grow by itself each day
+@pytest.mark.parametrize("reach, due", [("2026-03-17", False), ("2026-03-18", True)])
+def test_a_second_insurers_answer_is_due_by_the_day_the_files_reach(store, reach, due):
+    """The first insurer sent the claim on, on 1 February; its answer is due 45 days later. Today is 30 June."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)]), st="19"), on="2026-02-01")
+    ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
+    files_until(store, reach)
+    a = look(store)
+    assert gap(a) == ([("share_unasked", "sent on by the first insurer, no answer", 3000)] if due else [])
+    assert (("share_unasked", "not_due") in a["proved"]) is not due
+
+
+@pytest.mark.parametrize("sent", [True, False])
+def test_a_claims_answer_is_due_by_the_day_the_files_reach(store, sent):
+    """A claim sent, or billed in EMA with no claim file here, that no payer answered: today is long past the day its answer is due."""
+    from remitwatch.ema_checks import g8_due, sent_due
+    if sent:
+        send(store, C1, ("99213", 20000), on="2026-01-06")
+        day = sent_due({}, sc._group_kind(PAYER, "12")[0], "2026-01-05", "2026-01-06")
+    else:
+        ema(store, 1, balance=20000)
+        day = g8_due({}, "Blue Cross Blue Shield", "2026-01-06")[1]
+    assert "2026-01-06" < day < "2026-06-01"
+    files_until(store, sc._add(day, -1))
+    a = look(store)
+    assert a["gap"] == [] and a["proved"][("no_answer", "not_due")][:2] == (1, 20000)
+    files_until(store, day)
+    assert [(p, c) for p, _why, c in gap(look(store))] == [("no_answer", 20000)]
+
+
+def test_with_no_remittance_on_file_at_all_the_calendar_counts(store):
+    send(store, C1, ("99213", 20000), on="2026-01-06")
+    assert [(p, c) for p, _why, c in gap(look(store))] == [("no_answer", 20000)]
+
+
+def test_a_remittance_dated_in_the_future_makes_nothing_due(store):
+    send(store, C1, ("99213", 20000), on="2026-06-25")
+    store.conn.execute("UPDATE lines_837 SET service_date = '2026-06-24'")
+    files_until(store, "2027-06-30")
+    assert look(store)["gap"] == []
+
+
 def test_a_line_closed_in_ema_with_no_answer_is_a_gap_of_its_own(store):
     ema(store, 1, balance=0)
     assert gap(look(store)) == [("no_answer_closed", "billed in EMA, no claim file", 20000)]
@@ -808,6 +856,7 @@ def test_a_line_closed_in_ema_with_no_answer_is_a_gap_of_its_own(store):
 def test_a_remittances_day_beside_the_files_is_the_same_service_on_another_day(store):
     send(store, C1, ("99213", 20000))
     remit(store, claim(C1, ln(svc="2026-01-06", paid=9000, adj=[("CO", "45", 11000)])))
+    files_until(store, TODAY)
     a = look(store)
     assert a["gap"] == [] and a["no_answer"] == {"answered_other_day": (1, 20000)}
     send(store, C1, ("99213", 20000))                           # (the bill's one answer speaks for one service, never two)
@@ -902,6 +951,7 @@ def test_a_claim_refused_under_another_bill_is_accounted_there(store):
     answered; the refusal itself is still the gap's."""
     send(store, C1, ("99213", 20000), name=("TESTPATIENT", "GAMMA"))
     remit(store, claim(F.claim_id(9), ln(adj=[("CO", "197", 20000)]), name=("TESTPATIENT", "GAMMA")))
+    files_until(store, TODAY)
     a = look(store)
     assert gap(a) == [("refused", "CO-197", 20000)] and a["proved"][("no_answer", "another_bill")][:2] == (1, 20000)
 
@@ -1092,6 +1142,7 @@ def test_refusals_of_copies_and_second_payers_are_no_record(store):
 
 def test_a_code_the_payer_never_pays_needs_no_answer_either(store):
     answers(store, 30)
+    files_until(store, TODAY)
     send(store, C1, ("G2211", 2000), on="2026-01-06")
     a = look(store)
     assert a["gap"] == [] and a["proved"][("no_answer", "never_pays")][:3] == (1, 2000, 0)
@@ -1274,3 +1325,63 @@ def test_both_store_kinds_give_the_same_account(tmp_path):
         got.append(a)
         s.close()
     assert got[0] == got[1]
+
+
+# --------------------------------------------------------------------------- a payer's answer under a code nobody billed
+def _misread(store, *, billed="24316", code="Q4316", sent=(), in_ema=False, lines=()):
+    """The first payer paid the product and the second one the rest; the second one's duplicate refusal of a month later says it was
+    billed as another code."""
+    if sent:
+        send(store, C1, *sent)
+    if in_ema:
+        ema(store, 1, code, charges=500000, ins_paid=500000, balance=0, answers=2)
+    remit(store, claim(C1, ln(code, 500000, 400000, [("PR", "2", 100000)]), cfi="MB"), payer=MEDICARE, on="2026-02-01")
+    remit(store, claim(C1, ln(code, 500000, 100000, [("OA", "23", 400000)]), st="2"), payer=SECOND, on="2026-02-10")
+    remit(store, claim(C1, ln(code, 500000, 0, [("OA", "18", 500000)], billed=billed), *lines, st="2"), payer=SECOND, on="2026-03-10")
+
+
+@pytest.mark.parametrize("told_by", [{}, {"sent": [("Q4316", 500000)]}, {"in_ema": True}])
+def test_a_code_the_payer_misread_is_no_second_service(store, told_by):
+    """24316 for Q4316: nobody billed it. The product was paid in full, and nothing is left that nobody is working."""
+    _misread(store, **told_by)
+    a = look(store)
+    assert a["gap"] == [] and a["charges"]["services"] == (1, 500000) and a["counts"]["services"] == 1
+
+
+@pytest.mark.parametrize("in_ema", [False, True])
+def test_a_drug_answered_under_its_package_code_is_the_drug_that_was_billed(store, in_ema):
+    """The claim file says which code was billed, or EMA's own line where no claim file is here."""
+    if in_ema:
+        ema(store, 1, "J9190", charges=322)
+    else:
+        send(store, C1, ("J9190", 322))
+    remit(store, claim(C1, ln("J9190", 322, 0, [("CO", "16", 322)], billed="-".join(("55555", "4444", "01")).replace("-", ""))))
+    a = look(store)
+    assert [(g["code"], g["cents"]) for g in a["gap_lines"]] == [("J9190", 322)] and a["counts"]["services"] == 1
+
+
+@pytest.mark.parametrize("told_by", [{"sent": [("99204", 20000)]}, {"in_ema": True}, {}])
+def test_a_code_the_payer_changed_stays_the_code_that_was_billed(store, told_by):
+    """A visit billed as 99204 and refused as 99203: it is looked for under the code the practice billed, whoever says so, and also
+    where no source says which of the two was billed."""
+    if told_by.get("sent"):
+        send(store, C1, *told_by["sent"])
+    if told_by.get("in_ema"):
+        ema(store, 1, "99204", charges=20000)
+    remit(store, claim(C1, ln("99203", 20000, 0, [("CO", "197", 20000)], billed="99204")))
+    assert [g["code"] for g in look(store)["gap_lines"]] == ["99204"]
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_code_the_claim_has_a_line_of_its_own_for_is_another_service(store, sent):
+    """Two treatments of one day, one of them answered under the other's code: two services, on one answer with no claim file here,
+    or on two answers where the claim file has both codes."""
+    own, other = ln("77436", 9000, 0, [("CO", "197", 9000)]), ln("77436", 60000, 0, [("CO", "197", 60000)], billed="77600")
+    if sent:
+        send(store, C1, ("77436", 9000), ("77600", 60000))
+        remit(store, claim(C1, own))
+        remit(store, claim(C1, other), on="2026-02-08")
+    else:
+        remit(store, claim(C1, own, other))
+    a = look(store)
+    assert sorted((g["code"], g["cents"]) for g in a["gap_lines"]) == [("77436", 9000), ("77600", 60000)]

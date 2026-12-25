@@ -127,6 +127,18 @@ def test_an_injection_refused_as_not_authorized_asks_for_the_drugs_number(store,
     assert "whether the drug needs one at all" in all_, all_
 
 
+@pytest.mark.parametrize("payer,due", [(ANT, 90), (HUM, 200)], ids=["the corrected claim ends first", "the dispute ends first"])
+@pytest.mark.parametrize("host", HOSTS)
+def test_the_drugs_number_is_due_by_the_day_that_ends_first(store, ledger, tmp_path, host, payer, due):
+    """The page asks for a corrected claim with the drug's number. Anthem takes one for 90 days after the service and a dispute for longer;
+    Humana takes one for a year, and the right to dispute ends before that."""
+    refused(store, "96372", "197", signal="DENIED_AUTH", actionable="appeal", payer=payer, beside=(
+        ln("J0585", 1300, 0, [("CO", "197", 1300)], svc=dd(0), lcn="3"),))
+    out = told(store, ledger, tmp_path, host, dd(60))
+    assert "send a corrected claim with its number" in out["next_step"]["action"]
+    assert out["next_step"]["deadline"] == dd(due), (out["next_step"]["deadline"], dd(due))
+
+
 # ------------------------------------------------------------------------- a reason EMA wrote with every reduction beside it
 JOINED = {"CO-97 | CO-253 | CO-45": ("CO", "97"), "CO-16 | CO-45 | PR-3 | CO-253 | CO-45 | CO-253": ("CO", "16"), "PR-3 | OA-23 | CO-45": None,
           "CO-97 | CO-16": None, "CO-97": None, "": None, None: None, "97": None}

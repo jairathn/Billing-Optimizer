@@ -429,6 +429,17 @@ def test_the_cycle_runs_the_check_after_each_analysis_and_once_a_day(cycle, monk
     assert F.bill_id(1) not in logs and not any(n in logs for n in NAMES)
 
 
+@pytest.mark.parametrize("alone, counted", [("weekends", {"weekends": 1}), ("claim_files", {"claim_file_days": 1, "claims_in_no_file": 20}),
+                                            ("claim_times", {"claims_in_no_file": 300})])
+def test_the_cycles_log_counts_what_never_came_also_one_kind_alone(cycle, monkeypatch, alone, counted):
+    from remitwatch import missing_remits
+    one = {"weekends": {"since": "2025-09-06", "to": None, "had": [], "share": 1.0, "missing": 9}, "claim_files": {"day": "2025-09-05", "claims": 20, "held": 0},
+           "claim_times": {"since": "2025-08-04", "to": None, "claims": 300, "share": 0.25}}[alone]
+    never = {"payers": [], "empty": [], "weekends": [], "claim_files": [], "claim_times": [], "moved": [], alone: [one]}
+    monkeypatch.setattr(missing_remits, "find", lambda *a, **k: {"version": missing_remits.VERSION, "as_of": "2025-10-10", **never})
+    assert cycle()["missing_remits"] == {"payers": 0, "claims": 0, "days": 0, "weekends": 0, "claim_file_days": 0, "claims_in_no_file": 0, **counted}
+
+
 def test_a_check_that_fails_never_stops_the_cycle(cycle, monkeypatch):
     from remitwatch import missing_remits
 

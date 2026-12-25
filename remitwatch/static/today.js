@@ -880,9 +880,17 @@ async function moreTab(v){
 }
 
 // ---------------------------------------------------------------- Data: the checklist above the existing page
+// remittances and claim files to ask for (remitwatch.missing_remits): a line a payer, a button that copies them as one request, and what shows it, folded
+function checkAsksText(h){ return `Please send these ${h.asks_for} again:\n` + h.asks.map(a => `- ${a.who}: ${a.what}`).join('\n'); }
+function checkAsksHtml(h){
+  return `<div class="small asks-head">Ask for these first: <button class="small" data-copy-asks="${esc(h.key)}">Copy the request</button></div>
+    <ul class="small asks">${h.asks.map(a => `<li><b>${esc(a.who)}</b>: ${esc(a.what)}</li>`).join('')}</ul>
+    ${(h.shown || []).length ? `<details class="dfold small"><summary>What shows it</summary>${h.shown.map(t => `<div class="small asks-why">${esc(t)}</div>`).join('')}</details>` : ''}`;
+}
 async function dataChecks(el){
   let b; try { b = await brief(); } catch(e){ el.innerHTML = ''; return; }
   const items = b.health || [];
   el.innerHTML = `<div class="panel"><h2>Can the numbers be trusted?</h2><div class="note">Each check says what is wrong, what it hides, and who fixes it.</div>
-    ${items.length ? items.map(h=>`<div class="check ${h.ok?'ok':'bad'}"><span class="mark">${h.ok?'✓':'!'}</span><div><b>${esc(h.title)}</b>${h.detail?`<div class="small">${esc(h.detail)}</div>`:''}${!h.ok&&h.who?`<div class="small muted">${esc(h.who)}</div>`:''}</div></div>`).join('') : '<div class="muted small">No checks yet.</div>'}</div>`;
+    ${items.length ? items.map(h=>`<div class="check ${h.ok?'ok':'bad'}"><span class="mark">${h.ok?'✓':'!'}</span><div><b>${esc(h.title)}</b>${(h.asks||[]).length?checkAsksHtml(h):h.detail?`<div class="small">${esc(h.detail)}</div>`:''}${!h.ok&&h.who?`<div class="small muted">${esc(h.who)}</div>`:''}</div></div>`).join('') : '<div class="muted small">No checks yet.</div>'}</div>`;
+  el.querySelectorAll('[data-copy-asks]').forEach(x => { x.onclick = () => dtCopy(checkAsksText(items.find(h => h.key === x.dataset.copyAsks)), x); });
 }

@@ -726,6 +726,10 @@ td.day sup.muted { display: none; } /* the unexplained asterisk: the estimate is
 .check.ok .mark { background: var(--success-soft); color: var(--success); }
 .check.bad .mark { background: var(--warning-soft); color: var(--warning); }
 .check.ok { color: var(--text-2); }
+/* what to ask for under a check, a line a payer (today.js, checkAsksHtml) */
+.check .asks-head { margin-top: var(--sp-1); }
+.check .asks { margin: var(--sp-1) 0 var(--sp-2); padding-left: 18px; }
+.check .asks-why { margin: var(--sp-1) 0; }
 /* passing checks fold into one line: "17 checks passed" (the page counts them; see DESIGN.md, Data) */
 .checks-passed { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0; color: var(--text-2); font-size: var(--fs-sm); }
 .checks-passed::before { content: ""; width: 16px; height: 16px; background: var(--success);

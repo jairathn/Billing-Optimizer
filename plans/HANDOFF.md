@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 25 Dec 2026, 05:20 UTC (the "Now" block: a page's last day is the day a right is lost).
+Last updated: 25 Dec 2026, 08:07 UTC (the "Now" block: which remittances never came, day by day).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,9 +32,54 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (25 Dec 2026, 05:20 UTC, session on `claude/epic-davinci-imb6tj`): a page's last day is the day a right is lost
+### Now (25 Dec 2026, 06:45 UTC, session on `claude/epic-davinci-imb6tj`): which remittances never came, day by day
 
-**Start here.** A small update on top of the one below. The 628 pages the last two releases changed were compared once more with the read of every claim. Most of what was
+**Start here.** A very small update on top of the one below: the Data tab's sentences about remittances that never came, and the alert (`missing_remits.py`, version 3). Somebody sends those
+sentences to TriZetto, so they have to be true to the day, and for six payers they were not. /api/health says which commit the server runs.
+
+- **What was wrong.** A payer's one short gap (no Thursday remittance for three weeks) was joined to weeks of unanswered claims months later: "no remittance on a Thursday" from February to
+  September of the next year, with one on most Thursdays between. Now each gap has its own dates (`gaps`), is named only with the unanswered weeks it can have caused, and every such week is
+  named ("and 6 more" named none of them).
+- **Weekends nobody downloads** (`weekends`). Until 13 September 98% of the Saturdays and Sundays had a remittance from somebody, twelve payers in all. Since the weekly folders in Dropbox
+  began (each named for a Monday to a Friday) one weekend day of 24 has any. Only the one payer with enough weekend claims to stand out was named, and the cause was not. The rule looks at
+  every payer together, and never goes by one company that stops paying on weekends. The page asks for all of them and says first that Saturdays and Sundays have to be downloaded too.
+- **Two more signs.** `stretches`: a week or more with nothing at all from a payer that has a remittance on most business days. `empty_days`: a business day on which at least half of the payers
+  that nearly always have one on that day of the week have none; that day's files never came, whoever pays, and one alert names those of the last year. Both are judged against chance, and never on a
+  bank holiday or on a day the feed has not reached. On the copy of 24 Dec: seven days, all in the last 14 months (on three of them there is not one remittance on file), and one payer's
+  18 business days in a row. No day it names brought a remittance.
+- **Whose claims** (`_sends`, `ANSWERS_PART`). The payer a claim file names is the group whose remittances answer at least a quarter of the claims sent to that id, else the group of its own
+  name. It was whichever group had answered any: a program that sends no remittances here had two claims in thousands answered by Medicare, so 611 of its claims were counted as
+  claims Medicare had left unanswered.
+- **What to ask for** (`asks`, `today.js` `checkAsksHtml`). The check on the Data tab was one long paragraph that named four of eleven payers. It is a list now, a line a payer, with a
+  button that copies it as one request; what shows it is folded below. The days most payers have none on come first, then each payer's own dates, then the weeks of claims neither
+  can explain (`ask_weeks`). Ask (the chat) gets the same list with its dates.
+- **Claim files are missing too** (`claim_files`). A remittance says the day the payer received each claim. On most days one answered claim in a hundred is in no claim file; on seven
+  days of the last year between 28% and 93% are (866 claims, 700 of them since October), and for three of those days there is no claim file at all. The check beside the other one
+  names the days and copies the request. EMA's weekly exports, where they reach, say the same days claim by claim. Until now only a whole week without a claim file was noticed (`send_weeks`).
+- **What an independent reader found before the release**, each answered with a test: late claims received on a day the practice was closed made that day a missing one; the
+  newest day was called missing from payers whose newest file nobody had fetched yet; claims billed again and answered under the new bill counted as unanswered; a day most payers
+  have none on was taken to explain the silent week of a payer that never pays on that day; "every weekend" is said only where none came, and "business days went on" only where they
+  did; claims that go another way for good are one line, not a longer list of days each week. The seven days found here stay the same seven.
+- **The check on every dollar counted a few services twice** (`every_dollar._misread`, version 2). A payer's answer can say a line was billed under a code nobody billed: 24316 for Q4316,
+  or a drug's package code. Such an answer was a service of its own, so a product paid in full by both insurers was also "money nobody is working", because of a duplicate refusal a month
+  later. It is read now as the code that was billed, where the claim file, EMA or another answer has that code. On the copy this takes one service of the money nobody is working away, the
+  largest of those with no usual price, and changes no other open amount.
+- **The same check grew by itself while no files arrived.** It counted the days a second insurer or a claim's payer has to answer up to today, while the remittances here stop earlier: every
+  day without new files made more answers "due" that nobody here could see, and the alert "money nobody is working grew" would have come for nothing. It counts to the day the remittances on
+  file reach now (`_Pass.reach`), as the rule for a claim never answered does. On the copy: 1,343 services, $36,102, instead of 1,412, $38,262, sixteen days after the last file.
+  Two counts still go by the calendar, known and small. The 45 days of a share the first payer sent on to a second one (`run_secondary_not_billed`): an analysis runs only when something
+  changed, so the list does not grow by itself. And the weekly self-audit's same wait (`selfcheck._cov_secondary`): with no new files its share of money on the list slips by a point or two
+  in ten days, and the next analysis puts it right.
+- The step for a drug's missing authorization had no test for its last day (the day a right is lost, below); it has one.
+
+The worklist does not change: no rule of the analysis is touched. The figures are worked out again in every cycle, so the page is right after the first one, and the alert follows with the second.
+
+**Checks:** the whole suite on GitHub's runners in the four environments (20 parts); this module's own tests on both store kinds, with about a hundred and sixty of its conditions broken on
+purpose and each noticed; the eight node checks; the page and its copy button in a browser, on a computer's and a phone's width; the copy of the store; every privacy scan on the release tree.
+
+### Earlier on 25 Dec (05:20 UTC, same session): a page's last day is the day a right is lost
+
+A small update on top of the one below. The 628 pages the last two releases changed were compared once more with the read of every claim. Most of what was
 found is one mistake of the release before it: a page that asks for a correction first (Medicare's reopening, a plan's corrected claim) was dated by the correction's own last
 day, up to a year away, although the right to appeal behind it ended in days or weeks (72 pages, $7,085). /api/health says which commit the server runs.
 

@@ -24,7 +24,7 @@ import time
 from collections import Counter, defaultdict
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
-VERSION = "1"
+VERSION = "2"
 
 # ------------------------------------------------------------------------------------------------------------ reasons
 # the reasons that put an amount above what the payer allows (its price): a cut beside what it allowed. On an answer that
@@ -649,6 +649,9 @@ def _company_of(group: str, name: Any) -> str:
 class _Pass:
     def __init__(self, conn: sqlite3.Connection, today: str, sc: Any):
         self.conn, self.today, self.sc = conn, today, sc
+        from .detect import feed_date
+        # an answer is due by the day the remittances on file reach: while no new files arrive, nothing here can show one that came
+        self.reach = min(today, feed_date(conn, today) or today)
         self.places, self.years, self.again = _Tally(), _Tally(), _Tally()
         self.checks_t, self.plb_t, self.money = _Tally(), _Tally(), _Tally()
         self.plb_at = _Tally()                   # where the payment-level recoupments, returns and adjustments went
@@ -832,7 +835,7 @@ class _Pass:
                 """SELECT ed_bill(cl.patient_control_number, l.claim_key), l.claim_key, l.line_key, l.service_date, l.service_period_start,
                           l.service_period_end, COALESCE(l.original_procedure_code, l.procedure_code), COALESCE(l.charge_cents, 0),
                           COALESCE(l.paid_cents, 0), COALESCE(NULLIF(l.paid_units, 0), NULLIF(l.original_units, 0), 1), l.modifiers,
-                          l.rendering_provider_npi
+                          l.rendering_provider_npi, l.procedure_code
                    FROM lines l LEFT JOIN claims cl ON cl.claim_key = l.claim_key ORDER BY 1, 2, l.line_seq, 3"""))]
         if sc._has_table(conn, "ema_lines"):
             streams.append(_by_bill(_read(conn,
@@ -892,7 +895,8 @@ class _Pass:
             self.claims_charge += int(charge)
             self.claims_paid += int(paid)
             self.money.add(tk, int(paid), 1)
-        for _b, ck, lk, svc, p0, p1, code, charge, paid, units, mods, npi in lines:
+        misread = _misread(lines, sent, ema)
+        for _b, ck, lk, svc, p0, p1, code, charge, paid, units, mods, npi, _answered in lines:
             c = cs.get(ck)
             if c is None:
                 self.diff["lines with no claim on file"] += int(charge)
@@ -906,7 +910,7 @@ class _Pass:
             self.counts["lines"] += 1
             self.lines_charge += int(charge)
             self.lines_paid += int(paid)
-            c["lines"].append([str(d or "")[:10], str(code or ""), int(charge), int(paid), adj, float(units or 1), lk, mods, npi or c["npi"]])
+            c["lines"].append([str(d or "")[:10], misread.get(lk) or str(code or ""), int(charge), int(paid), adj, float(units or 1), lk, mods, npi or c["npi"]])
         by: dict[tuple, dict[str, Reply]] = {}
         whole: list[tuple[str, Reply]] = []
         for ck, c in cs.items():
@@ -1485,7 +1489,7 @@ class _Pass:
                 return "patient_side"
         if part == "short" and m["why"]:
             return "price_rule"
-        if part == "share_unasked" and reason != "never asked" and (self.sc._add(m["on"], SECOND_WAIT_DAYS) or "") > self.today:
+        if part == "share_unasked" and reason != "never asked" and (self.sc._add(m["on"], SECOND_WAIT_DAYS) or "") > self.reach:
             return "not_due"
         if part in NEVER_ANSWERED:
             if m.get("said") is not None:
@@ -1493,7 +1497,7 @@ class _Pass:
             from .ema_checks import g8_due, sent_due
             due = (sent_due(self.turn, m["group"], key[0] or None, m["sent"]) if m.get("sent")
                    else g8_due(self.turn, m["group"], m["first"])[1]) if (m.get("sent") or m.get("first")) else None
-            if due and due > self.today:
+            if due and due > self.reach:
                 return "not_due"
         return None
 
@@ -1758,6 +1762,18 @@ def _reason(v: dict) -> str:
     """The reason that holds most of an amount: 'CO-97' (group and code), or 'no reason given'."""
     k = max((x for x in v if v[x] > 0), key=lambda x: (v[x], x), default=NO_REASON)
     return "no reason given" if k == NO_REASON else f"{k[0]}-{k[1]}"
+
+
+def _misread(lines: list, sent: list, ema: list) -> dict[str, str]:
+    """{line key: its code} of the answers whose billed code (SVC06) nobody billed: neither the claim as sent, nor EMA, nor an answer
+    that changed no code has it, and they have the code it was answered under. A payer's own misreading (24316 for Q4316) would
+    otherwise be a second service, of which nobody ever heard again. Not where the same claim answers that code on a line of its own."""
+    odd = [r for r in lines if r[12] and r[6] != r[12]]
+    if not odd:
+        return {}
+    as_billed = {(r[1], r[6]) for r in lines if not r[12] or r[6] == r[12]}
+    known = {str(r[10] or "") for r in sent} | {str(r[3] or "") for r in ema} | {code for _ck, code in as_billed}
+    return {r[2]: r[12] for r in odd if r[6] not in known and r[12] in known and (r[1], r[12]) not in as_billed}
 
 
 def _ema_rows(ema: list, paper: set) -> dict[tuple, dict]:
