@@ -3902,7 +3902,10 @@ def row_legal(f: dict) -> str | None:
     last day cannot go, whatever later limit a corrected claim keeps: the row read the corrected-claim limit as the appeal's
     and said "Appeal by Apr 1, 2027, last chance" while the drawer said Sep 12 (the release review, story_export-1). A row
     read without its evidence (a list's) already carries this day (row_legal_sql). The money's last day is still the later
-    limit (closes_on, last_day)."""
+    limit (closes_on, last_day). None on the question on a drug billed at a token charge: its pages are dated by the next of its
+    claims to close (token_drug.next_day), and the limit it holds is its last claim's."""
+    if f.get("signal") == token_drug.SIGNAL:
+        return None
     later = legal_route(f)
     return (str(later.get("own_limit") or "")[:10] or None) if later else f.get("legal_deadline")
 
@@ -3914,7 +3917,7 @@ def row_legal_sql(alias: str = "") -> str:
     only (json_extract, json_valid, instr)."""
     a = f"{alias}." if alias else ""
     r = f"json_extract({a}evidence, '$.legal_route"
-    return (f"(CASE WHEN instr({a}evidence, '\"legal_route\"') > 0 AND json_valid({a}evidence) "
+    return (f"(CASE WHEN {a}signal = '{token_drug.SIGNAL}' THEN NULL WHEN instr({a}evidence, '\"legal_route\"') > 0 AND json_valid({a}evidence) "
             f"AND substr({r}.date'), 1, 10) = substr({a}legal_deadline, 1, 10) "
             f"AND (({r}.process') = 'corrected' AND COALESCE({a}actionable, '') <> 'correct_and_resubmit') "
             f"OR ({r}.process') = 'appeal' AND COALESCE({a}actionable, '') = 'correct_and_resubmit')) "

@@ -130,7 +130,9 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
-DETECT_RULES = "2.21"           # 2.21: money Medicare gave back by an entry of its own (72, C5, a WO under the claim's new number)
+DETECT_RULES = "2.22"           # 2.22: the question on a drug billed at a token charge keeps each claim's last day, so that every view of what
+                                #      closes soon counts a dose by its own.
+                                # 2.21: money Medicare gave back by an entry of its own (72, C5, a WO under the claim's new number)
                                 #      closes its takeback, and money it approved again and never sent is a call; a drug billed at a
                                 #      token charge and at its price is one question for the owner.
                                 #      2.20: units left out of a line the payer put on the patient are listed; a remark keeps its place beside
@@ -1398,6 +1400,10 @@ def _left_out_note(note: str, n: int, k: int, paid: int = 0, own: int = 0, held:
 # repricing request. Their amount is every claim's; the deadline views count each claim by its own date (pattern_windows).
 PATTERN_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE")
 PATTERN_SQL = "('" + "','".join(PATTERN_SIGNALS) + "')"
+# Every item the deadline views count claim by claim (pattern_windows): the rate patterns, and the question on a drug billed at a token
+# charge, whose doses each have a last day of their own (28 Dec 2026: one had three days left and no list of the week named it).
+DATED_SIGNALS = PATTERN_SIGNALS + ("DRUG_TOKEN_CHARGE",)
+DATED_SQL = "('" + "','".join(DATED_SIGNALS) + "')"
 # A routine-rate review the rules no longer make under its number (the insurer map reads its claims in another schedule, or
 # under another label or rate base), whose claims a review of this run lists: that review is its heir (Detector.save,
 # _review_heirs). The old one leaves the list, named in the heir's evidence (folded: the self-check's route out) and in
@@ -1454,8 +1460,8 @@ def owner_open_sql(alias: str = "") -> str:
 
 def pattern_windows(conn: sqlite3.Connection, statuses: tuple = ("open",), today: str | None = None,
                     target: bool = False) -> list[tuple]:
-    """Every claim filing deadline of the findings that stand for many claims (PATTERN_SIGNALS: a routine-rate review, a
-    repricing request) with these statuses, as (finding_id, payer_group, procedure_code, deadline, lines, cents of
+    """Every claim filing deadline of the findings that stand for many claims (DATED_SIGNALS: a routine-rate review, a
+    repricing request, the question on a drug billed at a token charge) with these statuses, as (finding_id, payer_group, procedure_code, deadline, lines, cents of
     shortfall). Such a finding stands for many claims with their own deadlines, so the deadline views (summary, the due
     filter, Progress, the deadline alert, the weekly report) count its claims rather than the single date on its row. A
     deadline of None is a line whose window is unknown.
@@ -1463,23 +1469,30 @@ def pattern_windows(conn: sqlite3.Connection, statuses: tuple = ("open",), today
     the payer's own last day after it where that is later ([due, claims, cents, last day]), and the deadline given is the
     one every deadline view counts a one-off item by on `today` (the practice's day unless given): our target until it
     passes, then the payer's own last day (states.last_day). `target`: our target date itself, as the Worklist's "valid"
-    filter dates a one-off item (api._filters)."""
+    filter dates a one-off item (api._filters).
+    A dose of the drug question leaves the views once its day has passed: nobody said that the practice bought the drug, so no
+    view counts it among the closed windows. A question an earlier release saved has no days of its doses: it keeps its own."""
     from .states import last_day
-    if not target and not today:
+    if not today:
         from .runtime import practice_today
         today = practice_today()
     q = ",".join("?" * len(statuses))
     out = []
-    for fid, grp, code, ev in conn.execute(f"""SELECT finding_id, payer_group, procedure_code, evidence FROM findings
-                                              WHERE signal IN {PATTERN_SQL} AND COALESCE(stale,0)=0 AND status IN ({q})""", tuple(statuses)):
+    for fid, sig, grp, code, ev, own, cents in conn.execute(f"""SELECT finding_id, signal, payer_group, procedure_code, evidence, appeal_deadline,
+                                                                       shortfall_cents FROM findings
+                                                                WHERE signal IN {DATED_SQL} AND COALESCE(stale,0)=0 AND status IN ({q})""", tuple(statuses)):
         try:
             dl = (json.loads(ev) if ev else {}).get("deadlines") or []
         except ValueError as exc:
             from . import runlog
             runlog.caught(exc, "detect.pattern_windows", level="warning")
             dl = []                         # an item's damaged evidence counts no claim's date
-        out += [(fid, grp, code, x[0] if target or not x[0] else last_day(x[0], x[3] if len(x) == 4 else None, today),
-                 x[1] or 0, x[2] or 0) for x in dl if isinstance(x, list) and len(x) in (3, 4)]
+        asked = sig not in PATTERN_SIGNALS
+        if asked and not dl and own:
+            dl = [[own, 1, cents]]
+        days = [(x[0] if target or not x[0] else last_day(x[0], x[3] if len(x) == 4 else None, today), x[1] or 0, x[2] or 0)
+                for x in dl if isinstance(x, list) and len(x) in (3, 4)]
+        out += [(fid, grp, code, d, n, c) for d, n, c in days if not (asked and d and d < today)]
     return out
 
 

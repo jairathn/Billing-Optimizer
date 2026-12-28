@@ -101,6 +101,10 @@ for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js
   out.today_text = tv.text;
   const og = tv.querySelector('[data-owner-go]');
   if (og) { await og.onclick({ preventDefault() {} }); out.today_owner_goes = JSON.parse(JSON.stringify(ctx.state.filt.worklist || null)); }
+  // of them, what reaches its last day within 7 days, and the list that link opens
+  const week = tv.querySelector('[data-owner-week]');
+  out.today_week = week ? week.text : null;
+  if (week) { await week.onclick({ preventDefault() {} }); out.today_week_goes = JSON.parse(JSON.stringify(ctx.state.filt.worklist || null)); }
   // Results: the owner's line under the scoreboard's four figures, and the tiles of the items by state
   const rs = new El('main');
   rs.innerHTML = ctx.rsOwnerHtml((answers['/api/results/scoreboard'] || {}).owner_work) + ctx.rsStatesHtml(answers['/api/results'] || {});

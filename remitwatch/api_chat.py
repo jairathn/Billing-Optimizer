@@ -497,8 +497,8 @@ def tool_count(args: dict, ctx: dict) -> dict:
     return out | _expired_beside(args)
 
 
-PATTERN_WORDS = ("A routine-rate review stands for many claims: under a deadline filter it counts by its claims whose window "
-                 "falls in the range, as the Worklist counts it.")
+PATTERN_WORDS = ("A routine-rate review, or a question on a drug billed at a token charge, stands for many claims: under a deadline "
+                 "filter it counts by its claims whose window falls in the range, as the Worklist counts it.")
 
 
 def tool_group(args: dict, ctx: dict) -> dict:
@@ -519,7 +519,7 @@ def tool_group(args: dict, ctx: dict) -> dict:
         got = c.execute(f"SELECT COALESCE({col}, '') AS k, COUNT(*), COALESCE(SUM(shortfall_cents), 0) FROM findings{w} GROUP BY k",
                         list(params)).fetchall()
         pats = c.execute(f"SELECT COALESCE({col}, ''), finding_id, COALESCE(shortfall_cents, 0) FROM findings{w}"
-                         f"{' AND' if w else ' WHERE'} signal IN {a.PATTERN_SQL}", list(params)).fetchall() \
+                         f"{' AND' if w else ' WHERE'} signal IN {a.DATED_SQL}", list(params)).fetchall() \
             if deadline in a.DEADLINE_RANGES else []
     groups = {k: [n, cents] for k, n, cents in got}
     if pats:
@@ -559,7 +559,7 @@ def _days_left(deadline: Any) -> Optional[int]:
 LATE_VERB = {"reopening": "Reopen by", "corrected": "Correct by", "appeal": "Dispute by", "first_filing": "File by"}
 SKIN_RULE = "skin_substitute_policy"          # desk.js SKIN_RULE: let go by the owner's skin substitute policy
 DAYS_WORDS = ("days_left: to the day to act by (the item's own safe date; for a routine-rate review the first of its claims "
-              "in range); last_day_days: to the payer's own last day, which can still be ahead when the safe date has "
+              "in range, for a question on a drug billed at a token charge the next of its claims to close); last_day_days: to the payer's own last day, which can still be ahead when the safe date has "
               "passed; due_days: the last day any of its windows stays open, the day the lists count it by; "
               "late_window_days: a later window an item past its own last day is still open under (late_window_kind "
               "names it); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it; "

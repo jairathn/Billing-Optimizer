@@ -18,7 +18,7 @@ import subprocess
 
 import pytest
 
-from remitwatch import appeals, ema_reports as er, insights, story, token_drug
+from remitwatch import appeals, ema_reports as er, insights, states, story, token_drug
 from tests import ema_fixtures as F
 from tests.test_837_sends import _remits, clm837, send
 from tests.test_a_drug_at_a_token_charge_and_at_its_price import (  # noqa: F401
@@ -224,7 +224,8 @@ def test_a_claim_at_the_price_refused_as_a_duplicate_is_never_sent_a_second_time
     assert on_the_lists(rows) == [("DRUG_TOKEN_CHARGE", "work_now", WORTH)] and ev(f)["refused"] == [[pcn(5, "C024"), "2026-08-10", "CO-18", [], "2026-11-10",
                                                                                                     True]], (on_the_lists(rows), ev(f))
     assert "went out again at the price and" in said["do"] and "(CO-18: Exact duplicate claim/service)" in said["do"], said["do"]
-    assert f"send no second one, {do}." in said["do"] and "Did the practice buy" not in said["do"], said["do"]
+    by = states.day(ev(f)["claims"][0][3])                      # (that last chance ends on the first claim's own last day)
+    assert f"send no second one, {do} by {by}." in said["do"] and "Did the practice buy" not in said["do"], said["do"]
     s.close()
 
 

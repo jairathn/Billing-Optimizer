@@ -42,7 +42,7 @@ from contextvars import ContextVar
 from . import __version__, claim_numbers, contract_questions, flags, refunds, runlog, runtime, token_drug
 from .actions import STATUSES, apply_alert_ack, apply_status
 from .codes import CARC, RARC, SERVICE_FAMILIES, member_core, member_number
-from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
+from .detect import (DATED_SQL, DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
                      ensure_schema, owner_work_sql, pattern_windows)
 
 DB_PATH = os.environ.get("REMITWATCH_DB", "data/remitwatch.sqlite")
@@ -785,10 +785,10 @@ def _range(deadline: str) -> tuple[str, str | None]:
 
 
 def _pattern_cents(w: str, params: list, deadline: str | None) -> tuple[int, dict]:
-    """The findings a filter holds that stand for many claims (a routine-rate review, a repricing request: PATTERN_SQL), by
+    """The findings a filter holds that stand for many claims (a routine-rate review, a repricing request, a drug question: DATED_SQL), by
     their claims: how much their claims outside the date range take off the total, and for each the cents and the first
     deadline of its claims in range (in window, without a range)."""
-    found = rows(f"SELECT finding_id, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))
+    found = rows(f"SELECT finding_id, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} signal IN {DATED_SQL}", tuple(params))
     if not found:
         return 0, {}
     lo, hi = _range(deadline) if deadline in DEADLINE_RANGES else (_day(0), None)
@@ -1391,7 +1391,7 @@ def family_parts(w: str, params: list, deadline: str | None, go: dict, each: dic
         _delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         for r in rows(f"SELECT finding_id, {expr} fam, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} "
-                      f"signal IN {PATTERN_SQL}", tuple(params)):
+                      f"signal IN {DATED_SQL}", tuple(params)):
             if r["finding_id"] in each and r["fam"] in got:
                 got[r["fam"]][1] += each[r["finding_id"]][0] - r["c"]
     return [{"family": f, "label": FAMILY_WORDS[f], "n": got[f][0], "cents": got[f][1], "go": dict(go, family=f)}
@@ -1576,7 +1576,7 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
             if inside:
                 dated = f"(({dated}) OR finding_id IN ({','.join('?' * len(inside))}))"
                 dparams += inside
-        where.append(f"((COALESCE(signal,'') NOT IN {PATTERN_SQL} AND {dated})" + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
+        where.append(f"((COALESCE(signal,'') NOT IN {DATED_SQL} AND {dated})" + (f" OR finding_id IN ({','.join('?' * len(ids))})" if ids else "") + ")")
         params.extend(dparams + ids)
     elif deadline == "longer":
         # expired, and a longer window of the payer's may still cover it (states.longer_mark: the row's own mark)
@@ -2187,6 +2187,8 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     for r in data:
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
+        elif r.get("signal") == token_drug.SIGNAL and r.get("finding_id") in each:
+            r["next_deadline"] = each[r["finding_id"]][1]       # its next claim to run out, as its panel, Ask and the export date it
         r["owner_work"] = r.get("signal") in OWNER_WORK_SIGNALS        # the page draws it under "For the owner"
     cents = (total["shortfall_cents"] or 0) + delta if total["n"] else total["shortfall_cents"]
     out = {"total": total["n"], "shortfall_cents": cents, "items": data[:shown]}
@@ -2492,6 +2494,8 @@ def finding_detail(finding_id: str, _: str = "ok"):
     _with_number([f])               # the claim it is, where the analysis had only EMA's visit number
     from .appeals import next_step
     f["next_step"] = next_step(f)
+    if f.get("signal") == token_drug.SIGNAL:
+        f["next_deadline"] = token_drug.next_day(f, _day(0))
     out: dict[str, Any] = {"finding": f}
     claim_key = f.get("claim_key")
     if claim_key:
@@ -4670,7 +4674,7 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate review and a repricing request count the cents of their claims in range, each in its own reason
         for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
-                      f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
+                      f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {DATED_SQL}", tuple(params)):
             if r["finding_id"] in each:
                 d = each[r["finding_id"]][0] - r["c"]
                 out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])]["cents"] += d
@@ -4711,9 +4715,11 @@ def _owner_work_figure() -> dict:
     """The owner's open questions in one line ("Contract questions for the owner: N, $X"): the owner's work of any category
     (detect.OWNER_WORK_SIGNALS) in Work now or Waiting, counted with the Worklist's own filter, so the count is the list
     its link opens (OWNER_GO). Today, the Overview and Progress show it once, beside the billers' money and never in it.
-    `parts`: the same figure by service (family_parts), each part opening its own list."""
+    `parts`: the same figure by service (family_parts), each part opening its own list. `week`: those of them with a claim
+    whose last day comes within 7 days, with those claims' dollars, opening the same list for the week."""
     got = _bucket(WORKLIST_CATEGORIES, None, "all", None, state=OWNER_STATES, owner="only", parts_go=dict(OWNER_GO))
-    return dict(got, label=OWNER_WORK_WORDS, go=dict(OWNER_GO))
+    week = _bucket(WORKLIST_CATEGORIES, None, "all", "week", state=OWNER_STATES, owner="only") if got["n"] else {"n": 0, "cents": 0}
+    return dict(got, label=OWNER_WORK_WORDS, go=dict(OWNER_GO), week=dict(week, go=dict(OWNER_GO, deadline="week")))
 
 
 # A category page's state tiles (amendment 13.1): what to work now (with the follow-ups whose day has come), the part of it
@@ -4775,7 +4781,7 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
         # a routine-rate pattern counts the cents of its claims in range, in its kind and in its payer's pile
         full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])) for r in rows(
             f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
-            f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
+            f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {DATED_SQL}", tuple(params))}
         for fid, (cents, _d, _n) in each.items():
             if fid in full:
                 g, c, wt = full[fid]

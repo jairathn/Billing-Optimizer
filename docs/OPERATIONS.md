@@ -2349,7 +2349,8 @@ claims one by one. One list in the code says which items they are (`detect.OWNER
   each one.
 - Every figure of money a biller can recover or of money at risk leaves them out: Today's strip and plan, the weekly
   email, the deadline alert, the Overview's appealable and due money, Progress, and Results' Work now, Waiting, at risk
-  and lost to deadlines. Each says them once, on a line of their own: "Contract questions for the owner: N, $X". A
+  and lost to deadlines. Each says them once, on a line of their own: "Contract questions for the owner: N, $X". On Today
+  that line also says how many of them have a claim that closes within 7 days, with those claims' dollars. A
   closed state (done, accepted, expired) keeps every item, so each item is in one figure. Recovered is unchanged.
 - Both sites tell the owner's losses from the billers' the same way, an item no longer listed too: each run keeps, with
   its figures, the kind of every item whose loss it counted (the dashboard's copy holds no record of past items), so such
@@ -2363,7 +2364,8 @@ claims one by one. One list in the code says which items they are (`detect.OWNER
 - If the payer refuses the claim at the price, the refusal is a biller's item, worth what a dose is paid. The cents paid on the first claim never close it. Where the payer calls it a duplicate, the question keeps the claim and says so: send no second one, and correct the first claim.
 - If you mark the question Paid, Sent or Lost, that holds for the claims it listed. Later doses at the token charge get a question of their own.
 - It leaves out a drug that is always billed at the token charge, a question none of whose claims can still be corrected on the day it would start (the run counts those doses, `drug_token_past`), a dose only a second payer's answer is on file for (`drug_token_second_only`), and a dose whose units nothing on file says, at a charge that could be a token or a small dose's price (`drug_token_unread`). A dose the practice corrected down to the token charge is not asked about either. The question says how many there are.
-- Its dollars are what those claims would bring if the practice bought the drug. They stand on the owner's line alone, in no total of money to get back, closing soon or lost. Once every claim is past its last day the question reads Expired, with no dollars.
+- Each claim it lists has a last day of its own, and the next one dates the question (Dec 28, 2026): its row, its panel, "File by" in the export and Ask all name that day. "Closes in 7 days", "Due soonest" and the alert on deadlines count a claim by its own day, with that claim's dollars. Today says it on the owner's line, for example "1 with $12,000 closes within 7 days", and a press opens it. A claim that went out again at the price is left out until its answer is due: nothing is left to do by its day.
+- Its dollars are what those claims would bring if the practice bought the drug. They stand on the owner's line alone, in no total of the billers' money, whether to get back, closing soon or lost. Once every claim is past its last day the question reads Expired, with no dollars.
 
 ### The Providers tab
 

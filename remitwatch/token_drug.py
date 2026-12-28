@@ -530,7 +530,7 @@ def raise_questions(det: Any) -> None:
 def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down: int) -> None:
     """One drug and payer group's item: its evidence, its words and its last day. `named`: the claims it lists, the first to close
     first: those that can still be corrected, or once none can, those it listed that ran out. `down`: the doses corrected down since."""
-    from .detect import _fid
+    from .detect import _deadline_rows, _fid
     code, group = parts[:2]
     live = [d for d in named if d["open"]]
     past = [d for d in doses if not d["open"]]
@@ -542,7 +542,19 @@ def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down
     newest = max(doses, key=lambda d: (_answered(d["line"]), d["line"]["line_key"]))["line"]
     rest = named[CLAIM_ROWS:]
     waits = [d for d in live if d.get("sent") and not d["sent"][2]]
+    by_due: dict[tuple | None, list[int]] = {}
+    limits: dict[str, set] = {}
+    for d in live:                              # (one that went out again, its answer not due yet, has nothing to do by its day)
+        days = (d["due"], d["later"]) if d["due"] and not any(d is x for x in waits) else None
+        n_c = by_due.setdefault(days, [0, 0])
+        n_c[0], n_c[1] = n_c[0] + 1, n_c[1] + _worth(d)
+        if days:
+            limits.setdefault(d["label"], set()).add(d["due"])
     evidence = {
+        # each dose's last day and money, so that every view of what closes soon counts it the week it closes (detect.pattern_windows)
+        "deadlines": _deadline_rows(by_due),
+        # ... and the rule behind each of those days: Medicare reopens a claim it answered, and takes one it only returned as a new claim
+        "limits": [[label, sorted(days)] for label, days in sorted(limits.items())],
         "doses": len(doses), "open": len(live), "passed": len(past), "passed_cents": sum(_worth(d) for d in past),
         "returned": sum(d["returned"] and not (d.get("sent") or (d.get("refused") or (False,))[-1]) for d in live), "token_cents": max(sorted(charges), key=lambda c: charges[c]),
         "units": 1 if not size else int(size) if float(size).is_integer() else size,
@@ -595,6 +607,29 @@ def _ev(f: Mapping) -> dict:
             runlog.caught(exc, "token_drug.evidence", level="warning")      # (the item keeps its title and its label's words)
             ev = {}
     return ev if isinstance(ev, dict) else {}
+
+
+def _next(f: Mapping, today: Any) -> tuple[str, str] | None:
+    from .states import _today, last_day
+    t = _today(today)
+    days = [(last_day(x[0], x[3] if len(x) == 4 else None, t), x[0]) for x in _ev(f).get("deadlines") or [] if isinstance(x, list) and len(x) in (3, 4)]
+    return min((x for x in days if x[0] and x[0] >= t), default=None)
+
+
+def next_day(f: Mapping, today: Any = None) -> str | None:
+    """The day its next claim that still needs work runs out: what its row, its panel, Ask and the export date it by (the item itself is dated by the
+    last one). None when no such claim has a day, and on a question an earlier release saved."""
+    got = _next(f, today)
+    return got[0] if got else None
+
+
+def next_basis(f: Mapping, last: Any, today: Any = None) -> str:
+    """Why its panel names that day: which of its claims it is, when the last one closes, and the rule that gives this one its day."""
+    from .states import day
+    got = _next(f, today)
+    rule = next((label for label, days in _ev(f).get("limits") or [] if got and got[1] in days), None)
+    return ("the next of its claims to close" + (f"; the last closes on {day(last)}" if last else "; the last day of another is in the practice's contract")
+            + (f". {rule}" if rule else ""))
 
 
 def _n(n: int, what: str) -> str:
@@ -656,17 +691,21 @@ def step(f: Mapping, today: Any = None) -> dict:
     ask = [c for c in live if at(c) not in sent and not (at(c) in refused and refused[at(c)][-1])]
     medicare, again = f.get("payer_kind") == "medicare", "went out again at the price"
     on = lambda xs: ("the last on " if len(xs) > 1 else "on ") + day(max(str(x[2]) for x in xs))        # noqa: E731
+
+    def by(xs: list) -> str:                    # the last day of those claims, the first of them where there are several
+        ends = sorted(filter(None, (last(c) for c in live if any(at(c) == at(x) for x in xs))))
+        return "" if not ends else f" by {day(ends[0])}" if len(xs) == 1 else f", the first by {day(ends[0])}"
     follow = []                                 # what became of the claims that went out at the price
     if turned:
         why = sorted({_why(x)[0] for x in turned})
         same = ("ask Medicare to reopen the first claim" if medicare else "send a corrected claim that names the first one (frequency 7)")
         follow.append(f"{_n(len(turned), 'claim')} {again} and {group} refused {'it on' if len(turned) == 1 else 'them, the last on'} "
                       f"{day(max(str(x[4]) for x in turned))} ({'; '.join(why)}): "
-                      + (f"send no second one, {same}." if all(str(x[2]).endswith("-18") for x in turned) else
-                         "put that right and send the claim at the price once more."))
+                      + (f"send no second one, {same}{by(turned)}." if all(str(x[2]).endswith("-18") for x in turned) else
+                         f"put that right and send the claim at the price once more{by(turned)}."))
     if late:
         follow.append(f"{_n(len(late), 'claim')} {again} ({on(late)}) and no answer is on file, though it was due by "
-                      f"{day(max(str(x[3]) for x in late))}: ask {group} where {'it is' if len(late) == 1 else 'they are'}.")
+                      f"{day(max(str(x[3]) for x in late))}: ask {group} where {'it is' if len(late) == 1 else 'they are'}{by(late)}.")
     if waits:
         until, back = day(min(str(x[3]) for x in waits)), "it comes back" if len(waits) == 1 else "they come back"
         if len(waits) == n:

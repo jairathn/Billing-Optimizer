@@ -544,7 +544,8 @@ def test_the_page_the_row_the_export_and_ask_say_the_same(tmp_path, monkeypatch,
         nx = x["next_step"]
         act, all_ = nx["action"], " ".join([nx["action"], *nx["steps"], *nx["needs"]])
         assert nx["who"] == "Owner" and {"let_go", "copy_instructions"} <= set(nx["buttons"]), (host, nx)
-        assert "Did the practice buy" in act and DRUG in act and nx["deadline"] == "2027-09-28", (host, act, nx["deadline"])
+        # (by the day of the next of its claims to close: test_a_drug_question_closes_dose_by_dose)
+        assert "Did the practice buy" in act and DRUG in act and nx["deadline"] == "2027-03-20", (host, act, nx["deadline"])
         for w in ("$12,000.00", "$9,600.00", "$2,400.00", "reopening", "Mar 20, 2027", "Let go"):
             assert w in all_, (host, w, all_)
         # its row, the export and Ask: the same question in one line
@@ -620,13 +621,25 @@ def test_every_figure_of_every_page_is_the_same_with_it_and_without_it_but_the_o
     with_it, without, again = seen
     clocks = {k for k in without.keys() | again.keys() if without.get(k, "none") != again.get(k, "none")}
     moved = {k: (without.get(k, "none"), with_it.get(k, "none")) for k in with_it.keys() | without.keys() if with_it.get(k, "none") != without.get(k, "none")} 
-    moved = {k: x for k, x in moved.items() if k not in clocks and k not in ("mail", "alerts")}
+    moved = {k: x for k, x in moved.items() if k not in clocks and k not in ("mail", "alerts") and k[1] != "/api/alerts"}
     assert not {k: x for k, x in moved.items() if not any("owner" in str(part) for part in k)}, {k: x for k, x in moved.items() if not any("owner" in str(p) for p in k)}
-    assert with_it["alerts"] == without["alerts"]
+    # ... nor does the alert on deadlines, but for its own part: "Contract questions for the owner", with the claims that close within the month
+    news = [a for a in with_it["alerts"] if a not in without["alerts"]]
+    assert [a for a in without["alerts"] if a not in with_it["alerts"]] == [] and len(news) == (when == "closes in 5 days"), news
+    if news:
+        kind, words, detail = news[0]
+        about = json.loads(detail)
+        assert kind == "DEADLINE" and words.startswith("Contract questions for the owner: 1 with $11,999 of claims reach their filing windows by "), words
+        assert (about["count"], about["cents"], about["owner_work"]) == (0, 0, {"n": 1, "cents": 1_199_920}), about
+    for host in ("server", "serverless"):       # ... and the page lists that one beside the others, each as it was
+        listed, before = (sorted(x for k, x in got.items() if k[:2] == (host, "/api/alerts") and k[-1] == "title") for got in (with_it, without))
+        assert listed == sorted(before + [a[1] for a in news]), (host, listed, before)
     lines = [x for x in with_it["mail"] if x not in without["mail"]]
     owner = {k[1].split("?")[0]: x[1] for k, x in moved.items() if k[-1] == "n"}
     if when == "closes in 5 days":
-        assert set(lines) <= {"## For the owner"} | {x for x in lines if x.startswith("Contract questions for the owner: 1, $11,999")} and len(lines) == 2, lines
+        # (the owner's line of the email, and the alert named in it)
+        assert "## For the owner" in lines and f"- [high] {news[0][1]}" in lines and len(lines) == 3 and \
+            any(x.startswith("Contract questions for the owner: 1, $11,999") for x in lines), lines
         assert {"/api/brief", "/api/summary", "/api/progress", "/api/results", "/api/desk"} <= set(owner) and set(owner.values()) == {1}, owner
     else:
         assert not lines and not moved, (lines, moved)

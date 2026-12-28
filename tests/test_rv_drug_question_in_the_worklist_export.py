@@ -26,5 +26,6 @@ def test_the_worklist_export_asks_what_the_page_asks(tmp_path, monkeypatch, prac
         assert "Did the practice buy" in row, (host, row)
         for category in (f"{CLAIMS},owner", "underpayment,owner"):          # the Worklist, and Contracts & underpayment (desk.js DESKS)
             mine = _export(c, category)
-            assert len(mine) == 1 and mine[0]["Amount ($)"] == "23998.40" and mine[0]["File by"] == "2027-09-28", (host, mine)
+            # (filed by the day of the next of its claims to close, as the row and the panel say it: test_a_drug_question_closes_dose_by_dose)
+            assert len(mine) == 1 and mine[0]["Amount ($)"] == "23998.40" and mine[0]["File by"] == "2027-03-20", (host, mine)
             assert mine[0]["What to do"] == row, (host, category, mine[0]["What to do"])

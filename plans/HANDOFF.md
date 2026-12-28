@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 28 Dec 2026, 21:00 UTC (the "Now" block: rules 2.21, money Medicare gives back, drugs billed at a token charge, claims kept while EMA's reports are old).
+Last updated: 28 Dec 2026, 22:50 UTC (the "Now" block: rules 2.22, a drug question counts dose by dose).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,11 +32,34 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (28 Dec 2026, 21:00 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.21
+### Now (28 Dec 2026, 22:50 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.22
+
+**Start here.** One small change on top of rules 2.21: the owner's question on a drug billed at a token charge counts dose by dose. The question was dated by its last claim alone, so on 28 December a
+dose with three days left was on no list of the week and in no alert; it was found by hand, after the staff's emails were written. DETECT_RULES is 2.22, so the first analysis after the release
+reads every claim again (about 10 minutes). /api/health says which commit the server runs. Nothing is half done: what waits on the practice is in the staff's emails of 28 December.
+
+- **Each dose by its own last day** (`token_drug.py`: `_question`; `detect.py`: `DATED_SIGNALS`, `pattern_windows`; `api.py`). The question's evidence holds each claim's last day and money
+  (`deadlines`, the rows a routine-rate review keeps) and the rule behind each day (`limits`). "Closes in 7 days", "Due soonest", the counts, the alert on deadlines and Ask count a claim by its
+  own day, with that claim's dollars, on the owner's line and in no figure of the billers. A question an older release saved keeps its one day until the next analysis.
+- **The next claim to close dates the question** (`token_drug.next_day`): its row, its panel, "File by" in the export and Ask. The payer's later limit the item holds is its last claim's, so it is
+  never printed beside that day (`states.row_legal`).
+- **Today says it** on the owner's line: how many questions have a claim that closes within 7 days, for how much, and a link to them.
+- **What does not count:** a claim whose day has passed (nobody said that the practice bought the drug, so nothing was lost), and a claim that went out again at the price while its answer is not
+  due yet. A dose refused at its price, or never answered, names its last day in the step.
+- **Known and left:** five small rate questions of the owner (about $320 together) say "the first closes on" a day that had passed when the analysis wrote it; only the tense is wrong.
+- **On the private copy** (28 December, rules 2.21 against 2.22): the same 18,164 items and the same amounts; only the evidence of the two drug questions changed (and one hidden item's trail was written
+  again). "Closes in 7 days" on the owner's line held 2 for $251 and holds 3 for $13,248; the billers' part, 36 for $3,348, is the same. The alert on deadlines named 4 for $105 on the owner's part
+  and names 5 for $13,103. Today took 2.8 seconds to answer, against 2.6.
+
+**Checks:** the whole suite in the four environments on GitHub's runners (run 52396429004), no failure; the 22 browser test files and the ten page checks (node) here; 31 rules broken on purpose, one
+at a time, each seen by a test (four of them only after a test of their own was written); the list, the row, the panel and Today read in a browser on the private copy; the privacy scans on the release tree.
+
+### Earlier, on 28 Dec (21:00 UTC, same session): rules 2.21
 
 **Start here.** The second part of the update of 28 December: money Medicare gives back, drugs billed at a token charge, and claims that stay on the list when EMA's reports are old. The four
 reviewers' 39 findings on it are answered, each with a test (`tests/test_rv_*.py`). DETECT_RULES is 2.21 and every_dollar.VERSION 3, so the first analysis after the release reads every claim
-again (about 10 minutes). /api/health says which commit the server runs.
+again (about 10 minutes). Live since 28 Dec, 21:25 UTC (main aad2fd71); /api/health says which
+commit the server runs. Nothing is half done: what waits on the practice is in the staff's emails of 28 December, and what is known and left is named below.
 
 - **Money Medicare gave back by an entry of its own** (`returned.py`; `detect.py`: `_build_ledger`, `_settle_returns`, `_held_money`). Medicare takes a payment back, approves the claim again on a
   remittance of $0 that holds the new payment back (J1), and sends the money by an entry on another check: a recovery below zero under the claim's new number, or "72" and "C5", which name no
@@ -61,7 +84,7 @@ after the takeback, so nothing is owed; the rest are parts of a payment, counted
 
 **On the private copy** (the data of 24 Dec, analysed as of 28 Dec with the live code and with this one): 18,149 items before, 18,164 after. New (19): 15 refusals of Medicare Kentucky that its approval settled,
 closed from the start; the two drug questions; two second insurers to bill again ($96.44). Gone (4): one claim to a second insurer that is settled, two expired takebacks on which nothing is
-owed, one payment with no clear usual price. Changed (35): 23 takebacks of Medicare Kentucky closed because the money came back; four approvals it never paid are a call now ($422.70); two claims to
+owed, one payment with no clear usual price. Changed (35): 21 takebacks of Medicare Kentucky closed because the money came back, and two refusals finished with the right check named; four approvals it never paid are a call now ($422.70); two claims to
 UnitedHealthcare's Medicaid plan carry its name; the rest are amounts and one claim listed twice. Of the 219 items named in the staff's emails one changed, the insurer's name on a claim of
 $12.35. Recovered on finished items: $986,291.95 before, $981,002.78 after, because 18 refusals of Medicare Indiana had brought nothing new (it had never taken its first payment back). A second
 analysis of the same data changed nothing on the list. The weekly self-check: 998 gaps before, 996 after, none new. Every one of the 60 bills to a patient for a share another payer left is

@@ -1305,7 +1305,7 @@ function panelDue(f, x){
     return {label: 'Follow up', day: follow, words, now: n != null && n <= 0};
   }
   if(['done', 'accepted'].includes(ws)) return {label: 'Due', day: null, words: 'Nothing due', now: false};
-  const day = nx.deadline || f.appeal_deadline;
+  const day = nx.deadline || f.next_deadline || f.appeal_deadline;
   if(!day) return {label: 'Due', day: null, words: 'No date', now: false};
   // an expired item: the day its last window closed, as its row says (rowDay), never our own earlier target. A longer window of the
   // payer's may still cover it (f.longer, states.longer_mark): the day that one would close beside it

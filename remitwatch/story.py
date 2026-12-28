@@ -3628,10 +3628,14 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         action, steps, needs, who = said["do"], list(said["steps"]), list(said["needs"]), said["who"]
         buttons += ["copy_instructions", "log_outcome", "let_go"]
     elif route == "contract" and sig == token_drug.SIGNAL:
-        # whose drug it was is the owner's to say; each claim it lists has its own last day, the item the last of them
+        # whose drug it was is the owner's to say; each claim it lists has its own last day, the item the last of them: the panel names
+        # the next one (28 Dec 2026: a dose had three days left, under "By" and a day ten months on)
         said = token_drug.step(f, t)
         action, steps, needs, who = said["do"], list(said["steps"]), list(said["needs"]), "Owner"
         buttons += ["copy_instructions"]
+        nearest = token_drug.next_day(f, t)
+        if nearest and nearest != str(deadline or "")[:10]:
+            deadline, basis = nearest, token_drug.next_basis(f, deadline, t)
     elif route == "contract":
         action = ("A contract or billing-policy question for the owner, not a claim to appeal: bring it to the payer's contract review with the "
                   "rates and volumes shown." if sig != "G2211_DENIED" else
@@ -6954,6 +6958,8 @@ def explain(conn: sqlite3.Connection, finding_id: str, *, ledger: Any = None, to
     # `action`, split at its first sentence end only, so nothing is said that the rules did not decide
     verdict["headline"], verdict["why"] = _headline(verdict.get("sentence"))
     nxt["headline"], nxt["why"] = _headline(nxt.get("action"))
+    if f.get("signal") == token_drug.SIGNAL:
+        st = dict(st, legal_deadline=S.row_legal(f))            # (dated by the next of its claims, never beside the last one's limit)
     return {"story": story, "verdict": verdict, "next_step": nxt, "state": {k: v for k, v in st.items() if k not in ("evidence", "trace")},
             "trace": _trace(f, st),
             "why_unpaid": why}
