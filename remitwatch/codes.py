@@ -1881,5 +1881,7 @@ def carc_text(code: str | None) -> str:
     return CARC.get(code or "", "")
 
 
-def rarc_text(code: str | None) -> str:
-    return RARC.get(code or "", "")
+def rarc_text(codes: str | None) -> str:
+    """The official meaning of a remark code, or of each one of a line's list ('M123,N822'): with the first one's alone a page said
+    "M123,N822 Missing ... name, strength, or dosage" and never that a modifier was missing."""
+    return "; ".join(RARC[c] for c in (x.strip() for x in (codes or "").split(",")) if c in RARC)

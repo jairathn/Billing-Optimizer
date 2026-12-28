@@ -520,12 +520,12 @@ def _story(f: dict, x: dict, secrets: tuple) -> dict:
 def _codes(page: dict, f: dict, secrets: tuple) -> dict:
     """The payer's reason and remark codes in the app's words: the item's own, then the claim's adjustments and remarks
     on its line or on the whole claim."""
-    from .codes import CARC, RARC
+    from .codes import CARC, RARC, rarc_text
     own_line = f.get("line_key")
     adj = [a for a in page.get("adjustments") or [] if not own_line or a.get("line_key") in (own_line, None) or a.get("level") == "claim"]
     rem = [r for r in page.get("remarks") or [] if not own_line or r.get("line_key") in (own_line, None) or r.get("level") == "claim"]
     out = {"reason": f.get("carc"), "reason_words": f.get("carc_text") or CARC.get(str(f.get("carc") or ""), "") or None,
-           "remark": f.get("rarc"), "remark_words": f.get("rarc_text") or RARC.get(str(f.get("rarc") or ""), "") or None,
+           "remark": f.get("rarc"), "remark_words": f.get("rarc_text") or rarc_text(f.get("rarc")) or None,
            "adjustments": [{"code": f"{a.get('group_code')}-{a.get('reason_code')}" if a.get("group_code") else a.get("reason_code"),
                             "words": a.get("text") or CARC.get(str(a.get("reason_code") or ""), "") or None, "dollars": _dollars(a.get("amount_cents")),
                             "level": a.get("level")} for a in adj[:12]],

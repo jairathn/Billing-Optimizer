@@ -1188,6 +1188,16 @@ def _later_own(a: Ans, arch: Archive, gm: tuple, on_pt: bool = False) -> list[An
             and (x.standing > 0 or (on_pt and _on_patient(x))) and _after(x, a) and _attribute(a, x, gm) == "own"]
 
 
+def _other_lesions(f: Mapping, a: Ans, x: Ans) -> bool:
+    """Whether a later answer is about lesions of its own, billed later for the same visit (a claim number, modifiers and a charge of its
+    own), and not about the units an item's line of several left out: as many as it billed, or as it left out, are the item's."""
+    if x.pcn == a.pcn or (x.charge or 0) == (a.charge or 0) or x.sig() == a.sig():
+        return False
+    ev = _ev(f)
+    n = ev.get("units_billed")
+    return bool(n) and x.billed_units not in (n, n - (ev.get("units_allowed") or 0))
+
+
 def _newer_listed(f: Mapping, a: Ans, later: Iterable[Ans], listed: Mapping[str, str], dropped: Iterable[str]) -> list[Ans]:
     """The payer's newer answers of the item's line that have a short payment item of their own: what is still missing is
     listed there, once. Never one whose item the save does not make (`dropped`: found past its due date), unless this item
@@ -1952,6 +1962,8 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
             continue
         gm = _groups(a)
         later = _later_own(a, arch, gm, on_pt)
+        if later:
+            later = [x for x in later if not _other_lesions(f, a, x)]
         if not later:
             continue
         expected = f.get("expected_cents") or 0
@@ -2563,6 +2575,8 @@ def second_payer_share(conn: sqlite3.Connection, items: Iterable[Mapping], *, ar
     for f, a in _line_items(items, arch, zero_paid=True):
         if a.status not in PRIMARY_STATUSES:
             continue
+        if _on_patient(a):
+            continue                    # it allowed the service and put it on the patient: this is the first payer's answer
         ans = arch.answers_of(a)
         gm = _groups(a)
         if any(x.status == REVERSAL_STATUS and (x.paid or 0) < 0 for x in ans):

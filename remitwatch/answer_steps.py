@@ -26,6 +26,7 @@ one kind each, and what each one asks for:
   own(f, fx, st, today)  {'kind', 'do', 'steps', 'needs', 'who', 'until', 'basis', 'packet', 'line'} or None: the item's own step.
                          `do` is the one instruction, `line` the same in one sentence for a row, the export and Ask
   asked(f)               what the remarks ask for, each in plain words ({'says', 'fix', 'codes'})
+  to_fix(f, fx)          everything the answer says is missing or wrong: the diagnosis, the modifier, and what asked() gives
   label(f), short_label(f), title(f, old)  what the refusal is, for the rows, the item and its stored title
 
 Nothing here decides an item's state, an outcome or a closure, or whether an item is listed: states.py does. story.py, appeals.py
@@ -75,6 +76,12 @@ WOUND_PREPARATION = frozenset({"15002", "15003", "15004", "15005"})
 KERATOSES = frozenset({"17000", "17003", "17004"})
 BENIGN_REMOVAL = re.compile(r"^(113\d\d|114[0-4]\d|1711[01])$")
 DRUG = re.compile(r"^[JQ]\d{4}$")
+# the Q codes that stand for no drug: the giving of chemotherapy, a smear, the setting up of an X-ray, the slides read in the practice (a KOH
+# slide), a telehealth room, casts and splints
+NO_DRUG = re.compile(r"^Q(0035|008[1345]|009[12]|011[1-5]|3014|3031|40[0-4]\d|405[01])$")
+# from this day Medicare pays most skin substitutes as supplies and takes neither JZ nor JW on them (its 2026 fee schedule rule, CMS-1832-F, and
+# its questions and answers on the two modifiers)
+SKIN_A_SUPPLY = "2026-01-01"
 # the giving of a drug (an injection, an infusion, a lesion injected): the drug itself is a code of its own
 INJECTION = re.compile(r"^(963[67]\d|964[0-4]\d|1190[01]|2055[0-3]|206[01]\d|9047[1-4])$")
 # an add-on (global days ZZZ) with no main code in codes.ADD_ON_PRIMARIES, and the codes of its own family it is done with
@@ -214,22 +221,113 @@ MODIFIER_WORDS = {"N822": "a modifier is missing", "N823": "a modifier is incomp
                   "N519": "the modifiers on it do not go together", "N793": "it has to be billed with the right modifier"}
 
 
+def lacks_jz(f: dict) -> bool:
+    """A drug billed with neither JZ (nothing of a single-dose vial was thrown away) nor JW (the part that was)."""
+    return bool(DRUG.match(_code(f))) and not NO_DRUG.match(_code(f)) and not _mods(f) & {"JZ", "JW"}
+
+
+def keep_waste(det: Any) -> int:
+    """After a run's rules: a refused line of a drug whose claim bills the part thrown away on a line of its own (JW) keeps that in its
+    evidence ('waste_line'), so that its row and its page say the same: this line then carries the units given, with no JZ."""
+    import json
+    n = 0
+    for f in det.findings.values():
+        if f.get("category") not in ("denial", "bundling") or not f.get("line_key") or not DRUG.match(_code(f)) or "JW" in _mods(f):
+            continue
+        beside = any(x["line_key"] != f["line_key"] and x.get("procedure_code") == f.get("procedure_code")
+                     and x.get("service_date") == f.get("service_date") and "JW" in (x.get("modifiers_list") or ())
+                     for x in det.lines_by_claim.get(f.get("claim_key"), ()))
+        ev = S._ev(f)
+        if beside != bool(ev.get("waste_line")):
+            f["evidence"] = json.dumps(dict({k: v for k, v in ev.items() if k != "waste_line"}, **({"waste_line": True} if beside else {})), default=str)
+        n += beside
+    return n
+
+
+def _unsaid(f: dict, usual: str) -> str:
+    return f"{_cap(_payer(f))} does not say which modifier. Compare the line with one of the same code it paid. The usual ones: {usual}."
+
+
+def _drug_modifier(f: dict) -> tuple[str, list[str]]:
+    """(the change, what to know about it) for a drug's line. Original Medicare wants one of the two on every drug from a single-dose vial or
+    package: JZ where nothing was thrown away (since July 1, 2023), JW on a line of its own for the part that was. A vial used for several
+    patients takes neither, another payer may ask for something else, and a skin substitute is a supply since 2026: there the step says to check."""
+    from .codes import is_skin_substitute_product
+    code, mods, payer = _code(f), _mods(f), _payer(f)
+    on = f" (billed with {', '.join(sorted(mods))})" if mods else ""
+    piece = is_skin_substitute_product(code)
+    if piece and str(f.get("service_date") or "")[:10] >= SKIN_A_SUPPLY:
+        return (f"add or correct the modifier on {code}{on}",
+                [_unsaid(f, "JC for a skin substitute used as a graft, JD for one that was not. Since January 1, 2026 Medicare pays most of them as "
+                            "supplies and takes neither JZ nor JW on those")])
+    if S._ev(f).get("waste_line") and "JW" not in mods:
+        # the claim bills the part thrown away already: this line is the units given, and says nothing of waste
+        why = f"the claim bills the part thrown away on its own line, {code}-JW, so this one, for the units given, carries neither JZ nor JW"
+        if "JZ" in mods:
+            return (f"take JZ off {code}: {why}", ["JZ says that nothing was thrown away, and JW that something was: a claim cannot say both. The "
+                                                    "note has to show both amounts."])
+        return (f"check the modifier on {code}: {why}",
+                [_unsaid(f, "JA for a drug given into a vein, JB under the skin, where the payer asks how it was given")])
+    if not lacks_jz(f):
+        return (f"add or correct the modifier on {code}{on}",
+                [_unsaid(f, "JZ where nothing of a single-dose vial was thrown away; JW on the line of the part that was, never both on one line; JA "
+                            "for a drug given into a vein, JB under the skin, where the payer asks how it was given")])
+    whole = "all of the piece was used" if piece else "the drug came from a single-dose vial"
+    check = "compare the line with one of the same code it paid, or ask it, before the claim goes again."
+    know = [("" if piece else "A prefilled syringe or a single-use package counts as a single-dose vial. ")
+            + "With a JW line, the first line carries only the units given, with no JZ, and the note has to show both amounts."
+            + ("" if piece else " A vial used for several patients takes neither JZ nor JW"
+               + (f": then {payer} misses another modifier, so {check}" if _medicare(f) else "."))]
+    if not _medicare(f):
+        know.append(f"Medicare asks for JZ or JW on these drugs. Another plan may ask for something else, and {payer} does not say which one it wants: {check}")
+    return f"add JZ to {code} if {whole} and none of it was thrown away, or bill the part thrown away on a line of its own as {code}-JW", know
+
+
+def _named_by_item(f: dict) -> tuple[str, list[str]] | None:
+    """(the change, what to know about it) where the item's own facts name the modifier, whatever the payer's remark says: a cut a modifier
+    undoes, two lines of one code on a claim, the patient's other surgeries, the one a paid line of the claim carries, and 25 in place of 57
+    beside small procedures only. story._corrected_change has the same reading of them. None where they name none."""
+    from . import appeals, followup, part_cut, twin_lines
+    own = (part_cut.fix_words(f) or (twin_lines.fix_words(f) if twin_lines.of(f) else "") or followup.visit_fix(f)
+           or (f"add {followup.sister_words(f)}" if followup.sister(f) else ""))
+    if own:
+        return _low(own), []
+    code, payer, named = _code(f), _payer(f), appeals.named_change(f) or {}
+    if named.get("replaces") == "57":
+        return (f"change modifier 57 to 25 on {code} when the note shows a separate evaluation: the same-day procedures "
+                f"({', '.join(named['same'])}) have a 0- or 10-day global period, so 57 does not apply", [])
+    if named.get("twin"):
+        return (f"add modifier 79 to {code}, as {named['twin']}-79 on the same claim, which {payer} paid, if the note shows it was unrelated to the "
+                "earlier surgery", [f"{appeals.OTHER_GLOBAL_NEXT} Part of that surgery's own care: let it go."])
+    paid = S.paid_as_billed(f)
+    if paid:
+        return (f"check the modifier on {code} against the note, and change it only if it was wrong",
+                [f"{_cap(payer)} paid {paid['n']} other line{'s' if paid['n'] != 1 else ''} refused this way as they were billed, the modifiers unchanged: "
+                 "the claim may have been right as it went out."])
+    return None
+
+
 def likely_modifier(f: dict, fx: dict | None) -> tuple[str, list[str]]:
     """(the change, what to know about it) for a line refused for a missing or wrong modifier: the likely modifier named where
-    the code itself says it (JZ or JW on a drug, Q7 to Q9 on foot care, 25 on a visit beside a procedure, 59 or XS on a
-    procedure beside another), and where it does not, the ones such a code takes and when."""
+    the item's own facts or the code itself say it (25 in place of 57 beside small procedures, JZ or JW on a drug, Q7 to Q9 on foot
+    care, 25 on a visit beside a procedure, 59 or XS on a procedure beside another), and where they do not, the ones such a code takes
+    and when."""
     from . import surgery_days
     from .codes import EM_CODES, GLOBAL_DAYS
-    code, mods, payer = _code(f), _mods(f), _payer(f)
+    code, mods = _code(f), _mods(f)
     beside = [c for c in _other_codes(f, fx) if c in GLOBAL_DAYS and c not in EM_CODES]
+    named = _named_by_item(f)
+    if named:
+        return named
     called = surgery_days.modifier_for(f, fx)
     if called:
         # the day's own surgeries and the earlier ones whose follow-up period covers it, on this bill or another one
         return called["change"], [called["else"]]
-    if DRUG.match(code) and not mods & {"JZ", "JW"}:
-        return (f"add JZ to {code} if the drug came from a single-dose vial and none of it was thrown away",
-                [f"Some of it was thrown away: bill that part on a line of its own as {code}-JW, and no JZ on the first line. A vial used for several "
-                 "patients takes neither."])
+    if DRUG.match(code) and not NO_DRUG.match(code):
+        return _drug_modifier(f)
+    if REPAIRS.match(code) and "79" in mods and f.get("signal") == "DENIED_CODING":
+        return (f"check modifier 79 on {code}: a repair or closure of the same wound in the post-op period takes 58, an unrelated one keeps 79",
+                ["A complication of the same surgery is in its payment: let it go."])
     if LIMB_EXCISION.match(code) and not mods & {"LT", "RT", "50"}:
         # (the read of 24 Dec 2026: 59 was asked for on three excisions that went out with no side)
         return (f"add RT or LT to {code}, for the side the note records",
@@ -251,19 +349,31 @@ def likely_modifier(f: dict, fx: dict | None) -> tuple[str, list[str]]:
              "26 for the reading alone, TC for the slide alone, 59 for a second specimen" if PATHOLOGY.match(code) else
              "59 or XS for another lesion or site the same day; 79 for a problem unrelated to an earlier surgery, 58 for a step planned at it; LT, RT or the "
              "finger or toe where the code asks for a side")
-    return (f"add or correct the modifier on {code}{on}",
-            [f"{_cap(payer)} does not say which. Compare the line with one of the same code it paid. The usual ones: {usual}."])
+    return f"add or correct the modifier on {code}{on}", [_unsaid(f, usual)]
 
 
-def modifier_says(f: dict) -> str:
+def wants_its_own(f: dict) -> bool:
+    """A code that takes a modifier of its own and went out without it: JZ or JW on a drug, the side of an arm's or a leg's excision, Q7 to Q9
+    on foot care. Where the payer says one is missing, it is that one, before 59 or XS for a separate service."""
+    code, mods = _code(f), _mods(f)
+    return lacks_jz(f) or bool(LIMB_EXCISION.match(code) and not mods & {"LT", "RT", "50"} or FOOT_CARE.match(code) and not mods & {"Q7", "Q8", "Q9"})
+
+
+def names_a_modifier(f: dict) -> bool:
+    """The payer's answer says a modifier is missing or wrong: by a remark of MODIFIER_WORDS, or by reason 4 (the code does not go with the
+    modifier) on a drug that carries neither JZ nor JW."""
+    return bool(remarks(f) & set(MODIFIER_WORDS)) or _carc(f) == "4" and lacks_jz(f)
+
+
+def _modifier_asked(f: dict, fx: dict | None) -> dict | None:
+    """The modifier the payer says is missing or wrong, as asked() gives what the other remarks ask for; None where it says nothing of one."""
+    if not names_a_modifier(f):
+        return None
     got = sorted(remarks(f) & set(MODIFIER_WORDS))
-    return (f"{_payer(f)} says {' and '.join(MODIFIER_WORDS[c] for c in got) or 'the modifier does not go with the code'} "
-            f"({', '.join(got) or _carc(f)})")
-
-
-def modifier_words(f: dict, fx: dict | None) -> str:
-    """The change in one sentence with what the payer said, where a longer step quotes it (a dispute that carries it)."""
-    return f"{_cap(likely_modifier(f, fx)[0])}: {modifier_says(f)}"
+    change, know = likely_modifier(f, fx)
+    grp = _group(f, fx)
+    return {"key": "modifier", "codes": got or [f"{grp}-4" if grp else "4"], "fix": change, "know": know,
+            "says": " and ".join(MODIFIER_WORDS[c] for c in got) or "the modifier does not go with the code"}
 
 
 def biopsy_proof(f: dict, fx: dict | None, more: str = "") -> tuple[list[str], str]:
@@ -405,21 +515,92 @@ def asked(f: dict) -> list[dict]:
     return out
 
 
+def to_fix(f: dict, fx: dict | None = None) -> list[dict]:
+    """Everything the payer's answer says is missing or wrong on the claim, in the order to put it right: the diagnosis, the modifier, then what
+    the other remarks ask for, each as asked() gives it, with what there is to know about it ('know'). Every step that corrects a claim reads it
+    here, so no remark drops out because another one stands beside it (25 Dec 2026: Medicare returned a drug for its missing modifier and its
+    missing name, and the step said the name alone, so the same claim would have come back)."""
+    out, dx = [], diagnosis_remarks(f)
+    if dx or _carc(f) == "11":
+        grp = _group(f, fx)
+        out.append({"key": "diagnosis", "codes": dx or [f"{grp}-11" if grp else "11"], "know": [],
+                    "says": " and ".join(DIAGNOSIS_WORDS[c] for c in dx) or "the diagnosis does not go with the procedure",
+                    "fix": f"correct the diagnosis for {_code(f)} from the visit note"})
+    mod = _modifier_asked(f, fx)
+    if mod:
+        out.append(mod)
+    for x in asked(f):
+        if mod and x["codes"] == ["M123"]:
+            # the drug's name is the second thing to look at: Medicare names it beside the modifier on lines whose name was there
+            out.append(dict(x, know=[], fix="check the drug's name, strength and dose on that line too"))
+        else:
+            out.append(dict(x, know=[f"{_cap(x['fix'])}."] if x["key"] == "patient_answers" else [_HOW[x["key"]]] if x["key"] in _HOW else []))
+    return out
+
+
+def also_waits(f: dict) -> str:
+    """What the patient has to do first, where the plan waits for their own answer as well as for a change to the claim: the claim sent again
+    before they answer is refused again. '' where it waits for nothing of theirs, or for that alone (waits_for_patient)."""
+    got = next((x for x in asked(f) if x["key"] == "patient_answers"), None)
+    return f"{_cap(got['fix'])}." if got and not waits_for_patient(f) else ""
+
+
+def _change(items: list[dict]) -> str:
+    """The changes themselves, in the order to make them. (What only the patient can answer changes nothing on the claim.)"""
+    return "; ".join(x["fix"] for x in items if x["key"] != "patient_answers")
+
+
+def _all_said(items: list[dict]) -> str:
+    return "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in items)
+
+
+def _coded(items: list[dict]) -> bool:
+    """A coder reads the note for the change: a diagnosis or a modifier."""
+    return any(x["key"] in ("diagnosis", "modifier") for x in items)
+
+
+def _note_for(f: dict, items: list[dict]) -> list[str]:
+    """The note a modifier is read from, with what a drug's note has to show."""
+    if not any(x["key"] == "modifier" for x in items):
+        return []
+    return [f"the note of {day(f.get('service_date'))}"
+            + (", with how much of the drug was given and how much was thrown away" if DRUG.match(_code(f)) and not NO_DRUG.match(_code(f)) else "")]
+
+
+def change_words(f: dict, fx: dict | None = None) -> str:
+    """What to change on the claim, where its remarks name it, else '': for the packet, and for a dispute that asks for the change."""
+    return _change(to_fix(f, fx))
+
+
 def waits_for_patient(f: dict) -> bool:
     """The payer waits for the patient's own answer, and nothing on the claim is asked for but the other insurance they are asked about
     (the comparison of 24 Dec 2026: MA92 beside N179 and N197 read as "put the other plan on the claim", which only the patient knows)."""
-    return "patient_answers" in (keys := {x["key"] for x in asked(f)}) and keys <= {"patient_answers", "insurance"}
+    return "patient_answers" in (keys := {x["key"] for x in asked(f)}) and keys <= {"patient_answers", "insurance"} and not names_a_modifier(f)
 
 
-def fix_words(f: dict) -> str | None:
+def fix_words(f: dict, fx: dict | None = None) -> str | None:
     """The change the remarks ask for, as an instruction with what the payer said: 'Put the referring provider's full name
     and own NPI on the claim ...: Medicare KY says the referring provider's name is missing or not valid (N285)'."""
-    got = asked(f)
-    if not got:
+    got = to_fix(f, fx)
+    return f"{_cap('; '.join(x['fix'] for x in got))}: {_payer(f)} says {_all_said(got)}" if got else None
+
+
+# words that already have a biller put a modifier on the line or change the one it has
+_MODIFIER_TOLD = re.compile(r"\bmodifiers? (?:\d\d|[A-Z][A-Z0-9])\b|\b(?:[Aa]dd(?:s|ing)?|[Cc]orrect|[Cc]hang(?:e|ing)|[Aa]ppend|[Rr]eplace)\b[^.;:]{0,40}\bmodifier"
+                            r"|\b[Aa]dd (?:RT|LT|JZ|Q7|\d\d)\b")
+
+
+def modifier_too(f: dict, fx: dict | None, said: str) -> str | None:
+    """The modifier the payer names beside another reason (a service refused as given too often, not covered, not authorized), where the words
+    said of the item have nobody look at one: what it says and the likely change, for its page and its row alike. None where they do."""
+    if not remarks(f) & set(MODIFIER_WORDS) or S.paid_as_billed(f):
+        return None                     # (a line the payer pays as it was billed is disputed as billed: no modifier of it changes)
+    if _mods(f) & SEPARATE_MODIFIERS:
+        said = said.replace("add 59 or XS", "")         # (a label's words for a line that went out without one)
+    if _MODIFIER_TOLD.search(said):
         return None
-    fixes = "; ".join(x["fix"] for x in got)
-    says = "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in got)
-    return f"{_cap(fixes)}: {_payer(f)} says {says}"
+    x = _modifier_asked(f, fx)
+    return f"{_cap(_payer(f))} also says {_all_said([x])}. Before anything goes out, {x['fix']}."
 
 
 # ----------------------------------------------------------------------------------- how a correction goes, and until when
@@ -925,7 +1106,8 @@ def left_off_59(f: dict, fx: dict | None) -> dict | None:
     """A line refused as part of another one that went out without the modifier that says it was separate, where a corrected
     claim (Original Medicare: a reopening) adds it before any appeal: {'main'} for an add-on whose own main code went out
     with 59 or an X modifier on the same claim (17000-59 paid, 17003 refused), {'medicare': True} for a line Original Medicare
-    bundled under its code-pair rules (CO-236 or CO-97) billed with no such modifier."""
+    bundled under its code-pair rules (CO-236 or CO-97) billed with no such modifier, {'named': True} for one whose payer says itself that a
+    modifier is missing (N822)."""
     from . import appeals
     from .codes import ADD_ON_PRIMARIES
     from .codes import is_radiation_code
@@ -951,6 +1133,8 @@ def left_off_59(f: dict, fx: dict | None) -> dict | None:
         return {"medicare": True, "mod": "59"}
     if _medicare(f) and mains and _carc(f) in ("236", "97", "234"):
         return {"medicare": True, "mod": "59"}
+    if remarks(f) & {"N822", "M78", "N793"}:
+        return {"named": True, "mod": "59"}     # any payer that says so itself: the modifier goes on before an appeal argues without it
     return None
 
 
@@ -1049,8 +1233,10 @@ def kind(f: dict, fx: dict | None = None) -> str | None:
         return "units"
     if c in surgery_days.ONE_TOO_MANY and sig == "DENIED_FREQUENCY":
         return "repeat"
-    if c == "4" and DRUG.match(_code(f)) and not _mods(f) & {"JZ", "JW"}:
+    if c == "4" and lacks_jz(f):
         return "modifier"
+    if (sig == "DENIED_OTHER" or c == "A1" or wants_its_own(f)) and names_a_modifier(f):
+        return "modifier"                       # (A1 says only that a remark says why; a drug bundled with N822 lacks JZ or JW, never 59)
     if FOOT_CARE.match(_code(f)) and c in ("96", "50", "204", "272"):
         return "foot_care"
     if c == "45":
@@ -1062,7 +1248,7 @@ def kind(f: dict, fx: dict | None = None) -> str | None:
     if sig == "DENIED_OTHER" and r & {"M20", "M51", "N56"}:
         return "missing"
     if f.get("actionable") == "correct_and_resubmit":
-        if sig == "DENIED_MISSING_MODIFIER":
+        if sig == "DENIED_MISSING_MODIFIER" or sig == "DENIED_CODING" and names_a_modifier(f):
             # (57 beside minor procedures only, the 79 a paid line carries, and a line this payer pays as billed have words of
             # their own: story._corrected_change, appeals.as_billed)
             from . import appeals
@@ -1100,15 +1286,22 @@ LABELS = {
 }
 
 
+def _labelled(f: dict) -> tuple[str, str] | None:
+    k = kind(f) if f.get("signal") != "EMA_DENIED" else None      # (that no remittance is on file is what its own label says)
+    if k == "modifier" and f.get("signal") in ("DENIED_OTHER", "DENIED_MEDICAL_NECESSITY"):
+        # (reason A1 or another that says nothing itself: "not medically necessary" is not what the payer said)
+        from .insights import SHORT_LABELS, SIGNAL_LABELS
+        return SIGNAL_LABELS["DENIED_MISSING_MODIFIER"][0], SHORT_LABELS["DENIED_MISSING_MODIFIER"]
+    return LABELS.get(k or "")
+
+
 def label(f: dict) -> str | None:
     """What the refusal is, in the words of the item's title and the lists, where its signal's own label is wrong for it."""
-    k = kind(f) if f.get("signal") != "EMA_DENIED" else None      # (that no remittance is on file is what its own label says)
-    return LABELS[k][0] if k in LABELS else None
+    return (_labelled(f) or (None,))[0]
 
 
 def short_label(f: dict) -> str | None:
-    k = kind(f) if f.get("signal") != "EMA_DENIED" else None
-    return LABELS[k][1] if k in LABELS else None
+    return (_labelled(f) or (None, None))[1]
 
 
 # a denial EMA posted, with no remittance on file: what its reason says, where the class of the reason says another thing
@@ -1351,13 +1544,16 @@ def _diagnosis(f: dict, fx: dict | None, t: str) -> dict:
     if fits:
         steps.append(f"The remark N657 asks for the code that fits the service: compare what the note says was done with {code}, and change the code "
                      "if another one fits it better.")
-    steps += cor["steps"]
+    rest = [x for x in to_fix(f, fx) if x["key"] != "diagnosis"]
+    more = _change(rest)
+    then = f"; {more}, then" if more else " and"
+    steps += [w for x in rest for w in x["know"]] + cor["steps"]
     dis = dispute_day(f, fx, t)
     if dis and cor["way"] in ("corrected", "reopening", "check"):
         steps.append(f"If the diagnosis on the claim was already right, do not send the same claim again: {dispute_words(f)} with the note by {day(dis)}.")
-    return {"do": f"Correct the diagnosis for {code}{' (or the code itself)' if fits else ''} and {cor['clause']}: {payer} says {says} "
-                  f"{_named(f, fx, *got, *(['N657'] if fits else []))}.",
-            "line": f"Correct the diagnosis from the visit note and {cor['clause']}.",
+    return {"do": f"Correct the diagnosis for {code}{' (or the code itself)' if fits else ''}{then} {cor['clause']}: {payer} says {says} "
+                  f"{_named(f, fx, *got, *(['N657'] if fits else []))}{'; ' + _all_said(rest) if rest else ''}.",
+            "line": f"Correct the diagnosis from the visit note{then} {cor['clause']}.",
             "steps": steps, "needs": [f"the visit note of {svc}"], "who": "Coder, then the biller", "until": cor["until"], "packet": cor["way"] == "dispute"}
 
 
@@ -1412,17 +1608,11 @@ def _returned(f: dict, fx: dict | None, t: str) -> dict:
     now = first_now(f, fx)
     to = now["payer"] if now else None
     by = " inside its own filing limit" if now and now["kind"] != "medicare" else f" by {day(until)}" if until else ""
-    got = diagnosis_remarks(f)
-    if got:
-        fix = f"correct the diagnosis for {_code(f)} from the visit note"
-        says = " and ".join(DIAGNOSIS_WORDS[c] for c in got) + f" ({', '.join(got)})"
-    else:
-        items = asked(f)
+    items = to_fix(f, fx)
+    fix, says = "; ".join(x["fix"] for x in items), _all_said(items)
+    if not fix and fx is not None and f.get("signal") in ("DENIED_CODING", "DENIED_MISSING_MODIFIER", "EM_BUNDLED_NO_MODIFIER"):
         from .story import _corrected_change
-        fix = "; ".join(x["fix"] for x in items)
-        says = "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in items)
-        if not fix and fx is not None and f.get("signal") in ("DENIED_CODING", "DENIED_MISSING_MODIFIER", "EM_BUNDLED_NO_MODIFIER"):
-            fix = _low(_corrected_change(f, fx, tail=False))
+        fix = _low(_corrected_change(f, fx, tail=False))
     hosp = _carc(f) == "B9" and "GW" not in _mods(f)
     if hosp:
         fix = f"add modifier GW to {_code(f)} if the visit had nothing to do with the terminal illness" + (f"; {fix}" if fix else "")
@@ -1436,13 +1626,14 @@ def _returned(f: dict, fx: dict | None, t: str) -> dict:
     again = again_words(f, fx)
     if again:
         steps.append(f"{again.replace('refused it', 'returned it')}: the new claim has to change what it names, or it comes back again.")
+    steps += [w for x in items if x["key"] == "modifier" for w in x["know"]]
     steps.append("Send it from EMA through the clearinghouse as a new claim (frequency 1) and keep the acceptance report. "
                  + ("Each Medicare contractor takes only its own states' claims, by where the service was done." if placed else
                     "Medicare made no decision on this claim, so nothing can be appealed or reopened, and it takes no corrected claims."))
     return {"do": f"{head}. {why}.",
             "line": f"{_cap(fix)}, then send Medicare a new claim within a year of the service: it returned this one without a decision (MA130)."
                     if fix else None,
-            "steps": steps, "needs": [], "who": "Coder, then the biller" if got else "Biller", "until": until,
+            "steps": steps, "needs": _note_for(f, items), "who": "Coder, then the biller" if _coded(items) else "Biller", "until": until,
             "basis": "Original Medicare takes a claim for one calendar year from the day of service (42 CFR 424.44)", "packet": False}
 
 
@@ -1818,7 +2009,8 @@ def _left_off(f: dict, fx: dict | None, t: str) -> dict:
         when = ""
     else:
         add = "59 or XS"
-        why = "it went out with no modifier saying it was separate from the day's other services"
+        why = "it went out with no modifier saying it was separate from the day's other services" + (
+            f", and {payer} says {_all_said([_modifier_asked(f, fx)])}" if names_a_modifier(f) else "")
         when = " if the note shows another lesion, site or specimen than the day's other services"
     how = (f"ask {payer} for a reopening to add modifier {add} to {code}" if cor["way"] == "reopening" else
            f"add modifier {add} to {code} and {cor['clause']}")
@@ -1836,15 +2028,19 @@ def _left_off(f: dict, fx: dict | None, t: str) -> dict:
 
 
 def _missing(f: dict, fx: dict | None, t: str) -> dict:
-    """What the remarks say was missing or wrong, put right and sent the way this payer takes it (point 3 of the read)."""
-    payer, items = _payer(f), asked(f)
+    """What the remarks say was missing or wrong, a modifier too, put right and sent the way this payer takes it (point 3 of the read)."""
+    payer, items = _payer(f), to_fix(f, fx)
+    if not items:
+        # (refused for its modifier by a reason and remarks this module has no words for)
+        change, know = likely_modifier(f, fx)
+        items = [{"key": "modifier", "codes": [_carc(f)], "says": "the modifier does not go with the code", "fix": change, "know": know}]
     cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
     if "N704" in remarks(f) and not _medicare(f):
         # (the payer's own words: no appeal of this answer, a corrected claim may go)
         cor = {"way": "corrected", "clause": "send a corrected claim", "until": cor["until"], "steps": [
             f"Send it from EMA as a corrected claim: frequency 7, with {_poss(payer)} own claim number for the one it refused, every other line unchanged. Ask it first "
             "until when it takes one: it says this answer takes no appeal, only a corrected claim (N704)."]}
-    says = "; ".join(f"{x['says']} ({', '.join(x['codes'])})" for x in items)
+    says = _all_said(items)
     if waits_for_patient(f):
         # only the patient can answer it: no claim is corrected
         fix = _cap(next(x["fix"] for x in items if x["key"] == "patient_answers"))
@@ -1854,25 +2050,17 @@ def _missing(f: dict, fx: dict | None, t: str) -> dict:
                           "They do not answer: " + ("bill the patient, the remittance puts the amount on them (PR)." if _group(f, fx) == "PR" else
                                                     "bill them only where the remittance puts the amount on the patient.")],
                 "needs": [], "who": "Biller", "until": dis, "packet": False}
-    fix = _cap("; ".join(x["fix"] for x in items if x["key"] != "patient_answers"))
-    steps = [_HOW[x["key"]] for x in items if x["key"] in _HOW] + cor["steps"]
+    fix = _cap(_change(items))
+    steps = [w for x in items for w in x["know"]] + cor["steps"]
     if "N704" in remarks(f):
         steps.append("The claim was right as it went out: ask the payer by phone or on its portal what it found wrong. A letter of appeal changes nothing here.")
+    elif dis and cor["way"] in ("corrected", "reopening") and {x["key"] for x in items} == {"modifier"}:
+        steps.append(f"The note supports the line as it was billed: do not send the same claim again, {dispute_words(f)} with the note by {day(dis)}.")
     elif dis and cor["way"] in ("corrected", "reopening"):
         steps.append(f"If the claim already carried it as it should, do not send the same claim again: {dispute_words(f)} by {day(dis)}, with a copy "
                      "of the claim that shows it.")
     return {"do": f"{fix}, then {cor['clause']}. {payer} says {says}.", "line": f"{fix}, then {cor['clause']}.",
-            "steps": steps, "needs": [], "who": "Biller", "until": cor["until"], "packet": cor["way"] == "dispute"}
-
-
-def _modifier(f: dict, fx: dict | None, t: str) -> dict:
-    change, know = likely_modifier(f, fx)
-    cor, dis = correction(f, fx, t), dispute_day(f, fx, t)
-    steps = know + cor["steps"]
-    if dis and cor["way"] in ("corrected", "reopening"):
-        steps.append(f"The note supports the line as it was billed: do not send the same claim again, {dispute_words(f)} with the note by {day(dis)}.")
-    return {"do": f"{_cap(change)}, then {cor['clause']}. {modifier_says(f)}.", "line": f"{_cap(change)}, then {cor['clause']}.",
-            "steps": steps, "needs": [f"the note of {day(f.get('service_date'))}"], "who": "Coder, then the biller", "until": cor["until"],
+            "steps": steps, "needs": _note_for(f, items), "who": "Coder, then the biller" if _coded(items) else "Biller", "until": cor["until"],
             "packet": cor["way"] == "dispute"}
 
 
@@ -2537,7 +2725,7 @@ _STEPS = {"visit_auth": _visit_auth, "course": _course, "repeat": _repeat, "enro
           "whole_back": _whole_back, "main": _main,
           "foot_care": _foot_care, "visit_folded": _visit_folded, "late": _late, "unpriced": _unpriced, "counted": _counted_elsewhere,
           "level": _level, "visit_level": _visit_level, "level_of_care": _level_of_care, "unnamed_drug": _unnamed_drug, "network": _network,
-          "modifier": _modifier, "missing": _missing, "units": _units,
+          "modifier": _missing, "missing": _missing, "units": _units,
           "unrelated": _unrelated, "taken_back": _taken_back, "returned": _returned, "wrong_payer": _wrong_payer, "no_coverage": _no_coverage,
           "not_member": _not_member, "hospice": _hospice, "not_approved": _not_approved, "unsupported": _unsupported, "diagnosis": _diagnosis, "policy": _policy, "place": _place, "document": _document,
           "left_off": _left_off}
@@ -2585,7 +2773,8 @@ def own(f: dict, fx: dict | None = None, today: str | None = None) -> dict | Non
 def one_line(f: dict, today: str | None = None) -> str | None:
     """The step in a sentence or two, for a row, the export, Ask and the item's box, from the item alone."""
     got = own(f, None, today)
-    return got.get("line") if got else None
+    line = got.get("line") if got else None
+    return " ".join(x for x in (line, also_waits(f)) if x) if line and kind(f) in CORRECTED_KINDS | {"returned"} else line
 
 
 def _correction_day(cor: dict) -> str:
@@ -2594,6 +2783,15 @@ def _correction_day(cor: dict) -> str:
     if _ends_first(cor["own_until"], cor["until"]):
         return f" If the {'reopening' if again else 'corrected claim'} is refused, {'an appeal' if again else 'a dispute'} has to go in by {day(cor['until'])}."
     return f" A {'reopening can be asked for until' if again else 'corrected claim can go until about'} {day(cor['until'])}."
+
+
+def corrected_first(f: dict, fx: dict | None, t: str) -> dict | None:
+    """The correction (correction()) an item's own step makes before anything is appealed, where its route is an appeal: a modifier the claim
+    went out without, an entry the payer says is missing. None where the step disputes at once."""
+    if (k := kind(f, fx)) != "unrelated" and k not in AROUND and k not in CORRECTED_KINDS:
+        return None
+    cor = correction(f, fx, t)
+    return cor if cor["way"] in ("reopening", "corrected") and cor["until"] and (own(f, fx, t) or {}).get("until") == cor["until"] else None
 
 
 def window_words(f: dict, fx: dict | None, today: str, route: str) -> str | None:
@@ -2625,11 +2823,11 @@ def window_words(f: dict, fx: dict | None, today: str, route: str) -> str | None
     if k == "document":
         got = own(f, fx, t) or {}
         return f" The document can still go until {day(got['until'])}." if got.get("until") else None
-    if k == "unrelated" or k in AROUND and route in ("appeal", "decide"):
+    if k == "unrelated" or (k in AROUND or k in CORRECTED_KINDS) and route in ("appeal", "decide"):
         # the step adds a modifier first: the day of that request, never the appeal's alone. A step that disputes at once, because every
         # modifier went out on the claim, is dated by the dispute (the second read of 24 Dec 2026: 38 pages named the other day)
-        cor = correction(f, fx, t)
-        if cor["way"] in ("reopening", "corrected") and cor["until"] and (own(f, fx, t) or {}).get("until") == cor["until"]:
+        cor = corrected_first(f, fx, t)
+        if cor:
             return _correction_day(cor)
         if k == "unrelated":
             dis = dispute_day(f, fx, t)

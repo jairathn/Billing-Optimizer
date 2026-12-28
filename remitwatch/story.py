@@ -1701,11 +1701,15 @@ def _share_kinds(share: dict) -> str:
     return " and ".join(k for k in ("deductible", "coinsurance", "copay") if share.get(k)) or "share"
 
 
-def _on_patient_words(f: dict, grp: str) -> str:
-    """The step that says where the gap of a line on the patient goes once the payer reprocesses it."""
-    return (f"It allowed {usd(f.get('allowed_cents'))} and put all of it on the patient's {_share_kinds(_on_patient(f) or {})}, paying $0. "
-            f"Reprocessed at the rate, the {usd(f.get('shortfall_cents'))} difference is owed by the patient or by {grp}, as the new "
-            "answer says; EMA bills the patient's part once that answer is posted.")
+def _on_patient_words(f: dict, grp: str, fx: dict | None = None) -> str:
+    """The step that says where the gap of a line on the patient goes once the payer reprocesses it. Where the patient's Medicaid plan
+    has answered after it, never to the patient: a Medicaid plan's member owes nothing of what the first payer leaves."""
+    lead = (f"It allowed {usd(f.get('allowed_cents'))} and put all of it on the patient's {_share_kinds(_on_patient(f) or {})}, paying $0. "
+            f"Reprocessed at the rate, the {usd(f.get('shortfall_cents'))} difference is owed by ")
+    plan = next((S.row_group(x)[0] for x in S.standing_rows((fx or {}).get("r835", {}).get("rows") or []) if S.row_group(x)[1] == "medicaid"), None)
+    if plan:
+        return lead + f"{grp} or by {plan}, the patient's second plan, as the new answers say. The patient is a Medicaid member: send them no bill for it."
+    return lead + f"the patient or by {grp}, as the new answer says; EMA bills the patient's part once that answer is posted."
 
 
 def _takes_the_cut(code: Any) -> bool:
@@ -2269,14 +2273,14 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
         head = part_cut.head(f, usd, _refs(ns)) + (f" All of what was allowed is on the patient's {_share_kinds(share)}." if share else "")
     elif share and not S.units_short(f) and not S.physician_ask(f):
         head = (f"Allowed below its rate{on_them}: {grp} allowed {usd(f.get('allowed_cents'))} "
-                f"for {code} against its usual {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} {less}")
+                f"for {code} against {S.whose_price(f)} {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} {less}")
     elif f.get("category") == "downcoding" and billed and billed != code:
         head = (f"Paid at a lower level: billed {billed}, paid as {code} ({usd(f.get('paid_cents'))}) {_refs(ns)}, "
                 f"{usd(f.get('shortfall_cents'))} less than {billed} brings.")
     elif S.units_short(f):
         # a line of several units: how many of them were allowed, and the price of one (never "17003 against its usual $60.00")
         u, most = S.units_short(f), S.units_most(f)
-        usual = (f"against its usual {usd(f.get('expected_cents'))} ({usd(u['price'])} a unit{', up to the charge' if u['capped'] else ''}) "
+        usual = (f"against {S.whose_price(f)} {usd(f.get('expected_cents'))} ({usd(u['price'])} a unit{', up to the charge' if u['capped'] else ''}) "
                  f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} {'still due after another payment.' if u['rest'] else less}")
         lead = f"Allowed below its rate{on_them}" if share else "Paid short"
         head = (f"{lead}: {grp} priced the {u['billed']} units of {code} billed as {u['held']}, {usd(f.get('allowed_cents'))} {usual}" if u["held"] else
@@ -2289,7 +2293,7 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
                 f"for {code}, and pays a physician {usd(f.get('expected_cents'))} {_refs(ns)}, {usd(f.get('shortfall_cents'))} {less} "
                 "Its remittance names no clinician; the claim as sent names a physician.")
     else:
-        head = (f"Paid short: {grp} allowed {usd(f.get('allowed_cents'))} for {code} against its usual {usd(f.get('expected_cents'))} "
+        head = (f"Paid short: {grp} allowed {usd(f.get('allowed_cents'))} for {code} against {S.whose_price(f)} {usd(f.get('expected_cents'))} "
                 f"{_refs(ns)}, {usd(f.get('shortfall_cents'))} less.")
     why = plan_price.why_short(S._ev(f), usd, day)          # (a default share of the charge, or a facility's price in the office)
     head += f" {why}" if why else ""
@@ -2672,8 +2676,10 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
         return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
                 f"closed, and a corrected claim can change only the claim. If the note shows the modifier on {code} was wrong, correct "
                 f"it{tail_}; if it was right, let it go")
+    if answer_steps.names_a_modifier(f) and sig in ("DENIED_MISSING_MODIFIER", "DENIED_CODING"):
+        return f"{answer_steps.fix_words(f, fx)}{tail_}"
     if sig == "DENIED_MISSING_MODIFIER":
-        return f"{answer_steps.modifier_words(f, fx)}{tail_}"
+        return f"{answer_steps._cap(answer_steps.likely_modifier(f, fx)[0])}{tail_}"
     if sig == "DENIED_CODING":
         if str(f.get("carc")) == "5" or "M77" in rarcs:
             return f"Fix the place of service on the claim of {code} (compare it with a claim of the same code this payer paid){tail_}"
@@ -2690,8 +2696,8 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
         if rarcs & _RECORDS_RARCS or str(f.get("carc")) in ("252", "226"):
             return f"Send the records the remark asks for ({_rarc_words(f.get('rarc'))}) with the claim of {code}"
         # what the remark asks for, in plain words: nobody should have to look a code up (answer_steps.asked)
-        if answer_steps.fix_words(f):
-            return f"{answer_steps.fix_words(f)}{tail_}"
+        if answer_steps.fix_words(f, fx):
+            return f"{answer_steps.fix_words(f, fx)}{tail_}"
         return f"Supply what the remark asks for ({_rarc_words(f.get('rarc')) or 'see the remittance'}){tail_}"
     # an appeal's denial a corrected claim can also fix (detect.CORRECTABLE_APPEAL_SIGNALS), worked by a corrected claim once only
     # its payer's corrected-claim limit is open (states.legal_route): only what the claim can change, else let it go
@@ -2792,6 +2798,8 @@ def _fix_words(f: dict, fx: dict) -> str:
     sig = f.get("signal") or ""
     rw = _rarc_words(f.get("rarc"))
     named = f", {rw}" if rw else ""
+    if sig in ("DENIED_MISSING_MODIFIER", "DENIED_CODING", "DENIED_MISSING_INFO") and answer_steps.names_a_modifier(f):
+        return answer_steps.change_words(f, fx)
     return {"DENIED_MISSING_MODIFIER": f"the modifier the remark names{named}",
             "DENIED_CODING": f"the code or modifier the reason names, {_reason_words(fx)}",
             "DENIED_MISSING_INFO": f"what the remark asks for{named}",
@@ -3166,7 +3174,9 @@ def _own_posting_steps(ev: dict, cents: Any) -> list[str]:
 
 
 def _recovery_step(f: dict, rec: dict) -> str | None:
-    """The payer's record for the item's pattern, as a step: ask to reprocess like the ones it paid, or stop and fix the cause."""
+    """The payer's record for the item's pattern, as a step: ask to reprocess like the ones it paid, or stop and fix the cause. That it
+    paid none is said only of items it was asked about again (states.was_asked), ten or more, where it agreed to none of them: of items
+    nobody worked, it says nothing."""
     if not rec or rec.get("rate") is None:
         return None
     grp = f.get("payer_group") or "the payer"
@@ -3174,18 +3184,19 @@ def _recovery_step(f: dict, rec: dict) -> str | None:
     code = f.get("procedure_code") or "whole claims"
     what = (f"{code}, " + ("paid short" if f.get("category") == "underpayment" else "paid at a lower level")
             if short and not f.get("carc") else f"{code} with {f.get('carc') or f.get('signal')}")
-    if rec["paid"] == 0 and rec["n"] >= 10 and short:
-        return (f"{grp} has paid none of {rec['n']} earlier items like this ({what}): unless this one differs, it is unlikely to change "
-                "the amount.")
+    asked = 0 if rec.get("agreed") else int(rec.get("asked") or 0)
+    if rec["paid"] == 0 and asked >= 10 and short:
+        return (f"{grp} was asked again about {asked} earlier items like this ({what}) and has paid none: unless this one differs, it is "
+                "unlikely to change the amount.")
     if rec["paid"] >= 2 and rec["rate"] >= 0.3:
         if f.get("payer_kind") == "medicare":
             return (f"{grp} later paid {rec['paid']} of {rec['n']} earlier items like this ({what}): the odds are good, so file it now, "
                     "and file the others still open the same way.")
         return (f"{grp} later paid {rec['paid']} of {rec['n']} earlier items like this ({what}): ask it to reprocess this one the same way, "
                 "and list the others still open in the same request.")
-    if rec["paid"] == 0 and rec["n"] >= 10:
-        return (f"{grp} has paid none of {rec['n']} earlier items like this ({what}): unless this one differs, the money is unlikely to come; "
-                "fix the cause at the front end, and the owner can decide the pattern in the policy table.")
+    if rec["paid"] == 0 and asked >= 10:
+        return (f"{grp} was asked again about {asked} earlier items like this ({what}) and has paid none: unless this one differs, the money is "
+                "unlikely to come; fix the cause at the front end, and the owner can decide the pattern in the policy table.")
     return None
 
 
@@ -3828,7 +3839,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                  f"Ask {grp} to reprocess {f.get('procedure_code')} at {price} ({usd(f.get('expected_cents'))}); one request can list "
                   "every claim for the code.")
         if _on_patient(f):
-            steps.append(_on_patient_words(f, grp))
+            steps.append(_on_patient_words(f, grp, fx))
         if units and units.get("limit"):
             steps.append(f"Check the note first: it should show at least the {units['limit']} units {grp} allows in a day. RemitWatch asks "
                          f"for no more than those: {grp} paid {units['limit']} units on every other claim that billed more.")
@@ -3945,7 +3956,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         steps += [f"Build the appeal packet; it needs {', '.join(needs)}."]
         if _on_patient(f):
             # a visit allowed at a lower level's rate with all of it on the patient (build 1): where its gap goes once reprocessed
-            steps.append(_on_patient_words(f, grp))
+            steps.append(_on_patient_words(f, grp, fx))
         if len(first_sentence) > 1:
             steps.append("The argument, in full: " + argument)
         steps += [_appeal_how(f), "Read the letter, fill anything in brackets, then send it."]
@@ -4061,6 +4072,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                         f"and the 837s show the claim of {day(na.get('sent'))} that {grp} answered on {day(na.get('answer'))} and none "
                         f"sent after it (they run to {day(na.get('feed_to'))}). If a claim went to {grp} after that answer (through its "
                         "portal), Log what happened > The payer is working on it.")
+    if (st["work_state"] == "work_now" and route in ("decide", "corrected", "appeal", "call") and rule not in S.CHECK_RULES
+            and f.get("category") in ("denial", "bundling")):
+        # the payer gives another reason for the refusal and says beside it that a modifier is missing: whatever goes out needs it
+        too = answer_steps.modifier_too(f, fx, " ".join([action] + [s for s in steps if s]))
+        if too:
+            steps.insert(0, too)
     sib = _siblings(conn, f)
     if sib and st["work_state"] in ("work_now", "waiting"):
         steps.append("Also open on this visit: " + _sibling_words(sib) + ". Work them together.")
@@ -5269,6 +5286,16 @@ PATIENT_DENIAL_WORDS = {"288": "no referral on file", "27": "the coverage had en
                         "204": "a service the plan does not cover"}
 
 
+def _patient_why(carc: str, pr: list) -> str:
+    """Why the money is on the patient, in a few words: which part of their cost share it is (a deductible, a coinsurance, a copay; the
+    reasons a payer allows a service with), else the refusal's reason, else that it is not the payer's to pay."""
+    from .settled import SHARE_WORDS
+    share = [SHARE_WORDS[c] for c in sorted({str(c) for _g, c, a in pr if a} or {carc}) if c in SHARE_WORDS]
+    if share:
+        return f"the patient's {' and '.join(share)}"
+    return PATIENT_DENIAL_WORDS.get(carc, "not the payer's to pay")
+
+
 def _bill_patient_denial_step(f: dict, fx: dict, st: dict, tot: dict, deadline: str | None, today: str):
     """A patient-group denial (the owner's decision 2 of 2026-11-26): bill the patient what the payer put on them, never
     more than the charge less what any payer paid. A coverage-date answer also asks for the patient's current insurance
@@ -5286,7 +5313,7 @@ def _bill_patient_denial_step(f: dict, fx: dict, st: dict, tot: dict, deadline: 
     if by:
         grp, carc = by.get("payer") or grp, by.get("carc") or carc      # (another answer than the item's own: settled.patient_answer)
     pr = ", ".join(f"{g}-{c} {usd(a)}" for g, c, a in share.get("pr") or []) or f"PR-{carc}"
-    why = PATIENT_DENIAL_WORDS.get(carc, "not the payer's to pay")
+    why = _patient_why(carc, share.get("pr") or [])
     # decision 2's follow-ups (fx-people): a Medicaid member's missing referral is fixed with the plan, never billed; a
     # remittance that cannot tell the company's plans apart asks for the member's coverage before any bill goes out
     member = S.referral_member(fx)
@@ -5336,8 +5363,9 @@ def _bill_patient_denial_step(f: dict, fx: dict, st: dict, tot: dict, deadline: 
     # a payer that answered after it on the same service (the next payer) and put it on the practice (CO), paying nothing
     # and putting nothing on the patient: billing the patient may break that payer's terms, so the step says so first. The
     # owner's decision still bills the patient by default; a person who finds the terms forbid it presses Done
+    # (never of the answer the bill itself is from: what it took off as contractual is not in the bill)
     nxt = S.next_payer_answer(fx)
-    if nxt and nxt["co"] > 0:
+    if nxt and nxt["co"] > 0 and not (by and S.row_group(nxt["row"])[0] == grp and nxt["pr"] >= whole):
         name, kind = S.row_group(nxt["row"])
         name = name if name and name != "Unknown" else str(nxt["row"].get("payer") or "the next payer")
         codes = ", ".join(nxt["co_codes"])
@@ -5447,7 +5475,7 @@ def _cant_check_patient_step(f: dict, fx: dict, st: dict, facts: str, today: str
     owed = usd(share.get("cents"))
     carc = str(f.get("carc") or "")
     pr = ", ".join(f"{g}-{c} {usd(a)}" for g, c, a in share.get("pr") or []) or f"PR-{carc}"
-    why = PATIENT_DENIAL_WORDS.get(carc, "not the payer's to pay")
+    why = _patient_why(carc, share.get("pr") or [])
     action = (f"Check the patient's account in EMA before billing {owed}: {grp} put this service on the patient ({pr}: {why}), but "
               "RemitWatch cannot see that account for this date of service." + _service_year(f))
     steps = [f"If EMA shows the {owed} still open on the patient, put it on the patient's next statement and press Billed the patient: "
@@ -6053,7 +6081,7 @@ def _work_fallback(conn: sqlite3.Connection, f: dict, fx: dict, st: dict) -> str
         needs, argument = _appeal_needs(conn, f, fx)
         return f"appeal: {argument} It needs {', '.join(needs)}."
     if route == "rate":
-        on, ask = _on_patient(f), S.units_ask(f) or S.physician_ask(f) or (f"reprocess {f.get('procedure_code')} at its usual rate "
+        on, ask = _on_patient(f), S.units_ask(f) or S.physician_ask(f) or (f"reprocess {f.get('procedure_code')} at {S.whose_price(f)} rate "
                                                                            f"({usd(f.get('expected_cents'))})")
         return (f"ask {f.get('payer_group') or 'the payer'} to {ask}."
                 + (f" It allowed {usd(f.get('allowed_cents'))}, all of it on the patient's {_share_kinds(on)}." if on else ""))
@@ -6376,7 +6404,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
                 + (" (a common one; the participation agreement can give more time)" if _agreement_limit(f) else "")) if over else ""
         a, s_, w, b = part_cut.step(f, usd, day, _mac_portal(f), (late or {}).get("process"), shut)
         lead = f"{_late_words(st, f)} " if late else ""
-        return lead + a, s_ + ([_on_patient_words(f, grp)] if _on_patient(f) else []), w, b
+        return lead + a, s_ + ([_on_patient_words(f, grp, fx)] if _on_patient(f) else []), w, b
     if late and late.get("process") == "reopening":
         other = _open_answer(st, today)
         if other:
@@ -6429,11 +6457,11 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
     if f.get("category") in S.SHORT:
         chk = _short_check(conn, fx)
         if chk and chk["kind"] == "reduced":
-            again = S.units_ask(f) or S.physician_ask(f) or (f"reprocess {f.get('procedure_code')} at its usual rate "
+            again = S.units_ask(f) or S.physician_ask(f) or (f"reprocess {f.get('procedure_code')} at {S.whose_price(f)} rate "
                                                              f"({usd(f.get('expected_cents'))})")
             return (f"Check first: {chk['text']}. If that explains the amount, let it go with that reason; if not, ask {grp} to {again}.",
                     # a line on the patient says where its gap goes once reprocessed, as the rate route's steps do
-                    ([_on_patient_words(f, grp)] if _on_patient(f) else [])
+                    ([_on_patient_words(f, grp, fx)] if _on_patient(f) else [])
                     + ["Compare the payer's allowed amounts for the day's procedures on the remittance: the highest-valued one is paid in "
                        "full, the others at the reduced rate.",
                        "A surgery-center day: compare with what the payer allows for this code at the facility."],
@@ -6692,11 +6720,11 @@ def _less_what(f: dict, exp: int) -> str:
                       for k, w in (("medicare_cents", ""), ("payer_rate_cents", ", the patient's part included")))
         return (f"what Medicare allows for {code}{fee} less what the payer usually allows{usual}, times the {ev['lines']:,} payments that "
                 "rate was read on")
-    u = S.units_short(f)
-    whose = (f"RemitWatch's estimate: the payer's usual {usd(u['price'])} a unit for the {u['billed']} units of {code}"
-             + (", up to the line's charge," if u["capped"] else "") if u else
+    u, by = S.units_short(f), S.whose_price(f).replace("its plan's", "the plan's").replace("its usual", "the payer's usual")
+    whose = (f"RemitWatch's estimate: {by} {usd(u['price'])} a unit for the {u.get('limit') or u['billed']} units of {code}"
+             + (" it allows in a day" if u.get("limit") else "") + (", up to the line's charge," if u["capped"] else "") if u else
              f"RemitWatch's estimate: the payer's price for a physician for {code}" if S.physician_ask(f) else
-             f"RemitWatch's estimate: the payer's usual rate for {code}")
+             f"RemitWatch's estimate: {by} rate for {code}")
     if f.get("category") == "underpayment" and 0 < allowed and exp == rate - allowed:
         return f"{whose} less what it allowed" + (" (the patient's part included)" if allowed > (f.get("paid_cents") or 0) else "")
     from .detect import ALLOWED_THERE, OWN_PRICE

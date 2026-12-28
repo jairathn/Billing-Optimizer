@@ -147,6 +147,9 @@ MEDICARE_NEXT = {
 
 LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the note before its "
                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
+# the same where the payer says a modifier is missing: the change a corrected claim would have made (answer_steps.change_words)
+LATE_MODIFIER_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the note before its window to "
+                      "dispute closes, and ask in it for the change: {change}.")
 LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a corrected claim before its corrected-claim limit, only "
                  "with what the claim can change (the item says what); if a corrected claim changes nothing, let it go.")
 # a late dispute whose corrected-claim limit RemitWatch only estimates (limit_unconfirmed): what to check before giving up on a
@@ -271,10 +274,12 @@ STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_
 
 
 def step_reads_evidence(r: dict) -> bool:
-    """Whether next_step reads the evidence of this item: by its signal, or a payment found that may be its own or part of it
-    (its hint, states.CHECK_HINTS: how much was paid, and what is left)."""
+    """Whether next_step reads the evidence of this item: by its signal, a payment found that may be its own or part of it
+    (its hint, states.CHECK_HINTS: how much was paid, and what is left), or a modifier the payer says is missing, whatever the signal (the
+    day's other codes name which one: answer_steps.likely_modifier)."""
+    from . import answer_steps
     from .states import CHECK_HINTS
-    return r.get("signal") in STEP_EVIDENCE_SIGNALS or str(r.get("hint") or "").startswith(CHECK_HINTS)
+    return r.get("signal") in STEP_EVIDENCE_SIGNALS or str(r.get("hint") or "").startswith(CHECK_HINTS) or answer_steps.names_a_modifier(r)
 
 
 def global_period_remarks(f: dict) -> list[str]:
@@ -317,6 +322,19 @@ def as_billed(f: dict) -> dict | None:
 
 
 def next_step(f: dict) -> str | None:
+    """What to do, for the item's row, the export, its box and Ask (_step), with the modifier the payer says is missing beside another reason
+    where those words name none (answer_steps.modifier_too); None where the label of the signal says it all."""
+    from .insights import SIGNAL_LABELS
+    said = _step(f)
+    if f.get("category") not in ("denial", "bundling") or f.get("work_state") not in (None, "work_now"):
+        return said
+    from . import answer_steps
+    label = said or SIGNAL_LABELS.get(f.get("signal") or "", ("", ""))[1]
+    more = answer_steps.modifier_too(f, None, label)
+    return " ".join(x for x in (label, more) if x) if more else said
+
+
+def _step(f: dict) -> str | None:
     """What to do, where the item's evidence or the payer's own route differs from the plain label: the drawer's own sentence
     where the evidence says more than the signal (story.short_step: a claim answered in part, a denial paid in part since, a
     first payer known to EMA alone, a payment with no trace number), a Medicare Part B fix goes by its route, a corrected
@@ -345,7 +363,7 @@ def next_step(f: dict) -> str | None:
         # a refusal only EMA holds, or a whole claim's, for a reason whose signal's own words stand: those of one line's refusal
         from .insights import SIGNAL_LABELS
         g = ema_only.as_answered(f)
-        return (next_step(g) or SIGNAL_LABELS[g["signal"]][1]) if g else None
+        return (_step(g) or SIGNAL_LABELS[g["signal"]][1]) if g else None
     if twin_lines.of(f):
         from .states import LATE_KIND_RULES
         return twin_lines.next_step(f, f.get("late_kind") if f.get("state_rule") in LATE_KIND_RULES else None)
@@ -360,7 +378,11 @@ def next_step(f: dict) -> str | None:
         return LATE_FIX_NEXT
     if late_dispute(f):
         chg = named_change(f)
-        text = _late_change_next(chg) if chg else LATE_DISPUTE_NEXT
+        if (chg is None or chg.get("supply")) and answer_steps.names_a_modifier(f):
+            # the payer says which kind of thing is missing: the dispute asks for it in the words of the corrected claim it no longer takes
+            text = LATE_MODIFIER_NEXT.format(change=answer_steps.change_words(f))
+        else:
+            text = _late_change_next(chg) if chg else LATE_DISPUTE_NEXT
         return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
     if as_billed(f):
         return AS_BILLED_NEXT
@@ -1084,21 +1106,26 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         named = plan_price.why_short(ev, money, str, letter=True)
         why = f"{named} " + (why if ev.get("facility_price") and sig == "MPPR_EXCESS" else "") if named else why
         allowed_at = f"CPT {code} on the date of service above was allowed at {money(f.get('allowed_cents'))}."
+        # (a price the plan itself pays, read on its own payments, is never called its usual amount: plan_price.lower)
+        own = isinstance(ev.get("plan_price_cents"), int)
+        amount = "the plan's own price" if own else "the plan's usual amount"
         if units:
-            n, k = units["billed"], units["allowed"]
+            n, k, limit = units["billed"], units["allowed"], units.get("limit")
             allowed_at = (f"CPT {code} on the date of service above was billed for {n} units and allowed at {money(f.get('allowed_cents'))}"
-                          + (f", the plan's usual amount for {units['held']} units." if units["held"] else
-                             f", the plan's usual amount for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
+                          + (f", {amount} for {units['held']} units." if units["held"] else
+                             f", {amount} for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
                           + (f" Another payment covered part of the rest: {money(units['rest'])} is still due." if units["rest"] else ""))
         body = "\n".join([
-            f"{allowed_at} The plan's usual allowed amount for this code and provider type is "
+            f"{allowed_at} " + ("The plan's own price for this code, as its other payments show, is " if own else
+                                "The plan's usual allowed amount for this code and provider type is ")
             + (f"{money(units['price'])} a unit, " if units else "")
-            + f"{money(f.get('expected_cents'))} "
-            + (f"for the {units['billed']} units " if units else "") + f"({ev.get('basis', '')}).",
+            + f"{money(f.get('expected_cents'))}"
+            + (f" for the {limit} units the plan allows in a day" if units and limit else f" for the {units['billed']} units" if units else "")
+            + ("." if own else f" ({ev.get('basis', '')})."),
             "",
             why,
-            f"Please allow every unit billed at that amount{'' if kinds else ' and pay the difference'}, or send the plan's written limit on "
-            "units for this code."
+            f"Please allow {'those units' if limit else 'every unit billed'} at that amount{'' if kinds else ' and pay the difference'}"
+            + ("." if limit else ", or send the plan's written limit on units for this code.")
             if units and units["allowed"] is not None else
             ("Please reconcile the allowed amount to the fee schedule in effect on the date of service and reprocess the line at that amount, "
              "or provide the fee schedule amount and the basis for the reduction." if kinds else
@@ -1207,6 +1234,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             # a post-op visit with no procedure that day (stakes.postop_step, K9): 24, never the 25 of a same-day procedure
             fixes[sig] = (f"Add modifier 24 to {code}, {postop24}, and submit a corrected claim (frequency code 7, original payer claim "
                           "number in the reference field). A post-op visit of that surgery is in its payment: send nothing.")
+        # the modifier the payer says is missing, and whatever else its remarks ask for, in the words of the item's own step; where the
+        # facts above name the change themselves (79, 25 in place of 57, the patient's other surgeries), those stand
+        from . import answer_steps
+        own_words = bool(isinstance(g79, dict) and g79.get("code") or minor57 or around_fix or new_patient.of(f))
+        waits = answer_steps.also_waits(f)          # (the patient's own answer, which the plan waits for too)
+        change = answer_steps._cap(answer_steps.change_words(f)) if answer_steps.names_a_modifier(f) and not own_words else ""
+        if change:
+            fixes[sig] = f"{change}. Submit a corrected claim (frequency code 7, original payer claim number in the reference field)."
         corrected_claim = fixes.get(sig, "Correct the claim and resubmit.")
         if f.get("payer_kind") == "medicare":
             # Medicare Part B takes no corrected claims (frequency code 7): a clerical error is fixed by a reopening, a claim
@@ -1224,11 +1259,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                 part_cut.SIGNAL: f"{part_cut.fix_words(f)}, so that {code} is paid without the reduction.",
                 twin_lines.SIGNAL: f"{twin_lines.fix_words(f)}." if twin_lines.of(f) else "Correct the claim.",
                 **({sig: f"{around_fix}."} if around_fix else {}),
+                **({sig: f"{change}."} if change else {}),
             }.get(sig, "Correct the error the reason and remark codes name.")
             if route == "new_claim":
-                corrected_claim = (f"Medicare returned this claim as unprocessable (MA130), so it has no appeal rights. Fix what the remark codes name "
-                                   f"({f.get('rarc') or 'see the remittance'}) and send it as a new claim (frequency code 1, not a corrected claim) "
-                                   "within 1 calendar year of the date of service.")
+                # (every remark's change, the item's own named one among them: answer_steps.to_fix)
+                change = answer_steps._cap(answer_steps.change_words(f))
+                corrected_claim = ("Medicare returned this claim as unprocessable (MA130), so it has no appeal rights. "
+                                   + (f"{change}, then" if change else f"Fix what the remark codes name ({f.get('rarc') or 'see the remittance'}) and")
+                                   + " send it as a new claim (frequency code 1, not a corrected claim) within 1 calendar year of the date of service.")
             elif route == "reopening":
                 corrected_claim = (f"{what} Medicare Part B does not take corrected claims, so do not send one: ask the Medicare contractor for a "
                                    "reopening to correct the clerical error, through its provider portal, by phone or in writing, within 1 year of "
@@ -1238,6 +1276,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                                    f"({f.get('rarc') or f.get('carc') or 'see the remittance'}) within 120 days of receiving the remittance. "
                                    "A reopening takes no documents, and Medicare Part B does not accept corrected claims.")
 
+        if waits:
+            corrected_claim = f"{corrected_claim} {waits}"
     subject = _medicare_subject(f, subject)
     letter = _header(d, subject, show_phi) + body + _closing(d, ask)
     rule = appeal_rule(f.get("payer_group"), f.get("payer_kind"), f.get("plan"))

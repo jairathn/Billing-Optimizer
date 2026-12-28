@@ -5732,8 +5732,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
                 c["in_part_waits"] = until or t
             if c["due"] > upto and c["link"] in by_835:
                 c["in_part_waits"] = max(c["due"], c.get("in_part_waits") or "")    # (nor before its own answer is due)
-    keys = {(ln[4], ln[0], ln[1]) for c in cands for ln in lines[c["link"]] if ln[4] is not None}
-    seen835 = _name_day_codes_835(conn, keys, with_parts=True, line_day=True)
+    # (the surgery center's claims by its own remittances, the clinicians' by theirs)
+    seen835 = {center: _name_day_codes_835(conn, {(ln[4], ln[0], ln[1]) for c in cands if bool(c["facility"]) is center
+                                                  for ln in lines[c["link"]] if ln[4] is not None},
+                                           with_parts=True, line_day=True, center=center) for center in (False, True)}
     want = {(c["link"], ln[0], ln[1]): c["group"] for c in cands for ln in lines[c["link"]]}
     part_of = parts or (lambda ks: line_parts(conn, ks))
     own_parts = part_of(set(want))
@@ -5744,10 +5746,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
     for c in cands:
         lk = c["link"]
 
-        def on_835(ln: tuple, lk: int = lk) -> bool:
+        def on_835(ln: tuple, lk: int = lk, seen: dict = seen835[bool(c["facility"])]) -> bool:
             """An 835 line for the patient, date and code answers a line when it is for the line's part of the service (one
-            whose part nothing names is read as the whole service)."""
-            return ln[4] is not None and part_fits(own_part(own_parts.get((lk, ln[0], ln[1]))), seen835.get((ln[4], ln[0], ln[1])) or ())
+            whose part nothing names is read as the whole service), the center's own for the center's line."""
+            return ln[4] is not None and part_fits(own_part(own_parts.get((lk, ln[0], ln[1]))), seen.get((ln[4], ln[0], ln[1])) or ())
 
         def paid_there(ln: tuple, lk: int = lk) -> bool:
             """Its payer paid the line, its part of the service, on another of EMA's claims."""
@@ -5914,18 +5916,22 @@ def _paid_on_other_links(conn: sqlite3.Connection, keys: set[tuple]) -> dict[tup
 def _paid_on_another_claim(conn: sqlite3.Connection, lines: Iterable[tuple], group_of: dict | None = None,
                            parts: Callable | None = None) -> dict[tuple, dict]:
     """For EMA lines (link, date, code): what insurance paid on ANOTHER of EMA's claims for the same patient, date and code
-    (never the ASC's facility claim): a resubmission, or the same service billed twice. Returns {(link, date, code):
+    (the clinician's on the clinician's claims, the surgery center's on the center's: each bills the service under a claim of
+    its own, and the payment of one is never the other's): a resubmission, or the same service billed twice. Returns {(link, date, code):
     {'cents': all of it, 'same': the part paid by that line's payer group (group_of), 'payers': the payer groups}}. With
     `parts` (keys -> the parts each EMA line bills: line_parts), 'same' counts only when the other claims paid the line's
     own part of the service (part_fits): the TC paid is no payment of the reading (26)."""
     want = sorted({tuple(x[:3]) for x in lines if x and x[0] is not None})
     nk_of: dict[tuple, int] = {}
+    center: set[int] = set()            # the EMA claims asked about that are the surgery center's own
     for part in _chunks(want):
         _temp(conn, "ec_poc", ["link INTEGER", "svc TEXT", "cpt TEXT"], part, ["link, svc, cpt"])
-        for lk, svc, cpt, nk in conn.execute("""SELECT l.link, l.svc, l.cpt, l.name_key FROM temp.ec_poc x
-                                                JOIN ema_lines l ON l.link = x.link AND l.svc = x.svc AND l.cpt = x.cpt
-                                                WHERE l.name_key IS NOT NULL"""):
+        for lk, svc, cpt, nk, fac in conn.execute("""SELECT l.link, l.svc, l.cpt, l.name_key, COALESCE(m.facility, l.facility, 0)
+                                                     FROM temp.ec_poc x JOIN ema_lines l ON l.link = x.link AND l.svc = x.svc AND l.cpt = x.cpt
+                                                     LEFT JOIN ema_link_map m ON m.link = l.link WHERE l.name_key IS NOT NULL"""):
             nk_of[(lk, svc, cpt)] = nk
+            if fac:
+                center.add(lk)
     _drop(conn, "ec_poc")
     if not nk_of:
         return {}
@@ -5933,15 +5939,15 @@ def _paid_on_another_claim(conn: sqlite3.Connection, lines: Iterable[tuple], gro
     rows: dict[tuple, list] = defaultdict(list)
     for part in _chunks(sorted({k[0] for k in keys})):
         _temp(conn, "ec_pk", ["name_key INTEGER PRIMARY KEY"], [(x,) for x in part])
-        for nk, svc, cpt, lk, grp, cents in conn.execute(
-                """SELECT y.name_key, y.svc, y.cpt, y.link, y.payer_group, SUM(COALESCE(y.ins_paid, 0)) FROM ema_line_payments y
-                   LEFT JOIN ema_link_map m ON m.link = y.link
-                   WHERE y.name_key IN (SELECT name_key FROM temp.ec_pk) AND COALESCE(m.facility, 0) = 0
+        for nk, svc, cpt, lk, grp, fac, cents in conn.execute(
+                """SELECT y.name_key, y.svc, y.cpt, y.link, y.payer_group, MAX(COALESCE(m.facility, 0)), SUM(COALESCE(y.ins_paid, 0))
+                   FROM ema_line_payments y LEFT JOIN ema_link_map m ON m.link = y.link
+                   WHERE y.name_key IN (SELECT name_key FROM temp.ec_pk)
                    GROUP BY y.name_key, y.svc, y.cpt, y.link, y.payer_group"""):
             if (nk, svc, cpt) in keys and (cents or 0) > 0:
-                rows[(nk, svc, cpt)].append((lk, grp, cents))
+                rows[(nk, svc, cpt)].append((lk, grp, cents, bool(fac)))
         _drop(conn, "ec_pk")
-    every = set(nk_of) | {(lk2, k[1], k[2]) for k, nk in nk_of.items() for lk2, _g, _v in rows.get((nk, k[1], k[2]), [])}
+    every = set(nk_of) | {(lk2, k[1], k[2]) for k, nk in nk_of.items() for lk2, _g, _v, _f in rows.get((nk, k[1], k[2]), [])}
     pp = parts(every) if parts is not None else None
     charge = line_charges(conn, every) if parts is not None else {}
     out: dict[tuple, dict] = {}
@@ -5950,8 +5956,8 @@ def _paid_on_another_claim(conn: sqlite3.Connection, lines: Iterable[tuple], gro
         tot = same = 0
         payers: set = set()
         got_parts: set = set()
-        for lk2, g2, v in rows.get((nk, k[1], k[2]), []):
-            if lk2 == k[0]:
+        for lk2, g2, v, fac in rows.get((nk, k[1], k[2]), []):
+            if lk2 == k[0] or fac != (k[0] in center):
                 continue
             tot += v
             if grp and grp != "Unknown" and _same_payer(grp, g2):
@@ -5978,11 +5984,14 @@ def _paid_elsewhere_note(got: dict | None) -> str | None:
 
 
 def _name_day_codes_835(conn: sqlite3.Connection, keys: set[tuple], with_parts: bool = False,
-                        line_day: bool = False) -> set[tuple] | dict[tuple, set]:
+                        line_day: bool = False, center: bool = False) -> set[tuple] | dict[tuple, set]:
     """The (name key, date, code) keys among these that an 835 line carries (its code or original code; the corrected
     name counts too). With with_parts: {key: the parts of the service those lines are for (component_of: '26', 'TC', or
     '' for the whole)}. With line_day, a line with no date of its own is read on the day detection gives it (its one-day
-    service period's, or its claim's one-day statement's: archive.LINE_DAY_SQL), as the never-answered passes need (NA1)."""
+    service period's, or its claim's one-day statement's: archive.LINE_DAY_SQL), as the never-answered passes need (NA1).
+    The surgery center and the clinician each bill the same code of the same day under a claim of their own, and each is
+    paid apart: only the clinicians' remittances are read, or with `center` only the center's own (its claim numbers have
+    the F in front). Before, the clinician's payment answered the center's claim (25 Dec 2026)."""
     if not keys or not _table(conn, "lines"):
         return {} if with_parts else set()
     dates = sorted({k[1] for k in keys if k[1]})
@@ -5998,7 +6007,7 @@ def _name_day_codes_835(conn: sqlite3.Connection, keys: set[tuple], with_parts: 
                                   CASE WHEN cl.corrected_patient_last IS NOT NULL OR cl.corrected_patient_first IS NOT NULL
                                        THEN rw_name_key(COALESCE(cl.corrected_patient_last, cl.patient_last),
                                                         COALESCE(cl.corrected_patient_first, cl.patient_first)) END,
-                                  {day}, l.procedure_code, l.original_procedure_code, l.modifiers
+                                  {day}, l.procedure_code, l.original_procedure_code, l.modifiers, cl.patient_control_number
                            FROM lines l JOIN claims cl ON cl.claim_key = l.claim_key
                            WHERE {day} IN (SELECT svc FROM temp.ec_nd)
                              AND (l.procedure_code IN (SELECT cpt FROM temp.ec_nc) OR l.original_procedure_code IN (SELECT cpt FROM temp.ec_nc))
@@ -6007,7 +6016,9 @@ def _name_day_codes_835(conn: sqlite3.Connection, keys: set[tuple], with_parts: 
         rows = cur.fetchmany(5000)
         if not rows:
             break
-        for nk, cnk, svc, code, ocode, mods in rows:
+        for nk, cnk, svc, code, ocode, mods, pcn in rows:
+            if er.is_facility_claim(pcn) != center:
+                continue
             for n in (nk, cnk):
                 if n is None:
                     continue

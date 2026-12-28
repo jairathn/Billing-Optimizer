@@ -1411,6 +1411,19 @@ def test_nobody_is_told_to_have_a_remittance_sent_a_second_time():
     assert not found, found
 
 
+def test_a_payer_is_asked_for_a_copy_of_its_remittance_never_to_send_it_again():
+    """An item whose first payer's remittance is not on file, and the note of a denial a second payer settled, told a person to ask the
+    payer to send it again: the same second file. The sentence is written over several lines of the code, so the pieces are joined."""
+    import pathlib
+    import re
+    import remitwatch
+    told = []
+    for path in sorted(pathlib.Path(remitwatch.__file__).parent.glob("*.py")):
+        whole = re.sub(r'"\s*\+?\s*\(?f?"', "", path.read_text(encoding="utf-8"))
+        told += [(path.name, m.group(0)[:160]) for m in re.finditer(r"\bask (?:the payer|the insurer|it) to (?:re-?)?send\b[^\n]{0,60}", whole)]
+    assert not told, told
+
+
 def test_every_place_that_asks_for_a_missing_remittance_says_how(store):
     """The checks of the Data tab, its panel's advice, the alert, an item's request and the repair step name a copy that does
     not go to ModMed, in the one saying's words where the files can be old ones."""

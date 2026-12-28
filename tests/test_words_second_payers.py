@@ -153,7 +153,7 @@ def test_an_administrator_ema_lists_itself_is_named_as_the_second_payer():
 def test_the_first_payers_record_says_nothing_of_a_second_payers_money(w, monkeypatch):
     """The record of earlier items is the first payer's: it has paid its part, and "the money is unlikely to come" was said of the
     second payer's."""
-    monkeypatch.setattr(states, "recovery_of", lambda *a, **k: {"rate": 0.0, "n": 40, "paid": 0, "basis": "none of the 40 earlier items like this"})
+    monkeypatch.setattr(states, "recovery_of", lambda *a, **k: {"rate": 0.0, "n": 40, "asked": 40, "paid": 0, "basis": "none of the 40 earlier items like this"})
     medicare_crossed(w, 8)
     kk = dict(claim=F.claim_id(8), link=F.link_no(8), svc=SVC, patient=2, primary=P["medicare"], secondary=SUP, aging=D(2026, 6, 8))
     w.load(ema_medicare(8) + [late(D(2026, 6, 8))], [F.ar_row(current=18, note="see the account", **kk)])

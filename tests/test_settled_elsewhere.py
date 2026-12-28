@@ -171,7 +171,7 @@ def test_a_coordination_denial_the_same_payer_then_processed_as_secondary_is_clo
     assert a["auto_note"] == ("Medicaid KY processed this claim as secondary on 2026-11-10 (claim CB0000S01C017), applying the "
                               "primary payer's answer (OA-23) and paying nothing more: its denial as the primary payer is "
                               "settled. The primary's remittance is not on file: look it up on the payer's portal, or ask the "
-                              "payer to send it again")
+                              "payer for a copy")
     assert a["recovered_cents"] == 0 and a["recovered_date"] == "2026-11-10" and a["shortfall_cents"] == 7000
     ev = json.loads(a["evidence"])["settled_by"]
     assert ev == {"how": "processed as secondary", "payer": "Medicaid KY", "date": "2026-11-10", "claim": "CB0000S01C017",

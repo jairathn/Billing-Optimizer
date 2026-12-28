@@ -63,6 +63,7 @@ NO_PRICE = "short_no_plan_price"
 FACILITY_PRICE = "short_at_facility_price"
 NO_FACILITY = "short_no_facility_price"
 UNIT_LIMIT = "short_at_unit_limit"
+PATIENT_PRICE = "on_patient_price_only"     # several units, all on the patient, at no count of them: a gap in price alone (settle)
 REFUSED_FIRST = "short_beside_refused_first"        # paid at half beside a dearer procedure of the day that is on the list as refused
 
 
@@ -271,6 +272,23 @@ def units_held(allowed: int, price: int, units: float) -> str | None:
     return next((n for n in UNITS_HELD if units > float(n) and price >= 300 and abs(allowed - float(n) * price) <= 1), None)
 
 
+def units_title(code: str, units: int, allowed: int, due: int, price: int, who: str, *, counted: int = 0, held: str | None = None,
+                limit: int | None = None, own: bool = False) -> str:
+    """The title of a short payment on a line of several units, at `price` a unit: how many of the units billed, or of those the company
+    pays in a day (`limit`), its amount makes (`counted`, or `held`: units_held), or both amounts where it makes no whole number.
+    `own`: the price is the plan's own, which is never called the usual price of its company (`who`)."""
+    whose, a_unit = "its plan's own" if own else f"{who}'s usual", f"${price / 100:.2f} a unit"
+    named = f" ({who})" if own else ""
+    if held:
+        return f"{code}: priced as {held} units of the {units} billed, at {whose} {a_unit}{named}"
+    if counted and limit:
+        return f"{code}: allowed {counted} of the {limit} units {who} pays in a day, at {whose if own else 'its usual'} {a_unit}"
+    if counted:
+        return f"{code}: allowed {counted} of the {units} units billed at {whose} {a_unit}{named}"
+    of, cap = f" for the {limit} units {who} pays in a day" if limit else "", ", capped at the line's charge" if due < (limit or units) * price else ""
+    return f"{code} x {units}: allowed ${allowed / 100:.2f}, {whose + ' price' if own else 'usual'} ${due / 100:.2f} ({a_unit}{of}{cap})"
+
+
 def _units_at(allowed: int, billed: int, prices: list[int]) -> int | None:
     """Whole units an amount makes at a price (the most, where two prices make one), none of them more than billed."""
     got = [k for p in prices for k in {round(allowed / p)} if 1 <= k <= billed and abs(allowed - k * p) <= max(1, k)]
@@ -458,6 +476,27 @@ def _own_physician_price(points: Iterable[Point], claim: str, usual: float) -> i
     return top if len(at[top]) >= KNOWN_MIN and len(at[top]) >= OWN_SHARE * n and not same(top, usual) else None
 
 
+def _own_price(idx: _Index, l: Any, plan: tuple, comp: str, day: str, usual: float, np: bool, full: float) -> int | None:
+    """The plan's own price for one unit of a line's code, lower than the company's `usual`, as its other payments agree on it (judge:
+    what a payment of next to nothing is short of). None where they show none."""
+    points = idx.points.get((plan, l["procedure_code"], comp, l.get("pos_class") or "office"), ())
+    verdict, own = judge(points, day, 0, usual, l.get("claim_key") or l.get("line_key"), np, usual / full, base=plan == (idx.det._base(l),))
+    return own if verdict == "short" else None
+
+
+def _counted_again(det: Any, idx: _Index, l: Any, ev: dict, units: int) -> int | None:
+    """The plan's own price for one unit where the amount of a paid line that left units out is as near to a count at that price, or to
+    all its units, as to the count at the company's price: 28.98 is seven units at 4.14, and only near six at 4.87. Else None."""
+    from .detect import component_of
+    code, comp, each = l["procedure_code"], component_of(l.get("modifiers_list")), ev.get("unit_price_cents") or 0
+    full = physician_price(det, l, code, comp, l.get("pos_class") or "office") or each
+    own = _own_price(idx, l, idx.plan_of(l, det.__dict__.get("_base_type") or {}), comp, str(l.get("service_date") or "")[:10], each,
+                     clinician(det, l) == "np", full) if each else None
+    allowed = l.get("allowed_cents") or 0
+    n = round(allowed / own) if own else 0
+    return own if 1 <= n <= units and abs(allowed - n * own) <= min(abs(allowed - ev["units_allowed"] * each), own // 10) else None
+
+
 def _another_list(det: Any, idx: _Index, l: Any, ratio: float) -> bool:
     """Whether another line of the claim differs from the company's price the way this one does (`ratio`, what it allowed of that
     price): the claim was priced from another list, not one line of it wrongly."""
@@ -479,13 +518,16 @@ def _why(det: Any, idx: _Index, l: Any, f: dict, units: float) -> tuple[str | No
     per, usual = (l.get("allowed_cents") or 0) / units, (f.get("expected_cents") or 0) / units
     if usual <= 0 or per <= 0:
         return None, None
-    if is_surgical(code) and in_band(per / usual, HALF_BAND):
-        return None, None               # (the day's order of procedures decides a half: _settle_mppr_candidates, refused_first)
     base, plan = det._base(l), idx.plan_of(l, det.__dict__.get("_base_type") or {})
     pos, day = l.get("pos_class") or "office", str(l.get("service_date") or "")[:10]
     claim = l.get("claim_key") or l.get("line_key")
     np = clinician(det, l) == "np"
     full = physician_price(det, l, code, comp, pos) or usual
+    if is_surgical(code) and in_band(per / usual, HALF_BAND):
+        # the day's order of procedures decides a half (_settle_mppr_candidates, refused_first): only what the whole is comes from here
+        # (where most of the plan's payments are halves themselves, they show no whole price of its own)
+        own = _own_price(idx, l, plan, comp, day, usual, np, full)
+        return None, None if own and in_band(own / usual, HALF_BAND) else own
     if _visit(code) and pos != "facility" and l.get("patient_control_number") in det._facility_claims():
         # a visit billed from a surgery center or a hospital, on a remittance that names an office: the price for that place
         at = [p for key in (plan, everyone(base)) for p in idx.points.get((key, code, comp, "facility"), ())]
@@ -566,18 +608,61 @@ def later_items(det: Any) -> None:
     det.__dict__.pop("_prices_read", None)
 
 
+def _may_be_a_price(allowed: int, usual: int) -> bool:
+    """Whether an amount that makes fewer units at the usual price is as well a price of its own for all of them: eight units of ten at
+    $5.00 are ten at $4.00. Half of the usual amount (`usual`, for all the units) or more: no plan pays less than that for a unit."""
+    return 2 * allowed >= usual
+
+
+def _nearer_np_price(allowed: int, usual: int, count: int, price: int) -> bool:
+    """Whether an amount is a PA's or NP's 85 percent of the usual amount for all the units, rather than `count` whole units at the
+    usual `price`: 85 percent of thirteen units at $4.87 is $53.81, and eleven units are $53.57."""
+    return abs(allowed - NP_SHARE * usual) < min(abs(allowed - count * price), 1)
+
+
+def _owed(own: int, units: int, l: Any) -> int:
+    """What a line of so many units is owed at this price for one: never more than the line was billed at."""
+    due, charge = own * units, l.get("charge_cents") or 0
+    return charge if 0 < charge < due else due
+
+
+def on_file(conn: Any) -> dict[str, int]:
+    """The plan's own price, a unit, that the short payments a person worked or a run closed ask for on file: {line: cents}. An item
+    listed at $610.00, its plan's price, is held to $610.00 once it is sent, and once the payer has paid it (25 Dec 2026: read against
+    the company's usual $660.00 again, an item that closed at its plan's price opened on the next run, and closed on the one after)."""
+    out = {}
+    for lk, raw in conn.execute("""SELECT line_key, evidence FROM findings WHERE signal = ? AND line_key IS NOT NULL
+                                   AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL) AND evidence LIKE '%plan_price_cents%'""",
+                                (SIGNAL,)):
+        try:
+            own = json.loads(raw).get("plan_price_cents")
+        except (ValueError, AttributeError) as exc:
+            from .runlog import caught
+            caught(exc, "plan_price.on_file")
+            continue
+        if isinstance(own, int) and own > 0:
+            out[lk] = own
+    return out
+
+
 def settle(det: Any) -> None:
     """The short payments of this run whose line the plan's own price explains leave the list, counted by reason with the money
     they would have asked for; one paid under a lower price the plan pays is asked for up to that price. A person's item, one the
-    payer has since paid, one that names units left out and a physician paid the PA price stay as they are."""
-    from .detect import short_enough
-    todo = []
+    payer has since paid and a physician paid the PA price stay as they are: one that asks for its plan's own price on file keeps asking
+    for it (on_file), and never leaves here. So does one that names units left out of a paid line, unless the plan's own price counts
+    them better (_counted_again).
+    A line of several units the payer put wholly on the patient (detect.ON_PATIENT_UNITS, 25 Dec 2026) stays only where its amount is a
+    count of them, fewer than billed, at the usual price or at the plan's own. A gap in price alone leaves, counted with its money
+    (on_patient_price_only), while the rest of the rule for lines on the patient is held (detect.ON_PATIENT_RATE). So does a count that
+    may be a price as well, at a plan whose price nothing on file shows."""
+    from .detect import ON_PATIENT_RATE, _whole_units, short_enough
+    todo, held = [], det.__dict__.get("worked_plan_price") or {}
     for fid, f in _unread(det, "settle"):
-        if f["line_key"] in (det.__dict__.get("worked_underpaid") or ()):
+        if f["line_key"] in (det.__dict__.get("worked_underpaid") or ()) and f["line_key"] not in held:
             continue
         ev = f.get("evidence")
         ev = json.loads(ev) if isinstance(ev, str) else (ev or {})
-        if ev.get("clinician_by_837") or ev.get("units_allowed") or ev.get("part_cut") or ev.get("highest_valued"):
+        if ev.get("clinician_by_837") or ev.get("part_cut") or ev.get("highest_valued"):
             continue
         todo.append((fid, f, ev))
     if not todo:
@@ -588,32 +673,58 @@ def settle(det: Any) -> None:
     idx = _Index(det, {det._base(lines[f["line_key"]]) for _i, f, _e in todo},
                  {(det._base(lines[f["line_key"]]), lines[f["line_key"]]["procedure_code"]) for _i, f, _e in todo})
     for fid, f, ev in todo:
-        l = lines[f["line_key"]]
-        units = max(1, int(ev.get("units_billed") or det.paid_units_of(l) or 1))
-        why, own = _why(det, idx, l, f, units)
-        if why:
+        l, on_pt = lines[f["line_key"]], bool(ev.get("to_patient"))
+        # (the units owed: those billed, or the most the company pays in a day)
+        units = max(1, int(ev.get("unit_limit") or ev.get("units_billed") or det.paid_units_of(l) or 1))
+        allowed = l.get("allowed_cents") or 0
+        sure = bool(ev.get("units_allowed")) and not _may_be_a_price(allowed, f.get("expected_cents") or 0)
+        if f["line_key"] in held:
+            due = _owed(held[f["line_key"]], units, l)
+            if due <= (f.get("expected_cents") or 0):
+                lower(f, ev, due, held[f["line_key"]], det._plan_label(l, "short") or l.get("payer_group") or "the payer")
+            continue
+        if ev.get("units_allowed") and not on_pt:
+            why, own, sure = None, _counted_again(det, idx, l, ev, units), False
+        else:
+            why, own = _why(det, idx, l, f, units)
+        if why and not sure:
             _leaves(det, fid, why, f)
             continue
-        if own:
-            due, allowed = own * units, l.get("allowed_cents") or 0
-            charge = l.get("charge_cents") or 0
-            if 0 < charge < due:
-                due = charge
-            if not short_enough(due - allowed, due):
+        if own and (not ev.get("units_allowed") or not on_pt or _whole_units(allowed, own, units)):
+            due = _owed(own, units, l)
+            if not short_enough(due - allowed, due, 0 if on_pt else None):
                 _leaves(det, fid, PLAN_PRICE, f)
                 continue
-            lower(f, ev, due, own)
+            ev = lower(f, ev, due, own, det._plan_label(l, "short") or l.get("payer_group") or "the payer")
+        if on_pt and ev.get("units_billed") and not ON_PATIENT_RATE and (not ev.get("units_allowed") or _nearer_np_price(
+                allowed, f.get("expected_cents") or 0, ev["units_allowed"], ev.get("unit_price_cents") or 0)):
+            _leaves(det, fid, PATIENT_PRICE, f)
 
 
-def lower(f: dict, ev: dict, due: int, own: int) -> None:
-    """An item asked for up to the plan's own lower price: its size, its title's amount and what its evidence says."""
-    was = f.get("expected_cents") or 0
+def lower(f: dict, ev: dict, due: int, own: int, who: str) -> dict:
+    """An item asked for up to the plan's own lower price: its size, its title and what its evidence says (returned). On a line of
+    several units the count of them its amount makes, and the price of one, are the plan's own too."""
+    was, units, limit, allowed = f.get("expected_cents") or 0, ev.get("units_billed"), ev.get("unit_limit"), f.get("allowed_cents") or 0
     f["expected_cents"] = due
-    f["shortfall_cents"] = max(due - (f.get("allowed_cents") or 0), 0)
-    f["title"] = _USUAL.sub(f"its plan's own price ${due / 100:.2f}", f.get("title") or "", count=1)
-    ev = dict(ev, plan_price_cents=own, basis=f"the plan's own price for the code, ${own / 100:,.2f} a unit, which its other payments "
-                                              f"agree on; the company's usual amount is ${was / 100:,.2f}")
+    f["shortfall_cents"] = max(due - allowed, 0)
+    basis = f"the plan's own price for the code, ${own / 100:,.2f} a unit, which its other payments agree on; the company's usual "
+    if units:
+        from .detect import _on_pt_words, _whole_units
+        n = _whole_units(allowed, own, limit or units)
+        held = units_held(allowed, own, units) if n and not limit else None
+        f["title"] = units_title(f.get("procedure_code") or "", units, allowed, due, own, who, counted=n, held=held, limit=limit, own=True) \
+            + _on_pt_words(ev.get("to_patient"))
+        basis += f"price is ${(ev.get('unit_price_cents') or 0) / 100:,.2f} a unit"
+        basis += f", for the {limit} units a day its payments show it allows at most" if limit else ""
+        basis += ", capped at the line's charge" if due < (limit or units) * own else ""
+        ev = {k: v for k, v in ev.items() if k not in ("units_allowed", "units_priced")}
+        ev = dict(ev, unit_price_cents=own, **({"units_allowed": n} if n else {}), **({"units_priced": held} if held else {}))
+    else:
+        f["title"] = _USUAL.sub(f"its plan's own price ${due / 100:.2f}", f.get("title") or "", count=1)
+        basis += f"amount is ${was / 100:,.2f}"
+    ev = dict(ev, plan_price_cents=own, basis=basis)
     f["evidence"] = json.dumps(ev, default=str)
+    return ev
 
 
 def refused_first(det: Any) -> None:
@@ -887,10 +998,14 @@ def why_short(ev: Mapping, usd: Callable[[Any], str], day: Callable[[Any], str],
     if held:
         most = ev.get("most_units_paid") or 0
         paid = f"{most} units of this code on one line" if most > float(held) else ""
+        price = "its plan's own price" if ev.get("plan_price_cents") else "its usual price"
+        # (an insurer that has paid more than that on one line is never said to hold no more: 25 Dec 2026)
         return (f"The amount allowed is {held} times the plan's price for one unit, which suggests the claim system held no more than {held} units on "
                 f"the line." + (f" The plan has allowed {paid} in full." if paid else "") if letter else
-                f"That is {held} units at its usual price: its system holds no more on one line." + (f" It has paid {paid} in full." if paid else ""))
+                f"That is {held} units at {price}, the most some claim systems hold on one line."
+                + (f" It has paid more than that before: {paid}, in full." if paid else ""))
     if d:
+        # (the fee: the plan's own price where it pays one, else the company's usual)
         n = f"{d['n']} other claim{'s' if d['n'] != 1 else ''}"
         return (f"The amount allowed is {d['percent']}% of the billed charge, not the plan's fee for this code: it paid {usd(d['fee'])} on {n}, the last "
                 f"on {day(d['paid_on'])}." if letter else
@@ -911,7 +1026,7 @@ def _at_facility_price(det: Any, f: dict, ev: dict, l: Any, code: str) -> bool:
     from .detect import STATE_NAMES, _usd, component_of
     if l.get("pos_class") == "facility" or l.get("patient_control_number") in det._facility_claims() or ev.get("part_cut"):
         return False
-    comp, usual = component_of(l.get("modifiers_list")), det.usual_rate(l, code)[0]
+    comp, usual = component_of(l.get("modifiers_list")), ev.get("plan_price_cents") or det.usual_rate(l, code)[0]
     one = det._facility_figure(l, code, comp)
     # (an office no one places: either state's share of the price, as detection's own facility rule reads it)
     figures = [one] if one else [g for st in sorted(STATE_NAMES) if (g := det._facility_figure(l, code, comp, unplaced=st))]
@@ -948,6 +1063,7 @@ def default_shares(det: Any) -> None:
         if cnt[pct] >= CHARGE_MIN:
             continue
         fee, _basis, r = det.usual_rate(l, code)
+        fee = ev.get("plan_price_cents") or fee         # (the price its plan pays, where that is a lower one of its own: lower)
         if not fee or not r or r.get("plan_unknown") or fee <= allowed:
             continue
         paid = [x for x in det.lines if x.get("procedure_code") == code and x["line_key"] != l["line_key"] and det._rate_group(x) == det._rate_group(l)

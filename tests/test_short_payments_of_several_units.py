@@ -169,11 +169,15 @@ def test_units_left_out_of_a_line_on_the_patients_deductible(w, on_patient_rated
     assert asked.endswith("Please allow the units billed (underpaid by $10.00)."), asked
 
 
-def test_a_line_on_the_patient_is_left_alone_while_that_rule_is_held(w, monkeypatch):
+@pytest.mark.parametrize("units_on, short", [(True, [1000]), (False, [])], ids=["its part for units on", "that part off too"])
+def test_a_line_on_the_patient_while_that_rule_is_held(w, monkeypatch, units_on, short):
+    """The rule for lines on the patient is held but for its part for units (detect.ON_PATIENT_UNITS, 25 Dec 2026): ten of twelve units on
+    the deductible is an item for the two left out. With that part off as well, no line on the patient is read."""
     monkeypatch.setattr(detect, "ON_PATIENT_RATE", False)
+    monkeypatch.setattr(detect, "ON_PATIENT_UNITS", units_on)
     w.remit([on_patient(900, 12, "50.00")], "20260520")
     det = w.run(today=TODAY)
-    assert not w.rows(SHORT) and not failed(det), failed(det)
+    assert [r["shortfall_cents"] for r in w.rows(SHORT)] == short and not failed(det), failed(det)
 
 
 def test_a_line_on_the_patient_a_few_percent_short_waits_for_a_certain_price_and_is_listed_from_a_dollar(w, on_patient_rated):
@@ -623,6 +627,15 @@ def test_an_amount_a_unit_the_payer_uses_again_and_again_is_its_rule(w):
     assert not failed(det), failed(det)
     assert [v for v in det.retired.values()].count("several_units_routine") >= 4       # the four left by the rule that counts them
     assert not w.rows("signal IN ('SECOND_RATE', 'PROVIDER_RATE_GAP', 'OLD_FEE_SCHEDULE', 'MPPR_EXCESS')")
+
+
+def test_what_a_plan_puts_on_its_patients_is_no_routine_amount_for_a_paid_line(w):
+    """Five lines of twelve units allowed at $42.00, all on the deductible, and one line paid the same. What a payer pays again and again is read
+    from the lines it paid: the paid one stays an item."""
+    w.remit([on_patient(900 + i, 12, "42.00") for i in range(5)] + [several(910, 12, "42.00")], "20260520")
+    det = w.run(today=TODAY)
+    row = w.one(f"{SHORT} AND paid_cents > 0")
+    assert (row["shortfall_cents"], count(det, "several_units_routine")) == (1800, (0, 0)), dict(row)
 
 
 def test_a_routine_amount_is_no_count_of_units_where_five_of_them_happen_to_make_three(w):

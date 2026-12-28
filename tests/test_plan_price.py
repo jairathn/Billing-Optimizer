@@ -255,6 +255,16 @@ def test_a_company_that_never_pays_more_than_ten_units_a_day_paid_twelve_right(w
     assert counted(det, plan_price.UNIT_LIMIT)[0] >= 4, leftover(det)
 
 
+def test_the_units_a_company_pays_in_a_day_are_worth_the_charge_where_it_is_less(w):
+    """Twelve units charged $4.00 each, below the company's $5.00, and one of them allowed: the ten it pays in a day are worth $40.00, not the $48.00 charged."""
+    w.remit(many(100, 25, "17003", "12.00", "5.00", dos="20260110") + [units(300 + k, n, "50.00", f"202602{k + 1:02d}") for k, n in enumerate((11, 12, 13))]
+            + [units(320, 10, "50.00", "20260210")], "20260301", **ANTHEM)
+    w.remit([claim(901, sv("17003", "48.00", "4.00", "4.00", "12", "CAS*CO*45*44.00~", "20260513"), "48.00", "4.00", dos="20260513")], "20260601", **ANTHEM)
+    w.run(today=TODAY)
+    row = w.one(SHORT)
+    assert (row["expected_cents"], row["shortfall_cents"], row["ev"]["unit_limit"]) == (4000, 3600, 10), row["title"]
+
+
 def test_a_company_that_paid_twelve_units_has_no_limit_of_ten(w):
     """One claim of twelve units paid in full: no limit of ten, and the twelve allowed ten are short."""
     w.remit(many(100, 25, "17003", "12.00", "5.00", dos="20260110") + [units(300 + k, 11, "50.00", f"202602{k + 1:02d}") for k in range(3)]
@@ -452,3 +462,21 @@ def test_a_few_low_payments_of_a_day_the_plan_also_paid_in_full_are_no_new_price
     det = w.run(today=TODAY)
     assert sorted((r["patient_control_number"], r["shortfall_cents"]) for r in w.rows("signal='UNDERPAID_VS_OWN_RATE'")) == [
         (pcn(i), 600) for i in (210, 211, 900, 901)], dict(det.ema_counts)
+
+
+@pytest.mark.parametrize("allowed, left, units, each, own, price", [
+    (2898, 6, 7, 487, 414, 414),            # seven units at $4.14, and only near six at $4.87
+    (5000, 10, 13, 500, 414, None),         # ten at the company's price to the cent, and only near twelve at the plan's
+    (2898, 6, 6, 487, 414, None),           # six were billed: seven at the plan's price is no count of them
+    (2898, 6, 7, 487, None, None)], ids=["the plan's count", "the company's count", "more than billed", "no price of its own"])
+def test_the_units_left_out_are_counted_at_the_price_that_fits(monkeypatch, allowed, left, units, each, own, price):
+    """A line allowed for some of its units: the count at the plan's own price stands only where it fits as well as the company's."""
+    import types as T
+    asked = []
+    monkeypatch.setattr(plan_price, "physician_price", lambda *a: each)
+    monkeypatch.setattr(plan_price, "clinician", lambda det, l: "np")
+    monkeypatch.setattr(plan_price, "_own_price", lambda idx, l, plan, comp, day, usual, np, full: asked.append(np) or own)
+    line = {"procedure_code": "17003", "modifiers_list": [], "allowed_cents": allowed, "service_date": "2026-03-02", "pos_class": "office"}
+    got = plan_price._counted_again(T.SimpleNamespace(), T.SimpleNamespace(plan_of=lambda l, base: ()), line,
+                                    {"unit_price_cents": each, "units_allowed": left}, units)
+    assert (got, asked) == (price, [True])          # (a PA's line is read beside what the plan pays PAs)

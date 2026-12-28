@@ -180,7 +180,8 @@ def test_a_claim_medicare_returned_unprocessed_is_sent_again_with_57_kept(tmp_pa
     assert "Keep modifier 57 on 99213" in said and "14021" in said, said
     assert "Add or correct the modifier" not in said and not any(x in said for x in NEVER_57), said
     box = appeals.next_step(dict(r))
-    assert "send it as a new claim" in box and "new claim" in said and "reopening" not in box, box
+    # (its box says the same change as its step since 25 Dec 2026, where it said "fix what the remark codes name")
+    assert "Keep modifier 57 on 99213" in box and "send Medicare a new claim" in box and "new claim" in said and "reopening" not in box, box
     assert request(w, r, nxt) == "corrected_claim", said           # (the card's name for a claim sent again: here a new one)
     w.store.close()
 

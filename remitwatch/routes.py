@@ -61,7 +61,9 @@ SENT_WORDS = {"medicare_reopening": "a reopening", "medicare_redetermination": "
               "reconsideration_or_first_appeal": "a first-level appeal", "second_level_appeal": "a second-level appeal",
               "corrected_claim": "a corrected claim", "records_or_attachments": "the records", "overpayment_refund": "a refund",
               "timely_filing_proof": "the proof of timely filing"}
-_SENT_AS = re.compile(r"\bSent (" + "|".join(re.escape(w) for w in sorted(SENT_WORDS.values(), key=len, reverse=True)) + r") by ")
+# what goes for a claim Medicare returned as unprocessable (MA130), which takes no corrected claim: the routes keep it under that request
+NEW_CLAIM = "a new claim"
+_SENT_AS = re.compile(r"\bSent (" + "|".join(re.escape(w) for w in sorted((*SENT_WORDS.values(), NEW_CLAIM), key=len, reverse=True)) + r") by ")
 # claims no payer has answered: what goes to the payer about one is the claim itself (a status call, the claim sent again),
 # never an appeal, so a "no" to it is no first level turned down
 UNANSWERED = frozenset({"NO_ANSWER", "DENIED_DUPLICATE_UNPAID"})
@@ -168,7 +170,7 @@ def sent_request(text: str | None) -> str | None:
     t = " ".join(str(text or "").split())
     m = _SENT_AS.search(t)
     if m:
-        return next(k for k, v in SENT_WORDS.items() if v == m.group(1))
+        return next((k for k, v in SENT_WORDS.items() if v == m.group(1)), "corrected_claim")
     if re.search(r"\bAsked the payer\b|\bCall or portal check\b", t, re.I):
         return "claim_status_or_reprocess"
     if re.search(r"(?:^|: )Billed\b", t):
@@ -373,6 +375,9 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
         why = "The line lacks the modifier that takes it out of the earlier surgery's follow-up period."
         return (out("medicare_reopening", why, "medicare_redetermination", also_why="Only if Medicare turns the reopening down.") if medicare
                 else out("corrected_claim", why))
+    from . import answer_steps
+    if route == "appeal" and not medicare and answer_steps.corrected_first(f, None, today):
+        return out("corrected_claim", "The claim goes again with what the payer says is missing or wrong on it, before anything is appealed.")
     if medicare:
         return out(*_medicare_first(f, route))
     if route == "corrected" or (fixed and f.get("late_kind") != "appeal"):
@@ -941,18 +946,19 @@ def values(conn: sqlite3.Connection, f: dict, claim: dict, line: dict, nx: dict,
         # a payment dispute says what the payer should have paid, and by how much it fell short (review routes-r2-6)
         paid, expected, short = _money(f.get("paid_cents") or 0), _money(f.get("expected_cents")), _money(f.get("shortfall_cents") or 0)
         v["rate_expected"], v["rate_shortfall"] = expected, short if f.get("shortfall_cents") else ""
-        from .states import _ev, physician_ask, units_short
-        units = units_short(f)
+        from .states import _ev, physician_ask, units_short, whose_price
+        units, your = units_short(f), whose_price(f).replace("its ", "your ", 1)         # (the form speaks to the payer)
         v["reason"] = v["reason"] or (
-            f"{code} was billed for {units['billed']} units and allowed {_money(f.get('allowed_cents') or 0)}; at your usual "
+            f"{code} was billed for {units['billed']} units and allowed {_money(f.get('allowed_cents') or 0)}; at {your} "
             f"{_money(units['price'])} a unit it is {expected}. Please {'allow' if _ev(f).get('to_patient') else 'pay'} the "
             + (f"rest of the units billed ({short} is still due after your other payment)." if units["rest"] else
+               f"{units['limit']} units you allow in a day (underpaid by {short})." if units.get("limit") else
                f"units billed (underpaid by {short}).")
             if route == "rate" and units else
             f"{code} was allowed {_money(f.get('allowed_cents') or 0)}. The claim names a physician, and your price for one is {expected}. "
             f"Please reprocess it at that price (underpaid by {short})."
             if route == "rate" and physician_ask(f) else
-            f"{code} was paid {paid}; your usual rate for it is {expected}. Please reprocess it at that rate (underpaid by {short})."
+            f"{code} was paid {paid}; {your} rate for it is {expected}. Please reprocess it at that rate (underpaid by {short})."
             if route == "rate" else
             f"{code} was paid {paid} on the earlier fee schedule; the current rate is {expected}. Please reprocess it at the current "
             f"rate (underpaid by {short}).")
@@ -1194,6 +1200,12 @@ def _status_only(c: dict) -> bool:
     return c["channel"] == "clearinghouse" and bool(re.search(r"\b27[67]\b", c.get("name") or ""))
 
 
+def _request_name(request: str, f: dict) -> str:
+    """The request's name on the card. A claim Medicare returned as unprocessable gets a new claim, never a corrected one."""
+    from .states import unprocessable
+    return "New claim" if request == "corrected_claim" and unprocessable(f) else table()["requests"][request]
+
+
 def _request_block(conn: sqlite3.Connection, f: dict, claim: dict, line: dict, nx: dict, st: dict, request: str, route: str,
                    group: str, show_names: bool, today: str, carcs: set[str], extra: dict | None = None) -> dict | None:
     rows = _rows(group, request)
@@ -1222,7 +1234,7 @@ def _request_block(conn: sqlite3.Connection, f: dict, claim: dict, line: dict, n
         if v["channel"] == "fax":
             v["fax"] = _fax_view(conn, f, request, v["action"].get("number") or "")
     label = t["groups"].get(group, {}).get("label") or group
-    head = f"{label}: {t['requests'][request]}"
+    head = f"{label}: {_request_name(request, f)}"
 
     def alt(r: dict) -> dict:
         b = r["channels"][0] if r["channels"] else {}
@@ -1230,7 +1242,7 @@ def _request_block(conn: sqlite3.Connection, f: dict, claim: dict, line: dict, n
         return {"when": r["when"] or r["scope"], "scope": r["scope"], "best": b.get("name", ""), "verified": bool(b.get("verified")),
                 "unverified_why": b.get("unverified_why") or "", "time_limit": r["time_limit"],
                 "time_limit_verified": bool(r.get("time_limit_verified", True))}
-    return {"request": request, "request_label": t["requests"][request], "payer": label, "group": group, "variant": row["variant"],
+    return {"request": request, "request_label": _request_name(request, f), "payer": label, "group": group, "variant": row["variant"],
             "variant_why": chose, "scope": row["scope"], "time_limit": row["time_limit"],
             "time_limit_verified": bool(row.get("time_limit_verified", True)), "confidence": row["confidence"],
             "best": best, "others": views[1:],
@@ -1362,11 +1374,11 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
     first = req["first"] or {}
     extra = {"refund_cents": _refund_cents(f, explain) if route == "refund" else 0, "first_day": first.get("day"),
              "references": _references(conn, finding_id), "person": person}
-    base = {"checked": t["checked"], "request": request, "request_label": t["requests"][request], "request_why": why,
+    base = {"checked": t["checked"], "request": request, "request_label": _request_name(request, f), "request_why": why,
             "route": route or None, "deadline": nx.get("deadline"), "deadline_basis": nx.get("basis"),
             "names_shown": bool(show_names), "payer_group": f.get("payer_group"), "fallback": None,
             # what the card's "I sent it" writes in its note, so a later "no" is read for what was sent (sent_request)
-            "sent_words": SENT_WORDS.get(request, "")}
+            "sent_words": NEW_CLAIM if request == "corrected_claim" and S_.unprocessable(f) else SENT_WORDS.get(request, "")}
     if request == "claim_status_or_reprocess":
         # a claim no payer has answered is due at the payer by its first-filing limit, which the item's own date can run past
         ff = _first_filing(f, st)

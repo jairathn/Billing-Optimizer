@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 25 Dec 2026, 16:50 UTC (the "Now" block: Find a claim finds every claim on file).
+Last updated: 28 Dec 2026, 15:35 UTC (the "Now" block: rules 2.20, units left out on the patient, each remark's own step, the surgery center's own answers).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,9 +32,49 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (25 Dec 2026, 16:50 UTC, session on `claude/epic-davinci-imb6tj`): Find a claim finds every claim on file
+### Now (28 Dec 2026, 15:35 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.20
 
-**Start here.** The practice's staff got five emails with claim and check numbers to work from, for Monday 28 December, and they work them in RemitWatch. This update makes the site do
+**Start here.** What the claims in the staff's emails of 28 December taught, checked claim by claim. Four reviewers tried to prove it wrong on 25 December, and the update was split
+in two on 28 December so that the part with few findings could go live first. DETECT_RULES is 2.20, so the first analysis after the release reads every claim again (about 10
+minutes). /api/health says which commit the server runs.
+
+- **Units left out of a line on the patient** (`plan_price.py`, `detect.py`: ON_PATIENT_UNITS). The owner said yes to a check of the lines an insurer put wholly on the patient's
+  deductible against the usual price, after a read by hand of the 17 claims it would add. Three were right, and all three because the insurer counted fewer units than were billed. The
+  rest were a question about the contract or needed the plan's fee schedule. So only units are listed; every other gap is counted with its dollars (`on_patient_price_only`).
+- **What an item says of the price.** Where the plan has a price of its own, the item, its letter and the form name that price and count the units at it. A percentage of the usual amount
+  (85 percent for PAs and NPs) is never read as a count.
+- **Every remark on a refused line keeps its meaning** (`codes.py`, `answer_steps.py`). The biggest claim on the list was refused for a missing JZ, and the step named another remark's
+  reason only. All of them are in the one step now, with the modifier named: the same on the page, the row, the export, the packet and the card. A drug whose claim bills the part thrown away
+  on its own line (JW) loses its JZ. A claim Medicare returned undecided (MA130) is a new claim, never a corrected one.
+- **The surgery center's claims are read against the center's own answers** (`ema_checks.py`, `detect.py`: `_of_center`). The clinician's payment for the same code and day answered the center's
+  claim, so 95 claims with $86,655 open were on no list and in no count. They are counted now as claims RemitWatch cannot judge. Some of the center's
+  claims go out under a number without its mark: EMA's line on the center's claim answers them all the same where its charge is the one billed (`_ema_by_patient`). **When the center's remittance files are loaded,** the state rule
+  `cant_check_facility` (`states.py`) must first look at whether the center's own remittances are on file.
+- **What the last payer left is what the patient is billed** (`settled.py`): the share after a supplement or a Medicaid plan answered, the right one of two lesions, and never a bill to a
+  Medicaid member. A later answer can only lower that bill: a supplement that refuses the whole charge puts nothing more on anyone. "I billed the patient" waits for the patient, and for no
+  insurer.
+- **Smaller.** "Has paid none of the earlier items like this" is said only where the insurer was asked again and refused every one. A closed item at its plan's own price stays closed on the
+  runs after. An insurer whose remittance is not on file is asked for a copy, never to send it again.
+
+**Known and left, each seen in a reviewer's test and rare or absent on the practice's data:** a remittance that writes several units as one (893 of 28,425 answers since 2024; 111 of them
+under 90 percent of the usual amount, most at the PA and NP price, $3,543 in all); units left out at a price that moved within the year, or at a plan with a price list of its own and
+few claims (the one line on the practice's data that this would be, $42.22, is at its company's ordinary price).
+
+**The second part** is the branch `s-join` (in the bundle under `plans/progress/money-gaps/ci/` on the work branch): a question about drugs billed at a cent a unit (`token_drug.py`) and money
+Medicare gave back by an entry of its own (`returned.py`), with the reviewers' 39 findings on them. Their tests are in `plans/progress/money-gaps/review_tests_2026-12-25/`. Merge main into it
+first; it has to call itself 2.21.
+
+**On the private copy** (the data of 24 Dec, analysed as of 28 Dec with the live code and with this one): 18,146 items before, 18,149 after. New: the three
+claims above, $235.98. Gone: none. Changed: five, of which three were closed and stay so, and two are the center's own (never sent, now read as never answered). None of the 219 items named
+in the staff's emails changed. 88 claims of the center ($82,690) went from "paid on another claim" to "can't check yet", and 7 more ($3,965) are counted for the first time. The weekly
+self-check finds no new gap. Every one of the 60 bills to a patient for a share another payer left is at most what was allowed less what was paid.
+
+**Checks:** the whole suite on GitHub's runners in the four environments, every part with 0 failures that are not allowed; the browser tests and the node checks here; each part
+of the change broken on purpose and seen by a test; the private run above, with no failed step; the privacy scans of the release tree.
+
+### Earlier, on 25 Dec (16:50 UTC, same session): Find a claim finds every claim on file
+
+The practice's staff got five emails with claim and check numbers to work from, for Monday 28 December, and they work them in RemitWatch. This update makes the site do
 what those emails count on. No rule of the analysis changes (DETECT_RULES stays 2.19). /api/health says which commit the server runs.
 
 - **What was wrong.** "Find a claim" read the remittances and the weekly exports. A claim no insurer ever answered was "not found" (about 10,000 sent claims, and about 100 of the claims staff

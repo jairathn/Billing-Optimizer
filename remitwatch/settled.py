@@ -280,25 +280,56 @@ def share_processing(fx: dict) -> list[dict] | None:
     keys = sorted(_keys(f))
     if not keys:
         return None
-    rows = S.standing_rows(fx["r835"]["rows"])
+    rows = [x for x in S.standing_rows(fx["r835"]["rows"]) if x.get("line_key")]
+    own = next((x for x in rows if x["line_key"] == f.get("line_key")), None)
+    copy = str(f.get("carc") or "") in S.DUP_CARCS      # (a line refused as a copy: the one it copies answers it, on its own claim too)
     out = []
     for svc, code in keys:
         hit = None
-        for x in rows:
-            if not x.get("line_key") or x["line_key"] == f.get("line_key") or x.get("code") != code or str(x.get("svc") or "")[:10] != svc:
-                continue
-            if x.get("status") not in ("1", "19") or (x.get("paid") or 0) > 0:
-                continue
-            alw = x.get("allowed") or 0
-            share = sum(a for g, c, a in x["adj"] if g == "PR" and c in COST_SHARE)
-            other = any(a and g == "PR" and c not in COST_SHARE for g, c, a in x["adj"])
-            if alw > 0 and not other and abs(share - alw) <= 100:
-                if hit is None or (x.get("date") or "") > (hit.get("date") or ""):
-                    hit = x
+        of_service = [x for x in rows if x.get("code") == code and str(x.get("svc") or "")[:10] == svc]
+        for x in of_service:
+            if x["line_key"] != f.get("line_key") and _all_on_share(x) and (copy or _of_line(own, x, of_service)) \
+                    and (hit is None or (x.get("date") or "") > (hit.get("date") or "")):
+                hit = x
         if hit is None:
             return None
         out.append(hit)
     return out
+
+
+def _all_on_share(x: dict) -> bool:
+    """Whether a payer that pays first (status 1 or 19) allowed this line and put all of it on the patient's cost share, paying nothing."""
+    share = sum(a for g, c, a in x["adj"] if g == "PR" and c in COST_SHARE)
+    return x.get("status") in ("1", "19") and not (x.get("paid") or 0) > 0 and (x.get("allowed") or 0) > 0 \
+        and not any(a and g == "PR" and c not in COST_SHARE for g, c, a in x["adj"]) and abs(share - x["allowed"]) <= 100
+
+
+def _of_line(own: dict | None, x: dict, rows: list[dict]) -> bool:
+    """Whether the answer `x` is of the item's own line `own`, and not of another lesion billed under the same code that day: where its
+    claim answers the code on several lines (among `rows`), the one with the item's line control number, else with its modifiers, else
+    the one in its place on the claim (28 Dec 2026: two lesions left $120.00 and $60.00 on the patient, and two bills of $120.00).
+    Another line of the item's own claim is always another lesion."""
+    beside = sorted((y for y in rows if y.get("claim_key") == x.get("claim_key")), key=_place)
+    if own is None or len(beside) < 2:
+        return True
+    for same in (lambda y: y.get("lcn") and y["lcn"] == own.get("lcn"), lambda y: _mods(y) == _mods(own)):
+        got = [y for y in beside if same(y)]
+        if len(got) == 1:
+            return got[0] is x
+    mine = sorted((y for y in rows if y.get("claim_key") == own.get("claim_key")), key=_place)
+    at = next((i for i, y in enumerate(mine) if y is own), 0)
+    return at < len(beside) and beside[at] is x
+
+
+def _place(x: dict) -> tuple:
+    """A line's place on its claim: the number its key ends in."""
+    tail = str(x["line_key"]).rsplit("-", 1)[-1]
+    return (0, int(tail), "") if tail.isdigit() else (1, 0, str(x["line_key"]))
+
+
+def _mods(x: dict) -> frozenset:
+    """A remittance row's modifiers."""
+    return frozenset(re.findall(r"[A-Z0-9]{2}", str(x.get("modifiers") or "").upper()))
 
 
 def _share_words(x: dict) -> str:
@@ -316,6 +347,19 @@ def _share_row(x: dict) -> dict:
 
 
 OTHER_PAYER_WORDS = ("26", "27", "200", "22", "109", "31", "177", "B9", "B11", "A1")
+
+
+def _two_answers(fx: dict, hit: dict, amount: str) -> str:
+    """The two payers' answers to one service in the order of their dates: the one that allowed it and put `amount` on the patient (`hit`),
+    and the item's own, which refused it or was never given (25 Dec 2026: a refusal was said to come after an answer given later)."""
+    f, grp = fx["item"], S.row_group(hit)[0]
+    mine, refused, on = f.get("payer_group") or "this payer", str(f.get("payment_date") or "")[:10], str(hit.get("date") or "")[:10]
+    on_patient, why = f"put {amount} on the patient ({_share_words(hit)})", S._carcs_text(fx)
+    if f.get("signal") in S.CLAIM_SIGNALS:
+        return f"{grp} allowed the service and {on_patient}; {mine} has not answered it"
+    if refused and on and refused < on:
+        return f"{mine} denied the service ({why}); {grp} then allowed it and {on_patient}"
+    return f"{grp} allowed the service and {on_patient}; {mine} " + (f"denied it the same day ({why})" if refused == on else f"then denied it ({why})")
 
 
 def applied_to_share(fx: dict, put) -> dict | None:
@@ -352,26 +396,113 @@ def applied_to_share(fx: dict, put) -> dict | None:
     if tot["n"] and not tot["several"] and tot["pat_paid"] > 0 and tot["pat_paid"] + tot["pat_adj"] + 100 >= share > 0 \
             and tot["balance"] <= 0:
         off = f" and {_usd(tot['pat_adj'])} taken off the patient's balance" if tot["pat_adj"] > 0 else ""
-        then = "has not answered it" if f.get("signal") in S.CLAIM_SIGNALS else f"then denied it ({S._carcs_text(fx)})"
-        text = (f"{grp} allowed the service and put all {_usd(share)} on the patient ({_share_words(first)}); {mine or 'this payer'} "
-                f"{then}, and EMA shows {_usd(tot['pat_paid'])} paid by the patient{off} and the line "
+        text = (f"{_two_answers(fx, first, f'all {_usd(share)}')}, and EMA shows {_usd(tot['pat_paid'])} paid by the patient{off} and the line "
                 "closed: settled by the patient")
         return put("done", "paid_by_patient_after_first_payer", text, rows + [_reconcile(tot)])
-    if f.get("signal") in S.CLAIM_SIGNALS:
-        return None             # the second payer never saw the claim, or has not answered it: it denied nothing (24 Dec 2026)
-    if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
-        return None             # a Medicaid plan's member owes nothing: the denial stays the plan's to work
-    if not tot["n"] or tot["several"]:
-        return None             # the patient's side shows only on EMA's line of the service: never a bill on a guess
-    left = max(share - max(tot["pat_paid"], 0) - max(tot["pat_adj"], 0), 0)
-    if left <= 100:
+    after = [answered_after(fx, x) for x in hits] if f.get("payer_kind") != "medicaid" else []
+    if after and all(y and not _owed_after(x, y) for x, y in zip(hits, after)):
+        # the patient's supplement paid what the first payer left on them, or their Medicaid plan answered for it: nobody owes more
+        text = f"{_two_answers(fx, first, f'all {_usd(share)}')}; {'; '.join(sorted({_next_words(y) for y in after}))}: nothing is left to ask of anyone"
+        return put("done", "applied_to_patient_share", text, rows + [
+            {"source": "835", "kind": "proof", "date": y.get("date"), "text": f"{y.get('code')}: {_next_words(y)}"} for y in after])
+    bill = share_to_bill(fx)
+    if bill is None or bill["left"] <= 100:
         return None
     paid = f" (EMA shows {_usd(tot['pat_paid'])} paid by the patient)" if tot["n"] and tot["pat_paid"] > 0 else ""
-    text = (f"{grp} allowed the service and put {_usd(share)} on the patient ({_share_words(first)}); {mine or 'this payer'} "
-            f"then denied it ({S._carcs_text(fx)}): bill the patient {_usd(left)}{paid}")
+    then = f"; {'; '.join(sorted({_next_words(y) for y in after if y}))}" if any(after) else ""
+    text = f"{_two_answers(fx, first, _usd(share))}{then}: bill the patient {_usd(bill['left'])}{paid}"
     # worth what the bill asks, never the second payer's denial at its whole dollars (states._size, story.SIZE_BASIS), sized
     # before EMA's reading of the patient's side weighs it (states.patient_side_in_ema)
-    return put("work_now", "bill_patient_denial", text, rows, size=left)
+    got = put("work_now", "bill_patient_denial", text, rows, size=bill["left"])
+    if got.get("rule") == "bill_patient_denial":
+        got["patient_share"] = bill
+    return got
+
+
+def share_to_bill(fx: dict) -> dict | None:
+    """What the patient owes of a service the item's payer refused and another company's answer allowed, all of it on the patient (D2 of
+    applied_to_share), as states.patient_share gives it. The bill is that other answer's, never the refusal's: its payer, its amount and
+    which part of the cost share it is are what the step says, and what a person's "Billed the patient" waits for (25 Dec 2026: "bill the
+    patient $0" for the refusal's own reason). 'by' has the day of that answer only where EMA's line still holds more than the patient
+    owes: it is posted first then. None for any other item, and where no such bill goes out."""
+    f, carc = fx["item"], str(fx["item"].get("carc") or "")
+    if f.get("category") not in ("denial", "bundling") or f.get("signal") in S.OWN_RULES or isinstance(S._ev(f).get("second_share"), dict):
+        return None
+    if f.get("signal") in S.CLAIM_SIGNALS:
+        return None             # the second payer never saw the claim, or has not answered it: it denied nothing (24 Dec 2026)
+    hits = share_processing(fx)
+    if not hits or carc in OTHER_PAYER_WORDS or carc in S.OTHER_PAYER_CARCS or \
+            all(same_company(S.row_group(x)[0], f.get("payer_group")) for x in hits):
+        return None
+    if f.get("payer_kind") == "medicaid" or S.medicaid_member(fx) == "yes":
+        return None             # a Medicaid plan's member owes nothing: the denial stays the plan's to work
+    tot = S._ema_line_totals(fx)
+    if not tot["n"] or tot["several"]:
+        return None             # the patient's side shows only on EMA's line of the service: never a bill on a guess
+    parts: dict[str, int] = {}
+    after = [answered_after(fx, x) for x in hits]
+    last = [y or x for x, y in zip(hits, after)]
+    if any(S.row_group(x)[1] == "medicaid" for x in last):
+        return None             # (the patient's Medicaid plan answered after it: the same, whatever it paid)
+    for x, y in zip(hits, after):
+        for c, a in _owed_after(x, y).items():
+            parts[c] = parts.get(c, 0) + a
+    share, paid = sum(parts.values()), max(tot["pat_paid"], 0)
+    left = max(share - paid - max(tot["pat_adj"], 0), 0)
+    return {"cents": share, "pr": [("PR", c, a) for c, a in sorted(parts.items())], "charge": int(f.get("charge_cents") or 0),
+            "paid": sum(x.get("paid") or 0 for x in last), "patient_paid": paid, "left": left,
+            "by": {"payer": S.row_group(last[0])[0], "carc": min(parts, default=carc),
+                   "on": last[0].get("date") if tot["balance"] > left + 100 else None}}
+
+
+def _next_words(y: dict) -> str:
+    """What the payer that comes after answered, in a few words."""
+    said = f"paid {_usd(y['paid'])}" if (y.get("paid") or 0) > 0 else "paid nothing more"
+    return f"{S.row_group(y)[0]} then {said} on {_day(y.get('date'))}"
+
+
+def _on_patient(x: dict) -> dict[str, int]:
+    """What an answer puts on the patient, by reason."""
+    out: dict[str, int] = {}
+    for g, c, a in x["adj"]:
+        if g == "PR" and a:
+            out[c] = out.get(c, 0) + a
+    return out
+
+
+def _owed_after(x: dict, y: dict | None) -> dict[str, int]:
+    """What the patient owes of a service, by reason: what `x` put on them, or what a later payer's answer (`y`, answered_after) left of
+    it. Never more than `x` left less what `y` paid: a supplement that refuses the whole charge under PR-96 puts nothing more on anyone
+    (28 Dec 2026: "bill the patient $210.00" where Medicare had allowed $58.20). Nothing where the later one is a Medicaid plan."""
+    share = _on_patient(x)
+    if y is None or S.row_group(y)[1] == "medicaid":
+        return {} if y else share
+    theirs = _on_patient(y)
+    left = min(sum(theirs.values()), max(sum(share.values()) - max(y.get("paid") or 0, 0), 0))
+    if left == sum(theirs.values()) and all(c in COST_SHARE for c in theirs):
+        return theirs
+    out = {}
+    for c, a in sorted(share.items()):          # (still the part of the cost share that `x` named: a refusal's own reason is none)
+        if min(a, left) > 0:
+            out[c] = min(a, left)
+            left -= out[c]
+    return out
+
+
+def answered_after(fx: dict, x: dict) -> dict | None:
+    """The newest standing answer of the service by the payer that comes after the one that left it on the patient (`x`: Medicare, say): a
+    supplement or a Medicaid plan, which sets what the patient owes in the end (_owed_after). Only one that paid, that put a part on the
+    patient, or a Medicaid plan's: a supplement that refused and put nothing on them changes nothing of the share. Never the answer the
+    item is about. None where none answered."""
+    f = fx["item"]
+    rows = [y for y in S.standing_rows(fx["r835"]["rows"]) if y.get("line_key") and (f.get("line_key") or y.get("claim_key") != f.get("claim_key"))]
+    own = next((y for y in rows if y["line_key"] == f.get("line_key")), None)
+    of_service = [y for y in rows if y.get("code") == x.get("code") and str(y.get("svc") or "")[:10] == str(x.get("svc") or "")[:10]]
+    got = [y for y in of_service if y["line_key"] != x["line_key"] and y is not own and str(y.get("date") or "") >= str(x.get("date") or "")
+           and not same_company(S.row_group(y)[0], S.row_group(x)[0])
+           and ((y.get("paid") or 0) > 0 or S.row_group(y)[1] == "medicaid" or sum(_on_patient(y).values()) > 0)
+           and _of_line(own, y, of_service)]
+    return max(got, key=lambda y: str(y.get("date") or "")) if got else None
 
 
 # ---------------------------------------------------------------------------------- a charge EMA reversed to $0 (H)
