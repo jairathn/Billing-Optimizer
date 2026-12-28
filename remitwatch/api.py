@@ -39,7 +39,7 @@ from fastapi.staticfiles import StaticFiles
 import asyncio
 from contextvars import ContextVar
 
-from . import __version__, claim_numbers, contract_questions, flags, refunds, runlog, runtime
+from . import __version__, claim_numbers, contract_questions, flags, refunds, runlog, runtime, token_drug
 from .actions import STATUSES, apply_alert_ack, apply_status
 from .codes import CARC, RARC, SERVICE_FAMILIES, member_core, member_number
 from .detect import (DOWNCODE_SIGNALS, EM_SQL, OWNER_OPEN_STATES, OWNER_WORK_SIGNALS, OWNER_WORK_SQL, OWNER_WORK_WORDS, PATTERN_SQL,
@@ -714,7 +714,9 @@ def summary(year: Optional[str] = None, status: str = "open", _: str = Depends(r
     out["deadlines"] = rows(f"SELECT CASE WHEN appeal_deadline < ? OR {_gone()} THEN 'expired' WHEN appeal_deadline < ? THEN 'due_30d' WHEN appeal_deadline < ? THEN 'due_90d' ELSE 'later' END bucket, COUNT(*) n, SUM(shortfall_cents) shortfall_cents FROM findings WHERE status='open' AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL AND actionable IN ('appeal','correct_and_resubmit') "
                             f"AND signal NOT IN {OWNER_WORK_SQL} AND NOT {_settled()} GROUP BY 1", (_day(0), _day(30), _day(90)))
     out["owner_work"] = _owner_work_figure()
-    out["info"] = rows("SELECT signal, year, title, shortfall_cents, evidence FROM findings WHERE category='info' ORDER BY signal, year")
+    # (a drug billed at a token charge is a question on the owner's own line, never a line for information)
+    out["info"] = rows("SELECT signal, year, title, shortfall_cents, evidence FROM findings WHERE category='info' AND signal != ? ORDER BY signal, year",
+                       (token_drug.SIGNAL,))
     out["years"] = [r["year"] for r in rows("SELECT DISTINCT year FROM findings WHERE year >= '2023' ORDER BY year")]
     return out
 
@@ -2266,9 +2268,10 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
             r.pop(k, None)
         # the service family in one item's words; a row saved before the label is "Not labeled yet", never guessed
         r[SERVICE_CSV_COLUMN] = SERVICE_ROW_WORDS[r.pop("service_family", None) or "unlabeled"]
-    # a routine-rate finding is about many claims: list them, each with its own filing deadline
-    pattern = {r["finding_id"]: r["evidence"] for r in rows(f"SELECT finding_id, evidence FROM findings WHERE signal IN {PATTERN_SQL}")} \
-        if any(r.get("signal") in ("SECOND_RATE", "OLD_FEE_SCHEDULE") for r in data) else {}
+    # a routine-rate finding is about many claims: list them, each with its own filing deadline; so is a drug billed at a token charge
+    pattern = {r["finding_id"]: r["evidence"] for r in rows(f"SELECT finding_id, evidence FROM findings WHERE signal IN {PATTERN_SQL} OR signal = ?",
+                                                            (token_drug.SIGNAL,))} \
+        if any(r.get("signal") in ("SECOND_RATE", "OLD_FEE_SCHEDULE", token_drug.SIGNAL) for r in data) else {}
     for r in data:
         ev = json.loads(pattern[r["finding_id"]]) if pattern.get(r.get("finding_id")) else {}
         # each claim's due date by its place in the row (a review's [claim, date, allowed, due], a repricing request's
@@ -2535,6 +2538,11 @@ def finding_detail(finding_id: str, _: str = "ok"):
     bill = claim_numbers.bill_of(f["patient_control_number"]) if f.get("patient_control_number") else (_bill_of_reference((f["evidence"] or {}).get("reference")) if f.get("signal") == "TAKEBACK" else None)
     if bill and _bill_ok(bill):
         out["bill"] = bill                  # the whole claim opens from the drawer: "See the whole claim"
+    if SHOW_PHI and f.get("signal") == "TAKEBACK" and f.get("transaction_key") and not f.get("claim_key"):
+        # the entry's own words, for a page that shows names: they can hold the patient's number, so no item keeps them
+        from . import returned
+        out["entry_reference"] = returned.whole_reference(f, [tuple(r.values()) for r in rows(
+            "SELECT reference, amount_cents FROM plb WHERE transaction_key=?", (f["transaction_key"],))])
     if f.get("transaction_key"):        # the remittance it came from (a takeback or a payment fee has one and no claim)
         out["remit"] = one("SELECT transaction_key, source_name, payer_name, payer_id, payer_contact_phone, payer_contact_url, payment_method, payment_amount_cents, payment_date, trace_number, production_date, payee_npi FROM transactions WHERE transaction_key=?", (f["transaction_key"],))
     # the record of what people did, for every finding (a payer's routine rate belongs to no one claim); `by`: the person's
@@ -3656,7 +3664,11 @@ def _bill_ok(bill: str | None) -> bool:
 
 
 def _ref_tokens(ref: str | None) -> list[str]:
-    return [t for t in re.split(r"[\s/]+", (ref or "").strip().upper()) if len(t) >= 3]
+    """The words of an entry's reference that can name a claim: as they stand, without the two digits Medicare writes before its own claim
+    number, and our claim id where the insurer writes a letter before it or its own number and the day around it (returned.claims_in)."""
+    from . import returned
+    got = [t for t in re.split(r"[\s/]+", (ref or "").strip().upper()) if len(t) >= 3]
+    return got + [b for t in got for b in [returned.bare(t)] if b] + returned.claims_in(ref)
 
 
 def _bill_of_reference(ref: str | None) -> str | None:
@@ -3725,8 +3737,11 @@ def _bill_remits(pcns: list[str]) -> list[dict]:
 
 def _bill_extras(pcns: list[str], payer_numbers: set, line_keys: set) -> tuple[list, list, list]:
     """What names this bill without being on its claims: the takebacks whose reference names one of its claim IDs or the
-    payer's claim numbers, the money the payer took back or held over naming it (provider-level adjustments), and the
-    routine-rate patterns one of its lines belongs to."""
+    payer's claim numbers, the money the payer took back, held over or gave back naming it (provider-level adjustments), with
+    the entries that name no claim and whose money the analysis settled on it ('settled': remitwatch.returned), and the
+    routine-rate patterns, and the questions on a drug billed at a token charge, one of its lines belongs to. Of an entry's reference only the words that name a claim are shown:
+    the rest can be the patient's own number."""
+    from . import returned
     ids = {p.upper() for p in pcns} | {x.upper() for x in payer_numbers if x}
     plb, takebacks, seen = [], [], set()
     for x in sorted(ids):
@@ -3743,11 +3758,22 @@ def _bill_extras(pcns: list[str], payer_numbers: set, line_keys: set) -> tuple[l
             ev = json.loads(f.pop("evidence") or "{}")
             if f["finding_id"] not in {t["finding_id"] for t in takebacks} and set(_ref_tokens(ev.get("reference"))) & ids:
                 takebacks.append(dict(f, via="takeback"))
+    if pcns and has_table(returned.TABLE):
+        got = rows(f"""SELECT p.id, p.payment_date, p.payer_name, p.reason_code, p.reference, p.amount_cents, p.trace_number, t.source_name,
+                              s.came_cents, s.settled
+                       FROM {returned.TABLE} s JOIN plb p ON p.id = s.plb_id JOIN transactions t ON t.transaction_key = p.transaction_key
+                       WHERE s.claim_id IN ({','.join('?' * len(pcns))}) AND COALESCE(t.superseded,0)=0""", tuple(pcns))
+        less = {r["id"]: r["came_cents"] for r in got if r["came_cents"] is not None}       # (an entry that brought less than it says)
+        plb += [dict(r, settled=bool(r["settled"])) for r in got if r["id"] not in seen]
+        for r in plb:
+            r["came_cents"] = less.get(r["id"])
+    for r in plb:
+        r["reference"] = returned.kept(r["reference"], ids.__contains__) or returned.unnamed(r["reference"])
     plb.sort(key=lambda r: (r["payment_date"] or "", r["id"]))
     patterns = []
     if line_keys:
         for f in rows(f"""SELECT finding_id, signal, category, status, shortfall_cents, appeal_deadline, procedure_code, stale, evidence
-                          FROM findings WHERE signal IN {PATTERN_SQL} AND COALESCE(stale,0)=0"""):
+                          FROM findings WHERE (signal IN {PATTERN_SQL} OR signal = ?) AND COALESCE(stale,0)=0""", (token_drug.SIGNAL,)):
             ev = json.loads(f.pop("evidence") or "{}")
             mine = set(ev.get("line_keys") or []) & line_keys
             if not mine:
@@ -3756,6 +3782,8 @@ def _bill_extras(pcns: list[str], payer_numbers: set, line_keys: set) -> tuple[l
             if f["signal"] == "OLD_FEE_SCHEDULE":
                 # a repricing request's claim rows: [claim, date, code, allowed, owed, due]
                 cents = sum(max((c[4] or 0) - (c[3] or 0), 0) for c in own if len(c) > 5)
+            elif f["signal"] == token_drug.SIGNAL:
+                cents = sum(c[2] or 0 for c in own) if own else None    # (its claim rows: [claim, day, what it would add, due], the first 200)
             else:
                 cents = max((ev.get("usual_cents") or 0) - (ev.get("amount_cents") or 0), 0) * len(mine)
             # the claim's due date by its place in the row (a repricing request's sixth field, a review's fourth): the payer's

@@ -238,6 +238,33 @@ def test_a_review_whose_only_certain_visit_is_paid_up_leaves_the_lists(tmp_path,
 
 
 @pytest.mark.parametrize("store_kind", ["file", "compact"])
+def test_a_short_payment_leaves_by_name_once_its_payer_shows_no_clear_usual_amount(tmp_path, store_kind):
+    """The payer allows most visits $94.00, six $85.00 and three others $70.00, $71.00 and $72.00: a question of $54.00 and three items. Then
+    forty more visits come in at $99.00, and no amount is what it pays on most of them any more: nothing says those payments were short. The
+    question and two of the items leave by that name, never as items that vanished. The one a person started is kept on the list."""
+    from remitwatch import actions
+    w = World(tmp_path, store_kind)
+    w.remit(many(100, 40, "99213", "156.00", "94.00") + many(300, 6, "99213", "156.00", "85.00")
+            + [visit(1, "99213", "156.00", "70.00"), visit(2, "99213", "156.00", "71.00"), visit(3, "99213", "156.00", "72.00")], "20260415")
+    w.run(TODAY)
+    was = {(r["signal"], r["shortfall_cents"]): r["finding_id"] for r in w.rows(RATE_ITEMS)}
+    assert set(was) == {("SECOND_RATE", 5400), ("UNDERPAID_VS_OWN_RATE", 2400), ("UNDERPAID_VS_OWN_RATE", 2300), ("UNDERPAID_VS_OWN_RATE", 2200)}
+    actions.apply_status(w.store.conn, was[("UNDERPAID_VS_OWN_RATE", 2300)], "in_progress", notes="invented note", at="2026-05-20T15:00:00+00:00")
+    w.store.conn.commit()
+    w.remit(many(500, 40, "99213", "156.00", "99.00"), "20260418")
+    det = w.run("2026-05-25")
+    left = [k for k, f in was.items() if det.retired.get(f) == "no_clear_usual_price"]
+    assert set(left) >= {("SECOND_RATE", 5400), ("UNDERPAID_VS_OWN_RATE", 2400), ("UNDERPAID_VS_OWN_RATE", 2200)}, (left, dict(det.ema_counts))
+    mine = [was[("UNDERPAID_VS_OWN_RATE", 2300)]]
+    assert [r["finding_id"] for r in w.rows(RATE_ITEMS)] == mine
+    # (work a person began is never dropped by a rule: the self-check keeps it, and only it)
+    assert next(c for c in det.selfcheck["checks"] if c["id"] == "vanished")["examples"] == mine
+    assert [r[0] for r in w.store.conn.execute("SELECT finding_id FROM finding_events WHERE kind = 'kept_by_selfcheck'")] == mine
+    # nothing of it was listed: a payer with no clear usual amount leaves nothing to count
+    assert det.ema_counts["no_clear_usual_price"] == 9
+
+
+@pytest.mark.parametrize("store_kind", ["file", "compact"])
 def test_what_a_plan_with_no_price_for_a_code_leaves_out_is_counted_and_leaves_by_name(tmp_path, store_kind):
     """An employer plan's destruction was allowed $50.00 of the payer's usual $70.00, and one done second on a claim $14.00 where a
     second procedure is worth $35.00: two items. Then twelve visits of the plan come in at prices far below its payer's ($80.00 of

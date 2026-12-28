@@ -547,6 +547,8 @@ def test_an_item_that_vanishes_with_no_reason_is_kept_and_a_replaced_one_is_not(
     def save_again(cn):                                                      # the rule is still broken the next day
         cn.execute("DELETE FROM findings WHERE finding_id = 'F-gone'")
     assert run(c, save_again, "r3")["kept"] == 1                             # kept again, not let go on the second run
+    lines = "SELECT COUNT(*) FROM finding_events WHERE finding_id='F-gone' AND kind='kept_by_selfcheck'"
+    assert c.execute(lines).fetchone()[0] == 1                               # (said once in its history, not once a run)
     sc.accept_findings(c, "owner@example.test", ["vanished"])               # a person says the change is intended
     out = run(c, save_again, "r4")
     assert out["kept"] == 0 and c.execute("SELECT COUNT(*) FROM findings WHERE finding_id='F-gone'").fetchone()[0] == 0

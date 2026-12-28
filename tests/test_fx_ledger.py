@@ -549,11 +549,12 @@ def test_money6_the_rest_of_two_recoupments_is_on_their_own_listings(tmp_path, k
 def test_hosts4_equal_recoupments_on_one_day_name_one_reference_whatever_the_order(tmp_path, kind):
     """Two equal recoupments ($58.80 each) of one $117.60 payment on two checks of the same day, under two references:
     the proof names the same reference whichever check was read first."""
-    first = ("20260803", "PC900", "CB0000900C017", "PLB*1777777772*20261231*WO:AAA111 CB0000300C024*58.80~")
-    second = ("20260803", "PC901", "CB0000901C017", "PLB*1777777772*20261231*WO:BBB222 CB0000300C024*58.80~")
+    # (an item keeps the words of a reference that name a claim, ours or the insurer's number of one on file: returned.kept)
+    first = ("20260803", "PCA900", "CB0000900C017", "PLB*1777777772*20261231*WO:PCA900 CB0000300C024*58.80~")
+    second = ("20260803", "PCB901", "CB0000901C017", "PLB*1777777772*20261231*WO:PCB901 CB0000300C024*58.80~")
     a = _takeback_reference(tmp_path / "a", kind, (first, second))
     b = _takeback_reference(tmp_path / "b", kind, (second, first))
-    assert a == b and a in ("AAA111 CB0000300C024", "BBB222 CB0000300C024"), (a, b)
+    assert a == b and a in ("PCA900 CB0000300C024", "PCB901 CB0000300C024"), (a, b)
 
 
 @pytest.mark.parametrize("reason", ["CS", "72"])

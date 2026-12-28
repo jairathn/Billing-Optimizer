@@ -205,7 +205,8 @@ def test_k10_ema_holding_less_than_the_newest_payment_keeps_the_takeback_listed(
 def test_k10_a_payment_withheld_on_its_own_remittance_is_work_until_ema_posts_the_withholding(world, tmp_path, posted):
     """Medicare paid a visit $60.00, took it back and refused it, then took the refusal back, paid the visit again $60.25 and
     withheld the same $60.25 on that very remittance (a PLB J1: the check was $0). EMA posted the payment and not what was withheld, so its books show the visit
-    paid with nothing open, and the item was done: "EMA posted the takebacks". The payer has the money: it is work. Once EMA
+    paid with nothing open, and the item was done: "EMA posted the takebacks". The payer has the money: it is work, a call that asks for
+    the payment it approved (returned.NOT_PAID; "dispute the takeback" until 28 Dec 2026). Once EMA
     has posted the withholding, and a person posted the money again, EMA's books are the proof they were."""
     store, lg = world
     svc, cid, link = D(2026, 1, 6), F.claim_id(12), F.link_no(12)
@@ -227,7 +228,7 @@ def test_k10_a_payment_withheld_on_its_own_remittance_is_work_until_ema_posts_th
     if posted:
         assert got == [(6025, "done", "takeback_netted")], brief(items(store, "TAKEBACK"))
     else:
-        assert got == [(6025, "work_now", "fees")], brief(items(store, "TAKEBACK"))
+        assert got == [(6025, "work_now", "approved_not_paid")], brief(items(store, "TAKEBACK"))
 
 
 @pytest.mark.parametrize("posted", [False, True], ids=["nobody posted the recoupment", "posted"])
@@ -305,7 +306,9 @@ def test_k10_a_takeback_is_missing_from_emas_books_only_where_their_sums_say_so(
     load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 5, 15))])
     run(store, today="2026-06-01")
     got = items(store, "TAKEBACK")
-    assert got and {(r["work_state"], r["state_rule"]) for r in got} == {("done", "takeback_netted") if settled else ("work_now", "fees")}, brief(got)
+    # (approved again with the new payment withheld beside it: a call for that payment, not a takeback to dispute)
+    work = ("work_now", "approved_not_paid" if sends is REFUSED else "fees")
+    assert got and {(r["work_state"], r["state_rule"]) for r in got} == {("done", "takeback_netted") if settled else work}, brief(got)
 
 
 def test_k10_a_code_paid_again_as_a_lower_one_whose_payment_was_recouped_is_listed_once(world, tmp_path):

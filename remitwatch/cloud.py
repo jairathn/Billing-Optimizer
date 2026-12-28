@@ -1704,6 +1704,8 @@ SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
     # reads a payment the ledger cancelled as the server's does (settled._paid_standing). No build bump: the store holds
     # it only once a detection run of this build has made it, and that run makes the copy again
     ("ledger_reversed", None, "line_key IN (SELECT line_key FROM s.lines)"),
+    # and the claim each entry that names none gave money back for (returned.py): plb is copied whole, with its ids
+    ("ledger_returned", None, None),
     ("ema_rows", None, "claim_id IN (SELECT patient_control_number FROM main.findings WHERE patient_control_number IS NOT NULL)"),
     # the 837 sends of the items' bills (F3a): the story's sends and the resends that make an item's state
     ("claims_837", CLAIMS_837_COLUMNS, BILLS_837), ("lines_837", LINES_837_COLUMNS, BILLS_837),
@@ -1784,9 +1786,9 @@ def serving_tables(conn: sqlite3.Connection) -> list[tuple[str, str | None, str 
 
 
 # Tables the detection run makes for itself, with no schema function the empty copy could call (detect._save_taken's
-# ledger_taken and ledger_reversed). The copy makes each as the store holds it, so a column added to one later reaches the
-# copy too.
-RUN_MADE = ("ledger_taken", "ledger_reversed")
+# ledger_taken, ledger_reversed and ledger_returned). The copy makes each as the store holds it, so a column added to one
+# later reaches the copy too.
+RUN_MADE = ("ledger_taken", "ledger_reversed", "ledger_returned")
 
 
 def build_serving(conn: sqlite3.Connection, path: str) -> int:

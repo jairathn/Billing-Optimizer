@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
 
-from . import refunds
+from . import refunds, token_drug
 from .store import Store
 
 WEEKLY = 7          # REMITWATCH_REPORT_EVERY_DAYS's default: the weekly summary goes out once per ISO week (report_due)
@@ -199,7 +199,8 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     lines += ema_section(store, today)
     lines += table_section(store, today)
     lines += misses_section(store, today)
-    info = q("SELECT title FROM findings WHERE category='info' AND COALESCE(stale,0)=0 ORDER BY signal, year")
+    # (a drug billed at a token charge is a question on the owner's own line, above: never a line for information)
+    info = q("SELECT title FROM findings WHERE category='info' AND signal != ? AND COALESCE(stale,0)=0 ORDER BY signal, year", (token_drug.SIGNAL,))
     if info:
         lines.append("## Context")
         for r in info:

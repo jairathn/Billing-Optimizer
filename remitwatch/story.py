@@ -49,8 +49,10 @@ from . import note_reader
 from . import part_cut
 from . import plan_price
 from . import refunds
+from . import returned
 from . import states as S
 from . import surgery_days
+from . import token_drug
 from . import ema_only
 from . import followup, new_patient, surgery_package, twin_lines
 from . import unanswered
@@ -146,6 +148,28 @@ def _load(conn: sqlite3.Connection, finding_id: str) -> dict | None:
     return dict(zip(names, r)) if r else None
 
 
+# what a remittance's provider-level entry says by its code: above zero (True) the payer kept money out of the check, below zero it
+# added money to it, but for a balance carried forward, where no money moved
+PLB_SAYS = {("WO", True): "took back {}", ("WO", False): "gave back {}", ("J1", True): "held back {}", ("J1", False): "gave back {}",
+            ("FB", True): "held back {}, a balance carried forward,",
+            ("FB", False): "carried {} forward to a later check, so no money moved on this one,",
+            ("72", True): "took back {}, an authorized return,", ("72", False): "gave back {}, an authorized return,",
+            ("C5", True): "held back {}, a temporary allowance,", ("C5", False): "gave back {}, a temporary allowance,",
+            ("L6", True): "took back {} of interest", ("L6", False): "added {} of interest"}
+
+
+def _entry_says(p: dict) -> str:
+    """PLB_SAYS for one entry of a claim, with its amount. An entry below zero that its own remittance offsets brought no money, or less than
+    its amount (states: 'came', returned.less_than_said): it puts a recovery off, or books a refund the practice sent."""
+    cents, came = p["cents"] or 0, p.get("came")
+    if cents < 0 and came is not None:
+        if came > 0:
+            return f"gave back {usd(came)} (an entry of {usd(-cents)}, less what the same check kept back for the claim)"
+        return (f"booked a refund of {usd(-cents)} from the practice, so no money came," if p["reason"] == "72" else
+                f"put off taking {usd(-cents)} to a later check, so no money came,")
+    return PLB_SAYS.get((p["reason"], cents > 0), "adjusted {}").format(usd(abs(cents)))
+
+
 def _line_label(cpt: Any, svc: Any, mods: Any = None) -> str:
     m = ""
     if mods:
@@ -217,12 +241,15 @@ def _rows_835(fx: dict) -> list[dict]:
                         text, payer=grp, amount=x["paid"] if x.get("line_key") else x["claim_paid"], codes=_codes(adj, rmk, x["status"]),
                         tags=tags, line=label, claim_id=x["pcn"], check_tail=x.get("check_tail"), status=x["status"]))
     for p in fx["r835"].get("plb") or []:
-        what = {"WO": "took back", "FB": "held back (forward balance)", "72": "took back (authorized return)", "J1": "adjusted",
-                "L6": "added interest", "CS": "adjusted"}.get(p["reason"], "adjusted")
-        out.append(_row(p["date"], "835", "takeback" if p["reason"] in ("WO", "72") else "plb",
-                        f"{p['payer']} {what} {usd(abs(p['cents']))} on {day(p['date'])} (provider-level adjustment {p['reason']}, its "
-                        f"reference names claim {p['claim_id']}; check ending {p['check_tail']}).", payer=S._grp_kind(p["payer"])[0],
-                        amount=-abs(p["cents"]) if p["reason"] in ("WO", "72", "FB") else p["cents"], tags=["plb"]))
+        kept = (p["cents"] or 0) > 0
+        whose = (f"its reference names claim {p['claim_id']}" if not p.get("settled") else
+                 f"it names no claim on file, and its amount is to the cent the balance carried forward for claim {p['claim_id']}" if kept else
+                 f"it names no claim, and its amount is to the cent what was still held back from claim {p['claim_id']} and from no other")
+        out.append(_row(p["date"], "835", "takeback" if p["reason"] in ("WO", "72") and kept else "plb",
+                        f"{p['payer']} {_entry_says(p)} on {day(p['date'])} "
+                        f"(provider-level adjustment {p['reason']}; {whose}; check ending {p['check_tail']}).", payer=S._grp_kind(p["payer"])[0],
+                        amount=-(p["cents"] or 0) - (p.get("booked") or 0),
+                        tags=["plb"] + ([] if kept or p["reason"] == "FB" or p.get("came") == 0 else [f"back:{p['date']}"])))
     return out
 
 
@@ -1489,7 +1516,10 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
             sent = proof.get("text", "Paid") + f" {_refs(ns)}."
             strength = "proven" if rule == "forwarded_paid" and any("own_remit" in r["tags"] for r in rows) else "one_source"
         elif rule == "auto_closed":
-            ns = _mark(rows, "auto_note", "rw:paid_on_later_remit")
+            # a takeback whose money came back: with the entries that brought it, as the item keeps them (detect._close_given_back)
+            later = (S._ev(f).get("paid_later") or {}) if f.get("signal") == "TAKEBACK" else {}
+            back = {later.get("payment_date")} | {e.get("date") for e in later.get("entries") or []}
+            ns = _mark(rows, "auto_note", "rw:paid_on_later_remit", *(f"back:{d}" for d in back if d))
             sent = f"Closed by the analysis: {f.get('auto_note')} {_refs(ns)}."
         elif rule == "person_paid":
             ns = _mark(rows, "rw:manual", limit=1)
@@ -1566,8 +1596,11 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
     elif state == "cant_check":
         sent = f"Can't be checked: {st['state_basis']}" + ("" if str(st.get("state_basis") or "").endswith(".") else ".")
         strength, why = "inferred", "no source carries this money"
-    elif rule in ("owner_decision", "fees") or (f.get("signal") in S.CONTRACT + S.FEES and rule != "person_started"
-                                                 and not (f.get("signal") == "TAKEBACK" and rule == "follow_up_due")):
+    elif rule == returned.NOT_PAID or rule == "person_started" and returned.approved_of(f):
+        ns = _mark(rows, "raised", "own_remit", "plb", limit=4)     # the approval and the money kept: the state's words name both
+        sent, strength, why = f"{st['state_basis']} {_refs(ns)}.", "proven" if ns else "one_source", None
+    elif rule in ("owner_decision", "fees") or f.get("signal") == token_drug.SIGNAL and rule == "person_started" \
+            or (f.get("signal") in S.CONTRACT + S.FEES and rule != "person_started" and not (f.get("signal") == "TAKEBACK" and rule == "follow_up_due")):
         ns = _mark(rows, "raised", "own_remit", limit=2)
         said = str(st.get("state_basis") or "")
         # its title says the same again: the state's words alone, which name what can still go today
@@ -1629,7 +1662,7 @@ def _reason_words(fx: dict) -> str:
 # The words a biller reads (DESIGN 2.2 and P14, unit ui-words), on every sentence the story hands a page: one date format
 # (Mar 3, 2026; a hint quoted from a rule may still carry 2026-03-03), zero as $0 (never $0.00), no code words (the run is
 # "the analysis"), and a sentence said twice in a row said once. Every number and date is kept; only how it is written moves.
-_ISO_DAY = re.compile(r"(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w:-])(?!\.\w)")
+_ISO_DAY = re.compile(r"(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w-]|:\S)(?!\.\w)")
 _ZERO = re.compile(r"(?<![\w.,$])\$0\.00(?![\d])")
 _RUN = re.compile(r"\b([Tt]he next|[Tt]his|[Tt]he last|[Aa] later) run\b")
 _TWICE = re.compile(r"(?<![^ .:;])([A-Z][^.:;]{3,80}\.) \1")
@@ -3425,6 +3458,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         deadline, basis = (mark["until"], mark["name"]) if mark else (None, None)
     elif route == "wait":
         action, steps, who = _wait_step(f, fx, st)
+        if rule == token_drug.WAITING:
+            said = token_drug.step(f, t)
+            action, steps, who = said["do"], list(said["steps"]), "Owner"
         buttons += ["log_outcome"]
         deadline, basis = st.get("follow_up_on"), "the payer's usual answer time after the work was seen" if st.get("follow_up_on") else None
         if rule == "ema_follow_up":
@@ -3591,6 +3627,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         said = answer_steps.own(f, fx, t)
         action, steps, needs, who = said["do"], list(said["steps"]), list(said["needs"]), said["who"]
         buttons += ["copy_instructions", "log_outcome", "let_go"]
+    elif route == "contract" and sig == token_drug.SIGNAL:
+        # whose drug it was is the owner's to say; each claim it lists has its own last day, the item the last of them
+        said = token_drug.step(f, t)
+        action, steps, needs, who = said["do"], list(said["steps"]), list(said["needs"]), "Owner"
+        buttons += ["copy_instructions"]
     elif route == "contract":
         action = ("A contract or billing-policy question for the owner, not a claim to appeal: bring it to the payer's contract review with the "
                   "rates and volumes shown." if sig != "G2211_DENIED" else
@@ -3630,12 +3671,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     elif route == "fees":
         action = ("Ask the payer or its payment vendor for standard EFT with no fee, and for the fees withheld back." if sig == "FEE_SKIM" else
                   "Match the takeback to the payer's overpayment letter; if it was not owed, dispute it; either way post it in EMA as a "
-                  "takeback on the claim its reference names, so EMA's balance is right.")
+                  f"takeback on {_claim_it_was_for(f)}, so EMA's balance is right.")
         part = S._ev(f) if sig == "TAKEBACK" and S._ev(f).get("taken_part") else None
         if part:
             action = (f"Find out why {grp} took back {usd(part.get('taken_cents'))} of this {usd(part.get('paid_cents'))} payment: match it to the "
                       f"payer's overpayment letter. If the cut is wrong, dispute it: {usd(f.get('shortfall_cents'))} is missing. Either way "
-                      "post it in EMA as a takeback on the claim its reference names, so EMA's balance is right.")
+                      f"post it in EMA as a takeback on {_claim_it_was_for(f)}, so EMA's balance is right.")
         two = S.takeback_routes(f, st.get("deadline"))
         if two:
             action, more = _takeback_routes_step(f, two, t)
@@ -4301,6 +4342,12 @@ def _wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
     who = "A/R follow-up biller"
     if not follow:
         return (f"Check {_poss(grp)} portal now: nothing says when its answer is due.", [_facts_line(f, fx)], who)
+    if rule == returned.NOT_YET:
+        # approved again, the money still to come by an entry of its own (returned.approved_state): nobody sent anything, so nothing to chase
+        return (f"Nothing to do until {day(follow)}: {grp} approved this claim again on {day((returned.approved_of(f) or {}).get('date'))} and "
+                "sends the money by an entry on another check.",
+                [f"The item closes by itself once that check's remittance is on file. If none is by {day(follow)}, it comes back to Work now "
+                 "with the call to make."], who)
     if rule == S.SENT_AGAIN_RULE and S.sent_again(f):
         got = S.sent_again(f)
         return (f"Wait for {_poss(got['payer'])} answer: {got['row']}. If nothing comes by {day(follow)}, look that claim up on {_poss(got['payer'])} "
@@ -4393,6 +4440,9 @@ def _wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
         return (f"Wait for {_poss(second)} payment of the claim billed on {when}; follow up with {second} on {day(follow)} if nothing comes.",
                 [f"On {day(follow)}, ask {second} whether it received the claim and when it will pay"
                  + (f": {price}." if price else f" the {S._ev(f).get('share') or 'share'} ({usd(f.get('shortfall_cents'))}).")], who)
+    asked = returned.wait_step(f, st)
+    if asked:
+        return asked
     steps = [f"On {day(follow)}, check {_poss(grp)} portal or call about {wkind} ({verb} {when}), quoting what was done and when."]
     # (a payment taken back: the claim sent again since runs to the claim's own limit, never to the day to dispute the takeback)
     by = S.takeback_limit(f, work.get("kind"), str(follow)[:10], st.get("deadline"))
@@ -5253,7 +5303,17 @@ def _takeback_routes_step(f: dict, two: dict, today: str) -> tuple[str, list[str
                   f"{_poss(grp)} window for that closed on {day(last)}.")
     return action, [why, f"The limit for the claim: {_short(two.get('basis') or '', 200)}.",
                     *([] if ev.get("taken_part") else ["If another payer covered the day, bill that payer instead, inside its own filing limit."]),
-                    "Either way post the takeback in EMA on the claim its reference names, so EMA's balance is right."]
+                    f"Either way post the takeback in EMA on {_claim_it_was_for(f)}, so EMA's balance is right."]
+
+
+def _claim_it_was_for(f: dict) -> str:
+    """The claim money was taken back for, as the step says it: the item's own, or the one the entry's reference names. Where it names none
+    on file, the page says where the number stands: it can be the patient's own, so the item does not keep it (returned.unnamed)."""
+    if f.get("patient_control_number"):
+        return "this claim"
+    if S._ev(f).get("reference"):
+        return "the claim its reference names"
+    return f"the claim it was for (the remittance of {day(f.get('payment_date'))} gives a number for that claim beside the amount)"
 
 
 def _second_share_taken_back_step(f: dict, st: dict, tb: dict):
@@ -5265,7 +5325,7 @@ def _second_share_taken_back_step(f: dict, st: dict, tb: dict):
     owed = int(tb.get("cents") or f.get("shortfall_cents") or 0)
     when = day(tb.get("date"))
     open_ = "window to dispute the takeback closed" not in str(st.get("state_basis") or "")
-    post = "Either way post the takeback in EMA on the claim its reference names, so EMA's balance is right."
+    post = f"Either way post the takeback in EMA on {_claim_it_was_for(f)}, so EMA's balance is right."
     why = (f"Find out why {grp} took it back (its remittance of {when} names the claim): a coverage that had ended, or another plan "
            "that pays first, puts the share back on the patient.")
     lead = f"Bill the patient {usd(owed)}, or dispute the takeback" if open_ else f"Bill the patient {usd(owed)}"
@@ -5711,6 +5771,10 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
                 "issued, on what date, for how much, under what EFT trace or check number?",
                 [facts, "Issued: find it on the bank statement and post it in EMA under that trace. Not issued: ask them to send it.",
                  "Post nothing until the money arrives."], "A/R follow-up biller")
+    call = returned.step(f, st, facts, fx)
+    if call:
+        # approved again, and the money it held back never came (returned.approved_state): nothing to appeal, one question to ask
+        return call
     if rule == S.CORRECTED_SHORT_RULE:
         # the corrected claim paid short of the payer's rate (states._corrected_short): the rest is asked of the payer on that
         # claim's own answer, never a first appeal of the denial the corrected claim answered
@@ -6713,6 +6777,8 @@ def _less_what(f: dict, exp: int) -> str:
     usual rate less what it paid"."""
     rate, allowed, ev = f.get("expected_cents") or 0, f.get("allowed_cents") or 0, S._ev(f)
     code = f.get("procedure_code") or "the code"
+    if f.get("signal") == token_drug.SIGNAL and ev.get("basis"):
+        return str(ev["basis"])
     if not rate:
         return "the amount the item lists"
     if f.get("signal") in ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE") and isinstance(ev.get("lines"), int):

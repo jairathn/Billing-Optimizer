@@ -953,11 +953,11 @@ def test_a_takeback_is_called_given_back_only_where_the_claims_own_entries_say_s
     take(w, "-70.00", day="20260803")
     det = w.run("r2", today="2026-09-21")
     assert det.retired[f["finding_id"]] == "takeback_given_back", det.retired
-    by = next(k for k in det.plb_back if k[0] == CLAIM)
-    ours, theirs = det.plb_back, {("CB0000999C017", by[1]): det.plb_back[by]}
+    by = next(k for k in det.plb_sent if k[0] == CLAIM)
+    ours, theirs = det.plb_sent, {("CB0000999C017", by[1]): det.plb_sent[by]}
     for unapplied, back, want in ((6000, ours, {}), (0, theirs, {}), (0, ours, {f["finding_id"]: "takeback_given_back"})):
         det.retired.clear()
-        det.plb_unapplied, det.plb_back = {by: unapplied}, back
+        det.plb_unapplied, det.plb_sent = {by: unapplied}, back
         det._given_back({f["finding_id"]: was}, set())
         assert dict(det.retired) == want, (unapplied, sorted(back), det.retired)
 

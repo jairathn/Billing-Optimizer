@@ -1997,9 +1997,9 @@ def test_SB19_with_the_first_payers_835_the_lines_follow_the_claim_items_state(w
     w.run(TODAY)
     sig = "NOT_SENT" if status.startswith("Batched") else "REJECTED_PRE_PAYER"
     made = sorted((f["signal"], f["procedure_code"], f["work_state"]) for f in w.items("COALESCE(stale,0)=0"))
-    # (a rejected claim to Cigna and the share it asks for are one row: the share waits under the claim, 24 Dec 2026)
-    assert made == sorted([(sig, "99213", "work_now"),
-                           ("SECONDARY_NOT_BILLED", "99213", "waiting" if status == "Rejected" else "work_now")]), made
+    # (the claim to Cigna and the share it asks for are one row: the share waits under a rejected claim since 24 Dec 2026, under one that
+    # never left EMA since 28 Dec 2026)
+    assert made == sorted([(sig, "99213", "work_now"), ("SECONDARY_NOT_BILLED", "99213", "waiting")]), made
     both = [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000),
             ("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)]
     got, _ = w.audit(TODAY)

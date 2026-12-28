@@ -58,15 +58,19 @@ def sent_to(payer_id: str | None, payer_name: str | None, id_votes: Mapping[str,
         top, n = votes.most_common(1)[0]
         if n < 3 or n < 0.5 * sum(votes.values()):
             top = None
-    if own and top and own[1] != top[1]:
+    if own and top:
         named = None
-        if own[0] in codes.FIXED_KIND_GROUPS or own[1] == "medicare_advantage":
+        if own[1] != top[1] and (own[0] in codes.FIXED_KIND_GROUPS or own[1] == "medicare_advantage"):
             named = own
         elif codes.names_medicaid_plan(payer_name) and str(place or "").strip().upper() in ("S", "T"):
             # (the company's Medicaid plan, the group its own remittances are read under: codes.payer_group_kind)
-            named = codes.payer_group_kind(re.sub(r"\bMEDI?CAID\b", " ", str(payer_name), flags=re.I).strip() or payer_name, "MC")
+            named = codes.payer_group_kind(" ".join(re.sub(r"\bMEDI?CAID\b", " ", str(payer_name), flags=re.I).split()) or payer_name, "MC")
         if named:
-            return next((g for g, _n in votes.most_common() if g[1] == named[1]), named)
+            # (as the company's own answers under the id name that plan; never another payer of the same kind that shares the id: a company's
+            # Medicaid plan was read as the state's own Medicaid, with its limits and its portal, on 34 claims, 25 Dec 2026)
+            from .detect import payer_company
+            mine = payer_company(named[0])
+            return next((g for g, _n in votes.most_common() if g[1] == named[1] and payer_company(g[0]) == mine), named)
     return first_by_its_claim(top or own or ("Unknown", "other"), place)
 
 
@@ -486,8 +490,12 @@ def last_word_title(word: str, on: str, grp: str, label: str) -> str:
     return f"Held in EMA as {word}, never sent to {grp} {said}"
 
 
-def last_word_hint(word: str, on: str, grp: str) -> str:
-    """The hint of such a claim: what EMA last called it, and what that calls for."""
+def last_word_hint(word: str, on: str, grp: str, sent: str | None = None) -> str:
+    """The hint of such a claim: what EMA last called it, and what that calls for. `sent`: the day after EMA's word on which the
+    claim files show it sent again: it is out, and EMA's word says nothing of that send."""
+    if sent:
+        return (f"EMA last called this claim {word} on {on}. The claim files show it sent again on {sent}, and no answer to that is on "
+                f"file: ask {grp} whether they have it, and send it once more only if they do not")
     lead = f"EMA last called this claim {word} on {on}, and no report since shows it sent again or answered: "
     if _PRINT.search(word) or _BATCH.search(word):
         return lead + f"release it from the batch and send it to {grp} as a first claim"

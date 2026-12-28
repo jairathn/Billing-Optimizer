@@ -429,6 +429,26 @@ def test_6_a_dual_plan_is_priced_by_its_companys_medicare_advantage_remittances(
 
 
 # --------------------------------------------------------------------- 7, 21, 23 and 24: the amount is the whole claim's
+@pytest.mark.parametrize("name,place,want", [
+    # another payer of the same kind shares the id, and most of the answers under it are its own: never whom this claim went to
+    ("UNITEDHEALTHCARE COMMUNITY PLAN", "S", ("UnitedHealthcare Medicaid", "medicaid")),
+    ("UNITEDHEALTHCARE COMMUNITY PLAN MEDICAID", "S", ("UnitedHealthcare Medicaid", "medicaid")),
+    ("United Healthcare Medicaid Community Plan", "S", ("UnitedHealthcare Medicaid", "medicaid")),      # (as the claim files write it)
+    ("United Healthcare Medicaid Community Plan", "T", ("UnitedHealthcare Medicaid", "medicaid")),
+    # a claim that names that other payer went to it
+    ("INDIANA MEDICAID", "S", ("Medicaid IN", "medicaid")),
+    ("INDIANA MEDICAID", "P", ("Medicaid IN", "medicaid"))])
+def test_a_claim_to_a_companys_medicaid_plan_is_never_read_as_the_states_own_medicaid(name, place, want):
+    votes = _votes(("87726", ("Medicaid IN", "medicaid"), 40), ("87726", ("UnitedHealthcare Medicare Advantage", "medicare_advantage"), 30))
+    assert unanswered.sent_to("87726", name, votes, place) == want
+
+
+def test_the_answers_under_the_id_say_which_company_where_the_name_says_no_other_kind_of_plan():
+    """A name of the same kind as the answers says nothing about the kind of plan: the claim went to the company that answers there."""
+    votes = _votes(("61101", ("Humana Medicare Advantage", "medicare_advantage"), 40))
+    assert unanswered.sent_to("61101", "AETNA MEDICARE ADVANTAGE", votes, "P") == ("Humana Medicare Advantage", "medicare_advantage")
+
+
 def _paid_codes(s, tmp_path, codes: list[tuple], n: int = 25, payer: str = "BLUE CROSS TEST", start: int = 1,
                 pay_date: str = "20260415") -> None:
     """`n` claims for each (code, charge, allowed), one line each, paid in full by the payer: its usual price of each code."""
@@ -1217,3 +1237,111 @@ def test_the_payers_own_name_is_said_never_a_group_of_many_payers():
          "evidence": {"ema_status": "Batched for Printing", "not_sent": True}}
     said = unanswered.says(f, "2026-10-04", TODAY)
     assert "send it to Testcare TPA as a first claim" in said and "TPAs" not in said, said
+
+
+# --------------------------------------------------------------------------- a claim called late, and a payer that has grown slower
+def _slower(monkeypatch, days_: int, on_file: int | None = None) -> None:
+    """Every payer usually answers within `days_` days of the visit; its remittances on file alone within `on_file` days, where its checks
+    on paper take longer."""
+    from remitwatch.detect import Detector
+
+    def days(self, group, paper=True):
+        if on_file is not None:
+            self.__dict__.setdefault("_jlm_base_wait", {})[group or ""] = on_file       # (as stakes.answer_wait notes it)
+        return days_ if paper or on_file is None else on_file
+    monkeypatch.setattr(Detector, "_turnaround_days", days)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("on_file", [None, 30], ids=["slower", "checks_on_paper"])
+def test_a_claim_of_the_exports_called_late_stays_on_the_list_when_its_payer_has_grown_slower(tmp_path, kind, monkeypatch, on_file):
+    """The same for a claim that only EMA's weekly exports hold: 584 was submitted to Blue Cross on May 1 and listed in July, due since May 31.
+    585, submitted on July 1 and never listed, is given the 120 days the payer takes by August. Where it is the payer's checks on paper that
+    take 120 days, 584 waits for them, and its item leaves by that rule's name (stakes.PAPER_WAIT)."""
+    from remitwatch import stakes
+    from tests.test_workable import ema
+    s, lg = _world(tmp_path, kind, monkeypatch)
+
+    def submitted(n: int, svc: str, day_: str) -> None:
+        to = dict(payer="BLUE CROSS TEST", payer_id="BCT01", patient_id=f"EMA{n}", service_date=svc)
+        ema(s.conn, F.claim_id(n), bill_created=day_, **to)
+        ema(s.conn, F.claim_id(n), family="claim_status", claim_status="Submitted", claim_submission_date=day_, **to)
+        s.conn.commit()
+    submitted(584, "2026-04-30", "2026-05-01")
+    _paid_codes(s, tmp_path, [("99213", "150.00", "70.00")], n=6, pay_date="20260708")
+    load(s, lg, tmp_path, activity(D(2026, 7, 9), 641, lag=10))
+    _slower(monkeypatch, 30)
+    run(s, lg, today="2026-07-10")
+    was = chases(s)[F.claim_id(584)]
+    assert (was["work_state"], json.loads(was["evidence"])["answer_due"]) == ("work_now", "2026-05-31"), was["state_basis"]
+    submitted(585, "2026-06-30", "2026-07-01")
+    _paid_codes(s, tmp_path, [("99213", "150.00", "70.00")], n=3, start=40, pay_date="20260808")
+    load(s, lg, tmp_path, activity(D(2026, 8, 9), 651, lag=10))
+    _slower(monkeypatch, 120, on_file)
+    det = run(s, lg, today="2026-08-10")
+    got = chases(s)
+    if on_file:
+        assert F.claim_id(584) not in got and det.retired[was["finding_id"]] == stakes.PAPER_WAIT and _kept(s) == 0
+        lg.close()
+        s.close()
+        return
+    f = got[F.claim_id(584)]
+    assert (f["finding_id"], f["work_state"], json.loads(f["evidence"])["answer_due"], f["hint"]) == (
+        was["finding_id"], "work_now", "2026-05-31", was["hint"]), (f["work_state"], f["state_basis"], f["hint"])
+    assert _kept(s) == 0 and F.claim_id(585) not in got
+    lg.close()
+    s.close()
+
+
+def test_a_claim_on_two_items_is_due_by_the_earlier_of_their_days():
+    """The weekly exports' pass and the claim files' pass can each have left an item for one send: the claim was called late on the first
+    day of the two. A send of another day, a stale item and a day not known change nothing, and a claim due sooner by now stays so."""
+    import sqlite3
+
+    from remitwatch.detect import Detector
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE findings (patient_control_number TEXT, signal TEXT, stale INTEGER, evidence TEXT)")
+    conn.executemany("INSERT INTO findings VALUES ('C1', ?, ?, ?)", [
+        ("NO_ANSWER", 0, json.dumps({"sent": "2026-05-01", "answer_due": day})) for day in ("2026-06-20", "2026-05-31", "2026-06-10")] + [
+        ("NO_ANSWER", 0, json.dumps({"sent": "2026-07-01", "answer_due": "2026-07-31"})), ("NO_ANSWER", 0, json.dumps({"sent": "2026-05-01"})),
+        ("NO_ANSWER", 1, json.dumps({"sent": "2026-05-01", "answer_due": "2026-05-02"})), ("NO_ANSWER", 0, None)])
+    det = Detector.__new__(Detector)
+    det.conn, det._listed_due = conn, None
+    assert det._due_as_listed("C1", "2026-05-01", "2026-08-29") == "2026-05-31"
+    assert det._due_as_listed("C1", "2026-05-01", "2026-05-15") == "2026-05-15"
+    assert det._due_as_listed("C1", "2026-07-01", "2026-08-29") == "2026-07-31"
+    assert det._due_as_listed("C2", "2026-05-01", "2026-08-29") == "2026-08-29" and det._due_as_listed("C1", "2026-05-01", None) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_claim_called_late_stays_on_the_list_when_its_payer_has_grown_slower(tmp_path, kind, monkeypatch):
+    """Claims 581 and 582 went to Blue Cross on May 1, and its remittances reach July 8 with no answer: both listed, due since May 31. By
+    August the payer usually takes 120 days, which would be August 29 for them. 581 stays listed by the day it was listed by, and nothing had
+    to put it back. 582 was sent again on July 6: it waits for that send. 583, sent on July 1 and never listed, is given the 120 days."""
+    from tests.test_837_sends import clm837, send
+    s, lg = _world(tmp_path, kind, monkeypatch)
+    to = dict(payer=("BLUE CROSS TEST", "BCT01"))
+    one = lambda n, day_: clm837(F.claim_id(n), [("99213", "150.00", day_)], who=_who(n), member=f"MB{n:08d}", **to)      # noqa: E731
+    send(s, tmp_path, [one(581, "20260501"), one(582, "20260501")], "20260501")
+    _paid_codes(s, tmp_path, [("99213", "150.00", "70.00")], n=6, pay_date="20260708")
+    load(s, lg, tmp_path, activity(D(2026, 7, 9), 641, lag=10))
+    _slower(monkeypatch, 30)
+    run(s, lg, today="2026-07-10")
+    was = {n: chases(s)[F.claim_id(n)] for n in (581, 582)}
+    assert {(f["signal"], f["work_state"], json.loads(f["evidence"])["answer_due"]) for f in was.values()} == {
+        ("NO_ANSWER", "work_now", "2026-05-31")}, [(f["work_state"], f["state_basis"]) for f in was.values()]
+    send(s, tmp_path, [one(582, "20260501")], "20260706")
+    send(s, tmp_path, [one(583, "20260630")], "20260701")
+    _paid_codes(s, tmp_path, [("99213", "150.00", "70.00")], n=3, start=40, pay_date="20260808")
+    load(s, lg, tmp_path, activity(D(2026, 8, 9), 651, lag=10))
+    _slower(monkeypatch, 120)
+    run(s, lg, today="2026-08-10")
+    got = chases(s)
+    f = got[F.claim_id(581)]
+    assert (f["finding_id"], f["work_state"], json.loads(f["evidence"])["answer_due"], f["hint"]) == (
+        was[581]["finding_id"], "work_now", "2026-05-31", was[581]["hint"]), (f["work_state"], f["state_basis"], f["hint"])
+    assert _kept(s) == 0
+    assert F.claim_id(582) not in got or got[F.claim_id(582)]["work_state"] == "waiting", got[F.claim_id(582)]["state_basis"]
+    assert F.claim_id(583) not in got
+    lg.close()
+    s.close()

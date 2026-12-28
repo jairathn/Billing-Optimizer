@@ -62,11 +62,12 @@ EVERY = "denial,bundling,downcoding,underpayment,fees,contract"     # every mone
 SORTS = ("value", "shortfall", "deadline", "payer_money", "payer", "date", "paid")
 # the owner's work as the owner's rule states it (1 Dec 2026): the two rate patterns, every contract question, the payment
 # vendor's fees; and (2 Dec 2026, guard JLM) whether to keep billing G2211 to a payer, a clinician's enrollment with a payer,
-# a payer's routine half rate for a visit with 25 and $0 allowed on an HMO product. The orderings below are checked against
-# this statement, never against the code's own list alone
+# a payer's routine half rate for a visit with 25 and $0 allowed on an HMO product; and (25 Dec 2026) whether the practice
+# bought a drug it billed at a token charge. The orderings below are checked against this statement, never against the code's
+# own list alone
 OWNER_RULE = {"SECOND_RATE", "OLD_FEE_SCHEDULE", "CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE",
               "PROVIDER_RATE_GAP", "EMA_DENIAL_AS_CONTRACTUAL", "FEE_SKIM", "G2211_DENIED", "DENIED_ENROLLMENT",
-              "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED"}
+              "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED", "DRUG_TOKEN_CHARGE"}
 OWN_SQL = "COALESCE(signal,'') IN (" + ",".join(f"'{x}'" for x in sorted(OWNER_RULE)) + ")"   # the same, as SQL over findings
 
 

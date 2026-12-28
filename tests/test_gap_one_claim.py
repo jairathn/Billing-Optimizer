@@ -309,6 +309,24 @@ def test_a_waiting_claim_ema_calls_rejected_after_its_send_leaves_the_waiting_vi
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_a_waiting_claim_ema_batched_for_printing_after_its_send_keeps_waiting(tmp_path, kind, monkeypatch):
+    """The same claim, sent on April 20, where EMA's report of May 1 has it in the print batch instead: the claim file shows it went out
+    electronically before that, so its payer may still answer. It waits, and nobody is asked to release it."""
+    from tests import ema_fixtures as F
+    from tests.test_ema_wiring import charge
+    rows = [charge(F.link_no(N), cpt="11102", amount=86.66, patient=1, svc=D(2026, 3, 5), posted=D(2026, 3, 5), status="Batched for Printing")]
+    s, lg = _world(tmp_path, kind, monkeypatch, rows)
+    _send(s, tmp_path, "20260420")
+    det = _run(s, "m1")
+    row, _w = _waiting_row(s, F.claim_id(N))
+    assert [(r["signal"], r["title"]) for r in _listed(s)] == [] and row is not None, dict(det.ema_counts)
+    note = row[5] if len(row) > 5 else None
+    assert isinstance(note, dict) and (note.get("check"), note.get("status")) == ("not_sent", "Batched for Printing"), row
+    lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_an_item_listed_before_its_claim_began_waiting_stays_listed_until_the_claims_own_item_takes_it_over(tmp_path, kind,
                                                                                                          monkeypatch):
     """Month 1: no 837 knows claim 74, and Production shows EMA's claim 74 charged March 5 with no answer: the report checks

@@ -64,7 +64,7 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
 // under "For the owner"; the counts above a list are the billers' items, and the owner's open questions are one segment of
 // their own (/api/desk tiles.owner), whose click lists them (OWNER_FILT, the API's OWNER_GO)
 const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
-const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
+const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees, a drug billed at a token charge. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
 // the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8): the claims to
 // chase, and the follow-ups (due on the Waiting list, or in Work now under the kind Follow up with the payer)
 function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }

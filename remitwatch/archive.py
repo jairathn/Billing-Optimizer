@@ -87,6 +87,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
+from . import returned
 from .refunds import INSURER_ASKS
 
 # ------------------------------------------------------------------------------------------------------------ constants
@@ -130,7 +131,7 @@ META_DETECT_PENDING = "cloud:detect_pending"
 MOVED = ("claims", "lines", "adjustments", "remarks", "line_links", "line_handling", "ema_rows", "claims_837", "lines_837",
          "findings", "finding_events")
 COPIED = ("transactions", "ema_lines", "ema_line_payments", "ema_line_reasons", "ema_link_map", "ema_claim_links",
-          "ema_ar", "ema_ar_items")
+          "ema_ar", "ema_ar_items", "plb", returned.TABLE)
 # copies put back on a reopen when the store no longer has them (summaries the ledger refresh keeps anyway); never the
 # A/R rows (a later snapshot may have replaced them) nor the remittance envelope (it never left)
 RESTORE_COPIES = ("ema_lines", "ema_line_payments", "ema_line_reasons", "ema_link_map", "ema_claim_links", "ema_ar_items")
@@ -140,7 +141,8 @@ SORT_KEYS = {"claims": ("claim_key",), "lines": ("line_key",), "adjustments": ("
              "finding_events": ("id",), "transactions": ("transaction_key",), "ema_lines": ("link", "svc", "cpt"),
              "ema_line_payments": ("link", "svc", "cpt", "check_no", "posted", "payer"),
              "ema_line_reasons": ("link", "svc", "cpt", "grp", "code"), "ema_link_map": ("link",),
-             "ema_claim_links": ("claim_id",), "ema_ar": ("file_id", "row_no"), "ema_ar_items": ("item_key",)}
+             "ema_claim_links": ("claim_id",), "ema_ar": ("file_id", "row_no"), "ema_ar_items": ("item_key",),
+             "plb": ("id",), returned.TABLE: ("plb_id",)}
 
 DDL = """
 CREATE TABLE IF NOT EXISTS archive_files (name TEXT PRIMARY KEY, kind TEXT, sha256 TEXT, gz_bytes INTEGER,
@@ -1147,7 +1149,7 @@ def _batches(bills: list[tuple], size: int = BATCH_BILLS, max_rows: int = BATCH_
 
 def _batch_keys(conn: sqlite3.Connection, bills: Sequence[str]) -> None:
     """Temporary key tables for one batch: its bills, claims, lines, claim ids and items (with each one's bill)."""
-    for t in ("arc_b", "arc_bc", "arc_bl", "arc_bp", "arc_bf"):
+    for t in ("arc_b", "arc_bc", "arc_bl", "arc_bp", "arc_be", "arc_bf"):
         conn.execute(f"DROP TABLE IF EXISTS temp.{t}")
     conn.execute("CREATE TEMP TABLE arc_b (bill TEXT PRIMARY KEY)")
     conn.executemany("INSERT OR IGNORE INTO temp.arc_b VALUES (?)", [(b,) for b in bills])
@@ -1160,6 +1162,8 @@ def _batch_keys(conn: sqlite3.Connection, bills: Sequence[str]) -> None:
     conn.execute("""INSERT OR IGNORE INTO temp.arc_bp SELECT k.pcn, k.bill FROM temp.arc_b b JOIN temp.arc_cb k ON k.bill = b.bill
                     WHERE k.pcn IS NOT NULL AND k.pcn <> ''""")
     conn.execute("""INSERT OR IGNORE INTO temp.arc_bp SELECT x.id, x.bill FROM temp.arc_b b JOIN temp.arc_xb x ON x.bill = b.bill""")
+    conn.execute("CREATE TEMP TABLE arc_be (id INTEGER PRIMARY KEY, bill TEXT)")
+    conn.executemany("INSERT OR IGNORE INTO temp.arc_be VALUES (?,?)", _bill_entries(conn))
     conn.execute("CREATE TEMP TABLE arc_bf (finding_id TEXT PRIMARY KEY, bill TEXT)")
     if _have(conn, "findings"):
         fcols = set(_cols(conn, "findings"))
@@ -1169,6 +1173,27 @@ def _batch_keys(conn: sqlite3.Connection, bills: Sequence[str]) -> None:
         conn.execute(f"""INSERT OR IGNORE INTO temp.arc_bf SELECT f.finding_id, k.bill FROM temp.arc_bc k
                          JOIN findings f ON f.claim_key = k.claim_key
                          WHERE NOT (COALESCE({evidence}, '') LIKE '%"line_keys"%' AND f.patient_control_number IS NULL)""")
+
+
+def _bill_entries(conn: sqlite3.Connection) -> list[tuple[int, str]]:
+    """[(a provider-level adjustment's id, its bill)] for the batch in the key tables: the entries whose reference names one of its claims, by
+    our claim id or by the payer's number for the claim (with the two digits Medicare writes before it too), and those that name
+    none and were settled on one (returned.py). Once the bill has left, nothing in the store says that the last kind was its."""
+    if not _have(conn, "plb") or "reference" not in _cols(conn, "plb"):
+        return []
+    ours: dict[str, set] = defaultdict(set)
+    for name, bill in conn.execute("""SELECT pcn, bill FROM temp.arc_bp UNION SELECT c.payer_claim_control_number, k.bill
+                                      FROM temp.arc_bc k JOIN claims c ON c.claim_key = k.claim_key"""):
+        if name and len(str(name)) >= 3:
+            ours[str(name).strip().upper()].add(bill)
+    settled, out = returned.claims_of(conn), []
+    for pid, ref in conn.execute("SELECT id, reference FROM plb WHERE COALESCE(reference, '') <> '' ORDER BY id"):
+        text = str(ref).strip().upper()
+        bills = {b for got in returned.by_number([text, *sorted(returned.words_of(text, 3))], ours.get) for b in got}
+        bills = bills or ours.get(str(settled.get(pid) or "").upper()) or set()
+        if len(bills) == 1:
+            out.append((pid, next(iter(bills))))
+    return out
 
 
 def _table_rows(conn: sqlite3.Connection, table: str) -> tuple[list[str], list[tuple], list[str]]:
@@ -1212,6 +1237,9 @@ def _table_rows(conn: sqlite3.Connection, table: str) -> tuple[list[str], list[t
     elif table in ("ema_claim_links", "ema_ar", "ema_ar_items"):
         cols, rows = _fetch(conn, f"""SELECT (SELECT p.bill FROM temp.arc_bp p WHERE p.pcn = t.claim_id) AS _bill, t.*
                                       FROM {table} t WHERE t.claim_id IN (SELECT pcn FROM temp.arc_bp)""")
+    elif table in ("plb", returned.TABLE):
+        key = "id" if table == "plb" else "plb_id"
+        cols, rows = _fetch(conn, f"SELECT k.bill AS _bill, t.* FROM temp.arc_be k JOIN {table} t ON t.{key} = k.id")
     else:
         return [], [], []
     bills = [r[0] for r in rows]
@@ -1319,7 +1347,7 @@ def _drop_from_keys(conn: sqlite3.Connection, bills: Iterable[str]) -> None:
     gone = [(b,) for b in bills]
     if not gone:
         return
-    for t in ("arc_b", "arc_bc", "arc_bl", "arc_bp", "arc_bf"):
+    for t in ("arc_b", "arc_bc", "arc_bl", "arc_bp", "arc_be", "arc_bf"):
         conn.executemany(f"DELETE FROM temp.{t} WHERE bill = ?", gone)
 
 
@@ -1593,7 +1621,7 @@ def _run(conn: sqlite3.Connection, *, horizon: int | None, budget_state: dict | 
             out["ar"] = archive_ar(conn, sink, today=today, run_id=run_id, log=log)
         except ArchiveError as exc:
             out["errors"].append(str(exc)[:300])
-    for t in ("arc_cb", "arc_xb", "arc_dates", "arc_bd", "arc_b", "arc_bc", "arc_bl", "arc_bp", "arc_bf"):
+    for t in ("arc_cb", "arc_xb", "arc_dates", "arc_bd", "arc_b", "arc_bc", "arc_bl", "arc_bp", "arc_be", "arc_bf"):
         conn.execute(f"DROP TABLE IF EXISTS temp.{t}")
     if sink is not None:            # a dry run (no archive) leaves the store as it was
         h = dict(p["horizon"], at=at)
@@ -2494,13 +2522,22 @@ def claim_db(conn: sqlite3.Connection, claim_or_bill: str | list[str], *, sink: 
         ids = {i for i in ids if len(i) >= 3}
         cols = _cols(conn, "plb")
         refs = cols.index("reference")
-        hits = [r for r in conn.execute(f"SELECT {','.join(cols)} FROM plb WHERE reference IS NOT NULL")
-                if any(i in str(r[refs]) for i in ids)]
-        db.executemany(f"INSERT OR IGNORE INTO plb ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [tuple(r) for r in hits])
+        # (the record holds those it had when it left: a file read again since gave them new ids in the store, and they are the same ones)
+        what = [c for c in ("transaction_key", "reason_code", "reference", "amount_cents") if c in cols]
+        own = [r for x in records for r in x["tables"].get("plb", [])]
+        held = Counter(tuple(r.get(c) for c in what) for r in own)
+        hits = []
+        for r in conn.execute(f"SELECT {','.join(cols)} FROM plb WHERE reference IS NOT NULL ORDER BY id"):
+            if any(i in str(r[refs]) for i in ids):
+                k = tuple(r[cols.index(c)] for c in what)
+                held[k] -= 1
+                if held[k] < 0:
+                    hits.append(tuple(r))
+        db.executemany(f"INSERT OR REPLACE INTO plb ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", hits)
         # ... each with the check that carried it, often a later one of another file: the page lists no entry without its check
-        if hits and _have(conn, "transactions"):
+        if (hits or own) and _have(conn, "transactions"):
             on, tcols = cols.index("transaction_key"), [c for c in _cols(conn, "transactions") if c in set(_cols(db, "transactions"))]
-            for tk in sorted({r[on] for r in hits}):
+            for tk in sorted({r[on] for r in hits} | {r["transaction_key"] for r in own}):
                 db.executemany(f"INSERT OR IGNORE INTO transactions ({','.join(tcols)}) VALUES ({','.join('?' * len(tcols))})",
                                conn.execute(f"SELECT {','.join(tcols)} FROM transactions WHERE transaction_key = ?", (tk,)).fetchall())
     db.commit()
@@ -2694,16 +2731,15 @@ PLB_TOUCH = ("WO", "FB", "72")
 
 
 def _ref_forms(ref: Any) -> list[str]:
-    """The forms a provider-level adjustment's reference can name a claim by: the whole reference, and its first word
-    (some payers add the payer's claim number or a date after the claim id)."""
+    """The forms a provider-level adjustment's reference can name a claim by: the whole reference, its first word (some payers add
+    the payer's claim number or a date after the claim id), and every other word long enough to be a claim's, a long number also
+    without the two digits Medicare writes before its own (it writes that number first, then our claim id or the patient's number)."""
     raw = str(ref or "").strip().upper()
     if not raw:
         return []
-    out = [raw]
-    first = re.split(r"[\s:;,]+", raw)[0]
-    if first and first != raw:
-        out.append(first)
-    return out
+    out = [raw, re.split(r"[\s:;,]+", raw)[0], *sorted(returned.words_of(raw))]
+    out += [returned.bare(w) for w in out]
+    return list(dict.fromkeys(w for w in out if w))
 
 
 def _plb_touched(conn: sqlite3.Connection) -> set[str]:

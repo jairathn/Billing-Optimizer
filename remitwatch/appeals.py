@@ -17,7 +17,7 @@ import re
 from datetime import date
 from typing import Any
 
-from . import followup, new_patient, part_cut, plan_price, surgery_package, twin_lines
+from . import followup, new_patient, part_cut, plan_price, returned, surgery_package, token_drug, twin_lines
 from .codes import ADD_ON_CODES, CARC, LEGAL, RARC, appeal_rule, member_number
 
 def _fax_line(number: str | None) -> str:
@@ -266,11 +266,12 @@ GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative
 
 # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
 # line carries, the earlier surgery a bundled procedure or a post-op visit falls after; and story.SHORT_STEP_SIGNALS: what a
-# payer answered of a claim, a first payer known to EMA alone, an 835 with no trace number): a caller holding rows without the
+# payer answered of a claim, a first payer known to EMA alone, an 835 with no trace number; the claims of a drug billed at a
+# token charge, and their days): a caller holding rows without the
 # evidence column (the Worklist export) reads it for the items step_reads_evidence names
 STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "EM_BUNDLED_NO_MODIFIER",
                          "EM_BUNDLED_MOD25", "EM_BUNDLED_MOD24", followup.SURGERY_57, "CODE_CHANGED",
-                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED", part_cut.SIGNAL, twin_lines.SIGNAL)
+                         "NO_ANSWER", "SECONDARY_NOT_BILLED", "REMIT_NOT_POSTED", part_cut.SIGNAL, twin_lines.SIGNAL, token_drug.SIGNAL)
 
 
 def step_reads_evidence(r: dict) -> bool:
@@ -351,6 +352,10 @@ def _step(f: dict) -> str | None:
         # cut in part as bundled: the note first, then the request its window takes (part_cut)
         from .states import LATE_KIND_RULES
         return part_cut.next_step(f, f.get("late_kind") if f.get("state_rule") in LATE_KIND_RULES else None)
+    if f.get("signal") == token_drug.SIGNAL:
+        return token_drug.step(f)["line"]
+    if f.get("work_state") in (None, "work_now") and f.get("state_rule") in returned.ASKED and returned.approved_of(f):
+        return returned.ask(f)
     # an answer with a step of its own (a coverage policy, a claim Medicare returned, the wrong payer, ...), in one sentence;
     # one a corrected claim fixes keeps the words of its later window below, where only that window is left
     from . import answer_steps
@@ -1163,10 +1168,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         ask = f"Requested action: return {asked} and provide the claim-level detail and basis for the recoupment."
         attachments += ["Copy of the overpayment notice, if one was received", "Proof of the original correct payment"]
     elif sig == "TAKEBACK":
-        subject = f"Dispute of overpayment recoupment of {money(f.get('shortfall_cents'))} (remittance reference {ev0.get('reference') or '[reference]'})"
+        # the entry's reference, whole where the letter shows names; else the payment it stands on says which entry it is
+        ref = (d.get("entry_reference") if show_phi else None) or ev0.get("reference")
+        remit = d.get("remit") or {}
+        which = f"reference {ref}" if ref else f"payment {remit.get('trace_number') or '[payment number]'} of {f.get('payment_date') or '[date]'}"
+        subject = f"Dispute of overpayment recoupment of {money(f.get('shortfall_cents'))} ({'remittance ' if ref else ''}{which})"
         body = "\n".join([
             f"The remittance above withheld {money(f.get('shortfall_cents'))} from payments due to this practice as recovery of an alleged overpayment "
-            f"(provider-level adjustment WO, reference {ev0.get('reference') or '[reference]'}).",
+            f"(provider-level adjustment WO, {'' if ref else 'on '}{which}).",
             "",
             "We have no record of a written notice that identifies the covered person, the date of service, the claim reference and the basis for the "
             "overpayment determination, or we dispute the determination for the reason stated here: [state reason, or state that no notice was received].",

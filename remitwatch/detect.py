@@ -69,6 +69,8 @@ contract     CONTRACT_RATE_GAP         commercial payer's usual rate far below M
              PROVIDER_RATE_GAP         one clinician paid at a level of their own below the payer's rate that no rule explains
                                        (not the PA/NP 85 percent of a PA or NP): one review per payer and clinician
 info         G2211_DENIED              per payer and year: G2211 denied most of the time
+             DRUG_TOKEN_CHARGE         per drug and payer: a drug billed at a cent a unit or a dollar a line on some doses,
+                                       and at its price, and paid, on others: did the practice buy it? (token_drug)
              MIPS_ADJUSTMENT           per year: net MIPS adjustment (CARC 144)
              SEQUESTRATION             per year: sequestration (CARC 253)
 
@@ -116,17 +118,22 @@ from . import part_cut      # a line paid in part, the rest cut as bundled
 from . import surgery_package       # a visit in a surgery's own payment, or for another problem, by the diagnoses billed
 from . import patient_days  # what else was done for the patient around a refused service, on any claim
 from . import refused_day   # a procedure paid nothing, sized beside the patient's other procedures of that day
+from . import returned      # money an insurer gave back by an entry of its own, and what an entry's reference names
 from . import plan_price    # a payment at the plan's own price is no short payment
 from . import stakes        # guard JLM: what is at stake, read right, and whose question it is
 from . import surgery_days  # the surgeries around a refused visit or procedure, kept with it for its words
 from . import ema_only      # the reason of a denial only EMA saw, read as a remittance's would be
+from . import token_drug    # a drug billed at a cent a unit or a dollar a line, and at its price elsewhere: whose drug was it?
 from . import twin_lines    # a line refused as a copy of another line of its own claim
 from . import unanswered    # claims no payer answered: whom each went to, where it stands and the step
 from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
-DETECT_RULES = "2.20"           # 2.20: units left out of a line the payer put on the patient are listed; a remark keeps its place beside
+DETECT_RULES = "2.21"           # 2.21: money Medicare gave back by an entry of its own (72, C5, a WO under the claim's new number)
+                                #      closes its takeback, and money it approved again and never sent is a call; a drug billed at a
+                                #      token charge and at its price is one question for the owner.
+                                #      2.20: units left out of a line the payer put on the patient are listed; a remark keeps its place beside
                                 #      another one (a drug returned for its missing JZ); an item closed at its plan's own price stays closed;
                                 #      the surgery center's claims are read against the center's own answers.
                                 #      2.19: a refusal fixed by a reopening or a corrected claim is due by the appeal's day where that one ends first.
@@ -160,7 +167,7 @@ RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_repo
               "part_cut.py", "patient_days.py", "refused_day.py", "twin_lines.py", "followup.py", "surgery_package.py", "new_patient.py",
               "claim_verdicts.py", "flags.py", "insurer_key.py", "hindsight.py", "mistakes.py", "selfcheck.py", "x12_837.py", "mpfs.py", "fax.py",
               "actions.py", "results.py", "answer_steps.py", "surgery_days.py", "ema_only.py", "unanswered.py", "second_payer.py",
-              "plan_price.py", "ascfs.py", "calculator.py", os.path.join("data", "payer_code_rules.json"))
+              "plan_price.py", "ascfs.py", "calculator.py", "token_drug.py", "returned.py", os.path.join("data", "payer_code_rules.json"))
 
 
 def _rules_hash() -> str:
@@ -716,12 +723,19 @@ WO_LISTING_CENTS = 50000
 # {reason: [payments, cents]}} (review B-1; the reasons: Detector._taken_in_part_items). Each analysis saves it; the Data
 # tab's checks name it (insights.data_health), and the dashboard's copy carries it.
 TAKEN_IN_PART_META = "ledger:taken_in_part"
-# What the recoupments and the reversals took of each payment, by line (Detector._save_taken): the tables' own columns. The
+# What the recoupments and the reversals took of each payment, by line, and the money an insurer gave back by an entry that names
+# no claim, by entry (Detector._save_taken): the tables' own columns. The
 # analysis works on tables of its own with these names (temp tables, which its reads find before the store's), and puts them
 # in the store together with the items (_put_taken): a run that fails or is killed before that leaves the last good run's.
 TAKEN_TABLES = {
     "ledger_taken": "line_key TEXT PRIMARY KEY, taken_cents INTEGER, taken_on TEXT, standing_cents INTEGER, listed INTEGER NOT NULL DEFAULT 0",
-    "ledger_reversed": "line_key TEXT PRIMARY KEY, reversed_cents INTEGER, reversed_on TEXT",
+    # (back_cents, back_on: what the payer sent back since by its entries, where that is all it had reversed)
+    "ledger_reversed": "line_key TEXT PRIMARY KEY, reversed_cents INTEGER, reversed_on TEXT, back_cents INTEGER, back_on TEXT",
+    # what the last analysis knows of an entry beyond its own words (returned.py). settled: 1, it names no claim on file, and this is the
+    # claim it was settled on; came_cents: what of it reached the practice, where that is less than its amount; refund_cents: what of
+    # it is a refund the practice sent, booked against a balance the payer had still to take
+    returned.TABLE: "plb_id INTEGER PRIMARY KEY, claim_id TEXT NOT NULL, returned_cents INTEGER, returned_on TEXT, reason_code TEXT, "
+                    "settled INTEGER NOT NULL DEFAULT 1, came_cents INTEGER, refund_cents INTEGER NOT NULL DEFAULT 0",
 }
 # The rate items (RATE_SIGNALS) an analysis does not make because our target date for them had passed before they were
 # found (detect.save, trace finding T-N4): their dollars are counted, never dropped (the owner's rule 1). {"items", "cents",
@@ -1413,9 +1427,12 @@ REVIEW_HEIR_NOTE = "the same claims were listed under another review number befo
 #   (G2211_DENIED, one per payer and year), a clinician's enrollment or credentialing with a payer (DENIED_ENROLLMENT: the
 #   claims it denied, each with its dollars and windows), a payer's routine half rate for a visit with 25 beside a minor
 #   procedure (EM25_REDUCTION_POLICY) and $0 allowed on an HMO product (HMO_ZERO_ALLOWED: capitation or another arrangement).
+# - and whether the practice bought a drug it billed at a token charge (DRUG_TOKEN_CHARGE, one per drug and payer, 25 Dec 2026:
+#   remitwatch.token_drug). Its dollars are money only if it did, so its category is 'info': they are in no total of money, and
+#   stand on the owner's own line alone (results.live_sql, api._owner_work_figure).
 OWNER_WORK_SIGNALS = PATTERN_SIGNALS + ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE",
                                         "PROVIDER_RATE_GAP", "EMA_DENIAL_AS_CONTRACTUAL", "FEE_SKIM", "G2211_DENIED",
-                                        "DENIED_ENROLLMENT", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED")
+                                        "DENIED_ENROLLMENT", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED", "DRUG_TOKEN_CHARGE")
 OWNER_WORK_SQL = "('" + "','".join(OWNER_WORK_SIGNALS) + "')"
 # the owner's open questions: the states in which an item still asks for the owner's work or waits on its answer (Work now
 # and Waiting). Done, accepted and expired items keep counting where every closed item counts.
@@ -1592,6 +1609,22 @@ _EMA_CLAIM_ID = re.compile(r"([A-Z]{2}\d{2}[A-Z0-9]{5,6})C\d{0,3}")
 
 
 GAVE_UP_IN_EMA = ("WRITE_OFF", "TRANSFER_RESPONSIBILITY")
+
+
+APPROVED_AGAIN = "approved again, its payment followed on its own item"     # how a refused claim's service was settled (run_claim_rules)
+
+
+def _had_of(entries: list[list], cents: int | None) -> list[tuple]:
+    """What of these entries ([day, remittance, cents not given to a payment yet]) a payment of `cents` had: the entry of its very amount,
+    else the earliest first; all that is left, for a claim's last payment (None). What it had comes off them."""
+    had = []
+    for e in [e for e in entries if e[2] == cents][:1] or entries:
+        c = e[2] if cents is None else min(e[2], cents)
+        if c > 0:
+            had.append((e[0], e[1], c))
+            e[2] -= c
+            cents = None if cents is None else cents - c
+    return had
 
 
 def _file_by_into(ev: dict, dt: dict) -> None:
@@ -2087,6 +2120,8 @@ class Detector:
         self.pattern_lines: dict[str, list] = defaultdict(list)
         # the claims every routine-rate review on file lists (line keys, claim rows), read when first needed (_listed_in_a_review)
         self._review_claims: tuple[set, set] | None = None
+        self._short_lines: set | None = None            # (_listed_short)
+        self._listed_due: dict | None = None            # (_due_as_listed)
         for fid, code, ev in store.conn.execute("""SELECT finding_id, procedure_code, evidence FROM findings WHERE signal='SECOND_RATE'
                                                    AND (status != 'open' OR notes IS NOT NULL OR appealed_at IS NOT NULL)"""):
             e = json.loads(ev) if ev else {}
@@ -2738,11 +2773,12 @@ class Detector:
         # and (for surgical codes) the highest-ranked procedure on the claim so multiple-procedure reductions do not pollute the mode
         counts: dict[tuple, Counter] = defaultdict(Counter)
         self.kinds: dict[str, str] = {}
-        self.second_answers = self._second_answer_lines()       # what a payer allowed after another payer is no price of its own
+        # what a payer allowed after another payer is no price of its own, nor are the cents of a drug that went out at a token charge
+        self.no_price = self._second_answer_lines() | token_drug.token_lines(self)
         for l in self.lines:
             if l.get("claim_status_code") not in ("1", "19") or (l.get("paid_cents") or 0) <= 0 or not l.get("allowed_cents"):
                 continue
-            if l["line_key"] in self.second_answers:
+            if l["line_key"] in self.no_price:
                 continue
             if l.get("original_procedure_code") or l.get("paid_units") not in (None, 1, 1.0) or l["pricing_mod"]:
                 continue
@@ -2799,7 +2835,7 @@ class Detector:
             if rank < 2 or not is_surgical(code) or code in ADD_ON_CODES or l.get("claim_status_code") not in ("1", "19"):
                 continue
             if (l.get("paid_cents") or 0) <= 0 or not l.get("allowed_cents") or l.get("original_procedure_code") or l["pricing_mod"] \
-                    or l.get("paid_units") not in (None, 1, 1.0) or l["line_key"] in self.second_answers:
+                    or l.get("paid_units") not in (None, 1, 1.0) or l["line_key"] in self.no_price:
                 continue
             r = self.rates.get((l.rate_base, l["year"], code, l["provider_tier"], l["pos_class"]))
             if r and r["n"] >= 10 and r["mode"]:
@@ -2871,7 +2907,7 @@ class Detector:
             return None
         if any(rc in ("59", "B10", "97", "236", "234", "150", "186", "147") for _g, rc, _a in self.adj.get(l.line_key, ())):
             return None
-        if self._same_day_policy_claim(l) or l.line_key in (self.__dict__.get("second_answers") or ()):
+        if self._same_day_policy_claim(l) or l.line_key in (self.__dict__.get("no_price") or ()):
             return None
         u = self.paid_units_of(l)
         if u != 1 and (u < 1 or u > MAX_UNITS or u != int(u) or DRUG_RE.match(code) or SKIN_SUBSTITUTE_RE.match(code)):
@@ -3671,7 +3707,7 @@ class Detector:
         idx = self.__dict__.get("_product_amounts")
         if idx is None:
             idx = self._product_amounts = defaultdict(Counter)
-            after = self.__dict__.get("second_answers") or ()       # (no price of the product: _second_answer_lines)
+            after = self.__dict__.get("no_price") or ()       # (no price of the product: _second_answer_lines)
             for x in self.lines:
                 if x.get("claim_status_code") in ("1", "19") and (x.get("allowed_cents") or 0) > 0 and x.get("procedure_code") \
                         and (x.get("claim_filing_indicator") or "").strip() and self.paid_units_of(x) == 1 and not self._gone(x) \
@@ -5040,16 +5076,18 @@ class Detector:
         # in one order whatever order the remittances were read in, on either kind of store (the row ids follow the reading
         # order): which entry names a takeback, and the order J1 entries are applied in, must not depend on it (hosts-4)
         plb_rows = self.conn.execute("""SELECT p.reference, p.amount_cents, t.payment_date, COALESCE(t.payer_id, t.payer_name), p.transaction_key,
-                                               p.reason_code, t.payer_name
+                                               p.reason_code, t.payer_name, p.id
                                         FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
-                                        WHERE t.superseded = 0 AND p.reason_code IN ('WO', 'FB', 'CS', '72', 'J1')
+                                        WHERE t.superseded = 0 AND p.reason_code IN ('WO', 'FB', 'CS', '72', 'J1', 'C5')
                                           AND COALESCE(p.reference, '') <> ''
-                                        ORDER BY t.payment_date, p.transaction_key, p.reference, p.reason_code, p.amount_cents""").fetchall()
+                                        ORDER BY t.payment_date, p.transaction_key, p.reference, p.reason_code, p.amount_cents, p.id""").fetchall()
+        plb_ids, plb_rows = [r[7] for r in plb_rows], [tuple(r[:7]) for r in plb_rows]
         # each entry under the claim it names (a balance carried under the payer's claim number and recovered under the claim
         # id, or the reverse, is one balance); an entry naming no claim on file nets under its own reference. An adjustment
-        # (CS) or authorized return (72) naming a claim nets with that claim's recoupments: a payer lists a recoupment and,
-        # in the same remittance, an adjustment of the same amount naming the claim that cancels it. Only a claim with a WO,
-        # FB or J1 entry is taken back; CS, 72 and J1 entries naming no claim are fees and other money, not the claim's.
+        # (CS), an authorized return (72) or an allowance (C5) naming a claim nets with that claim's recoupments: a payer lists a
+        # recoupment and, in the same remittance, an adjustment of the same amount naming the claim that cancels it. Only a claim
+        # with a WO, FB or J1 entry is taken back; CS and J1 entries naming no claim are fees and other money, not the claim's,
+        # and a 72 or C5 naming none is a claim's only where nothing else is possible (_settle_returns).
         names, named = self._plb_names(plb_rows)
         # The payer of a claim: one payer sends remittances under several payer ids and names (a recoupment or a reversal
         # under another id than the payment it takes back, or under the same id with its plan's name). For each claim a PLB
@@ -5076,13 +5114,16 @@ class Detector:
                            | {p["patient_control_number"] for r in revs for p in pos.get(svc(r), [])})
         reversals: list[tuple] = []         # (claim id, payer id, remittance) of the named claims' reversals that took money
         dos_of: dict[str, str] = {}         # a named claim's first date of service (its statement), for the Data tab's count
+        answers: list[tuple] = []           # every answer to those claims: what each remittance did for them (returned.moves)
         for i in range(0, len(claim_ids), 500):
             part = claim_ids[i:i + 500]
-            for pcn, st, paid_, who_, pname, tk, dos in self.conn.execute(
+            for pcn, st, paid_, who_, pname, tk, dos, on in self.conn.execute(
                     f"""SELECT c.patient_control_number, c.claim_status_code, c.paid_cents, COALESCE(t.payer_id, t.payer_name), t.payer_name,
-                               c.transaction_key, c.statement_from FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                               c.transaction_key, c.statement_from, t.payment_date
+                        FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
                         WHERE t.superseded = 0 AND c.patient_control_number IN ({','.join('?' * len(part))})""", part):
                 join(pcn, who_, pname)
+                answers.append((pcn, who_, on, tk, st, paid_ or 0))
                 if st == "22" and (paid_ or 0) < 0 and pcn in named:
                     reversals.append((pcn, who_, tk))
                 if dos and (pcn not in dos_of or dos < dos_of[pcn]):
@@ -5090,6 +5131,28 @@ class Detector:
         for (_ref, _amount, _day, who, _tk, _code, pname), name in zip(plb_rows, names):
             if name in named:
                 join(name, who, pname)
+        payer_of = lambda name, who: ("payer", find((name, "K", who)))       # noqa: E731
+        # a claim's balance withheld under a number that is not on file, then the money Medicare gave back by an entry that names no
+        # claim: from here on each such entry is its claim's
+        moves = returned.moves(plb_rows, names, named, answers, payer_of)
+        self.recovered_rows: list[tuple] = []
+        for i, name in returned.recovered_elsewhere(plb_rows, names, named, moves, payer_of).items():
+            names[i] = name
+            join(name, plb_rows[i][3], plb_rows[i][6])
+            self.recovered_rows.append((plb_ids[i], name, -plb_rows[i][1], plb_rows[i][2] or "", plb_rows[i][5]))
+        moves = returned.moves(plb_rows, names, named, answers, payer_of)
+        for i, name in self._settle_returns(plb_rows, plb_ids, names, named, moves, payer_of,
+                                            lambda name, pname: ("payer", find((name, "N", payer_word(pname))))).items():
+            names[i] = name
+            join(name, plb_rows[i][3], plb_rows[i][6])
+        self.returns_unclear, self.withheld_rounds = ({(c, ("payer", find(by[1]))): v for (c, by), v in d.items() if c}
+                                                      for d in (self.returns_unclear, self.withheld_rounds))
+        # {(claim, payer): what each remittance did for the claim}, and what a refund the practice sent leaves of its 72, per remittance
+        self.claim_moves = returned.moves(plb_rows, names, named, answers, payer_of)
+        booked = Counter({(k, tk): cents for k, ms in self.claim_moves.items() if k[0] for tk, cents in returned.balance(ms).items()})
+        # what each remittance's entries sent the practice for a claim: an entry its own remittance offsets (what a check could not take
+        # yet, a recovery put off, a refund the practice sent) brought nothing
+        sent = Counter({(k, m.remit): m.sent for k, ms in self.claim_moves.items() if k[0] for m in ms})
 
         def one_payer(a, b, claims) -> bool:
             """Payer ids a and b are one payer on one of these claims."""
@@ -5148,11 +5211,27 @@ class Detector:
         # (name, by) -> the entries naming a claim that add to a check: what the payer gave back of a recoupment, for the item
         # that recoupment made (_given_back): (day, remittance, cents, code); and the payer of a claim an answer belongs to
         self.plb_back: dict[tuple, list] = defaultdict(list)
+        self.plb_sent: dict[tuple, list] = defaultdict(list)        # what of them reached the practice, the same way
+        self.entry_marks: list[tuple] = []              # the entries that brought less than they say (returned.TABLE's rows)
         self.plb_payer = lambda name, l: ("payer", find((name, "K", payer(l))))      # noqa: E731
-        for (ref, amount, day, who, tk, code, pname), name in zip(plb_rows, names):
+        for i, ((ref, amount, day, who, tk, code, pname), name) in enumerate(zip(plb_rows, names)):
             if code not in ("WO", "FB") and name not in named:
                 continue
             by = ("payer", find((name, "K", who))) if name in named else ("key", who)
+            if (amount or 0) < 0 and name in named and code not in ("FB", "J1"):
+                k = ((name, by), tk)
+                came, own = min(sent[k], -amount), min(booked[k], -amount) if code == "72" else 0
+                if came:
+                    sent[k] -= came
+                    self.plb_sent[(name, by)].append((day or "", tk, came, code))
+                if own or came < -amount:
+                    self.entry_marks.append((plb_ids[i], name, -amount, day or "", code, came, own))
+                if own:
+                    # the practice's own refund, which paid a balance the payer had still to take: no money of the payer's
+                    booked[k] -= own
+                    amount += own
+                    if not amount:
+                        continue
             n = net[(name, by)]
             n[0] += amount or 0
             n[1] = max(n[1], day or "")
@@ -5178,8 +5257,14 @@ class Detector:
             # the remittances were read in, on either kind of store (hosts-4)
             if ((amount or 0), day or "", ref or "") > (e["cents"], e["day"], e["reference"] or ""):
                 e.update(reference=ref, payer=pname, cents=amount or 0, day=day or "")
-        takebacks += [((name,), amount, day, by, "j1" if (name, by) in j1s else "wo") for (name, by), (amount, day) in net.items()
-                      if amount > 0 and (name, by) in recouped]
+        self.plb_net = {k: v[0] for k, v in net.items()}       # each claim's entries, all of them: below zero, the payer owes nothing back
+        # what was withheld under each reference that names nothing on file: (payer, [(day, cents)]). A balance of that amount can be meant
+        self.plb_nameless = [(ents[0][2], [(e[4], e[1]) for e in ents]) for (name, _by), ents in entries_of.items() if name not in named and ents]
+        for e in entry_of.values():
+            e["reference"] = self._kept_reference(e["reference"])       # (never a word of it that can be the patient's own)
+        # (a claim approved again: the day its payment was held back, never the day some of it came back)
+        takebacks += [((name,), amount, entry_of[(name, by)].get("took_on") or day if (name, by) in j1s else day, by, "j1" if (name, by) in j1s else "wo")
+                      for (name, by), (amount, day) in net.items() if amount > 0 and (name, by) in recouped]
         # the lines of each remittance carrying a J1 entry for the claim it names: the reversal and the new payment it sits beside
         j1_lines: dict[tuple, list] = defaultdict(list)
         want_j1 = {(tk, name) for (name, _by), ents in j1s.items() for tk, _c in ents}
@@ -5187,6 +5272,60 @@ class Detector:
             for l in self.lines:
                 if (l["transaction_key"], l["patient_control_number"]) in want_j1:
                     j1_lines[(l["transaction_key"], l["patient_control_number"])].append(l)
+        # Medicare withheld a claim's money, then approved the claim again and held the new payment back beside it (J1): it sends that
+        # money by an entry of its own (_settle_returns). The payments held back so, with nothing withheld for the claim since: what is
+        # taken of one is money approved and not sent yet, never a decision to dispute (returned.approved_state)
+        self.approved_again: dict[str, dict] = {}       # the new payment's line -> the days
+        # (the remittance, the claim) of each such payment -> its services, each with the approvals that held its money back: the lines that
+        # say that payment, and what the entries since its withholding sent of it. A payment whose own remittance brought nothing says where
+        # the money came (_held_money), also where a later approval of the claim's other service only repeats it
+        self.held_beside: dict[tuple, dict] = {}
+        service = lambda x: (x.get("procedure_code"), x.get("service_date"))        # noqa: E731
+        for nb in j1s:
+            ms, rounds, last = self.claim_moves.get(nb, []), self.withheld_rounds.get(nb) or [], (entry_of.get(nb) or {}).get("took_on")
+            out_on = rounds[-1] if rounds else None
+            approvals = [m for m in ms if m.approves and m.cash <= 1]       # (the remittance that approves it brought nothing)
+            sent = [list(e[:3]) for e in sorted(self.plb_sent.get(nb, []))]     # what the claim's earlier approvals leave of each entry
+            waits: dict[tuple, list] = {}                                   # each service's approvals, while the claim's answers repeat them
+            for i, m in enumerate(approvals):
+                # the payments it adds to what it reversed of the same service: those the J1 holds back
+                ls = j1_lines.get((m.remit, nb[0]), [])
+                was = Counter()
+                for x in ls:
+                    if x.get("claim_status_code") == "22":
+                        was[(x.get("procedure_code"), x.get("service_date"), x.get("modifiers"))] -= x.get("paid_cents") or 0
+                beside = [x for x in ls if x.get("claim_status_code") != "22"
+                          and (x.get("paid_cents") or 0) > was[(x.get("procedure_code"), x.get("service_date"), x.get("modifiers"))]]
+                if not beside:
+                    continue
+                adds = {service(x) for x in beside if was[(x.get("procedure_code"), x.get("service_date"), x.get("modifiers"))]}
+                # what the payer sent since the money this approval grants went out, and before it went out again; where no withholding is
+                # on file, since the answer before the approval
+                since = (max((d for d in rounds if d <= m.day), default=None) or (rounds[0] if rounds else None)
+                         or max((x.day for x in ms if x.day < m.day), default=m.day))
+                again = next((d for d in rounds if d > max(since, m.day)), None)
+                came = _had_of([e for e in sent if e[2] > 0 and e[0] >= since and (not again or e[0] < again)],
+                               m.held if any(not again or n.day < again for n in approvals[i + 1:]) else None)
+                own, new = {"day": m.day, "lines": [], "came": came}, {service(x) for x in beside}
+                paid_on: dict[tuple, list] = defaultdict(list)
+                for x in ls:
+                    if x.get("claim_status_code") != "22" and (x.get("paid_cents") or 0) > 0:
+                        paid_on[service(x)].append(x["line_key"])
+                # (what a correction adds to a payment is one more approval of it; a payment in a refusal's place is the only one that stands)
+                waits = {s: [*(waits.get(s, []) if s not in new or s in adds else []), *([own] if s in new else [])]
+                         for s in paid_on if s in new or s in waits}
+                for s, hs in waits.items():
+                    for h in hs:
+                        h["lines"] += [lk for lk in paid_on[s] if lk not in h["lines"]]
+                self.held_beside[(m.remit, nb[0])] = waits
+                # (no withholding on file: only where a service's whole payment is held back, never what a correction adds to one)
+                if m.day != last or adds and not out_on:
+                    continue
+                for s, hs in waits.items():
+                    back = sorted(e for h in hs for e in h["came"])
+                    for lk in (lk for lk in paid_on[s] if left.get(lk, 0) > 0):
+                        self.approved_again[lk] = {"date": hs[-1]["day"], "withheld_on": out_on, **(
+                            {"back_cents": sum(c for _d, _tk, c in back), "back_on": back[-1][0]} if back else {})}
         # (claim id, payer) whose reversal sits in a remittance that carried a balance forward without naming the claim: a
         # later PLB entry naming the claim recovers that balance (a payer carries it under its own number and recovers it
         # under the claim's), which the reversal already took from the claim. Only up to what that reversal left owed in its
@@ -5263,6 +5402,8 @@ class Detector:
                 if kind == "wo":
                     # the claim's recoupments one by one, each on its own check
                     parts = self._entries_apart(entries_of.get((refs_[0], by), []), self.plb_back.get((refs_[0], by), []), amount, entry) or parts
+                    for part in parts:
+                        part[3]["reference"] = self._kept_reference(part[3]["reference"])
                     same: dict[str, int] = {}
                     for part in sorted(parts, key=lambda x: -x[1]):
                         told = same.setdefault(part[2], max((reversed_on.get((ref, part[2]), 0) for ref in refs_), default=0))
@@ -5341,6 +5482,23 @@ class Detector:
             not_applied.append((name, cents, len(ents), ents[0][2] if ents else None, dos))
         not_applied += self._recouped_not_on_file(plb_rows, names, named)
         self._count_not_on_file(lost, not_applied)
+        # a payment the payer reversed and whose money it sent back since, all of it: the practice has that payment, so a refusal of the
+        # service is no money to ask for (the states read it standing: ledger_reversed's back_cents). Not where the payer took the
+        # service back once more after it came: what came was the later payment's, and that one is gone, or about to be (the balance
+        # carried forward). The newest reversal first, so each is judged knowing those after it
+        self.back_again: dict[str, list] = {}
+        gone: dict[tuple, list] = {}            # (claim, payer, date of service) -> the codes of what was reversed since and has not come
+        for p, day, cents, _entry in sorted(self.rev_took, key=lambda r: (r[1], r[0]["line_key"]), reverse=True):
+            came, facts = self._back_since_reversal(p, day, cents)
+            key = (p["patient_control_number"], self.plb_payer(p["patient_control_number"], p))
+            codes = {p.get("procedure_code"), p.get("original_procedure_code")} - {None, ""}
+            since = gone.setdefault((*key, p.get("service_date")), [])
+            if came < cents:
+                since.append((day, codes))
+            elif not any(d > day and (codes & c or not (codes and c)) for d, c in since) \
+                    and not any(code == "FB" and d > facts["came_back"]["date"] for d, _tk, _c, code in self.plb_back.get(key, ())):
+                got = self.back_again.setdefault(p["line_key"], [0, ""])
+                got[0], got[1] = got[0] + cents, max(got[1], facts["came_back"]["date"])
         self._save_taken(left)
         return {k: v for k, v in left.items() if v > 0}
 
@@ -5478,17 +5636,32 @@ class Detector:
             r = rev.setdefault(p["line_key"], [0, ""])
             r[0] += cents
             r[1] = max(r[1], day or "")
-        c.executemany("INSERT INTO temp.ledger_reversed (line_key, reversed_cents, reversed_on) VALUES (?,?,?)",
-                      [(lk, v[0], v[1] or None) for lk, v in sorted(rev.items())])
+        back = getattr(self, "back_again", None) or {}
+        c.executemany("INSERT INTO temp.ledger_reversed (line_key, reversed_cents, reversed_on, back_cents, back_on) VALUES (?,?,?,?,?)",
+                      [(lk, v[0], v[1] or None, *(back.get(lk) or (None, None))) for lk, v in sorted(rev.items())])
+        # the entries that name no claim, on the claim each was settled on (_settle_returns, returned.recovered_elsewhere), and those that
+        # brought less than they say: the states, the self-audit, the check on every dollar and the pages read them there, and never
+        # work it out again
+        known = {r[0]: (*r, 1, None, 0) for r in (getattr(self, "returned_rows", None) or []) + (getattr(self, "recovered_rows", None) or [])}
+        for r in getattr(self, "entry_marks", None) or []:
+            known[r[0]] = (*r[:5], known[r[0]][5] if r[0] in known else 0, *r[5:])
+        c.executemany(f"""INSERT INTO temp.{returned.TABLE} (plb_id, claim_id, returned_cents, returned_on, reason_code, settled, came_cents, refund_cents)
+                          VALUES (?,?,?,?,?,?,?,?)""", sorted(known.values()))
 
     def _put_taken(self) -> None:
-        """The run's own ledger_taken and ledger_reversed (_save_taken) take the place of the last run's, in the transaction that
-        saves the items: a page reads the takebacks and the items of one and the same run."""
+        """The run's own ledger_taken, ledger_reversed and ledger_returned (_save_taken) take the place of the last run's, in the
+        transaction that saves the items: a page reads the takebacks and the items of one and the same run."""
         c = self.conn
         for name, columns in TAKEN_TABLES.items():
             c.execute(f"DROP TABLE IF EXISTS main.{name}")
             c.execute(f"CREATE TABLE main.{name} ({columns})")
             c.execute(f"INSERT INTO main.{name} SELECT * FROM temp.{name}")
+        clean = getattr(self, "refs_to_clean", None) or []
+        if clean:
+            from . import selfcheck as sc
+            # (the copy the self-check puts an item back from, where the run lost one with no reason, holds the same words)
+            for where in ["main.findings"] + ([f"temp.{sc.SNAPSHOT}"] if sc._has_table(c, sc.SNAPSHOT, "temp") else []):
+                c.executemany(f"UPDATE {where} SET evidence = ? WHERE finding_id = ? AND evidence = ?", clean)
 
     def _drop_taken(self) -> None:
         """Drop the run's own ledger tables, if it has any: from here on the store's are read again."""
@@ -5514,9 +5687,12 @@ class Detector:
         and the set of those that are claims on file. A reference names a claim when it is its claim id, or holds one among
         other text (CLAIM_ID_IN_TEXT: the payer's own claim number before or after it, a letter, a date; the claim id must be
         on file, and only one); else when it is, or holds as a word of its own, a payer claim number of that payer that
-        names one claim (a number shared by several claims is no name). Any other reference names itself: it nets only with
-        entries that carry the same text, and is looked up whole (trace finding T-I1: references were looked up whole only,
-        so a recoupment written '<the payer's number> <claim id>' was never applied)."""
+        names one claim (a number shared by several claims is no name), as it stands or, where nothing else names a claim,
+        without the two digits Medicare writes before it on a balance it withholds (returned.by_number: the rest of such a
+        reference can be the patient's own number, so nothing else of it says whose the money is). Any other reference names
+        itself: it nets only with entries that carry the same text, and is looked up whole (trace finding T-I1: references were
+        looked up whole only, so a recoupment written '<the payer's number> <claim id>' was never applied). What of each
+        reference may be kept on an item is self.plb_kept."""
         refs = [str(r[0] or "").strip() for r in rows]
         inside = [sorted(set(CLAIM_ID_IN_TEXT.findall(x.upper()))) for x in refs]
         words = [[w for w in re.split(r"[^0-9A-Za-z]+", x) if len(w) >= 6 and w != x] for x in refs]
@@ -5527,7 +5703,8 @@ class Detector:
             on_file.update(r[0] for r in self.conn.execute(f"SELECT DISTINCT patient_control_number FROM claims WHERE patient_control_number IN "
                                                            f"({','.join('?' * len(part))})", part))
         ids_of_number: dict[tuple, set] = defaultdict(set)
-        want = sorted({x for x in refs if x} | {w for ws in words for w in ws})
+        want = {x for x in refs if x} | {w for x in refs for w in re.split(r"[^0-9A-Za-z]+", x) if len(w) >= 4}        # (a word under six
+        want = sorted(want | {b for w in want for b in [returned.bare(w)] if b})        # characters names no claim here, but may be kept)
         for i in range(0, len(want), 500):
             part = want[i:i + 500]
             for pcn, cn, who_ in self.conn.execute(f"""SELECT c.patient_control_number, c.payer_claim_control_number, COALESCE(t.payer_id, t.payer_name)
@@ -5539,13 +5716,61 @@ class Detector:
         named: set[str] = set()
         for (_ref, _amount, _day, who, *_rest), x, ids, ws in zip(rows, refs, inside, words):
             ids = [i for i in ids if i in on_file]
-            nums = {number_to_id[(w, who)] for w in ws if (w, who) in number_to_id}
+            nums = set(returned.by_number(ws or [x], lambda w: number_to_id.get((w, who))))       # noqa: B023 (called at once)
             name = (x if x in on_file else number_to_id.get((x, who)) or (ids[0] if len(ids) == 1 else None)
                     or (next(iter(nums)) if not ids and len(nums) == 1 else None))
             if name:
                 named.add(name)
             names.append(name or x)
+        # an item keeps only the words that name a claim: Medicare's reference can hold the patient's own number and name
+        numbers = {cn for cn, _who in ids_of_number}
+        self.plb_kept = {x: returned.kept(x, lambda w: w in on_file or w in numbers) for x in refs}
+        self.plb_loose = {x for x, kept in self.plb_kept.items() if not kept}       # (they name nothing on file)
+        self.plb_kept.update({x: returned.unnamed(x) for x in self.plb_loose})
+        self.plb_kept = {x: x for x in self.plb_kept.values() if x} | self.plb_kept     # (and as an item keeps it already)
         return names, named
+
+    def _kept_reference(self, ref: str | None) -> str | None:
+        """What of a PLB entry's reference an item may keep (_plb_names), whether it was kept so already or stands as an earlier
+        release kept it, whole."""
+        x, kept = str(ref or "").strip(), getattr(self, "plb_kept", None) or {}
+        return (kept[x] if x in kept else returned.unnamed(x)) or None
+
+    def _clean_references(self) -> None:
+        """The takeback items on file whose reference an earlier release kept whole, the patient's own number in it: what of it they may
+        keep (_kept_reference), saved with the run's items (_put_taken), also on an item no rule raises any more."""
+        self.refs_to_clean: list[tuple] = []            # (the item's evidence, its id, its evidence as it stands)
+        for fid, text in self.conn.execute("""SELECT finding_id, evidence FROM findings WHERE signal = 'TAKEBACK' AND evidence LIKE '%"reference"%'"""):
+            ev = json.loads(text)
+            kept = self._kept_reference(ev.get("reference")) if isinstance(ev, dict) else None
+            if isinstance(ev, dict) and kept != ev.get("reference"):
+                self.refs_to_clean.append((json.dumps(dict(ev, reference=kept), default=str), fid, text))
+
+    def _settle_returns(self, rows: list, ids: list, names: list, named: set, moves: dict, payer_of, payer_by_name) -> dict[int, str]:
+        """The entries that gave withheld money back under a number of their own (PLB 72 and C5, naming no claim), each on its claim:
+        {place in `rows`: claim} (returned.place: the insurer's own, to the cent, one entry for one withholding, and only where
+        nothing else is possible). Kept for the rest of the run: self.returned_rows, what was settled, for every reader (entry
+        id, claim, cents, day, reason: _save_taken); self.returns_unclear, by (claim, payer), an entry that can be for this claim
+        or another, which its item names; self.withheld_rounds, the day a claim's money was first withheld, for each time it went out: from the last on it
+        can come back. `moves`: what each remittance did for each claim (returned.moves)."""
+        remits = sorted({r[4] for r, name in zip(rows, names) if r[5] in returned.RETURNS and (r[1] or 0) < 0 and name in self.plb_loose})
+        answered: dict[str, dict] = defaultdict(dict)       # what those remittances pay each claim they answer, less what they reverse
+        copies: dict[str, tuple] = {}                       # one remittance on file twice (a corrected copy) sent each of its entries once
+        for i in range(0, len(remits), 500):
+            part = remits[i:i + 500]
+            q = ",".join("?" * len(part))
+            for tk, claim, cents in self.conn.execute(f"""SELECT transaction_key, COALESCE(patient_control_number, claim_key), SUM(COALESCE(paid_cents, 0))
+                                                          FROM claims WHERE transaction_key IN ({q}) GROUP BY 1, 2""", part):
+                answered[tk][claim] = cents
+            copies.update((tk, (who, trace, day)) for tk, who, trace, day in self.conn.execute(
+                f"""SELECT transaction_key, COALESCE(payer_id, payer_name), trace_number, payment_date FROM transactions
+                    WHERE transaction_key IN ({q}) AND COALESCE(trace_number, '') <> ''""", part))
+        got = returned.place(rows, names, named, self.plb_loose, moves, answered, copies, payer_of, payer_by_name, self.today)
+        self.returns_unclear, self.withheld_rounds = got["unclear"], got["rounds"]
+        self.returned_rows = [(ids[i], claim, -rows[i][1], rows[i][2] or "", rows[i][5]) for i, claim in sorted(got["placed"].items())]
+        self.ema_counts["returns_that_can_be_several_claims"] += len(got["several"])
+        self.ema_counts["returns_that_can_be_several_claims_cents"] += sum(-rows[i][1] for i in got["several"])
+        return got["placed"]
 
     @staticmethod
     def _balances_recovered(rows: list, names: list, named: set) -> dict[tuple, int]:
@@ -7622,6 +7847,13 @@ class Detector:
         return l["line_key"] in keys or \
             (l.get("patient_control_number"), l.get("procedure_code"), l.get("service_date"), l.get("allowed_cents")) in rows
 
+    def _listed_short(self, l: dict) -> bool:
+        """Whether an earlier run listed this line as short of its payer's usual amount: on an item of its own, or in a review."""
+        if self._short_lines is None:
+            self._short_lines = {r[0] for r in self.conn.execute(
+                "SELECT line_key FROM findings WHERE signal IN ('UNDERPAID_VS_OWN_RATE', 'MPPR_EXCESS') AND COALESCE(stale, 0) = 0")}
+        return l["line_key"] in self._short_lines or self._listed_in_a_review(l)
+
     def _late_in_a_review(self, l: dict, grp: str) -> bool:
         """Whether a review on file lists this claim and it is past our own target date by now, though the payer may still take
         it: as a new item of its own the save would not make it (T-N4), so only its review can go on listing it."""
@@ -7802,7 +8034,7 @@ class Detector:
         back and made again does. No other answer brings the old line back. One that falls short, or pays a corrected claim for fewer
         units, or the units on two lines, is judged on its own lines; a share paid after another payer (_second_answer_lines) pays
         nothing the item asked for."""
-        after = self.__dict__.get("second_answers") or ()
+        after = self.__dict__.get("no_price") or ()
         return any(e[8] not in after and not short_enough(due - ((self._line_of(e[8]) or {}).get("allowed_cents") or 0), due)
                    for e in self._answered_since(l)[1])
 
@@ -8982,6 +9214,9 @@ class Detector:
                             basis=f"{seen['basis']}: {seen['established']}, the established level of {seen['billed']}'s work",
                             **{new_patient.KEY: {k: seen[k] for k in ("billed", "established", "price", "allowed", "owed", "code", "date",
                                                                       "claim", "sent")}})
+        raised = token_drug.corrected(self, l) if l and category == "denial" else None
+        if raised:              # the payments of the drug's first claim, at a token charge, are none of this one (archive_rules._line_items)
+            evidence = dict(evidence, token_dose_lines=raised[2])
         # a refused procedure counted at its place in the day (refused_day): the item keeps the place and says it
         day_rank = refused_day.told(self, l, evidence.get("basis")) if category in ("denial", "bundling") and isinstance(evidence, dict) else None
         if day_rank:
@@ -9030,6 +9265,9 @@ class Detector:
         rule = appeal_rule(grp, kind, **facts)
         deadline, legal, deadline_basis, later = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc,
                                                              rarc, fid)
+        if evidence.get("approved_again"):
+            # the payer approved it again and its money is still to come: nothing is left to dispute, so no last day stands on it
+            deadline = legal = deadline_basis = later = None
         if later and legal and deadline and legal > deadline:
             # the payer's last day is the corrected-claim limit past the appeal window, or the dispute window past the
             # corrected-claim limit (states.windows reads it so)
@@ -9411,6 +9649,9 @@ class Detector:
                     self.second_shares[l["line_key"]], self.share_first[l["line_key"]] = share2[2], share2[3]
                 else:
                     exp, basis = self._zero_paid_worth(l, code)
+                    raised = token_drug.corrected(self, l)
+                    if raised:
+                        exp, basis = raised[:2]     # sent at a token charge first, at the drug's price since: worth what a dose is paid
                 # a second payer's denial of the share closes on the money of the payers asked for it, half of it or more, never
                 # on the first payer's own later payment, which is its part of the service (DN7)
                 later = self.later_payment(l, expected=exp, denied=True, share_first=self.share_first.get(l["line_key"]))
@@ -9696,6 +9937,11 @@ class Detector:
                 # allowed at half of it joins the payer's routine cut of such visits, if its backed codes show one (the owner,
                 # 5 Dec 2026: every E/M code the payer halves with 25, at the clinician tier's own rate; stakes.settle_em25)
                 if not rate or not r or r["share"] < FULL_SHARE:
+                    if self._listed_short(l):
+                        # most of its payer's lines showed the usual amount when this one was listed, and no longer do: nothing says any
+                        # more that it was short. Its item, or its review, leaves by this name (_retire_settled_days), never in silence
+                        self.ema_counts["no_clear_usual_price"] += 1
+                        self.__dict__.setdefault("_counted_apart", {})[l["line_key"]] = "no_clear_usual_price"
                     continue
                 if l["line_key"] not in self.worked_rate_lines:
                     # the published Medicare fee of the line's own year, from a payer that follows it, is paid right; a plan
@@ -11249,7 +11495,7 @@ class Detector:
         In full: within a dollar a unit of the payer's price for that line, and not short of it by what makes a line short (a dollar
         a unit is a fifth of a $5.00 code)."""
         most, usage, single, odd = Counter(), defaultdict(Counter), defaultdict(Counter), set()
-        codes, after = {code for _g, code in wanted}, self.__dict__.get("second_answers") or ()
+        codes, after = {code for _g, code in wanted}, self.__dict__.get("no_price") or ()
         for x in self.lines:
             code, allowed = x["procedure_code"], x["allowed_cents"] or 0
             if code not in codes or allowed <= 0 or x["claim_status_code"] not in ("1", "19") \
@@ -12434,10 +12680,13 @@ class Detector:
             (`listed` False: the claim was never listed, or its item listed other codes), a line whose finding a person
             dismissed or marked lost settles it too: the person decided that money on the line, and it must not come back
             the next run as a claim to work. Where the claim's item listed the code, the rule above stands: the person
-            chose between two listings of the same money, and the claim keeps it."""
+            chose between two listings of the same money, and the claim keeps it.
+            A payment the payer granted since and holds back (J1: approved_again) is followed on its own item, the takeback's."""
             for o in bill_lines.get(bill, []):
                 if o.get("service_date") != dos or o.get("claim_status_code") not in ("1", "19"):
                     continue
+                if o["line_key"] in self.approved_again and o.get("procedure_code") == code:
+                    return APPROVED_AGAIN, o["patient_control_number"]
                 if reversed_at.get((o["patient_control_number"], o.get("procedure_code"), o.get("service_date"), who(o)), "") > at(o):
                     continue
                 if o.get("procedure_code") == code and not (o.get("paid_cents") or 0):
@@ -12583,6 +12832,14 @@ class Detector:
                 # as on a line: a post-op visit, G2211 or a token charge is nothing to appeal
                 trivial = lambda code: code in ("99024", "G2211") or sum(                                 # noqa: E731
                     ln.get("charge_cents") or 0 for ln in lines if ln.get("procedure_code") == code) <= 100
+                # some of the claim's services approved again, their payment held back, while a person works the claim: that payment is
+                # followed on its own item (settled), and the person's keeps what is still refused. With nothing left but such
+                # payments, it keeps the claim whole and is done (returned.FOLLOWED)
+                granted = {k for k, how in noted.items() if how[0] == APPROVED_AGAIN}
+                if granted and any(not trivial(code) for code, d in unpaid if (code, d) not in granted):
+                    for k in granted:
+                        elsewhere[k] = noted.pop(k)
+                        del unpaid[k]
                 if lines and prev and by_answer and all(trivial(code) for code, _d in unpaid):
                     # listed before and since settled by the denying payer's own answer (what it left is nothing to appeal):
                     # closed with that answer as its proof (as secondary first, then to the patient; a claim never listed
@@ -12606,7 +12863,9 @@ class Detector:
                                               paid_rows)
                     continue
                 if lines and not unpaid:
-                    if prev and pays:           # listed before and since paid on the bill: closed by that payment, so it counts
+                    # listed before and since paid on the bill: closed by that payment, so it counts. So is a claim approved again whose
+                    # money came by an entry of its own: until then it was the takeback items' (settled), and what came is the refusal's
+                    if pays and (prev or cl["patient_control_number"] in {claim for _tk, claim in self.held_beside}):
                         # its recovery is every listed code's payments, not the first one's (trace finding T-C5)
                         covering = LaterPayment(min(pays, key=lambda e: (e[0], e[1] or "", e[4] or "", e[2])))
                         covering.wants = wants
@@ -13392,7 +13651,8 @@ class Detector:
         that claim. For a claim only a secondary answered
         (T-C2, or its own payer as secondary after a coordination denial), only another payer's posting is the primary's
         answer. Any day (a payment before the send is the visit's payment all the same), except for a claim that never
-        reached its payer (rejected, or in EMA's print batch: cd['after']), which only a posting after its send answers.
+        reached its payer (rejected, or in EMA's print batch: cd['after']), which only a posting after its send answers. A $0
+        answer posted up to the day EMA called the claim rejected or not sent (cd['turned_back']) answers no later send.
         {claim id: {(date, code, part)}}."""
         from . import ema_checks as ec
         c = self.conn
@@ -13420,7 +13680,7 @@ class Detector:
         seconds = {cd["pcn"]: [x[1] for x in cd.get("secondary") or [] if x[1]] for cd in cds}
         sep = ("AND NOT EXISTS (SELECT 1 FROM ema_checks s WHERE s.check_no = y.check_no AND s.payer = y.payer AND s.cause = 'separate_payee')"
                if c.execute("SELECT 1 FROM sqlite_master WHERE name='ema_checks'").fetchone() else "")
-        hits: list[tuple] = []          # (key, EMA claim number, payer group, payer name, settled, posted)
+        hits: list[tuple] = []          # (key, EMA claim number, payer group, payer name, settled, posted, a $0 answer)
         for kind, keys, col in (("l", sorted(by_link), "link"), ("n", sorted(by_name), "name_key")):
             for i in range(0, len(keys), 500):
                 c.execute("DROP TABLE IF EXISTS temp.d837_ek")
@@ -13432,20 +13692,20 @@ class Detector:
                             FROM temp.d837_ek x JOIN ema_line_payments y ON y.{col} = x.k AND y.svc = x.svc AND y.cpt = x.cpt
                             WHERE {ec.answer_row_sql('y')} {sep}
                             GROUP BY y.{col}, y.svc, y.cpt, y.link, y.payer""" if kind == "n" else
-                        f"""SELECT y.{col}, y.svc, y.cpt, y.link, y.payer_group, y.payer, y.posted, NULL FROM temp.d837_ek x
+                        f"""SELECT y.{col}, y.svc, y.cpt, y.link, y.payer_group, y.payer, y.posted, COALESCE(y.ins_paid, 0) FROM temp.d837_ek x
                             JOIN ema_line_payments y ON y.{col} = x.k AND y.svc = x.svc AND y.cpt = x.cpt
                             WHERE {ec.answer_row_sql('y')} {sep}"""):
                     if kind == "n" and (net or 0) <= 0:
                         continue            # on another of the patient's claims only a payment that stands shows the visit
                                             # paid: a $0 answer there (a rebill denied) leaves this claim's money owed
-                    hits.append(((kind, k, svc, cpt), lk, grp, payer, False, posted))
+                    hits.append(((kind, k, svc, cpt), lk, grp, payer, False, posted, net == 0))
                 # a line EMA shows settled (settled_line_sql), dated by the payer's first answer posted on it
                 for k, svc, cpt, lk, grp, payer, posted in c.execute(
                         f"""SELECT l.{col}, l.svc, l.cpt, l.link, l.payer_group, l.primary_payer,
                                    COALESCE(l.first_ins_posting, l.last_posted) FROM temp.d837_ek x
                             JOIN ema_lines l ON l.{col} = x.k AND l.svc = x.svc AND l.cpt = x.cpt
                             WHERE {settled_line_sql('l')}"""):
-                    hits.append(((kind, k, svc, cpt), lk, grp, payer, True, posted))
+                    hits.append(((kind, k, svc, cpt), lk, grp, payer, True, posted, False))
         c.execute("DROP TABLE IF EXISTS temp.d837_ek")
         names = self._secondary_names({h[1] for h in hits if h[1] is not None})
         info = {cd["pcn"]: cd for cd in cds}
@@ -13458,9 +13718,9 @@ class Detector:
         lparts = self._line_parts(hit_keys)
         lcharge = ec.line_charges(c, hit_keys) if any(k[2] in (self._split_codes or ()) for k in hit_keys) else {}
         got: dict[tuple, set] = defaultdict(set)    # (claim id, date, code) -> the parts answered (OWN: its own EMA claim)
-        for key, lk, grp, payer, settled, posted in hits:
+        for key, lk, grp, payer, settled, posted, zero in hits:
             for cid in want.get(key, ()):
-                after = info[cid].get("after")
+                after = info[cid].get("after") or (info[cid].get("turned_back") if zero else None)
                 if after and str(posted or "") <= after:
                     continue                # a claim that never reached its payer: only an answer after its send
                 mine = lk is not None and lk == own.get(cid)
@@ -14146,6 +14406,8 @@ class Detector:
                 usual = _add_days(days[0], self._turnaround_days(grp))
                 if usual and usual > due:
                     due = usual
+                if self._turnaround_days(grp) == self._turnaround_days(grp, paper=False):
+                    due = self._due_as_listed(pcn, sent, due)       # (one that waits for the payer's checks on paper leaves by that name, below)
             # the day this payer's answers are known through: the newest remittance, or EMA's postings when Production is
             # fresh and the payer posts there (ema_checks.answers_through, never before the feed's newest remittance)
             through = self._answers_through(grp, newest) if self.ema_on else newest
@@ -16090,6 +16352,7 @@ class Detector:
                 usual = _add_days(days[0], self._turnaround_days(grp, paper=False))
                 if usual and usual > due:
                     due = usual
+                due = self._due_as_listed(pcn, sent, due)
             through = self._answers_through(grp, newest) if self.ema_on else newest
             if not cb and (not due or due > (through or newest)):
                 # not due yet, or the answers on file do not reach the day it was due (a payer that answered as secondary
@@ -18202,6 +18465,10 @@ class Detector:
         links = sorted({a["link"] for a in answers.values() if a.get("link") is not None})
         statuses = self._ema_step("claim_statuses_837", ec.claim_statuses, self.conn, claim_ids=[cd["pcn"] for cd in cds],
                                   links=links) or {}
+        for cd in cds:
+            st = statuses.get(cd["pcn"]) or {}
+            if st.get("class") in ("rejected", "not_sent") and str(st.get("as_of") or "")[:10] < cd["sent"]:
+                cd["turned_back"] = str(st["as_of"])[:10]       # sent again since EMA's report called it so (_ema_by_patient)
         # the one answered rule every never-answered claim meets, whatever listed it (_answered_rule)
         rule = self._answered_rule("answered_837", cds, answers)
         out = []
@@ -20203,10 +20470,10 @@ class Detector:
         return n
 
     def _protos_answered(self, name: str, protos: list[dict]) -> list[dict]:
-        """EMA's reports' never-answered (G8) and rejected (C3f) claims less those the one answered rule shows answered
-        (_answered_rule): EMA's postings on the claim's own EMA claim, every service paid or settled for the patient on
-        another EMA claim by the claim's own payer, or answered as primary by it on another bill. A rejected claim is
-        answered only by a posting after its charges were posted (it cannot have gone out before). Each line is for the
+        """EMA's reports' never-answered (G8) and rejected (C3f) claims, and those listed on EMA's last word, less those the one
+        answered rule shows answered (_answered_rule): EMA's postings on the claim's own EMA claim, every service paid or settled for
+        the patient on another EMA claim by the claim's own payer, or answered as primary by it on another bill. A claim rejected or
+        never sent is answered only by a posting after the day of that word (it cannot have gone out before). Each line is for the
         part of the service its claim's 837, remittance or weekly export names (ema_checks.line_parts: EMA's lines carry no
         modifiers), else the whole service."""
         from . import ema_checks as ec
@@ -20216,7 +20483,7 @@ class Detector:
                                  for ln in (p.get("evidence") or {}).get("lines") or [] if ln and len(ln) > 1 and ln[0] and ln[1]})
         for i, p in enumerate(protos):
             lk = p.get("ema_link")
-            if p.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER") or lk is None:
+            if p.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT") or lk is None:
                 continue
             claim = p.get("claim") or {}
             items = [(ln[0], ln[1], ln[2] if len(ln) > 2 else 0, None, None, ec.own_part(mine.get((lk, ln[1], ln[0]))))
@@ -20225,7 +20492,8 @@ class Detector:
                 continue
             first, center = c.execute("SELECT MIN(first_charge_posted), MAX(COALESCE(facility, 0)) FROM ema_lines WHERE link = ?", (lk,)).fetchone()
             first = str(first or "")[:10]
-            if p["signal"] == "REJECTED_PRE_PAYER":
+            never = p["signal"] != "NO_ANSWER"
+            if never:
                 # the send EMA turned back is not dated in its reports: only a posting after the day a report read the
                 # claim Rejected answers it (a payment before then answered an earlier send, not this one)
                 first = max(first, str((p.get("evidence") or {}).get("status_as_of") or "")[:10])
@@ -20233,7 +20501,7 @@ class Detector:
             cid = claim.get("patient_control_number")
             left_out = ((p.get("evidence") or {}).get("answered_in_part") or {}).get("source") == "835"      # NA1: by its lines
             cds.append({"pcn": key, "b": bill_of(cid) if cid else None, "items": items, "sent": first or "", "left_out": left_out,
-                        "after": (first or None) if p["signal"] == "REJECTED_PRE_PAYER" else None,
+                        "after": (first or None) if never else None,
                         "grp": claim.get("payer_group"), "ema_payer": claim.get("payer_name"), "secondary": [], "k": {},
                         "center": center, "in_part_checked": True})     # (G8 waited after an answer in part: ema_checks.unanswered_claims)
             answers[key] = {"answered": False, "how": None, "on": None, "paid_cents": 0, "link": lk, "bridge": "report"}
@@ -20257,9 +20525,10 @@ class Detector:
         """Step 5, from the reports: claims that never left EMA (C3b), claims the reports call Rejected (C3f), and claims
         Production shows no payer answered (G8). A claim the weekly exports' path listed is left to it (that path wins), and
         so is its EMA claim number; so is one a pass holds on the waiting view, except one the reports call Rejected as of a
-        day after its newest send (_rejected_after_send): listed now. First, with or without EMA's reports, the weekly
-        exports' items yield each visit the practice billed again under a newer bill that only the 837s know
-        (_exports_yield_to_newer_bills)."""
+        day after its newest send (_rejected_after_send): listed now. Last ("last_word"), a claim listed before that no check
+        lists now, only because EMA's word on it is older than those checks take (_on_the_last_word). First, with or without
+        EMA's reports, the weekly exports' items yield each visit the practice billed again under a newer bill that only the
+        837s know (_exports_yield_to_newer_bills)."""
         self._ema_step("exports_yield_to_newer_bills", self._exports_yield_to_newer_bills)
         if not self.ema_on:
             return
@@ -20273,11 +20542,15 @@ class Detector:
         self._waiting_links = waiting_links
         listed: set = set()                 # the claim ids and EMA claims not_sent listed (_left_unsent)
         blind: list = []                    # Production's never-answered claims it cannot judge (NA4)
-        for name, fn in (("not_sent", ec.not_sent), ("rejected_claims", ec.rejected_claims), ("unanswered_claims", ec.unanswered_claims)):
+        old: list = []                      # the claims the first two checks leave out only because EMA's word on them is old
+        for name, fn in (("not_sent", ec.not_sent), ("rejected_claims", ec.rejected_claims), ("unanswered_claims", ec.unanswered_claims),
+                         ("last_word", lambda *_a, **_k: self._on_the_last_word(old))):
             if name == "unanswered_claims":
                 skip |= self._837_claims    # a claim the 837s show sent is judged from its send there, not from its charge
             # the parts of a service the claims' lines bill: a payment for another part is not theirs (T-C1)
             more = {"parts": self._line_parts} if name in ("not_sent", "unanswered_claims") else {}
+            if name in ("not_sent", "rejected_claims"):
+                more["old"] = old
             if name == "unanswered_claims":
                 more["keep_skipped"] = True     # the claims another pass lists come back marked held: they carry a service
                 more["unseen"] = True           # NA4: and the claims it cannot judge, marked unseen: counted below
@@ -20326,8 +20599,10 @@ class Detector:
                 kept = self._ema_step(name + "_answered", self._protos_answered, name, protos)
                 if kept is not None:        # None: the step failed (recorded), and every claim stays listed
                     protos = kept
-            if name in ("not_sent", "rejected_claims") and protos:
+            if name != "unanswered_claims" and protos:
                 protos = self._ema_step(name + "_priced", self._unsent_priced, protos) or protos
+            if name == "last_word":
+                protos = [self._as_sent(p) for p in protos]
             if name == "unanswered_claims" and protos:
                 # one item per service, each line priced as the other never-answered passes price theirs; should it fail,
                 # every claim stays listed as Production's check made it. A claim another pass lists (held) takes part:
@@ -20359,7 +20634,7 @@ class Detector:
                         self.ema_counts["sent_again_answered"] += 1
                         self._retire(_fid(p.get("id_signal") or p["signal"], *p["key_parts"]), "sent_again_answered")
                         continue
-                if held and not newer and name == "rejected_claims" and self._rejected_after_send(held, p):
+                if held and not newer and p["signal"] == "REJECTED_PRE_PAYER" and self._rejected_after_send(held, p):
                     # EMA's report calls the claim Rejected as of a day after its newest send: that send never reached the
                     # payer either, so no answer will come. Held until its answer is due, it would wait while its filing
                     # limit runs out; a rejected claim is listed at once (Fix and resubmit), and leaves the waiting view
@@ -20394,6 +20669,60 @@ class Detector:
                 self._ema_step("left_unsent", self._left_unsent, listed, skip)
         # the waiting view again, with what the report checks and the hand-off added to it
         self._finish_waiting(self.__dict__.get("_wait_since") or "")
+
+    def _on_the_last_word(self, old: list[dict]) -> list[dict]:
+        """The claims EMA last called Rejected, or never sent, on a day too long ago for not_sent and rejected_claims to list them (`old`),
+        that were listed before and that no check of this run lists or takes off by a rule of its own. EMA's word stands until a newer
+        one: a report is as old as the last one uploaded, and Production's never-answered check takes most of them over then, but not
+        one whose payer had answered an earlier send, nor a second payer's claim, whose first payer had paid. Such a claim stays listed
+        as it was, less the lines its payer answered on a remittance since that day, and leaves once a newer A/R report no longer holds
+        it. A claim never listed before stays unlisted: its word is old news."""
+        out = []
+        for p in old:
+            fid = _fid(p.get("id_signal") or p["signal"], *p["key_parts"])
+            if fid in self.findings or fid in self.retired or not self._listed_before(p):
+                continue
+            ev, claim = dict(p.get("evidence") or {}), p.get("claim") or {}
+            cid, day, mine = claim.get("patient_control_number"), str(ev.get("status_as_of") or "")[:10], payer_company(claim.get("payer_group"))
+            since = {(code, l.get("service_date")) for l in (self._bills_index().get(bill_of(cid)) or () if cid else ())
+                     if (l.get("payment_date") or "") > day and payer_company(l.get("payer_group")) == mine
+                     for code in (l.get("procedure_code"), l.get("original_procedure_code"))}
+            left = [ln for ln in ev.get("lines") or [] if (ln[0], ln[1]) not in since]
+            why = "left_emas_ar" if p.get("left_ar") else "last_word_answered_since" if since and not left else None
+            if why:
+                self.ema_counts[why] += 1
+                self._retire(fid, why)
+                continue
+            self.ema_counts["on_emas_last_word"] += 1
+            out.append(dict(p, evidence=dict(ev, lines=left)))
+        return out
+
+    def _as_sent(self, p: dict) -> dict:
+        """A claim listed on EMA's last word (_on_the_last_word) that the claim files show sent since: it is out, so it is listed as one
+        its payer has not answered, from that send, and dated as every such claim is (_open_claim_dates: sent on time, it can still be
+        asked about once the first-filing limit has passed). Nothing is left to release or to fix in EMA. While the 837 pass holds
+        that send on the waiting view, the item waits as it is (_sent_again_waits)."""
+        claim, ev = p.get("claim") or {}, p.get("evidence") or {}
+        day, grp = str(ev.get("status_as_of") or "")[:10], claim.get("payer_group")
+        if (claim.get("patient_control_number") in (self.__dict__.get("_waiting_cds") or {})
+                or not self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'claims_837'").fetchone()):
+            return p
+        sends = self.conn.execute("""SELECT substr(bht_created, 1, 10), payer_name, claim_837_key, payer_id FROM claims_837
+                                     WHERE patient_control_number = ? AND substr(bht_created, 1, 10) > ? ORDER BY 1, 3""",
+                                  (claim.get("patient_control_number"), day)).fetchall()
+        if not sends:
+            return p
+        sent, to, key, payer_id = sends[-1]
+        self.ema_counts["last_word_sent_since"] += 1
+        codes_ = ", ".join(ev.get("codes") or [])
+        dt = self._open_claim_dates(grp, claim.get("payer_kind"), claim.get("payer_name"), payer_id, claim["service_date"], sent,
+                                    _add_days(sent, NO_ANSWER_DAYS), SENT_837, False, False)
+        ev = dict({k: v for k, v in ev.items() if k != "not_sent"}, sent=sent,
+                  sent_837={"day": sent, "first": sends[0][0], "payer": to, "sends": len({x[0] for x in sends}), "claim_837_key": key})
+        _file_by_into(ev, dt)
+        return dict(p, signal="NO_ANSWER", actionable="review", title=f"Sent again on {sent}, no answer from {grp} on file: {codes_}",
+                    hint=unanswered.last_word_hint(str(ev.get("ema_status") or ""), day, grp, sent),
+                    appeal_deadline=dt["deadline"], deadline_basis=dt["basis"], legal_deadline=dt["legal"], evidence=ev)
 
     def _takes_over(self, p: dict) -> str | None:
         """NA1: a claim its payer's remittance answered in part reached the payer, whatever EMA calls it since: once it is
@@ -20631,6 +20960,8 @@ class Detector:
                 if ev["resent"]["due"] < str(self.today)[:10]:
                     ev["resent"]["feed_behind"] = True      # (its day has passed, and the payer's remittances on file stop before it)
                 f["evidence"] = json.dumps(ev, default=str)
+                if f.get("signal") != "NO_ANSWER":
+                    f["hint"] = None                        # it is out: nothing in EMA is left to send or fix while it waits
                 self.ema_counts["sent_again_waits"] += 1
                 continue
             before = ev_of(r).get("resent")
@@ -20691,6 +21022,19 @@ class Detector:
         """Whether the item a report check's proto makes is on record from an earlier run, open and not stale (the store
         holds the earlier run's items until this run saves)."""
         return self._on_record(_fid(p.get("id_signal") or p["signal"], *p["key_parts"]))
+
+    def _due_as_listed(self, pcn: str, sent: str, due: str | None) -> str | None:
+        """The day a claim's answer was due, for one an earlier run listed as never answered: no later than the day it was listed by. What a
+        payer usually takes is measured again on every run and can grow by weeks. A claim called late stays called so until its answer is
+        on file or it is sent again (24 Dec 2026: one left the list that way, and the self-check put it back on every run)."""
+        if self._listed_due is None:
+            self._listed_due = {}
+            for claim, went, day in self.conn.execute(
+                    """SELECT patient_control_number, json_extract(evidence, '$.sent'), json_extract(evidence, '$.answer_due') FROM findings
+                       WHERE signal = 'NO_ANSWER' AND COALESCE(stale, 0) = 0 AND json_valid(evidence)"""):
+                if claim and went and day:
+                    self._listed_due[(claim, went)] = min(day, self._listed_due.get((claim, went), day))
+        return min(due, self._listed_due.get((pcn, sent), due)) if due else due
 
     def _on_record(self, fid: str) -> bool:
         """Whether this item is on record from an earlier run, open and not stale (_listed_before)."""
@@ -24257,6 +24601,11 @@ class Detector:
                        "state": r[6]}
                 for r in self.conn.execute("""SELECT finding_id, line_key, shortfall_cents, title, severity, evidence, work_state FROM findings
                                               WHERE signal='TAKEBACK' AND line_key IS NOT NULL""")}
+        self.takebacks_before = prev
+        self._clean_references()
+        for was in prev.values():
+            if was["evidence"].get("reference"):
+                was["evidence"]["reference"] = self._kept_reference(was["evidence"]["reference"])
         if not took:
             self._given_back(prev, set())
             return self._wo_listing_sizes(set())
@@ -24447,6 +24796,16 @@ class Detector:
             # covers returned a duplicate, its item decided done with that proof (states: takeback_netted). C12: the same
             # across the patient's other bills of the service (billed whole, then again in its parts)
             from . import once
+            if all(t[3].get("reversal") for t in own):
+                # the claim's own entries say what became of the money the reversal took: sent back since, or carried forward to a later
+                # check and never taken
+                came, facts = self._back_since_reversal(p, day, cents)
+                if came >= cents:
+                    if not (_fid("TAKEBACK", lk) in prev and self._close_given_back(prev[_fid("TAKEBACK", lk)], p)):
+                        self.ema_counts["takeback_given_back"] += 1
+                        self.ema_counts["takeback_given_back_cents"] += cents
+                    continue
+                cents, entry = cents - came, dict(entry, **facts)
             gone[(bill, str(code), dos, part, second, p.get("payer_group") or payer(p) or "")].append(
                 (paid_on, day, p["claim_key"], p, cents, entry, once.line_netted(self, p) or once.person_net(self, p)))
         for _svc, rows in sorted(gone.items()):
@@ -24455,6 +24814,113 @@ class Detector:
         self._given_back(prev, {lk for lk, takes in by_line.items() if not all(on_listing(t[3]) for t in takes)})
         self.wo_partial_keys = {key for key, (name, _by) in (getattr(self, "plb_wo_by", None) or {}).items() if key in partial or name in partial}
         return sizes
+
+    def _held_money(self) -> None:
+        """The refusals closed by a payment whose own remittance brought no money (the payer held it back beside it, J1: Medicare's
+        approval of a claim it had refused). The closing says when and on which check the money came, or that the payer had never taken
+        its first payment back, so that a person who finds a check of $0.00 can follow it. What came is one recovery: the refusal's, which
+        every page of money paid back counts (Progress, the weekly email, Results), and what is over the takeback item's of that payment;
+        an older takeback of the claim closed by it counts none of that. A payment never taken back brought nothing new."""
+        beside = getattr(self, "held_beside", None) or {}
+        if not beside:
+            return
+        each = {id(h): h for of in beside.values() for hs in of.values() for h in hs}       # each approval once, whatever services wait for it
+        tks = sorted({tk for tk, _c in beside} | {tk for h in each.values() for _d, tk, _c in h["came"]})
+        trace: dict[str, tuple] = {}
+        for i in range(0, len(tks), 500):
+            part = tks[i:i + 500]
+            trace.update((r[0], (r[1], r[2])) for r in self.conn.execute(
+                f"SELECT transaction_key, payment_date, trace_number FROM transactions WHERE transaction_key IN ({','.join('?' * len(part))})", part))
+        held = {(claim, *trace.get(tk, (None, None))): of for (tk, claim), of in beside.items()}
+        rest = {i: sum(c for _d, _tk, c in h["came"]) for i, h in each.items()}             # what came of each payment, counted once
+        # (the refusals of one service first, then those of a whole claim, then the takebacks: what a refusal counts is no takeback's)
+        for f in sorted(self.findings.values(), key=lambda f: (f.get("signal") == "TAKEBACK", not f.get("procedure_code"), f["finding_id"])):
+            if f.get("auto_status") != "resolved" or not (f.get("evidence") and "paid_later" in f["evidence"]):
+                continue
+            ev = json.loads(f["evidence"])
+            paid = ev.get("paid_later") or {}
+            pays = paid.get("payments") or [paid]
+            # each payment that closed it -> the approvals behind it (an earlier refusal of the service names no claim: it is its own; a
+            # refusal of the whole claim has every payment held back on it)
+            behind = [[h for s, hs in held.get((q.get("claim") or f.get("patient_control_number"), q.get("payment_date"), q.get("trace")), {}).items()
+                       for h in hs if not f.get("procedure_code") or s == (f["procedure_code"], f.get("service_date"))] for q in pays]
+            hits = list({id(h): h for hs in behind for h in hs}.values())
+            if not hits:
+                continue            # (another service of the claim, whose own payment that remittance only repeats: its money had come before)
+            # what the other payments brought, each on a check of its own (a second insurer's share), is recovered as it came
+            counted = f.get("recovered_cents") or 0
+            sent = min(counted, sum(q.get("paid_cents") or 0 for q, hs in zip(pays, behind) if not hs))
+            which = ("that remittance" if len(pays) == 1 else
+                     "the one of " + " and ".join(sorted({str(q.get("payment_date")) for q, hs in zip(pays, behind) if hs})))
+            its = {lk: self.findings.get(_fid("TAKEBACK", lk)) for h in hits for lk in h["lines"]}
+            its = [t for t in its.values() if t and t is not f and t.get("recovered_cents")]
+            on: Counter = Counter()
+            for d, tk, c in (e for h in hits for e in h["came"]):       # (a check that brought it by two entries is one check)
+                on[(d, tk)] += c
+            came = [{"date": d, "trace": trace.get(tk, (None, None))[1], "cents": c} for (d, tk), c in sorted(on.items())]
+            if came:
+                paid["money_came"] = came
+                said = f"{which} brought no money: it came on " + ", ".join(
+                    f"{c['date']}" + (f" (trace {c['trace']})" if c["trace"] else "") for c in came)
+                on_its = sum(t["recovered_cents"] for t in its)
+                free = sum(rest[id(h)] for h in hits)
+                mine = min(counted - sent, max(0, free - (on_its if f.get("signal") == "TAKEBACK" else 0)))
+                rest.update({id(h): free - mine if h is hits[-1] else 0 for h in hits})
+                f["recovered_cents"] = sent + mine
+                self._counted_on(f, on_its - (free - mine), its)
+            else:
+                said = f"{which} brought no money, and none was missing: the payer had never taken its first payment back"
+                f["recovered_cents"] = sent
+            f["auto_notes"] = f"{(f.get('auto_notes') or '').rstrip('.')}; {said}".lstrip("; ")
+            f["evidence"] = json.dumps(ev, default=str)
+
+    @staticmethod
+    def _counted_on(f: dict, cents: int, takebacks: list[dict]) -> None:
+        """`cents` of what came for a payment are counted on the item `f` and on its `takebacks` (that same money) as well: the takebacks
+        count them no more, the one of the item's own service first."""
+        same = lambda t: (t.get("procedure_code"), t.get("service_date")) == (f.get("procedure_code"), f.get("service_date"))      # noqa: E731
+        for t in sorted(takebacks, key=lambda t: (not same(t), t["finding_id"])):
+            off = min(cents, t["recovered_cents"])
+            if off <= 0:
+                continue
+            cents, t["recovered_cents"] = cents - off, t["recovered_cents"] - off
+            t["evidence"] = json.dumps(dict(json.loads(t["evidence"]) if t.get("evidence") else {}, recovery_counted_elsewhere=True), default=str)
+
+    def _back_since_reversal(self, p, day: str, cents: int) -> tuple[int, dict]:
+        """Of `cents` of the payment line `p` that a reversal took on `day`: what the payer sent back since, on a later check, by an
+        entry of the claim (its WO, 72 or C5 below zero), and what the item keeps of it: 'came_back', and 'carried_only' for the rest
+        where the payer carried the balance forward (FB) and no check on file took it (the claim's entries net below zero by all of
+        it, and the payer withheld nothing of that amount since under a reference that names nothing on file: the money is still the
+        practice's). Services of one claim reversed together share what came back only where it is all of them, or one of them to the
+        cent: anything else can be any of them, and is left as it is."""
+        claim = p["patient_control_number"]
+        key = (claim, self.plb_payer(claim, p))
+        kept = -self.plb_net.get(key, 0)
+        if kept <= 0:
+            return 0, {}
+        mine: Counter = Counter()
+        for l, on, taken, _entry in self.rev_took:
+            if on == day and l["patient_control_number"] == claim and self.plb_payer(claim, l) == key[1]:
+                mine[l["line_key"]] += taken
+
+        def its(money: int) -> int:
+            if money >= sum(mine.values()):
+                return cents
+            return min(money, cents) if len(mine) == 1 or [k for k, c in mine.items() if c == money] == [p["line_key"]] else 0
+        since = [(d, c) for d, _tk, c, _code in self.plb_sent.get(key, []) if d > day]
+        fwd = [(d, c) for d, _tk, c, code in self.plb_back.get(key, []) if code == "FB" and d >= day]
+        came, facts = its(min(kept, sum(c for _d, c in since))), {}
+        if came:
+            facts["came_back"] = {"cents": came, "date": max(d for d, _c in since)}
+        whole = {kept, sum(c for _d, c in fwd)} | {c for _d, c in fwd}
+
+        def can_be(who, ents) -> bool:
+            """This payer withheld the balance under a number not on file: in one piece, or in all that the number names since."""
+            since = [c for d, c in ents if d >= min(fwd)[0]]
+            return bool(whole & {sum(since), *since}) and self.plb_payer(claim, {"payer_id": who}) == key[1]
+        if fwd and came < cents and its(kept) == cents and not any(can_be(who, ents) for who, ents in self.plb_nameless):
+            facts["carried_only"] = {"cents": cents - came, "date": max(fwd)[0]}
+        return came, facts
 
     def _taken_in_part_items(self, cut: dict[str, list], prev: dict[str, dict], who: dict, voided: dict, listed: dict, undone: dict,
                              apart: dict[str, int]) -> None:
@@ -24469,6 +24935,8 @@ class Detector:
         leave nothing short. The remittance names the claim, never the service, so what another service of the claim was allowed
         above its own usual amount explains as much of the cut (_over_price). What a recoupment listed on its own took of the same
         payment (`apart`) is that listing's money: the line is read as if it still had it, and the item names it.
+        A payment of a claim the payer approved again, held back until it sends the money (approved_again), is asked for in full:
+        all of it that has not come back, at what the payer approved, never at its usual amount.
         Every other dollar taken is on no item. It is counted for the Data tab (TAKEN_IN_PART_META: the claims, the payments, the
         cents and, under 'why', [payments, cents] by reason) and in ema_counts as taken_in_part_<reason>, with its _cents; an item
         listed before leaves by that name:
@@ -24516,6 +24984,9 @@ class Detector:
             bill, code, dos = bill_of(p["patient_control_number"]), p.get("procedure_code"), p.get("service_date")
             part, fid, ck = component_of(p.get("modifiers_list")), _fid("TAKEBACK", lk), p["claim_key"]
             svc = (who.get(ck) or bill, code, dos)
+            # a claim the payer approved again: the new payment is what it owes, whatever it usually pays, so all it still holds of
+            # that payment is asked for (_return_facts)
+            approved = lk in self.approved_again
             amount, why = 0, None
             if not dos or code in ("99024", "G2211"):
                 why = "not_pursued"
@@ -24532,7 +25003,7 @@ class Detector:
                        for f in listed.get((bill, code, dos), [])):
                     why = "other_item"
             if why is None:
-                price, basis = self._part_price(p)
+                price, basis = (self._left_of(p) + taken + apart.get(lk, 0), "what the payer approved") if approved else self._part_price(p)
                 why = "no_price" if price is None else None
             if why is None:
                 left, others, since, elsewhere = self._left_of(p) + apart.get(lk, 0), 0, [], sum(a for c_, a in asked[svc] if c_ != ck)
@@ -24553,11 +25024,11 @@ class Detector:
                     spare[named] = self._over_price(p, again)
                 gap = price - left - others - elsewhere
                 short = max(min(taken, gap), 0)
-                over = min(spare[named], short)
+                over = min(spare[named], short) if not approved else 0
                 spare[named] -= over
                 amount = short - over
-                if amount <= 100 or self._at_medicare_fee(p, code, int(round(left / max(self.paid_units_of(p), 1)))) \
-                        or self._own_plan_amount(p, code, left):
+                if amount <= 100 or not approved and (self._at_medicare_fee(p, code, int(round(left / max(self.paid_units_of(p), 1))))
+                                                      or self._own_plan_amount(p, code, left)):
                     amount, why = 0, "still_paid"
                     if fid in prev and since:
                         # the payment that closed it is the one the service was short without: a difference can come in two
@@ -24679,8 +25150,9 @@ class Detector:
         the payer's newest full payment of the service with the takebacks posted (once.correction_net): the item is done by it."""
         from . import states
         grp, paid = p.get("payer_group") or p.get("payer_name") or "the payer", p.get("paid_cents") or 0
-        claim = self._takeback_claim(p, day)
-        ev = {"taken_back": self._taken_back_detail(p, day, taken, entry), "reference": entry.get("reference"),
+        facts = self._return_facts(p, amount)
+        claim = self._takeback_claim(p, day) if not facts.get("approved_again") else None
+        ev = {"taken_back": self._taken_back_detail(p, day, taken, entry), **facts, "reference": entry.get("reference"),
               "reason_code": "/".join(entry.get("reasons") or []) or None, "taken_part": True, "paid_cents": paid, "taken_cents": taken,
               "taken_on": day, "usual_cents": usual, "basis": basis, "allowed_cents": self._left_of(p) + taken + sums["on_a_listing_cents"],
               "patient_share_cents": self._snb_share(p), "repeats_payment": self._claim_share(p["line_key"]) < 1, **sums}
@@ -24694,6 +25166,8 @@ class Detector:
             ev["claim_services"] = services     # the remittance names the claim, never the service: the step says so
         title = (f"{p.get('procedure_code')}: {grp} took back {_usd(taken)} of its {_usd(paid)} payment on {day}, which leaves "
                  f"{states.taken_part_left(ev)}: find out why" + self._takeback_ways(claim, ", then dispute it if the cut is wrong"))
+        if facts.get("approved_again"):
+            title = self._approved_title(p, grp, day, f"{_usd(amount)} of that payment is")
         self._emit("TAKEBACK", "fees", "high" if amount >= 500000 else "medium", "review", title, None, amount, amount, None, None, ev,
                    key_parts=(p["line_key"],), claim=dict(p, payment_date=day, txn_payment_date=day))
         self.taken_listed.add(p["line_key"])
@@ -24702,8 +25176,9 @@ class Detector:
     # its line only lists an earlier payment again, which its claim takes off (_left_of)
     TAKEN_PART_SUMS = ("patient_share_cents", "other_left_cents", "short_before_cents", "over_elsewhere_cents", "asked_elsewhere_cents",
                        "on_a_listing_cents", "repeats_payment")
-    # what a takeback item's evidence says of the takeback itself, kept when the money that came back closes it
-    TAKEN_BACK_KEEP = ("taken_back", "reference", "reason_code", "claim_until", "second_payer", "taken_part", "paid_cents", "taken_cents",
+    # what a takeback item's evidence says of the takeback itself, kept when the money that came back closes it. Not 'came_back', the part
+    # that had come before: the closed item asks for all of it again, and _asked_before would add that part once more on every run
+    TAKEN_BACK_KEEP = ("taken_back", "approved_again", "reference", "reason_code", "claim_until", "second_payer", "taken_part", "paid_cents", "taken_cents",
                        "taken_on", "left_cents", "usual_cents", "basis", "allowed_cents", "claim_services") + TAKEN_PART_SUMS
 
     def _close_taken_back(self, was: dict, p, back: tuple, cents: int, note: str | None = None) -> None:
@@ -24750,21 +25225,36 @@ class Detector:
 
     def _close_given_back(self, was: dict, p) -> bool:
         """Whether the payer gave back, on a later check, what a takeback item on file (`was`, of the paying line `p`) asks for: an
-        entry naming the claim that adds to that check, on or after the day the money was taken. The item then closes with the
-        newest of them as its proof, at what the claim's entries gave back that no other item of the claim was given."""
+        entry of the claim (naming it, or settled on it: _settle_returns) that adds to that check, on or after the day the money was
+        taken; for a claim approved again, on or after the day it was first withheld (Medicare sends the money before the remittance
+        that approves the claim: `approved_again`). The item then closes with the newest of them as its proof, at what the claim's
+        entries gave back that no other item of the claim was given."""
         took, claim = str((was["evidence"].get("taken_back") or {}).get("date") or "")[:10], p["patient_control_number"]
         key = (claim, self.plb_payer(claim, p))
-        back = sorted((e for e in (getattr(self, "plb_back", None) or {}).get(key, []) if took and e[0] >= took), key=lambda e: (e[0], e[1] or ""))
+        if p["line_key"] in (getattr(self, "approved_again", None) or {}):
+            took = min(took, (self.withheld_rounds.get(key) or [took])[-1]) if took else took
+        back = sorted((e for e in (getattr(self, "plb_sent", None) or {}).get(key, []) if took and e[0] >= took), key=lambda e: (e[0], e[1] or ""))
         given = self.__dict__.setdefault("_plb_shared", Counter())
+        was = dict(was, shortfall_cents=self._asked_before(was))
         cents = min(sum(e[2] for e in back) - given[key], was["shortfall_cents"])
         if cents <= 0:
             return False
         given[key] += cents
-        day, tk = back[-1][:2]
-        trace = (self.conn.execute("SELECT trace_number FROM transactions WHERE transaction_key = ?", (tk,)).fetchone() or (None,))[0]
+        traces = [(self.conn.execute("SELECT trace_number FROM transactions WHERE transaction_key = ?", (e[1],)).fetchone() or (None,))[0] for e in back]
+        day, trace = back[-1][0], traces[-1]
+        # an entry with no claim named, settled on this one (_settle_returns): why it is this one's
+        own = [e for e in back if any(r[1:] == (claim, e[2], e[0], e[3]) for r in getattr(self, "returned_rows", None) or [])]
         self._close_taken_back(was, p, (day, trace, cents, None, claim), cents,
                                f"The payer gave the money back on {day}: {_usd(cents)} added to a later check"
-                               + (f" (trace {trace})" if trace else "") + ", for this claim")
+                               + (f" (trace {trace})" if trace else "") + ", for this claim"
+                               + (f". The entry of {own[-1][0]} names no claim: its {_usd(own[-1][2])} is to the cent what was still held "
+                                  "back from this one" if own else ""))
+        f = self.findings.get(_fid("TAKEBACK", p["line_key"]))
+        if f is not None and len(back) > 1:
+            # each entry that brought some of it, for the person who checks it by hand
+            ev = json.loads(f["evidence"])
+            ev["paid_later"]["entries"] = [{"date": e[0], "trace": t, "cents": e[2], "reason": e[3]} for e, t in zip(back, traces)]
+            f["evidence"] = json.dumps(ev, default=str)
         return True
 
     def _given_back(self, prev: dict[str, dict], still: set[str]) -> None:
@@ -24780,7 +25270,7 @@ class Detector:
         (done, accepted, past every date) leaves by that name, one still to work stays for a person. An item with none of these
         (the remittance that took the money was replaced) is left to the self-check."""
         want = {fid: was for fid, was in prev.items() if fid not in self.findings and fid not in self.retired and was["line_key"] not in still}
-        now = {(t[0]["patient_control_number"], t[3].get("reference")) for t in getattr(self, "plb_took", None) or ()}
+        now = {(t[0]["patient_control_number"], self._kept_reference(t[3].get("reference"))) for t in getattr(self, "plb_took", None) or ()}
         if not want or not (getattr(self, "plb_back", None) or getattr(self, "plb_unapplied", None) or now):
             return
         mine = {was["line_key"] for was in want.values()}
@@ -24789,15 +25279,15 @@ class Detector:
             p = line.get(was["line_key"])
             if p is None or self._close_given_back(was, p):
                 continue
-            claim, reference = p["patient_control_number"], was["evidence"].get("reference") or "-"
+            claim, reference = p["patient_control_number"], self._kept_reference(was["evidence"].get("reference")) or "-"
             by = (claim, self.plb_payer(claim, p))
-            on_file = any((e[0][1] or "-") == reference for e in (getattr(self, "plb_entries", None) or {}).get(by, []))
+            on_file = any((self._kept_reference(e[0][1]) or "-") == reference for e in (getattr(self, "plb_entries", None) or {}).get(by, []))
             unapplied = (getattr(self, "plb_unapplied", None) or {}).get(by)
             if (claim, reference) in now or (on_file and self._plb_shared[by] > 0):
                 name = "takeback_on_another_payment"
             elif on_file and unapplied and was.get("state") in ("done", "accepted", "expired"):
                 name = "takeback_payment_not_on_file"
-            elif on_file and (getattr(self, "plb_back", None) or {}).get(by) and not unapplied:
+            elif on_file and (getattr(self, "plb_sent", None) or {}).get(by) and not unapplied:
                 name = "takeback_given_back"
             else:
                 continue
@@ -25014,6 +25504,32 @@ class Detector:
         return {"date": day, "cents": cents, "payer": entry.get("payer") or p.get("payer_name"), "reasons": entry.get("reasons") or [],
                 "paid": paid}
 
+    @staticmethod
+    def _approved_title(p, grp: str, day: str, what: str) -> str:
+        """The title of a takeback whose claim the payer approved again since, holding the new payment back: the money it asks for."""
+        return f"{p.get('procedure_code')}: {grp} took its payment back, then approved the claim again on {day}: {what} not on file"
+
+    def _return_facts(self, p, amount: int) -> dict:
+        """What a takeback item of the payment line `p`, asking for `amount`, keeps of the money that comes back by an entry of its own:
+        that Medicare approved the claim again and holds this payment back ('approved_again': _build_ledger), with what the item asked
+        for before a part of it came ('asked_cents'), which is what it recovers in the end; and an entry that can be this claim's or
+        another's ('maybe_returned': _settle_returns)."""
+        claim, out = p["patient_control_number"], {}
+        again = (getattr(self, "approved_again", None) or {}).get(p["line_key"])
+        if again:
+            asked = self._asked_before((getattr(self, "takebacks_before", None) or {}).get(_fid("TAKEBACK", p["line_key"])))
+            out["approved_again"] = dict(again, asked_cents=asked) if asked > amount else again
+        maybe = (getattr(self, "returns_unclear", None) or {}).get((claim, self.plb_payer(claim, p)))
+        return dict(out, maybe_returned=maybe) if maybe else out
+
+    @staticmethod
+    def _asked_before(was: dict | None) -> int:
+        """What a takeback item on file first asked for: more than it asks now where the payer sent a part of the money since."""
+        if not was:
+            return 0
+        ev, now = was["evidence"], was["shortfall_cents"]
+        return max(now, int((ev.get("approved_again") or {}).get("asked_cents") or 0), now + int((ev.get("came_back") or {}).get("cents") or 0))
+
     def _emit_taken_back(self, p, day: str, cents: int, entry: dict, resolved_by: tuple | None = None, netted: dict | None = None) -> None:
         """The TAKEBACK item of one paying line a recoupment took back in full (_taken_back_items). A second payer's share
         taken back (claim status 2 or 3) says so: the coinsurance it had paid is open again (money-2). `netted`: the service's
@@ -25021,11 +25537,12 @@ class Detector:
         grp = p.get("payer_group") or p.get("payer_name") or "the payer"
         code = p.get("procedure_code")
         base = dict(p, payment_date=day, txn_payment_date=day)
-        ev = {"taken_back": self._taken_back_detail(p, day, cents, entry),
+        facts = dict(self._return_facts(p, cents), **{k: entry[k] for k in ("came_back", "carried_only") if entry.get(k)})
+        ev = {"taken_back": self._taken_back_detail(p, day, cents, entry), **facts,
               "reference": entry.get("reference"), "reason_code": "/".join(entry.get("reasons") or []) or None}
         if netted:
             ev["netted"] = netted
-        claim = self._takeback_claim(p, day)
+        claim = self._takeback_claim(p, day) if not facts.get("approved_again") else None
         if claim and not claim["later"]:
             ev["claim_until"] = {"date": claim["date"], "basis": claim["basis"]}       # it closes first: the step names it beside the dispute
         if p.get("claim_status_code") in ("2", "3"):
@@ -25033,6 +25550,10 @@ class Detector:
             title = self._second_payer_takeback_title(p, day, cents, grp, code, claim)
         else:
             title = f"{code} paid, then taken back by {grp} on {day}: find out why" + self._takeback_ways(claim, ", then dispute or bill the right payer")
+        if facts.get("approved_again"):
+            title = self._approved_title(p, grp, day, "that payment is")
+        elif facts.get("came_back"):
+            title += f" ({_usd(facts['came_back']['cents'])} of it came back on {facts['came_back']['date']})"
         self._emit("TAKEBACK", "fees", "high" if cents >= 500000 else "medium", "review", title,
                    None, cents, cents, None, None, ev, key_parts=(p["line_key"],), claim=base, resolved_by=resolved_by)
         self.taken_listed.add(p["line_key"])
@@ -25141,7 +25662,7 @@ class Detector:
             elif r["reason_code"] == "WO" and amt >= WO_LISTING_CENTS and size <= 0:
                 # nothing of it is left for a listing of its own: the payer gave it back, or the claim's services carry it now (whole
                 # payments were taken, not a part of one). The listing an earlier run made leaves by that name, never beside them
-                name = "takeback_given_back" if not its and (getattr(self, "plb_back", None) or {}).get(by) else "takeback_on_its_services"
+                name = "takeback_given_back" if not its and (getattr(self, "plb_sent", None) or {}).get(by) else "takeback_on_its_services"
                 self.ema_counts[name] += 1
                 self.ema_counts[name + "_cents"] += amt
                 self._retire(_fid("TAKEBACK", *key), name)
@@ -25152,7 +25673,8 @@ class Detector:
                 # entries net to nothing, or its reversal took the claim back) is not listed (fx-ledger-r2-1)
                 grp, kind = normalize_payer(r["payer_name"])
                 base = {"payer_name": r["payer_name"], "payer_group": grp, "payer_kind": kind, "transaction_key": r["transaction_key"], "payment_date": r["payment_date"], "year": (r["payment_date"] or "")[:4]}
-                ev = {"reference": r["reference"], "reason_code": "WO"}
+                # (its reference without a word that can be the patient's own number; the item's id is made from the whole of it)
+                ev = {"reference": self._kept_reference(r["reference"]), "reason_code": "WO"}
                 title = f"Overpayment recovery of ${amt/100:,.2f} withheld by {r['payer_name']}"
                 part = key in (getattr(self, "wo_partial_keys", None) or ())
                 if part:
@@ -25591,6 +26113,10 @@ class Detector:
         self._late_rate = [self.findings[k] for k in late]       # counted once the save is done (Detector._rate_past_due)
         for fid in late:
             del self.findings[fid]
+        from .selfcheck import KEPT_LEAD
+        for f in self.findings.values():        # an item this run lists is explained: the self-check's note on it goes (_keep_vanished)
+            if str(f.get("hint") or "").startswith(KEPT_LEAD):
+                f["hint"] = None
         cols = ["finding_id", "signal", "category", "severity", "actionable", "title", "line_key", "claim_key", "transaction_key",
                 "patient_control_number", "payer_name", "payer_group", "payer_kind", "payer_id", "rendering_provider_npi",
                 "rendering_provider_name", "provider_tier", "service_date", "payment_date", "year", "procedure_code", "modifiers",
@@ -26156,6 +26682,7 @@ class Detector:
         plan_price.later_items(self)    #    the short payments those steps list one by one, read against their own plan as the first were
         self.hook_archive_rules()       # 9: the archive-only branches first (needs_B2: before resolve_elsewhere)
         self.resolve_elsewhere()        #    then the archive's own closures
+        self._held_money()              #    and, once every payment that closed a refusal is known, the check its money came on
         self._voided_denials()
         self.run_ema_outcomes()         #    the line outcomes, once; paid in EMA (C6)
         self.run_ema_unposted()         # 10: 835 payments EMA never posted (C4)
@@ -26170,6 +26697,7 @@ class Detector:
         self._ema_step("surgery_days", surgery_days.keep, self)      # the surgeries around a refused visit or procedure, for its words
         self._ema_step("waste_lines", answer_steps.keep_waste, self)        # a drug's own line for the part thrown away, for its words
         self._ema_step("nearest_day", unanswered.nearest_day, self)  # a never-answered claim is dated by its first-filing limit while ahead
+        self._ema_step("token_drugs", token_drug.raise_questions, self)     # after every rule: a dose refused at its price is asked here only without an item
         from . import archive           # unit E: a locked year's aggregate items stay as measured on its whole year
         archive.carry_locked_aggregates(self)
         out = self.save()               # 12: heirs, states

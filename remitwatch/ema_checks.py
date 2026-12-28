@@ -4370,14 +4370,15 @@ def status_listed(st: dict, today: str) -> bool:
 
 
 def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
-             skip_claim_ids: Iterable[str] = (), parts: Callable | None = None) -> list[dict]:
+             skip_claim_ids: Iterable[str] = (), parts: Callable | None = None, old: list | None = None) -> list[dict]:
     """C3b: claims that never left EMA. A claim (A/R rows or Production lines) whose newest status, across the reports,
     is Batched for Printing, Batched for Sending or Invalid, for 14 days or more (3 for Invalid) since its first charge
     posting, else the bill's creation date, else the date of service, as of that status's own date. The status must be
     at most 14 days old. One NOT_SENT item per claim, keyed EMA_OPEN_CLAIM by its claim id (else 'link:<n>'), so work
     follows the claim between NO_ANSWER, REJECTED_PRE_PAYER and NOT_SENT. Dated by the payer's first-filing limit from
     the date of service; high severity past 30 days. A claim whose every line its payer paid on another of EMA's claims,
-    for the line's own part of the service (parts: as unanswered_claims), was billed and paid there: not listed."""
+    for the line's own part of the service (parts: as unanswered_claims), was billed and paid there: not listed. `old` takes the
+    claims left out only because their status is older than that (detect.Detector._on_the_last_word)."""
     _prepare(conn)
     t = _today(today)
     skip = {x for x in skip_claim_ids if x}
@@ -4402,7 +4403,8 @@ def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callab
         if st is None or st["class"] != "not_sent":
             continue                    # a newer report shows the claim moved on
         as_of = st["as_of"] or t
-        if not status_listed(st, t):
+        fresh = status_listed(st, t)
+        if not fresh and old is None:
             continue                    # too old to say the claim is still waiting in EMA
         days_ = sorted({svc for (_c, svc) in k["lines"] if svc})
         if not days_:
@@ -4437,9 +4439,11 @@ def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callab
         top = max(lines, key=lambda kv: kv[1] or 0)[0][0] if lines else None
         lk0 = min(k["links"]) if k["links"] else None
         title = f"Never left EMA: {word} since {clock}: {label}"
+        if not fresh:
+            title = unanswered.last_word_title(word, as_of, grp, label)
         if k["facility"]:
             title = "ASC facility claim: " + title
-        out.append(_proto(
+        (out if fresh else old).append(_proto(
             "NOT_SENT", "denial", "high" if age_now > 30 else "medium", "correct_and_resubmit", title,
             id_signal="EMA_OPEN_CLAIM", key_parts=(k["claim_id"] or key,),
             claim={"patient_control_number": k["claim_id"], "payer_name": k["payer"], "payer_group": grp, "payer_kind": kind,
@@ -4452,16 +4456,27 @@ def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callab
                       **({"entered_on": fc} if fc else {}), **({"first_answered": second} if second else {})},
             hint=(_paid_elsewhere_note(_paid_elsewhere_other([(lk, svc, cpt) for lk in k["links"] for (cpt, svc) in k["lines"]],
                                                              paid_other))
-                  or f"EMA shows the claim as {word} since {clock}: send it, or fix what holds it"),
+                  or f"EMA shows the claim as {word} since {clock}: send it, or fix what holds it") if fresh
+            else unanswered.last_word_hint(word, as_of, grp), left_ar=None if fresh else _left_ar(conn, k, as_of),
             link=lk0, heir_keys=[("EMA_OPEN_CLAIM", f"link:{lk}") for lk in sorted(k["links"])] if k["claim_id"] else []))
     return out
 
 
+def _left_ar(conn: sqlite3.Connection, k: dict, as_of: str) -> str | None:
+    """The day of an A/R report of the claim's own service year, newer than its status (`as_of`), that no longer holds the claim (`k`:
+    _status_claims), or None: nothing of it is open there, so EMA's last word on it says nothing any more."""
+    if "ar" in k["sources"]:
+        return None
+    years = {svc[:4] for (_c, svc) in k["lines"] if svc}
+    days = [str(conn.execute("SELECT MAX(as_of) FROM ema_ar WHERE svc_year = ?", (y,)).fetchone()[0] or "")[:10] for y in years]
+    return min(days) if days and min(days) > str(as_of)[:10] else None
+
+
 def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
-                    skip_claim_ids: Iterable[str] = ()) -> list[dict]:
+                    skip_claim_ids: Iterable[str] = (), old: list | None = None) -> list[dict]:
     """C3f: claims the A/R (or Production) newest calls Rejected that the weekly exports did not already list: one
     REJECTED_PRE_PAYER item each, keyed EMA_OPEN_CLAIM by the claim id, dated by the first-filing limit. The status must
-    be at most 14 days old."""
+    be at most 14 days old. `old` takes the claims left out only because it is older (as not_sent's)."""
     _prepare(conn)
     t = _today(today)
     skip = {x for x in skip_claim_ids if x}
@@ -4487,7 +4502,10 @@ def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate:
         if st is None:
             st = max((statuses[lk] for lk in k["links"] if lk in statuses), key=lambda s: _status_order(s["source"], s["as_of"]),
                      default=None)
-        if st is None or st["class"] != "rejected" or not status_listed(st, t):
+        if st is None or st["class"] != "rejected":
+            continue
+        fresh = status_listed(st, t)
+        if not fresh and old is None:
             continue
         days_ = sorted({svc for (_c, svc) in k["lines"] if svc})
         if not days_:
@@ -4501,10 +4519,11 @@ def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate:
         if expected and balance and expected > balance:
             expected = balance          # never worth more than the claim's open balance (a second payer's claim: the share left)
         soon = bool(file_by) and file_by <= (_add(t, 30) or "")
-        title = f"Rejected before reaching {grp} (EMA: {st['status']}): {label}"
+        title = (f"Rejected before reaching {grp} (EMA: {st['status']}): {label}" if fresh else
+                 unanswered.last_word_title(st["status"], st["as_of"], grp, label))
         if k["facility"]:
             title = "ASC facility claim: " + title
-        out.append(_proto(
+        (out if fresh else old).append(_proto(
             "REJECTED_PRE_PAYER", "denial", "high" if soon else "medium", "correct_and_resubmit", title,
             id_signal="EMA_OPEN_CLAIM", key_parts=(k["claim_id"] or key,),
             claim={"patient_control_number": k["claim_id"], "payer_name": k["payer"], "payer_group": grp, "payer_kind": kind,
@@ -4516,7 +4535,8 @@ def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate:
             evidence={"codes": codes, "lines": [[c, s, v] for (c, s), v in sorted(k["lines"].items(), key=lambda kv: (kv[0][1] or "", kv[0][0] or ""))],
                       "ema_status": st["status"], "status_source": st["source"], "status_as_of": st["as_of"],
                       **({"entered_on": fc} if fc else {}), "ema_links": sorted(k["links"])},
-            link=min(k["links"]) if k["links"] else None,
+            hint=None if fresh else unanswered.last_word_hint(st["status"], st["as_of"], grp),
+            left_ar=None if fresh else _left_ar(conn, k, st["as_of"]), link=min(k["links"]) if k["links"] else None,
             heir_keys=[("EMA_OPEN_CLAIM", f"link:{lk}") for lk in sorted(k["links"])] if k["claim_id"] else []))
     return out
 

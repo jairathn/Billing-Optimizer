@@ -412,7 +412,12 @@ shows the claim, it is listed as never answered the next day (Dec 17, 2026), wit
 time: as far as EMA shows it never reached the payer. It is listed even when its payer has posted nothing in EMA for a
 month (Dec 21, 2026). Its hint and its next step say what EMA last called it and when:
 read why in EMA, look it up on the payer's portal (a claim sent again since may be on file there), and if it is not on
-file, fix it and send it as a new claim. It is dated by the first-filing limit, never by the appeal window past it, and a
+file, fix it and send it as a new claim. A claim that pass does not take, because its payer had answered an earlier send or
+because it goes to the second payer, stays where it was (Dec 28, 2026): "EMA last called this claim Rejected on ..., and no
+report since shows it sent again or answered". The services a remittance has answered since then leave it. Where the claim
+files show it sent again after EMA's word, it waits for that answer, and once the answer is late it is listed as never
+answered from the new send; a $0 answer EMA posted before its word is no answer to that send. It leaves the list when every
+service is answered, or when a newer A/R report on that year's visits no longer holds it. It is dated by the first-filing limit, never by the appeal window past it, and a
 payment or reason EMA posts on it takes it off the list by itself. Both items carry the claim's id, so the work people
 recorded on the first stays on the second. A claim whose EMA status says closed or written off though no payer answered is
 listed all the same, marked written off in EMA (no more than its charge, and not when the patient paid it; it is also
@@ -483,7 +488,8 @@ reprocessing months later never takes them, and any item a person wrote on is ke
 A refusal you are working that the payer refuses again (Dec 25, 2026). You mark an appeal Sent. The payer answers it with
 another refusal on a new remittance. Your item comes back to Work now with the new answer on it, your notes and its history,
 and it says what to do next. The new remittance's own item waits under yours, so the money is on the list once. It is the
-same when the payer takes its first answer back and prints a new refusal, and when it refuses the whole claim again. Two
+same when the payer takes its first answer back and prints a new refusal, when it refuses the whole claim again, and when it
+refused the whole claim and now answers it line by line: each service it refuses again waits under your item. Two
 lesions that were each refused stay two items: one new item waits under each one you work. If you let your item go after the
 new answer came, the new item waits as well. If you had let it go before, the new answer is a new matter and is listed. If
 you only wrote a note on the older item, the new answer is the one to work, and the item with your note waits under it.
@@ -1996,7 +2002,9 @@ dropped.
   coinsurance or a copay) is the patient's to pay, and so is what another payer put there when it answered as the first
   payer after a first payer's payment that was taken back (the right payer was billed, and its answer is the work): a
   line it brings to half of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211
-  or of a post-op visit (99024): RemitWatch does not chase these codes' takebacks. A second payer's share taken back
+  or of a post-op visit (99024): RemitWatch does not chase these codes' takebacks. What the payer's own entries on a later check gave back comes off
+  what was taken; so does a balance the payer only carried forward and no check took, once the time to dispute is over.
+  A second payer's share taken back
   stays counted when the first payer put the service on the patient: that is what the share pays. A second payer's share
   taken back after the first payer's standing answer denied the service, with nothing on the patient, was owed nothing:
   the money is the first payer's denial, counted in the denials row. That holds too for a share a reversal of its
@@ -2088,10 +2096,12 @@ dropped.
   the rules found settled.
 - **Payment fees and the payments' account.** Every dollar of the 835s' payment adjustments (PLB) of 2025 or later is in
   one named bucket: fees (AH, or CS, 72 or J1 whose reference names a fee), recouped (WO, FB, J1 above $0), returned (WO
-  or FB below $0), interest (L6), claim adjustments (CS, 72), and every other reason by its code with its dollars, said on
+  or FB below $0), interest (L6), claim adjustments (CS, 72, C5), and every other reason by its code with its dollars, said on
   the takebacks and fees rows so no dollar is silent (text a file holds where a code belongs is counted as a reason that
-  could not be read, never shown). The entries naming one claim are one net, as detection's ledger nets them: a recoupment
-  and the payer's own adjustment naming the same claim cancel, and nothing is said taken back. The fees make one line per payer and month: withheld, never money
+  could not be read, never shown). The entries of one claim are one net, as detection's ledger nets them: a recoupment
+  and the payer's own adjustment naming the same claim cancel, and nothing is said taken back. A claim's entries are those that
+  name it, by our claim id or by the payer's own claim number, and those that name none and gave its money back ("Money
+  Medicare gives back by an entry of its own"). The fees make one line per payer and month: withheld, never money
   on the table (recoverable $0: what to do about future payments is the owner's decision, choice 6); the owner's payment
   fee item for that payer and month (on the owner's line) lists it.
 - **Money to post, bill by bill.** A check EMA never posted (matched to none of its checks) and a check EMA posted only in
@@ -2103,7 +2113,7 @@ dropped.
   never hides the primary's shortfall), less what a payer took back from a whole payment naming one of the bill's claims
   (the 835's PLB, which EMA applies to the claim's line) beyond what that claim's own reversals took back (a takeback
   naming the corrected claim counts whole). A takeback whose reference holds no claim id names the claim whose payer's
-  own claim number it holds, when that number is on one claim only. On a bill EMA has no lines for, a takeback takes
+  own claim number it holds (also with the two digits Medicare writes before it), when that number is on one claim only. On a bill EMA has no lines for, a takeback takes
   from the money to post after what the checks EMA posted paid the bill. A remittance a recoupment netted to $0 still
   paid its claims: its money is checked like a check's. That holds only when the payer kept the money by a recovery (a
   PLB of a recovery reason, such as WO, 72 or FB), or when its adjustments took it below $0. A remittance that moved no
@@ -2323,8 +2333,8 @@ run never holds them all at once.
 Some items are questions only the owner (and the partner who negotiates the contracts) can settle, once, with the payer
 or the vendor: a payer's routine lower rate on many claims (SECOND_RATE), a fee schedule loaded late (OLD_FEE_SCHEDULE),
 a commercial or Medicare Advantage rate below Medicare, a routine multiple-procedure cut, a charge below what the payer
-allows, a clinician paid at a level of their own, denials EMA posts as contractual, and a payment vendor's fees
-(FEE_SKIM). On the practice's data such a payer paid its contracted fee on 97 to 99% of lines: no biller can appeal these
+allows, a clinician paid at a level of their own, denials EMA posts as contractual, a payment vendor's fees
+(FEE_SKIM), and whether the practice bought a drug it billed at a token charge (DRUG_TOKEN_CHARGE, below). On the practice's data such a payer paid its contracted fee on 97 to 99% of lines: no biller can appeal these
 claims one by one. One list in the code says which items they are (`detect.OWNER_WORK_SIGNALS`), and every page reads it:
 
 - Every list a biller works (the Worklist, the category pages, the Work export) puts them after every claim, whatever
@@ -2344,6 +2354,16 @@ claims one by one. One list in the code says which items they are (`detect.OWNER
 - Both sites tell the owner's losses from the billers' the same way, an item no longer listed too: each run keeps, with
   its figures, the kind of every item whose loss it counted (the dashboard's copy holds no record of past items), so such
   a loss stays on the owner's line on the serverless pages as on the server, and in the weekly email.
+
+**A drug billed at a token charge (Dec 25, 2026).** A cent a unit, or a dollar for the line, is how a drug the practice did not buy goes on a claim: the maker gave it free, or the patient's pharmacy supplied it. The payer pays the few cents and nothing is refused, so no list shows such a line. Where the practice did buy the drug, that line lost its whole price. When the same code also went out at its price on other doses, and an insurer paid it, the owner is asked once per drug and payer (`remitwatch/token_drug.py`).
+
+- What the question says: how many doses went out at the token charge, what a dose is paid at its price (the insurer's part and the second payer's), and the claims that can still be corrected, the first to close first, each with its last day. The price is the middle one of the paid doses of the same size at that payer, or at other payers where it paid none, and the panel names the claim it comes from, to check by hand. The size of a dose is its units. Some insurers leave them out of a remittance, and then the claim file says them. The claims are in the panel and in the export.
+- If the practice did not buy the drug, press Let go and say who supplied it. The drug is not asked about at that payer again, whatever goes out later. Another payer has a question of its own.
+- If it did, put the price on each claim in EMA and send it as the question says: for Medicare ask for a reopening within a year of its first answer, or send a new claim where Medicare returned it; for other payers send a corrected claim. No press is needed. A claim that went out again at the price stays in the question, which says when the answer is due. Once every claim is out, the question is under Waiting. If no answer is on file by that day, it comes back and says to ask the payer where the claim is. A claim paid at its price leaves the question, and the question leaves with its last claim.
+- If the payer refuses the claim at the price, the refusal is a biller's item, worth what a dose is paid. The cents paid on the first claim never close it. Where the payer calls it a duplicate, the question keeps the claim and says so: send no second one, and correct the first claim.
+- If you mark the question Paid, Sent or Lost, that holds for the claims it listed. Later doses at the token charge get a question of their own.
+- It leaves out a drug that is always billed at the token charge, a question none of whose claims can still be corrected on the day it would start (the run counts those doses, `drug_token_past`), a dose only a second payer's answer is on file for (`drug_token_second_only`), and a dose whose units nothing on file says, at a charge that could be a token or a small dose's price (`drug_token_unread`). A dose the practice corrected down to the token charge is not asked about either. The question says how many there are.
+- Its dollars are what those claims would bring if the practice bought the drug. They stand on the owner's line alone, in no total of money to get back, closing soon or lost. Once every claim is past its last day the question reads Expired, with no dollars.
 
 ### The Providers tab
 
@@ -2979,6 +2999,8 @@ The other way round: a denial to fix with a corrected claim (a missing modifier,
 A payment the payer took back (the owner's decision of 22 Dec 2026). Its window runs from the day the money was taken. Kentucky Medicaid (fee-for-service) gives 30 days to dispute it, and still takes a corrected or new claim within 12 months of the date of service. So such an item stays on the list until the later of the two days, and names each while it is open: the dispute by its day, and past it only the claim, by its own. A service paid and taken back twice is one item, on the newest payment, which names the earlier one; so is a payment that was short before it was taken back, unless somebody already works the short payment. Once somebody sent the claim again or disputed the takeback, on or after that day, the item waits for the payer and comes back as a follow-up. A payment taken back no longer proves a visit was paid, and no longer sets the price of a denied service.
 
 A payment the payer took back in part (the owner's decision of 23 Dec 2026). Some recoupments take only a part of a payment, on a later check. They name the claim, not the service. So RemitWatch puts each one on the payments of the claim that add up to it: one service's, two or more of them, or a whole payment of the claim the payer made twice. Where none add up to it, it goes on what the claim was paid twice, then on the claim's largest payment. Where the payer paid the claim twice, its first payment is used up before its second. A service paid twice is not asked for while the first payment still holds as much as that check took. The rest of the payment still stands, so nothing else shows that the service is now paid less than the payer usually pays. Where what is left is under the payer's usual amount for the service, the takeback is an item like a whole one, with the same days to act by. It asks for the usual amount less what is left, never more than was taken. What was already missing before the takeback is the short payment's own item: they are two sums. The payer's other payments of the service count first, on another bill of the patient too, because most recoupments recover a double payment or make room for a new one. An answer that only lists an earlier payment again counts for the new money its claim paid. Where another service of the claim was paid above its usual amount, or is still paid twice, that much of the takeback is not asked for. The step says to find out why first: match the takeback to the payer's letter, and dispute it only if the cut is wrong. The item closes when the payer pays the difference, corrects the claim, or gives the money back on a later check. Every other dollar taken in part is on no list. The Data tab counts it by reason: what is left is what the payer usually allows, no usual amount on file, a second payer's share, a voided charge, another item of the service on the list that carries it (a denial, or the item of the patient's other bill for it), or a code RemitWatch does not pursue. A withholding (WO) of $500 or more that took only a part keeps its own item, as before. That item stands for what that withholding took, and nothing else: what another check took of the claim is on the services' own items. It leaves the list once the payer gives the money back, or once the items of the claim's services carry it (a later check took the rest of the service, for one).
+
+Money Medicare gives back by an entry of its own (rules of 25 Dec 2026). When Medicare takes a payment back and later approves the claim again, the approval comes on a remittance of $0, with the new payment held back beside it (code J1). The money comes on another check, by an entry of its own: a recovery (WO) below zero that names the claim's newest number, or a return (72) of exactly what was withheld and a small allowance (C5) for the rest, and these two name no claim. RemitWatch matches each such entry to one withholding of the same insurer, to the cent, dated after the money was withheld, and never uses one twice. The takeback then closes with the entry's day, trace and amount. Where an entry can be for two claims, neither closes and both items say so. A claim with no approval on file yet can be the one for 30 days after the entry, and so can money withheld under a number no claim on file has. After that the claim approved again has it. A 72 whose own remittance takes the same amount only says that a refund the practice sent has arrived, so it gives nothing back. A part that came back leaves the rest open, and money withheld again is open again. A refusal closed by such an approval says on which check the money came, or that the insurer had never taken its first payment back. Only new money counts as recovered. An approval that brings no money is no payment. The item waits 30 days from the approval, then it is in Work now as a call: ask on which day and check the money was sent. Nothing is left to appeal, so it has no last day. A balance Medicare only carried forward, and no check on file ever took, is not lost: once the time to dispute is over the item says nothing was taken. A later check that takes it opens the item again. A reference can hold the patient's own Medicare number, so an item and the pages keep only the words of it that name a claim.
 
 A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures. Its packet's correction instructions and the export's "What to do" say the same: 25 in place of 57, never a modifier added beside it. Medicare Part B makes that change by a reopening, and its step says so. The Worklist export's "What to do" reads the same evidence as the step for a modifier denial and a visit billed with no modifier, so it says what the item box says: the line as billed, the 79 a paid line of the same claim carries, 25 in place of 57, or 24 for a post-op visit.
 

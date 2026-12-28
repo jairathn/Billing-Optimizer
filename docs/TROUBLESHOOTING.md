@@ -159,7 +159,10 @@ left for it, or a share the patient paid; `837_paid_under_another_bill`, `export
 another bill (a bill made again); `837_paid_under_another_day`, a biopsy's pathology billed again under another service day
 and paid there, where the patient has that one biopsy on file; `sent_again_answered`, a claim EMA called rejected or not
 sent that went out again, or whose visit went out under a new claim number, and that a payer has answered since (until then
-it waits for that answer: `sent_again_waits`);
+it waits for that answer: `sent_again_waits`); `last_word_answered_since` and `left_emas_ar`, a claim kept on EMA's last word
+(`on_emas_last_word`) whose every service a remittance has answered since, or that a newer A/R report on that year's visits no
+longer holds; `no_clear_usual_price`, a short payment, or a question on several, whose payer no longer shows one usual amount for the
+code on most of its payments;
 `payer_policy_open_lines`, a claim whose only open lines are codes the owner accepted as
 the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
 `left_out_in_837_item`, `left_out_in_exports`, `left_out_answered_elsewhere`, `837_left_out_answered_elsewhere` and

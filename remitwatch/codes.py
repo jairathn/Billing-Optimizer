@@ -502,7 +502,8 @@ PAYER_RULES: list[tuple[str, str, str]] = [
     (r"AARP.*(ADVANTAGE)|UNITED.*MEDICARE ADV|UHC.*MEDICARE|AARP MEDICARE ?COMPLETE|(?:UNITED|UHC|AARP).*\bDUAL\b|"
      r"\bUHC\b.*\bMA\b", "UHC Medicare Advantage", "medicare_advantage"),
     (r"AARP.*SUPPLEMENT|AARP MEDICARE SUPPLEMENT", "AARP Medicare Supplement (UHC)", "supplement"),
-    (r"UNITED HEALTHCARE OF ALL STATES|^UHC$|UNITEDHEALTHCARE|UNITED HEALTHCARE$|UNITED HEALTH CARE", "UnitedHealthcare", "commercial"),
+    # (its Community Plan is written both ways too: with the space it was a payer of its own, with nobody's limits)
+    (r"UNITED HEALTHCARE OF ALL STATES|^UHC$|UNITEDHEALTHCARE|UNITED HEALTHCARE(?: COMMUNITY PLAN)?$|UNITED HEALTH CARE", "UnitedHealthcare", "commercial"),
     (r"(?:UNITEDHEALTH|UHC) INTEGRATED|WAUSAU", "UHC Integrated Services (Wausau)", "commercial"),
     (r"UNITED MEDICAL RESOURCES|^UMR\b", "UMR", "commercial"),
     # VA Community Care before Optum: Optum runs part of the VA's network, and its VA remittances say so ("OPTUM VA ...")
@@ -1310,8 +1311,10 @@ AGREEMENT_FILING_NOTE = (" For a corrected claim the filing limit in the partici
 
 # What a Medicare Part B reopening can fix: a clerical error, such as a wrong or missing modifier or code. Information or
 # records the claim lacked go in a redetermination, because a reopening takes no documents.
-# A line cut in part as bundled (part_cut) is one where a modifier was missing from its pair (states.medicare_reopening asks it)
-MEDICARE_CLERICAL_SIGNALS = {"EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "BUNDLED_IN_PART"}
+# A line cut in part as bundled (part_cut) is one where a modifier was missing from its pair (states.medicare_reopening asks it), and
+# a drug billed at a token charge (token_drug) one with a wrong billed amount, which Medicare's contractors correct by a reopening
+MEDICARE_CLERICAL_SIGNALS = {"EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "BUNDLED_IN_PART",
+                             "DRUG_TOKEN_CHARGE"}
 MEDICARE_CLERICAL_CARCS = {"4", "5", "6", "11", "146", "181", "182", "199"}         # a whole claim denied for its codes or modifiers
 
 

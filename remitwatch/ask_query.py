@@ -180,7 +180,12 @@ TABLES = {
     "line_handling": "How each 835 line was handled by the rules.",
     "line_links": "835 lines linked to each other (reversals, corrected claims).",
     "ledger_taken": "Takebacks the ledger matched.",
-    "ledger_reversed": "Reversals the ledger matched to the payments they took back (cents and day, by 835 line).",
+    "ledger_reversed": "Reversals the ledger matched to the payments they took back (cents and day, by 835 line; back_cents and back_on: "
+                       "what the payer sent again of it, and by which day).",
+    "ledger_returned": "Entries of plb read on a claim (plb_id, claim_id, returned_cents, returned_on, reason_code). settled = 1: the entry "
+                       "names no claim, and its amount is to the cent this claim's: money given back, or (returned_cents below zero) a "
+                       "balance withheld. came_cents: what of an entry reached the practice where that is less than it says (0: it moved no "
+                       "money); refund_cents: what of it is a refund the practice sent.",
     "swing_moves": "Items moved by a release's re-check (the big-change banner).",
     "payer_fax": "Payers' confirmed fax numbers and who confirmed them.",
     "note_lessons": "What visit-note reviews found missing, by code.",
@@ -221,8 +226,8 @@ PHI_COLUMNS = {
                    "sbr_group_name"},
     "ema_ar": {"patient_name", "initials"},
     "plb": {"reference"},
-    # an item's evidence: a takeback's (TAKEBACK) and a vendor fee's (FEE_SKIM) copy the provider-level adjustment's
-    # reference whole, and a Medicare one can carry the patient's Medicare number and name (plb.reference above)
+    # an item's evidence: a vendor fee's (FEE_SKIM) copies the provider-level adjustment's reference whole, and a Medicare one can
+    # carry the patient's Medicare number and name (plb.reference above). A takeback's keeps only the words that name a claim
     # (and what a person typed is kept more than once: an item let go, done or sent says it again in its state's sentence,
     # the decision log, a report's record and a spot check keep that sentence, and a change's Undo the note before it)
     "findings": {"notes", "evidence", "state_basis"},

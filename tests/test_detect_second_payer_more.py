@@ -647,8 +647,8 @@ def test_SB10_a_billed_item_whose_claim_the_map_no_longer_pairs_reads_its_flagge
 def test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_listed(w, status):
     """The diagnosis's own case (SB10 with NEW1): the patient's $10 posted on the claim's link flags EMA's line, on a claim
     of two lines, and the claim to Cigna is Rejected or still in the print batch. Neither the second payer's claim item
-    nor the share is closed by the first payer's payment. The rejected claim asks for the share: one row to work, the share
-    waiting under it (24 Dec 2026)."""
+    nor the share is closed by the first payer's payment. The claim asks for the share: one row to work, the share waiting
+    under it (the rejected claim since 24 Dec 2026, the one that never left EMA since 28 Dec 2026: $20.00 was listed twice)."""
     lines = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
              (S, "G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], {"allowed_cents": 1500})]
     first_payer(w, 8, lines=lines)
@@ -659,9 +659,9 @@ def test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_lis
     w.run("2026-05-10")
     got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
     assert [x[:3] for x in got] == [(CLAIM_SIG[status], "99213", "work_now")], claim_items(w)
-    assert [x[:2] + (x[4],) for x in w.snb()] == [(("waiting", "listed_under") if status == "Rejected" else ("work_now", "open")) + (2000,)], w.snb()
-    if status == "Rejected":
-        assert w.items("signal = 'REJECTED_PRE_PAYER'")[0]["shortfall_cents"] == 2000, w.items("signal = 'REJECTED_PRE_PAYER'")
+    assert [x[:2] + (x[4],) for x in w.snb()] == [("waiting", "listed_under", 2000)], w.snb()
+    kept = w.items(f"signal = '{CLAIM_SIG[status]}'")
+    assert [x["shortfall_cents"] for x in kept] == [2000 if status == "Rejected" else 2300], kept
 
 
 # ================================================================================ SB12 and OB4: a namesake's payment

@@ -1821,3 +1821,10 @@ def test_the_next_step_opens_the_claim_in_ema_when_its_address_is_set(store, led
     monkeypatch.setenv("REMITWATCH_EMA_CLAIM_URL", "off")
     n = story.next_step(store.conn, "F1", ledger=ledger, today=TODAY)
     assert n["claim_url"] is None and "open_in_ema" not in n["buttons"]
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("The payer gave the money back on 2026-07-02: $120.00 added to a later check", "The payer gave the money back on Jul 2, 2026: $120.00 added to a later check"),
+    ("read at 2026-07-02:15 and 2026-07-02T15:00", "read at 2026-07-02:15 and 2026-07-02T15:00")])
+def test_a_day_before_a_colon_is_written_as_the_other_days(said, shown):
+    assert story._words(said) == shown

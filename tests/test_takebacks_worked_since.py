@@ -127,3 +127,43 @@ def test_a_call_after_the_dispute_closed_is_given_its_time(store, ledger, tmp_pa
     assert state(r) == ("waiting", "takeback_call_pending", "2026-10-16"), r["state_basis"]
     r = on(store, "2027-03-03")
     assert r["work_state"] == "expired" and "Mar 2, 2027" in r["state_basis"]
+
+
+MEDICARE = ("KY MEDICARE TEST", "Medicare Test Region", "MB")
+
+
+def approved_again(s, ledger, tmp_path, note: str | None) -> None:
+    """Medicare's way: 99213 of Mar 2 paid $80.00 on Mar 28; refused after all on Apr 20 with the balance carried forward; withheld on
+    May 4; approved again on Jun 15 on a remittance that brings no money, the new payment held back beside it (J1). No later entry
+    gives the money back. EMA's A/R of Sep 7 shows the line, Payment Pending, with the billing `note`."""
+    name, primary, cfi = MEDICARE
+    paid = lambda sign=1: ln("99213", 150 * sign, 80.00 * sign, [("CO", "45", 70.00 * sign)], allowed=80.00 if sign > 0 else None, lcn="1")     # noqa: E731
+    none = lambda sign=1: ln("99213", 150 * sign, 0, [("CO", "97", 150.00 * sign)], lcn="1")        # noqa: E731
+    say = lambda n, on, claims, plb=(): remit(s, trace=F.check_no(n), paid_on=on, payer=name, plb=plb, claims=[        # noqa: E731
+        {"pcn": PCN, "cfi": cfi, "pccn": icn, "status": status, "lines": [line]} for icn, status, line in claims])
+    say(1, "2026-03-28", [("ICNONE1", "1", paid())])
+    say(2, "2026-04-20", [("ICNONE1", "22", paid(-1)), ("ICNTWO2", "1", none())], [("FB", f"ICNTWO2 {PCN}", -80.00)])
+    say(3, "2026-05-04", [], [("WO", f"ICNTWO2 {PCN}", 80.00)])
+    say(4, "2026-06-15", [("ICNTWO2", "22", none(-1)), ("ICNTRE3", "1", paid())], [("J1", f"ICNTWO2 {PCN}", 80.00)])
+    load(s, ledger, tmp_path, [charge(F.link_no(1), primary=primary), later(posted=D(2026, 4, 10)), pay(F.link_no(1), F.check_no(1), 80.00, payer=primary)],
+         ar_rows=[other_row(D(2026, 4, 10))])
+    load(s, ledger, tmp_path, [later(link=80, posted=D(2026, 9, 7))], ar_rows=[other_row(D(2026, 9, 7)), F.ar_row(
+        claim=PCN, link=F.link_no(1), svc=D(2026, 3, 2), cpt="99213", status="Payment Pending", current=80.00, aging=D(2026, 9, 7), note=note, primary=primary)])
+
+
+def test_a_call_about_a_claim_approved_again_is_followed_up_and_never_lost_to_an_appeal_day(store, ledger, tmp_path):  # noqa: F811
+    """Medicare approved the claim again and never sent the money. Somebody called on Sep 1: the call gets its time, then the money is
+    asked for again, however late: nothing is left to appeal, so no appeal day ends it."""
+    approved_again(store, ledger, tmp_path, note=f"{CALLED} 9/1/26")
+    r = on(store, "2026-09-08")
+    assert state(r) == ("waiting", "takeback_call_pending", "2026-10-16"), r["state_basis"]
+    for today in ("2026-12-20", "2027-11-20", "2028-11-20"):
+        r = on(store, today)
+        assert (r["work_state"], r["appeal_deadline"], r["closes_on"]) == ("work_now", None, None), (today, r["state_rule"], r["state_basis"])
+        assert r["appeal_block"] == "call", (today, r["state_rule"], r["appeal_block"])
+
+
+def test_a_note_from_before_the_new_approval_is_no_work_on_the_money_that_never_came(store, ledger, tmp_path):  # noqa: F811
+    approved_again(store, ledger, tmp_path, note=f"{CALLED} 5/20/26")
+    r = on(store, "2026-09-08")
+    assert state(r)[:2] == ("work_now", "approved_not_paid"), (r["state_rule"], r["state_basis"])

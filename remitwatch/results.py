@@ -79,7 +79,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
-from . import refunds
+from . import refunds, token_drug
 
 VERSION = "5"                               # the attribution rules: every figure and snapshot records it (2: money
                                             # taken back and paid again, bookkeeping, every counted dollar, rv2; 3: the
@@ -2935,8 +2935,9 @@ def live_sql(key: str, today: str, cols: set | None = None) -> tuple[str, list]:
         billers = f" AND NOT {owner_work_sql('f.')}{paid_back}" if st in OWNER_OPEN_STATES else ""
         return f"f.category IN ({scope}) AND COALESCE(f.stale,0)=0 AND f.work_state=?{billers}", [st]
     if key == "owner_work":
-        # the owner's open questions (a contract question, a payment vendor's fees), said once on a line of their own
-        return f"f.category IN ({scope}) AND {owner_open_sql('f.')}", []
+        # the owner's open questions (a contract question, a payment vendor's fees), said once on a line of their own. Whether the
+        # practice bought a drug it billed at a token charge is one too, with dollars that no kind of money holds (token_drug)
+        return f"(f.category IN ({scope}) OR f.signal='{token_drug.SIGNAL}') AND {owner_open_sql('f.')}", []
     last = _last_day_sql(today, cols)
     if key == "at_risk":
         # the last day the money can be asked for, as Work and Today date it (states.last_day_sql, review e-1). A biller's
@@ -4988,7 +4989,8 @@ def owner_work_figure(conn: sqlite3.Connection, today: Any = None, *, yr: dict |
             "basis": ("A contract question (a rate below Medicare or below the payer's usual rate on many claims, a fee schedule "
                       "loaded late, a charge below what the payer allows, denials EMA posts as contractual) or a payment vendor's "
                       "fees, in Work now or Waiting: the owner settles each once with the payer or the vendor, so no biller's "
-                      f"figure counts it. {SINCE_LABEL}, what their windows took is said here and never in Lost to deadlines.")}
+                      "figure counts it. A drug billed at a token charge counts at what its claims would bring if the practice "
+                      f"bought it. {SINCE_LABEL}, what their windows took is said here and never in Lost to deadlines.")}
 
 
 def owner_line(fig: dict, money: Callable[[Any], str] = usd) -> str | None:

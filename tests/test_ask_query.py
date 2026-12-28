@@ -345,16 +345,19 @@ def recouped(request, tmp_path, monkeypatch):
 
 def test_a_takebacks_reference_is_read_only_where_names_are_shown(recouped):
     """plb.reference was withheld with names off ("a Medicare one can carry the patient's Medicare number"), but detection
-    copies it whole into the TAKEBACK item's evidence, which the query tool read with names off. The evidence is read
-    only where the site shows names; the item tool and the Fees tab's takebacks keep the reference out either way."""
+    copied it whole into the TAKEBACK item's evidence, which the query tool read with names off. The evidence is read
+    only where the site shows names, and since 25 Dec 2026 the item itself keeps only the words of the reference that name a
+    claim: the entry alone holds the rest. The item tool and the Fees tab's takebacks keep the reference out either way."""
     out, err = recouped.chat.run_tool("query", {"sql": "SELECT reference FROM plb"}, {"files": []})
     assert err is True, out
     for sql in ("SELECT signal, evidence FROM findings WHERE signal = 'TAKEBACK'", "SELECT json_extract(evidence, '$.reference') FROM findings"):
         out, err = recouped.chat.run_tool("query", {"sql": sql}, {"files": []})
         assert err is True and MBI not in json.dumps(out) and "QUILLWORTHA" not in json.dumps(out), (recouped.kind, sql, out)
     recouped.monkeypatch.setattr(recouped.api, "SHOW_PHI", True)
-    out, err = recouped.chat.run_tool("query", {"sql": "SELECT signal, evidence FROM findings WHERE signal = 'TAKEBACK'"}, {"files": []})
+    out, err = recouped.chat.run_tool("query", {"sql": "SELECT reference FROM plb"}, {"files": []})
     assert not err and MBI in json.dumps(out), out
+    out, err = recouped.chat.run_tool("query", {"sql": "SELECT signal, evidence FROM findings WHERE signal = 'TAKEBACK'"}, {"files": []})
+    assert not err and out["rows"] and MBI not in json.dumps(out) and "QUILLWORTHA" not in json.dumps(out), out
     recouped.monkeypatch.setattr(recouped.api, "SHOW_PHI", False)
     c = sqlite3.connect(recouped.db)
     try:

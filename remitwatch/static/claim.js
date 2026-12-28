@@ -1,12 +1,22 @@
 // RemitWatch: one claim, all of it. "Find a claim" in the header takes a claim ID (any submission of the bill, or the start
 // of the ID), the payer's claim number however it is typed or, with names shown, a patient, of any claim on file: answered,
 // sent and not answered (the claim files), or only in EMA; it opens the whole bill in the drawer: every remittance for every submission in the payer's order, with every line, adjustment and remark in words;
-// the items found on it (its own, the takebacks and routine-rate patterns that name it); the money taken back on it; the
+// the items found on it (its own, the takebacks, routine-rate patterns and drug questions that name it); the money taken back on it; the
 // EMA rows, also of submissions no payer has answered yet. Every item's drawer links here. The claim ID travels in a
 // header, never in an address. Loaded after desk.js; uses index.html's and today.js's helpers.
 
 const CLAIM_FREQ = {'1':'original', '7':'replacement (corrected claim)', '8':'void'};
-const PLB_REASON = {WO:'Taken back (overpayment recovery)', FB:'Forwarding balance', L6:'Interest', '72':'Authorized return', CS:'Adjustment', AH:'Origination fee', J1:'Non-reimbursable'};
+// what the payer did by an entry on a whole check: [it kept money out of the check, it added money to it] (a balance carried forward adds none)
+const PLB_REASON = {WO:['Taken back (overpayment recovery)', 'Given back'], FB:['Taken back (a balance carried forward)', 'Carried forward to a later check: no money moved'],
+  L6:['Interest taken back', 'Interest'], '72':['Taken back (authorized return)', 'Given back (authorized return)'], C5:['Held back (temporary allowance)', 'Given back (temporary allowance)'],
+  CS:['Adjustment, taken from the check', 'Adjustment, added to the check'], AH:['Origination fee', 'Origination fee, returned'], J1:['Held back from a new payment', 'Given back']};
+function plbWords(p){
+  const w = (PLB_REASON[p.reason_code]||[])[p.amount_cents < 0 ? 1 : 0] || p.reason_code;
+  if(p.came_cents === 0) return p.reason_code === '72' ? 'A refund from the practice, booked: no money came' : 'Put off to a later check: no money came';
+  if(p.came_cents > 0) return `Given back: ${money2(p.came_cents)} came, the rest covers what the same check kept back`;
+  return !p.settled ? w : w + (p.amount_cents > 0 ? '. It names no claim on file: its amount is to the cent the balance carried forward for this one'
+                                                  : '. It names no claim: its amount is to the cent what was still held back from this one');
+}
 
 function searchHeader(text){
   let sent = ''; try { sent = encodeURIComponent(String(text||'').slice(0,200)); } catch(e){ sent = encodeURIComponent(String(text||'').replace(/[\uD800-\uDFFF]/g,'').slice(0,200)); }
@@ -81,8 +91,8 @@ async function openClaim(id, backTo){
     ${c.ema_block && typeof xpEmaHtml === 'function' ? xpEmaHtml(c.ema_block) : ''}
     <h3 class="small">Items found on this claim${open ? ` (${num(open)} open)` : ''}</h3>
     ${c.findings.length ? `<div class="scroll"><table class="small"><tbody>${c.findings.map(itemRow).join('')}</tbody></table></div>` : '<div class="small muted">Nothing on this claim needed a person.</div>'}
-    ${(c.taken_back||[]).length ? `<h3 class="small">Money taken back or held over that names this claim</h3><div class="scroll"><table class="small"><thead><tr><th>Date</th><th>Payer</th><th>What</th><th class="num">Amount</th><th>Reference</th></tr></thead>
-      <tbody>${c.taken_back.map(p=>`<tr><td class="day">${esc(longDate(p.payment_date))}</td><td>${esc(p.payer_name||'')}</td><td>${esc(PLB_REASON[p.reason_code]||p.reason_code)}</td><td class="num">${money2(p.amount_cents)}</td><td class="small muted code">${esc(p.reference||'')}${p.trace_number?' · trace '+esc(p.trace_number):''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(c.taken_back||[]).length ? `<h3 class="small">Money taken back, held over or given back on this claim</h3><div class="scroll"><table class="small"><thead><tr><th>Date</th><th>Payer</th><th>What</th><th class="num">Amount</th><th>Reference</th></tr></thead>
+      <tbody>${c.taken_back.map(p=>`<tr><td class="day">${esc(longDate(p.payment_date))}</td><td>${esc(p.payer_name||'')}</td><td>${esc(plbWords(p))}</td><td class="num">${money2(Math.abs(p.amount_cents||0))}</td><td class="small muted code">${esc(p.reference||'')}${p.trace_number?' · trace '+esc(p.trace_number):''}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${emaOnly ? '' : `<div class="actions cl-csv"><button id="claimCsv">Export every line (CSV)</button></div>
     <h3 class="small">Every remittance, in the payer's order</h3>
     ${c.remits.map(remitHtml).join('')}`}
@@ -104,6 +114,7 @@ async function openClaim(id, backTo){
 function claimItemHtml(b, f, backTo){
   const d0 = f.via === 'pattern' ? f.claim_deadline : f.appeal_deadline, ct = closesText(d0), live = ['open','in_progress'].includes(f.status);
   const where = f.via === 'takeback' ? `taken back ${f.remit_date ? longDate(f.remit_date) : ''}${f.remit_payer ? ' by '+f.remit_payer : ''}`
+    : f.via === 'pattern' && f.signal === 'DRUG_TOKEN_CHARGE' ? 'the drug on this claim went out at a token charge'
     : f.via === 'pattern' ? `this claim's ${pl((f.line_keys||[]).length, 'line')} in the payer's routine lower rate`
     : `${f.remit_date ? 'on the remittance of '+longDate(f.remit_date) : ''}${f.remit_payer ? ' from '+f.remit_payer : ''}`;
   const skin = typeof skinTagHtml === 'function' ? skinTagHtml(f) : '';
@@ -131,7 +142,7 @@ function claimCsv(c){
       l.procedure_code, (()=>{ try { return JSON.parse(l.modifiers||'[]').join(' '); } catch(e){ return ''; } })(), l.original_procedure_code, l.paid_units,
       amt(l.charge_cents), amt(l.allowed_cents), amt(l.paid_cents), '', adj(l.adjustments), rem(l.remarks)].map(cell).join(',')));
   });
-  (c.taken_back||[]).forEach(p => out.push(['', '', p.payment_date, p.payer_name, PLB_REASON[p.reason_code]||p.reason_code, p.trace_number, 'taken back', '', '', '', '', '', '', '', '', amt(-Math.abs(p.amount_cents||0)), '', p.reference, ''].map(cell).join(',')));
+  (c.taken_back||[]).forEach(p => out.push(['', '', p.payment_date, p.payer_name, plbWords(p), p.trace_number, p.amount_cents < 0 ? 'given back or carried forward' : 'taken back', '', '', '', '', '', '', '', '', amt(-(p.amount_cents||0)), '', p.reference, ''].map(cell).join(',')));
   const url = URL.createObjectURL(new Blob([out.join('\n')], {type:'text/csv'})), a = document.createElement('a');
   a.href = url; a.download = `remitwatch-claim-${c.bill}.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 10000);
 }

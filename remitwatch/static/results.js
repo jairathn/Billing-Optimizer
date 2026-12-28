@@ -49,7 +49,7 @@ const RS_BASIS = {
   roi_cons: 'Estimate: the share of the money after work in RemitWatch that similar unworked items do not explain, over the costs',
   lift: '835 remittances and EMA postings on worked and unworked items of the same pattern',
   state: 'Items by state now, from the findings table',
-  owner_work: "The owner's open questions now (Work now and Waiting): a contract question or a payment vendor's fees, settled once with the payer or the vendor. In none of the billers' figures",
+  owner_work: "The owner's open questions now (Work now and Waiting): a contract question or a payment vendor's fees, settled once with the payer or the vendor, or a drug billed at a token charge that the practice may have bought. In none of the billers' figures",
   'owner_lost:since': "Since Jan 1, 2026: what the owner's contract questions lost when their claims' windows closed. In none of the billers' figures",
   'audit:listed': "The weekly self-audit's lines with money still to recover that an item in Work now or Waiting holds, at the audit's own dollars for each line (835 remittances and EMA's Production report)",
   'audit:gap': "The weekly self-audit's lines with money still to recover inside a window that no item in Work now or Waiting holds, at the audit's own dollars for each line",

@@ -1284,6 +1284,45 @@ def test_np8_4_on_a_bill_with_no_ema_lines_a_takeback_leaves_the_largest_service
     assert to_post_of(o, 88) == [(lk(88), 9000)], (held(o), o["row"])
 
 
+def approved_again(s, rows, pcns, *, lined=True):
+    """Claim 91's 99213, paid $100 on check 880000091 and then reversed on 880000092, which carried the balance forward and answered the
+    claim again with nothing. The $100 was withheld from check 880000093, and the payer approved the claim again on 880000094, a
+    remittance of $0 that holds the new payment back (J1). With `lined`, EMA has bill 91's charge, and posted the payment and its
+    reversal; without, EMA has no line for bill 91."""
+    c = F.claim_id(91)
+    paid = [G.ln("99213", 150, 100, [("CO", "45", 50)])]
+    back = [G.ln("99213", -150, -100, [("CO", "45", -50)])]
+    none = lambda sign: [G.ln("99213", sign * 150, 0, [("CO", "97", sign * 150)])]      # noqa: E731
+    G.remit(s, trace="880000091", paid_on="2026-03-12", claims=[{"pcn": c, "icn": "PAYERICN91001", "lines": paid}])
+    G.remit(s, trace="880000092", paid_on="2026-03-16", plb=[("FB", f"PAYERICN91002 {c}", -100)],
+            claims=[{"pcn": c, "icn": "PAYERICN91001", "status": "22", "lines": back}, {"pcn": c, "icn": "PAYERICN91002", "lines": none(1)}])
+    G.remit(s, trace="880000093", paid_on="2026-03-20", plb=[("WO", f"PAYERICN91002 {c}", 100)],
+            claims=[{"pcn": F.claim_id(92), "lines": [G.ln("99214", 400, 300, [("CO", "45", 100)])]}])
+    G.remit(s, trace="880000094", paid_on="2026-03-24", plb=[("J1", f"PAYERICN91002 {c}", 100)],
+            claims=[{"pcn": c, "icn": "PAYERICN91002", "status": "22", "lines": none(-1)}, {"pcn": c, "icn": "PAYERICN91003", "lines": paid}])
+    a = F.link_no(91)
+    rows += [G.charge(F.link_no(92), cpt="99214", amount=400), G.pay(F.link_no(92), "880000093", 300, cpt="99214", posted=D(2026, 3, 24))]
+    rows += [G.charge(a, status="Payment Pending"), G.pay(a, "880000091", 100, posted=D(2026, 3, 16)),
+             G.pay(a, "880000092", -100, posted=D(2026, 3, 18))] if lined else []
+    pcns += [91, 92] if lined else [92]
+
+
+@pytest.mark.parametrize("lined", [False, True], ids=["no_ema_lines", "linked"])
+def test_a_payment_held_back_beside_a_new_approval_is_no_money_to_post(world, monkeypatch, lined):
+    """The claim's remittances add up to $100 and EMA holds nothing of it: the payer holds that $100, so there is nothing to post. The
+    balance of the first reversal is in the entries' own net (FB), so it is never taken off a second time."""
+    o = one_run(world, monkeypatch, lambda s, r, p: approved_again(s, r, p, lined=lined))
+    assert o["gaps"] == [] and to_post_of(o, 91) == [], (held(o), o["row"])
+
+
+@pytest.mark.parametrize("net,reversed_,forward,left", [
+    (0, 100, 100, 0), (100, 100, 0, 0), (100, 100, 100, 100), (100, 0, 0, 100), (30, 100, 100, 30), (150, 100, 0, 50), (-20, 100, 100, -20)],
+    ids=["carried_and_taken", "carried_under_another_number", "held_back_after_a_new_approval", "taken_alone", "a_part_held", "beyond_the_reversal",
+         "sent_back"])
+def test_what_the_entries_take_beyond_the_claims_own_reversals(net, reversed_, forward, left):
+    assert sc._plb_beyond(net, reversed_, forward) == left
+
+
 # ================================================ a check short for one claim says nothing of another claim it paid
 OTHER_EMA = "Otherplan Health"
 

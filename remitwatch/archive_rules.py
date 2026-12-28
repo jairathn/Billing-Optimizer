@@ -1003,7 +1003,8 @@ def _line_items(items: Iterable[Mapping], arch: Archive, *, zero_paid: bool | No
                 categories: Iterable[str] = ("denial", "bundling", "downcoding", "underpayment")) -> list[tuple[Mapping, Ans]]:
     """Open line items with their own 835 answer: zero-paid ones (True), paid ones (False) or both (None). A second payer's
     denial of the share the first payer left (DN7) names the lines that answer the lesion beside it, which detection told
-    apart (detect._share_by_line): no rule reads them as answers to this one."""
+    apart (detect._share_by_line), and the refusal of a drug at its price the lines of its first claim, at a token charge
+    (token_drug.corrected): no rule reads them as answers to this one."""
     cats = set(categories)
     out = []
     for f in items:
@@ -1016,8 +1017,9 @@ def _line_items(items: Iterable[Mapping], arch: Archive, *, zero_paid: bool | No
         if zero_paid is True and paid or zero_paid is False and not paid:
             continue
         ev = f.get("evidence")              # (read only where it can hold a share: every rule passes every item)
-        share = _ev(f).get("second_share") if ev and (isinstance(ev, dict) or '"second_share"' in ev) else None
-        a.beside = frozenset(share.get("other_lines") or ()) if isinstance(share, dict) else None
+        ev = _ev(f) if ev and (isinstance(ev, dict) or '"second_share"' in ev or '"token_dose_lines"' in ev) else {}
+        share = ev.get("second_share")
+        a.beside = frozenset(share.get("other_lines") or ()) if isinstance(share, dict) else frozenset(ev.get("token_dose_lines") or ()) or None
         out.append((f, a))
     return out
 

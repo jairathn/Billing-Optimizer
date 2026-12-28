@@ -338,7 +338,7 @@ function tdOwnerHtml(b){
   if(!o || !o.n) return '';
   // its parts by service that are not zero, each opening its own list (nothing when the rest alone is the whole line)
   const parts = tdPartLinks(o.parts, o, 'owner-part');
-  return `<div class="oneline"><a href="#" data-owner-go="1" title="A payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees: the owner settles each once with the payer or the vendor, so no biller appeals them.">${esc(o.label || 'Contract questions for the owner')}: ${Number(o.n).toLocaleString()}, ${money(o.cents)}</a>. Not in Work now or the plan: the owner settles each once with the payer or the vendor.${parts ? ` By service: ${parts}.` : ''}</div>`;
+  return `<div class="oneline"><a href="#" data-owner-go="1" title="A payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees, a drug billed at a token charge: the owner settles each once with the payer or the vendor, so no biller appeals them.">${esc(o.label || 'Contract questions for the owner')}: ${Number(o.n).toLocaleString()}, ${money(o.cents)}</a>. Not in Work now or the plan: the owner settles each once with the payer or the vendor.${parts ? ` By service: ${parts}.` : ''}</div>`;
 }
 // the owner's line opens its list, and each of its parts its own
 function tdBindOwner(el, b){

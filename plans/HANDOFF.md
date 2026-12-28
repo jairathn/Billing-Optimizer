@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 28 Dec 2026, 15:35 UTC (the "Now" block: rules 2.20, units left out on the patient, each remark's own step, the surgery center's own answers).
+Last updated: 28 Dec 2026, 21:00 UTC (the "Now" block: rules 2.21, money Medicare gives back, drugs billed at a token charge, claims kept while EMA's reports are old).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,9 +32,47 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (28 Dec 2026, 15:35 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.20
+### Now (28 Dec 2026, 21:00 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.21
 
-**Start here.** What the claims in the staff's emails of 28 December taught, checked claim by claim. Four reviewers tried to prove it wrong on 25 December, and the update was split
+**Start here.** The second part of the update of 28 December: money Medicare gives back, drugs billed at a token charge, and claims that stay on the list when EMA's reports are old. The four
+reviewers' 39 findings on it are answered, each with a test (`tests/test_rv_*.py`). DETECT_RULES is 2.21 and every_dollar.VERSION 3, so the first analysis after the release reads every claim
+again (about 10 minutes). /api/health says which commit the server runs.
+
+- **Money Medicare gave back by an entry of its own** (`returned.py`; `detect.py`: `_build_ledger`, `_settle_returns`, `_held_money`). Medicare takes a payment back, approves the claim again on a
+  remittance of $0 that holds the new payment back (J1), and sends the money by an entry on another check: a recovery below zero under the claim's new number, or "72" and "C5", which name no
+  claim. RemitWatch read none of it, so items asked for money that had come back. Each entry is matched to one withholding, to the cent, and only where nothing else is possible. An approval
+  whose money has not come waits 30 days and is then a call (`approved_no_payment_yet`, `approved_not_paid`), never a dispute. Each service of the claim is followed by its own approval, the money
+  counts once, on the refused claim where there is one (a second insurer's share, paid on a check of its own, beside it), and the closed refusal says on which check it came.
+- **A refused claim sent back and answered line by line** (`once.py`: `_newer_answer_once`; `detect.py`: `run_claim_rules`). About 150 of the 1,918 claims refused as a whole since 2025 were answered
+  that way, a service refused again. While a biller works the claim's item, the service's new item waits under it, so the money is on the list once.
+- **A drug billed at a token charge** (`token_drug.py`). A cent a unit is right for a drug the practice did not buy, and nothing is refused, so no list showed it. Where the same drug also
+  went out at its price and was paid, the owner is asked once per drug and payer, with every claim that can still be corrected and its last day.
+- **EMA's last word stands while its reports are old** (`detect.py`: `last_word`, `_as_sent`; `ema_checks.py`; `unanswered.py`). The checks of EMA's reports skipped claims whose report had grown
+  old, and the items left without a reason. Such a claim keeps its item and says the word and its day. A claim sent again since is dated by that send.
+- **One plan, one name** (`unanswered.sent_to`). A second claim to UnitedHealthcare's Medicaid plan was read as Indiana Medicaid's own, with its filing limit.
+- **The every-dollar check** counts a service the insurer refused under the refusal, not under another insurer's payment.
+- **Smaller.** One claim shows once where EMA holds two bills of it; the self-check writes one history line per item it keeps; eleven payments with no
+  clear usual price leave with that reason (`no_clear_usual_price`).
+
+**Known and left, each rare or absent on the practice's data:** money returned by a "72" with no approval on file, then withheld a second time, shows in the every-dollar check and on no item; the
+practice's own refund beside a withholding whose reversal is not on file still counts as a standing payment; about 250 finished items name a check of $0.00 without saying why it was $0.00 (most
+were netted against another claim); each of the 69 payments Medicare held back is accounted for (it came, it was never missing, or it is one of the four calls below). The every-dollar check also shows 32 services of Humana Medicare Advantage as taken back with no item: 17 of them are claims the practice voided in EMA
+after the takeback, so nothing is owed; the rest are parts of a payment, counted apart (`taken_in_part_*`).
+
+**On the private copy** (the data of 24 Dec, analysed as of 28 Dec with the live code and with this one): 18,149 items before, 18,164 after. New (19): 15 refusals of Medicare Kentucky that its approval settled,
+closed from the start; the two drug questions; two second insurers to bill again ($96.44). Gone (4): one claim to a second insurer that is settled, two expired takebacks on which nothing is
+owed, one payment with no clear usual price. Changed (35): 23 takebacks of Medicare Kentucky closed because the money came back; four approvals it never paid are a call now ($422.70); two claims to
+UnitedHealthcare's Medicaid plan carry its name; the rest are amounts and one claim listed twice. Of the 219 items named in the staff's emails one changed, the insurer's name on a claim of
+$12.35. Recovered on finished items: $986,291.95 before, $981,002.78 after, because 18 refusals of Medicare Indiana had brought nothing new (it had never taken its first payment back). A second
+analysis of the same data changed nothing on the list. The weekly self-check: 998 gaps before, 996 after, none new. Every one of the 60 bills to a patient for a share another payer left is
+at most what was allowed less what was paid.
+
+**Checks:** the whole suite on GitHub's runners in the four environments, every part with 0 failures that are not allowed; the browser tests and the node checks here; each condition of
+the change broken on purpose and seen by a test; the private runs above, with no failed step; the privacy scans of the release tree.
+
+### Earlier, on 28 Dec (15:35 UTC, same session): rules 2.20
+
+What the claims in the staff's emails of 28 December taught, checked claim by claim. Four reviewers tried to prove it wrong on 25 December, and the update was split
 in two on 28 December so that the part with few findings could go live first. DETECT_RULES is 2.20, so the first analysis after the release reads every claim again (about 10
 minutes). /api/health says which commit the server runs.
 
@@ -60,9 +98,7 @@ minutes). /api/health says which commit the server runs.
 under 90 percent of the usual amount, most at the PA and NP price, $3,543 in all); units left out at a price that moved within the year, or at a plan with a price list of its own and
 few claims (the one line on the practice's data that this would be, $42.22, is at its company's ordinary price).
 
-**The second part** is the branch `s-join` (in the bundle under `plans/progress/money-gaps/ci/` on the work branch): a question about drugs billed at a cent a unit (`token_drug.py`) and money
-Medicare gave back by an entry of its own (`returned.py`), with the reviewers' 39 findings on them. Their tests are in `plans/progress/money-gaps/review_tests_2026-12-25/`. Merge main into it
-first; it has to call itself 2.21.
+The second part became rules 2.21 (above). The reviewers' tests are in `plans/progress/money-gaps/review_tests_2026-12-25/` on the work branch.
 
 **On the private copy** (the data of 24 Dec, analysed as of 28 Dec with the live code and with this one): 18,146 items before, 18,149 after. New: the three
 claims above, $235.98. Gone: none. Changed: five, of which three were closed and stay so, and two are the center's own (never sent, now read as never answered). None of the 219 items named

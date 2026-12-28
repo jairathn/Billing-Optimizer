@@ -87,7 +87,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Sequence
 
-from . import refunds
+from . import refunds, returned
 from .archive import LINE_DAY_SQL      # an 835 line's day as detection reads it (its period or its claim's, NA10)
 
 VERSION = "1"                       # this rule set's version (the history and the decision log name it)
@@ -154,10 +154,11 @@ LATER_PAID_SHARE = 0.95             # a later payment of at least this share of 
 # ledger and states.py read them
 TAKEBACK_PLB = ("WO", "FB", "J1", "L6")
 # of them, those detection's ledger nets per claim and payer (detect._build_ledger; states.TAKEBACK_REASONS), with an
-# adjustment (CS) or an authorized return (72) naming the claim, which never starts a takeback alone: a recoupment its own
-# adjustment cancels, or a balance carried forward and recovered later, takes nothing (fx-ledger-r2-1, review B-7)
+# adjustment (CS), an authorized return (72) or an allowance (C5) naming the claim, or settled on it where it names none
+# (returned.claims_of), which never starts a takeback alone: a recoupment its own adjustment cancels, or a balance carried
+# forward and recovered later, takes nothing (fx-ledger-r2-1, review B-7)
 LEDGER_TAKEBACK_PLB = ("WO", "FB", "J1")
-LEDGER_NET_PLB = ("WO", "FB", "J1", "CS", "72")
+LEDGER_NET_PLB = ("WO", "FB", "J1", "CS", "72", "C5")
 # items about a payer's own rate or level (a downcode, an underpayment): only that payer's later money pays them; another
 # payer's payment after them is its share of what the first left (a second payer's copay), never the first payer's money
 OWN_PAYER_CATEGORIES = ("downcoding", "underpayment")
@@ -1441,7 +1442,8 @@ def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, 
     if not pays:
         return out
     codes = ",".join("'" + c + "'" for c in sorted(set(TAKEBACK_PLB) | set(LEDGER_NET_PLB)))
-    entries = conn.execute(f"""SELECT p.reference, p.amount_cents, COALESCE(p.payment_date, t.payment_date), COALESCE(p.payer_name, t.payer_name),
+    settled = returned.claims_of(conn)
+    entries = conn.execute(f"""SELECT p.id, p.reference, p.amount_cents, COALESCE(p.payment_date, t.payment_date), COALESCE(p.payer_name, t.payer_name),
                                       upper(COALESCE(p.reason_code, ''))
                                FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
                                WHERE COALESCE(t.superseded, 0) = 0 AND upper(COALESCE(p.reason_code, '')) IN ({codes})
@@ -1463,15 +1465,15 @@ def _plb_taken(conn: sqlite3.Connection, rows_of: dict[str, list]) -> dict[str, 
     # nets a claim's entries; a positive L6 takes on its own
     nets: dict[tuple, list] = {}
     takes: list[tuple] = []                         # (day, claim id, company, cents)
-    for ref, cents, day, payer, code in entries:
+    one = lambda w: next(iter(numbers[w])).upper() if len(numbers.get(w, ())) == 1 else None        # noqa: E731
+    for pid, ref, cents, day, payer, code in entries:
         text = str(ref or "").strip().upper()
-        name = text if text in pays else None
+        name = text if text in pays else str(settled.get(pid) or "").upper() or None
         if name is None:
             ids = {x for x in CLAIM_ID_IN_TEXT.findall(text) if x in pays}
             name = next(iter(ids)) if len(ids) == 1 else None
         if name is None:
-            found = {p.upper() for w in [text] + [w for w in re.split(r"[^0-9A-Z]+", text) if len(w) >= 6]
-                     for p in (numbers.get(w) or ()) if len(numbers[w]) == 1}
+            found = set(returned.by_number([text] + sorted(returned.words_of(text)), one))
             name = next(iter(found)) if len(found) == 1 else None
         if name is None or name not in pays:
             continue
@@ -2824,10 +2826,12 @@ def _keep_vanished(conn: sqlite3.Connection, fids: list[str], run_id: str, at: s
             part = fids[i:i + 500]
             conn.execute(f"UPDATE findings SET hint = ? WHERE finding_id IN ({','.join('?' * len(part))})", (KEPT_HINT, *part))
     if _has_table(conn, "finding_events"):
+        # (the first run that kept it says so: the same line again on every run told nobody anything new)
+        fresh = [f for f in fids if not str((before.get(f) or {}).get("hint") or "").startswith(KEPT_LEAD)]
         conn.executemany("""INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, amount_cents, actor, note, run_id)
                             VALUES (?, ?, 'kept_by_selfcheck', NULL, NULL, NULL, 'system', ?, ?)""",
                          [(f, at, "The analysis no longer listed it with no reason; kept so nothing is dropped silently", run_id)
-                          for f in fids])
+                          for f in fresh])
     return len(fids)
 
 
@@ -6925,6 +6929,7 @@ class _Facts:
             conn.execute("CREATE INDEX temp.ix_sc_pr ON sc_pr(line_key)")
             self._leave_out_notices()
         self.usual = _usual_rates(conn) if self.has_835 else {}
+        self._sent_back: dict | None = None     # (sent_back)
         # each payer group's pay share for a code over its answered 2025+ primary lines (the answer key's policy rule R9)
         self.share: dict[tuple, tuple] = {}
         if self.has_835:
@@ -7641,6 +7646,12 @@ class _Facts:
         if self._g2c is None:
             self._g2c = _g2211_correctable(self.conn) if self.has_835 else set()
         return any(lk in self._g2c for lk in line_keys)
+
+    def sent_back(self) -> dict[str, tuple[list, list]]:
+        """The payers' entries that sent money of a claim back (_sent_back), read once an audit, when first asked."""
+        if self._sent_back is None:
+            self._sent_back = _sent_back(self.conn)
+        return self._sent_back
 
     def once_codes(self) -> set[str]:
         """The codes paid at most once a day, as detection reads them (detect.once_codes): 20 or more days of a bill with a
@@ -8409,6 +8420,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         ans = facts.answers(key)
         r835 = sum(p for _d, p, st, _py, _c, _pr, _lk in ans if st in ("1", "2", "3", "19", "20", "21", "22"))
         of, lks = answers.get(key), denied_lks[(key, str(paid_on), ck)]
+        if of:                                  # (a payment taken back with a denial, and sent again by an entry on a later check)
+            r835 += _returned_since(facts.sent_back(), of.rows)
         # the answers that stand for the claim's lines the payer took back with this denial: their money and share are theirs
         theirs = since[(key, str(paid_on), ck)][1] if of else []
         share_theirs = sum(r[5] for r in theirs)
@@ -9989,47 +10002,58 @@ def _bill_named(ref: Any) -> str | None:
     return bill_of(named) if named else None
 
 
-def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[str, int]]:
-    """What the payers took back from whole payments per bill and per claim id their references name ({bill: {claim id
-    (or the bill, when the reference names several claims of it): cents}}), from Production's first posting on, netted as
-    detection's ledger nets a claim's entries (LEDGER_NET_PLB: WO, FB and J1 that are not fees, and the claim adjustments CS
-    and 72 naming the same claim, any sign): a net is a takeback only with a WO, FB or J1 among it (a recoupment its own
-    adjustment cancels took nothing; a CS alone never starts one), money paid back (below zero) counted as it is, up to the
-    cut (money paid back after it is not checked yet). A takeback counts whatever its day, as a negative line does: EMA
-    applies it to the claim's own line, so the bill's 835 money is compared with EMA's less it, beyond what that claim's own
-    reversals took back (_plb_beyond: a payer that reversed a claim and carried the balance forward recovers it later under
-    the claim's id). A reference that names no claim id names the claim whose payer's claim number it is, or holds as a
-    word (_claims_by_number, NP8 (4)). One scan of the PLB table."""
-    out: dict[str, dict[str, int]] = defaultdict(dict)
-    if not lo or not (_has_table(conn, "plb") and _has_table(conn, "transactions")):
-        return out
-    if not {"reference", "amount_cents", "reason_code"} <= set(_cols(conn, "plb")):
-        return out
-    nets: dict[str, list] = {}
+def _claim_entries(conn: sqlite3.Connection, lo: str = "", cut: str = "") -> list[tuple]:
+    """The payers' entries on whole payments that detection's ledger nets per claim (LEDGER_NET_PLB: WO, FB and J1 that are not fees,
+    and the claim adjustments CS, 72 and C5), each with the claim it names: [(claim id, or the bill when a reference names several
+    claims of it; reason; day; cents, money paid back below zero, without a refund the practice sent; payer name; payer id; the cents of
+    it that reached the practice: returned.Move)], up to the cut (money paid back after it
+    is not checked yet). A reference that names no claim id names the claim whose payer's claim number it is, or holds as a word
+    (_claims_by_number, NP8 (4)); one that names none is the claim's the last analysis settled it on (returned.claims_of). One scan
+    of the PLB table."""
+    if not (_has_table(conn, "plb") and _has_table(conn, "transactions")) \
+            or not {"reference", "amount_cents", "reason_code"} <= set(_cols(conn, "plb")):
+        return []
+    settled, less = returned.claims_of(conn), returned.less_than_said(conn)
     entries: list[tuple] = []
-    for ref, code, day, amt, who in conn.execute(
-            f"""SELECT p.reference, UPPER(TRIM(COALESCE(p.reason_code, ''))), COALESCE(p.payment_date, t.payment_date),
-                      COALESCE(p.amount_cents, 0), COALESCE(t.payer_id, t.payer_name)
+    for n, ref, code, day, amt, name, payer_id in conn.execute(
+            f"""SELECT p.id, p.reference, UPPER(TRIM(COALESCE(p.reason_code, ''))), COALESCE(p.payment_date, t.payment_date),
+                      COALESCE(p.amount_cents, 0), t.payer_name, t.payer_id
                FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
-               WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date) >= ?
+               WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date, '') >= ?
                  AND UPPER(TRIM(COALESCE(p.reason_code, ''))) IN ({','.join("'" + c + "'" for c in LEDGER_NET_PLB)})""", (lo,)):
         amt = int(amt or 0)
         if "FEE" in str(ref or "").upper() or (code == "J1" and amt < 0):
             continue                    # a payment vendor's fee (the fees' bucket), or not a takeback
         if amt < 0 and cut and str(day or "") > cut:
             continue                    # paid back after the cut: like a payment, not checked yet
-        entries.append((ref, code, amt, who))
+        came, own = less.get(n) or (-amt if amt < 0 and code != "FB" else 0, 0)
+        entries.append((_claim_named(ref) or (settled.get(n) or "").upper(), ref, code, str(day or ""), amt + own, name, payer_id, came))
     # a payer that names the claim by its own claim number (CLP07) instead of the claim id, as detection's ledger reads it
-    by_number = _claims_by_number(conn, [(ref, who) for ref, _code, _amt, who in entries if not _claim_named(ref)])
-    for ref, code, amt, who in entries:
-        named = _claim_named(ref) or by_number.get((str(ref or "").strip(), who))
-        if named:
-            n = nets.setdefault(named, [0, False])
-            n[0] += amt
-            n[1] = n[1] or code in LEDGER_TAKEBACK_PLB
-    for named, (net, starts) in nets.items():
+    whose = lambda name, payer_id: name if payer_id is None else payer_id        # noqa: E731
+    by_number = _claims_by_number(conn, [(e[1], whose(e[5], e[6])) for e in entries if not e[0]])
+    out = ((named or by_number.get((str(ref or "").strip(), whose(name, payer_id))), code, day, amt, name, payer_id, came)
+           for named, ref, code, day, amt, name, payer_id, came in entries)
+    return [e for e in out if e[0]]
+
+
+def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[str, tuple[int, int]]]:
+    """What the payers took back from whole payments per bill and per claim id their references name ({bill: {claim id
+    (or the bill, when the reference names several claims of it): (net cents, what of it was carried forward: its FB entries
+    below zero, a reversal's balance taken later)}}), from Production's first posting on (_claim_entries). A net is a takeback
+    only with a WO, FB or J1 among it (a recoupment its own adjustment cancels took nothing; a CS alone never starts one), money
+    paid back (below zero) counted as it is. A takeback counts whatever its day, as a negative line does: EMA applies it to the
+    claim's own line, so the bill's 835 money is compared with EMA's less it, beyond what that claim's own reversals took back
+    (_plb_beyond: a payer that reversed a claim and carried the balance forward recovers it later under the claim's id)."""
+    nets: dict[str, list] = {}
+    for named, code, _day, amt, _name, _id, _came in _claim_entries(conn, lo, cut) if lo else ():
+        n = nets.setdefault(named, [0, False, 0])
+        n[0] += amt
+        n[1] = n[1] or code in LEDGER_TAKEBACK_PLB
+        n[2] += -amt if code == "FB" and amt < 0 else 0
+    out: dict[str, dict[str, tuple[int, int]]] = defaultdict(dict)
+    for named, (net, starts, forward) in nets.items():
         if starts and net:
-            out[bill_of(named) or named][named] = net
+            out[bill_of(named) or named][named] = (net, forward)
     return out
 
 
@@ -10047,8 +10071,7 @@ def _claims_by_number(conn: sqlite3.Connection, refs: Iterable[tuple]) -> dict[t
     for ref, who in refs:
         x = str(ref or "").strip()
         if x and (x, who) not in want:
-            words = () if CLAIM_ID_IN_TEXT.search(x.upper()) else tuple(
-                w.upper() for w in re.split(r"[^0-9A-Za-z]+", x) if len(w) >= 6 and w != x)
+            words = () if CLAIM_ID_IN_TEXT.search(x.upper()) else tuple(w for w in sorted(returned.words_of(x)) if w != x)
             want[(x, who)] = (x.upper(), words)
     if not want or not _has_table(conn, "claims") or "payer_claim_control_number" not in set(_cols(conn, "claims")):
         return out
@@ -10057,7 +10080,7 @@ def _claims_by_number(conn: sqlite3.Connection, refs: Iterable[tuple]) -> dict[t
     conn.execute("CREATE TEMP TABLE sc_pn (w TEXT PRIMARY KEY)")
     try:
         conn.executemany("INSERT OR IGNORE INTO temp.sc_pn VALUES (?)",
-                         sorted({(w,) for up, words in want.values() for w in (up,) + words}))
+                         sorted({(w,) for up, words in want.values() for x in (up,) + words for w in (x, returned.bare(x)) if w}))
         for number, pcn, who in conn.execute(
                 """SELECT UPPER(TRIM(c.payer_claim_control_number)), c.patient_control_number, COALESCE(t.payer_id, t.payer_name)
                    FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
@@ -10067,22 +10090,23 @@ def _claims_by_number(conn: sqlite3.Connection, refs: Iterable[tuple]) -> dict[t
     finally:
         conn.execute("DROP TABLE IF EXISTS temp.sc_pn")
     for (x, who), (up, words) in want.items():
-        if (up, who) in ids:
-            names = {next(iter(ids[(up, who)])) if len(ids[(up, who)]) == 1 else None}
-        else:
-            names = {next(iter(ids[(w, who)])) if len(ids[(w, who)]) == 1 else None for w in words if (w, who) in ids}
+        held = lambda w: ids.get((w, who))      # noqa: B023, E731  (called at once)
+        found = [ids[(up, who)]] if (up, who) in ids else returned.by_number(words or (up,), held)
+        names = {next(iter(x)) if len(x) == 1 else None for x in found}
         if len(names) == 1 and None not in names:
             out[(x, who)] = names.pop()
     return out
 
 
-def _plb_beyond(plb_b: int, reversed_b: int) -> int:
+def _plb_beyond(plb_b: int, reversed_b: int, forward: int = 0) -> int:
     """A claim's PLB takeback (_plb_by_bill) that its own lines do not already take back. A takeback is counted only beyond
     the claim's reversals (its lines paid below zero, which its 835 money already holds): a payer that reverses a claim and
     carries the balance forward recovers it later under the claim's id (as detection's ledger reads it), the same money
-    once. A takeback naming a corrected claim the reversal never touched takes from it whole. Money paid back (below zero)
-    is counted as it is."""
-    return max(0, plb_b - max(0, reversed_b)) if plb_b > 0 else plb_b
+    once. Only as far as the balance was carried under another number: one carried under the claim's own (`forward`: its FB entries
+    below zero) is in its entries' net already, so what the net still takes is taken from a payment made since (Medicare
+    approved the claim again and held the new payment back). A takeback naming a corrected claim the reversal never touched
+    takes from it whole. Money paid back (below zero) is counted as it is."""
+    return max(0, plb_b - max(0, reversed_b - forward)) if plb_b > 0 else plb_b
 
 
 def _ema_other_payers(facts: _Facts, keys_of: dict[str, list]) -> dict[tuple, list]:
@@ -10187,7 +10211,8 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
                     f"""SELECT bill, SUM(paid), SUM(CASE WHEN paid < 0 THEN -paid ELSE 0 END) FROM temp.sc_svc
                        WHERE st IN ('1','2','3','19','20','21','22') AND ((paid_on >= ? AND (paid_on <= ? OR paid < 0)){extra}){skip}
                        GROUP BY bill HAVING SUM(paid) > 100""", (lo, cut)):
-                if b and (int(net or 0) + recent_by_bill.get(b, 0) - _plb_beyond(sum((plb.get(b) or {}).values()), int(rev or 0))
+                its = list((plb.get(b) or {}).values())
+                if b and (int(net or 0) + recent_by_bill.get(b, 0) - _plb_beyond(sum(c for c, _f in its), int(rev or 0), sum(f for _c, f in its))
                           - (ema_by_bill.get(b, 0) - others_by_bill.get(b, 0))) > 100:
                     bills.add(b)
         finally:
@@ -10252,8 +10277,8 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
     for b, d in sorted(per.items()):
         # a takeback naming a claim counts beyond that claim's own reversals; one naming the bill (several of its claims)
         # beyond the bill's
-        taken = sum(_plb_beyond(cents, d["rev"] if named == b else d["rev_by"].get(named, 0))
-                    for named, cents in (plb.get(b) or {}).items())
+        taken = sum(_plb_beyond(cents, d["rev"] if named == b else d["rev_by"].get(named, 0), forward)
+                    for named, (cents, forward) in (plb.get(b) or {}).items())
         out += _place_bill(facts, idx, b, d, ema_by_bill, taken, others, keys_of.get(b) or [])
     return out
 
@@ -12900,6 +12925,57 @@ def _plans_own_prices(facts: _Facts, plans: _Plans, rates: dict, network: dict, 
 TAKEBACK_REPAID_SHARE = 0.95
 
 
+def _sent_back(conn: sqlite3.Connection) -> dict[str, tuple[list, list]]:
+    """The claims with an entry that sent money of theirs back, or carried a balance forward ({claim id: (its entries: (payer, reason,
+    day, cents, the cents that reached the practice), what its reversals took: (payer, day, line key, cents))}), for _left_by_entries."""
+    out: dict[str, tuple[list, list]] = defaultdict(lambda: ([], []))
+    for named, code, day, amt, name, payer_id, came in _claim_entries(conn):
+        out[named][0].append((_payer_key(name, payer_id), code, day, amt, came))
+    out = {claim: its for claim, its in out.items() if any(e[3] < 0 for e in its[0])}
+    for pcn, name, payer_id, day, lk, cents in conn.execute("SELECT pcn, payer, payer_id, paid_on, line_key, -paid FROM temp.sc_svc WHERE paid < 0") \
+            if out else ():
+        if str(pcn or "").upper() in out:
+            out[str(pcn).upper()][1].append((_payer_key(name, payer_id), str(day), lk, int(cents or 0)))
+    return out
+
+
+def _left_by_entries(sent: dict[str, tuple[list, list]], rows: list[tuple], day: str, cents: int, over: bool) -> int:
+    """Of `cents` a payer's reversal took of one service on `day` (`rows`: _cov_takebacks' rows of it), what that payer's own entries for
+    the claim leave with the practice (_sent_back): sent back since by an entry on a later check; or, once the line's window is over
+    (`over`), only carried forward to a later check and never taken, which is no loss (while it runs the takeback can still be
+    disputed). Services of a claim reversed on one day share it as detection does (detect._back_since_reversal): all of them, or the
+    one it is to the cent, never a guess."""
+    got = 0
+    for r in rows:
+        if r[2] >= 0 or r[1] != day or str(r[17] or "").upper() not in sent:
+            continue
+        entries, reversals = sent[str(r[17]).upper()]
+        who = _payer_key(r[3], r[6])
+        its = [e for e in entries if _same_payer(who, e[0])]
+        kept = -sum(e[3] for e in its)
+        since = sum(e[4] for e in its if e[2] > day)
+        money = kept if over and any(e[1] == "FB" and e[3] < 0 and e[2] >= day for e in its) else min(kept, since)
+        took = {lk: c for payer, on, lk, c in reversals if on == day and _same_payer(who, payer)}
+        if money <= 0:
+            continue
+        if money >= sum(took.values()):
+            got += -r[2]
+        elif len(took) == 1 or [lk for lk, c in took.items() if c == money] == [r[14]]:
+            got += money
+    return min(got, cents)
+
+
+def _returned_since(sent: dict[str, tuple[list, list]], rows: list[tuple]) -> int:
+    """What a payer sent back, by an entry on a later check, of the payment of one service it had reversed (`rows`: _Answers.rows of the
+    service). Counted from the newest reversal: what came between two takebacks was the payment the second one took."""
+    revs = [r for r in rows if r[2] < 0]
+    if not revs or not sent:
+        return 0
+    day = max(r[1] for r in revs)
+    its = [(*r[:17], r[19]) for r in revs if r[1] == day]
+    return _left_by_entries(sent, its, day, -sum(r[2] for r in its), False)
+
+
 def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
     """Takebacks (plan step 3c): a 2025+ service a payer paid and then took back (a reversal, claim status 22, or a line
     paid below zero), never paid again. Per service: what was taken (the takebacks' sum), the days of the first and the
@@ -13049,6 +13125,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
     # what EMA posted from payers off the 835 feed after each service's first takeback (_ema_paid_back): what stands of the
     # service's payments is read once, below, for the recode and for the rest of the rule
     back = _ema_paid_back(facts, {k: d["first"] for k, d in per.items() if d["taken"] >= 100 and k[0]})
+    sent = facts.sent_back()
     for (b, day), rows in days.items():
         for code in {r[0] for r in rows if r[2] < 0 and r[0] is not None}:
             d = per[(b, day, code)]
@@ -13196,6 +13273,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
                 facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
             continue
         cents = min(taken, worth - left - moved)
+        # what the claim's own entries leave with the practice of the money its reversals took is not lost: the payer sent it back by
+        # an entry on a later check, or carried it forward and no check took it (detect._back_since_reversal)
+        cents -= _left_by_entries(sent, d["rows"], d["day"], cents, bool(deadline) and deadline < facts.today)
         if cents <= 0:
             continue
         # taken_on: the newest takeback's day; paid_on: the day of the payment it took back, which a whole claim's denial
@@ -14273,10 +14353,11 @@ def _cov_fees(facts: _Facts, idx: dict) -> list[dict]:
     """Payment fees and the account of the payments' own adjustments (plan step 3c): every dollar of the 835s' PLB
     segments of 2025+ payments (remittances not superseded) in one named bucket: fees (AH, or CS, 72 or J1 whose reference
     names a fee, above $0), recouped (WO, FB or J1 that is not a fee, above $0: money taken from a whole payment), returned
-    (WO or FB below $0), interest (L6), claim adjustments (CS or 72 that is not a fee), and every other reason by its code
-    (said with its dollars, never silent). The entries naming one claim (_claim_named) are one net, as detection's ledger
+    (WO or FB below $0), interest (L6), claim adjustments (CS, 72 or C5 that is not a fee), and every other reason by its code
+    (said with its dollars, never silent). The entries of one claim (named by its claim id, _claim_named, or the payer's claim number,
+    _claims_by_number, or settled on it by the last analysis: returned.claims_of) are one net, as detection's ledger
     nets them (LEDGER_NET_PLB): recouped or returned when a WO, FB or J1 is among them (a recoupment its own adjustment
-    cancels took nothing), a claim adjustment when only CS or 72 are. The fees make one line per payer and month, keyed by both (never a service):
+    cancels took nothing), a claim adjustment when only CS, 72 or C5 are. The fees make one line per payer and month, keyed by both (never a service):
     money withheld by a payment vendor, beside the money on the table and never in it (recoverable $0: the owner's
     decision is about future payments, the owner's choice 6), held by the owner's payment-fee item for that payer and
     month (FEE_SKIM, on the owner's line). The account is facts.plb, the summary's 'plb'. One scan of the PLB table."""
@@ -14287,18 +14368,27 @@ def _cov_fees(facts: _Facts, idx: dict) -> list[dict]:
     acct.update(other_by_reason={}, total_cents=0, n=0)
     fees: dict[tuple, int] = defaultdict(int)
     named: dict[str, list] = {}         # a claim's takeback entries, netted as detection's ledger nets them: [net, starts]
-    for payer, day, code, ref, amt in conn.execute(
-            """SELECT p.payer_name, COALESCE(p.payment_date, t.payment_date), p.reason_code, p.reference, COALESCE(p.amount_cents, 0)
-               FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
-               WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date) >= ?""", (SERVICE_FROM,)):
+    settled, less = returned.claims_of(conn), returned.less_than_said(conn)
+    entries = conn.execute(
+        """SELECT p.id, p.payer_name, COALESCE(p.payment_date, t.payment_date), p.reason_code, p.reference, COALESCE(p.amount_cents, 0),
+                  COALESCE(t.payer_id, t.payer_name)
+           FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
+           WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date) >= ?""", (SERVICE_FROM,)).fetchall()
+    numbered = _claims_by_number(conn, [(ref, who) for n, _payer, _day, code, ref, _amt, who in entries
+                                        if str(code or "").strip().upper() in LEDGER_NET_PLB and n not in settled and not _claim_named(ref)])
+    for n, payer, day, code, ref, amt, who in entries:
         code, amt = str(code or "").strip().upper(), int(amt or 0)
         fee_like = code == "AH" or (code in ("CS", "72", "J1") and "FEE" in str(ref or "").upper())
-        claim = _claim_named(ref) if code in LEDGER_NET_PLB and not fee_like and not (code == "J1" and amt < 0) else None
+        claim = (_claim_named(ref) or (settled.get(n) or "").upper() or numbered.get((str(ref or "").strip(), who))) \
+            if code in LEDGER_NET_PLB and not fee_like and not (code == "J1" and amt < 0) else None
         if claim:
             # a recoupment and the payer's own adjustment naming the same claim are one net (a recoupment its adjustment
-            # cancels took nothing): bucketed below, once per claim
+            # cancels took nothing): bucketed below, once per claim. A refund the practice sent is the payer's word that it
+            # arrived, a claim adjustment, never money the payer returned
+            own = less.get(n, (0, 0))[1]
             n = named.setdefault(claim, [0, False])
-            n[0] += amt
+            n[0] += amt + own
+            acct["adjustment_cents"] -= own
             n[1] = n[1] or code in LEDGER_TAKEBACK_PLB
             acct["total_cents"] += amt
             acct["n"] += 1
@@ -14312,7 +14402,7 @@ def _cov_fees(facts: _Facts, idx: dict) -> list[dict]:
             bucket = "returned"
         elif code == "L6":
             bucket = "interest"
-        elif code in ("CS", "72") and not fee_like:
+        elif code in ("CS", "72", "C5") and not fee_like:
             bucket = "adjustment"
         else:
             bucket = "other"
@@ -14324,7 +14414,7 @@ def _cov_fees(facts: _Facts, idx: dict) -> list[dict]:
         acct["total_cents"] += amt
         acct["n"] += 1
     for net, starts in named.values():
-        # with a WO, FB or J1 among them: taken back (above zero) or paid back (below it); CS or 72 alone: a claim adjustment
+        # with a WO, FB or J1 among them: taken back (above zero) or paid back (below it); CS, 72 or C5 alone: a claim adjustment
         acct["recouped_cents" if starts and net > 0 else "returned_cents" if starts else "adjustment_cents"] += net
     facts.plb = acct
     out = []

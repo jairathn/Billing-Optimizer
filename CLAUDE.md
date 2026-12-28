@@ -143,7 +143,8 @@ Analysis (rules only)
   (patient_days.py): in a surgery's own payment, in an earlier surgery's follow-up period, a patient seen within three years,
   a copy of another line. refused_day.py: what a refused procedure is worth beside the day's others. plan_price.py: a payment
   that looks short and is the plan's own price. unanswered.py: a claim no payer answered, where it stands and its step.
-  refunds.py: money paid beyond what was owed: whose it is, and who has to ask for it.
+  refunds.py: money paid beyond what was owed: whose it is, and who has to ask for it. returned.py: money an insurer gave
+  back by an entry of its own on a later check, whose it is, and a claim approved again whose payment never came.
   every_dollar.py: every dollar on the remittances in one named place, from the raw rows, and what nobody is working;
   every_dollar_report.py: what it found, kept run after run and shown. claim_verdicts.py: what each run decided on every claim
   no payer answered. missing_remits.py: remittances that never came.
@@ -153,7 +154,8 @@ Analysis (rules only)
   books). insurer_map_read.py, api_insurers.py and ask_insurers.py only read it. contracts.py, api_contracts.py: the
   practice's contracts, read from a file, and each payment held to them. insurer_names.py: its own names for plans. Contracts
   and names are a person's work: no analysis touches them. contract_questions.py: the owner's contract questions, one row
-  for each price list. ratebook.py: the averages by payer and code.
+  for each price list. ratebook.py: the averages by payer and code. token_drug.py: whether the practice bought a drug it
+  billed at a token charge, one question for the owner per drug and payer.
   codes.py, fees.py, pfs.py, mpfs.py, ascfs.py, ascrates.py: reference tables. alerts.py, insights.py, report.py: alerts, the
   home screen, the weekly summary. activity.py, calculator.py: the owner's provider and practice figures. results.py:
   the Results and ROI tab.

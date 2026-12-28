@@ -45,6 +45,8 @@ from . import unanswered
 from .archive_rules import WRONG_PAYER_CARCS as _ARCHIVE_WRONG_PAYER_CARCS
 from . import twin_lines        # a line refused as a copy of another line of its own claim
 from . import refunds
+from . import returned            # money an insurer gave back by an entry of its own
+from . import token_drug          # a drug billed at a token charge, and at its price elsewhere
 from .actions import OWNER_RULE_NOTE
 from .runtime import practice_date
 
@@ -82,13 +84,16 @@ CLAIM_SIGNALS = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")
 EMA_ONLY = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT", "REMIT_NOT_POSTED")
 INFO_ONLY = ("MIPS_ADJUSTMENT", "SEQUESTRATION")
 CONTRACT = ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE", "SECOND_RATE", "PROVIDER_RATE_GAP",
-            "EMA_DENIAL_AS_CONTRACTUAL", "G2211_DENIED", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED")
+            "EMA_DENIAL_AS_CONTRACTUAL", "G2211_DENIED", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED", "DRUG_TOKEN_CHARGE")
 # the contract items that stand for claims, each with its own filing window, dated by the last of them (detect._emit_pattern,
 # emit_provider_gaps): a routine-rate review and a clinician's rate gap. Their work is raising those claims with the payer,
 # so one nobody worked expires the day after its last claim's window closes, as the one-off underpayment of the same money
 # does (a month-by-month replay of real data kept them Work now for good; replay-fix-2a A1). The other contract questions
 # carry no claim window
 WINDOWED_CONTRACT = ("SECOND_RATE", "PROVIDER_RATE_GAP")
+# ... and the drug billed at a token charge (token_drug), whose claims are corrected, never raised with the payer: it expires with the last
+# of them, and its steps name its own windows
+CLAIMS_CONTRACT = WINDOWED_CONTRACT + ("DRUG_TOKEN_CHARGE",)
 # one request to the payer for many claims it priced alike, money it owes (not a contract question): its own work, a
 # repricing request, kept out of the bulk appeal like the contract items
 BATCH = ("OLD_FEE_SCHEDULE",)
@@ -263,7 +268,7 @@ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, NOTHING_SENT
 # is in ROUTE_BLOCKS, so a run gives each such item an appeal_block and no bulk appeal takes it (the review of 11 Dec 2026:
 # hindsight's two kept their signal's appeal route and went out in bulk)
 CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
-              "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
+              "payment_never_arrived", returned.NOT_PAID, "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE,
               # the second payer has answered and paid this line nothing (remitwatch.second_payer): its answer is what to work
               "second_answered_zero", "second_left_this_line")
@@ -1062,11 +1067,16 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     # payment's standing is read as detection's paid_cover reads it (settled._paid_standing). None where no detection run
     # of this build made the table: the states' own pairing reads it then
     rev_l: dict[str, int] | None = None
+    back_l: dict[str, str] = {}         # a payment reversed, whose money the payer sent back since: the day it came
     if _table(conn, "ledger_reversed"):
         rev_l = {}
+        back = "back_cents, back_on" if "back_cents" in _cols(conn, "ledger_reversed") else "NULL, NULL"
         for part in _chunks(lkeys):
-            rev_l.update((r[0], int(r[1] or 0)) for r in conn.execute(
-                f"SELECT line_key, reversed_cents FROM ledger_reversed WHERE line_key IN ({','.join('?' * len(part))})", part))
+            for lk, cents, came, on in conn.execute(
+                    f"SELECT line_key, reversed_cents, {back} FROM ledger_reversed WHERE line_key IN ({','.join('?' * len(part))})", part):
+                rev_l[lk] = max(0, int(cents or 0) - int(came or 0))
+                if came:
+                    back_l[lk] = on
     if has_adj and (lkeys or ckeys):
         _temp(conn, "st_lk", ["k TEXT PRIMARY KEY"], [(k,) for k in lkeys])
         _temp(conn, "st_ck", ["k TEXT PRIMARY KEY"], [(k,) for k in ckeys])
@@ -1087,7 +1097,9 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
     if _table(conn, "plb") and "reference" in _cols(conn, "plb"):
         pcns = sorted({r[2] for rs in rows_by_bill.values() for r in rs if r[2]})
         # a payer's own claim number that names one claim of a bill: a recoupment written 'WO:<that number>' names that claim
-        # (the ledger reads it so: detect._plb_names; fx-ledger-r2-9)
+        # (the ledger reads it so: detect._plb_names; fx-ledger-r2-9), also with the two digits Medicare writes before it. An
+        # entry that gave money back and names no claim is the claim's the last analysis settled it on (returned.claims_of)
+        settled, less = returned.claims_of(conn), returned.less_than_said(conn)
         by_number: dict[str, set] = {}
         for rs in rows_by_bill.values():
             for r in rs:
@@ -1100,20 +1112,26 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
             # claims above leave it out the same way; review A1)
             plb_sup = ("""AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.transaction_key = p.transaction_key
                                              AND COALESCE(t.superseded, 0) <> 0)""" if "superseded" in tcols else "")
-            for ref, rc, amt, paid_on, payer, tr, ptk in conn.execute(
-                    f"""SELECT p.reference, p.reason_code, p.amount_cents, p.payment_date, p.payer_name, p.trace_number, p.transaction_key
-                       FROM plb p WHERE p.reference IS NOT NULL AND p.reason_code IN ('WO','FB','72','J1','L6','CS') {plb_sup}"""):
+            ours = set(pcns)
+            one = lambda w: next(iter(by_number[w])) if len(by_number.get(w, ())) == 1 else None        # noqa: E731
+            for pid, ref, rc, amt, paid_on, payer, tr, ptk in conn.execute(
+                    f"""SELECT p.id, p.reference, p.reason_code, p.amount_cents, p.payment_date, p.payer_name, p.trace_number, p.transaction_key
+                       FROM plb p WHERE p.reference IS NOT NULL AND p.reason_code IN ('WO','FB','72','J1','L6','CS','C5') {plb_sup}"""):
                 text = str(ref or "").upper()
                 # the claim id in any letter case (the longest that fits: C1 is no match for C17), else the payer's number
                 hit = next((x for u, x in upper if u in text), None) if text else None
                 if not hit and text:
-                    words = {w for w in re.split(r"[^0-9A-Z]+", text) if len(w) >= 6}
-                    found = {x for w in words for x in by_number.get(w, ()) if len(by_number[w]) == 1}
+                    found = set(returned.by_number(returned.words_of(text), one))
                     hit = next(iter(found)) if len(found) == 1 else None
+                own = not hit and settled.get(pid) in ours
+                hit = settled[pid] if own else hit
                 if hit:
-                    # 'tk' and 'trace': the check that carries it, kept only to pair it with a reversal on that check (never shown)
+                    # 'tk' and 'trace': the check that carries it, kept only to pair it with a reversal on that check (never shown);
+                    # 'came' and 'booked': an entry that brought less than it says (returned.less_than_said)
                     plb_by_bill.setdefault(bill_of(hit), []).append({"reason": rc, "cents": amt or 0, "date": paid_on, "payer": payer,
-                                                                      "check_tail": tail(tr), "claim_id": hit, "tk": ptk, "trace": tr})
+                                                                      "check_tail": tail(tr), "claim_id": hit, "tk": ptk, "trace": tr,
+                                                                      **({"settled": True} if own else {}),
+                                                                      **(dict(zip(("came", "booked"), less[pid])) if pid in less else {})})
             _drop(conn, "st_pc")
     for b, fs in want.items():
         recs = []
@@ -1132,6 +1150,9 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
                          "adj": adj_l.get(r[15], []) if r[15] else [], "rmk": rmk_l.get(r[15], []) if r[15] else [],
                          "cadj": adj_c.get(r[1], []), "crmk": rmk_c.get(r[1], [])})
         _pair_reversals(recs)
+        for x in recs:
+            if x["line_key"] in back_l:         # its money came back: the payment stands again
+                x["reversed_by"], x["back_on"] = None, back_l[x["line_key"]]
         for f in fs:
             keys = set(_service_keys(f))
             codes = {c for _s, c in keys}
@@ -3420,6 +3441,8 @@ def _last_payer_activity(fx: dict, before: str | None = None) -> str | None:
 def _deadline(f: dict) -> tuple[str | None, str | None]:
     """The item's last date to act and its basis: the deadline it carries, else the payer's appeal window from its
     remittance (an item with no deadline of its own, such as a non-covered denial), else the first-filing limit."""
+    if returned.approved_of(f):
+        return None, None       # approved again: its payment is to come, so nothing is left to dispute by a day
     if f.get("appeal_deadline"):
         return f["appeal_deadline"], f.get("deadline_basis") or "the item's deadline"
     from .codes import appeal_rule, filing_rule, rule_at, rule_facts, window_end
@@ -4177,21 +4200,21 @@ def _threshold(f: dict) -> int:
 # balance carried forward or recovered (FB) and Medicare's non-reimbursable withholding (J1); an adjustment (CS) or an
 # authorized return (72) naming the claim nets with them, and never starts a takeback alone.
 TAKEBACK_REASONS = ("WO", "FB", "J1")
-TAKEBACK_NETS = ("WO", "FB", "J1", "CS", "72")
+TAKEBACK_NETS = ("WO", "FB", "J1", "CS", "72", "C5")
 
 
 def taken_back_since(fx: dict, since: Any) -> bool:
     """A recoupment the 835s name for one of the bill's claims still takes money after `since`: the claim's WO, FB, J1,
-    CS and 72 entries net to more than nothing and one of them, a WO, FB or J1 taking money, is dated on or after
+    CS, 72 and C5 entries net to more than nothing and one of them, a WO, FB or J1 taking money, is dated on or after
     `since` (the ledger nets a claim's entries the same way: a balance carried forward and recovered later is no
-    takeback). A payment made before it may not stand (money-8: a WO, an FB or a J1 alike)."""
+    takeback; a refund the practice sent, booked against that balance, gives nothing back). A payment made before it may not stand (money-8: a WO, an FB or a J1 alike)."""
     since = str(since or "")[:10]
     per: dict[str, list] = {}
     for q in fx["r835"].get("plb") or []:
         if q.get("reason") in TAKEBACK_NETS:
             per.setdefault(q.get("claim_id") or "", []).append(q)
     for qs in per.values():
-        if sum(q.get("cents") or 0 for q in qs) > 0 and any(
+        if sum((q.get("cents") or 0) + (q.get("booked") or 0) for q in qs) > 0 and any(
                 q["reason"] in TAKEBACK_REASONS and (q.get("cents") or 0) > 0 and str(q.get("date") or "")[:10] >= since for q in qs):
             return True
     return False
@@ -4452,11 +4475,19 @@ def _refused_beside(fx: dict, tot: dict) -> bool:
     return tot["charges"] == whole and refused > 0 and refused >= (f.get("shortfall_cents") or 0)
 
 
+def _first_cents(fx: dict) -> int:
+    """What a dose's first claim, at a token charge, was billed at, where the item is the refusal of its claim at the drug's price
+    (token_drug.corrected): money up to that is no payment of this one. 0 for any other item."""
+    lines = set(_ev(fx["item"]).get("token_dose_lines") or ())
+    return sum(x["charge"] or 0 for x in fx["r835"]["rows"] if x.get("line_key") in lines) if lines else 0
+
+
 def paid_before_open(fx: dict) -> bool:
     """Whether 'EMA shows the line paid before this denial' is still a person's question: yes, unless the remittances say that
     the money was no payment of this denial (ema_money: taken back since, the code's other line's, on the wrong line, another
-    payer's part)."""
-    if (fx.get("outcome") or {}).get("outcome") != "paid_before" or _refused_beside(fx, _ema_line_totals(fx)):
+    payer's part; or the cents of a dose's first claim, _first_cents)."""
+    o = fx.get("outcome") or {}
+    if o.get("outcome") != "paid_before" or _refused_beside(fx, _ema_line_totals(fx)) or 0 < (o.get("paid_before") or 0) <= _first_cents(fx):
         return False
     got = ema_money(fx)
     return not got or any(m["kind"] in ("unknown", "own") for m in got)
@@ -4870,7 +4901,10 @@ def paid_proof(fx: dict) -> dict | None:
                            + ("" if p.get("in_835") else ", no 835") + ")" if p else "") + ", and the line settled"}
     # paid before this denial, by another plan or the same one (a duplicate, or the denial of a replacement claim)
     if cat in ("denial", "bundling") and not (f.get("paid_cents") or 0):
-        before = [x for x in stand if (x["date"] or "") < mine and (x["paid"] or 0) > 0 and (once or (lcns and x.get("lcn") in lcns))]
+        # (the cents paid on a dose's first claim, at the token charge, are no payment of the claim at its price: token_drug.corrected)
+        cents_only = set(_ev(f).get("token_dose_lines") or ())
+        before = [x for x in stand if (x["date"] or "") < mine and (x["paid"] or 0) > 0 and (once or (lcns and x.get("lcn") in lcns))
+                  and x.get("line_key") not in cents_only]
         carc = str(f.get("carc") or "")
         # a duplicate denial restating a payment EMA posted before it: the payer split the paid line into its payment and
         # its adjustments, each marked previously paid (B13 with PR-3, CO-45 and CO-253 lines adding up to the charge), C07
@@ -4935,6 +4969,12 @@ def paid_proof(fx: dict) -> dict | None:
             # (never for a second payer's denial of the share the first payer left, DN7: what it had paid of the share by then is
             # under half of it, and the item is sized at what that payment left)
             if twin and settled and (x["paid"] or 0) >= thr and not takeback and not isinstance(share, dict):
+                if x.get("back_on"):
+                    return {"rule": "paid_before_same_payer", "cents": x["paid"], "date": x["date"], "payer": x["payer"],
+                            "check_tail": x["check_tail"], "source": "835", "watch": True,
+                            "text": f"Already paid: {usd(x['paid'])} by {x['payer']} on {day(x['date'])} (check ending {x['check_tail']}). The payer "
+                                    f"took that payment back with this refusal, and by {day(x['back_on'])} it had sent the money again: nothing "
+                                    "more is owed. Watch for a takeback"}
                 return {"rule": "paid_before_same_payer", "cents": x["paid"], "date": x["date"], "payer": x["payer"],
                         "check_tail": x["check_tail"], "source": "835", "watch": True,
                         "text": f"Already paid: {usd(x['paid'])} by {x['payer']} on {day(x['date'])} (check ending {x['check_tail']}), and the "
@@ -4956,6 +4996,7 @@ def paid_proof(fx: dict) -> dict | None:
                     named += t["rows"]
             posted_back = sum(-(p["cents"] or 0) for p in fx["ema"]["pays"] if (p["cents"] or 0) < 0)
             left = o["paid_before"] - max(0, gone - posted_back)
+            left -= min(left, _first_cents(fx))
             if gone and left > 0:
                 # the first payer's payment is gone, and what stands of EMA's money is the second payer's part beside it: that part
                 # never paid the service (ema_money)
@@ -8353,7 +8394,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         # bill is still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer,
         # which paid; the release review's states-2 for the Reopen)
         return "bill_secondary"
-    if rule in CALL_RULES:
+    if rule in CALL_RULES or (rule in returned.ASKED and returned.approved_of(f)):
         return "call"
     if rule in DECIDE_RULES:
         return "decide"
@@ -9033,7 +9074,13 @@ def _decide(fx: dict, today: str) -> dict:
             chk["state_basis"] = _fit(*(f"{lead}. {body}".rstrip(" .") + tail for lead in (base, f"Started by {who}", "Started")))
             chk["evidence"] = list(chk.get("evidence") or []) + started_rows
             return chk
-        return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""), started_rows)
+        # a takeback whose claim the payer approved again: what is asked is its payment, whoever started on it (returned.approved_state)
+        got = returned.approved_state(f, today, res, put, since=str(when or "")[:10])
+        if got:
+            return got
+        said = returned.missing(f)
+        return put("work_now", "person_started", _fit(*(f"{lead}. {said}" for lead in (base, f"Started by {who}", "Started"))) if said else
+                   base + (f".{conflict}" if conflict else ""), started_rows)
     if st == "in_progress":
         # Started by the run, not a person (detect.save's via_bill: the payer's answer to a claim a person was chasing starts
         # Started, a new matter). Nobody decided anything on this item: the automatic states decide it as if it were To do
@@ -9064,8 +9111,14 @@ def _decide(fx: dict, today: str) -> dict:
             if got:
                 return got
         work = "sent_claim" if (f.get("actionable") == "correct_and_resubmit") else "sent"
-        return _follow(res, fx, ev, anchor, work, f"Marked Sent by {who} on {day(anchor)}", today, deadline, confirmed=True,
-                       conflict=conflict, person=True, put=put)
+        got = _follow(res, fx, ev, anchor, work, f"Marked Sent by {who} on {day(anchor)}", today, deadline, confirmed=True,
+                      conflict=conflict, person=True, put=put)
+        said = returned.missing(f)
+        if said and got.get("rule") in ("work_waiting", "follow_up_due"):
+            # (approved again, and its payment asked for: nothing was appealed, and no day to appeal stands on it)
+            refunds.no_clock(got)
+            got["state_basis"] = _fit(f"{got['state_basis']}. {said}", got["state_basis"])
+        return got
     # ------------------------------------------------------------------ a person reopened what RemitWatch closed on its own
     # (needs_B 0a.2): the person's 'open' wins over the payment that closed it (detection passes it as rejected_payment,
     # or it is the same proof again); the item stays work now with that payment named, never done and never kept out as
@@ -9119,13 +9172,18 @@ def _decide(fx: dict, today: str) -> dict:
     act_by = (res["legal_deadline"] if deadline and today > str(deadline)[:10] and res["legal_deadline"]
               and res["legal_deadline"] >= today else None)
     if sig in CONTRACT:
-        if sig in WINDOWED_CONTRACT and past_all:
+        if sig in CLAIMS_CONTRACT and past_all:
             # every claim it stands for is past its window, and nobody worked it (a person's Started or Sent is decided
             # above): no claim of it can be raised any more
             return expired("Every claim it lists is past its filing window")
         res["appeal_block"] = "owner"
+        due = str(_ev(f).get("waits_until") or "") if sig == token_drug.SIGNAL else ""
+        if due >= today:
+            # every claim of the question went out again at the drug's price: nothing to ask before the payer's answer is due
+            return put("waiting", token_drug.WAITING, f"Its claims went out again at the drug's price. The answer of {grp or 'the payer'} is expected by "
+                       f"{day(due)}; without one on file by then it comes back", follow=due)
         return put("work_now", "owner_decision", "A contract or billing-policy question for the owner, not a claim to appeal"
-                   + (f"; {_act_by_words(deadline, act_by)}" if act_by and sig in WINDOWED_CONTRACT else ""))
+                   + (f"; {_act_by_words(deadline, act_by)}" if act_by and sig in CLAIMS_CONTRACT else ""))
     if sig in BATCH:
         if past_all:
             return expired()
@@ -9188,6 +9246,14 @@ def _decide(fx: dict, today: str) -> dict:
                                           deadline=takeback_limit(f, None, today, deadline))
             if got:
                 return got
+            # an entry of the payer's that gave money back and names no claim: it can be this one's, and the item says so
+            said = returned.maybe_words(f)
+            if said:
+                noted[:] = [said, []]
+            # the claim was approved again and the money has not come: wait for it, then ask for it. Nothing is left to dispute
+            got = returned.approved_state(f, today, res, put) or (returned.never_taken_state(f, res, put) if past_all else None)
+            if got:
+                return got
             if _ev(f).get("second_payer"):
                 # a second payer's share taken back in full (F1's money-2; routed to F5): the coinsurance it had paid is the
                 # patient's again unless the takeback is disputed, and no payer's window closes a patient's share (as decision
@@ -9233,7 +9299,7 @@ def _decide(fx: dict, today: str) -> dict:
             if part:
                 # (the payer still pays the rest, so there is no other payer to bill)
                 return put("work_now", "fees", part + (can or ": find out why, then dispute it if the cut is wrong"))
-            lead = f"Paid, then taken back by {grp or 'the payer'} on {day(tb['date'])}"
+            lead = f"Paid, then taken back by {grp or 'the payer'} on {day(tb['date'])}" + returned.part_words(f)
             return put("work_now", "fees", lead + (f"{can}, or bill the right payer" if can else
                                                    ": find out why, then dispute or bill the right payer"))
         return put("work_now", "fees", "A takeback to match to the payer's overpayment letter, and to dispute if it was not owed"
@@ -10692,6 +10758,15 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         # the payer answered the work already done: its answer is worked from the item's panel (a second level, the new
         # reason), never sent again as a first-level appeal in bulk
         res["appeal_block"] = "answered"
+        held = returned.followed(fx, a)
+        if held:
+            own = returned.approved_state(f, today, res, put)
+            if own:
+                return own                      # this is the item of that very payment: it asks for the money itself
+            res["proof"] = None                 # (no money came with the approval: nothing here says "Paid")
+            said = f"the payer approved it on {day(a['date'])} and holds {usd(held['taken'])} of the payment back"
+            return put("done", returned.FOLLOWED, f"{text}; {said}: that money is followed on its own item (money taken back), nothing is left to do here", rows + [
+                {"source": a["source"], "kind": "answer", "date": a["date"], "text": f"answer of {day(a['date'])}: {said}"}])
         what = (f"paid {usd(a['paid'])}" if a["paid"] > 0 else
                 ("reversed its answer" if a.get("status") == "22" else
                  ("answered " + (", ".join(a["codes"]) if a["codes"] else "with $0.00"))))

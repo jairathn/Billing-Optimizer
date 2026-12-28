@@ -627,6 +627,92 @@ def test_a_share_a_second_insurer_on_file_was_never_asked_for_is_a_gap(store):
     assert a["gap"] == [] and a["open"][("share_unasked", "work_now")][:2] == (1, 3000)
 
 
+@pytest.mark.parametrize("took", ["an entry", "a reversal"])
+@pytest.mark.parametrize("no_835, want", [
+    (0, {"taken_back": 8000}),                                       # EMA shows the payment the insurer took back, and not that it went
+    (None, {"an entry": {"taken_back": 8000}, "a reversal": {"paid_on_paper": 8000}}),      # EMA's side does not say on which check
+    (8000, {"paid_on_paper": 8000}),                                 # paid again by a check of another insurer, on paper
+    (3000, {"paid_on_paper": 3000, "taken_back": 5000})])
+def test_a_payment_taken_back_is_not_paid_because_ema_still_shows_it(store, took, no_835, want):
+    """EMA posts what a remittance says of its claims, not always the entry or the reversal that took the money. "Paid by an insurer with no
+    remittance on file" is only what stands on a check no remittance here explains."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])), claim(C2, ln("11102", 30000, 9000, [("CO", "45", 21000)])))
+    if took == "an entry":
+        remit(store, claim(F.claim_id(9), ln(paid=8000, adj=[("CO", "45", 12000)])), on="2026-03-01", plb=[("WO", C1, 8000)])
+    else:
+        remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"), on="2026-03-01")
+    ema(store, 1, ins_paid=8000, balance=0)
+    ema(store, 1, "11102", charges=30000, ins_paid=9000, balance=0)
+    store.conn.execute("UPDATE ema_lines SET ins_paid_no835 = ? WHERE cpt = '99213'", (no_835,))
+    store.conn.commit()
+    got = places(look(store))
+    want = want.get(took, want) if no_835 is None else want
+    assert {k: got.get(k, 0) for k in ("taken_back", "paid_on_paper")} == {"taken_back": 0, "paid_on_paper": 0, **want}, got
+
+
+@pytest.mark.parametrize("no_835, want", [(0, {"refused": 20000}), (3000, {"refused": 17000, "paid_on_paper": 3000}), (None, {"refused": 12000, "paid_on_paper": 8000})])
+def test_a_payment_reversed_and_then_refused_is_a_refusal_though_ema_still_shows_it(store, no_835, want):
+    """The insurer reversed its payment and refused the service on the same remittance. EMA still shows the payment, on a check whose remittance
+    is on file: the refusal is the whole charge, and nothing of it is money of an insurer on paper."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 12000)])))
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -12000)]), st="22"), claim(C1, ln(adj=[("CO", "50", 20000)])), on="2026-04-01")
+    ema(store, 1, ins_paid=8000, balance=0)
+    store.conn.execute("UPDATE ema_lines SET ins_paid_no835 = ?", (no_835,))
+    store.conn.commit()
+    assert places(look(store)) == want
+
+
+@pytest.mark.parametrize("second", ["stands", "answered again"])
+def test_a_service_the_first_insurer_refused_since_is_no_money_of_another_insurer(store, second):
+    """The first insurer paid, the second one paid the share, and the first took its payment back and refused the service. The second one's answer
+    still says that another insurer paid the rest: that insurer's own word on file is a refusal, and a refusal has somebody to work it."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 10000), ("PR", "2", 2000)]), st="19"), on="2026-02-01")
+    remit(store, claim(C1, ln(paid=2000, adj=[("OA", "23", 18000)]), st="2"), on="2026-02-10", payer=SECOND)
+    remit(store, claim(C1, ln(charge=-20000, paid=-8000, adj=[("CO", "45", -10000), ("PR", "2", -2000)]), st="22"),
+          claim(C1, ln(adj=[("CO", "50", 20000)]), st="19"), on="2026-04-01")
+    if second == "answered again":
+        remit(store, claim(C1, ln(charge=-20000, paid=-2000, adj=[("OA", "23", -18000)]), st="22"),
+              claim(C1, ln(adj=[("OA", "23", 20000)])), on="2026-04-10", payer=SECOND)
+    a = look(store)
+    kept = 2000 if second == "stands" else 0
+    assert places(a) == {**({"paid_ema_silent": kept} if kept else {}), "refused": 20000 - kept}
+    group, = {g["payer_group"] for g in a["gap"]}
+    assert gap(a) == [("refused", "CO-50", 20000 - kept)] and "supplement" not in group.lower(), group
+
+
+@pytest.mark.parametrize("first", ["allowed", "not on file", "called it a copy"])
+def test_what_another_insurer_paid_or_cut_stays_so_where_it_did_not_refuse(store, first):
+    if first != "not on file":
+        remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 10000), ("PR", "2", 2000)]) if first == "allowed" else ln(adj=[("OA", "18", 20000)]),
+                           st="19"), on="2026-02-01")
+    remit(store, claim(C1, ln(adj=[("OA", "23", 20000)])), on="2026-02-10", payer=SECOND)
+    got = places(look(store))
+    assert "refused" not in got
+    assert got == ({"other_insurer": 20000} if first != "allowed" else {"paid_ema_silent": 8000, "price": 10000, "share_unknown": 2000}), got
+
+
+def test_an_insurer_that_allowed_part_and_refused_part_paid_or_cut_the_rest(store):
+    """The first insurer paid $80.00, cut $50.00 by its price and refused $50.00 (CO-96). The next one says that $100.00 is another insurer's:
+    that is what the first one paid and cut, not a refusal somebody has to work."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 5000), ("CO", "96", 5000), ("PR", "2", 2000)])), on="2026-02-01")
+    remit(store, claim(C1, ln(paid=1000, adj=[("OA", "23", 10000), ("CO", "45", 8000), ("PR", "2", 1000)])), on="2026-02-10", payer=SECOND)
+    a = look(store)
+    assert "refused" not in places(a) and a["gap"] == [], places(a)
+
+
+def test_a_payment_reversed_and_made_again_with_its_recovery_put_off_is_paid_once(store):
+    """The insurer paid $80.00, and reversed and paid it again twice, each time on one remittance. It put the recovery off each time by an
+    entry below zero, and took the last reversal at once. The service was paid $80.00, and the patient paid the $30.00 left to them: the
+    entries are no payment of their own."""
+    paid = ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])
+    back = ln(charge=-20000, paid=-8000, adj=[("CO", "45", -9000), ("PR", "1", -3000)])
+    remit(store, claim(C1, paid))
+    for on, plb in (("2026-03-19", [("WO", C1, -8000)]), ("2026-08-02", [("WO", C1, -8000)]), ("2026-12-19", [])):
+        remit(store, claim(C1, back, st="22"), claim(C1, paid), on=on, plb=plb)
+    ema(store, 1, ins_paid=8000, pat=3000)
+    assert places(look(store)) == {"paid_posted": 8000, "price": 9000, "patient_paid": 3000}
+
+
 def paper(store, n, code="99213", *, role="secondary", paid=0, svc="2026-01-05"):
     """An insurer's answer EMA posted on a claim line, whatever the remittances here hold."""
     store.conn.execute("INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, payer_group, role, ins_paid) "

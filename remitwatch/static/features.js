@@ -303,7 +303,7 @@ function drawerExtras(f, r){
     return `<div class="note"><b>EMA shows this line paid.</b> ${money2(e.paid_cents)} from insurance${e.date?' on '+esc(e.date):''} (${esc(e.source||'EMA')}), but no remittance in the files shows that payment. Check the payment in EMA; if it is real, mark it Paid. If the remittance for it is missing, put it in the Dropbox folder.</div>`;
   };
   const facts = [['Billed code', f.billed_code], ['Billed → paid', f.code_pair], ['Plan on the remit', f.plan], ['Place of service', f.pos_class], ['Location', f.location], ['Diagnosis', f.diagnosis],
-    ['Modifier', f.modifier_class], ['Paid', f.recovered_cents!=null ? money2(f.recovered_cents)+' on '+(f.recovered_date||'') : null], ['Appealed', f.appealed_at ? (typeof practiceDate === 'function' ? practiceDate(f.appealed_at) : String(f.appealed_at).slice(0,10)) : null]].filter(x=>x[1]!=null && x[1]!=='');
+    ['Modifier', f.modifier_class], ['Paid', f.recovered_cents==null ? null : !f.recovered_cents && (f.evidence||{}).recovery_counted_elsewhere ? 'counted on another item of this service' : money2(f.recovered_cents)+' on '+(f.recovered_date||'')], ['Appealed', f.appealed_at ? (typeof practiceDate === 'function' ? practiceDate(f.appealed_at) : String(f.appealed_at).slice(0,10)) : null]].filter(x=>x[1]!=null && x[1]!=='');
   const ev = f.evidence || {};
   const why = f.signal==='SECOND_RATE' && ev.note ? `<div class="note"><b>Likely reason.</b> ${esc(ev.note)}</div>` : '';
   // today as the lists count it (siteDay: the practice's day, from the brief), else the reader's own: a window open until
@@ -329,8 +329,14 @@ function drawerExtras(f, r){
     : ev.ema_shows_paid ? emaPaidNote(ev.ema_shows_paid) : '';
   // a claim's File by: its last day as a one-off item of it shows it, naming the payer's own last day once our date has passed
   const fileBy = (by, due) => `<td class="${by && by < today ? 'muted' : ''}">${by ? esc(by) + (by < today ? ' (passed)' : by !== due ? " (the payer's own last day)" : '') : '<span class="muted">unknown</span>'}</td>`;
-  const claims = f.signal==='SECOND_RATE' && (ev.claims||[]).length ? `<h3 class="small">Claims paid at this amount${ev.lines > ev.claims.length ? ' (first '+ev.claims.length+' of '+ev.lines+')' : ''}</h3>
-    <table class="small"><thead><tr><th>EMA claim ID</th><th>Date of service</th><th class="num">Allowed</th><th>File by</th></tr></thead><tbody>${ev.claims.map(c=>`<tr><td>${c[0] ? `<a href="#" class="claim-link" data-claim="${esc(c[0])}" title="Every remittance for this claim">${esc(c[0])}</a>` : ''}</td><td>${esc(c[1])}</td><td class="num">${money2(c[2])}</td>${fileBy(lastOf(c[3], c[4]), c[3])}</tr>`).join('')}</tbody></table>` : '';
+  // the claims of a routine lower rate, or of a drug billed at a token charge (token_drug.py): what each would add at the drug's price
+  const drug = f.signal==='DRUG_TOKEN_CHARGE', claimsOf = drug ? ev.open : ev.lines;
+  // once every last day has passed the claims stay listed, with their days, and nothing can be corrected on them
+  const canStill = f.work_state !== 'expired' && (ev.claims||[]).some(c => !lastOf(c[3], c[4]) || lastOf(c[3], c[4]) >= today);
+  const went = drug ? Object.fromEntries((ev.sent||[]).map(x => [x[0] + ' ' + x[1], x[2]])) : {};      // sent again at the price, and the day
+  const claims = (drug || f.signal==='SECOND_RATE') && (ev.claims||[]).length ? `<h3 class="small">${!drug ? 'Claims paid at this amount' : canStill ? 'Claims that can still be corrected' : 'Claims past their last day to correct'}${claimsOf > ev.claims.length ? ' (first '+ev.claims.length+' of '+claimsOf+')' : ''}</h3>
+    ${drug && ev.price_claim ? `<div class="small">The price is ${ev.price_same_size === false ? 'reckoned, by the units given, from ' : ''}what claim <a href="#" class="claim-link" data-claim="${esc(ev.price_claim)}" title="Every remittance for this claim">${esc(ev.price_claim)}</a> of ${esc(ev.price_day)} was paid${ev.price_same_size === false ? ', and comes to ' : ': '}${money2(ev.price_first_cents)} by the insurer${ev.price_second_cents ? ' and '+money2(ev.price_second_cents)+' by the second payer' : ''}.</div>` : ''}
+    <table class="small"><thead><tr><th>EMA claim ID</th><th>Date of service</th><th class="num">${drug ? 'Would add' : 'Allowed'}</th><th>${drug ? 'Correct by' : 'File by'}</th></tr></thead><tbody>${ev.claims.map(c=>`<tr><td>${c[0] ? `<a href="#" class="claim-link" data-claim="${esc(c[0])}" title="Every remittance for this claim">${esc(c[0])}</a>` : ''}${went[c[0] + ' ' + c[1]] ? `<div class="muted">sent again at the price on ${esc(went[c[0] + ' ' + c[1]])}</div>` : ''}</td><td>${esc(c[1])}</td><td class="num">${money2(c[2])}</td>${fileBy(lastOf(c[3], c[4]), c[3])}</tr>`).join('')}</tbody></table>` : '';
   // what bears on the next step stays in view; the facts and the note builder go in the drawer's folds
   const openWindow = !f.appeal_deadline || f.appeal_deadline >= today;
   // the same rule as Today's step and the list it opens: a filing date on file that has not passed
