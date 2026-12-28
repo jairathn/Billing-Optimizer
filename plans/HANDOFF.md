@@ -5,13 +5,12 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 2026-12-11, 16:30 UTC (the "Now" block: paused on the owner's word at a stopping point, two releases planned,
-nothing released; the 9 Dec 02:00 block below is the handoff of what is live and what waits on the owner).
+Last updated: 28 Dec 2026, 21:00 UTC (the "Now" block: rules 2.21, money Medicare gives back, drugs billed at a token charge, claims kept while EMA's reports are old).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
-Since 9 Dec one session at a time works on `claude/serene-rubin-kr4sui` (the Now block): fetch it, and push to it with
-`git push origin <your branch>:claude/serene-rubin-kr4sui` once the checks of the progress file's step 2a pass
+Since 15 Dec one session at a time works on `claude/epic-davinci-imb6tj` (the Now block), which holds everything
+`claude/serene-rubin-kr4sui` held: fetch it, and push to it once the checks of the progress file's step 2a pass
 (`plans/progress/money-gaps.md`). It runs on the personal cloud environment `Billing-Optimizer`, which the owner picks
 when starting the session (its step 1 says why a running session cannot move there). The two branch names below are
 history.
@@ -33,52 +32,1044 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (17 Dec 2026, 18:00 UTC, session on `claude/epic-davinci-imb6tj`): release 2 is being redone after a loss; save first
+### Now (28 Dec 2026, 21:00 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.21
 
-**Start here.** Release 1 is still what main and both sites run (09a34ee1). The session of 16 and 17 Dec worked on
-release 2 for two days without pushing and lost all of it when the session moved to a new container. The owner: "That work
-loss is unacceptable." The owner chose to redo it from the 15 Dec save, which is under way on `claude/epic-davinci-imb6tj`.
-**Rule for every session that builds in worktrees: start plans/progress/money-gaps/wip/autosave.sh in the first hour.** It
-saves every worktree and the runs' journals every 15 minutes and pushes after the privacy checks. How to start it, how to
-restore in a new container, and where the redo stands: plans/progress/money-gaps.md, "Resume here, 17 Dec". The block
-below (15 Dec) still holds for everything else.
+**Start here.** The second part of the update of 28 December: money Medicare gives back, drugs billed at a token charge, and claims that stay on the list when EMA's reports are old. The four
+reviewers' 39 findings on it are answered, each with a test (`tests/test_rv_*.py`). DETECT_RULES is 2.21 and every_dollar.VERSION 3, so the first analysis after the release reads every claim
+again (about 10 minutes). Live since 28 Dec, 21:25 UTC (main aad2fd71); /api/health says which
+commit the server runs. Nothing is half done: what waits on the practice is in the staff's emails of 28 December, and what is known and left is named below.
 
-### Now (15 Dec 2026, 04:40 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is live; release 2 stopped at a clean point for the usage limit
+- **Money Medicare gave back by an entry of its own** (`returned.py`; `detect.py`: `_build_ledger`, `_settle_returns`, `_held_money`). Medicare takes a payment back, approves the claim again on a
+  remittance of $0 that holds the new payment back (J1), and sends the money by an entry on another check: a recovery below zero under the claim's new number, or "72" and "C5", which name no
+  claim. RemitWatch read none of it, so items asked for money that had come back. Each entry is matched to one withholding, to the cent, and only where nothing else is possible. An approval
+  whose money has not come waits 30 days and is then a call (`approved_no_payment_yet`, `approved_not_paid`), never a dispute. Each service of the claim is followed by its own approval, the money
+  counts once, on the refused claim where there is one (a second insurer's share, paid on a check of its own, beside it), and the closed refusal says on which check it came.
+- **A refused claim sent back and answered line by line** (`once.py`: `_newer_answer_once`; `detect.py`: `run_claim_rules`). About 150 of the 1,918 claims refused as a whole since 2025 were answered
+  that way, a service refused again. While a biller works the claim's item, the service's new item waits under it, so the money is on the list once.
+- **A drug billed at a token charge** (`token_drug.py`). A cent a unit is right for a drug the practice did not buy, and nothing is refused, so no list showed it. Where the same drug also
+  went out at its price and was paid, the owner is asked once per drug and payer, with every claim that can still be corrected and its last day.
+- **EMA's last word stands while its reports are old** (`detect.py`: `last_word`, `_as_sent`; `ema_checks.py`; `unanswered.py`). The checks of EMA's reports skipped claims whose report had grown
+  old, and the items left without a reason. Such a claim keeps its item and says the word and its day. A claim sent again since is dated by that send.
+- **One plan, one name** (`unanswered.sent_to`). A second claim to UnitedHealthcare's Medicaid plan was read as Indiana Medicaid's own, with its filing limit.
+- **The every-dollar check** counts a service the insurer refused under the refusal, not under another insurer's payment.
+- **Smaller.** One claim shows once where EMA holds two bills of it; the self-check writes one history line per item it keeps; eleven payments with no
+  clear usual price leave with that reason (`no_clear_usual_price`).
 
-**Start here.** Release 1 is on main (09a34ee1, the block below) and both sites run it (the server's /api/health
-showed 09a34ee; GitHub showed Vercel's deployment a success; the owner checks the Vercel site's /api/health). Release 2
-started at 00:05 UTC on 15 Dec and was stopped at 04:24 UTC on the owner's word: "At 93% usage, you need to get to a
-good stopping point, and prep your handoff for the next Claude to take over. Any judges verdicts and machine state
-needs to be output for download." The seven-day usage window was at 90% at 04:10 UTC and resets on 20 Dec at 11:00
-UTC; two agents at a time used about 1 point every 25 to 30 minutes.
+**Known and left, each rare or absent on the practice's data:** money returned by a "72" with no approval on file, then withheld a second time, shows in the every-dollar check and on no item; the
+practice's own refund beside a withholding whose reversal is not on file still counts as a standing payment; about 250 finished items name a check of $0.00 without saying why it was $0.00 (most
+were netted against another claim); each of the 69 payments Medicare held back is accounted for (it came, it was never missing, or it is one of the four calls below). The every-dollar check also shows 32 services of Humana Medicare Advantage as taken back with no item: 17 of them are claims the practice voided in EMA
+after the takeback, so nothing is owed; the rest are parts of a payment, counted apart (`taken_in_part_*`).
 
-The next session reads, in order: this block, the 14 Dec block below (release 1, what it measured, the owner's
-questions), then `plans/progress/money-gaps.md` "Resume here, 15 Dec" (each group's state and the next command) and
-"Resume here, 14 Dec" (every later step). It needs the private download of 15 Dec
-(`remitwatch_private_2026-12-15.tar.gz`, sent to the owner at the stop): the judge's 162 verdicts and their packs, the
-private world's tools and word lists, every measure's outputs (main's and release 1's), every workflow's journal and
-script, the test runs' summaries and the machine's state (main, the branch head, each worktree's head). Ask the owner to
-upload it.
+**On the private copy** (the data of 24 Dec, analysed as of 28 Dec with the live code and with this one): 18,149 items before, 18,164 after. New (19): 15 refusals of Medicare Kentucky that its approval settled,
+closed from the start; the two drug questions; two second insurers to bill again ($96.44). Gone (4): one claim to a second insurer that is settled, two expired takebacks on which nothing is
+owed, one payment with no clear usual price. Changed (35): 21 takebacks of Medicare Kentucky closed because the money came back, and two refusals finished with the right check named; four approvals it never paid are a call now ($422.70); two claims to
+UnitedHealthcare's Medicaid plan carry its name; the rest are amounts and one claim listed twice. Of the 219 items named in the staff's emails one changed, the insurer's name on a claim of
+$12.35. Recovered on finished items: $986,291.95 before, $981,002.78 after, because 18 refusals of Medicare Indiana had brought nothing new (it had never taken its first payment back). A second
+analysis of the same data changed nothing on the list. The weekly self-check: 998 gaps before, 996 after, none new. Every one of the 60 bills to a patient for a share another payer left is
+at most what was allowed less what was paid.
 
-**Where release 2 stands** (seven groups on 0a348cbd, each saved in `plans/progress/money-gaps/wip/<group>/`; round A's
-results by label in `wip/results/r2a_round.json`):
-- At their gate (a review said accept, lows only): second_audit (9b05948a) and takebacks (a48a5ac6; merge its four
-  other-payer commits as one unit, each alone fails tests).
-- Answered, not reviewed yet: detection (35bc9d20: review1's N1, a medium base main has too, and base problem 1),
-  denials (57b7d7a6), second_detect (31310b4c), round 2's unposted (247bcf69) and unanswered (90ac7d9a).
-- Not started: round 2's two detection groups, round 3's audit part B, the critic's five, release 1's leftovers
-  (story_export-1 and -2, amounts-3 with N1 and N2, amounts-1 once the owner chooses, the lows).
-- Next command: `scratch/workflows/r2_round.js` with `scratch/workflows/r2b_args.json` (a fresh run: resumeFromRunId
-  works only inside the session that started a run). Then the merge into release 1 (merge/money-gaps, 5a4e0ae9; each
-  group conflicts in selfcheck.py, detection also in detect.py and docs/OPERATIONS.md), the release review, the checks
-  and main, as for release 1.
+**Checks:** the whole suite on GitHub's runners in the four environments, every part with 0 failures that are not allowed; the browser tests and the node checks here; each condition of
+the change broken on purpose and seen by a test; the private runs above, with no failed step; the privacy scans of the release tree.
 
-### Earlier on 14 Dec (23:55 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is on main (09a34ee1) and both sites run it; release 2 is next
+### Earlier, on 28 Dec (15:35 UTC, same session): rules 2.20
 
-Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
-and went to main at 23:51 UTC as one commit, 09a34ee1 (below). At 23:55 the server's /api/health showed 09a34ee and
-GitHub showed Vercel's deployment of it as a success; the owner checks the Vercel site's /api/health (its host is not
-reachable from the cloud session). Release 2 is what is
+What the claims in the staff's emails of 28 December taught, checked claim by claim. Four reviewers tried to prove it wrong on 25 December, and the update was split
+in two on 28 December so that the part with few findings could go live first. DETECT_RULES is 2.20, so the first analysis after the release reads every claim again (about 10
+minutes). /api/health says which commit the server runs.
+
+- **Units left out of a line on the patient** (`plan_price.py`, `detect.py`: ON_PATIENT_UNITS). The owner said yes to a check of the lines an insurer put wholly on the patient's
+  deductible against the usual price, after a read by hand of the 17 claims it would add. Three were right, and all three because the insurer counted fewer units than were billed. The
+  rest were a question about the contract or needed the plan's fee schedule. So only units are listed; every other gap is counted with its dollars (`on_patient_price_only`).
+- **What an item says of the price.** Where the plan has a price of its own, the item, its letter and the form name that price and count the units at it. A percentage of the usual amount
+  (85 percent for PAs and NPs) is never read as a count.
+- **Every remark on a refused line keeps its meaning** (`codes.py`, `answer_steps.py`). The biggest claim on the list was refused for a missing JZ, and the step named another remark's
+  reason only. All of them are in the one step now, with the modifier named: the same on the page, the row, the export, the packet and the card. A drug whose claim bills the part thrown away
+  on its own line (JW) loses its JZ. A claim Medicare returned undecided (MA130) is a new claim, never a corrected one.
+- **The surgery center's claims are read against the center's own answers** (`ema_checks.py`, `detect.py`: `_of_center`). The clinician's payment for the same code and day answered the center's
+  claim, so 95 claims with $86,655 open were on no list and in no count. They are counted now as claims RemitWatch cannot judge. Some of the center's
+  claims go out under a number without its mark: EMA's line on the center's claim answers them all the same where its charge is the one billed (`_ema_by_patient`). **When the center's remittance files are loaded,** the state rule
+  `cant_check_facility` (`states.py`) must first look at whether the center's own remittances are on file.
+- **What the last payer left is what the patient is billed** (`settled.py`): the share after a supplement or a Medicaid plan answered, the right one of two lesions, and never a bill to a
+  Medicaid member. A later answer can only lower that bill: a supplement that refuses the whole charge puts nothing more on anyone. "I billed the patient" waits for the patient, and for no
+  insurer.
+- **Smaller.** "Has paid none of the earlier items like this" is said only where the insurer was asked again and refused every one. A closed item at its plan's own price stays closed on the
+  runs after. An insurer whose remittance is not on file is asked for a copy, never to send it again.
+
+**Known and left, each seen in a reviewer's test and rare or absent on the practice's data:** a remittance that writes several units as one (893 of 28,425 answers since 2024; 111 of them
+under 90 percent of the usual amount, most at the PA and NP price, $3,543 in all); units left out at a price that moved within the year, or at a plan with a price list of its own and
+few claims (the one line on the practice's data that this would be, $42.22, is at its company's ordinary price).
+
+The second part became rules 2.21 (above). The reviewers' tests are in `plans/progress/money-gaps/review_tests_2026-12-25/` on the work branch.
+
+**On the private copy** (the data of 24 Dec, analysed as of 28 Dec with the live code and with this one): 18,146 items before, 18,149 after. New: the three
+claims above, $235.98. Gone: none. Changed: five, of which three were closed and stay so, and two are the center's own (never sent, now read as never answered). None of the 219 items named
+in the staff's emails changed. 88 claims of the center ($82,690) went from "paid on another claim" to "can't check yet", and 7 more ($3,965) are counted for the first time. The weekly
+self-check finds no new gap. Every one of the 60 bills to a patient for a share another payer left is at most what was allowed less what was paid.
+
+**Checks:** the whole suite on GitHub's runners in the four environments, every part with 0 failures that are not allowed; the browser tests and the node checks here; each part
+of the change broken on purpose and seen by a test; the private run above, with no failed step; the privacy scans of the release tree.
+
+### Earlier, on 25 Dec (16:50 UTC, same session): Find a claim finds every claim on file
+
+The practice's staff got five emails with claim and check numbers to work from, for Monday 28 December, and they work them in RemitWatch. This update makes the site do
+what those emails count on. No rule of the analysis changes (DETECT_RULES stays 2.19). /api/health says which commit the server runs.
+
+- **What was wrong.** "Find a claim" read the remittances and the weekly exports. A claim no insurer ever answered was "not found" (about 10,000 sent claims, and about 100 of the claims staff
+  were asked to work that week), and an item EMA's postings made carries EMA's visit number and no claim number, so its row had none to copy and its panel no claim to open.
+- **`remitwatch/claim_numbers.py`** (new, read only): every table that holds a claim number, and the number of a visit EMA ties to none. EMA's own reports come first; else the claim file
+  does, where one claim we sent holds the visit's patient, day, codes and charges and bills nothing the visit lacks. Two claims that fit give no number, nor does a claim another visit fits as
+  well, or one EMA ties to another visit. Tried on 30,000 visits whose claim is known: 29,397 right, 598 with no answer, 5 wrong (billed again on a claim that is in no claim file). Of the
+  402 items that had only a visit number, 385 have a claim number now. What is shown never changes the store: the analysis does not use it (a deeper idea for later: let it).
+- **The pages.** The box, the claim page (to whom and when it was sent, EMA's own lines), the lists, the exports and the card for the payer (the claim, and with names shown the patient and
+  the member number, which a payer asks for first) all use it. The surgery center's own numbers (F and the usual shape) are one bill there. A claim the archive took stays the archive's,
+  though EMA's reports still name it, and the center's submissions, which the archive files one by one, open and come back together (`api_ops._filed_as`). With names hidden nothing is
+  found by a name or member number, as before, and such a text never reads the claims.
+- **Old remittance files.** Downloading a file TriZetto shows as archived or already downloaded can send it to ModMed a second time, and the payment could be posted twice. The Data tab
+  said to download them again, and the messages its two buttons copy asked TriZetto to send them "again". Every page, alert and document says the same now (`missing_remits.OLD_FILES`):
+  files that are new there the usual way, any other in writing, to us only. A test reads every sentence a person can see and refuses one that asks for a remittance a second time.
+- **One reviewer tried to refute it before the release** and proved nine errors (one claim given to two visits, the center's archived claims not opening, the second button, the member number
+  missing on some cards, and rarer ones). Each is fixed with a test that failed first.
+- **An archived claim's page** lists money an insurer took back on a later check too (`archive.claim_db` now keeps the check with the entry); nothing is in the archive on the real data yet.
+
+Checked on the private copy of 24 Dec, analysed as of 28 Dec: every item of the emails' lists that has a claim number opens from the box (229 of 229), and so do 300 unanswered claims picked
+at random and every claim only EMA's reports hold. A whole number answers in about 0.2 seconds, as before.
+
+**Being built next** (each on a branch of its own, for the release after this one, which raises DETECT_RULES to 2.20): lines wholly on the patient's deductible allowed for fewer units
+than were billed (`s-units`; the owner said yes, and the hand read of 17 claims showed that only this part is right); Medicare's money taken back and returned by an entry of its own
+(`s-returns`: 20 items ask for money that came back); a drug Medicare refused for a missing JZ or JW modifier (`s-drugs`: the step names it), and one question to the owner for each drug billed at a cent a
+unit that is also paid at a real price.
+
+### Earlier on 25 Dec (06:45 UTC, same session): which remittances never came, day by day
+
+A very small update on top of the one below: the Data tab's sentences about remittances that never came, and the alert (`missing_remits.py`, version 3). Somebody sends those
+sentences to TriZetto, so they have to be true to the day, and for six payers they were not. /api/health says which commit the server runs.
+
+- **What was wrong.** A payer's one short gap (no Thursday remittance for three weeks) was joined to weeks of unanswered claims months later: "no remittance on a Thursday" from February to
+  September of the next year, with one on most Thursdays between. Now each gap has its own dates (`gaps`), is named only with the unanswered weeks it can have caused, and every such week is
+  named ("and 6 more" named none of them).
+- **Weekends nobody downloads** (`weekends`). Until 13 September 98% of the Saturdays and Sundays had a remittance from somebody, twelve payers in all. Since the weekly folders in Dropbox
+  began (each named for a Monday to a Friday) one weekend day of 24 has any. Only the one payer with enough weekend claims to stand out was named, and the cause was not. The rule looks at
+  every payer together, and never goes by one company that stops paying on weekends. The page asks for all of them and says first that Saturdays and Sundays have to be downloaded too.
+- **Two more signs.** `stretches`: a week or more with nothing at all from a payer that has a remittance on most business days. `empty_days`: a business day on which at least half of the payers
+  that nearly always have one on that day of the week have none; that day's files never came, whoever pays, and one alert names those of the last year. Both are judged against chance, and never on a
+  bank holiday or on a day the feed has not reached. On the copy of 24 Dec: seven days, all in the last 14 months (on three of them there is not one remittance on file), and one payer's
+  18 business days in a row. No day it names brought a remittance.
+- **Whose claims** (`_sends`, `ANSWERS_PART`). The payer a claim file names is the group whose remittances answer at least a quarter of the claims sent to that id, else the group of its own
+  name. It was whichever group had answered any: a program that sends no remittances here had two claims in thousands answered by Medicare, so 611 of its claims were counted as
+  claims Medicare had left unanswered.
+- **What to ask for** (`asks`, `today.js` `checkAsksHtml`). The check on the Data tab was one long paragraph that named four of eleven payers. It is a list now, a line a payer, with a
+  button that copies it as one request; what shows it is folded below. The days most payers have none on come first, then each payer's own dates, then the weeks of claims neither
+  can explain (`ask_weeks`). Ask (the chat) gets the same list with its dates.
+- **Claim files are missing too** (`claim_files`). A remittance says the day the payer received each claim. On most days one answered claim in a hundred is in no claim file; on seven
+  days of the last year between 28% and 93% are (866 claims, 700 of them since October), and for three of those days there is no claim file at all. The check beside the other one
+  names the days and copies the request. EMA's weekly exports, where they reach, say the same days claim by claim. Until now only a whole week without a claim file was noticed (`send_weeks`).
+- **What an independent reader found before the release**, each answered with a test: late claims received on a day the practice was closed made that day a missing one; the
+  newest day was called missing from payers whose newest file nobody had fetched yet; claims billed again and answered under the new bill counted as unanswered; a day most payers
+  have none on was taken to explain the silent week of a payer that never pays on that day; "every weekend" is said only where none came, and "business days went on" only where they
+  did; claims that go another way for good are one line, not a longer list of days each week. The seven days found here stay the same seven.
+- **The check on every dollar counted a few services twice** (`every_dollar._misread`, version 2). A payer's answer can say a line was billed under a code nobody billed: 24316 for Q4316,
+  or a drug's package code. Such an answer was a service of its own, so a product paid in full by both insurers was also "money nobody is working", because of a duplicate refusal a month
+  later. It is read now as the code that was billed, where the claim file, EMA or another answer has that code. On the copy this takes one service of the money nobody is working away, the
+  largest of those with no usual price, and changes no other open amount.
+- **The same check grew by itself while no files arrived.** It counted the days a second insurer or a claim's payer has to answer up to today, while the remittances here stop earlier: every
+  day without new files made more answers "due" that nobody here could see, and the alert "money nobody is working grew" would have come for nothing. It counts to the day the remittances on
+  file reach now (`_Pass.reach`), as the rule for a claim never answered does. On the copy: 1,343 services, $36,102, instead of 1,412, $38,262, sixteen days after the last file.
+  Two counts still go by the calendar, known and small. The 45 days of a share the first payer sent on to a second one (`run_secondary_not_billed`): an analysis runs only when something
+  changed, so the list does not grow by itself. And the weekly self-audit's same wait (`selfcheck._cov_secondary`): with no new files its share of money on the list slips by a point or two
+  in ten days, and the next analysis puts it right.
+- The step for a drug's missing authorization had no test for its last day (the day a right is lost, below); it has one.
+
+The worklist does not change: no rule of the analysis is touched. The figures are worked out again in every cycle, so the page is right after the first one, and the alert follows with the second.
+
+**Checks:** the whole suite on GitHub's runners in the four environments (20 parts); this module's own tests on both store kinds, with about a hundred and sixty of its conditions broken on
+purpose and each noticed; the eight node checks; the page and its copy button in a browser, on a computer's and a phone's width; the copy of the store; every privacy scan on the release tree.
+
+### Earlier on 25 Dec (05:20 UTC, same session): a page's last day is the day a right is lost
+
+A small update on top of the one below. The 628 pages the last two releases changed were compared once more with the read of every claim. Most of what was
+found is one mistake of the release before it: a page that asks for a correction first (Medicare's reopening, a plan's corrected claim) was dated by the correction's own last
+day, up to a year away, although the right to appeal behind it ended in days or weeks (72 pages, $7,085). /api/health says which commit the server runs.
+
+**What changed:**
+- **The day** (`answer_steps.correction`, `detect._dated`). Neither a reopening nor a corrected claim holds the window to appeal the same answer, and Medicare's refusal to reopen
+  cannot be appealed. So the step, the day beside it and the list's Due column are the appeal's day while it is ahead and ends first; the request's own last day is still named.
+  Once the appeal's day has passed, the item is due by the correction's own last day again. A claim Medicare returned as unprocessable (MA130) and a payer that takes no appeal keep
+  the day they had. A refusal only EMA holds is dated by the payer's dispute window whatever fixes it.
+- **A visit beside a surgery** (`surgery_days._decided_only`): where the note shows only that the surgery was decided at the visit, the page asks first for the modifiers the claim
+  did not carry (57, and 24 inside an earlier surgery's period), and disputes only what went out on the claim. It argued a 57 that was never sent.
+- **Paid, then taken back** (`answer_steps._kept_out`, `paid_first`): a payment a later check kept back is one the payer made. The page says so, and its own payment is part of the argument.
+- **A share the first payer sent on with an older answer** (`second_payer.sent_before`): the second insurer has the claim, with the old figures. The page called it "never billed"; now it asks
+  for the new remittance to be sent, and to look first for what the second insurer paid on the old one.
+- **A refusal a person is working that the payer refuses again** (`archive_rules.fold_repeat_denials` names it in 'holds', `archive_rules.evaluate` for one the payer took back first,
+  `once._newer_answer_once` applies it, K15 in `once.listed_once` for a whole claim): the person's item came back to Work now with the new answer, and the new remittance made an item of
+  its own for the same money, so every appeal turned down would have been listed twice. The new item now waits under the person's, unit for unit. With only a note on the older item
+  ('noted') the newest answer stays and the older one waits. It had not happened yet on the copy: nobody has marked an item Sent there.
+- **The day of an answer to the practice's own request**: the page names the day of the step it gives where that comes before the payer's window ends (`story._answered_own`), and a payer's
+  shorter second level of appeal (Aetna's 60 days) is the list's day too (`detect._second_level_day`).
+- Smaller: a second insurer is asked for the coinsurance only, where the deductible is the patient's; a refund's question names the insurer whose money goes back; an unanswered claim
+  past its filing limit says until when proof of an on-time claim is taken; a refused visit level beside a procedure counts only the visit's own work.
+
+Measured on the private copy of 24 Dec with this code: the billers' list is the same before and after, item for item and to the cent (2,744 items, $232,377.88). The stored last day moved on 26 listed items, all to an earlier day: 23 where the right to appeal ends before the corrected claim's or the reopening's year, and three where the payer's second level is shorter than its first. Of the pages whose own day was later than an appeal day the same page names (72 before, $7,085), one is left ($16.50, both days more than a year ahead). "Checks" says how the list behaves once billers have worked it.
+
+Detection's rules are 2.19, so the first analysis after the release reads every claim again (about 10 minutes).
+
+**Checks:** the whole suite (35,099 tests) in the four environments on GitHub's machines, on the code of this release (after it came only this file and one test's date). One test failed,
+in all four, by the calendar: its report of Nov 24 holds for 30 days, and they ended at midnight (tests/test_press_during_run.py; the day now follows today, and the file passes in all
+four). Nothing else failed; on 3.11 with SQLite 3.40.0 the tests that make a store image stop, because that build has no `Connection.serialize`. Two runs before it each found one
+mistake, fixed since: the words of a refund's question, and the older of two refusals kept on the list where a person had only written a note. The new rules were broken on purpose in
+about 70 ways: every one is noticed by a test, and those that were not at first have their tests now. A whole analysis on the private copy that holds the live release's own results,
+AI off: no failed step, nothing held, the same list. A second copy, on which a made-up biller marked 891 items Sent, 464 Started and 246 Let go and wrote a note on 233, got the newest
+files after that: no service is on its list more often than on the copy nobody worked. The words of every listed item's page were compared with the release before (2,452 pages, 336 differ):
+only the changes above. The docs tests and the privacy scans on the release tree: clean.
+
+**Known and left:** the list of the block below, and from this comparison: a second insurer's $0 that EMA posted without a check number is not seen (the store keeps the postings that have one; two
+rows, $107); a claim that waits for the patient's own answer about other insurance (N702) does not say so (two rows, $64); a day with two first Mohs stages, the second refused for its modifier,
+needs 59 or XS (one row).
+
+**The owner's part:** as in the block below.
+
+### Earlier on 25 Dec (03:10 UTC, same session): every dollar accounted for, and overpayments off the billers' list
+
+**Start here.** The owner, 24 Dec: "Where's the check to account for every dollar? Shouldn't the software be self sustaining?" And billers are to see only the money the
+practice is owed, not what payers paid too much. This release is both, on top of the evening's first one (the worklist after a read of every claim, below), with the rest
+of what that read asked for. /api/health says which commit the server runs. The next session reads this block and the one below it.
+
+**The check that accounts for every dollar** (`every_dollar.py`, `every_dollar_report.py`, `claim_verdicts.py`, `missing_remits.py`; Results tab, "Every dollar on your
+remittances"). After each analysis the server goes over every service on every remittance, and every claim that was sent, by rules alone. Each charge ends in named places
+that add up to the cent; each dollar that still needs somebody is on the list, decided, explained by the rows on file, past its last day, or shown as "nobody is working
+it" with the payer, the reason, what to do and a list a biller can download. `missing_remits.py` names the payers and weeks whose remittances look to be missing, and says of their
+claims how many EMA answers, how many are on the worklist, and the dollars of those nothing shows an answer to.
+On the copy of 24 Dec: 296,187 services on 34,766 checks. 21 checks do not add up by themselves ($740.19), and the page says so. Nobody is working 1,106 services worth $36,196.08 at the payers' usual prices, and 250 more with no usual price on file ($26,609.63 charged); $7,162.43 of it is paid already and only has to be posted in EMA. 2,875 claims have no remittance because the files of some days or weeks never came: EMA answers 2,806 of them, 50 are on the worklist, and nothing shows an answer to 19 ($4,190.70).
+
+**Overpayments** (`refunds.py`). They left the billers' list and every figure of money to get. A commercial plan's or a supplement's own overpayment is that insurer's to ask
+for: it is done, with nothing to send, and counts in one total on the Data tab ("Money paid too much"). Medicare's and Medicaid's goes back within 60 days
+(42 U.S.C. 1320a-7k(d)), and Medicare Advantage's, TRICARE's, the VA's and the patients' own money has no day by that law: these are a short list of their own, for whoever
+sends refunds. A credit that is only a posting to fix in EMA is a third list. **A refund never asks for more than was really paid too much** (`once.really_overpaid`):
+EMA's credit also holds what EMA posted wrong (a write-off posted twice, a payment of another claim), and that was asked back as an insurer's or a patient's money. The
+first payer's newest answer says what the claim was owed; what the insurers and the patient paid beyond it is the most that goes back, and the rest is a posting to fix, with
+its step. The second insurer's own answer says what it owed and what it left the patient (`once._shares`): what it paid beyond that is its own to ask for, and no patient is
+paid back what they rightly paid. Where the two answers disagree on the patient's part (a second plan that allows more than the first, or pays as if it were first), the first
+plan's price decides, the refund stays for a person, and the page says to ask the second insurer first. On the same copy: 96 refunds to send back ($6,619), 64 credits to fix in EMA ($18,506), and 161 overpayments the insurers have to ask for ($12,134).
+
+**The worklist, the rest of the read:**
+- One last day on a page: the step, the day beside it and the sentence above it name the same one (`story._one_day`, `_verdict_window`). A corrected claim's usual 90 days and the
+  dispute's own later day may both be named, each as what it is.
+- Six more kinds of row leave the list, each with its proof (`settled.py`, `second_payer.py`, `once.py`), and a claim resent and rejected again before the payer is worked.
+- An unanswered claim says where it was sent and to whom.
+- The "big change in one run" note after a release says there is nothing to check when no file was read, and folds its lines away. The top bar stays on one line.
+- EMA's Production report judges payments nobody posted only while it is at most 14 days old. What it listed before stays on record and is judged by today's rules
+  (`detect._carry_unposted`), and so is every item the self-check keeps (`detect._restate_kept`): before, those kept the words an older release had given them.
+On the same copy, against the hand read: none of the first 20 rows is wrong; 5 of the first 200 are ($144.30); 45 of the whole list's 2,507 money rows are ($2,666.07; 252 rows, $9,639, before the read). No row that belongs on the list was lost.
+
+Detection's rules are 2.18 and the weekly check's 10, so the first analysis after the release reads every claim again (about 11 minutes, and the check of every dollar about one more).
+
+**Checks:** the whole suite (34,883 tests) in the four environments on GitHub's machines, on the code of this release (after it came only this
+file and tests: nine more for the refund rule, run in all four environments here). 3.13, 3.12 and the pinned libraries gave the same: 34,832 passed, 50 skipped, one
+expected failure, none failed. On 3.11 with SQLite 3.40.0 the tests that make a store image cannot run, because that build has no `Connection.serialize`: 434 stop at that call,
+each one's own failure read, and no other test fails. The refund rule was broken on purpose in 36 ways: the 14 no test noticed at first have their tests now. The six
+page checks (node), the page widths in a browser, and the panel and the note on the private copy: nothing wrong. A whole analysis on the private copy, AI off: no failed step, nothing
+held, and the billers' list is the same rows in the same order as before the refund rule. Every credit it changed was worked out by hand from its remittances. The docs
+tests and the privacy scans on the release tree: clean.
+
+**Known and left, in the order they matter** (next to the lists below):
+1. Of the claims read by hand, 45 rows ($2,666) that should not be listed still are, some of them a matter of judgement: the second insurer's remittance that carries the first one's result (OA-23), a strap over the day's surgical
+   wound with no diagnosis on file, a visit before a planned surgery where only EMA holds the refusal, and single cases.
+2. A course of radiation refused day by day, or several unanswered claims at one plan, is still one row a day: one request or one call could carry them all.
+3. A refusal only EMA holds counts its last day from the claim's send, not from the day EMA posted the refusal.
+4. A supplement known by name whose remittance does not say what kind of plan it is stays on the refunds list as a plan "not known" (four, about $68): refunds.plan_of. On a
+   posting to fix, the step does not yet name EMA's charge when it is less than the claim billed.
+5. `detect.ON_PATIENT_RATE` (off): it would hold a line put wholly on the patient's deductible to the plan's price. It needs the owner's yes.
+6. A later answer of the same insurer as SECOND payer that puts the share on the patient should answer its interim OA-133; a CS adjustment above zero that names the claim is
+   not read as a takeback.
+
+**The owner's part:** as below (missing remittances, fresh EMA reports, six late-filing write-offs, fee schedules, the surgery center's own remittances, the Vercel project's deletion).
+
+### Earlier on 24 Dec (23:00 UTC, same session): the worklist after a read of every claim on it
+
+**Start here.** The owner, 24 Dec: "I want you to work every claim. All 2300." "Each by hand." And: "Are you encoding all the new patterns to look for, so this
+doesn't happen again when you're not here to check? The software should be able to find all of these." So every claim on the billers' list was read against its
+raw rows, every mistake found became a fixed rule with a test, and the list was built again by the rules alone (no AI) and compared with the read, claim by claim.
+This release is that. Two changes follow it the same evening, on top of it: the check that accounts for every dollar of every remittance, and the overpayments
+that leave the billers' list. /api/health says which commit the server runs. The next session reads this block, then `plans/progress/money-gaps.md` on the work branch.
+
+**What the read found** (2,643 rows, 2,132 claims, $222,240, on a copy of 24 Dec with the remittances to 11 Dec and EMA's reports of 22 Nov):
+
+| | Rows | Dollars |
+|---|---|---|
+| Right as listed | 1,566 | $130,300 |
+| The next step wrong or too vague | 639 | $61,919 |
+| The amount wrong | 109 | $14,215 |
+| Should not be on the list | 252 | $9,639 |
+| Cannot be settled from the files | 77 | $6,166 |
+
+**After the rules** (the same copy, analysed again with AI off, compared row by row): 56 rows ($3,734) that should not be listed are left of the 252, none of them
+new. Of the first 200 rows, 5 (one of them already worked; it stays because a person has to read its note first); of the first 20, none. No row that was right left the list.
+Ten of the 56 leave with the overpayments change; eight are matters of judgment and stay on purpose. The money rows in Work now went from 2,671 ($225,385) to 2,518 ($222,361):
+203 left ($6,279), 50 came ($5,034, mostly claims sent on time that can still go again with proof of that send), 120 changed their amount.
+
+**Where the new rules are** (all in `remitwatch/`, all in detect.RULE_FILES):
+- `surgery_package.py`: a visit or a strap that is a surgery's own care, by the diagnoses billed: follow-up care, and the visit before a surgery already planned.
+- `answer_steps.py`: which kind of refusal it is and what its own answer asks for. `surgery_days.py`: which modifiers a refused visit's day calls for, and which surgery
+  each answers (25 beside 57 where the day has a Mohs with a flap or graft). `followup.py`, `twin_lines.py`, `new_patient.py`, `patient_days.py`: the same for a follow-up
+  period, two equal lines and a new-patient visit. `answer_steps.led_elsewhere` is the one place that says whose words lead.
+- `second_payer.py`: which insurer has the share, how it was sent on, what to ask it. `unanswered.py`: where a claim nobody answered stands. `ema_only.py`: a refusal only EMA holds.
+- `plan_price.py`, `refused_day.py`: a payment held to the price of the line itself (the plan's own list, its price for PAs and NPs, the surgery center, its limit of units).
+- `once.py`: one piece of work listed once. `settled.py`, `stakes.py`: work a person did in EMA, and money that is no longer owed.
+Detection's rules are 2.17 and the weekly check's 9: the first analysis after the release reads every claim again (about 11 minutes on a machine like the server's; about 7 before).
+
+**Checks:** the whole suite (34,018 tests) in the four environments on GitHub's machines, on the code of this release (this file is all
+that changed after). 3.13, 3.12 and the pinned libraries gave the same: 33,967 passed, 50 skipped, one expected failure, none failed. On 3.11 with
+SQLite 3.40.0 the tests that make a store image cannot run, because that build has no `Connection.serialize`: 434 stop at that call, each one's own
+failure read, and no other test fails. The outside run before it found eight older tests that still held the former steps, and two small faults behind
+them; all are answered. The new rules were broken on purpose, one by one. Five of the last fifteen breaks were seen by no test (all in two small rules:
+what a second insurer paid of the patient's share, and the first answer after a forwarded claim); their tests come with the next change. The six page
+checks (node) found nothing wrong. A whole analysis on the private copy, AI off, started from the store the live code had left: no failed step, nothing
+held, and the comparison with the read above. The docs tests and the privacy scans on the release tree: clean.
+
+**Known and left, in the order they matter** (next to the older list under "Earlier on 24 Dec"):
+1. Claims still listed that another answer settles: the second insurer's remittance that carries the first one's result (OA-23); EMA's $0 posting of a claim whose patient
+   paid nearly all of it; a refusal whose earlier answer, since taken back, put the price on a patient who paid it; a whole claim refused as a duplicate of one the payer has answered.
+2. A strap over the day's surgical wound with no diagnosis on file; a follow-up visit whose only diagnosis is an uncertain growth; the visit before a planned surgery where only EMA holds the refusal.
+3. A refusal only EMA holds counts its last day from the claim's send, not from the day EMA posted the refusal.
+4. The step of a refused add-on names its main code's modifier only where a remittance shows that code; a visit sent again with the right modifier and refused as a duplicate still asks for a corrected claim.
+5. `detect.ON_PATIENT_RATE` (off): it would hold a line put wholly on the patient's deductible to the plan's price. It adds about 18 items ($584) on the private copy and moves six contract questions; it needs the owner's yes.
+6. A list of clinicians a plan pays less than its others (25 cases, about $3,262, nearly all of 2024 and 2025); 22 open short payments of PAs and NPs ($292) that sit at 85 percent of the plan's usual price.
+7. The words `BULK_PAUSED` (api.py) and the same sentence in the runbooks and .env.example still say that sending many appeals waits for "the next update".
+
+**The owner's part:** remittances that never reached Dropbox (Humana's Saturday and Sunday payments since 13 Sep, two weeks of Anthem's), fresh A/R and Production reports from EMA
+(the newest there are of 22 Nov), whether six late-filing write-offs of the staff ($488) should leave the list, the contracts' fee schedules, the surgery center's own remittances, and the
+Vercel project's deletion (its parts can leave the code after that).
+
+### Earlier on 24 Dec (09:00 UTC, same session): the rest of the insurer map
+
+**Start here.** The owner, 23 Dec: "I'd just like the entire to do list to be done, including the insurer map. I want it done right." The lists' half (the
+next block) is live since 23:50 UTC on 23 Dec, as `f138ef93`. This is the map's half, one commit on top. /api/health says whether the server runs it. The next session reads this
+block, then `plans/progress/money-gaps.md` on the work branch (its newest "Resume here").
+
+**What the Insurers page has now that it did not** (the map is version 3; the first analysis after the release makes it):
+1. *Your contracts* (`contracts.py`, `api_contracts.py`, `static/contracts.js`; tables `contract_schedules`, `contract_fees`). The owner uploads a fee schedule
+   (Excel, CSV, a PDF that holds text, or pasted text) or types a percent of Medicare's fee, says which plan, price list or line of business it is for and from
+   which day, sees what was read and what was not, and puts it to use. The reader never guesses: a fee for another kind of clinician, state, plan, year, part or
+   number of units is left out with its reason, and where a column could be something else (RVUs, a percent, a drug's units) the page asks.
+   Each payment at full price is then held to the lower of the agreed fee and the charge, within 1 percent. A payment beside another procedure of the day at
+   about half (`contracts.second`, `detect.HALF_BAND`) is a second procedure: counted apart, never called short. It is a comparison of its own on the list and
+   on each plan ("your contract"). It makes no item: nothing on the Worklist rests on a contract yet.
+2. *Price changes* (`insurer_moves.py`; tables `imap_moves`, `imap_new_plans`). A price that an insurer changed inside a year is the price since the change
+   (five payments on each side, 60 percent of each at one amount, more than 1 percent apart, at most one in ten on the wrong side). The map read the whole year
+   before and could call the older price the price now. Half a price, a price that only clinicians new to it get, one that others are paid while those who
+   were paid the price before still get another, and a list's price a plan was never paid are no change. The page lists the changes of the last 12 months and the plans that began to pay in the last three. The Alerts tab tells of a price that went
+   down or up, of a year's $250 or more, and of a new plan, each once.
+3. *Clinicians not set up* (`insurer_signs.py`; tables `imap_signs`, `imap_sign_lines`, `imap_signs_left`). One card for each plan and clinician refused for a
+   credential or network reason, or paid at an out-of-network share where the plan's other clinicians are not. Still happening, settled, once or twice.
+   Everything the plan said of the clinician and of the practice is told, a wrong specialty code (taxonomy) among it. What was left out and why is counted on
+   the page: a service that a plan pays to nobody here, while it pays the practice for others, is its own rule and no sign.
+4. *Surgery center* (`insurer_center.py`). The center's fees from EMA's Production report beside Medicare's surgery center fees (`ascfs.py`), and what
+   EMA shows open there. The center's own remittances do not come to RemitWatch, so it says nothing of what was refused.
+5. *One place for prices.* The averages by payer and code are a page of Insurers (`static/rates.js`), open to everyone signed in; #rates still opens it.
+   The Payers & rates page is called "Findings by payer and clinician". The owner's contract questions are one row for each price list on the
+   Worklist and on Contracts (`desk.js`, `cqRow`), opening to their codes.
+6. *Ask* has a tool for each of these, and reads the new tables except what design 5.1 bars.
+7. *What one plan is.* Some insurers write the number of the payment where others write the plan (`insurer_key.payment_numbers`: five or more such
+   numbers, nine in ten of them seen on one payment day alone). That is no plan: UMWA was 78 plans and is one, with its total unchanged.
+8. *The independent check* (`plans/tools/insurer_map`) works out all of the above but the new plans a second time, with none of the map's code.
+
+**What changed on the lists** (detection's rules are 2.16):
+- No item comes, goes or changes its amount: the same items, states and dollars as before on the private copy.
+- EMA's allowed amount of a service (`ema_lines.allowed`) is one insurer's newest answer, net of its reversal. It was the sum of the rows EMA posted the
+  answer in, three to five times too high on most lines. The ledger's summaries are made again once after the release (`ema_ledger.KEEP_RULE` 6). It is why detection's
+  rules have a new number (2.16) and the weekly check's too (version 8).
+- *What comes next, as a change of its own: how credits are shown.* New rules for the Worklist's credit items were written with this release. Two readers
+  proved mistakes in them, so they were taken out again whole (branch `c-credits`, kept in the work branch's save with the readers' findings). The change after
+  this one does them again. An item that only asks to post a takeback or a payment in EMA is no overpayment and stays as it is.
+
+**What it measured** (the private world of 11 Dec; what was live, then this release):
+- The lists: the same 17,537 items as what is live, none new and none gone, each state with the same count and dollars (Work now 3,145 items). No failed step,
+  nothing held, every self-check passed. 129 items now say in words what a remark code of the payer asks for, where they showed the bare code (five codes: N95,
+  N257, N290, N767, MA120).
+- EMA's allowed amounts, on 204,359 lines: 174,713 lower, 29,630 as before, 16 higher. Together about $25.9 million where it said $96.9 million: an answer is posted in
+  several rows, each with the whole allowed amount, and they had been added up. 24 lines still show more allowed than was charged.
+- The map: 155 plans on 38 price lists, 8,116 rows of codes, made in 45 seconds. The total allowed by insurer is what it was. UMWA's 78 plans are one.
+  The independent check agrees on every row, on 1,489 list prices and on all 591 price changes; its 5 differences are the known ones (four of Medicare's own
+  prices beside its published fee, and that a copy has no record of its run).
+- The last look before the release, at the largest price change the page told, straight from the payments, proved it wrong: one clinician's own price, where the
+  others are paid as before. The rule is mended in the map and in the check, in both cases it can happen in; on the private copy that one row changed.
+- Trial contracts (typed percents, none of them the practice's own): 11,042 payments of one insurer held to 100 percent of Medicare's fee (85 for PAs and NPs) in
+  under a tenth of a second, 1,948 as agreed, 9,039 under, 55 over, 111 second procedures counted apart. A second calculation of 474 made-up contracts agreed on all of its 2,174 figures.
+- Clinicians not set up: 16 signs still happening, $52,573 still unpaid; 11 settled. Left out and counted on the page: 1,250 services.
+- The surgery center: 653 lines counted for 2026 and 699 for 2025; 141 more of 2026 the first insurer paid nothing on; $189,933 open in EMA on 568 lines.
+
+**The checks:** the whole suite (31,105 tests) in the four environments on GitHub's machines, on the code of this release (this file
+is all that changed after). 3.13, 3.12 and the pinned libraries
+gave the same: 31,054 passed, 50 skipped, one expected failure, none failed. On 3.11 with SQLite 3.40.0 the tests that make a store image cannot run,
+because that build has no `Connection.serialize`: 428 fail at that call, each one's own failure read, and the rest are skipped. Readers who had not built it went through every part. What they
+proved is mended, each with a test, except the new rules for credits: those were taken out whole, and come next. The rules of the fee schedule
+reader (50) and the last mends (39) were broken on purpose, each seen by a test. A whole analysis on the private copy, started from the store the
+code before it had left: no failed step, nothing held, every self-check passed. The map worked out again by the independent check, which knows the
+rule for a price that moved now: every one of 265,564 lines behind the rows, 8,116 rows, 1,489 list prices and 591 price changes agree but for the
+few rows of Medicare's own named under "The map" below. The check itself had to learn first (an insurer's older payer name, a refused or second
+insurer's answer beside a procedure, half of a new price), and it proved one mark of the map wrong: a procedure said to be beside another because
+of an answer the insurer had replaced since. The new pages were opened on that copy at 1280 and 390 pixels: no error, nothing wider than the
+screen. The docs tests and the privacy scans on the release tree: clean.
+
+**Known, and left:**
+- *Refused shares.* A payer that answers "as if first" with OA-23, pays one of two lesions and refuses the other as a duplicate: no item for the
+  second. A refusal of claim status 1 with CO-16 is listed only where EMA's reports are on file. Two next payers that both refuse give two items.
+  One plan that pays under two names of different payer groups reads as two payers. A whole refused claim whose first payer only EMA knows is
+  listed as the claim's own item, without an amount.
+- *Several units and rates.* A line put wholly on the patient is not held to the price (`detect.ON_PATIENT_RATE`, a switch held off: nobody can be
+  asked to pay more there). When a payer's usual amount moves so that a listed line is no longer short, no rule names why the item leaves and
+  the self-check keeps it. Four helpers still read second payers' amounts (`_type_clinicians`, `_sibling_size`, `_own_product_share`,
+  `_plan_amounts`). `_second_payers_answer` calls a payer's own reworked answer with reason 23 a second payer's share when a real second payer
+  answered later. `_own_product_amount` mixes the lines of PAs and physicians whose remittance names nobody. A refusal of a physician's visit by
+  an insurer that names no clinician is still sized at the lower price. A payment short of the price for one unit that its payer takes back
+  because another insurer comes first, and that the other insurer then pays, stays in Work now for its whole price (`archive_rules`, "Replaced
+  by a new answer"; it was so before). A line whose claim names a PA or NP and whose remittance leaves the units out can ask for about 15
+  percent too much. Lines of part of a unit, and units put on the patient (PR-204), are neither listed nor counted. Only 17003 holds a most
+  that one claim can bill (`codes.CODE_MAX_UNITS`).
+- *The weekly check.* It reads short payments of one unit only. It calls a payment missed that was taken back and paid again at half, the price of
+  a second procedure: its rule is wrong there, not the list. A supplement's shares after Medicare's corrected answer are on no list (few lines).
+- *The map.* A line whose claim as sent names nobody we know, paid 15 percent under the price, stands on its own row. Medicare's own payments differ
+  from its published fee by up to half a percent on a few rows (later corrections of cents, and the higher factor of some clinicians).
+- *Takebacks.* A remittance that takes part of a payment back names the claim, not the service: it is put on the payment or the answer that adds up
+  to it, a payment made again first (`Detector._place_takes`). Where none adds up, the part is put on the claim's largest payment (an overpaid
+  service of the claim explains it first), and the item's step says so. A service paid in two parts, one of them taken back whole,
+  can keep the short payment's item on the payment that is gone. Money given back in part makes the item smaller and counts as recovered when
+  the item closes. Results counts no takeback among the money recovered (`results.RETURN_CATEGORIES`), and the weekly check judges no takeback
+  a remittance names under its provider adjustments (PLB). Safe mode puts the items back, not the ledger's two tables. A take of a second
+  insurer's payment is counted on the Data tab, not listed. An item whose takebacks EMA posted, every one, and whose money a person then posted
+  again stays done and names the gap: the remittances say the insurer has the money, the books say it was paid (two services of one claim on the
+  private copy, $889). Whether such a gap should go to the owner's list is a question for the owner. EMA's postings are weighed for all services
+  of a takeback together, so one posted twice could hide another posted never. A payment short of the usual price, then a second payment, then
+  one takeback of both can ask for the first shortfall twice. An item a person worked on a payment the takeback is no longer counted on stays
+  beside the right services' items until the person closes it. `once.person_net` reads slowly where thousands of lines share one code and day.
+- *Medicaid second.* A whole claim Medicaid refuses without naming a service stays an item without an amount. A plan's name that does not say
+  Medicaid ("WellCare of Kentucky", "Molina Healthcare of Kentucky") reads as a commercial plan; this practice's EMA names all of its Medicaid
+  plans so. The list and the weekly check work out Medicaid's usual price each in its own way, and can differ by a little.
+- *Longer windows.* All marks today are Aetna's: its two years for a fully insured plan, commercial plans only (Aetna Medicare Advantage is left
+  out on purpose; the owner can decide). Not marked: an expired item with an A/R note RemitWatch could not read, or whose follow-up day in EMA
+  passed; one another product of the payer answered again; one already in the archive. An item found first after the shorter window closed is
+  never made for a rate question (`detect.RATE_SIGNALS`). Results counts a marked item as lost at the shorter window, and Today's quiet line and
+  the Write-off policy page say only "expired". On the Fees and takebacks tab a marked takeback shows its day only under All takebacks. Several
+  lines of one claim that are each short by less than a dollar are let go one by one.
+- *The figures.* On a phone the tables of Who & what and Findings by payer and clinician scroll sideways inside their own box. The Worklist's
+  filter "Window still open" and "Still appealable" on the figure pages go by our own target date, Progress's "Window open" by the last day the
+  money can be asked for. An item sent to the insurer whose last day has passed counts as a closed window. Today's follow-ups do not leave
+  out what the skin substitute policy holds (the policy is off). A duplicate refusal paid on a later remittance leaves the list with no
+  recovery recorded. A run that was killed on another machine is called dead after 3 hours and 10 minutes. The list under a figure shows "open" as the status
+  of an item the Worklist calls Done or Accepted. The type and payer boxes of the list under a figure on Findings by payer and clinician offer what the
+  page's own year and status hold. The EMA page's upper bound (`api_ema._upper_bound`) still counts items of any state. The panel counts
+  its place in a list with the owner's items, the line above the list without them.
+- *Payments not in EMA.* Of three equal payments of one line, one reversed by the payer itself and one more recouped, the reversed one is asked to be
+  posted even where the books already hold what the payer left (`ema_checks._final_word_gap` does not count a recoupment; it was so before). A
+  payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
+  earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
+  items for the one service (the first price and the new one).
+- *Contracts.* A contract changes no item: detection does not judge a payment by one, and whether it should is the owner's question. A payment held to a
+  contract is one at full price for a code it has a fee for, by the plan, the day of service, the place and the clinician's type; what no fee fits is
+  counted and named. A second procedure of the day at about half its price is counted apart, never called short. A PDF is read where it holds text; a
+  picture of a page and a locked file are refused, and the page says so. No real fee schedule has been read yet: compare a few codes by hand with the first of
+  each kind before "Use this contract". A drug under a dollar given in many units can be off by up to half a cent a unit, because the map keeps the allowed
+  amount of one unit in whole cents.
+- *Price changes.* A change shows after five payments on each side. Three or four since are told as few, and no change. A drug's price is
+  apart: it moves every quarter. Two plans of one price list are one row, so the page's dollars are the list's. An alert reads all of a payer's payments
+  together, so patients who moved from one of its plans to another can look like a rate cut (the page tells it plan by plan). A clinician
+  whom a plan pays less than the others for the same service has no list of its own yet: it shows where a price is opened (who is paid what). One such case was
+  found by hand and is with the owner; a list of them, by money, is the next thing worth building on the map. A price that went down and came
+  back still stands under "Paid less than before". Where some of a year's services have a third price, the dollars of a year can be 5 percent off. Where a
+  price moved in one month for physicians and in another for PAs and NPs, one month is named.
+- *Clinicians not set up.* A refusal after another insurer paid is counted as left out: a second insurer's refusals for the same reason are
+  not shown beside the sign (its card stands on the first insurer's alone). A referral or authorization the network did not give (243) is no sign. Where a
+  price list moved twice in one year, a clinician's larger patient share is read against the newest price alone (`insurer_signs`).
+- *The surgery center.* EMA's Production report names a payment's insurer and not its plan, so its page goes by insurer, not by plan. Its own refusals
+  are on no list: its remittances do not come to RemitWatch.
+- *EMA's allowed amount.* On a line of several units an answer that brings no money is not another unit's own amount. On about a dozen of 200,000
+  lines of the private copy it was (a second lesion all on the deductible), and the amount reads as one unit's. A drug paid in two parts on one line can
+  still read at double (`ema_ledger.allowed_standing`, `ema_checks.FIRST_ALLOWED_SQL`; by reading the code only, none was seen; the surgery center's own
+  reader has it right).
+- *Credits.* As before this release: money a payer withheld on the very remittance that paid it (a PLB J1 or FB) and EMA never took off is not taken off a credit
+  (`states.unposted_takebacks` reads WO and 72). One such credit on the private copy ($36) asks for a refund to Medicare and is the patient's own money: do not
+  send it to Medicare. The credits change, which comes next, does these again.
+- *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
+  closed", and the filing date filter calls it closed, until the next analysis.
+
+**What waits on the owner:**
+- The contracts' fee schedules, to upload (Insurers, "Your contracts"), and then their word on whether detection should judge payments by them.
+- The surgery center's own remittances (they do not come through TriZetto today).
+- Their word when the Vercel site can be switched off (docs/VERCEL_SETUP.md has the steps); its parts can then leave the code.
+- The three things for a person named with the release before: Medicare's 20 payments ($1,003, one call), Humana's $889, and the questions kept by id in
+  plans/progress/money-gaps.md.
+
+### Earlier, 23 Dec (23:50 UTC, same session): the rest of the owner's list
+
+**Start here.** The owner, 23 Dec: "Fix it all. Finish your to do list." The first half (the next block) is live since 17:15 UTC, as
+`f2461d21`. This is the second half, one commit on top. It changes the lists: detection's rules are 2.15 and the weekly check's are version 7.
+/api/health says whether the server runs it. The next session reads this block, then `plans/progress/money-gaps.md` on the work branch (its
+newest "Resume here").
+
+**What the lists hold now that they did not:**
+1. *Bills left wholly to the patient's deductible with Medicaid as the second insurer.* The owner's yes of 23 Dec. Listed at most at what
+   Medicaid itself usually pays for the service, where that is on file, and no word tells anyone to bill the patient. When Medicaid refuses
+   such a bill for a reason that can be corrected, the refusal is the item, at the same price.
+2. *A payment for several units short of the insurer's price for them.* One item a line, held to the insurer's own price for one unit times the
+   units, and only where that insurer has paid several units of the code in full before. What it often pays that way (a price for PAs and NPs,
+   a unit limit, a product's own price) is counted and not listed, and so are units past what the code itself holds (17003 holds 13).
+3. *A payment taken back in part that leaves the service short.* One item on the payment, for what is still missing, first insurers only.
+4. *A second insurer's refusal of the share the first one left,* where its remittance does not say that it answered second: a whole claim refused,
+   a "duplicate", a G2211. One refusal is one item: where the refused claim has an item of its own, that one holds the share.
+5. *A physician's visit paid at the price for PAs and NPs by an insurer that names no clinician,* told by the claim as sent. None on the private
+   copy today; the rule waits for the first.
+
+**What changed on what was listed:**
+- An expired item that a longer filing window may still cover says so, with its last day and how to find out, on its row, in its drawer, in a
+  filter, in the export and to Ask. It stays Expired: only a person can know which plan it is. `codes.LONGER_WINDOWS` holds the windows.
+- Nothing under a dollar is asked for. An item a person worked stays.
+- A price is never read from a second insurer's answer: it paid a share, not a price.
+- An item worth nothing whose answer is in is done. (Two stood on Work now, for $0.00.)
+- An expired item says on every page that nothing can be recovered, where the export and Ask still said to appeal. A second insurer's CO-22 after
+  the first one paid says to send the claim as second with the first one's remittance, not to look for the plan that pays first.
+- A claim that reached the payer too late names no day to act by on its row, in its panel, to Ask and in the export (desk.js `lostWhy`,
+  `api_chat.due_words`, `api.file_by_day`), the filing-date filter counts it as closed, and the Write-off policy page no longer counts it as
+  still appealable (`api_ema._expired_sql`; 19 items, $5,751 on the private copy). Its row counted down to an appeal nobody can win.
+- A takeback is settled by EMA's books (`once.correction_net`, kind `ema`) only where no takeback the remittances show of those payments is missing
+  there (`once._not_taken_back`). The books are compared as sums, remittance by remittance, never by counting the takebacks EMA shows: a payment
+  and its takeback posted as one amount, or both left out, are right too. Medicare paid claims again and withheld the same money on that very remittance (a PLB J1, a $0 check). EMA had
+  posted the payment and not the withholding, and 20 items ($1,003 on the private copy) said "EMA posted the takebacks" and were done. They
+  are Expired now: the money was taken seven months before, and Medicare's window to dispute it has closed.
+- A duplicate refusal leaves the list once the payment it repeats stands again.
+- Money given back after a takeback counts as recovered once, in however many payments it came.
+- A refused drug or skin substitute is worth every dose billed. It was worth one.
+- An insurer that paid as if it were first and took that back before the first insurer answered is still to be asked for its share.
+- Who & what and Payers & rates show what can still be asked for (Open) apart from what is past every date (Expired) and what is done or accepted
+  though nobody closed it. Each figure opens the list of its own items. Ask uses the same words, and the Overview's boxes and Progress leave
+  the same items out.
+- Today's plan, its batches, "Work what EMA wrote off", the claims never answered, Due in 30 days and the Calculator's open appeals count what
+  Work now holds, or what can still be asked for, and each button opens exactly the items its line counted (`insights._in_live`). They held
+  items already done, accepted or expired: of the biggest batch's 247 items, 73 needed work. Progress's two cards open the lists of
+  their own numbers too (the states `window_open` and `window_closed`, `api.STATE_FILTERS`), and every item to do is in one of them: one past
+  our own date and inside the insurer's limit was in neither (111 claims, $15,486 on the private copy).
+- A payment made twice of which the insurer has recouped one is no refund to send (`ema_checks._claims_unposted`). One recoupment explains one
+  payment. What EMA still lacks of the other is read from the line's balance (`ema_checks._held_since`): what the insurer left there against what
+  EMA holds, whatever day or number the takeback was posted under. Two independent readers went through this rule and the one above on 23 Dec;
+  what they proved is mended and held by a table of cases for each.
+- The insurer map (version 2): five mistakes that a second calculation of it found are mended. A second insurer's payment sent as if it were the first one's, or an
+  entry that takes another payment back, no longer takes a visit out of the year's money. A drug's doses count where the insurer writes its
+  modifier into the code's own field. A price that only the payments to known clinicians agree on rests on their patients alone. A visit listed
+  again on a claim stored long ago counts once. A second insurer's answer makes no price here either.
+- The Insurers page works on a phone, and the keyboard goes to the page after the password.
+- A run that was killed is counted once, whoever found it, and a run that failed leaves nothing half done for the next one.
+
+**What it measured** (the private world of 11 Dec; what was live, then this release):
+- Lines with money still recoverable that have an item or a person's decision (coverage by lines): 94.26%, then 95.03% (2,415 of 2,562,
+  then 2,410 of 2,536). That is past the owner's first 95, on this practice's data and by the weekly check's own rules. In dollars, where a
+  line has a size, 96.4%, then 96.5%. Still missed: 147 lines, $5,012, then 126, $4,825. (26 lines are no longer counted as recoverable:
+  nothing under a dollar is asked for.)
+- Work now with no sign of being settled (precision): 98.06%, then 98.08% (45 items with a sign, both times).
+- Work now: 2,665 items, then 2,690. New there: 24 payments for several units ($1,412), 11 bills for Medicaid as the second insurer ($680), 24
+  refusals of a second insurer, one payment taken back in part ($200) and three others. 38 left: 36 were worth under a dollar each or
+  nothing, one waits for the insurer, and one was a refund nobody should send. Of what the judges had read as right, everything stays but
+  two items of $0.90 each.
+- The first run of this code on a copy of the store the code before it had left: no failed step, nothing held, every self-check passed, and
+  the open list moved less than the levels of the "Big change after a release" box. 331 more items in all, most of them expired or done.
+  Detection takes about as long as before, with the same memory (1.68 GB at its peak).
+- The last mends came after this measure. On a copy of the live store they changed one item: a payment of $29 that EMA's books already hold is no
+  longer asked to be posted.
+
+**The checks:** the whole suite (28,732 tests) in the four environments on the code of this release. 3.13, 3.12 and the pinned libraries gave the
+same: 28,689 passed, 42 skipped, one expected failure, none failed. On 3.11 with SQLite 3.40.0 the 443 tests that make a store image cannot run,
+because that build has no `Connection.serialize`; each one's own failure was read. Two independent readers went through the last fixes: what they
+proved is mended, each with a table of cases, and what they found and this release leaves is named below. The parts of those last two rules were
+broken on purpose, 28 in all: the tests missed 8 at first, and each of those has a test now. 990 small worlds of one service paid up to three
+times, reversed, recouped or withheld, with many ways of posting that in EMA, were run through this code and through the code before it: nothing
+that was right before is wrong now, and 59 are right that were wrong. A whole analysis on the private copy, started from the store the code
+before it had left: no failed step, nothing held, every self-check passed. The map worked out again by the independent check: no new difference.
+Every page was opened on that copy, and each of Progress's five cards opened the list of its own number. The docs tests and the privacy scans on
+the release tree: clean.
+
+**Known, and left:**
+- *Refused shares.* A payer that answers "as if first" with OA-23, pays one of two lesions and refuses the other as a duplicate: no item for the
+  second. A refusal of claim status 1 with CO-16 is listed only where EMA's reports are on file. Two next payers that both refuse give two items.
+  One plan that pays under two names of different payer groups reads as two payers. A whole refused claim whose first payer only EMA knows is
+  listed as the claim's own item, without an amount.
+- *Several units and rates.* A line put wholly on the patient is not held to the price (`detect.ON_PATIENT_RATE`, a switch held off: nobody can be
+  asked to pay more there). When a payer's usual amount moves so that a listed line is no longer short, no rule names why the item leaves and
+  the self-check keeps it. Four helpers still read second payers' amounts (`_type_clinicians`, `_sibling_size`, `_own_product_share`,
+  `_plan_amounts`). `_second_payers_answer` calls a payer's own reworked answer with reason 23 a second payer's share when a real second payer
+  answered later. `_own_product_amount` mixes the lines of PAs and physicians whose remittance names nobody. A refusal of a physician's visit by
+  an insurer that names no clinician is still sized at the lower price. A payment short of the price for one unit that its payer takes back
+  because another insurer comes first, and that the other insurer then pays, stays in Work now for its whole price (`archive_rules`, "Replaced
+  by a new answer"; it was so before). A line whose claim names a PA or NP and whose remittance leaves the units out can ask for about 15
+  percent too much. Lines of part of a unit, and units put on the patient (PR-204), are neither listed nor counted. Only 17003 holds a most
+  that one claim can bill (`codes.CODE_MAX_UNITS`).
+- *The weekly check.* It reads short payments of one unit only. It calls a payment missed that was taken back and paid again at half, the price of
+  a second procedure: its rule is wrong there, not the list. A supplement's shares after Medicare's corrected answer are on no list (few lines).
+- *The map.* A line whose claim as sent names nobody we know, paid 15 percent under the price, stands on its own row. Medicare's own payments differ
+  from its published fee by up to half a percent on a few rows (later corrections of cents, and the higher factor of some clinicians).
+- *Takebacks.* A remittance that takes part of a payment back names the claim, not the service: it is put on the payment or the answer that adds up
+  to it, a payment made again first (`Detector._place_takes`). Where none adds up, the part is put on the claim's largest payment (an overpaid
+  service of the claim explains it first), and the item's step says so. A service paid in two parts, one of them taken back whole,
+  can keep the short payment's item on the payment that is gone. Money given back in part makes the item smaller and counts as recovered when
+  the item closes. Results counts no takeback among the money recovered (`results.RETURN_CATEGORIES`), and the weekly check judges no takeback
+  a remittance names under its provider adjustments (PLB). Safe mode puts the items back, not the ledger's two tables. A take of a second
+  insurer's payment is counted on the Data tab, not listed. An item whose takebacks EMA posted, every one, and whose money a person then posted
+  again stays done and names the gap: the remittances say the insurer has the money, the books say it was paid (two services of one claim on the
+  private copy, $889). Whether such a gap should go to the owner's list is a question for the owner. EMA's postings are weighed for all services
+  of a takeback together, so one posted twice could hide another posted never. A payment short of the usual price, then a second payment, then
+  one takeback of both can ask for the first shortfall twice. An item a person worked on a payment the takeback is no longer counted on stays
+  beside the right services' items until the person closes it. `once.person_net` reads slowly where thousands of lines share one code and day.
+- *Medicaid second.* A whole claim Medicaid refuses without naming a service stays an item without an amount. A plan's name that does not say
+  Medicaid ("WellCare of Kentucky", "Molina Healthcare of Kentucky") reads as a commercial plan; this practice's EMA names all of its Medicaid
+  plans so. The list and the weekly check work out Medicaid's usual price each in its own way, and can differ by a little.
+- *Longer windows.* All marks today are Aetna's: its two years for a fully insured plan, commercial plans only (Aetna Medicare Advantage is left
+  out on purpose; the owner can decide). Not marked: an expired item with an A/R note RemitWatch could not read, or whose follow-up day in EMA
+  passed; one another product of the payer answered again; one already in the archive. An item found first after the shorter window closed is
+  never made for a rate question (`detect.RATE_SIGNALS`). Results counts a marked item as lost at the shorter window, and Today's quiet line and
+  the Write-off policy page say only "expired". On the Fees and takebacks tab a marked takeback shows its day only under All takebacks. Several
+  lines of one claim that are each short by less than a dollar are let go one by one.
+- *The figures.* On a phone the tables of Who & what and Payers & rates scroll sideways inside their own box. The Worklist's
+  filter "Window still open" and "Still appealable" on the figure pages go by our own target date, Progress's "Window open" by the last day the
+  money can be asked for. An item sent to the insurer whose last day has passed counts as a closed window. Today's follow-ups do not leave
+  out what the skin substitute policy holds (the policy is off). A duplicate refusal paid on a later remittance leaves the list with no
+  recovery recorded. A run that was killed on another machine is called dead after 3 hours and 10 minutes. The list under a figure shows "open" as the status
+  of an item the Worklist calls Done or Accepted. The type and payer boxes of the list under a figure on Payers & rates offer what the
+  page's own year and status hold. The EMA page's upper bound (`api_ema._upper_bound`) still counts items of any state. The panel counts
+  its place in a list with the owner's items, the line above the list without them.
+- *Payments not in EMA.* Of three equal payments of one line, one reversed by the payer itself and one more recouped, the reversed one is asked to be
+  posted even where the books already hold what the payer left (`ema_checks._final_word_gap` does not count a recoupment; it was so before). A
+  payment whose recoupment the ledger puts on the claim's earlier payment, while EMA posted the later payment and that recoupment, leaves the
+  earlier one's money on no list. A code the payer replaced by another whose own payment was recouped since, all of it posted, can stand on two
+  items for the one service (the first price and the new one).
+- *Credits.* Money a payer withheld on the very remittance that paid it (a PLB J1 or FB) and EMA never took off is not taken off a credit either:
+  `states.unposted_takebacks` reads WO and 72. Such a credit asks for a refund nobody is owed. One on the private copy ($36, Medicare): do not
+  send that refund. It was so before this release; the next one mends it.
+- *A claim just Started.* An expired claim a person starts under the payer's longer window is in Work now at once; Progress keeps it under "Window
+  closed", and the filing date filter calls it closed, until the next analysis.
+
+**Next:**
+- The rest of the insurer map, which the owner asked for on 23 Dec ("I'd just like the entire to do list to be done, including the insurer
+  map"): a place for the practice's contracts (a fee list, or a percent of Medicare's fee) with what is paid beside what was agreed; the owner's
+  own names for coded plans; alerts of a plan's price cut, price rise and first payments; the signs that a clinician is not set up with a plan;
+  the surgery center's own fees against Medicare's (from EMA's books: no remittance this app reads carries them); the older rate pages folded in.
+- With it: the credit named under "Known, and left", and `ema_lines.allowed`, which adds the allowed amount once for each posting of a line.
+- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
+
+### Earlier on 23 Dec (17:15 UTC, same session): Ask answers better, and nobody's saving costs an analysis a step
+
+**Start here.** The insurer map (the next block) is live since 05:40 UTC, as `4e372682`. This is the small release after it, one commit on
+top. It changes no list, no amount and no state, and not the map's tables. /api/health says whether the server runs it. The next session reads
+this block, then `plans/progress/money-gaps.md` on the work branch (its newest "Resume here").
+
+**1. No step of an analysis is skipped because people save while it runs.** An analysis writes to small tables of its own in about a hundred
+places, and Python opened a transaction before each of them. From then on the run saw the store as it was at that moment, and the first thing
+a person saved made its next write fail ("database is locked"): the steps for denials in EMA, for payments never posted and for payments rarely
+made were left out of that run. `store.Connection` ends such a transaction at once, in one place for all of them. The test saves something
+after every single statement of an analysis (`tests/test_own_tables_hold_no_view.py`).
+
+**2. Ask.** There is no API key in the session's container, so Ask was tried with a Sonnet-level model over an invented practice, with the real
+tools and instructions, and a second reader worked every figure out again from the rows. Most of what was wrong came from what a tool told the
+model, so that is where it is answered, each with a test:
+
+| Trial | Questions | Right | Right, but could be clearer | Incomplete | Misleading | Wrong |
+|---|---|---|---|---|---|---|
+| First, on the map's release | 24 | 8 | 5 | 5 | 3 | 3 |
+| Second, with the first one's answers in | 20 | 6 | 9 | 2 | 2 | 1 |
+| Third, shorter, half of it questions that went wrong before | 12 | 3 | 2 | 3 | 4 | 0 |
+
+What it does now that it did not:
+- A plan is found by the name the practice uses ("Aetna Maple"), and an insurer's name gives each of its plans' figures and what they come to.
+- Every price says what it rests on: how many payments, of which year, how many at that price, and whether they are the plan's own or those of
+  every plan on its price list. An allowed amount is told as what the insurer allows, with the patient's part in it, never as what it paid.
+- A percent stands under what it is of. Where a price is compared with the practice's own charge, the percent of Medicare's fee is given too.
+- "What changed" says of an insurer with no payments last year whether its prices moved inside this year.
+- A workbook of every price has a second table: what is not in it, and why. A list in a file is headed with its name, its filters and its sum.
+- What expired is said beside what is left to work. Refusals come with the months they are of.
+- A copy of a remittance is never counted in silence by a query of its own (the pages always left copies out).
+- A file made again in the same answer takes the first one's place.
+
+**The checks:** the whole suite (26,725 tests) in the four environments on the code of this release. On 3.12 with SQLite 3.45 and on 3.13 with a
+recent SQLite: 26,684 passed, 40 skipped and one that is expected to fail. On 3.13 with the pinned libraries one more failed, a walk through the pages
+in a browser (tests/test_hotfix2_pages.py): it reads a notice that stays on the page for nine seconds, and on the crowded machine it read it too
+late. It failed again while the machine was crowded, and all four of its variants passed once its browser had its share of the processor. On 3.11 with
+SQLite 3.40.0 the 433 tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. (One
+file of that run, tests/test_list_second_payer.py, lost its temporary folder to the clean-up of another test process beside it. It ran again: 58
+passed.) Only two test files changed after those runs, and both ran again in all four environments (446 passed in each). 121 faults were put into the
+code on purpose, one at a time: the tests missed 17 of them at first, and each of those has a test now. A whole analysis on the private copy gave the
+same 17,206 items, amounts, states and events as the map release's code, with no failed step. The docs tests and the privacy scans on the release
+tree: clean.
+
+**Known, and left:** what the next block lists, but for its two first points under "Next", which are this release. On the pages Who & what and
+Payers & rates, "Open" still counts what expired (nobody closed it); only Ask tells the two apart, until the next release.
+
+**Next, the last release of the list (the owner, 23 Dec: "Fix it all. Finish your to do list"),** built on the branches `b-rates`, `b-second`,
+`b-windows`, `b-pages`, `b-refused` and `b-map` and merged on `rel-b`; `plans/progress/money-gaps.md` says how far it is. It changes the lists, so it needs its own
+measure on the private copy:
+- bills left wholly to the patient's deductible with Medicaid as the second insurer are listed (the owner's yes of 23 Dec);
+- a payment for several units that is short of the price, a payment taken back in part, and a physician's visit paid at the lower price for
+  PAs and NPs by an insurer that names no clinician;
+- expired items that a longer filing window may still cover are marked;
+- expired money stands apart from open money on Who & what and Payers & rates;
+- a second insurer's refusal of its share whose remittance does not say that it answered second (`b-refused`), and five small mistakes of the
+  insurer map that a second calculation of it found (`b-map`);
+- the small ones of the next block's list.
+
+**Waiting on the owner:** the insurers' contract fee schedules, and the word that the Vercel site is off (its parts of the code go then).
+
+### Earlier on 23 Dec (05:40 UTC, same session): the insurer map's own pages, and a wider Ask
+
+**Start here.** Release 3 (the next block) is live since 22 Dec, 22:55 UTC, as `c44a32c5`. This release adds the Insurers page and lets Ask
+answer any question about insurers. It goes to main as one commit on `c44a32c5` once every check passed; /api/health says whether the server
+runs it. The billers' lists stay as they are: detection's rules did not change, and a run of this code on the private copy gave the same
+items, amounts and states as release 3. The next session reads this block, then `plans/progress/money-gaps.md` on the work branch (its
+newest "Resume here").
+
+**What it shows** (Insurers in the menu; the owner's password, as on Providers; the server only):
+- *Every insurer and its plans:* what each allowed in the last 12 full months, its share of the practice's money, what it pays as a percent
+  of Medicare's published fee and of the middle of the other insurers, the change since last year, what a year would bring at Medicare's
+  fee (or another percent of it, the other insurers' middle, or one plan's prices), and the short payments still open. On top stands the
+  insurer to start with. Medicare and Medicaid, whose prices nobody negotiates, are under "Show".
+- *One plan:* each code by place and type of clinician, with its price now and a year ago. Under a code: what each clinician was paid at
+  each office, and the lines behind each figure, down to the claim.
+- *One code at every insurer:* type a code in Find.
+- *The meeting sheet:* two halves, printed one at a time. The first can be handed to the insurer: its own prices and Medicare's fee, no
+  other insurer, no clinician, and no price that rests on fewer than 11 patients. The second is for the practice only. The first half also
+  comes as a CSV.
+- Bigger wins, Contracts and Today now give the map's percents, so one insurer never has two.
+
+**Ask** (the owner, 22 Dec: "ask questions of any insurer contract/payment questions to make it easy for people to understand it", "a chatbot
+with full data access (the same access you have right now) that can quickly generate reports or summaries", "like a Sonnet 5.5 or 5.6 level
+intelligence"). For everyone signed in, without the owner's password:
+- Its insurer tool answers with the page's own figures: every insurer and plan, one plan's prices, one code everywhere, what changed, what
+  each clinician is paid at each office, and the payments behind a price. It gives every price the page shows, and says beside it how many
+  payments it rests on, how many of them were at that price, and "fewer than 11 patients" where that is so.
+- Its free queries read the map's eight tables too, each described to the model.
+- A report (Word, PDF, Excel, CSV) can hold an insurers block: the server writes every row of the view itself, so no figure is typed by the
+  model, and the half of the meeting sheet for the insurer can be made the same way.
+- It opens with a few questions to press; on the Insurers page they are about insurers.
+- The model is Claude Sonnet 5.5, as before. `REMITWATCH_CHAT_MODEL=claude-sonnet-5-6` changes it: the code is ready for it, but nobody has
+  tried it live (there is no API key in the session's container). It cannot say what a contract promises: no fee schedule is on file.
+
+**Older faults, live until this release:**
+- Ask's free queries could read what they are meant to refuse, where REMITWATCH_SHOW_PHI hides patients' names: those names, by a join
+  written with USING or NATURAL; the notes billers typed, by their copies in the words of an item's state, an Undo, a report, the decision
+  log and a spot check; and a plan's group number and name. All of it is refused now, and a hidden table also where no column of it is named.
+- A change a person saved in the last third of an analysis was undone without a word (the status back to what it was, the note gone), or it
+  made the analysis fail. The save now looks at what people write once more, right before it writes (ARCHITECTURE.md, "Detection":
+  `Detector._changed_meanwhile`; tests/test_press_during_run.py). On the private copy no change was lost this way, but it holds only two
+  changes made by people. If a biller says "I marked that already", look at the item's history: the line of their change is there.
+- An analysis that was stopped or killed while it saved could leave an item that was getting a new id without its history and faxes, and the
+  next one could close again what a person had put back to work. They move with the save now, not before it.
+- People who opened the site in the same second held each other up: each request worked Today's figures out for itself, all at the same time.
+  On the private copy four at once waited 17 to 40 seconds and a dozen over 100, where one alone waits 1.2. One is worked out at a time now,
+  and everyone who asked before it began takes its answer (`api._Together`): two and a half seconds for a dozen. The Insurers page's answers
+  take turns too.
+- The Calculator's surgery-center view failed in a new practice's first weeks.
+
+**How the map is made:** ARCHITECTURE.md, "The insurer map". In short: after an analysis is saved, `insurer_map.refresh` builds eight tables
+from the finished run in 12 to 17 seconds, with detection's own reading of a price, and checks its lines and dollars against the store before
+it saves. Whatever goes wrong there leaves the last good map and never touches the lists.
+
+**Where it differs from its design** (`plans/progress/insurer-map-pages.md` on the work branch), on purpose:
+1. A price on 5 to 19 payments counts in the percents and totals where 60 percent of them agree. It is marked on the page, and never on the
+   half of the sheet handed to an insurer. Without them half the plans had no percent.
+2. What a year at another price would bring is held to the practice's own average charge: an insurer pays no more than is billed.
+3. The box on top names an insurer's commercial (or Medicare Advantage) plans together, as Bigger wins does, not one plan.
+4. Where the remittance names no clinician, the practice's own claim does. One insurer names none on any line; it can be compared now.
+5. A price list with such lines behind it is read again with those clinicians.
+6. A payer group of many small companies has no price list: each company's price is its own, and none is held to another's.
+7. Ask gives prices on few payments or few patients too, with those words beside them; the design kept them from it.
+
+**The review:** six readers tried to refute the map and two more tried to refute what they found. Everything they proved is answered, each
+with a test that failed before it. The worst: an answer that listed an earlier payment again counted twice, a second insurer's payment read
+as a price, and a physician's price read from visits that named nobody. Then the map was worked out a second time by a script that shares no
+code with it (`scripts/check_insurer_map.py` on the branch `im-7`; it goes to `plans/tools/insurer_map/`): every class of difference between
+the two was judged, and one was a mistake of the map's, now fixed. Last, three fresh readers tried to break the newest changes by running
+them: the home screen's turns held; Ask's guard and the save did not, and what they found is closed, each with a test.
+
+**The checks:** the whole suite (26,640 tests) in the four environments on the code of this release. On 3.13 with the pinned libraries and on
+3.12 with SQLite 3.45: 26,599 passed, 40 skipped and one that is expected to fail. On 3.13 with a recent SQLite the same but for one test, run on
+23 Dec: the day in the name of the API's own beta header (2026-07-01) was the day of an invented payment too, and the test took the header for a
+leak. It now leaves the header out, and its file was run again in all four environments (77 passed in each). On 3.11 with SQLite 3.40.0 the 433
+tests that make a store image cannot run, because that build has no `Connection.serialize`; each one's own failure was read. The two node checks,
+the Insurers page's own check (217 values) and its layout in Chromium (16), and the privacy scans on the release tree: clean. A whole analysis on
+the private copy gave the same items, amounts, states and events as release 3's code, with no failed step, and the map's own checks of its lines
+and dollars against the store missed nothing.
+
+**Known, and left:**
+- An insurer whose remittances never name the clinician: detection still reads its physicians' and its PAs' and NPs' payments as one price, so
+  a physician's visit paid at the lower price is not listed. Only the map reads the claims as sent. Doing it in detection too changes the
+  lists, so it needs its own measure.
+- Some plans have no percent: too few of their payments agree on one price, or too few were paid at full price. Each says so in words.
+- A price an insurer changes inside a year shows as "Price now" once the new amount is the usual one of the year (one price of 442 on the
+  private copy).
+- Free questions to Ask can read the raw contract classes, for anyone signed in, as before.
+- A person's change at the wrong moment before the save can still make an analysis stop, or skip one of its steps, with "database is locked"
+  (`ema_errors` in the run's manifest names the step). Nothing is lost: their change asks for another analysis, which does it again. The cure
+  is the next release (below).
+- On a phone the tables of the sheet, the clinicians and the lines scroll sideways. Only Chromium was tried.
+- The page makes no claim about the law and none about a clinician's network status. The prices are what was paid, not what a contract says.
+
+**Next, in this order:**
+- A small release of its own, on the branch `nx-locks` (made from this release's tree; saved on the work branch under
+  `plans/progress/money-gaps/wip/r2/`). Two things. No step of an analysis is skipped because people save while it runs (`store.Connection`,
+  one place for all of them). And what two trials of Ask showed: a Sonnet-level model answered 24 questions about an invented practice with this
+  release's tools, 8 right, 13 unclear, incomplete or misleading, 3 wrong, and most of it came from what a tool told it. With the first trial's
+  answers in the tools it was asked 20 more: 15 right (9 of them could be clearer), 4 incomplete or misleading, 1 wrong. The second trial's
+  answers are being written there; then come the four environments, the comparison on the private copy and the scans.
+- The owner's answer on the 11 bills left wholly to the patient's deductible with Medicaid as the second insurer (asked on 22 Dec; Claude
+  recommended listing them). They were counted, not listed (`snb_medicaid_second_whole`; listed since the Now block's release, and the counter is gone).
+- The practice's contract fee schedules, when the owner has them: until then the page shows what is paid, not what was agreed.
+- Payments of several units short of the usual amount, and payments a payer took back in part: both counted, on no list (the next block).
+- Detection for an insurer that never names the clinician (above).
+- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
+- What the block below lists as known and left still stands.
+
+### Earlier on 22 Dec (23:00 UTC, same session): release 3 is live, the owner's eight answers
+
+**Start here.** The owner answered every question of the block below on 22 Dec, and release 3 builds the answers. It goes to main as one
+commit once every check passed (the owner's rule: "Release when all checks pass"); /api/health says whether the server runs it. The next
+session reads this block, then `plans/progress/money-gaps.md` on the work branch (its newest "Resume here").
+
+**The owner's answers, in their words, and what the software does now:**
+1. Kentucky Medicaid takebacks stay on the list 12 months: "yes". The item says both windows: dispute it within 30 days, or send a
+   corrected or new claim within 12 months of the service. Past the first, only the second.
+2. List payments 3 to 5 percent short: "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary insurance
+   etc". Listed from 3 percent and $1. Everybody's money on the service counts (the payer's later answers, the next insurers, the patient,
+   the claim's other lines of the code): the item closes where it reaches what the service is worth, else it asks only for the rest.
+3. "Bundled" cuts on lines paid in part: "Yes and explain the cuts clearly for a biller to read it and not think it was just "fine"".
+   A new item (BUNDLED_IN_PART, remitwatch/part_cut.py): what was cut, for which service of that day, why it looks like an ordinary
+   write-down, when it is right, and which modifier the claim lacked. A person reads the visit note before anything is sent.
+4. A Medicaid missing-referral denial whose plan has few payments that disagree: "Whatever you think is best". Sized at their middle.
+5. Small amounts: "I think we should include it all in case we get to a future where AI can send the appeals, then chasing even $1 is
+   worth it". One floor of $1 everywhere. A denial asks for what was refused there, never for the whole visit.
+6. A copy refused as a duplicate (CO-18) opens no new window: "Yes". It was so already; tests hold it now.
+7. A bill the first payer put wholly on the patient (a deductible) with a second payer on file that never answered: "Yes". Listed, ranked
+   by what that second payer did with this patient's last such bill, else by its own record.
+8. The Vercel site: "We're retiring the Vercel site". docs/SERVER_RUNBOOK.md, "Turning the Vercel site off", has the steps. Its owner turns
+   it off, nobody else. Nothing is left on it to move: its journal is empty and the last work recorded there is of 13 Nov, before the move.
+   Until it is off, main still deploys it, so its code and tests stay. When it is off, they can go: `vercel.json`, `api/`, cloud.py's cycle
+   and the compact image, and the Python 3.11 test environment.
+
+**What it measured** (the private world of 11 Dec; what was live, then release 3):
+- Lines with money still recoverable that have an item or a person's decision (coverage by lines): 92.99%, then 94.26% (2,322 of 2,497,
+  then 2,415 of 2,562). In dollars, where a line has a size, 95.6%, then 96.4%. Still missed: 175 lines, $5,867, then 147, $5,012.
+- Work now with no sign of being settled (precision): 97.58%, then 98.06% (54 items with a sign, then 45).
+- Work now: 2,570 items, then 2,665. New there: 74 bills for a second payer, 7 short payments, 6 payments EMA never posted, 5 small
+  denials, 4 bundled cuts ($602) and one question for the owner. Six left: four are now listed once, under the claim sent since; one
+  denial and one payment were no money. Everything the judges had read as right stays.
+- The first run of this code on a store the code before it had left held nothing, every self-check passed and the alerts stayed the same.
+  Detection takes about as long as before, with the same memory (1.66 GB at its peak).
+- An earlier note said 24 of the lines missed waited on question 2. They did not: 20 were mistakes of the weekly check itself (fixed), 3
+  were payments 3 to 4.4 percent short ($66) and one a bundled cut ($130).
+
+**The review:** four readers who tried to refute the answers found 48 problems, and one more read the fixes together and found nine. All that
+can meet a real claim were fixed, each with a test. The worst was older than this release: when a payer refused a claim whole, naming no
+service, and paid it later, the item closed on a bare date, the self-check found no proof (`closure_proof`) and held the whole list from
+that run on. A closing now names its payment. If the server's list had stopped changing before this release, look for that check in its
+runs first; the release's first run lets it go. Known and left, each named here so that nobody finds it as a surprise:
+- *Refused parts.* A part refused beside a same-day payment of half the usual rate or more, with no 835 on file, is neither listed nor
+  counted. A line paid in part under half the usual rate still asks for the whole rate. EMA keeps one row a reason code, so two payers
+  that refuse one line under the same code read as one refusal.
+- *A share beside a denial or a bundled cut of the same service* is left to that denial, also where the denial has no open item: no item
+  for the share, counted (snb_denied_beside), and the weekly check shows it as missed.
+- *Second payers.* A CO-22 answer with service lines ("another payer pays first") reads as done, and the weekly check shows it. No item
+  where the first payer answered on paper only, where EMA holds the claim under another company's name, or where the claim was entered
+  again (the last two are counted). Medicaid as the second payer of a bill left wholly to the patient is counted, never listed: a
+  question for the owner (snb_medicaid_second_whole: 11 lines, $688, on the private copy; the owner's yes came on 23 Dec: the Now block).
+- *A share the first payer pays itself, on an 835, after a biller billed it:* the item leaves the lists by a named route and does not
+  close as done. A share let go, then refused with its whole claim, comes back as a new item.
+- *Procedures of one day.* A second procedure 3 to 5 percent under its half is not listed (HALF_BAND; the same before this release). A first
+  answer left wholly on the deductible, then a second answer that pays with a part cut, reads as two procedures: no item, and the weekly
+  check shows it. The weekly check ranks the day by the amounts after a cut, so it can size a cut on the day's first procedure too low;
+  the list has the right amount.
+- *Several units on one line* are not compared with the usual amount. On the private copy about 219 payments since January 2025 look short
+  that way ($5,921, not yet sorted from plans that simply pay less): the next small step.
+- *Two copies of one item, or none,* in a few old and rare shapes: a new claim refused PR-243 after a takeback (no item, shown by the
+  weekly check); a lump withheld after a reversal that carried nothing forward (two items for the first 35 days); a second lesion $10
+  under its half beside a first one paid in full (closed).
+
+**The checks:** the whole suite (25,824 tests) passed in the four environments, and the two node checks. The private words, the store's ids,
+real amounts, long numbers and secrets were looked for in every added line: none. Two runs in a row on a private copy of the store gave
+the same lists and counts.
+
+**GitHub's test run no longer starts by itself.** tests.yml runs only when a person starts it (Actions, "tests", Run workflow), with a time
+limit. The suite runs in the session's own container before each release (CLAUDE.md, "Tests"). The server's deploy waits for no check of
+GitHub's: what is on main is what runs, so nothing goes to main before every check passed.
+
+**Next, in this order:**
+- The insurer map's own pages (the owner, 22 Dec: "We have to move on to the insurer map soon"). They are designed: on the work branch,
+  `plans/progress/insurer-map-pages.md` (what each page shows, the tables, the units to build and their tests), and their building has begun
+  there. The map's first part, the rates by product and plan, has been live since 8 Dec (plans/progress/insurer-map.md). The fee schedules
+  of the practice's payer contracts come from the owner later; until then the pages show what each plan really pays.
+- Payments a payer took back in part (a repricing, by an entry at the end of a remittance): counted on the Data tab, on no list. On the
+  private copy 54 payments, $3,242; 16 of them are now below the payer's usual amount, by $1,340. The owner's fifth answer covers them.
+- The lines the weekly check still counts as missed (147 on the private copy, $5,012 where they have a size): scattered, most for a reason
+  of their own. The largest group is 15 G6001 lines of one Medicare Advantage plan that wanted a prior authorization (it paid that code
+  almost never, so the check puts no dollars on them).
+- Payments of several units on one line, never compared with the usual amount (the known limits above).
+- When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
+- The list "Left, and known" of the block below still stands, but for what the answers above changed.
+
+### Earlier on 22 Dec (09:20 UTC, same session): release 2 is live; what is left waits on the owner's answers
+
+**Start here.** Release 2 (the money no list named) passed every check of the owner's rule ("Release when all checks
+pass") and is live: main `a7c4d820`, 22 Dec, 08:49 UTC; Vercel built it, and the server's /api/health showed it at 08:51.
+A small release follows it: the same lists, worked out faster (the Vercel site, below). The next
+session reads, in order: this block, then `plans/progress/money-gaps.md` on the work branch ("Resume here, 22 Dec").
+Nothing is half done: what is left is the list below, and most of it waits on an answer of the owner's.
+
+**The owner's words of 15 to 22 Dec:** "Start release 2 now", "Redo it all" (after a container change lost two days of
+work on 17 Dec: "That work loss is unacceptable", hence the save every 15 minutes), "Be more efficient with your usage",
+"I want you to finish all of your work now".
+
+**What release 2 holds.** The older list of release 1's plan, group by group, each reviewed and merged, then a review of
+the whole and one last fix round:
+- Takebacks: what a payer took back and never paid again, read by who took it, the units, the same day, and EMA's own
+  postings.
+- Payments EMA never posted: read check by check and claim by claim, with a check split over several 835s, copies and
+  versions of an 835 with no trace number, and what another check's posting explains.
+- The second payer: a share it was never asked for, denied, answered with $0 or took back; a share only the patient owes
+  is counted apart and says so.
+- Denials and claims never answered: another lesion on a claim of its own, a claim voided and entered again, the weekly
+  exports read as evidence of what was sent, a claim EMA calls paid while money is still open on one of its lines.
+- What release 1's review left: the export, Ask and the What to do box say the step the drawer says; dates; Medicaid's
+  missing referral sized by the plan's own lines where three or four of them agree.
+- The weekly self-audit reads all of this by rules of its own (AUDIT_VERSION "5"; its first run on a live site shows the
+  new words, and it runs the next Monday, or at once with "Run the self-audit now" on the Data tab).
+
+**What it measured** (the private world of 11 Dec, plans/tools/world3/measure.sh; main, then release 2):
+- Lines with money still recoverable that have an item or a person's decision: 64.7%, then 93.0% (2,322 of 2,497; by
+  dollars, where a line has a size, 61.4% then 95.6%). For 95% by lines about 51 more must be named or settled.
+- Work now with no sign of being settled (precision): 97.66%, then 97.58%. Work now 2,489 items, then 2,570 (none left the
+  list, 81 joined).
+- The judge's verdicts of 11 Dec: every one of the 107 items read as right is still listed; 23 with a right item and a wrong step
+  are listed (their steps were changed since, not read again); of 11 wrong amounts 10 are now right; 5 read as wrong are still
+  listed ($60.25 in all); 2 unsure; 14 were not on that day's Work now.
+- The whole suite on the release tree: every test passes in the four environments: the newest Python here (3.13.18, SQLite 3.53), and on
+  GitHub the pinned libraries, Python 3.12 with SQLite 3.45 and Python 3.11 with SQLite 3.40 (where only the tests that
+  serialize a store image fail, as CLAUDE.md allows). Both node checks pass.
+- The scans of the release diff: no private word, name, id, address, real figure or secret beyond what main holds, and
+  the docs test passes with the private word list.
+
+**How a release goes to main:** one new signed commit on main (git commit-tree, parent main), never the branch's history. Its tree is
+the release tree's without `plans/progress/list-quality/`, `plans/progress/money-gaps/` and the work branch's own test
+workflow (`.github/workflows/release-checks.yml`, which runs the whole suite in three environments on GitHub for the
+commit named in `plans/progress/money-gaps/ci/ref.txt`). Then both sites' /api/health must show the new commit.
+
+**Left, and known** (none is new with this release unless said; the counts are of the private copy, 22 Dec):
+
+Takebacks
+- One of two lines a payer paid for the same code and day, taken back (two lesions, or the lab's two parts), reads as settled by
+  the other line's payment: in the audit always, in detection when the two were on two claims. 46 services, all but one closed in
+  EMA, that one answered since. The fix belongs in `selfcheck._cov_takebacks` and `detect._taken_back_items`: worth and money back
+  line by line, as the denial rule reads units.
+- A takeback of several lines is sized at one payment. A second payer's share taken back with no new denial beside it, or answered
+  in part by yet another second payer since, is on no list. A share the first payer took back with no new answer yet is no second
+  payer's item, and the audit counts it beside the takeback.
+- After a takeback, a $0 answer with no reason, or the whole charge as CO-45, is on no list; nor is a whole claim denied again.
+
+Denials
+- Detection closes a second lesion refused on another claim as a copy of the first ("answers another copy of the claim"). The audit
+  names it now; three such lines, all past their window. A second lesion whose first line was paid after the denial, or whose
+  answers carry no claim numbers of the payer's, still reads as settled in both.
+- A copy refused as a duplicate (CO-18) whose original was answered on paper reads as a gap in the audit (one line).
+- One visit paid as another visit of the same day; a whole service denied and billed again in both its parts, each denied on
+  another bill; Kentucky Medicaid lines (B7, 96) with another payer's posting in EMA alone; two lines denied together and one
+  paid since at half or more of both.
+- N770 (a remark that asks for nothing) is read as a denial.
+
+The second payer
+- Its denial where the first payer's payment is in EMA alone (a paper check) is on the lists since this release ("get the first
+  payer's EOB first"), but the weekly audit has no line for it: the lists hold more there than the audit counts.
+- Money still on no list (invented cases, release 1 too): the first payer denies, the second denies as second payer, then the first
+  pays and leaves a share (only the counter `snb_second_answered_835` holds it); the second payer's first answer pays part of the
+  share and denies the rest; one line of two units denied, then one unit paid (the other unit); a share taken back with a denial of
+  another answer beside it; a second payer's denial that only EMA shows while the first payer's 835 is on file.
+- An item that should close and stays: an answer that owes nothing more (OA-23 alone) after a denial; one of two lesions denied and
+  then paid under half at the payer's own price.
+- An item that closes too early: lesion 1 denied, then lesion 2 paid or put on the patient on a claim of its own.
+- Its $0 answer dated before the first payer paid settles the share that payer leaves later: no item. A share whose EMA line the
+  practice's posting rule wrote off. Both plans of one payer group: nothing is listed. A first payer's paper check of half the
+  share or more reads as another payer's money in the audit.
+- A second payer's claim stuck in EMA is listed beside SECONDARY_NOT_BILLED for the same share.
+- After a claim is voided and never entered again, `settled.staff_figure` still reads the voided claim (L2 of its review).
+
+Payments EMA never posted
+- A check posted in part that also paid a claim Production cannot show yet reads as a gap with no item (none of the six open ones
+  is of that kind).
+
+Amounts, days and words (all the same in release 1)
+- With one to four physicians' lines among five or more, the year's rate is read with the PA's and NP's lines; and a PA's denial
+  takes last year's physicians' rate whole when last year shows no PA rule.
+- Past the window to appeal, a CO-197 still says "Find the authorization and appeal with it" in the export, Ask and the box
+  (insights.SIGNAL_LABELS). For a claim denied twice at UHC or Humana the drawer's date is the first denial's.
+- The Due soonest order and the 7 and 30 day filters read the later corrected-claim limit of a denial past its appeal.
+- Drawer against export: a second payer's item on a claim the payer says it forwarded, and a payment posted short.
+- The self-audit reads a claim answered in part, that EMA has since called Rejected, as never having reached the payer.
+- One physician's line and one PA's or NP's line of a code this year, both cut in half as second procedures, size a denial at half the
+  rate even where last year's lines show the full one (so do two physicians' halves); the middle of a disagreeing record counts such
+  halves too. An employer plan's denial takes the network's usual amount over the plan's own single line.
+- `CREDIT_BALANCE` says to refund the patient even where the patient paid nothing (detect.py: the patient's part is never held to
+  what the patient paid).
+
+What the last reviews of 22 Dec left (every one as in release 1, or in a shape no real line has; full text in `wip/results/` on the
+work branch: sk_audit, sk_pages, sk_unposted, sk_second, last_readers, r3_fix_a and r3_fix_b)
+- The weekly audit: a line the remittance answered under another code, or inside another line, is counted as never answered beside
+  the listed line; it names both the takeback and the second payer's denial of one share; a denial for filing late (CO-29) is work on
+  the list and "filed late: lost" in the audit; two lesions refused on one claim with one of them paid since count as settled; a
+  lesion refused and never answered again is settled in silence by another lesion's later payment; a second payer named only on a
+  voided claim, and a second payer's 835 denial where the first payer paid on paper, are in no figure of the audit.
+- Payments EMA never posted: the items of a check split over several 835s can add up to more than its deposit lacks; one EMA
+  posting stands for two 835s' payments of one line; an unposted takeback explains the payment it took back and also nets the other
+  payment of its own remittance; a takeback of a posted claim comes off another unposted claim of the same 835; two real equal
+  payments of one claim under one number within 7 days, with no claim number of the payer's, count once.
+- Payments EMA never posted, amounts: an older payment with a takeback beside a later $0 correction can list its money twice; an 835
+  that pays and takes back one amount, posted under a mistyped number, can list money not owed; one claim's unposted takeback can take
+  off another claim's missing payment ($25 listed of $100, where release 1 lists nothing); a $0 remittance that pays one claim with
+  another's money, or an older paper payment taken back and paid again on an 835 with only the takeback posted, lists nothing; one
+  posting under a made-up number stands for two payments of a claim. `_undone_here` grows with the square of the claims one check
+  number reverses and pays again (1,600 claims: 1.25 s).
+- Second payers, line by line, two lesions of one code and day: where the rest of one lesion's share is exactly the other's whole
+  share, the other's answer still closes it ($20 of $30 and $20); both part paid on claims of their own, only the last rest is listed;
+  both denied and one denied again alone, only that one's share is; shares of $40 and $20 denied on a claim of one line are split by
+  charge ($30). 9 of the 1,000 or so invented histories are further from what is owed than before this release's last fixes. No real
+  line has any of these shapes (none of 863). The list and the audit differ on a first payer's small paper check after the denial, on
+  a deductible the first payer took back with no new answer, and on two denied lesions paid by one line of two units.
+- Pages: past the window, under the rules for a patient-paid copay and a corrected claim denied again at a Medicare Advantage plan,
+  the drawer shows the passed day where the row and the export show the later one; a second payer's share Medicare forwarded and a
+  payment posted short have different steps in the drawer and the export; the export names the insurer's group where the drawer names
+  EMA's carrier; a waiting item a person starts changes in the drawer only after the next analysis; a pattern whose only money is in
+  a later window sorts as $0.
+
+**The owner's questions** (1 to 7 were answered on 22 Dec: the block above; 8 still stands):
+1. **Kentucky Medicaid takes a payment back: which clock counts?** The list gives 30 days from the takeback (the time to
+   dispute it). The weekly audit keeps counting the money for 12 months (the time to send a corrected claim). Keep the item on
+   the list for the 12 months, or stop the audit at 30 days? (TB11)
+2. **Payments a little short.** The lists start at 5% under the insurer's usual rate (and $2). The audit counts from 3%.
+   List the ones 3 to 5 percent short too? (SP9)
+3. **A cut called "bundled" on a line the insurer paid in part.** No list shows these. List them? (SP12, AW4)
+4. **A Medicaid denial for a missing referral, where the plan's own one to four payments for the code disagree.** Worth the
+   full charge (today), the middle of those payments, or "size not known"? With five or more it is the middle already. (amounts-1)
+5. **Small amounts.** Left out today: a denial under $5 that only EMA's write-off shows, and up to $25 left of a check EMA
+   posted in part. You said recouping even $1 is worth it: drop these floors? (AW8, NP4)
+6. **A claim sent again and refused as a duplicate (CO-18).** Today the first denial's day sets the last day to appeal.
+   Does the duplicate's day open a new window? (denials' review)
+7. **A bill the first insurer put wholly on the patient's deductible, with a second insurer nobody asked.** They are counted
+   apart, on no list. Where they were asked, second insurers paid about 40% of such Medicare shares. List them? (OB1's note)
+8. **The smaller ones**, each written out under its id in `plans/progress/money-gaps/`: DN10 (a capitation denial with a
+   copay), DN12 (a claim forwarded to a carrier that never answered), SP10 (a rate item past our target day, inside the payer's
+   own), AW3 (capitation on lines no 835 covers), NA8 (a whole claim hidden for one product line), NA4 (a claim nobody can
+   check yet: held, or a gap?), NP9 (a Production report older than 14 days), SB4 and SB8 (the second payer's share).
+
+**The Vercel site** is being retired (the block above). Its analysis was last run on 24 Nov, and a run of release 2 no longer finished
+within its 300 seconds; nothing more is built for it.
+
+**Private files** (never in git): the private download (the judge's verdicts, the word lists, main's measure) is needed again
+in a new container; the measures can be made again with measure.sh. Results, with no private value, are in
+`plans/progress/money-gaps/wip/results/` on the work branch.
+
+### Earlier on 14 Dec (22:05 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is checked and goes to main; release 2 is next
+
+**Start here.** Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
+and goes to main as one commit (below); whether both sites run it is in the progress file's newest notes. Release 2 is what is
 left. The next session reads, in order: this block, then `plans/progress/money-gaps.md` ("Resume here, 14 Dec", for
 release 2; the notes of 13 and 14 Dec above "Resume here, 11 Dec" hold every step with its numbers). It runs on the
 personal environment `Billing-Optimizer`. The seven-day usage window was at 81% at 22:00 UTC and resets on 20 Dec at
