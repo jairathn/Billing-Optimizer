@@ -659,8 +659,10 @@ def test_names_hidden_means_initials_on_screen_and_nothing_else(tmp_path, monkey
     # the Skin substitute label is a column in words (product, application or blank: the owner's decision of 29 Nov 2026),
     # and so is the item's service (api.SERVICE_CSV_COLUMN, in place of the raw service_family: the service split, task 718),
     # and its flags (api.FLAGS_CSV_COLUMN, their labels in place of the stored keys: remitwatch.flags), and an expired item's
-    # longer window in the words its row shows (api.LONGER_CSV_COLUMN, in place of its stored day and kind)
-    assert set(export.splitlines()[0].split(",")) == (cols - {"skin_kind", "service_family", "item_flags", "longer_until", "longer_kind"}) \
+    # longer window in the words its row shows (api.LONGER_CSV_COLUMN, in place of its stored day and kind). The step its page gives is the
+    # Worklist's own "What to do" (findings.page_step), never a raw column here
+    assert set(export.splitlines()[0].split(",")) == (cols - {"skin_kind", "service_family", "item_flags", "longer_until", "longer_kind",
+                                                              "page_step", "page_step_to"}) \
         | {"claims", "Skin substitute", "Service", "Flags", "Longer window"} \
         and len(export.splitlines()) == 7
     for page in (c.get(URL).text, export):

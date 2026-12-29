@@ -58,11 +58,11 @@ def _window(s, f: dict, today: str) -> str:
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("today,action", [
     ("2026-05-05", "Look the claim up on Humana's portal or call: is it on file? If not, send it again now as a new claim: it must reach "
-                   "Humana by May 31, 2026, its first-filing limit. After that, it goes only with proof it was first sent on time."),
+                   "Humana by May 31, 2026, its first-filing limit. After that, it goes only with proof it was first sent on time. (That limit is not confirmed for Humana: check it with them.)"),
     # days away: the limit leads (the hand read of 24 Dec 2026)
     ("2026-05-20", "Look it up today: its first-filing limit is May 31, 2026. Check Humana's portal or call; if Humana has no record of "
                    "it, send it again at once as a new claim, with proof it was first sent on time (the clearinghouse acceptance report "
-                   "or EMA's submission date).")])
+                   "or EMA's submission date). (That limit is not confirmed for Humana: check it with them.)")])
 def test_a_claim_sent_on_time_must_reach_the_payer_by_its_first_filing_limit_not_the_later_date(tmp_path, kind, today, action):
     """The judge's shape: sent four days after the visit, never answered. The plan's 18 months to dispute run past its 90-day
     limit of May 31, 2026, to Nov 30, 2027. In May the step, the day beside it and the sentence above it say May 31, never the
@@ -98,7 +98,8 @@ def test_past_its_first_filing_limit_the_claim_goes_only_with_proof_it_was_sent_
     assert f["work_state"] == "work_now", f["state_basis"]
     assert nxt["action"] == ("Look it up today: its first-filing limit passed on May 31, 2026. Check Humana's portal or call; if Humana has "
                              "no record of it, send it again at once as a new claim, with proof it was first sent on time (the "
-                             "clearinghouse acceptance report or EMA's submission date). It can go that way until Nov 30, 2027."), nxt["action"]
+                             "clearinghouse acceptance report or EMA's submission date). It can go that way until Nov 30, 2027."
+                             " (That limit is not confirmed for Humana: check it with them.)"), nxt["action"]
     assert nxt["deadline"] == "2027-11-30" == f["appeal_deadline"], (nxt["deadline"], f["appeal_deadline"])
     assert "proof_until" not in json.loads(f["evidence"]), f["evidence"]
     assert _window(s, f, "2026-06-15") == (" Its first-filing limit passed on May 31, 2026: it can still go again with proof it was first sent on time, "

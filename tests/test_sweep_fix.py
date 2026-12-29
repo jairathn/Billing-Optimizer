@@ -500,6 +500,12 @@ def p3_ema(s, ledger, tmp_path, *, base: dt.date = SVC, ar: list | None = None, 
     load(s, ledger, tmp_path, rows, ar_rows=ar)
 
 
+def p3_newer(s, ledger, tmp_path, to: str, **kw) -> None:
+    """EMA's next Production report, which runs to `to`, with the line as it was: "nothing came by the day it was due" is a fact only on
+    reports that run to that day (remitwatch.silence, 29 Dec 2026); until one is loaded nobody can tell."""
+    p3_ema(s, ledger, tmp_path, report=dt.date.fromisoformat(to), **kw)
+
+
 def sec_row(*, coverage: str = "Secondary", status: str = "Payment Pending", balance: float = 35.81, sub: int = 24,
             aging: dt.date = dd(45), second: str = UMR, svc: dt.date = SVC, note: str | None = None) -> dict:
     """The A/R line of the share: the second payer's claim (submission `sub` of the bill) on `coverage`."""
@@ -527,7 +533,10 @@ def test_p3_a_the_second_payers_claim_pending_in_emas_ar_waits_for_its_answer(st
     assert not listed(x, d(50)) and x["route"] == "wait"
     assert "UMR" in x["state_basis"] and "Payment Pending" in x["state_basis"], x["state_basis"]
     assert [r["kind"] for r in x["evidence"]] == ["secondary_pending"] and x["evidence"][0]["source"] == "ar", x["evidence"]
-    due = st(store, (dt.date.fromisoformat(follow) + dt.timedelta(days=1)).isoformat())
+    after = (dt.date.fromisoformat(follow) + dt.timedelta(days=1)).isoformat()
+    assert (st(store, after)["work_state"], st(store, after)["rule"]) == ("cant_check", "cant_check_files_end")
+    p3_newer(store, ledger, tmp_path, follow)
+    due = st(store, after)
     assert (due["work_state"], due["rule"], due["route"]) == ("work_now", "follow_up_due", "call"), (due["rule"], due["state_basis"])
     from remitwatch import story
     from tests.test_story import plain
@@ -536,9 +545,10 @@ def test_p3_a_the_second_payers_claim_pending_in_emas_ar_waits_for_its_answer(st
     plain(out)
     assert out["next_step"]["action"].startswith("Ask UMR whether it received the claim"), out["next_step"]["action"]
     # UMR's payment in EMA closes it
-    load(store, ledger, tmp_path, [pay(F.link_no(1), "PAPER-24", 35.81, svc=SVC, cpt="11103", posted=dd(70), payer=UMR,
+    since = dt.date.fromisoformat(follow) + dt.timedelta(days=5)
+    load(store, ledger, tmp_path, [pay(F.link_no(1), "PAPER-24", 35.81, svc=SVC, cpt="11103", posted=since, payer=UMR,
                                        primary=P["medicare"], secondary=UMR)])
-    paid = st(store, d(75))
+    paid = st(store, (since + dt.timedelta(days=5)).isoformat())
     assert (paid["work_state"], paid["rule"]) == ("done", "second_payer_paid"), (paid["rule"], paid["state_basis"])
 
 
@@ -610,6 +620,7 @@ def test_p3_d_what_is_not_the_second_payers_claim_pending_stays_never_billed(sto
     x = st(store, d(50))
     assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "second_bill_wait", d(29 + states.SECOND_BILL_DAYS)), \
         (case, x["rule"], x["state_basis"])
+    p3_newer(store, ledger, tmp_path, d(29 + states.SECOND_BILL_DAYS))
     x = st(store, d(29 + states.SECOND_BILL_DAYS))
     assert (x["work_state"], x["rule"]) == ("work_now", "open"), (case, x["rule"], x["state_basis"])
 
@@ -637,6 +648,7 @@ def test_p3_f_a_year_end_ar(store, ledger, tmp_path):
     x = st(store, "2026-01-05")
     assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "second_pending_in_ema", follow), (x["rule"], x["state_basis"])
     assert follow.startswith("2026-")
+    p3_newer(store, ledger, tmp_path, follow, base=base)
     y = st(store, (dt.date.fromisoformat(follow) + dt.timedelta(days=1)).isoformat())
     assert (y["work_state"], y["rule"]) == ("work_now", "follow_up_due"), (y["rule"], y["state_basis"])
 
@@ -736,7 +748,7 @@ def test_p4_c_a_newer_first_payer_answer_that_changed_the_share_needs_sending_to
     from tests.test_story import plain
     out = story.explain(store.conn, "F1", ledger=None, today="2026-08-10")
     plain(out)
-    assert out["next_step"]["action"].startswith("Send Second Payer Co"), out["next_step"]["action"]
+    assert out["next_step"]["action"].startswith("Send Anthem / BCBS's new answer of Aug 5, 2026 to Second Payer Co:"), out["next_step"]["action"]
     # the same reprocessing with the share unchanged: the bill the second payer holds still stands
     store.conn.execute("UPDATE adjustments SET amount_cents = 4500 WHERE reason_code='3' AND amount_cents = 7500")
     store.conn.commit()
@@ -1103,6 +1115,7 @@ def test_p3_g_the_second_payers_claim_in_ema_is_lost_once_every_window_closed(st
     elif case == "gone":
         load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[other_row(dd(60))])
     rule = {"pending": "follow_up_due", "rejected": "second_rejected_in_ema", "gone": "follow_up_due"}[case]
+    p3_newer(store, ledger, tmp_path, "2026-12-01")
     assert st(store, "2027-01-15")["rule"] == rule
     for today in ("2028-06-01", "2031-01-01"):
         x = _lost_past_every_window(store, today)

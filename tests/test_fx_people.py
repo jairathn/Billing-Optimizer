@@ -784,7 +784,7 @@ def test_d2f_a_supplement_that_answered_with_a_contractual_adjustment_only_settl
     _supplement_answer(sstore, co=150, pr=0, allowed=0)
     st = _state(sstore)
     assert (st["work_state"], st["rule"]) == ("done", "next_payer_contractual"), st["state_basis"]
-    assert st["state_basis"] == ("Medicare Supplement carriers answered after it on Apr 6, 2026 and put the service on the practice under "
+    assert st["state_basis"] == ("TESTCARE SUPPLEMENT answered after it on Apr 6, 2026 and put the service on the practice under "
                                  "its contract (CO-45, $150.00), paying nothing and leaving nothing to the member: settled by another "
                                  "payer, so the member is not billed"), st["state_basis"]
     assert "Bill the patient" not in story.next_step(sstore.conn, "F1", today=TODAY2)["action"]
@@ -943,11 +943,15 @@ def test_f1need_a_second_payers_share_taken_back_tells_the_biller_to_bill_the_pa
     out = story.explain(w.store.conn, r["finding_id"], today="2026-09-20")
     nxt, st = out["next_step"] or {}, out["state"] or {}
     assert (st["work_state"], st["rule"]) == ("work_now", "bill_patient"), st["state_basis"]
-    assert nxt["route"] == "bill_patient" and nxt["action"].startswith("Bill the patient $16.00, or dispute the takeback:"), nxt["action"]
+    # why it took the money back comes before any bill (29 Dec 2026: another plan may owe it, and the red box said to bill the patient)
+    assert nxt["route"] == "bill_patient" and nxt["action"] == (
+        f"Ask {S.payer_words(r)} why it took back the $16.00 it had paid as second payer (on {S.day('2026-08-03')}), before the patient is billed: if another "
+        "plan covers the day, send it the claim; if none does, bill the patient; if the takeback is wrong, dispute it."), nxt["action"]
+    assert nxt["ask_first"] == "takeback" and nxt["deadline"] == r["appeal_deadline"] and not json.loads(r["item_flags"] or "[]"), (nxt["deadline"], r["item_flags"])
     assert "billed_patient" in nxt["buttons"] and "mark_sent" in nxt["buttons"] and "mark_billed" not in nxt["buttons"], nxt["buttons"]
     assert nxt["expected_cents"] == 1600, nxt["expected_cents"]
     assert any("put $16.00 on the patient's next statement and press Billed the patient" in x for x in nxt["steps"]), nxt["steps"]
-    assert any(x.startswith("If it was not owed, dispute it") for x in nxt["steps"]), nxt["steps"]
+    assert any(x.startswith("It was not owed: dispute it") for x in nxt["steps"]), nxt["steps"]
     w.store.close()
 
 
@@ -959,6 +963,34 @@ def test_f1need_a_second_payers_share_taken_back_says_bill_the_patient_or_disput
     assert "bill the right payer" not in (r["state_basis"] or ""), r["state_basis"]
     assert "bill the patient, or dispute the takeback" in (r["state_basis"] or ""), r["state_basis"]
     assert r["state_rule"] == "bill_patient", r["state_rule"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("covered", [True, False], ids=["covered", "not covered"])
+def test_a_share_taken_back_of_a_visit_no_ema_report_covers_is_checked_in_ema_first(tmp_path, tbkind, covered):
+    """Seven such items of 2024 ($220.92, 29 Dec 2026) said "bill the patient", though no EMA report on file shows whether that patient was
+    billed, paid, or had the share written off since. As with any service a payer put on a patient, that cannot be checked here."""
+    from remitwatch import story
+    from remitwatch.ema_ledger import Ledger
+    from tests import test_ema_wiring as EW, test_states as TS
+    w = World(tmp_path, tbkind)
+    _share_taken_back(w, "CB0000300C017")
+    lg = Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    start = date(2026, 1, 5) if covered else date(2026, 6, 1)
+    TS.load(w.store, lg, tmp_path, [EW.charge(EW.F.link_no(71), cpt="99212", patient=2, svc=start, posted=start),
+                                    EW.charge(EW.F.link_no(72), cpt="99212", patient=1, svc=date(2026, 9, 14), posted=date(2026, 9, 15))])
+    w.run("r1", today="2026-09-20")
+    (r,) = w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")
+    out = story.explain(w.store.conn, r["finding_id"], ledger=lg, today="2026-09-20")
+    act = out["next_step"]["action"]
+    if covered:
+        assert (r["work_state"], r["state_rule"]) == ("work_now", "bill_patient") and act.startswith("Ask "), (r["state_basis"], act)
+    else:
+        assert (r["work_state"], r["state_rule"]) == ("cant_check", "cant_check_patient"), r["state_basis"]
+        assert "EMA's Production reports do not cover this date of service" in r["state_basis"] and len(r["state_basis"]) <= 300, r["state_basis"]
+        assert act.startswith("Check the patient's account in EMA before billing $16.00:") and "took it back" in act, act
+        assert "put this service on the patient" not in " ".join([act, *out["next_step"]["steps"]]), out["next_step"]
+    lg.close()
     w.store.close()
 
 

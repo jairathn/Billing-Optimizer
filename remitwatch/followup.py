@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from . import patient_days, surgery_package
-from .codes import ADD_ON_CODES, EM_CODES
+from .codes import ADD_ON_CODES, EM_CODES, item_payer
 
 VISIT = "visit_days"            # evidence: the surgeries around a refused visit (visit)
 KEY = "follow_up"               # evidence: a procedure refused as part of a surgery's follow-up period (refusal)
@@ -221,7 +221,7 @@ def visit_argument(f: Mapping) -> tuple[list[str], str] | None:
                 f"{planned_words(f)}. If it shows none, let it go: the payer owes nothing for the visit.")
     if not right_57(rec, marks):
         return None
-    grp, code = f.get("payer_group") or "the payer", f.get("procedure_code") or "the visit"
+    grp, code = item_payer(f), f.get("procedure_code") or "the visit"
     note = f"the visit note of {day(f.get('service_date'))} showing the decision for surgery was made at this visit"
     billed = f"{code}-{','.join(marks)}"
     lacks = [m for m in rec["lacks"] if m != "57"]
@@ -344,7 +344,7 @@ def sister_words(f: Mapping) -> str:
     if not g:
         return ""
     from .appeals import HELD_WORDS
-    code, m, grp = f.get("procedure_code") or "the line", g["mod"], f.get("payer_group") or "the payer"
+    code, m, grp = f.get("procedure_code") or "the line", g["mod"], item_payer(f)
     other = "78" if m == "58" else "58"
     return (f"modifier {m} to {code}, as {g['code']}-{m} on the same claim, which {grp} paid: {code} was refused as part of an earlier "
             f"surgery's follow-up period (CO-{f.get('carc') or '97'}{' with ' + str(g['remark']) if g.get('remark') else ''}), and {m} says it "
@@ -357,7 +357,7 @@ def sister_argument(f: Mapping) -> tuple[list[str], str] | None:
     said = sister_words(f)
     if not said:
         return None
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     return (["the operative note"], f"ask {grp} to reprocess the line with {said}. If it was part of that surgery's own care, or {grp} takes "
                                     "no change past its corrected-claim limit, let it go.")
 
@@ -468,7 +468,7 @@ def lead(f: Mapping) -> str:
     """The first words of the step for such a line: the change of modifier comes before any appeal ('' for any other item)."""
     if not of(f) or set(HELD) & set(_marks(f)):
         return ""
-    code, grp = f.get("procedure_code") or "the line", f.get("payer_group") or "the payer"
+    code, grp = f.get("procedure_code") or "the line", item_payer(f)
     more = [c for c in of(f).get("lines") or [] if c != code]
     what = _and([code] + more)
     if f.get("payer_kind") == "medicare":

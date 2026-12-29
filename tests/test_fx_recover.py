@@ -429,6 +429,10 @@ def test_privacy3_settled_by_alone_or_with_rows_that_do_not_add_up_is_no_proof()
     assert not selfcheck.has_proof({"settled_by": sb, "paid_later": dict(later, proof=[short])}), "$67.60 of the charge unexplained"
     wrong_allowed = dict(good, allowed_cents=12000)
     assert not selfcheck.has_proof({"settled_by": sb, "paid_later": dict(later, proof=[wrong_allowed])}), "allowed is not paid + the patient's share"
+    # the whole charge written again as the amount allowed, beside the discount: what the discount leaves is the patient's share
+    assert selfcheck.has_proof({"settled_by": sb, "paid_later": dict(later, proof=[dict(good, allowed_cents=22365)])})
+    no_cut = dict(good, allowed_cents=22365, adjustments=[{"group": "PR", "carc": "1", "amount_cents": 11760}, {"group": "OA", "carc": "23", "amount_cents": 10605}])
+    assert not selfcheck.has_proof({"settled_by": sb, "paid_later": dict(later, proof=[no_cut])}), "the rest is no discount of the payer's"
     undated = dict(good, date=None)
     assert not selfcheck.has_proof({"settled_by": sb, "paid_later": dict(later, proof=[undated])})
     claim_level = {"date": "2026-11-10", "claim": "CB0000S01C017", "kind": "answer", "charge_cents": 22365, "allowed_cents": 7000,

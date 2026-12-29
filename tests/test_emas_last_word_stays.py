@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from remitwatch import actions, selfcheck, story  # noqa: E402
+from remitwatch import actions, selfcheck, silence, story  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests.test_837_sends import clm837, send  # noqa: E402
 from tests.test_audit_unanswered_more import usual_835  # noqa: E402
@@ -177,6 +177,14 @@ def sent_again(s, tmp_path, on: str) -> None:
     send(s, tmp_path, [clm837(F.claim_id(N), [("J7345", "400", "20260324")], payer=("ANTHEM", "ANTHM"), who=(last, first))], on)
 
 
+def still_open(s, lg, tmp_path, on: D, *codes: tuple) -> None:
+    """EMA's Production of `on` holds claim N's services ((code, charge)...) as Payment Pending, with nothing posted since April 3: a report
+    that would show the answer to a later send, and shows none (remitwatch.silence)."""
+    lk, who = F.link_no(N), _name(N)
+    load(s, lg, tmp_path, [charge(lk, cpt=c, amount=chg, patient=who, svc=SVC, posted=D(2026, 3, 25), status="Payment Pending") for c, chg in codes]
+         + activity(on, N + 90, lag=5))
+
+
 def remittances(s, *days: str) -> None:
     """The payer's remittances on other claims, so that its silence on this one can be read: its usual time to answer, then these days."""
     usual_835(s, "J7345", 200, 400, base=880)
@@ -236,6 +244,10 @@ def test_a_claim_sent_again_waits_for_its_answer_and_is_asked_about_when_none_co
     f = item(s)
     assert (f["work_state"], f["state_rule"], f["hint"]) == ("waiting", "claim_sent_again", None), (f["work_state"], f["state_rule"], f["hint"])
     remit(s, trace=F.check_no(990), paid_on="2026-07-15", claims=[{"pcn": F.claim_id(990), "lines": [("2026-06-01", "99213", 150, 80, [("CO", "45", 70)])]}])
+    run(s, lg, "2026-07-20")
+    f = item(s)         # EMA's newest word on this visit is of April 20: the answer may be posted there by now
+    assert (f["signal"], f["work_state"], f["state_rule"]) == ("NO_ANSWER", "cant_check", silence.RULE), (f["work_state"], f["state_basis"])
+    still_open(s, lg, tmp_path, D(2026, 7, 18), ("96574", 350), ("J7345", 400))
     run(s, lg, "2026-07-20")
     f = item(s)
     assert (f["signal"], f["work_state"], json.loads(f["evidence"])["sent"]) == ("NO_ANSWER", "work_now", "2026-06-01")
@@ -299,6 +311,7 @@ def test_a_claim_sent_again_on_time_can_still_be_asked_about_after_the_filing_li
     s, lg = listed(tmp_path, kind, monkeypatch, only_the_drug, drug=50)
     sent_again(s, tmp_path, sent)
     remittances(s, "2026-08-05")
+    still_open(s, lg, tmp_path, D(2026, 8, 6), ("J7345", 400))
     run(s, lg, "2026-08-08")
     f = item(s)
     assert (f["signal"], f["work_state"]) == ("NO_ANSWER", state) and f["deadline_basis"].startswith(words), (f["work_state"], f["deadline_basis"])
@@ -326,7 +339,11 @@ def test_only_a_refusal_from_before_emas_rejection_answers_no_later_send(tmp_pat
     f = item(s)
     assert (f is not None) == due, f and (f["signal"], f["title"])
     if due:
-        assert (f["signal"], f["work_state"], json.loads(f["evidence"])["sent"]) == ("NO_ANSWER", "work_now", "2026-06-01")
+        assert (f["signal"], f["state_rule"], json.loads(f["evidence"])["sent"]) == ("NO_ANSWER", silence.RULE, "2026-06-01"), f["state_basis"]
+        still_open(s, lg, tmp_path, D(2026, 7, 18), ("J7345", 400))
+        run(s, lg, "2026-07-20")
+        f = item(s)
+        assert (f["signal"], f["work_state"], json.loads(f["evidence"])["sent"]) == ("NO_ANSWER", "work_now", "2026-06-01"), f["state_basis"]
     lg.close()
     s.close()
 

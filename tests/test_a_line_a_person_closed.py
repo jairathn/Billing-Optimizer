@@ -193,6 +193,69 @@ def test_a_whole_claim_the_plan_put_on_the_patient_and_a_person_took_off(store, 
     assert x["state_basis"].startswith("Anthem / BCBS put this on the patient (PR-55), and a person took it off the patient's balance in EMA ($200.00)"), x
 
 
+@pytest.mark.parametrize("posted,theirs", [(22, True), (20, True), (19, True), (15, True), (14, False)])
+def test_ema_posts_an_answer_a_few_days_before_the_payment_date_on_it(store, ledger, tmp_path, posted, theirs):
+    """The plan waits for the patient's answer (PR-227), and the practice wrote the visit off the patient's balance as a bad debt. EMA had posted the
+    remittance the day before the payment date it carries, so its line seemed not to have moved since that answer, and a biller was asked to call
+    the patient (29 Dec 2026). A posting a week older is no posting of this answer."""
+    _refused(store, reason=("PR", "227"), signal="CLAIM_DENIED_UNPAID", category="denial", rarc="N179")
+    load(store, ledger, tmp_path, [charge(LINK, amount=170, primary=P["bcbs"], posted=day(5), **WHO), pay(LINK, F.check_no(1), 0, posted=day(posted), **WHO),
+                                   _patient_side(170, on=95), later(posted=day(330))])
+    x = _state(store)
+    if theirs:
+        _theirs(x)
+        assert x["state_basis"].startswith("Anthem / BCBS put this on the patient (PR-227), and a person took it off the patient's balance in EMA ($170.00)"), x
+    else:
+        _listed(x)
+
+
+@pytest.mark.parametrize("ema_shows", ["both lines", "one line only", "one line partly taken off"])
+def test_a_line_the_plan_renamed_does_not_hold_the_claim_a_person_closed(store, ledger, tmp_path, ema_shows):
+    """The plan answered three lines under two codes: a line billed under another code came back as a second 77436, included in the
+    first, and EMA closed it on its own line. The item is worth more than the two lines EMA holds, and a person took all of both off
+    the patient's balance: that closed the claim (two claims of the read of 29 Dec 2026 stood as "nobody has worked it" again). Where
+    EMA shows only one of the item's services, or a part of one is left, nothing says the rest was decided."""
+    v = VISIT.isoformat()
+    tk = remit(store, trace=F.check_no(1), paid_on=dd(20), payer=PLAN, claims=[{"pcn": F.claim_id(1), "cfi": "BL", "received": dd(3), "status": "4", "lines": [
+        ln("77436", 300, 0, [("CO", "97", 300)], svc=v, lcn="1"), ln("77436", 100, 0, [("PR", "55", 100)], svc=v, lcn="2"),
+        ln("77437", 100, 0, [("PR", "55", 100)], svc=v, lcn="3")]}])
+    item(store, signal="CLAIM_DENIED_UNPAID", category="denial", carc="55", rarc="N19", actionable="appeal", procedure_code=None, billed_code=None,
+         charge_cents=50000, expected_cents=42000, shortfall_cents=42000, payment_date=dd(20), service_date=v, payer_name=PLAN,
+         payer_group=PLAN_GROUP, payer_kind="commercial", appeal_deadline=dd(500), deadline_basis="the payer's window", line_key=None, claim_key=f"{tk}-0",
+         transaction_key=tk, evidence={"codes": ["77436", "77437"], "unpaid": [["77436", v], ["77437", v]]})
+    rows = [charge(LINK, amount=300, primary=P["bcbs"], cpt="77600", svc=VISIT), pay(LINK, F.check_no(1), 0, posted=day(22), cpt="77600", svc=VISIT),
+            adj(LINK, "CO-97", 300, posted=day(22), contractual=True, status="Resolved/Other", cpt="77600", svc=VISIT)]
+    for c in ("77436", "77437"):
+        if c == "77437" and ema_shows == "one line only":
+            continue
+        off = 60 if c == "77437" and ema_shows == "one line partly taken off" else 100
+        rows += [charge(LINK, amount=100, primary=P["bcbs"], cpt=c, svc=VISIT), pay(LINK, F.check_no(1), 0, posted=day(22), cpt=c, svc=VISIT), _patient_side(off, cpt=c)]
+    load(store, ledger, tmp_path, [*rows, later(posted=day(330))])
+    x = _state(store)
+    if ema_shows == "both lines":
+        _theirs(x)
+        assert "a person took it off the patient's balance in EMA ($200.00)" in x["state_basis"], x["state_basis"]
+    else:
+        assert x["rule"] != "staff_writeoff", x["state_basis"]
+
+
+@pytest.mark.parametrize("paid,off", [(99.2, 0.8), (60, 40), (10, 90)], ids=["a few cents taken off", "a part", "most of it"])
+def test_what_is_taken_off_beside_the_patients_own_payment_is_no_write_off_of_the_claim(store, ledger, tmp_path, paid, off):
+    """The plan had no coverage for the patient that day (PR-200). The patient paid, and a person took the rest of the balance off: that is
+    the patient's settlement, never a claim given up "with nothing paid for it" (four finished claims, the read of 29 Dec 2026)."""
+    v = VISIT.isoformat()
+    tk = remit(store, trace=F.check_no(1), paid_on=dd(20), payer=PLAN, claims=[{"pcn": F.claim_id(1), "cfi": "BL", "received": dd(3), "status": "4", "lines": [
+        ln("99214", 100, 0, [("PR", "200", 100)], svc=v, lcn="1")]}])
+    item(store, signal="CLAIM_DENIED_UNPAID", category="denial", carc="200", rarc=None, actionable="appeal", procedure_code=None, billed_code=None,
+         charge_cents=10000, expected_cents=10000, shortfall_cents=10000, payment_date=dd(20), service_date=v, payer_name=PLAN, payer_group=PLAN_GROUP,
+         payer_kind="commercial", appeal_deadline=dd(500), deadline_basis="the payer's window", line_key=None, claim_key=f"{tk}-0", transaction_key=tk,
+         evidence={"codes": ["99214"], "unpaid": [["99214", v]]})
+    load(store, ledger, tmp_path, [charge(LINK, amount=100, primary=P["bcbs"], **WHO), pay(LINK, F.check_no(1), 0, posted=day(22), **WHO),
+                                   _patient_side(off, paid=paid), later(posted=day(330))])
+    x = _state(store)
+    assert x["rule"] != "staff_writeoff" and x["work_state"] == "done" and "nothing paid" not in x["state_basis"], (x["rule"], x["state_basis"])
+
+
 @pytest.mark.parametrize("amount,paid,what", [(80, None, "part"), (100, 70, "with a payment"), (190, None, "more than the charge")])
 def test_part_of_it_or_beside_a_payment_is_no_such_decision(store, ledger, tmp_path, amount, paid, what):
     """A part leaves money open; beside the patient's own payment it is the patient's settlement; past the charge it was

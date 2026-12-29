@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from . import patient_days
-from .codes import EM_CODES, GLOBAL_DAYS
+from .codes import EM_CODES, GLOBAL_DAYS, item_payer
 
 KEY = "seen_before"
 YEARS = 3
@@ -125,7 +125,7 @@ def step(f: Mapping, late: bool = False) -> tuple[str, list[str]] | None:
     rec = of(f)
     if not rec:
         return None
-    grp, est, billed = f.get("payer_group") or "the payer", rec["established"], rec["billed"]
+    grp, est, billed = item_payer(f), rec["established"], rec["billed"]
     send = (f"dispute the answer with the note and ask {grp} to reprocess the visit as {est}, for its limit for a corrected claim has passed"
             if late else f"ask {grp} for a reopening that changes {billed} to {est}" if f.get("payer_kind") == "medicare" else
             f"send {grp} a corrected claim with {est} in place of {billed} (frequency 7, with the payer's original claim number)")
@@ -147,7 +147,7 @@ def argument(f: Mapping) -> tuple[list[str], str] | None:
     if not rec:
         return None
     from .states import day
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     return ([f"the visit note of {day(f.get('service_date'))}"],
             f"ask {grp} to reprocess the visit as {rec['established']}, the established-patient code of the same work: {_seen_words(rec)}, so "
             f"{rec['billed']} is not owed. If the note supports no more than the level paid, or {grp} takes no change past its "

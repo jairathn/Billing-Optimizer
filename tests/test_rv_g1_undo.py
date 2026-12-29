@@ -86,7 +86,8 @@ const ctx = { console, setTimeout, Promise, Date, STATUS_WORDS: {open: 'To do', 
   state: { brief: null, worklist: [], filt: {}, detailId: null }, $: () => null,
   api: async (p, o) => { posted.push({path: p, body: JSON.parse(o.body)}); return answer; } };
 vm.createContext(ctx);
-vm.runInContext(helpers + '\n' + fs.readFileSync(path.join(dir, 'features.js'), 'utf8'), ctx);
+const payer = fs.readFileSync(path.join(dir, 'today.js'), 'utf8').match(/function payerOf\([^\n]*\n/)[0];    // (the page loads both files)
+vm.runInContext(helpers + '\n' + payer + fs.readFileSync(path.join(dir, 'features.js'), 'utf8'), ctx);
 (async () => {
   const out = {};
   const f = {finding_id: 'f-invented-1', status: 'appealed', recovered_cents: 11760, signal: 'DENIED_MEDICAL_NECESSITY', title: 'Denied (invented)'};

@@ -109,7 +109,13 @@ def _perhaps_paid(host, tmp_path, monkeypatch):
     s.conn.execute("UPDATE findings SET hint = ?, evidence = ? WHERE finding_id = ?",
                    (f"Possibly paid on claim {APART} (2026-10-20)", json.dumps(ev), f["finding_id"]))
     s.conn.commit()
+    _worded_again(s, today)
     return s, _by_claim(s, "ZZ00T0111C001"), today
+
+
+def _worded_again(s, today):
+    """The run's own last step, on an item a test changed after its run: the first line of its page, kept for the lists."""
+    detect.Detector(s, run_id="worded-again", today=today)._page_steps()
 
 
 def _second_payer(host, tmp_path, monkeypatch):
@@ -205,6 +211,7 @@ def _says(host, tmp_path, monkeypatch, store, f: dict, today: str) -> dict:
 
 
 IN_PART_LABEL = "The payer answered part of the claim and never the rest"
+USUAL = " (That limit is not confirmed for {}: check it with them.)"        # (the usual limit of its kind of payer: unanswered.usual_limit)
 # each invented item: how it is built, its amount, the drawer's step, and what happened to it
 CASES = {
     "a line the remittance left out": (
@@ -212,7 +219,7 @@ CASES = {
         f"{BCBS}'s remittance of Mar 28, 2026 (check ending 0401) answers 99214 and does not name 17110, and no other remittance on file "
         f"answers it: ask {BCBS} whether it has 17110 on this claim and to process it, or send a corrected claim that lists every service "
         "of the visit. Its first-filing limit passed on May 31, 2026: send it with proof it was first sent on time (the clearinghouse "
-        "acceptance report or EMA's submission date), by May 31, 2028.", IN_PART_LABEL),
+        f"acceptance report or EMA's submission date), by May 31, 2028.{USUAL.format(BCBS)}", IN_PART_LABEL),
     "a line EMA shows no answer for": (
         _answered_in_ema, "",               # no rate of the payer's for the code on file, so no amount
         f"{BCBS} answered 99213 on Apr 1, 2026, and nothing is posted in EMA for 17000: read that answer (the EOB) first, then post what "
@@ -220,13 +227,13 @@ CASES = {
     "a claim that never reached the payer": (
         _never_reached, "",
         f"Release it from EMA's print batch and send it to {BCBS} as a first claim: EMA last showed it there on Apr 20, 2026, and nothing "
-        "shows it was ever sent. It can go electronically or on paper. It must reach the payer by Jul 5, 2026, its first-filing limit.",
+        f"shows it was ever sent. It can go electronically or on paper. It must reach the payer by Jul 5, 2026, its first-filing limit.{USUAL.format(BCBS)}",
         "Rejected or not sent when EMA last showed it, and never answered"),
     "a claim sent under a payer ID that never answers": (
         _other_payer_id, "82.40",
         "Send it again now as a new claim to Humana under payer ID HUX02, not HUX01: this patient's claim of Feb 23, 2026 went under "
         "payer ID HUX01 with no answer, and Humana paid it on May 1, 2026 after it went under HUX02 on Apr 10, 2026. It must reach "
-        "Humana by May 31, 2026, its first-filing limit.", "Sent, and the payer never answered"),
+        f"Humana by May 31, 2026, its first-filing limit.{USUAL.format('Humana')}", "Sent, and the payer never answered"),
     "missing information, paid in part since": (
         _paid_in_part, "50.00",
         f"Check first: Partly paid on claim {PART} (Oct 20, 2026): $40.00 of the $90.00 this service brings, $50.00 left. Open Testcare "

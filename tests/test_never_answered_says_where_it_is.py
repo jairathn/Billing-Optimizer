@@ -396,6 +396,58 @@ def test_5_whom_a_claim_file_sent_a_claim_to(name, pid, place, want):
     assert unanswered.sent_to(pid, name, votes, place) == want
 
 
+UHC, UHC_MA = ("UnitedHealthcare", "commercial"), ("UnitedHealthcare Medicare Advantage", "medicare_advantage")
+
+
+@pytest.mark.parametrize("name,own,place,want", [
+    # nine in ten claims sent under this very name were answered as the company's commercial plans: so was this one, though most
+    # claims under the id are its Medicare Advantage plan's
+    ("United HealthCare of all states", {UHC: 45, UHC_MA: 5}, "P", UHC), ("United HealthCare of all states", {UHC: 45, UHC_MA: 5}, "S", UHC),
+    ("United HealthCare of all states", {UHC: 39, UHC_MA: 11}, "P", UHC),
+    # a state in the name of a company's Medicaid plan: its own answers say it is that company's, never the state's own Medicaid
+    ("Humana Healthy Horizons Medicaid", {("Humana Medicaid", "medicaid"): 12}, "P", ("Humana Medicaid", "medicaid")),
+    # too few answers, or no plan with most of them: the id's answers, as before
+    ("United HealthCare of all states", {UHC: 9}, "P", UHC_MA), ("United HealthCare of all states", {UHC: 25, UHC_MA: 25}, "P", UHC_MA),
+    # a name that says one kind of plan stays that kind, whatever name the plan's remittances carry: Aetna's Medicare Advantage plan
+    # answers as plain "Aetna"; a fund's claims are answered by Medicare, which pays first; a network's by its administrators
+    ("UHC DUAL COMPLETE", {UHC: 45}, "P", UHC_MA), ("AARP Medicare Advantage", {("Self-funded plan TPAs", "commercial"): 41}, "P", UHC_MA),
+    ("TESTGAP FUND", {("Medicare KY (CGS J15)", "medicare"): 38}, "P", UHC_MA),
+    # a company's Medicaid plan as the second payer is that plan, whatever its claims as a first payer were answered as
+    ("UNITEDHEALTHCARE COMMUNITY PLAN MEDICAID", {UHC_MA: 30}, "S", ("UnitedHealthcare Medicaid", "medicaid")),
+    # the VA's network goes by its id
+    ("OPTUM TEST", {UHC: 30}, "P", ("VA Community Care", "va"))])
+def test_5_the_answers_to_claims_sent_under_the_same_name_say_which_plan(name, own, place, want):
+    from collections import Counter
+    pid = "VACCN" if name == "OPTUM TEST" else "87726"
+    votes = _votes(("87726", UHC_MA, 60), ("87726", UHC, 40), ("61101", ("Humana Medicare Advantage", "medicare_advantage"), 40))
+    assert unanswered.sent_to(pid, name, votes, place, {unanswered.name_key(pid, name.lower()): Counter(own)}) == want
+
+
+@pytest.mark.parametrize("exports", [False, True], ids=["the claim files alone", "EMA's weekly exports too"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_5_a_claim_to_the_companys_commercial_plans_keeps_their_90_days(tmp_path, kind, exports):
+    """Four claims of 28 Dec 2026: sent to UnitedHealthcare's commercial plans, shown as its Medicare Advantage plan's with a year to
+    send them again. The commercial plans' own 90 days had passed, so only proof of the first send could still save them."""
+    from tests.test_837_sends import V, _chased, _remits, _store, _visits, answer, clm837, send
+    s = _store(tmp_path, kind)
+    name, dual = ("UNITED HEALTHCARE OF ALL STATES", "87726"), ("UHC DUAL COMPLETE", "87726")
+    _remits(s, tmp_path, _visits(), "20261110")
+    com, adv = [f"CB000{n}C017" for n in range(6201, 6213)], [f"CB000{n}C017" for n in range(6301, 6331)]
+    send(s, tmp_path, [clm837(c, V, payer=name) for c in com] + [clm837(c, V, payer=dual) for c in adv] + [clm837("CB0000X31C017", V, payer=name)], "20260915")
+    _remits(s, tmp_path, [answer(c) for c in com], "20261110", payer="UNITED HEALTHCARE OF ALL STATES", payer_id="87726")
+    _remits(s, tmp_path, [answer(c).replace("*0.00*12*", "*0.00*16*") for c in adv], "20261110", payer="UNITEDHEALTHCARE", payer_id="87726")
+    if exports:
+        from tests.test_workable import ema
+        ema(s.conn, "CB0000X31C017", payer="United HealthCare of all states", payer_id="87726")
+        ema(s.conn, "CB0000X31C017", family="claim_status", claim_status="Submitted", claim_submission_date="2026-09-15",
+            payer="United HealthCare of all states", payer_id="87726")
+        s.conn.commit()
+    f = _chased(s, "t1", today="2026-11-16")["CB0000X31C017"]
+    assert (f["payer_group"], f["payer_kind"]) == UHC, (f["payer_group"], f["payer_kind"])
+    assert json.loads(f["evidence"])["file_by"] == ec._filing("UnitedHealthcare", "commercial", "2026-09-14", "UNITED HEALTHCARE OF ALL STATES")[0] == "2026-12-13"
+    s.close()
+
+
 # ------------------------------------------------------------------------------------------- 6: names in the wrong group
 @pytest.mark.parametrize("name,group,kind", [
     ("UHC Dual Complete", "UHC Medicare Advantage", "medicare_advantage"), ("UHC Dual", "UHC Medicare Advantage", "medicare_advantage"),
@@ -886,9 +938,10 @@ def test_19_a_claim_listed_before_and_sent_again_since_waits_for_that_send(tmp_p
     run(s, lg, today="2026-07-06")
     f = _item(s, 561)
     assert f["work_state"] == "waiting" and "its remittances on file stop before that day" in f["state_basis"], (f["work_state"], f["state_basis"])
-    # the day passes with no answer: the claim's own item carries it on
+    # the day passes with no answer, on the remittances and in EMA's newer report: the claim's own item carries it on
     _paid_codes(s, tmp_path, [("99213", "150.00", "70.00")], n=3, start=40, pay_date="20260708")
-    load(s, lg, tmp_path, activity(D(2026, 7, 9), 641, lag=10))
+    load(s, lg, tmp_path, [charge(F.link_no(561), cpt="99213", amount=150, patient=_name(561), svc=D(2026, 4, 6), posted=D(2026, 4, 8), status="Payment Pending")]
+         + activity(D(2026, 7, 9), 641, lag=10))
     run(s, lg, today="2026-07-10")
     live = [r for r in chases(s).values() if r["ema_link"] == F.link_no(561)]
     assert [(r["signal"], r["work_state"]) for r in live] == [("NO_ANSWER", "work_now")], (_state(s, 561), [r["state_basis"] for r in live])

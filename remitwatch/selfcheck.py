@@ -87,7 +87,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Sequence
 
-from . import refunds, returned
+from . import refunds, returned, silence
 from .archive import LINE_DAY_SQL      # an 835 line's day as detection reads it (its period or its claim's, NA10)
 
 VERSION = "1"                       # this rule set's version (the history and the decision log name it)
@@ -99,6 +99,9 @@ WORKED_STATUSES = ("in_progress", "appealed")      # a person's own status on an
 CLOSED_STATUSES = ("resolved", "lost", "dismissed")
 STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
 LISTED = ("work_now", "waiting")
+# an item off Work now only until a newer EMA report shows whether its answer came (remitwatch.silence), as the self-audit reads it: on a
+# list of its own with its dollars, and back by itself, so its line is never one that nothing works
+UNTIL_REPORT = "until_report"
 CLAIM_SIGNALS = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")
 EMA_ONLY = ("EMA_DENIED", "NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT", "REMIT_NOT_POSTED")
 NOT_A_DENIAL = ("CREDIT_BALANCE", "REMIT_NOT_POSTED", "EMA_DENIAL_AS_CONTRACTUAL", "SECONDARY_NOT_BILLED", "FORWARDED_TO_CARRIER")
@@ -1097,7 +1100,8 @@ def answer_reconciles(row: Any) -> bool:
     """One proof row of a payer's answer line (detect._answer_rows) adds up to the cent (review privacy-3): its charge is
     what the payer paid plus every adjustment it gave on the line (with the claim-level ones it carries, where the payer
     put its reason on the claim), and where it puts the allowed amount on the patient (kind to_patient) the allowed amount
-    is what was paid plus the patient's share. A row without those amounts does not reconcile."""
+    is what was paid plus the patient's share (allowed_of: some payers write the whole charge there). A row without those
+    amounts does not reconcile."""
     if not isinstance(row, dict):
         return False
     try:
@@ -1111,8 +1115,16 @@ def answer_reconciles(row: Any) -> bool:
         return False
     if row.get("kind") == "to_patient":
         allowed = row.get("allowed_cents")
-        return isinstance(allowed, (int, float)) and int(allowed) == paid + sum(a for g, a in adj if g == "PR")
+        cut = sum(int(a["amount_cents"]) for a in row.get("adjustments") or [] if a.get("group") == "CO" and str(a.get("carc")) == "45")
+        return isinstance(allowed, (int, float)) and allowed_of(int(allowed), charge, cut) == paid + sum(a for g, a in adj if g == "PR")
     return True
+
+
+def allowed_of(allowed: int, charge: int, cut: int) -> int:
+    """The price a payer's answer allows. Some payers, answering as the second payer above all, write the whole charge again as
+    the amount allowed (AMT*B6) beside the discount they took (CO-45): the price is then what the discount leaves of the charge
+    (744 lines on file on 29 Dec 2026, nearly all of one plan's answers as second payer)."""
+    return charge - cut if cut > 0 and allowed == charge else allowed
 
 
 def has_proof(ev: dict) -> bool:
@@ -1848,11 +1860,18 @@ def _is_listed(r: dict, states_kept: bool) -> bool:
     return r.get("work_state") in LISTED or r.get("work_state") is None
 
 
+def _is_held(r: dict) -> bool:
+    """Off the lists only until a newer EMA report says whether its answer came (silence.hold): people were shown it as work, or would
+    be, and its dollars stay an item's. It may not disappear without a reason any more than a listed one."""
+    return (r.get("work_state") == "cant_check" and r.get("state_rule") == silence.RULE and not r.get("stale")
+            and r.get("status") in OPEN_STATUSES)
+
+
 def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dict[str, dict], *,
                    facts: dict[str, str] | None = None, delivered_again: Any = None, retired: Any = None) -> dict:
-    """Open items people were shown as work (Work now or Waiting) before the run that the run no longer has, or keeps only
-    as a stale row (an item a person worked that no rule produces any more: it is on no list), with no route out: a
-    person's own decision on it while the run ran; an item THIS run made for the same line, claim and code, or service (an
+    """Open items people were shown as work (Work now or Waiting, or held until a newer EMA report: _is_held) before the run
+    that the run no longer has, or keeps only as a stale row (an item a person worked that no rule produces any more: it is
+    on no list), with no route out: a person's own decision on it while the run ran; an item THIS run made for the same line, claim and code, or service (an
     old item left on the line, such as one a person let go long ago, carries nothing on); for an item about a whole claim
     (no answer, rejected, never sent), an item this run made for its bill and day or an 835 answer on its bill since it
     was raised; a fold into another item; its remittance superseded; or new facts on its own claim since the run before
@@ -1904,7 +1923,7 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
     cands: list[dict] = []
     ucands: list[dict] = []
     for fid, r in before.items():
-        listed = _is_listed(r, states_kept)
+        listed = _is_listed(r, states_kept) or _is_held(r)
         a = after.get(fid)
         if a is not None and not a.get("stale"):
             continue                            # still on record: where it went is the other checks' business
@@ -2802,7 +2821,7 @@ def _keep_vanished(conn: sqlite3.Connection, fids: list[str], run_id: str, at: s
         conn.execute(f"INSERT OR IGNORE INTO findings ({', '.join(use)}) SELECT {', '.join(use)} FROM temp.{SNAPSHOT} "
                      f"WHERE finding_id IN ({','.join('?' * len(part))})", part)
     _label_put_back(conn, gone)
-    state_cols = [c for c in ("work_state", "follow_up_on", "state_basis", "appeal_block") if c in cols and c in bcols]
+    state_cols = [c for c in ("work_state", "follow_up_on", "state_basis", "appeal_block", "state_rule") if c in cols and c in bcols]
     for f in fids:
         if f not in after:
             continue
@@ -2815,12 +2834,13 @@ def _keep_vanished(conn: sqlite3.Connection, fids: list[str], run_id: str, at: s
     if "work_state" in cols:
         # an item kept from a store that kept no states (the first wired run) has none: it gets the one every list already
         # shows for it (api._STATE_GUESS: Sent waits on the payer, anything else is Work now), so it is on Work now and the
-        # next run's vanished check sees it as listed (state_valid holds too)
+        # next run's vanished check sees it as listed (state_valid holds too). One held until a newer EMA report stays held
+        held = f" AND NOT (work_state = 'cant_check' AND COALESCE(state_rule, '') = '{silence.RULE}')" if "state_rule" in cols else ""
         for i in range(0, len(fids), 500):
             part = fids[i:i + 500]
             conn.execute(f"""UPDATE findings SET work_state = CASE WHEN status = 'appealed' THEN 'waiting' ELSE 'work_now' END
                              WHERE finding_id IN ({','.join('?' * len(part))})
-                               AND (work_state IS NULL OR work_state NOT IN ('work_now', 'waiting'))""", part)
+                               AND (work_state IS NULL OR (work_state NOT IN ('work_now', 'waiting'){held}))""", part)
     if "hint" in cols:
         for i in range(0, len(fids), 500):
             part = fids[i:i + 500]
@@ -4171,10 +4191,15 @@ def blindness(conn: sqlite3.Connection, *, today: Any = None, save: bool = True)
                 sources.append({"source": key, "since": as_of, "days": d, "cents": cents, "items": n, "about": False,
                                 "text": f"EMA's {label} is {d} days old (as of {as_of}): for {_n(n, 'item')} to work ({usd0(cents)}) "
                                         "RemitWatch cannot see whether someone worked or posted them in EMA since."})
+            # and the items that left the list for that very reason (remitwatch.silence), which the count above no longer holds
+            off = silence.blind_words(conn) if {"work_state", "state_rule"} <= cols else {}
+            if off.get("text"):
+                sources.append({"source": "held", "since": min(str(x[2])[:10] for x in stale), "days": max(x[3] for x in stale),
+                                "cents": off["cents"], "items": off["items"], "about": False, "text": off["text"]})
     # the dollars the site cannot check: the charges with no payer answer, plus the items to work once (both EMA reports
-    # being old concerns the same items)
-    cents = sum(int(x["cents"] or 0) for x in sources if x["source"] == "835") + \
-        max([int(x["cents"] or 0) for x in sources if x["source"] != "835"], default=0)
+    # being old concerns the same items), plus the items held off the list until newer reports are loaded
+    cents = sum(int(x["cents"] or 0) for x in sources if x["source"] in ("835", "held")) + \
+        max([int(x["cents"] or 0) for x in sources if x["source"] not in ("835", "held")], default=0)
     banner_text = " ".join(x["text"] for x in sources) if sources else None
     out = {"at": now_of(), "today": t, "blind": bool(sources), "sources": sources, "banner": banner_text,
            "feeds": feeds, "cents": cents, "lines": [x["text"] for x in sources], "basis": banner_text,
@@ -4560,6 +4585,13 @@ def _from_ema_words(v: dict) -> str:
     return ", all from EMA's books" if e >= n else f", {e:,} of them from EMA's books"
 
 
+def _counted(grp: str) -> tuple[str, str, str]:
+    """Whose answers a payer group's count holds, in words: (who, "has", "its"). A group of many companies is payers of its kind, never one
+    company's own record."""
+    from . import codes
+    return ("payers of its kind", "have", "their") if codes.shared_group(grp) else (grp or "this payer", "has", "its")
+
+
 def _level_words(level: str, v: dict, grp: str, code: str, carc: str, mod: str) -> str:
     """A level's rate in words, naming whose count it is: the payer's own denials, or every payer's for a reason."""
     if level in ("r", "all"):
@@ -4568,7 +4600,8 @@ def _level_words(level: str, v: dict, grp: str, code: str, carc: str, mod: str) 
     else:
         what = ((f" of {code}" if level != "gr" and code else "") + (f" with modifier {mod}" if level == "gcrm" else "")
                 + (f" for reason {carc}" if level != "gc" else ""))
-        head = f"{LEVEL_WORDS[level]}: {grp or 'this payer'} later paid {v['paid_n']:,} of {v['n']:,} of its denials{what}"
+        who, _has, its = _counted(grp)
+        head = f"{LEVEL_WORDS[level]}: {who} later paid {v['paid_n']:,} of {v['n']:,} of {its} denials{what}"
     return f"{head} ({v['rate']:.0%} of their dollars){_from_ema_words(v)}"
 
 
@@ -4591,12 +4624,12 @@ def _facts_words(fact: dict, grp: str, code: str) -> str:
     many paid, from which books, for which services."""
     from . import rarely_paid as rp
     n, p = fact["n"], fact["paid"]
-    who = grp or "this payer"
+    who, _has, its = _counted(grp)
     if fact.get("widened"):
         who += f" (with {', '.join(g for g in fact['widened'] if g != grp) or 'its other plans'})"
     when = rp.period_words({"from": fact.get("from"), "to": fact.get("to")}) or f"from {rp.SINCE}"
-    books = "EMA's books" if fact.get("source") == "ema" else "its remittances"
-    return f"{LEVEL_WORDS['facts']}: {who} paid {p:,} of {n:,} of its answers to {code} ({rp._pct(p, n)}; {books}, services {when})"
+    books = "EMA's books" if fact.get("source") == "ema" else f"{its} remittances"
+    return f"{LEVEL_WORDS['facts']}: {who} paid {p:,} of {n:,} of {its} answers to {code} ({rp._pct(p, n)}; {books}, services {when})"
 
 
 def _own_words(who: str, counts: list[tuple[str, int]], carc: str = "", k_reason: int = 0) -> str:
@@ -4604,11 +4637,12 @@ def _own_words(who: str, counts: list[tuple[str, int]], carc: str = "", k_reason
     whole claim, or for the reason when the item names no code."""
     def n(k: int) -> str:
         return f"{k:,} denial{'' if k == 1 else 's'}"
+    who, has, _its = _counted(who)
     if not counts:
-        return f"{who} has {n(k_reason)} for reason {carc} on file, fewer than {RATE_MIN_CASES}"
+        return f"{who} {has} {n(k_reason)} for reason {carc} on file, fewer than {RATE_MIN_CASES}"
     from . import rarely_paid as rp
     parts = [f"{n(counts[0][1])} of {counts[0][0]}"] + [f"{k:,} of {c}" for c, k in counts[1:]]
-    return f"{who} has {rp._and(parts)} on file, fewer than {RATE_MIN_CASES}{' each' if len(counts) > 1 else ''}"
+    return f"{who} {has} {rp._and(parts)} on file, fewer than {RATE_MIN_CASES}{' each' if len(counts) > 1 else ''}"
 
 
 def _code_rate(grp: str, code: str, carc: str, mod: str, fact: dict | None, rates: dict, *, no_reason: bool = False) -> dict:
@@ -4806,18 +4840,23 @@ def _second_odds(item: dict) -> tuple[float, str, int] | None:
     odds = ev.get("second_odds") if isinstance(ev, dict) else None
     if not isinstance(odds, dict) or odds.get("rate") is None:
         return None
-    n, paid, rate, second = int(odds["n"]), int(odds["paid_n"]), float(odds["rate"]), ev.get("second_payer") or "it"
+    from . import codes
+    n, paid, rate, grp = int(odds["n"]), int(odds["paid_n"]), float(odds["rate"]), ev.get("second_payer")
+    second = codes.payer_words(grp, ev.get("second_name"), "it")
     # (a Medicaid plan's item is sized at its own price already: how often it paid, not how much of the share)
     share = "(up to its own price each time)" if odds.get("by") == "answers" else f"({rate:.0%} of the dollars)"
     if odds.get("level") == "patient":
         did = {"paid": "paid the share", "part": "paid part of the share", "nothing": "left the share to the patient"}[odds["last"]]
         return rate, (f"The second payer's last answer for this patient: {second} {did} on the last bill like this one. Second payers that "
                       f"did so paid on {paid:,} of the {n:,} next ones {share}"), n
+    if odds.get("level") == "payer" and codes.shared_group(grp):
+        # (the count is by the payer group: every carrier of it, never this one alone)
+        return rate, (f"The record of second payers of its kind: they paid on {paid:,} of the {n:,} bills like this one they answered {share}"), n
     if odds.get("level") == "payer":
         return rate, (f"The second payer's own record: {second} paid on {paid:,} of the {n:,} bills like this one it answered {share}"), n
     own = int(odds.get("own_n") or 0)
-    return rate, (f"Every second payer's record: they paid on {paid:,} of the {n:,} bills like this one they answered {share}; {second} has "
-                  f"{own or 'none'} of its own on file"), n
+    return rate, (f"Every second payer's record: they paid on {paid:,} of the {n:,} bills like this one they answered {share}; "
+                  + (f"those of its kind have {own or 'none'} on file" if codes.shared_group(grp) else f"{second} has {own or 'none'} of its own on file")), n
 
 
 def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, str, int | None]:
@@ -5101,7 +5140,8 @@ def _item_index(conn: sqlite3.Connection) -> dict:
         # that it was settled: its item holds its line as every pattern the owner accepts does (_decided), while the rules
         # still raise it
         ws = (f"CASE WHEN state_rule = '{refunds.INSURER_ASKS}' AND COALESCE(stale, 0) = 0 AND work_state = 'done' "
-              "AND status IN ('open', 'in_progress', 'appealed') THEN 'accepted' ELSE work_state END")
+              "AND status IN ('open', 'in_progress', 'appealed') THEN 'accepted' "
+              f"WHEN state_rule = '{silence.RULE}' AND work_state = 'cant_check' THEN '{UNTIL_REPORT}' ELSE work_state END")
     link = "ema_link" if "ema_link" in cols else "NULL"
     auto = "auto_note IS NOT NULL" if "auto_note" in cols else "0"
     tkc = "transaction_key" if "transaction_key" in cols else "NULL"
@@ -5715,6 +5755,10 @@ def _hold_owner_codes(conn: sqlite3.Connection, lines: list[dict]) -> None:
             ln["held"] = "reason"
 
 
+def _listed(entry: tuple) -> bool:
+    return entry[1] in LISTED + (UNTIL_REPORT,) and entry[2] in OPEN_STATUSES
+
+
 def _decided(entry: tuple) -> bool:
     """A person's or the owner's decision holds the line: let go or lost, a pattern the owner's policy accepts, or marked
     paid by a person (resolved with no automatic note)."""
@@ -5723,12 +5767,12 @@ def _decided(entry: tuple) -> bool:
 
 
 def _covered(entries: list) -> str | None:
-    """How RemitWatch holds a line: 'listed' (Work now or Waiting), 'reason' (a person's or the owner's decision:
-    _decided), None (no item, or only items RemitWatch set aside by itself: closed automatically, done, expired, can't be
-    checked; those are the disagreements the audit exists to show)."""
+    """How RemitWatch holds a line: 'listed' (Work now or Waiting, or held until a newer EMA report shows whether its answer came:
+    UNTIL_REPORT), 'reason' (a person's or the owner's decision: _decided), None (no item, or only items RemitWatch set aside by
+    itself: closed automatically, done, expired, can't be checked; those are the disagreements the audit exists to show)."""
     if not entries:
         return None
-    if any(e[1] in LISTED and e[2] in OPEN_STATUSES for e in entries):
+    if any(_listed(e) for e in entries):
         return "listed"
     if any(_decided(e) for e in entries):
         return "reason"
@@ -6107,7 +6151,7 @@ ON_TABLE_KINDS = ("collect", "post")
 # 10: money paid too much, after the owner's decision of 24 Dec 2026 (remitwatch.refunds): an insurer's own part of a credit is
 # a line of its own, held because the insurer has to ask for it, and Medicaid's credits have Medicare's 60 days.
 # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
-AUDIT_VERSION = "10"
+AUDIT_VERSION = "11"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
                    "3": "claims denied as a whole, a second payer's denial, each lesion of one code denied, money a payer paid "
@@ -6150,7 +6194,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                    "9": "a claim sent on time that no payer answered counted for as long as it can go again with proof of its "
                         "first send (it was past its window before)",
                    "10": "an insurer's own part of a credit as a line of its own (held: the insurer has to ask for it); and "
-                         "Medicaid's credits due within 60 days"}
+                         "Medicaid's credits due within 60 days",
+                   "11": "a line whose answer was due after EMA's reports end counted as held by its item, until a newer report shows "
+                         "whether it came"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
@@ -6509,7 +6555,7 @@ def _money_rows(uniq: list[dict], idx: dict, blind: dict, unchecked: list[dict],
             continue
         ents = _holders(idx, ln)
         if state == "listed":
-            by = [e for e in ents if e[1] in LISTED and e[2] in OPEN_STATUSES]
+            by = [e for e in ents if _listed(e)]
             if by and all(e[3] in OWNER_WORK_SIGNALS for e in by):
                 r["listed_owner_n"] += 1
                 r["listed_owner_cents"] += cents

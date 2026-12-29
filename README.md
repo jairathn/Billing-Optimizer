@@ -222,6 +222,9 @@ remitwatch/
   new_patient.py  a new-patient visit of a patient seen within three years, and what the payer's lower price for it means
   unanswered.py   a claim no payer answered, never sent, or refused before the payer: where it stands, whom it was sent to by the
                   newest claim file, its first-filing limit and the exact next step
+  silence.py      an item listed only because nothing came back is work once EMA's reports run to the day its answer was due; until then
+                  it cannot be checked, its dollars showing, and it comes back by itself; and how long each payer's claims usually sit
+                  in EMA's print batch
   story.py        each item's story (every event on its line, from the 835s and EMA, with a balance that reconciles to the cent or shows the gap), its verdict and its exact next step; never from EMA's claim status alone
   rarely_paid.py  codes a payer almost never pays: why this payer does not pay this code (the run's evidence from the store, and the payer's published rule researched by hand in data/payer_code_rules.json, public facts only) and what the note or the claim must show
   routes.py       how each item's request reaches its payer, easiest accepted way first (payer_routes.json: the researched table of each payer's portal, fax, mail and phone routes per request type, with sources, checked 2026-11-28): the drawer's route card, its fields filled from the store and the PRACTICE_ settings, never invented

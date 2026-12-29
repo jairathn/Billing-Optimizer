@@ -50,7 +50,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from . import note_reader, refunds, runtime
+from . import note_reader, refunds, runtime, silence
 
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
@@ -112,6 +112,7 @@ BASIS = {
     "contractual": "EMA's postings: what EMA wrote off as contractual for this reason. Not in any total.",
     "blind_835": "EMA's postings: insurance payments posted on checks no remittance on file explains.",
     "blind_work": "Estimate: the shortfall of the items in Work now, against the payer's usual rate.",
+    "blind_held": "Estimate: the shortfall of the items held under Can't be checked because their answer was due after EMA's reports end.",
 }
 OUTCOME_WORDS = {"auto_written_off": "Written off by EMA's posting rule", "written_off_while_pending": "Written off while the payer was still deciding",
                  "lost_to_timely_filing": "Lost to late filing", "written_off_at_posting": "Written off the day it posted",
@@ -394,6 +395,10 @@ def blind_spot(c: sqlite3.Connection, work: dict | None = None) -> dict:
                           "basis": BASIS["blind_work"]})
         lines.append(f"{names[0].upper()}{names[1:]}: work done in EMA after {_long(oldest)} is not seen, so any of the "
                      f"{_n(work['n'], 'item')} worth {_usd(work['cents'])} in Work now may already be worked.")
+        off = silence.blind_words(c) if {"work_state", "state_rule"} <= set(_cols(c, "findings")) else {}
+        if off.get("text"):         # the items held off the list until newer reports are loaded (remitwatch.silence)
+            parts.append({"feed": "ema", "cents": off["cents"], "words": "held until newer EMA reports are loaded", "basis": BASIS["blind_held"]})
+            lines.append(off["text"])
     out.update(cents=sum(p["cents"] for p in parts), lines=lines, parts=parts, since=min(f["since"] for f in stale))
     return out
 

@@ -94,6 +94,14 @@ def ema(s, ledger, tmp_path, *ars: list, first: dt.date = dd(30), primary: str =
         load(s, ledger, tmp_path, [later(posted=aging)], ar_rows=list(rows) + [other_row(aging)])
 
 
+def newer(s, ledger, tmp_path, day: str, *rows: dict) -> None:
+    """EMA's Production and A/R of `day`, still with these rows. "Nothing came by the follow-up day" is a fact only on reports that run
+    to that day (29 Dec 2026, remitwatch.silence): until they are loaded nobody can tell, and the item is on nobody's list."""
+    assert st(s, day)["work_state"] != "work_now" and st(s, after(day))["rule"] == "cant_check_files_end", st(s, after(day))["state_basis"]
+    aging = dt.date.fromisoformat(day)
+    load(s, ledger, tmp_path, [later(posted=aging)], ar_rows=list(rows) + [other_row(aging)])
+
+
 def wait_on(s, group: str = "Testcare Health") -> int:
     return states.response_days(s.conn, group, "resubmitted")
 
@@ -133,6 +141,7 @@ def test_a_the_follow_up_day_passed_with_nothing_from_that_payer_is_a_follow_up_
     denial(store)
     ema(store, ledger, tmp_path, [new_claim()])
     follow = after(d(45), wait_on(store))
+    newer(store, ledger, tmp_path, follow, new_claim(aging=dt.date.fromisoformat(follow)))
     x = st(store, after(follow))
     assert (x["work_state"], x["rule"], x["route"]) == ("work_now", "follow_up_due", "call"), (x["rule"], x["state_basis"])
     assert "Testcare Health" in x["state_basis"], x["state_basis"]
@@ -161,12 +170,14 @@ def test_a_the_words_end_whole_with_a_billing_note_and_a_newer_ar(store, ledger,
     follow = after(d(45), wait_on(store))
     x = st(store, d(55))
     assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", follow), (x["rule"], x["state_basis"])
-    due = st(store, after(follow))
-    assert (due["work_state"], due["rule"]) == ("work_now", "follow_up_due"), (due["rule"], due["state_basis"])
     lost = st(store, "2029-06-01")
     assert (lost["work_state"], lost["rule"]) == ("expired", "work_unanswered_expired"), (lost["rule"], lost["state_basis"])
-    load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[new_claim(status="Denied", aging=dd(60), note=noted), other_row(dd(60))])
-    denied = st(store, d(62))
+    newer(store, ledger, tmp_path, follow, new_claim(aging=dt.date.fromisoformat(follow), note=noted))
+    due = st(store, after(follow))
+    assert (due["work_state"], due["rule"]) == ("work_now", "follow_up_due"), (due["rule"], due["state_basis"])
+    seen = dt.date.fromisoformat(after(follow, 2))
+    load(store, ledger, tmp_path, [later(posted=seen)], ar_rows=[new_claim(status="Denied", aging=seen, note=noted), other_row(seen)])
+    denied = st(store, after(follow, 4))
     assert (denied["work_state"], denied["rule"]) == ("work_now", "new_claim_denied_in_ema"), (denied["rule"], denied["state_basis"])
     for one in (x, due, denied):
         assert one["state_basis"].endswith("read it then") and len(one["state_basis"]) <= 300, one["state_basis"]
@@ -330,6 +341,11 @@ def test_a_a_leap_day_ar_and_a_year_end_ar(store, ledger, tmp_path, svc, paid_on
     x = st(store, after(ar_day, 2))
     assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", follow), (x["rule"], x["state_basis"])
     assert ar_day in x["work_days"], x["work_days"]
+    assert st(store, after(follow))["rule"] == "cant_check_files_end"
+    at = dt.date.fromisoformat(follow)
+    load(store, ledger, tmp_path, [later(posted=at)], ar_rows=[
+        F.ar_row(claim=F.claim_id(1, sub=2), link=F.link_no(1), svc=base, cpt="99213", status="Payment Pending", current=150.0,
+                 aging=at, primary=TCARE), F.ar_row(aging=at, **other)])
     y = st(store, after(follow))
     assert (y["work_state"], y["rule"]) == ("work_now", "follow_up_due"), (y["rule"], y["state_basis"])
 
@@ -391,6 +407,7 @@ def test_b_a_call_after_the_takeback_with_the_line_payment_pending_waits_on_the_
     plain(out)
     # the wait is for the payer's answer about the takeback, from the call
     assert "takeback" in out["next_step"]["action"] and states.day(follow) in out["next_step"]["action"], out["next_step"]["action"]
+    newer(store, ledger, tmp_path, follow, line_row(note=f"{CALLED} 4/27/26", aging=dt.date.fromisoformat(follow)))
     due = st(store, after(follow))
     assert (due["work_state"], due["rule"], due["route"]) == ("work_now", "follow_up_due", "call"), (due["rule"], due["state_basis"])
     out = story.explain(store.conn, "F1", ledger=None, today=after(follow))
@@ -417,7 +434,9 @@ def test_b_a_note_that_the_claim_was_sent_again_after_the_takeback_waits_on_the_
     tb_ema(store, ledger, tmp_path, line_row(note="Test note: resubmitted fixture claim 4/27/26"))
     x = st(store, "2026-05-06")
     assert (x["work_state"], x["rule"], x["work"]["date"]) == ("waiting", "work_waiting", "2026-04-27"), (x["rule"], x["state_basis"])
-    due = st(store, after(x["follow_up_on"]))
+    follow = x["follow_up_on"]
+    newer(store, ledger, tmp_path, follow, line_row(note="Test note: resubmitted fixture claim 4/27/26", aging=dt.date.fromisoformat(follow)))
+    due = st(store, after(follow))
     assert (due["work_state"], due["rule"]) == ("work_now", "follow_up_due"), (due["rule"], due["state_basis"])
 
 
@@ -573,17 +592,55 @@ def test_k706_1_a_takeback_waiting_on_a_call_is_back_on_work_now_before_its_wind
 
 
 @pytest.mark.parametrize("first", [102, 130, 140])
-def test_k706_1_a_new_claim_wait_is_back_on_work_now_before_the_denials_window_closes(store, ledger, tmp_path, first):
-    """Medicare KY denied CO-109 on day 26 (Mar 28; act by Jul 26, day 146). EMA's A/R first shows the new claim to Blue
-    Cross, Payment Pending, on day 102 (Jun 12, inside Blue Cross's own limit for the claim), day 130 (Jul 10), or day
-    140 (Jul 20, already inside the margin). Blue Cross's usual answer time runs past Jul 26. The claim on EMA's A/R is
-    work nobody can confirm, so the wait falls due two weeks before the deadline (Jul 12), or on the day the A/R showed the
-    claim when that is later. Then the item is Work now until Medicare's last window closes. On 82aab6d it waited past
-    the deadline and was lost the day after its wait."""
+def test_k706_1_a_new_claim_is_followed_up_until_the_last_day_of_the_payer_it_went_to(store, ledger, tmp_path, first):
+    """Medicare KY denied CO-109 on day 26 (Mar 28; its appeal ends Jul 26, day 146). EMA's A/R first shows the new claim to Blue Cross, Payment
+    Pending, on day 102 (Jun 12), day 130 (Jul 10) or day 140 (Jul 20), and Blue Cross's usual answer time runs past Jul 26. On 82aab6d the item
+    waited past that day and was lost the day after its wait. Since 29 Dec 2026 a claim another payer has to get is dated by that payer's own last
+    day, a year from the service here: Medicare's appeal ends nothing. The wait runs to Blue Cross's usual answer day; the item is work again two
+    weeks before Blue Cross's last day at the latest, whatever EMA's reports show; and it is lost the day after that day."""
     denial(store)
     ema(store, ledger, tmp_path, [new_claim(aging=dd(first), primary=P["bcbs"])])
-    assert after(d(first), wait_on(store, "Anthem / BCBS")) > after(d(146), -states.FOLLOW_UP_MARGIN)
-    _back_before_the_window_closes(store, "new_claim_pending_in_ema", d(first), d(146))
+    due, last = after(d(first), wait_on(store, "Anthem / BCBS")), "2027-03-02"
+    assert due > d(146)
+    x = st(store, due)
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", due), x["state_basis"]
+    y = st(store, after(due))           # (EMA's reports end before that answer was due: what came since is not known yet)
+    assert (y["work_state"], y["rule"]) == ("cant_check", "cant_check_files_end"), y["state_basis"]
+    for day_ in (after(last, -states.FOLLOW_UP_MARGIN), last):
+        z = st(store, day_)
+        assert (z["work_state"], z["rule"]) == ("work_now", "follow_up_due"), (day_, z["rule"], z["state_basis"])
+    gone = st(store, after(last))
+    assert (gone["work_state"], gone["rule"], gone["closed_on"]) == ("expired", "work_unanswered_expired", last), gone["state_basis"]
+
+
+def test_k706_1_a_new_claim_wait_ends_two_weeks_before_the_last_day_of_the_payer_it_went_to(store, ledger, tmp_path):
+    """The claim on EMA's A/R is work nobody can confirm, so its wait falls due two weeks before the last day it could still be sent
+    (states.margin_cap). The VA's network takes a claim for 180 days from the service, to Aug 29. First on the A/R of Jul 10, its usual answer
+    time runs past Aug 15: the wait ends that day, and nobody finds out too late that the claim never arrived."""
+    denial(store)
+    ema(store, ledger, tmp_path, [new_claim(aging=dd(130), primary=P["va"])])
+    due = after(d(180), -states.FOLLOW_UP_MARGIN)
+    assert after(d(130), wait_on(store, "VA Community Care")) > due
+    x = st(store, due)
+    assert (x["work_state"], x["rule"], x["follow_up_on"], x["deadline"]) == ("waiting", "new_claim_pending_in_ema", due, d(180)), x["state_basis"]
+    y = st(store, after(due))
+    assert (y["work_state"], y["rule"], y["follow_up_on"]) == ("work_now", "follow_up_due", due), (y["rule"], y["state_basis"])
+    gone = st(store, "2026-12-01")      # (its rule counts the 180 days from the other payer's answer too: to Sep 24)
+    assert (gone["work_state"], gone["closed_on"]) == ("expired", "2026-09-24"), (gone["closed_on"], gone["state_basis"])
+
+
+def test_a_claim_on_emas_ar_names_the_right_plan_and_is_asked_about_before_another_goes(store, ledger, tmp_path):
+    """EMA's A/R shows a claim to another payer made since the refusal, denied from the start: that payer is the one to work with, whatever
+    first payer the refused claim's own line still names, and "no claim to it on file" would send the claim a second time."""
+    from remitwatch import story
+    denial(store)
+    ema(store, ledger, tmp_path, [new_claim(status="Denied")])
+    got = story.explain(store.conn, "F1", ledger=ledger, today=d(60))
+    got = got.get("explain", got)
+    said = " ".join([got["verdict"]["sentence"], got["next_step"]["action"], *got["next_step"]["steps"]])
+    assert got["next_step"]["action"].startswith("Send the claim to Testcare Health"), said
+    assert "EMA's A/R shows a claim to Testcare Health since Apr 16, 2026 and no answer is on file: ask it about that claim before sending another." in said, said
+    assert "no claim to it on file" not in said and "First look in EMA for a claim" not in said, said
 
 
 def test_k706_1_a_later_follow_up_date_a_person_set_in_ema_keeps_its_day(store, ledger, tmp_path):

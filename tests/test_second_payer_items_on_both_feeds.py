@@ -89,8 +89,11 @@ def _medicaid_claim(tmp_path, host: str) -> tuple[dict, dict]:
                  m1.adj(link, "CO-45", co, cpt=code, posted=dt.date(2026, 3, 8), contractual=True, payer=med, **both)]
     # (another visit's charge carries the Production report to May 1)
     rows.append(m1.charge(F.link_no(99), cpt="99212", patient=3, svc=dt.date(2026, 3, 20), posted=dt.date(2026, 5, 1), status="Payment Pending"))
+    # (another patient's line carries the A/R to May 1 too: the serverless site reads the A/R alone, and a claim is unanswered only on
+    # reports that run to the day its answer was due)
     ar = [F.ar_row(claim=F.claim_id(77, sub=2), link=link, svc=m1.VISIT, cpt="17000", coverage="Secondary", current=43.00,
-                   aging=dt.date(2026, 3, 9), primary=med, secondary=m1.MCD_EMA)]
+                   aging=dt.date(2026, 3, 9), primary=med, secondary=m1.MCD_EMA),
+          F.ar_row(claim=F.claim_id(99), link=F.link_no(99), svc=dt.date(2026, 3, 20), cpt="99212", aging=dt.date(2026, 5, 1), patient=3)]
     _reports(s, tmp_path, host, ar, rows)
     m1.m1_own(s, tmp_path, m1.MCD)
     m1.m1_later(s, tmp_path, m1.MCD, full=False)
@@ -111,7 +114,7 @@ def test_a_medicaid_claim_is_listed_at_the_same_amount_where_emas_postings_are_n
     for host, (item, step) in got.items():
         assert (item["shortfall_cents"], step["expected_cents"], item["work_state"], item["state_rule"]) == (4300, 4300, "work_now", "open"), \
             (host, dict(item), step["expected_cents"])
-        assert "Medicaid (other) owes at most what MEDICARE TEST left to the patient, $43.00" in item["hint"], (host, item["hint"])
+        assert "TESTSTATE MEDICAID owes at most what MEDICARE TEST left to the patient, $43.00" in item["hint"], (host, item["hint"])
     (server, step), (serverless, step2) = got["server"], got["serverless"]
     check = json.loads(server["evidence"])["medicaid_check_first"]
     assert (check["source"], check["owed_cents"]) == ("ema", 0) and step["action"].startswith("Check first: by its own rate"), (check, step["action"])

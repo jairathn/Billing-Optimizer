@@ -160,7 +160,8 @@ def test_the_answer_to_work_a_report_dates_on_an_835_before_that_report_is_still
         assert "work its answer" in x["state_basis"] and "no answer from the payer" not in x["state_basis"], x["state_basis"]
     from remitwatch import story
     out = story.explain(store.conn, "F1", ledger=None, today=dd(55))
-    assert "(CO-16): work that answer" in out["next_step"]["action"], out["next_step"]     # the drawer's step says the same
+    # the drawer's step says the same, and what that answer needs
+    assert "without paying (CO-16). Supply what the remark asks for" in out["next_step"]["action"], out["next_step"]
 
 
 def test_a_decision_a_report_dates_keeps_the_payers_answer_on_an_835_before_that_report(store, ledger, tmp_path):

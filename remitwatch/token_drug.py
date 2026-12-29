@@ -666,11 +666,11 @@ def _why(refused: list) -> tuple[str, str]:
 def step(f: Mapping, today: Any = None) -> dict:
     """What the owner reads, on the day it is read: {'do', 'steps', 'needs', 'line' (the row's, the export's and Ask's one sentence),
     'open': the claims that can still be corrected}. A claim whose last day has passed since the run is counted out."""
-    from .codes import is_unlisted
+    from .codes import is_unlisted, item_payer
     from .detect import _add_days
     from .states import _today, day, usd
     t, ev = _today(today), _ev(f)
-    code, group = f.get("procedure_code") or "the drug", f.get("payer_group") or "the payer"
+    code, group = f.get("procedure_code") or "the drug", item_payer(f)
     rows = [c for c in ev.get("claims") or [] if isinstance(c, list) and len(c) >= 4]
     last = lambda c: max(str(c[3] or ""), str(c[4] or "") if len(c) > 4 else "")        # noqa: E731
     live = [c for c in rows if (last(c) or _add_days(str(c[1] or ""), NO_RULE_DAYS) or "9999") >= t]

@@ -5,7 +5,7 @@
 // own filter). Loaded after today.js; uses its helpers and index.html's.
 
 // Never hidden for a payer (actions.NEVER_HIDDEN, which the server enforces): a claim no payer answered or that never got
-// to one, and money nobody has asked for yet or that is owed back (a payment EMA never posted, a second payer never billed,
+// to one, and money nobody has asked for yet or that is owed back (a payment EMA never posted, a second payer that has not paid,
 // a credit). Each is let go one at a time.
 const NEVER_HIDDEN = new Set(['NO_ANSWER', 'REJECTED_PRE_PAYER', 'NOT_SENT', 'REMIT_NOT_POSTED', 'SECONDARY_NOT_BILLED', 'CREDIT_BALANCE']);
 // One at a time, and with a note. The list's Let go leaves these out and says so (bindBulk). Let go or Lost in an item's own
@@ -13,10 +13,10 @@ const NEVER_HIDDEN = new Set(['NO_ANSWER', 'REJECTED_PRE_PAYER', 'NOT_SENT', 'RE
 const ONE_AT_A_TIME = NEVER_HIDDEN;
 const CLAIM_CHASES = new Set(['NO_ANSWER', 'REJECTED_PRE_PAYER']);         // claims no payer answered, in the words below
 const ONE_WHY = {NOT_SENT: 'EMA shows this claim never went out', REMIT_NOT_POSTED: 'The payer paid this and EMA has not posted it',
-  SECONDARY_NOT_BILLED: 'The second payer was never billed for this', CREDIT_BALANCE: 'This is money owed back (a credit)'};
+  SECONDARY_NOT_BILLED: 'The second payer has not paid its share of this', CREDIT_BALANCE: 'This is money owed back (a credit)'};
 const leftOutLine = (n, kinds) => (kinds || []).every(k => CLAIM_CHASES.has(k))
   ? `Let go leaves out ${pl(n, 'claim')} with no answer from the payer or rejected before the payer. Open ${n===1?'it':'each one'} to let it go, with a note.`
-  : `Let go leaves out ${pl(n, 'item')} that ${n===1?'is':'are'} let go one at a time (no answer from the payer, never sent, a payment not posted, a second payer never billed, or a credit). Open ${n===1?'it':'each one'} to let it go, with a note.`;
+  : `Let go leaves out ${pl(n, 'item')} that ${n===1?'is':'are'} let go one at a time (no answer from the payer, never sent, a payment not posted, a second payer that has not paid, or a credit). Open ${n===1?'it':'each one'} to let it go, with a note.`;
 // The reason for letting an item go, or marking it lost: money is let go only by a person with a reason (or the owner's
 // policy table), and the server holds to it. Asked beside the button that was pressed (RWShell.askText, never a browser
 // box: review d-3), with the reason chips the panel offers. Resolves the reason; null when the person gave none (nothing
@@ -69,7 +69,7 @@ const OWNER_TIP = "Contract questions for the owner: a payer's rates against its
 // chase, and the follow-ups (due on the Waiting list, or in Work now under the kind Follow up with the payer)
 function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
 const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
-  ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
+  ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','no report on file shows the answer yet']];
 const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
 // expired items a longer filing window of the payer's may still cover (states.longer_mark; a row's own words are r.longer): counted
 // beside Expired with their dollars, a click from a list of their own (the Filing date choice 'longer'). They are workable once a
@@ -714,7 +714,7 @@ function rowHtml(b, r, o){
   // under a price list a code can be asked about for each year, and for physicians apart from PAs and NPs: its rows say which they are
   const which = o.inGroup ? esc([r.year, {physician: 'physicians', nonphysician: 'PAs and NPs'}[r.provider_tier]].filter(Boolean).join(', ')) : '';
   const carc = r.carc ? `<span title="${esc(r.carc_text || r.carc)}">${esc(r.carc)}</span>` : '';
-  const auto = AUTO_WO[r.ema_outcome] ? `<span title="${esc(r.ema_outcome === 'auto_written_off' ? "EMA's posting rule wrote off the denial the day the remittance posted; nobody worked this line" : r.ema_outcome === 'lost_to_timely_filing' ? 'Written off for late filing after an earlier denial nobody fixed' : 'Written off the day it posted while the payer still asked for something')}">${esc(AUTO_WO[r.ema_outcome])}</span>` : '';
+  const auto = AUTO_WO[r.ema_outcome] ? `<span title="${esc(r.ema_outcome === 'auto_written_off' ? "EMA's posting rule wrote off the denial the day the remittance posted; nobody worked this line since" : r.ema_outcome === 'lost_to_timely_filing' ? 'Written off for late filing after an earlier denial nobody fixed' : 'Written off the day it posted while the payer still asked for something')}">${esc(AUTO_WO[r.ema_outcome])}</span>` : '';
   const wo = r.written_off_cents ? `<span title="${esc(money2(r.written_off_cents))} of the money in dispute is written off (or moved to the patient) in EMA${r.written_off_on ? ', as of ' + esc(shortDay(r.written_off_on)) : ''}">written off in EMA</span>` : '';
   // the Skin substitute label (features.js skinTagHtml) first on the What line, before the code, so it is whole beside the
   // docked panel too (review r-3); a phone card hides the second lines, so it shows a short copy beside the amount, keeping
@@ -742,9 +742,9 @@ function rowHtml(b, r, o){
   const boxes = (r.flags || []).length ? `<span class="wk-boxes${r.flags.length > 1 ? ' wk-two' : ''}">${flagBoxesHtml(r)}</span>` : '';
   return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" data-kind="${esc(kindFor(b, r))}" data-signal="${esc(r.signal)}" data-flags="${esc(flagKeys(r))}" ${due.closed && live ? 'data-closed="1"' : ''}${r.longer ? ' data-longer="1"' : ''}${owner ? ' data-owner="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this item"></td>
     <td class="day" title="${esc(due.title)}"><span class="l1 ${due.cls}">${esc(due.l1)}</span><span class="l2">${esc(due.l2)}</span></td>
-    <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(r.payer_group || '')}</span>`}</span></td>
-    ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(r.payer_group)}${blind}</span><span class="l2">${last}</span></td>`}
-    <td class="what" title="${esc(lb.label + (r.hint ? '. ' + r.hint : ''))}"><div class="wk-what"><span class="l1">${boxes}${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : (owner ? '<span class="kind k-owner">For the owner</span>' : kindBadge(b, kindFor(b, r)))+' '}${esc(lb.short || lb.label)}`}</span><span class="l2">${what2}</span>${reportable(r) ? `<button type="button" class="wk-rep" data-report="${esc(r.finding_id)}" title="Say it was already worked or paid: it leaves everyone's list at once">Already worked or paid?</button>` : ''}</div></td>
+    <td class="who"><span class="l1">${who}${o.onePayer ? blind : ''}</span><span class="l2">${[claim, dos, member, o.onePayer ? last : ''].filter(Boolean).join(' · ')}${o.onePayer ? '' : `<span class="who-payer"> · ${esc(payerOf(r))}</span>`}</span></td>
+    ${o.onePayer ? '' /* one payer: its can't-be-checked mark and "by <name>" ride in the who cell (review e-3) */ : `<td class="payer"><span class="l1">${esc(payerOf(r))}${blind}</span><span class="l2">${last}</span></td>`}
+    <td class="what" title="${esc(lb.label + (r.page_step || r.hint ? '. ' + (r.page_step || r.hint) : ''))}"><div class="wk-what"><span class="l1">${boxes}${o.oneSignal ? esc(lb.label) : `${o.oneKind ? '' : (owner ? '<span class="kind k-owner">For the owner</span>' : kindBadge(b, kindFor(b, r)))+' '}${esc(lb.short || lb.label)}`}</span><span class="l2">${what2}</span>${reportable(r) ? `<button type="button" class="wk-rep" data-report="${esc(r.finding_id)}" title="Say it was already worked or paid: it leaves everyone's list at once">Already worked or paid?</button>` : ''}</div></td>
     <td class="num" title="${esc(amountBasis(r))}"><span class="l1">${skinPh}${amt}</span>${lkPh}<span class="l2">${under}</span></td></tr>`;
 }
 // a click on a claim number copies it; "Copy the list for the call" copies one payer's claims shown (claim number, date of
@@ -757,7 +757,7 @@ function bindCopies(v){
   v.querySelectorAll('.wk-copy').forEach(bt => bt.onclick = e => { e.stopPropagation();
     const rows = Object.values(state.wkRows || {}).filter(r => (r.payer_group || '') === bt.dataset.payer && !r.owner_work);
     const lines = rows.map(r => [r.patient_control_number ? 'Claim ' + r.patient_control_number : '', r.service_date ? 'seen ' + shortDay(r.service_date) : '',
-      r.charge_cents != null ? 'billed ' + money2(r.charge_cents) : '', showPhi() && r.patient ? r.patient : ''].filter(Boolean).join(', '));
+      r.charge_cents != null ? 'billed ' + money2(r.charge_cents) : '', showPhi() && r.patient ? r.patient : '', r.payer_said || ''].filter(Boolean).join(', '));
     put(bt, `${bt.dataset.payer || 'Payer not known'}, ${pl(rows.length, 'claim')}\n` + lines.join('\n')); });
 }
 // where an amount comes from, on hover (every dollar figure says its basis; an estimate says so)
@@ -904,7 +904,7 @@ async function feesDesk(v){
         <div class="bulk" id="bulk" hidden><span id="bulkN"></span>${['in_progress','appealed','dismissed','open'].map(s=>`<button data-bulk="${s}">${BULK_WORDS[s]}</button>`).join('')}</div>
         <div class="scroll"><table class="wl wk"><thead><tr><th><input type="checkbox" id="selAll" aria-label="Select every takeback shown"></th><th>Taken</th><th>Due</th><th>Payer</th><th class="num">Taken back</th></tr></thead>
         <tbody>${tbl.items.map(r=>{ const due = takebackDue(b, r), live = ['open','in_progress'].includes(r.status);
-          return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" ${live && due.closed ? 'data-closed="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this takeback"></td><td>${esc(rwMonth((r.payment_date||'').slice(0,7)))}</td><td class="day" title="${esc(due.title||'')}"><span class="l1 ${esc(due.cls||'')}">${esc(due.l1)}</span><span class="l2">${esc(due.l2||'')}</span></td><td class="payer">${esc(r.payer_group)}${skinTagHtml(r) ? ' ' + skinTagHtml(r) : ''}</td><td class="num"><b>${money2(r.shortfall_cents)}</b>${r.status!=='open'?`<div><span class="st st-${esc(r.status)}">${esc(STATUS_WORDS[r.status]||r.status)}</span></div>`:''}</td></tr>`; }).join('')}</tbody></table></div>
+          return `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}" data-status="${esc(r.status||'open')}" ${live && due.closed ? 'data-closed="1"' : ''}><td><input type="checkbox" class="sel" value="${esc(r.finding_id)}" aria-label="Select this takeback"></td><td>${esc(rwMonth((r.payment_date||'').slice(0,7)))}</td><td class="day" title="${esc(due.title||'')}"><span class="l1 ${esc(due.cls||'')}">${esc(due.l1)}</span><span class="l2">${esc(due.l2||'')}</span></td><td class="payer">${esc(payerOf(r))}${skinTagHtml(r) ? ' ' + skinTagHtml(r) : ''}</td><td class="num"><b>${money2(r.shortfall_cents)}</b>${r.status!=='open'?`<div><span class="st st-${esc(r.status)}">${esc(STATUS_WORDS[r.status]||r.status)}</span></div>`:''}</td></tr>`; }).join('')}</tbody></table></div>
         ${tbl.items.length ? '' : `<div class="empty">${onTodo ? 'No takebacks to check. Every takeback is under All takebacks above.' : 'No takebacks.'}</div>`}
         ${tbl.total > tbl.items.length ? `<button class="ghost" id="moreRows">Show ${Math.min(ROWS, tbl.total-tbl.items.length)} more</button>` : ''}`}
     <div class="wk-below">    <div class="todo-list"><div class="sec">What to do</div>

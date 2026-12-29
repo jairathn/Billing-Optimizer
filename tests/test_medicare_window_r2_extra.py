@@ -167,6 +167,9 @@ def test_the_step_for_an_answer_to_medicares_crossover_never_speaks_of_an_appeal
     assert out["state"]["rule"] == "work_answered", out["state"]["state_basis"]
     steps = " ".join(out["next_step"]["steps"])
     assert "Upheld after an appeal" not in steps and "Nobody appealed or sent this claim" in steps, steps
+    # the first line, all that a list shows, names what to do too (29 Dec 2026: it ended "work that answer")
+    said = out["next_step"]["action"]
+    assert "work that answer" not in said and (" to reconsider it, or send " in said or " a corrected claim with what the answer asks for." in said), said
 
 
 # ----------------------------------------------------------------------------- the likely payment comes first after a crossover

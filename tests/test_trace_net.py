@@ -15,6 +15,7 @@ file store and on the serverless compact image (a store held in memory, as cloud
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 
 import pytest
@@ -64,6 +65,13 @@ def open_denial(store, ledger, tmp_path, extra=(), *, svc=SVC, denied_on="2026-0
             charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=as_of, status="Payment Pending")]
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=0, aging=aging, svc=svc)]
     load(store, ledger, tmp_path, rows + list(extra), ar)
+
+
+def newer(store, ledger, tmp_path, day, extra=()):
+    """EMA's next Production report, of `day`: claim 1 as open_denial left it, with `extra` and nothing done since. "Nothing settled it by
+    the day it came back" is a fact only on reports that run to that day (remitwatch.silence, 29 Dec 2026)."""
+    load(store, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31)), *extra,
+                                   charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=day, status="Payment Pending")])
 
 
 def worked(link_no: int = 1, posted=D(2026, 4, 10), cents: float = 20, svc=SVC):
@@ -117,6 +125,14 @@ def test_worked_and_nothing_since_waits_visibly_and_comes_back_on_its_day(world,
     # a later run keeps the day it started (never a new 30 days each run), and on that day it is Work now again
     run(store, today="2026-05-20")
     assert the_item(store)["follow_up_on"] == "2026-06-02"
+    # (EMA's reports end on May 1: nobody can say yet that nothing settled it, so it waits for a newer one)
+    run(store, today="2026-06-03")
+    (r,) = service_items(store)
+    assert (r["work_state"], r["state_rule"]) == ("cant_check", "cant_check_files_end")
+    # its page says the same, and neither the page nor the next run starts another wait of 30 days
+    st = story.explain(store.conn, r["finding_id"], today="2026-06-03")["state"]
+    assert (st["rule"], st["state_basis"]) == (r["state_rule"], r["state_basis"]) and "due by Jun 2, 2026" in st["state_basis"], st
+    newer(store, lg, tmp_path, D(2026, 6, 2), [worked()])
     run(store, today="2026-06-03")
     it = the_item(store)
     assert (it["work_state"], it["state_rule"]) == ("work_now", hindsight.RULE_BACK)
@@ -160,6 +176,68 @@ def test_an_item_whose_last_window_closes_within_two_weeks_is_never_held(world, 
                                         "since Nov 20, 2024"), it["state_basis"]
 
 
+def priced_denial(store, lg, tmp_path, rows, *, paid_on="2026-03-28", as_of=D(2026, 5, 1)):
+    """Blue Cross's $0 answer of Mar 28 on claim 1, with its own write-down: CO-45 $20.00 and CO-16 $130.00. EMA holds the claim's charge
+    and `rows`; nobody has worked it."""
+    remit(store, trace=F.check_no(1), paid_on=paid_on,
+          claims=[{"pcn": F.claim_id(1), "lines": [(S, "99213", 150, 0, [("CO", "45", 20), ("CO", "16", 130)])]}])
+    load(store, lg, tmp_path, [charge(F.link_no(1)), *rows,
+                               charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=as_of, status="Payment Pending")],
+         [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=130, current=0, aging=D(2026, 4, 25))])
+
+
+@pytest.mark.parametrize("cents, worked_on", [
+    (20, False),        # the answer's own $20.00, posted nine days after it
+    (25, True),         # more than the answer carries: somebody's adjustment
+])
+def test_the_write_down_of_a_zero_answer_posted_without_a_check_is_that_answer(world, tmp_path, cents, worked_on):
+    """A $0 answer has no check, so EMA shows its write-down with no payment beside it. It is the insurer's own price, posted a week later,
+    and nobody's work: the item said "Worked since the payer's answer" and asked for a second-level appeal of a claim nobody had appealed
+    (three of the billers' rows, read by hand on 29 Dec 2026)."""
+    store, lg = world
+    priced_denial(store, lg, tmp_path, [adj(F.link_no(1), "CO-45", cents, posted=D(2026, 4, 6), contractual=True)])
+    run(store, today="2026-05-03")
+    (it,) = [i for i in service_items(store) if i["signal"] == "DENIED_MISSING_INFO"]
+    assert (it["state_rule"] in hindsight.RULES) is worked_on, (it["work_state"], it["state_rule"], it["state_basis"])
+    if not worked_on:
+        assert it["work_state"] == "work_now" and "orked since" not in it["state_basis"], it["state_basis"]
+
+
+@pytest.mark.parametrize("reason, listed", [("", True), ("16", False), ("50", False)])
+def test_an_answer_only_ema_shows_that_priced_the_service_replaces_the_refusal(world, tmp_path, reason, listed):
+    """EMA posted a later $0 answer of the payer whose remittance is not on file, with a write-down and no reason for refusing: the payer
+    processed the service and left the rest. The item still asked for what the first answer had wanted (another insurer's EOB, on one of the
+    billers' rows): the newer answer is looked up first, for what EMA holds open. One that refuses again leaves the refusal's own work."""
+    store, lg = world
+    day = D(2026, 4, 20)
+    open_denial(store, lg, tmp_path, [*ema_answer(day, reason=reason), adj(F.link_no(1), "OA-23", 90, posted=day, contractual=True)])
+    run(store, today="2026-05-03")
+    (it,) = [i for i in service_items(store) if i["signal"] == "DENIED_MISSING_INFO"]
+    assert it["work_state"] == "work_now"
+    if not listed:
+        assert it["state_rule"] not in hindsight.RULES, it["state_basis"]
+        return
+    assert (it["state_rule"], it["shortfall_cents"]) == (hindsight.RULE_ANSWERED, 6000), (it["state_rule"], it["state_basis"])
+    said = story.explain(store.conn, it["finding_id"], today="2026-05-03")["next_step"]["action"]
+    assert it["state_basis"] == said == (
+        "Anthem / BCBS answered again on Apr 20, 2026, after this refusal: EMA shows $0 paid and $90.00 written down (OA-23), and that "
+        "remittance is not on file here. Look it up first. What it left to the patient is billed to the patient ($60.00 is open in EMA); a "
+        "new refusal is worked by its own reason.")
+
+
+@pytest.mark.parametrize("days, worked_on", [(0, False), (3, True)])
+def test_a_write_down_ema_posted_with_an_answer_not_on_file_is_that_answer(world, tmp_path, days, worked_on):
+    """EMA posted another $0 answer of the payer on Apr 20 whose remittance is not on file, its CO-16 and its CO-45 the same day. The CO-45
+    came with it. One posted three days later is somebody's adjustment, as before."""
+    store, lg = world
+    day = D(2026, 4, 20)
+    open_denial(store, lg, tmp_path, [*ema_answer(day), adj(F.link_no(1), "CO-45", 20, posted=day + dt.timedelta(days=days), contractual=True)])
+    run(store, today="2026-05-03")
+    (it,) = service_items(store)
+    assert (it["state_rule"] in hindsight.RULES) is worked_on, (it["work_state"], it["state_rule"], it["state_basis"])
+    assert it["work_state"] == ("waiting" if worked_on else "work_now"), (it["work_state"], it["state_basis"])
+
+
 def test_worked_then_denied_again_is_work_now_at_once_with_the_next_step(world, tmp_path):
     store, lg = world
     # the payer's new denial on an 835: the item rests on that answer, Work now with its next step
@@ -195,6 +273,7 @@ def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(
     if how == "back":
         open_denial(store, lg, tmp_path, [worked()], reason="50")
         run(store, today="2026-05-03")
+        newer(store, lg, tmp_path, D(2026, 6, 2), [worked()])
         today = "2026-06-03"
     else:
         open_denial(store, lg, tmp_path, [worked()] + ema_answer(D(2026, 4, 20), reason="50"), reason="50")
@@ -239,11 +318,16 @@ def put_back(store, lg, tmp_path, case):
         load(store, lg, tmp_path, [adj(F.link_no(8), "CO-45", 10, posted=D(2026, 5, 10), contractual=True, **kw),
                                    charge(F.link_no(98), cpt="99212", svc=D(2026, 5, 1), posted=D(2026, 5, 11))])
         run(store, today="2026-05-12")
+        load(store, lg, tmp_path, [charge(F.link_no(8), **kw), pay(F.link_no(8), "777000222", 90, posted=D(2026, 4, 3), **kw),
+                                   adj(F.link_no(8), "CO-45", 30, posted=D(2026, 4, 3), contractual=True, **kw),
+                                   adj(F.link_no(8), "CO-45", 10, posted=D(2026, 5, 10), contractual=True, **kw),
+                                   charge(F.link_no(98), cpt="99212", svc=D(2026, 5, 1), posted=D(2026, 6, 11))])
         today = "2026-06-12"
     else:
         open_denial(store, lg, tmp_path, [worked()], reason={"auth": "197", "noncovered": "96", "appeal": "50"}[case])
         run(store, today="2026-05-03")
         fid = the_item(store)["finding_id"]
+        newer(store, lg, tmp_path, D(2026, 6, 2), [worked()])
         today = "2026-06-03"
     run(store, today=today)
     row = items(store, "finding_id = ?", fid)[0]
@@ -453,7 +537,9 @@ def test_worked_twice_and_denied_twice_the_same_way_stays_listed(world, tmp_path
 
 def test_an_answer_the_same_day_as_the_activity_never_holds_the_item(world, tmp_path):
     store, lg = world
-    open_denial(store, lg, tmp_path, [worked(posted=D(2026, 4, 20))] + ema_answer(D(2026, 4, 20)))
+    # (half of the adjustment posted two days earlier: it did not come with the answer)
+    open_denial(store, lg, tmp_path, [worked(posted=D(2026, 4, 18), cents=10), worked(posted=D(2026, 4, 20), cents=10)]
+                + ema_answer(D(2026, 4, 20)))
     run(store, today="2026-05-03")
     listed_at_once(store)
     assert the_item(store)["state_rule"] == hindsight.RULE_ANSWERED

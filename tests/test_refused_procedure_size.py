@@ -99,6 +99,88 @@ def test_the_days_dearest_procedure_is_worth_what_it_adds_beside_one_paid_in_ful
     w.store.close()
 
 
+def two_prices(w: World, code: str, amount: str, start: int, n: int = 6) -> None:
+    """The plan pays the code at two prices, `amount` to the physician and 85 percent of it to the physician assistant (PA), on `n`
+    other patients' claims each: a refusal is sized at its own clinician's price (plan_price.class_price)."""
+    np = f"{float(amount) * 0.85:.2f}"
+    w.remit(usual(code, f"{float(amount) * 2:.2f}", amount, start, n=n, payer_cfi="16")
+            + [c.replace(f"XX*{NPI}~", f"XX*{PA}~") for c in usual(code, f"{float(amount) * 2:.2f}", np, start + 40, n=n, payer_cfi="16")],
+            "20260321", **PLAN)
+
+
+PA = "1999999999"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("beside, worth, said", [
+    (paid(BIOPSY, "110.00"), 6500, "less the $55.00 the payer then takes off the 69100"),
+    (paid(BIOPSY, "110.00", 0.5), 12000, None),                   # already allowed at half: nothing to take back
+    (paid("14060", "900.00"), 6000, "multiple-procedure rank 2"),       # a dearer procedure: the later one's half
+], ids=["the day's dearest", "beside one allowed at half", "beside a dearer one"])
+def test_a_clinicians_own_price_takes_its_place_in_the_day_too(tmp_path, kind, beside, worth, said):
+    """The plan pays the 11102 at two prices, $120.00 to physicians and $102.00 to PAs. The physician's 11102 was refused beside a 69100
+    the plan had paid in full: the day brings $120.00 and $55.00, less the $110.00 allowed, so $65.00. Priced at the physician's own
+    price, it stood in Work now for the full $120.00, as though the payer would leave the 69100 whole (three of the billers' rows,
+    read by hand on 29 Dec 2026)."""
+    w = World(tmp_path, kind)
+    rates(w, (BIOPSY, "110.00"), ("14060", "900.00"))
+    two_prices(w, SHAVE, "120.00", 400)
+    w.remit([answer(CLAIM, beside, refused(SHAVE, "120.00", mods="59"))], "20260420", **PLAN)
+    w.run()
+    got, basis = size(w, SHAVE), str(ev(item(w, SHAVE)).get("basis"))
+    assert got == worth and (said is None or said in basis), (got, basis)
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_pas_own_price_can_make_the_refused_procedure_the_second(tmp_path, kind):
+    """The same day under the PA, whose 11102 the plan prices at $102.00, below the 69100 it paid in full ($110.00): the 11102 is the
+    day's second procedure, worth half of the PA's price, $51.00."""
+    w = World(tmp_path, kind)
+    rates(w, (BIOPSY, "110.00"))
+    two_prices(w, SHAVE, "120.00", 400)
+    w.remit([answer(CLAIM, paid(BIOPSY, "110.00"), refused(SHAVE, "120.00", mods="59"), npi=PA)], "20260420", **PLAN)
+    w.run()
+    got, basis = size(w, SHAVE), str(ev(item(w, SHAVE)).get("basis"))
+    assert got == 5100 and "multiple-procedure rank 2" in basis, (got, basis)
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("prices", ["the clinician's own", "one claim that priced it"])
+def test_a_refused_line_is_worth_the_same_each_time_it_is_asked(tmp_path, kind, prices):
+    """Several rules ask what one refused line is worth in a run. Its place in the day is kept from the first time: the answers after
+    it left the place out, and gave the procedure's whole price."""
+    w = World(tmp_path, kind)
+    rates(w, (BIOPSY, "130.00"))
+    if prices == "the clinician's own":
+        two_prices(w, SHAVE, "120.00", 400)
+    else:
+        w.remit(usual(SHAVE, "240.00", "120.00", 400, n=1, payer_cfi="16"), "20260320", **PLAN)
+    w.remit([answer(CLAIM, paid(BIOPSY, "130.00"), refused(SHAVE, "120.00", mods="59"))], "20260420", **PLAN)
+    det = w.run()
+    line = next(x for x in det.lines if x["patient_control_number"] == CLAIM and x["procedure_code"] == SHAVE)
+    assert [det.line_expected(line)[0] for _ in range(3)] == [6000] * 3, [det.line_expected(line) for _ in range(3)]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_clinicians_own_price_keeps_medicares_same_day_cut_from_2027(tmp_path, kind):
+    """From January 1, 2027 Medicare pays every service of a visit-and-procedure day but the dearest at 80 percent. A refused visit
+    ($100.00 to physicians, $85.00 to PAs) beside a 0-day procedure of $110.00 is worth $80.00, priced at its clinician's own price too."""
+    w, day = World(tmp_path, kind), "20270115"
+    w.remit(usual(BIOPSY, "220.00", "110.00", 100, payer_cfi="16", dos="20270108"), "20270120", **PLAN)
+    w.remit(usual("99213", "200.00", "100.00", 400, payer_cfi="16", dos="20270108")
+            + [c.replace(f"XX*{NPI}~", f"XX*{PA}~") for c in usual("99213", "200.00", "85.00", 440, n=6, payer_cfi="16", dos="20270108")],
+            "20270121", **PLAN)
+    w.remit([answer(CLAIM, paid(BIOPSY, "110.00", dos=day), refused("99213", "100.00", ("CO", "97", ""), mods="25", dos=day))
+             .replace(f"DTM*232*{DOS}~", f"DTM*232*{day}~")], "20270201", **PLAN)
+    w.run(today="2027-02-10")
+    got, basis = size(w, "99213"), str(ev(item(w, "99213")).get("basis"))
+    assert got == 8000 and "same-day visit and procedure rule" in basis, (got, basis)
+    w.store.close()
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_what_the_payer_already_cut_or_refused_takes_nothing_back(tmp_path, kind):
     """Three days beside the refused 11102 ($120.00, the day's dearest).

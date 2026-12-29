@@ -523,7 +523,12 @@ def test_unanswered_claims_from_production(store, ledger, tmp_path):
     assert items[0]["key_parts"] == (F.claim_id(1),) and items[0]["heir_keys"] == [("EMA_OPEN_CLAIM", f"link:{F.link_no(1)}")]
     assert [i["key_parts"] for i in ec.unanswered_claims(store.conn, today=TODAY, skip_claim_ids={F.claim_id(1)})] == [
         (f"link:{F.link_no(6)}",)]
-    assert ec.unanswered_claims(store.conn, today="2026-06-30") == []          # Production 60 days old: nothing
+    # Production 60 days old: what it shows unanswered past the day the answer was due stays listed, and so does the claim it last called
+    # Rejected (no report since shows it again: NA7). The two due after the report ends (Jun 4 and 15) are marked as not seen, for the run to count
+    old = {i["key_parts"][0]: i.get("unseen") for i in ec.unanswered_claims(store.conn, today="2026-06-30", unseen=True)}
+    assert old == {F.claim_id(1): None, f"link:{F.link_no(3)}": None, f"link:{F.link_no(6)}": None, f"link:{F.link_no(4)}": "production_stale",
+                   f"link:{F.link_no(99)}": "production_stale"}
+    assert len(ec.unanswered_claims(store.conn, today="2026-06-30")) == 3
 
 
 def test_turnaround_and_posting_lag_need_twenty_answers(store):

@@ -209,7 +209,8 @@ def test_the_share_the_next_payer_paid_is_not_billed_to_the_patient_too(store, l
         "received": "2026-04-12", "lines": [ln(CODE, 200, supplement, [("OA", "23", 182), *([("PR", "2", 18 - supplement)] if supplement < 18 else [])], lcn="1")]}])
     _denied_item(store, tk, payer_group="Medicare KY (CGS J15)", payer_kind="medicare")
     st = state(store)
-    assert st["rule"] == "bill_patient" and f"bill the patient their share ({asks})" in st["state_basis"], (st["rule"], st["state_basis"])
+    # (no EMA report covers the visit, so nobody can see here whether the patient paid the practice; tests/test_payment_sent_to_the_patient.py)
+    assert st["rule"] == "cant_check_patient" and states.usd(st["size_cents"]) == asks, (st["rule"], st["size_cents"], st["state_basis"])
     assert (says in st["state_basis"]) if says else ("has paid" not in st["state_basis"]), st["state_basis"]
 
 
@@ -227,7 +228,8 @@ def test_only_what_the_next_payer_paid_of_the_share_since_comes_off_it(store, le
         "received": on, "lines": [ln(CODE, 200, paid, [("OA", "23", 200 - paid)], lcn="1")]}])
     _denied_item(store, tk, payer_group="Medicare KY (CGS J15)", payer_kind="medicare")
     st = state(store)
-    assert st["rule"] == "bill_patient" and f"bill the patient their share ({asks})" in st["state_basis"], (st["rule"], st["state_basis"])
+    # (no EMA report covers the visit, so nobody can see here whether the patient paid the practice; tests/test_payment_sent_to_the_patient.py)
+    assert st["rule"] == "cant_check_patient" and states.usd(st["size_cents"]) == asks, (st["rule"], st["size_cents"], st["state_basis"])
     assert (says in st["state_basis"]) if says else ("has paid" not in st["state_basis"]), st["state_basis"]
 
 

@@ -26,10 +26,10 @@ AT = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=15, minute=0,
 # the steps of a run, in its order. The store is free (a change is saved at once) until the save writes the items, and after it
 STEPS = ["load", "build_baselines", "run_line_rules", "run_aggregate_rules", "hook_archive_rules", "resolve_elsewhere", "run_more_rules",
          "_rarely_paid_step", "_review_heirs", "_keep_replaced", "_set_states", "_changed_meanwhile", "_save_exposure", "_after_save_checks",
-         "_record_decisions"]
+         "_record_decisions", "_page_steps"]
 IN_SAVE = STEPS[STEPS.index("_review_heirs"):STEPS.index("_after_save_checks")]
 FREE = {(s, w) for s in ("resolve_elsewhere", "run_more_rules", "_review_heirs", "_keep_replaced", "_set_states", "_after_save_checks",
-                         "_record_decisions") for w in ("before", "after")}
+                         "_record_decisions", "_page_steps") for w in ("before", "after")}
 HELD = {(s, w) for s in ("_changed_meanwhile", "_save_exposure") for w in ("before", "after")}
 
 

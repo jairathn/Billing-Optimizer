@@ -463,7 +463,11 @@ def test_a_forwarded_claim_ema_covers_is_chased_after_45_days(store, ledger, tmp
          "lines": [ln("99214", 128, 0, [("CO", "B11", 128)], lcn="1", rmk=["N418"])]}])
     item(store, signal="DENIED_NONCOVERED", carc="B11", procedure_code="99214", billed_code="99214", line_key=line_key(store, tk),
          claim_key=f"{tk}-0", transaction_key=tk)
-    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99214", amount=128), pay(F.link_no(1), F.check_no(1), 0, cpt="99214"), later()])
+    rows = [charge(F.link_no(1), cpt="99214", amount=128), pay(F.link_no(1), F.check_no(1), 0, cpt="99214")]
+    load(store, ledger, tmp_path, rows + [later()])
+    st = state(store, today="2026-05-20")       # its answer was due by May 12 and EMA's report ends May 1: nobody can tell (silence.py)
+    assert (st["work_state"], st["rule"]) == ("cant_check", "cant_check_files_end") and "due by May 12, 2026" in st["state_basis"], st["state_basis"]
+    load(store, ledger, tmp_path, rows + [later(98, D(2026, 5, 15))])
     st = state(store, today="2026-05-20")
     assert (st["work_state"], st["rule"]) == ("work_now", "forwarded_late") and "ask DELEGATE TEST for it" in st["state_basis"]
 
@@ -552,7 +556,8 @@ def test_a_note_dated_and_allowing_days_waits_then_turns_back_to_work_now(store,
          transaction_key=tk)
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99213", current=150, denial=150, status="Denied",
                    note="04/20 spoke with rep, reprocessing request, allow 30 days", aging=D(2026, 4, 28))]
-    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0), later()], ar_rows=ar)
+    rows = [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0)]
+    load(store, ledger, tmp_path, rows + [later()], ar_rows=ar)
     # what the A/R reader will store with each note (needs_D.md): its kinds, date and stated wait
     for col, decl in (("note_kind", "TEXT"), ("note_date", "TEXT"), ("note_wait", "INTEGER")):
         if col not in {r[1] for r in store.conn.execute("PRAGMA table_info(ema_ar)")}:
@@ -563,6 +568,9 @@ def test_a_note_dated_and_allowing_days_waits_then_turns_back_to_work_now(store,
     st = state(store, today="2026-05-03")
     assert (st["work_state"], st["rule"], st["follow_up_on"]) == ("waiting", "work_waiting", "2026-05-20")
     assert st["appeal_block"] == "waiting" and "allow 30 days" in st["state_basis"]
+    st = state(store, today="2026-05-25")       # the note's day passed after EMA's report of May 1: the answer may be there by now
+    assert (st["work_state"], st["rule"]) == ("cant_check", "cant_check_files_end"), st["state_basis"]
+    load(store, ledger, tmp_path, rows + [later(98, D(2026, 5, 24))])
     st = state(store, today="2026-05-25")
     assert (st["work_state"], st["rule"], st["follow_up_on"]) == ("work_now", "follow_up_due", "2026-05-20")
     assert "no answer from the payer by" in st["state_basis"]
@@ -696,7 +704,7 @@ def test_rebilled_to_the_right_payer_whose_denial_window_closed_is_expired(store
     st = state(store, today="2026-07-15")
     assert (st["work_state"], st["rule"]) == ("expired", "expired")
     # Medicare's window to dispute its answer: 120 days, its own limit 125 (42 CFR 405.942), so it closed on Jun 4, 2026
-    assert "Rebilled to Medicare (other)" in st["state_basis"] and st["closed_on"] == "2026-06-04"
+    assert "Rebilled to MEDICARE PART B TEST" in st["state_basis"] and st["closed_on"] == "2026-06-04"
 
 
 def test_an_answer_a_corrected_claim_can_fix_keeps_the_corrected_claims_clock_after_its_dispute_window(store):
@@ -985,16 +993,19 @@ def test_work_first_seen_on_a_later_production_report_waits_for_the_payers_answe
     tk = denied(store)
     item(store, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
     load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()])
-    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied", action="Initial Appeal Electronic"),
-                                   pay(F.link_no(1), F.check_no(1), 0, status="Denied", action="Initial Appeal Electronic"),
-                                   later(posted=D(2026, 5, 20))])
+    rows = [charge(F.link_no(1), status="Denied", action="Initial Appeal Electronic"),
+            pay(F.link_no(1), F.check_no(1), 0, status="Denied", action="Initial Appeal Electronic")]
+    load(store, ledger, tmp_path, rows + [later(posted=D(2026, 5, 20))])
     st = state(store, today="2026-05-25")
     work = [e for e in states.work_evidence(store.conn, dict(store.conn.execute("SELECT * FROM findings").fetchone())) if e["kind"] == "appeal"]
     assert work and work[0]["dated_by"] == "first_seen", work
     assert (st["work_state"], st["rule"]) == ("waiting", "work_waiting"), st["state_basis"]
     assert st["follow_up_on"] > "2026-05-25" and "first seen on the Production report of" in st["state_basis"]
-    st = state(store, today=states._add(st["follow_up_on"], 1))
-    assert (st["work_state"], st["rule"]) == ("work_now", "follow_up_due")
+    due, after = st["follow_up_on"], states._add(st["follow_up_on"], 1)
+    assert state(store, today=after)["rule"] == "cant_check_files_end"      # no report on file reaches that day yet
+    load(store, ledger, tmp_path, rows + [later(98, D.fromisoformat(due))])
+    st = state(store, today=after)
+    assert (st["work_state"], st["rule"]) == ("work_now", "follow_up_due"), st["state_basis"]
 
 
 def _paid_then_denied(store, reason=("CO", "29"), paid=30):

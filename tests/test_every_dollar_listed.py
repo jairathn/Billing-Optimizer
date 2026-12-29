@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import json
 import os
 import sys
 
@@ -222,6 +223,44 @@ def test_the_part_refused_stays_on_the_list_beside_the_part_paid(tmp_path, kind,
     finally:
         lg.close()
         s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_open_part_beside_the_refusal_is_said_to_be_the_patients(tmp_path, kind, ema_env):
+    """$264 of a $650 line paid, $286 refused and $100 still open: the item asks for the $286 the denial took, and the page says what the
+    open $100 is. That amount is what EMA shows, so it is no estimate, though the usual price less the rest comes to the same."""
+    from remitwatch import story
+    on = SVC + dt.timedelta(days=30)
+    kw = dict(cpt="17311", patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending", payer=P["commercial"], allowed=650)
+    today = (SVC + dt.timedelta(days=62)).isoformat()
+    s, lg = _ema_world(tmp_path, kind)
+    try:
+        _load(s, lg, tmp_path, SVC, [TW.charge(LINK, amount=650, **kw), TW.pay(LINK, "PAPER-1", 264, posted=on, **kw),
+                                     TW.adj(LINK, "CO-16", 286, posted=on, **kw)])
+        TW.run(s, today=today)
+        (r,) = TW.items(s, "signal = 'EMA_DENIED' AND ema_link = ?", LINK)
+        assert (r["shortfall_cents"], json.loads(r["evidence"])["line_patient_part"]) == (28_600, [10_000]), r["evidence"]
+        said = story.next_step(s.conn, r["finding_id"], today=today)
+        assert (said["expected_cents"], said["expected_basis"]) == (
+            28_600, "what the denial took in EMA (its write-off); what is still open there is the patient's or another payer's"), said
+    finally:
+        lg.close()
+        s.close()
+
+
+@pytest.mark.parametrize("cents,says", [(6_000, "what the denial took in EMA (its write-off and what is still open)"),
+                                        (4_500, "RemitWatch's estimate: the payer's usual rate for 17311 less what EMA shows ")],
+                         ids=["what it wrote off and what is open", "less than either"])
+def test_only_an_amount_ema_does_not_show_is_called_an_estimate(cents, says):
+    from remitwatch import story
+    ev = {"line_worth": [10_000], "line_paid_with": [10_000 - cents]}
+    f = dict(finding_id="F1", signal="EMA_DENIED", category="denial", procedure_code="17311", charge_cents=20_000, expected_cents=10_000,
+             shortfall_cents=cents, payer_group="Test Plan", payer_kind="commercial", service_date="2026-03-02", carc="16", evidence=json.dumps(ev))
+    line = dict(link=1, svc="2026-03-02", cpt="17311", charges=20_000, balance=1_000, ins_paid=4_000)
+    fx = dict(item=f, r835=dict(rows=[], bill_rows=[]), s837=[], ema=dict(
+        lines=[line], pays=[], reasons=[dict(grp="CO", code="16", contr=0, nonc=5_000, cls="info", first="2026-04-01", last="2026-04-01")]))
+    got, basis = story._expected(f, fx)
+    assert got == cents and basis.startswith(says), (got, basis)
 
 
 @pytest.mark.parametrize("kind", KINDS)

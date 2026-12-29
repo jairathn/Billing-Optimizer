@@ -1100,7 +1100,9 @@ def test_the_drawer_the_export_and_ask_say_the_same(tmp_path, monkeypatch, host)
     got = _says(host, tmp_path, monkeypatch, w.store, w.one(SHORT), TODAY)
     assert got["drawer"] == "Ask Anthem / BCBS to pay the 2 units of 17003 it left out, at its usual $5.00 a unit ($10.00)."
     assert got["amount"] == "10.00" and got["export_what"] == got["ask_what"] == "Paid less than this payer usually pays", got
-    assert got["export"] == got["ask"] == "Ask the payer to reprocess at its usual rate; one request can list every claim for the code.", got
+    # the lists say the page's own request, and when not to send it
+    assert got["export"] == got["drawer"] + " Check the note first: it should show the 12 units billed. If it shows only the 10 the payer allowed, let it go.", got
+    assert got["ask"] == got["export"], got
 
 
 def test_the_request_for_the_payers_portal_speaks_of_units(w):

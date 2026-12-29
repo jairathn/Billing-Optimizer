@@ -96,5 +96,7 @@ def test_another_item_of_the_same_service_is_named_only_while_a_list_shows_it(tm
                              (f"{i}" * 24, signal, state, rule, CLAIM, code, r["service_date"]))
     out = story.explain(w.store.conn, r["finding_id"], today=TODAY)
     assert ("Listed twice" in out["verdict"]["sentence"]) is told, out["verdict"]["sentence"]
-    assert any("Also open on this visit: 11102" in s for s in out["next_step"]["steps"]) is told, out["next_step"]["steps"]
+    # (one that waits for its answer is named, and nobody is told to work it with this one)
+    says = f"Also {'listed' if state == 'waiting' else 'open'} on this visit: 11102"
+    assert any(says in s for s in out["next_step"]["steps"]) is told, out["next_step"]["steps"]
     w.store.close()

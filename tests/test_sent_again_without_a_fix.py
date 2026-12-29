@@ -20,6 +20,7 @@ Invented data only, on the file store and the compact image.
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import pytest
 
@@ -278,6 +279,30 @@ def test_a_place_no_claim_file_gives_changes_nothing(store, ledger, tmp_path):
     store.conn.execute("UPDATE claims_837 SET payer_resp=NULL")
     store.conn.commit()
     assert _state(store)["rule"] == "follow_up_due"
+
+
+@pytest.mark.parametrize("times,mods,first", [(3, "25", True), (1, "25", False), (3, None, False)],
+                         ids=["three times with 25 on it", "once", "three times with nothing on it"])
+def test_a_visit_refused_again_and_again_for_a_modifier_it_carried_is_disputed(store, ledger, tmp_path, times, mods, first):
+    """N822 says that a modifier is missing. The visit carried 25 each time it went out, and the plan refused it three times the same way
+    (the reading of 24 Dec 2026): correcting it again is the one thing that cannot work, so the dispute comes first, with the claim that
+    shows the modifier. Refused once, or with no modifier on it, the correction comes first."""
+    more = [(dd(50 + 20 * n), [("CO", "16", 180)], 0) for n in range(times - 1)] + [(dd(110), [("CO", "18", 180)], 0)]
+    _world(store, ledger, tmp_path, signal="DENIED_MISSING_MODIFIER", carc="16", rarc="N822", again={"lines": (("99213", mods or "", 1), ("17311", "", 1))}, answers=more)
+    _send(store, dd(95), freq="7", lines=(("99213", mods or "", 1), ("17311", "", 1)))
+    store.conn.execute("UPDATE lines_837 SET modifiers = ? WHERE procedure_code = '99213'", (mods,))
+    store.conn.execute("UPDATE lines SET modifiers = ? WHERE procedure_code = '99213'", (json.dumps([mods]) if mods else None,))
+    store.conn.execute("UPDATE findings SET modifiers = ?, actionable = 'correct_and_resubmit'", (mods,))
+    store.conn.execute("DELETE FROM remarks")
+    store.conn.execute("""INSERT INTO remarks (transaction_key, claim_key, line_key, level, qualifier, code)
+                          SELECT DISTINCT l.transaction_key, l.claim_key, l.line_key, 'line', 'HE', 'N822' FROM lines l JOIN adjustments a ON a.line_key = l.line_key
+                          WHERE a.reason_code = '16'""")
+    store.conn.commit()
+    assert _state(store)["rule"] == states.RESEND_UNCHANGED_RULE
+    nx = story.explain(store.conn, "F1", today=TODAY)["next_step"]
+    lead = f"Bigco Health refused 99213 {times} times for a missing modifier (CO-16 with N822), with 25 on it each time: do not send it again as it was."
+    assert nx["action"].startswith(lead) is first, nx["action"]
+    assert ("If the visit note supports 25, dispute the denial with the note by" in nx["action"] and "The note calls for another modifier" in " ".join(nx["steps"])) is first, nx
 
 
 def test_the_step_says_what_not_to_do_and_keeps_the_refusals_own_step(store, ledger, tmp_path):

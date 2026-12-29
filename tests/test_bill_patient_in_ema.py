@@ -119,6 +119,26 @@ def test_the_balance_ema_moved_to_the_patient_is_not_work_now(store, ledger, tmp
     assert closure(x) == "patient"          # moved to the patient, on the Results tab
 
 
+@pytest.mark.parametrize("held", ["the patient's account", "the plan's claim"])
+def test_a_medicaid_members_bill_comes_off_their_account(store, ledger, tmp_path, held):
+    """A member of a Medicaid plan is never billed for a missing referral, and EMA holds the whole visit on the member's own account: a
+    statement goes out for it. The step to get the referral was right and said nothing of that (the read of 29 Dec 2026)."""
+    denial(store, reason="288", signal="DENIED_REFERRAL", payer_kind="medicaid", deadline="2027-01-31")
+    store.conn.execute("UPDATE findings SET payer_group=? WHERE finding_id='F1'", ("Testcare Health Medicaid",))
+    store.conn.commit()
+    ema(store, ledger, tmp_path, ar=[patient_row() if held == "the patient's account" else insurance_row(), other_row()])
+    x = st(store)
+    assert x["work_state"] == "work_now", (x["rule"], x["state_basis"])
+    n = story.next_step(store.conn, "F1", today=TODAY)
+    assert n["action"].startswith("Get a retroactive referral and send a corrected claim"), n["action"]
+    off = [s for s in n["steps"] if "own account" in s]
+    if held == "the patient's account":
+        assert off == ["EMA's A/R of Nov 15, 2026 holds $150.00 of this visit on the patient's own account: move it back to the plan's claim, so that no "
+                       "statement goes out for it."], n["steps"]
+    else:
+        assert not off, off
+
+
 def test_the_balance_still_on_the_insurance_side_is_the_work(store, ledger, tmp_path):
     """The control: EMA's newest A/R holds the $150.00 on Blue Cross's claim (denied), none on the patient: moving it to
     the patient's side is the work, so it stays "Bill the patient", the A/R row among its proof and named in its step."""

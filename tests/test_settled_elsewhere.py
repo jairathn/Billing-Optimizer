@@ -81,6 +81,31 @@ def _start(s: Store, pcn: str) -> None:
     s.conn.commit()
 
 
+# --------------------------------------------------------------------------- 133: no decision yet, so any answer since settles it
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("line_only", [False, True], ids=["the whole claim", "one line"])
+def test_a_claim_the_payer_still_had_under_review_is_settled_by_its_answer_as_secondary(tmp_path, kind, line_only):
+    """OA-133: the service was pending further review. The payer refused nothing, so whatever it answered since is its answer, as the second payer
+    too (the reading of 29 Dec 2026: a visit stayed listed at $141.73 although the plan had put its part on the patient's deductible 28 days later).
+    Nothing since: the claim is still work."""
+    s = _store(tmp_path, kind)
+    review = _line("0.00", "CAS*OA*133*223.65~")
+    if line_only:           # the visit under review, the procedure of the claim paid
+        review += _line("50.00", "CAS*CO*45*127.56~", "50.00", code="17110", charge="177.56")
+    paid = "50.00" if line_only else "0.00"
+    _add(s, tmp_path, _usual("12", "70.00") + [_clp(f"CB0000R0{i}C017", "1" if line_only else "4", review, paid=paid) for i in (1, 2)], "20261001", **ANTHEM)
+    Detector(s, run_id="t1").run()
+    assert {k for k, r in _items(s, "17110").items() if r["status"] == "open"} == {"CB0000R01C017", "CB0000R02C017"}
+    _add(s, tmp_path, [_clp("CB0000R01C017", "2", _line("0.00", "CAS*CO*45*38.23~CAS*OA*23*133.86~CAS*PR*1*51.56~", "51.56"))], "20261029", **ANTHEM)
+    Detector(s, run_id="t2").run()
+    rows = _items(s, "17110")
+    done, still = rows["CB0000R01C017"], rows["CB0000R02C017"]
+    assert (done["status"], still["status"]) == ("resolved", "open"), (done["status"], done["auto_note"], still["status"])
+    assert (still["actionable"], still["signal"]) == ("review", "DENIED_OTHER" if line_only else "CLAIM_DENIED_UNPAID") and "under review" in still["title"], dict(still)
+    assert "as secondary" in done["auto_note"] and "what it still had under review is answered" in done["auto_note"] and json.loads(done["evidence"])["settled_by"]["paid_cents"] == 0, (done["auto_note"], done["evidence"])
+
+
 # --------------------------------------------------------------------------- T-C3, T-N3: settled by the same payer as secondary
 
 COB = "CAS*CO*22*223.65~LQ*HE*N36~"            # another payer covers this claim first: send it to the primary payer
@@ -327,3 +352,49 @@ def test_a_payment_already_made_denial_of_a_service_the_bill_paid_is_not_listed(
         "CB0000D02C024": ("DENIED_FREQUENCY", "open"), "CB0000D03C024": ("DENIED_FREQUENCY", "open"),
         "CB0000D04C024": ("DENIED_FREQUENCY", "open"), "CB0000D05C017": ("DENIED_FREQUENCY", "resolved")}
     s.close()
+
+
+# ------------------------------------------------------- the payer ran its old refusal again after it had answered the claim sent as secondary
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("after,closed", [("the old refusal again", True), ("nothing", True), ("its answer taken back", False), ("a refusal for a reason of its own", False)])
+@pytest.mark.parametrize("line_only", [False, True], ids=["the whole claim", "one line"])
+@pytest.mark.parametrize("allowed", ["127.80", "223.65"], ids=["the price allowed", "the charge repeated as allowed"])
+def test_a_refusal_run_again_takes_back_no_other_answer(tmp_path, kind, after, closed, line_only, allowed):
+    """The payer refused the claim until it had the other insurer's EOB (CO-252 with MA04), processed the claim sent to it as the second
+    payer and put it on the patient's deductible, and the next day reversed its first refusal and gave the same one again. The reversal
+    is of the refusal, so the answer stands (the reading of 24 Dec 2026: the page still asked for the EOB, and the patient owed the
+    deductible). A reversal of the answer itself, or a refusal that came after it, leaves the claim open. As a second payer some plans
+    write the whole charge again as the amount allowed, beside the discount they took: what the discount leaves is the price."""
+    s = _store(tmp_path, kind)
+    cid = "ZZ0A10101C017"
+    old = _line("0.00", "CAS*CO*252*223.65~LQ*HE*MA04~")
+    paid = "0.00"
+    if line_only:           # a procedure of the claim the payer paid each time: the visit alone was refused
+        old, paid = old + _line("50.00", "CAS*CO*45*127.56~", "50.00", code="17110", charge="177.56"), "50.00"
+    refused = "1" if line_only else "4"
+    _add(s, tmp_path, _usual("12", "127.80"), "20260915")
+    _add(s, tmp_path, [_clp(cid, refused, old, paid=paid)], "20260928")
+    Detector(s, run_id="r1", today="2026-10-01").run()
+    (f,) = [x for k, x in _items(s).items() if k == cid]
+    assert f["work_state"] == "work_now", f
+    said = _line("0.00", "CAS*CO*45*95.85~CAS*PR*1*127.80~", allowed)
+    _add(s, tmp_path, [_clp(cid, "2", said)], "20261020")
+    if after == "the old refusal again":
+        back = _line("0.00", "CAS*CO*252*-223.65~LQ*HE*MA04~", sign="-")
+        if line_only:
+            back += _line("50.00", "CAS*CO*45*-127.56~", "50.00", code="17110", charge="177.56", sign="-")
+        _add(s, tmp_path, [_clp(cid, "22", back, paid=paid), _clp(cid, refused, old, paid=paid)], "20261021")
+    elif after == "its answer taken back":
+        back = _line("0.00", "CAS*CO*45*-95.85~CAS*PR*1*-127.80~", sign="-")
+        _add(s, tmp_path, [_clp(cid, "22", back), _clp(cid, refused, old, paid=paid)], "20261021")
+    elif after == "a refusal for a reason of its own":
+        _add(s, tmp_path, [_clp(cid, "22", _line("0.00", "CAS*CO*45*-95.85~CAS*PR*1*-127.80~", sign="-")),
+                           _clp(cid, "1", _line("0.00", "CAS*CO*97*223.65~"))], "20261021")
+    Detector(s, run_id="r2", today="2026-10-25").run()
+    rows = [dict(r) for r in s.query("SELECT * FROM findings WHERE patient_control_number = ? AND COALESCE(stale, 0) = 0 AND category IN ('denial', 'bundling')", (cid,))]
+    now = [r["work_state"] for r in rows]
+    assert set(now) == {"done"} if closed else now == ["work_now"], [(r["work_state"], r["state_rule"], r["title"]) for r in rows]
+    if closed:
+        (first,) = [r for r in rows if r["finding_id"] == f["finding_id"]]
+        assert "on the patient's deductible" in first["auto_note"] and json.loads(first["evidence"])["settled_by"], first["auto_note"]
+        assert "allowed $127.80 and put $127.80 on the patient's deductible" in first["auto_note"], first["auto_note"]

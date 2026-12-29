@@ -34,6 +34,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+from . import silence
 from .store import Store
 
 LOCK_KEY = "pipeline:lock"
@@ -947,6 +948,7 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
             bool(store.conn.execute("SELECT 1 FROM detection_runs LIMIT 1").fetchone())
         rules_changed = False
         people = False
+        due = 0
         if has_run:
             from .detect import DETECT_VERSION
             # the newest run; of two that finished within the same second, the one written last
@@ -956,9 +958,14 @@ def run_cycle(db_path: str, *, sync: bool = True, full: bool = False, local: str
             people = people_changed_since_detection(store.conn)
             if people:
                 out["people_changed"] = True
+            # items whose own day came since the last analysis's day, with no new file: a wait that ended is judged again (is its answer
+            # late, or did the reports end before it?), and a held item near its last day is listed (remitwatch.silence)
+            due = silence.came_due(store.conn, day)
+            if due:
+                out["days_came"] = due
         from . import insurer_map
         # (the last: a release that changed only how the insurer map is made. It is made from a finished analysis, so it asks for one)
-        analyse = changed or force_detect or not has_run or rules_changed or people or owed \
+        analyse = changed or force_detect or not has_run or rules_changed or people or due or owed \
             or insurer_map.stale(store.conn, plan["skip"], pressed=trigger == "button")
         if not analyse:
             analysis_paid(store.conn)   # nothing this cycle read needs an analysis, and no earlier one was owed

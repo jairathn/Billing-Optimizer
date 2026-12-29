@@ -19,6 +19,8 @@ on the server's store file and the compact image the serverless site builds.
 """
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 
 from remitwatch import states
@@ -51,12 +53,12 @@ def _answered(s, *, day: int = 28, adj=(("PR", "22", 165),), paid: float = 0, st
          "lines": [ln("17000", 165, paid, list(adj), lcn="1")]}])
 
 
-def _moved_to_blue_cross(s, ledger, tmp_path) -> None:
-    """EMA's first A/R on file, of day 51: the service on a new claim (C003), Blue Cross primary and Medicare secondary,
-    Payment Pending, with a billing note of its own date unknown."""
-    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="17000", amount=165, primary=P["medicare"]), later(posted=dd(51))],
-         ar_rows=[new_claim(sub=3, aging=dd(51), primary=P["bcbs"], secondary=P["medicare"], cpt="17000", balance=165.0, note=NOTE),
-                  other_row(dd(51))])
+def _moved_to_blue_cross(s, ledger, tmp_path, on=dd(51)) -> None:
+    """EMA's first A/R on file, of day 51 (or its next, of day `on`): the service on a new claim (C003), Blue Cross primary and Medicare
+    secondary, Payment Pending, with a billing note of its own date unknown."""
+    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="17000", amount=165, primary=P["medicare"]), later(posted=on)],
+         ar_rows=[new_claim(sub=3, aging=on, primary=P["bcbs"], secondary=P["medicare"], cpt="17000", balance=165.0, note=NOTE),
+                  other_row(on)])
 
 
 def test_the_same_payers_later_answer_naming_another_payer_holds_the_new_claim_wait(store, ledger, tmp_path):
@@ -72,7 +74,9 @@ def test_the_same_payers_later_answer_naming_another_payer_holds_the_new_claim_w
     assert "Medicare IN (WPS J8)" in basis and "PR-22" in basis and "Anthem / BCBS" in basis, basis
     assert "Medicare KY (CGS J15) said another payer" not in basis, basis
     assert "Payment Pending" in basis, basis
-    # nothing from Blue Cross by then: a follow-up with Blue Cross, never an appeal to Medicare
+    # nothing from Blue Cross by then, on EMA's next reports (remitwatch.silence): a follow-up with Blue Cross, never an appeal to Medicare
+    assert st(store, after(follow, 1))["rule"] == "cant_check_files_end"
+    _moved_to_blue_cross(store, ledger, tmp_path, on=dt.date.fromisoformat(follow))
     y = st(store, after(follow, 1))
     assert (y["work_state"], y["rule"]) == ("work_now", "follow_up_due") and "Anthem / BCBS" in y["state_basis"], (y["rule"], y["state_basis"])
 

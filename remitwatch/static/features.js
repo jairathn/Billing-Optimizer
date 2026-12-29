@@ -620,6 +620,8 @@ function xpPrimary(nx, hasPacket){
   if(nx.payer_rule === 'never_payable' && nx.appeal_ok === false) return b.includes('copy_instructions') ? 'copy_instructions' : null;
   // a correction made in EMA: read the steps, do it there, then mark it sent
   if(['corrected','eob_first'].includes(nx.route) && b.includes('mark_sent')) return 'mark_sent';
+  // something goes to a payer before the patient is billed (its diagnoses put right, the plan that covered the day)
+  if(nx.ask_first && b.includes('mark_sent')) return 'mark_sent';
   // a decision first (fix, appeal or let go): the three choices, never "what did the payer do"
   if(nx.route === 'decide') return 'decide';
   return XP_FIRST.find(k => k !== 'fax_payer' && b.includes(k)) || null;
@@ -1370,7 +1372,7 @@ async function flagPress(r, bt, after){
     if(e.code === 'changed' || e.code === 'in_flight'){ panelCacheDrop(); if(typeof render === 'function') render(); }
     return false; }
   const what = (state.brief && state.brief.labels && typeof rowLabelOf === 'function' ? rowLabelOf(state.brief, r).label : (r.title || 'the item'))
-    + (r.payer_group ? ' · ' + r.payer_group : '');
+    + (payerOf(r) ? ' · ' + payerOf(r) : '');
   state.brief = null; panelCacheDrop();
   state.panelUndo = got && got.change ? {id: r.finding_id, from: r.status || 'open', to: a.status, change: got.change, at: Date.now(), what, after} : null;
   panelToast(`${a.said}: ${what}.`, {undo: state.panelUndo});
@@ -1391,7 +1393,7 @@ function panelHeadHtml(f, r, x){
   const phi = typeof showPhi === 'function' && showPhi();
   const claimNo = f.patient_control_number || cl.payer_claim_control_number || '';
   const meta = [phi && cl.patient ? `<span class="who">${esc(cl.patient)}</span>` : '',
-    f.payer_group ? `<span>${esc(f.payer_group)}</span>` : '',
+    payerOf(f) ? `<span>${esc(payerOf(f))}</span>` : '',
     f.service_date ? `<span title="Date of service">${esc(longDate(String(f.service_date).slice(0, 10)))}</span>` : '',
     f.procedure_code ? `<span title="Code">${esc(f.procedure_code)}</span>` : '',
     skinTagHtml(f),
@@ -1542,7 +1544,7 @@ function stSay(d, text){ const el = d && d.querySelector && d.querySelector('.st
 // status that ends the work here opens the next item; Started and To do stay)
 function panelChanged(f, st, seq, o){
   o = o || {};
-  const what = (state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
+  const what = (state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'the item')) + (payerOf(f) ? ' · ' + payerOf(f) : '');
   state.brief = null; state.dirty = true; panelCacheDrop();
   state.panelUndo = st === f.status || !o.change ? null : {id: f.finding_id, from: f.status, to: st, change: o.change, at: Date.now(), what};
   panelToast(o.said || `${ST_SAID[st] || STATUS_WORDS[st] || st}: ${what}.`, {undo: state.panelUndo});      // this toast's Undo undoes this change
@@ -1619,7 +1621,7 @@ function panelBindHead(f, d, seq){
     try { got = await post('/api/findings/' + f.finding_id + '/status', {status: a.status, notes: a.note, seen_status: f.status || 'open'}); }
     catch(e){ fo.disabled = false; if(e.code === 'changed' || e.code === 'in_flight') state.dirty = true;
       stSay(d, 'Not saved: ' + (e.message || 'the site did not answer') + (e.code ? '' : '. Try again.')); return; }
-    const what = (state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'the item')) + (f.payer_group ? ' · ' + f.payer_group : '');
+    const what = (state.brief && state.brief.labels ? rowLabelOf(state.brief, f).label : (f.title || 'the item')) + (payerOf(f) ? ' · ' + payerOf(f) : '');
     panelChanged(f, a.status, seq, {change: got && got.change, said: `${a.said}: ${what}.`});
   };
   panelBindNav(f, d);

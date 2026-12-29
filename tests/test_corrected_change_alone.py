@@ -3,7 +3,7 @@ The change a corrected claim makes, without how it is sent (story._corrected_cha
 story_export-4).
 
 Two steps name the change alone: the one that checks the corrected-claim limit in a participation agreement before a
-dispute ("If it has not passed, send the corrected claim (frequency 7) instead: <the change>; then Mark sent") and
+dispute ("If it has not passed, send the corrected claim (frequency 7) instead, then press Mark sent: <the change>") and
 Medicare's new claim ("What the new claim fixes: <the change>"). The change was cut at "; resubmit as a corrected claim",
 which dropped every condition written after it: "if the claim already did, a corrected claim changes nothing: let it go"
 for a post-op visit with 24 (and the visits with 25 and 57), "if the note shows it was part of that surgery's own care, let
@@ -59,7 +59,7 @@ def test_the_change_alone_keeps_its_conditions_and_drops_only_how_it_is_sent(tmp
 def test_each_change_keeps_what_follows_the_send_unless_it_is_how_to_send(signal, tail, kept):
     """The other visits' changes keep their let-go cases; "repeat every other line unchanged" is how the claim is sent, left
     out with it."""
-    f = {"finding_id": "F1", "signal": signal, "procedure_code": "99214", "service_date": "2026-04-01", "modifiers": "57",
+    f = {"finding_id": "F1", "signal": signal, "procedure_code": "99214", "service_date": "2026-04-01", "modifiers": "57" if signal.endswith("MINOR") else "25,57",
          "evidence": '{"same_day_codes": ["11104"]}'}
     fx = {"item": f, "r835": {"rows": []}}
     whole = story._corrected_change(f, fx)
@@ -107,7 +107,7 @@ def test_the_step_that_checks_the_agreement_first_says_when_to_let_the_line_go(t
     steps = story.next_step(w.store.conn, f["finding_id"], today=today)["steps"]
     said = [s for s in steps if s.startswith("First check the corrected-claim limit in UHC Medicare Advantage's participation agreement.")]
     assert len(said) == 1, steps
-    assert "send the corrected claim (frequency 7) instead: add modifier 79 to 15002, as 15220-79 on the same claim" in said[0], said[0]
-    assert "if the note shows 15002 was part of that surgery's own care, let it go; then Mark sent." in said[0], said[0]
+    assert "send the corrected claim (frequency 7) instead, then press Mark sent: add modifier 79 to 15002, as 15220-79 on the same claim" in said[0], said[0]
+    assert "if the note shows 15002 was part of that surgery's own care, let it go. If it has, file the dispute." in said[0], said[0]
     assert "original claim number" not in said[0], said[0]
     w.store.close()

@@ -88,6 +88,19 @@ def w1_world(store, lg, tmp_path, **kw) -> str:
     return cid
 
 
+def newer(store, lg, tmp_path, rows, ar, svc: D, day: str) -> None:
+    """EMA's next reports, of `day`: the same lines, still open, with nothing posted since. "Nothing came by the day it was due" is a fact
+    only on reports that run to that day (29 Dec 2026, remitwatch.silence)."""
+    on = D.fromisoformat(day)
+    load(store, lg, tmp_path, rows[:-1] + [later(svc, on)], ar + [F.ar_row(claim=F.claim_id(98), link=F.link_no(98), svc=svc, cpt="99212",
+                                                                          aging=on, patient=3)])
+
+
+def held(rows) -> bool:
+    """Whether every item is off Work now until a newer report of EMA's says whether the answer came."""
+    return bool(rows) and all((r["work_state"], r["state_rule"]) == ("cant_check", "cant_check_files_end") for r in rows)
+
+
 def snb(store, cid):
     return sorted((r for r in items(store, "SECONDARY_NOT_BILLED") if r["patient_control_number"] == cid),
                   key=lambda r: r["procedure_code"])
@@ -108,7 +121,8 @@ def test_w1_a_second_payer_is_not_work_until_the_practice_usually_bills_it(world
     Testcare Health was billed. The list's amount and the drawer's are the share. On day 43 with nothing on file it is
     Work now, "bill it", as before."""
     store, lg = world
-    cid = w1_world(store, lg, tmp_path, n=61, svc=SVC_W1)
+    cid, rows, ar = w1_rows(store, n=61, svc=SVC_W1)
+    load(store, lg, tmp_path, rows, ar)
     today = (SVC_W1 + dt.timedelta(days=18)).isoformat()
     follow = (SVC_W1 + dt.timedelta(days=13 + states.SECOND_BILL_DAYS)).isoformat()
     run(store, today)
@@ -121,11 +135,14 @@ def test_w1_a_second_payer_is_not_work_until_the_practice_usually_bills_it(world
     nxt = out["next_step"]
     assert nxt["route"] == "wait" and nxt["action"].startswith("Not work yet"), nxt["action"]
     assert "check that Testcare Health was billed" in nxt["action"], nxt["action"]
-    assert any(s.startswith("Post Medicare") for s in nxt["steps"]), nxt["steps"]
+    assert any(s.startswith("Post MEDICARE TEST's payment of ") for s in nxt["steps"]), nxt["steps"]
     assert nxt["expected_cents"] == got[0]["shortfall_cents"] == 1800, (nxt["expected_cents"], nxt["expected_basis"])
     assert nxt["expected_basis"] == "the share the first payer left (its 835)", nxt["expected_basis"]
     assert "within 30 days" in nxt["basis"], nxt["basis"]
-    # the wait has passed with nothing on file: never billed, Work now
+    # the wait has passed with nothing on file: nobody can tell while EMA's reports end before that day; once they reach it, never billed, Work now
+    run(store, follow)
+    assert held(snb(store, cid)), brief(snb(store, cid))
+    newer(store, lg, tmp_path, rows, ar, SVC_W1, follow)
     run(store, follow)
     due = snb(store, cid)
     assert [(r["work_state"], r["state_rule"]) for r in due] == [("work_now", "open")] * 2, brief(due)
@@ -146,7 +163,7 @@ def test_w1_ema_posted_the_payment_and_the_year_turns_while_it_waits(world, tmp_
         brief(got)
     assert "EMA has posted it" in got[0]["state_basis"], got[0]["state_basis"]
     nxt = drawer(store, got[0], today)["next_step"]
-    assert not any(s.startswith("Post Medicare") for s in nxt["steps"]), nxt["steps"]
+    assert not any(s.lower().startswith("post medicare") for s in nxt["steps"]), nxt["steps"]
 
 
 def test_w1_controls_an_old_payment_work_on_file_a_person_and_a_crossover_decide_as_before(world, tmp_path):
@@ -231,7 +248,8 @@ def test_w1_the_wait_never_takes_the_share_past_the_second_payers_limit(world, t
         "limit_year": (D(2025, 11, 3), dict(paid_after=342, posted_after=344, report_after=345), 351, 346),
         "reprocessed": (SVC_W1L, dict(paid_after=13, posted_after=15, reproc_after=40, report_after=41), 43, 41)}[case]
     on = lambda d: (svc + dt.timedelta(days=d)).isoformat()      # noqa: E731
-    cid = w1_world(store, lg, tmp_path, n=67, svc=svc, **kw)
+    cid, rows, ar = w1_rows(store, n=67, svc=svc, **kw)
+    load(store, lg, tmp_path, rows, ar)
     run(store, on(today))
     got = snb(store, cid)
     assert len(got) == 2, brief(got)
@@ -245,6 +263,7 @@ def test_w1_the_wait_never_takes_the_share_past_the_second_payers_limit(world, t
     nxt = drawer(store, got[0], on(today))["next_step"]
     assert f"On {story.day(on(wait_to))}" in " ".join(nxt["steps"]), nxt["steps"]
     # the wait's last day passed with nothing on file: Work now, bill it, before the limit
+    newer(store, lg, tmp_path, rows, ar, svc, on(wait_to))
     run(store, on(wait_to))
     due = snb(store, cid)
     assert [(r["work_state"], r["state_rule"]) for r in due] == [("work_now", "open")] * 2, brief(due)
@@ -274,7 +293,7 @@ def sent837(store, *, cid: str, day: str, svc: str, payer: tuple = SHARE_837, re
     store.conn.commit()
 
 
-def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(2025, 2, 17), D(2025, 8, 4)), paid_once: float = 0.0,
+def s1_world(store, lg, tmp_path, *, reads: list | None = None, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(2025, 2, 17), D(2025, 8, 4)), paid_once: float = 0.0,
              earlier_to: tuple | None = None, current_837: bool = True, n0: int = 40, second: tuple = (SHARE_837, SHARE_EMA),
              deductible_before: bool = False, answer: str = "share") -> str:
     """The patient's earlier visits (`earlier`): Medicare paid each 99213 ($80.00, $20.00 coinsurance left; with
@@ -292,7 +311,8 @@ def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(
     left $12.00 and $8.00 of coinsurance on them, and the payer answered them in two claims, each putting its part on the
     patient (split). This visit (Mar 2, 2026): Medicare paid on Mar 18 and left $20.00 of coinsurance; EMA posted it on Mar
     20 and holds Testshare Health Plan as the second payer; its 837 went to Testshare on Mar 23 (`current_837`), and
-    nothing answered it. `second`: the second payer as the 837s name it and as EMA does. Returns this visit's claim id."""
+    nothing answered it. `second`: the second payer as the 837s name it and as EMA does. EMA's rows go into `reads` too, for a
+    newer report of the same lines (s1_due). Returns this visit's claim id."""
     to837, to_ema = second
     for i, when in enumerate(earlier):
         cid, s = F.claim_id(n0 + i), when.isoformat()
@@ -352,7 +372,20 @@ def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(
         [F.ar_row(claim=cid, link=link, svc=SVC_S1, cpt="99213", current=20.00, aging=D(2026, 3, 4), primary=P["medicare"],
                   secondary=to_ema)]
     load(store, lg, tmp_path, rows, ar)
+    if reads is not None:
+        reads += [rows, ar]
     return cid
+
+
+def s1_due(store, lg, tmp_path, reads: list, r: dict) -> str:
+    """The day after the item's follow-up day, once EMA's reports run to it with nothing from the second payer. Before they are loaded
+    nobody can tell whether it answered, and the item is on nobody's list."""
+    due = (D.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
+    run(store, due)
+    assert held([s1_item(store, r["patient_control_number"])]), brief([s1_item(store, r["patient_control_number"])])
+    newer(store, lg, tmp_path, reads[0], reads[1], SVC_S1, due)
+    run(store, due)
+    return due
 
 
 def s1_item(store, cid):
@@ -369,7 +402,8 @@ def test_s1_a_second_payer_that_paid_nothing_on_every_earlier_bill_is_a_patient_
     share to the patient and send one statement, never to call. At the follow-up with nothing from it: Work now as a bill
     to the patient for the share (route bill_patient), never "ask the second payer"."""
     store, lg = world
-    cid = s1_world(store, lg, tmp_path, current_837=(how == "837"))
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, current_837=(how == "837"))
     run(store, "2026-04-29")
     r = s1_item(store, cid)
     h = json.loads(r["evidence"]).get("second_history")
@@ -378,8 +412,7 @@ def test_s1_a_second_payer_that_paid_nothing_on_every_earlier_bill_is_a_patient_
     nxt = drawer(store, r, "2026-04-29")["next_step"]
     assert nxt["action"].startswith("Expect a $0 answer from Testshare Health Plan"), nxt["action"]
     assert "do not call" in nxt["action"] and "send one statement" in nxt["action"], nxt["action"]
-    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
-    run(store, due)
+    due = s1_due(store, lg, tmp_path, reads, r)
     r = s1_item(store, cid)
     assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "second_pays_nothing", 2000), brief([r])
     assert "Do not call" in r["state_basis"] and "each paid $0" in r["state_basis"], r["state_basis"]
@@ -400,11 +433,11 @@ def test_s1_every_surface_says_to_bill_the_patient_never_the_second_payer(world,
     from remitwatch import ask_items, insights
     monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))     # no site here: no names to mask in fixed words
     store, lg = world
-    cid = s1_world(store, lg, tmp_path, current_837=True)
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, current_837=True)
     run(store, "2026-04-29")
     r = s1_item(store, cid)
-    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
-    run(store, due)
+    due = s1_due(store, lg, tmp_path, reads, r)
     r = s1_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("work_now", "second_pays_nothing"), brief([r])
     nxt = drawer(store, r, due)["next_step"]
@@ -439,12 +472,12 @@ def test_s1_controls_a_second_payer_that_may_pay_is_followed_up_as_before(world,
     kw = {"paid_once": dict(paid_once=5.00), "two_only": dict(earlier=(D(2024, 9, 16), D(2025, 8, 4))),
           "one_year": dict(earlier=(D(2025, 2, 17), D(2025, 5, 12), D(2025, 8, 4), D(2025, 10, 6))),
           "other_payer": dict(earlier_to=("TESTOTHER HEALTH", "TOH01"))}[case]
-    cid = s1_world(store, lg, tmp_path, **kw)
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, **kw)
     run(store, "2026-04-29")
     r = s1_item(store, cid)
     assert r["work_state"] == "waiting", brief([r])
-    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
-    run(store, due)
+    due = s1_due(store, lg, tmp_path, reads, r)
     r = s1_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("work_now", "follow_up_due"), (case, brief([r]))
     assert drawer(store, r, due)["next_step"]["action"].startswith("Ask Testshare Health Plan"), case
@@ -477,7 +510,8 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
           "across_one_year_end": dict(earlier=(D(2024, 12, 2), D(2025, 1, 13), D(2025, 2, 24))),
           "supplement": dict(second=(GAP_837, GAP_EMA)), "supplement_own_group": dict(second=(OWN_GAP_837, OWN_GAP_EMA)),
           "many_insurers": dict(second=(TPA_837, TPA_EMA))}[case]
-    cid = s1_world(store, lg, tmp_path, **kw)
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, **kw)
     run(store, "2026-04-29")
     r = s1_item(store, cid)
     if case == "supplement_own_group":
@@ -487,8 +521,7 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
         assert (h.get("n"), h.get("left_n"), h.get("paid_cents")) == (4, 4, 0), h   # only the kind of payer leaves it out
     assert r["work_state"] == "waiting", brief([r])
     assert not drawer(store, r, "2026-04-29")["next_step"]["action"].startswith("Expect a $0 answer"), case
-    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
-    run(store, due)
+    due = s1_due(store, lg, tmp_path, reads, r)
     r = s1_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("work_now", "follow_up_due"), (case, brief([r]), r["state_basis"])
     assert drawer(store, r, due)["next_step"]["action"].startswith("Ask "), case
@@ -505,7 +538,8 @@ def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_
     four is enough to keep the follow-up: the first bill's answer wrote the share off, or put it on the patient and was
     reversed and answered again writing it off (the two answers' shares are not added together)."""
     store, lg = world
-    cid = s1_world(store, lg, tmp_path, answer=answer)
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, answer=answer)
     run(store, "2026-04-29")
     r = s1_item(store, cid)
     h = json.loads(r["evidence"]).get("second_history")
@@ -513,8 +547,7 @@ def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_
     assert h and (h["n"], h["paid_cents"], h.get("left_n")) == (4, 0, left_n), h
     assert r["work_state"] == "waiting", brief([r])
     assert not drawer(store, r, "2026-04-29")["next_step"]["action"].startswith("Expect a $0 answer"), answer
-    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
-    run(store, due)
+    due = s1_due(store, lg, tmp_path, reads, r)
     r = s1_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("work_now", "follow_up_due"), (answer, brief([r]), r["state_basis"])
     assert "Do not call" not in r["state_basis"], r["state_basis"]
@@ -535,15 +568,15 @@ def test_s1_a_bill_whose_standing_answers_put_the_share_on_the_patient_counts_ho
     leave it; (reversed_only) the payer reversed its answer that put the share on the patient and gave none since, so no
     answer of its stands on the bill (it counted before)."""
     store, lg = world
-    cid = s1_world(store, lg, tmp_path, answer=answer)
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, answer=answer)
     run(store, "2026-04-29")
     r = s1_item(store, cid)
     h = json.loads(r["evidence"]).get("second_history")
     left_n = 3 if answer in ("answered_twice", "reversed_only") else 4
     assert h and (h["n"], h["paid_cents"], h.get("left_n")) == (4, 0, left_n), h
     assert r["work_state"] == "waiting" and r["follow_up_on"], brief([r])
-    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
-    run(store, due)
+    due = s1_due(store, lg, tmp_path, reads, r)
     r = s1_item(store, cid)
     nxt = drawer(store, r, due)["next_step"]
     if answer in ("answered_twice", "reversed_only"):

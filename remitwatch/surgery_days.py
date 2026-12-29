@@ -90,22 +90,41 @@ def _saw(out: dict, code: Any, svc: Any, dos: str) -> None:
         old["codes"].append(c)
 
 
-def _remitted(conn: Any, todo: list[dict], out: dict[str, dict]) -> dict[str, set[str]]:
-    """The procedures on the payers' remittances: each item's own claim and the same patient's other claims (stakes.
-    patient_claims: the same member id and first name). Returns the modifiers every answered send of the item's own line
-    carried: a claim corrected since may have added the one asked for."""
+def _patients(conn: Any, todo: list[dict], table: str) -> dict[str, list[str]]:
+    """{finding id: the keys of the patient's claims on file}: the item's own claim and every answer of its claim number under the same
+    first name (a payer that answers again may hold the member under another number, and another payer always does), each with the
+    patient's other claims (stakes.patient_claims: the same member number and first name). The hand read of 29 Dec 2026: a visit refused
+    under a new member number, whose surgery of nine days before stood under the old one."""
     from types import SimpleNamespace
 
     from . import stakes
-    keys = sorted({f["claim_key"] for f in todo if f.get("claim_key")})
-    if not keys or not S._table(conn, "claims") or not S._table(conn, "lines") or not {"patient_id", "patient_first"} <= S._cols(conn, "claims"):
+    own = {f["finding_id"]: f["claim_key"] for f in todo if f.get("claim_key")}
+    if not own:
         return {}
-    others = stakes.patient_claims(SimpleNamespace(conn=conn), keys, "sd_pc")
+    S._temp(conn, table + "_n", ["ck TEXT"], [(k,) for k in sorted(set(own.values()))])
+    same: dict[str, list[str]] = {}
+    for ck, other in conn.execute(f"""SELECT t.ck, o.claim_key FROM temp.{table}_n t JOIN claims c ON c.claim_key = t.ck
+                                      JOIN claims o ON o.patient_control_number = c.patient_control_number
+                                      WHERE COALESCE(c.patient_control_number, '') <> ''
+                                        AND UPPER(TRIM(COALESCE(o.patient_first, ''))) = UPPER(TRIM(COALESCE(c.patient_first, '')))""").fetchall():
+        same.setdefault(ck, []).append(other)
+    S._drop(conn, table + "_n")
+    others = stakes.patient_claims(SimpleNamespace(conn=conn), sorted({k for ck in own.values() for k in [ck, *same.get(ck, ())]}), table)
+    return {fid: sorted({k for own_ in {ck, *same.get(ck, ())} for k in [own_, *(others.get(own_) or [])]}) for fid, ck in own.items()}
+
+
+def _remitted(conn: Any, todo: list[dict], out: dict[str, dict]) -> dict[str, set[str]]:
+    """The procedures on the payers' remittances: each item's own claim and the same patient's other claims (_patients).
+    Returns the modifiers every answered send of the item's own line carried: a claim corrected since may have added the one
+    asked for."""
+    if not any(f.get("claim_key") for f in todo) or not S._table(conn, "claims") or not S._table(conn, "lines") or not (
+            {"patient_id", "patient_first"} <= S._cols(conn, "claims")):
+        return {}
+    others = _patients(conn, todo, "sd_pc")
     by = {f["finding_id"]: f for f in todo}
     span = {fid: str(f["service_date"])[:10] for fid, f in by.items()}
     S._temp(conn, "sd_cl", ["fid TEXT", "ck TEXT", "lo TEXT", "hi TEXT"],
-            [(fid, ck, S._add(span[fid], -90), S._add(span[fid], 1) + "~") for fid, f in by.items() if f.get("claim_key")
-             for ck in [f["claim_key"], *(others.get(f["claim_key"]) or [])]])
+            [(fid, ck, S._add(span[fid], -90), S._add(span[fid], 1) + "~") for fid in by for ck in others.get(fid) or ()])
     sent: dict[str, set[str]] = {}
     npi = "COALESCE(l.rendering_provider_npi, c.rendering_provider_npi)" if "rendering_provider_npi" in S._cols(conn, "claims") & S._cols(conn, "lines") else "NULL"
     rows = conn.execute(
@@ -168,16 +187,26 @@ def _sends(f: dict, sends: list[dict]) -> list[tuple[str, set[str]]]:
 
 
 def _modifiers(f: dict, sends: list[dict], answered: set[str] | None, kept: set[str] | None) -> set[str] | None:
-    """The modifiers the refused line has gone out with: on its own remittance line, on every answered send of it, and on the
-    claims sent since. For a refusal EMA alone shows, the newest claim sent before it. None: not on file, so the step says to
-    look at the claim first."""
+    """The modifiers the refused line has gone out with: on its own remittance line, on every answered send of it, on the claims
+    sent since, and those its remittance leaves out (_left_out). For a refusal EMA alone shows, the newest claim sent before it.
+    None: not on file, so the step says to look at the claim first."""
     answer, lines = str(f.get("payment_date") or "9999")[:10], _sends(f, sends)
     if f.get("signal") == "EMA_DENIED":
         before = [m for d, m in lines if d <= answer]
         return before[-1] if before else kept
     # (the signal is detection's own reading of the modifier the visit carried)
     named = {m for m in ("24", "25", "57") if f"_MOD{m}" in str(f.get("signal") or "")}
-    return A._mods(f).union(named, answered or set(), kept or set(), *(m for d, m in lines if d > answer))
+    return A._mods(f).union(named, _left_out(A._mods(f), lines, answer), answered or set(), kept or set(), *(m for d, m in lines if d > answer))
+
+
+def _left_out(own: set[str], lines: list[tuple[str, set[str]]], answer: str) -> set[str]:
+    """What the newest claim sent by the day of the answer carried beside the modifiers the remittance shows (`own`): some payers
+    repeat one modifier of a line, or none (29 Dec 2026: six pages told a biller to add the 25 or the 57 the claim went out with).
+    Of a code billed on several lines, only what each of them had. Nothing where that claim lacks one the remittance shows: the
+    modifier was changed since, on another way than a claim file."""
+    last = max((d for d, _m in lines if d <= answer), default=None)
+    went = [m for d, m in lines if d == last]
+    return set.intersection(*went) if went and all(own <= m for m in went) else set()
 
 
 def asks_modifier(f: dict) -> bool:
@@ -290,18 +319,15 @@ def gather_days(conn: Any, items: list[dict]) -> dict[str, dict]:
     """{finding id: {'paid': [[day, modifiers, paid on]], 'refused': [[day, code]], 'kx': [[day, code]]}}: what the payer that
     refused the line did with the same code on the same patient's other days (paid, nearest first), the other lines of the course
     it refused for the same reason and has not paid since, and those that went out with KX."""
-    from types import SimpleNamespace
-
-    from . import stakes
     from .settled import same_company
     todo = [f for f in items if f.get("claim_key") and _wants_days(f)]
     if not todo or not all(S._table(conn, t) for t in ("claims", "lines", "transactions", "adjustments")) or not (
             {"patient_id", "patient_first", "payer_name", "claim_filing_indicator"} <= S._cols(conn, "claims")):
         return {}
-    others = stakes.patient_claims(SimpleNamespace(conn=conn), sorted({f["claim_key"] for f in todo}), "od_pc")
+    others = _patients(conn, todo, "od_pc")
     S._temp(conn, "od_cl", ["fid TEXT", "ck TEXT", "lo TEXT", "hi TEXT"],
             [(f["finding_id"], ck, S._add(str(f["service_date"])[:10], -COURSE_DAYS), S._add(str(f["service_date"])[:10], COURSE_DAYS) + "~")
-             for f in todo for ck in [f["claim_key"], *(others.get(f["claim_key"]) or [])]])
+             for f in todo for ck in others.get(f["finding_id"]) or ()])
     live = "AND COALESCE(t.superseded, 0) = 0" if "superseded" in S._cols(conn, "transactions") else ""
     rows: dict[str, dict] = {}
     for fid, lk, status, payer, cfi, on, code, svc, mods, paid, allowed in conn.execute(
@@ -712,9 +738,12 @@ def _visit(f: dict, fx: dict | None, t: str) -> dict:
     if not lack:
         # every modifier the day calls for was on the claim: argued as billed, never as medical necessity
         have = _mods_said({x["mod"] for x in want})
-        do = (f"{A._cap(A.dispute_words(f))} by {day(dis)}" if dis else f"Let it go: {A._no_dispute(f)}")
-        return {"do": f"{do} with {note}: {_because(want)}. {code} went out with {have}, so the note is what answers it. {_why(f, fx)}." if dis else f"{do}.",
-                "line": f"{A._cap(A.dispute_words(f))} with the visit note: {_because(want)}. All of it was on the claim." if dis else f"{do}.",
+        # (what the note has to show comes first: nobody has read it yet. 51 open items of 29 Dec 2026 said "24 because the visit had
+        # nothing to do with the 14040 of Jan 21", as a fact, and the condition stood last)
+        gone = f"Let it go: {A._no_dispute(f)}."
+        return {"do": f"If {note} shows {_tests(want)}, {A.dispute_words(f)} with it by {day(dis)}. {code} went out with {have}, so the note is what "
+                      f"answers it. {_why(f, fx)}." if dis else gone,
+                "line": f"If the visit note shows {_tests(want)}, {A.dispute_words(f)} with it. {have} {'was' if len(want) == 1 else 'were'} on the claim." if dis else gone,
                 "steps": [f"What the note has to show, by modifier: {proof}.", _decided_only(f, ar, want, lack, dis), _let_go(want, ar)],
                 "needs": [note] + (["the operative note"] if any(x["mod"] == "57" for x in want) else []), "who": "Coder, then the biller", "until": dis,
                 "packet": bool(dis)}

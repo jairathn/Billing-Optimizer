@@ -98,6 +98,25 @@ def test_a_payer_with_a_price_list_is_never_read_as_a_share_of_the_charge(w):
     assert size(w, "99213")[0] == 9713
 
 
+# ======================================================================================= a visit lowered on the answer
+@pytest.mark.parametrize("allowed, want, doctors, nurses", [("76.00", 3400, 25, 8), ("76.00", 3400, 25, 0), ("64.60", 2890, 25, 8), ("64.60", 2890, 0, 25)],
+                         ids=["at the full price", "at the full price, the NP's not known", "at the NP's price", "only NPs were paid the lower level"])
+def test_a_lowered_visit_is_worth_the_price_its_own_answer_paid_at(w, allowed, want, doctors, nurses):
+    """The plan pays its physicians $110.00 for 99214 and $76.00 for 99213, and its NPs 85 percent of each. A nurse practitioner's 99214 was
+    answered as a 99213. Allowed at the full $76.00, the plan paid this visit at its full prices: the 99214 is worth $110.00, and $34.00 is
+    missing, not the $17.50 left up to the NP's price (a row of the hand read of 29 Dec 2026). Allowed at the NP's $64.60, it is $28.90."""
+    nurse = dict(npi=NP, prov=NR)
+    w.remit(many(100, 25, "99214", "200.00", "110.00", dos="20260110") + many(130, doctors, "99213", "150.00", "76.00", dos="20260110")
+            + many(160, 8, "99214", "200.00", "93.50", dos="20260110", **nurse)
+            + many(170, nurses, "99213", "150.00", "64.60", dos="20260110", **nurse), "20260301", **CIGNA)
+    line = sv("99213", "200.00", allowed, allowed, "1*HC:99214", f"CAS*CO*45*{200 - float(allowed):.2f}~", "20260512")
+    w.remit([answer(900, line, charge="200.00", paid=allowed, **nurse)], "20260601", **CIGNA)
+    w.run(today=TODAY)
+    row = w.one(f"patient_control_number='{pcn(900)}'")
+    assert (row["signal"], row["shortfall_cents"]) == ("DOWNCODE_SVC06", want), (row["signal"], row["shortfall_cents"], row["ev"].get("basis"))
+    assert ("full price" in row["ev"]["basis"]) is (want == 3400), row["ev"]["basis"]
+
+
 # ======================================================================================= the units a refusal does not say
 @pytest.mark.parametrize("said", ["1", ""], ids=["the refusal says one", "it says nothing"])
 def test_two_specimens_refused_on_one_line_are_worth_two(w, said):
@@ -252,12 +271,14 @@ def test_a_plan_that_pays_most_of_the_charge_never_sizes_a_visit_at_all_of_it(w,
     assert row["shortfall_cents"] == 13950, (row["shortfall_cents"], row["ev"])
 
 
-def test_a_copay_the_payer_left_on_a_visit_is_no_part_of_the_refused_claim(w):
+@pytest.mark.parametrize("group", ["CO", "PR"])
+def test_a_copay_the_payer_left_on_a_visit_is_no_part_of_the_refused_claim(w, group):
     """A claim refused whole as the payer counts it (status 4): the visit's own line was priced and left to the patient as the copay, only
-    the biopsy was refused. The claim is worth the biopsy."""
+    the biopsy was refused, under the contract or in the patient's name. The claim is worth the biopsy."""
     w.remit(many(100, 25, "99213", "150.00", "90.00", dos="20260110") + many(130, 25, "11102", "200.00", "120.00", dos="20260110"), "20260301", **CIGNA)
     seen = sv("99213", "150.00", "0", "90.00", "1", "CAS*CO*45*60.00~CAS*PR*3*90.00~", "20260512")
-    w.remit([answer(900, seen, no("11102", "200.00", carc="197"), charge="350.00", paid="0", status="4")], "20260601", **CIGNA)
+    refused = sv("11102", "200.00", "0", "0", "1", f"CAS*{group}*197*200.00~", "20260512")
+    w.remit([answer(900, seen, refused, charge="350.00", paid="0", status="4")], "20260601", **CIGNA)
     w.run(today=TODAY)
     row = w.one("signal='CLAIM_DENIED_UNPAID'")
     assert row["shortfall_cents"] == 12000 and row["ev"]["codes"] == ["11102"], (row["shortfall_cents"], row["ev"])

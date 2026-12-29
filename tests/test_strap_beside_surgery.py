@@ -82,7 +82,8 @@ def test_a_strap_denied_beside_a_paid_surgery_is_a_coding_question_never_a_benef
     nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
     words = _words(nxt)
     assert nxt["route"] == "appeal", nxt["route"]
-    assert nxt["action"].startswith("Appeal to UHC Medicare Advantage: 29581 was a service separate from the same-day 12034"), nxt["action"]
+    assert nxt["action"].startswith("Have a coder read the operative note of Mar 2, 2026 first. It shows 29581 as a service separate from the "
+                                    "same-day 12034 (its own site or problem): appeal to UHC Medicare Advantage."), nxt["action"]
     assert "not a benefit the plan excludes" in words and "Do not bill the patient" in words, words
     assert "XS (or 59) on 29581 only where the note shows a distinct site" in words, words
     assert "Also open on this visit: 99213" in words and "Work them together" in words, words
@@ -122,8 +123,8 @@ def test_the_dashboards_copy_gives_the_same_dispute(tmp_path):
     there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
     assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
     # the copy's own step, not only its agreement with the server's: the coding dispute, never the benefits check
-    assert there["route"] == "appeal" and there["action"].startswith("Appeal to UHC Medicare Advantage: 29581 was a service separate "
-                                                                     "from the same-day 12034"), there["action"]
+    assert there["route"] == "appeal" and there["action"].startswith("Have a coder read the operative note of Mar 2, 2026 first. It shows 29581 as a "
+                                                                     "service separate from the same-day 12034"), there["action"]
     copy.close()
     w.store.close()
 

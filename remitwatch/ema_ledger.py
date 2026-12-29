@@ -252,7 +252,7 @@ def _reason_sets() -> list[tuple[str, frozenset]]:
         _CLASSES = [("routine", frozenset(d.IGNORE_CARCS)), ("timely", frozenset(d.TIMELY_CARCS)),
                     ("bundling", frozenset(d.BUNDLING_CARCS)), ("level", frozenset(d.LEVEL_CARCS)),
                     ("coding", frozenset(d.CODING_CARCS)), ("cob", frozenset(d.PRIMARY_CARCS)),
-                    ("information", frozenset(d.INFO_CARCS)), ("auth", frozenset(d.AUTH_CARCS)),
+                    ("information", frozenset(d.INFO_CARCS | d.UNDER_REVIEW_CARCS)), ("auth", frozenset(d.AUTH_CARCS)),
                     ("medical_necessity", frozenset(d.MEDNEC_CARCS)), ("frequency", frozenset(d.FREQ_CARCS)),
                     ("noncovered", frozenset(d.NONCOV_CARCS)), ("provider", frozenset(d.PROVIDER_CARCS)),
                     ("duplicate", frozenset(d.DUP_CARCS))]

@@ -27,6 +27,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import insights, states  # noqa: E402
+from tests.test_dispute_after_corrected_limit import _page_line  # noqa: E402
 from tests.test_selfcheck import Kind, add_item  # noqa: E402
 
 TODAY = "2026-11-24"
@@ -468,8 +469,8 @@ def test_the_items_what_to_do_box_says_what_is_due_now(step_site):
 
 def test_asks_item_says_what_is_due_now_beside_its_kind(step_site, monkeypatch):
     """Ask's item record (ask_items._base) gave "what_to_do" from the item's signal beside a "kind_of_work" of Follow up
-    with the payer or Check first. It gives the export's words, its dates as days from today and its claim id kept out,
-    as every sentence Ask passes on (ask_items._said)."""
+    with the payer or Check first. It gives the first line of the item's own page and when not to do it (since 29 Dec 2026: one wording, never
+    a second one beside it), its dates as days from today and its claim id kept out, as every sentence Ask passes on (ask_items._said)."""
     from remitwatch import api, api_chat, ask_items
     from tests.test_chat import FakeClient, text, tool_results, tool_use
     monkeypatch.setattr(api, "PASSWORD", "")
@@ -490,14 +491,10 @@ def test_asks_item_says_what_is_due_now_beside_its_kind(step_site, monkeypatch):
     results = tool_results(fake.sent)
     assert len(results) == len(keys) and not any(err for err, _got in results), results
     for k, (_err, got) in zip(keys, results):
-        kind, words = STEP_WANT[k]
-        assert got["kind_of_work"]["key"] == kind, k
-        if k in STEP_BASIS and kind != "chase":
-            # the state's own words as Ask passes them on: the same sentence as its state_basis, dates as days from today
-            assert got["what_to_do"] == got["state_basis"] and got["what_to_do"] != words, k
-            assert "2026" not in got["what_to_do"] and "days ago]" in got["what_to_do"], k
-        else:
-            assert got["what_to_do"] == words, k
+        assert got["kind_of_work"]["key"] == STEP_WANT[k][0], k
+        page = _page_line(step_site, STEP_IDS[k])
+        assert got["what_to_do"] == ask_items._said(page, ask_items._secrets(STEP_CLAIMS[k], None)) and page, (k, got["what_to_do"], page)
+        assert "2026" not in got["what_to_do"] and got["what_to_do"] != insights.SIGNAL_LABELS["SECONDARY_NOT_BILLED"][1], k
     blob = json.dumps(fake.sent)
     assert not any(c in blob for c in STEP_CLAIMS.values())
 
@@ -520,7 +517,7 @@ def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
     lates = {r: [None, "corrected", "appeal", "something_else"] for r in states.LATE_KIND_RULES}
     cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule, late), late]
              for sig in sorted(insights.SIGNAL_LABELS) + ["NOT_A_KNOWN_SIGNAL", None]
-             for act in (None, "appeal", "correct_and_resubmit", "review", "bill")
+             for act in (None, "appeal", "correct_and_resubmit", "review", "bill", "ask_second")
              for carc in ([None, ""] + carcs if sig in insights.CLAIM_DENIALS else [None, "50"])
              for rule in list(dict.fromkeys(RULES + list(states.LATE_KIND_RULES)))
              for late in lates.get(rule, [None])]

@@ -252,7 +252,7 @@ def test_b8_a_second_payers_share_never_loses_a_recoded_services_whole_rate(worl
     SF.remit(store, trace=f"8891{n:02d}105", paid_on=on(130), claims=[
         {"pcn": cid, "status": "2", "icn": f"BCB{n:03d}E", "received": on(124),
          "lines": [SF.ln("17111", 200, 30.00, [("OA", "23", 170)], svc=day)]}])
-    b_world(store, lg, tmp_path, n=n)
+    b_world(store, lg, tmp_path, n=n, ends=188)
     run(store, "2026-08-10")
     got = b_items(store, cid)
     listed = [r for r in got if r["work_state"] == "work_now"]

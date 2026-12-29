@@ -277,6 +277,73 @@ def test_a_later_procedure_paid_in_full_then_cut_to_its_share_is_not_short(w):
     assert items(w) == [] and apart(w) == {"still_paid": [1, 4500]}, (brief(items(w)), w.meta(TAKEN_IN_PART_META))
 
 
+def with_the_cut(*lines, ctl="PC300", status="1"):
+    """One Medicare Advantage answer: (code, charge, allowed, modifiers) each, the payer keeping its 2% cut (CO-253) of what it allows."""
+    kept = [(code, charge, allowed, mods, round(allowed * 0.02, 2)) for code, charge, allowed, mods in lines]
+    return clm(CLAIM, status, f"{sum(k[1] for k in kept):.2f}", f"{sum(k[2] - k[4] for k in kept):.2f}", "".join(
+        sv(code, f"{charge:.2f}", f"{allowed - cut:.2f}", 1, f"CAS*CO*45*{charge - allowed:.2f}**253*{cut:.2f}~", allowed=f"{allowed:.2f}", mods=mods)
+        for code, charge, allowed, mods, cut in kept), WHO, ctl)
+
+
+@pytest.mark.parametrize("dollars,taken", [("70.00", {"88305": (6860, "2026-08-03")}), ("90.00", {"17110": (8820, "2026-08-03")}),
+                                           ("68.60", {"88305": (6860, "2026-08-03")})], ids=["the slide", "the wart", "the payment itself"])
+def test_a_takeback_of_a_payment_with_the_payers_own_cut_is_that_services(w, dollars, taken):
+    """29 Dec 2026, four real claims: the payer took back what it had ALLOWED for one service, its payment and the 2% it had kept (CO-253). No
+    payment of the claim is that amount, so the largest one was called cut in part: a visit nobody had touched, or $1.12 of it."""
+    w.remit([with_the_cut(("99214", 240, 120, "25"), ("17110", 180, 90, ""), ("88305", 140, 70, ""))], "20260415")
+    take(w, dollars)
+    w.run("r1", today=TODAY)
+    assert asked_for(w)[0] == taken, brief(items(w))
+    assert not any(f["ev"].get("taken_part") for f in items(w)), brief(items(w))
+
+
+def test_the_same_amount_for_two_services_says_nothing_of_which(w):
+    """Two services allowed the same: the amount names neither, and what was taken is read as before (in part, off the largest payment)."""
+    w.remit([with_the_cut(("99214", 240, 120, "25"), ("17110", 180, 90, ""), ("88305", 140, 90, ""))], "20260415")
+    take(w, "90.00")
+    w.run("r1", today=TODAY)
+    assert {f["procedure_code"] for f in items(w)} == {"99214"}, brief(items(w))
+
+
+def restated(code, charge, now, mods="", kept=0.0):
+    """A service a later answer says was paid before, split as the payer sends it: the payment (CO-B13) on a line of its own, the rest beside it."""
+    return (sv(code, f"{now:.2f}", "0.00", 1, f"CAS*CO*B13*{now:.2f}~", mods=mods)
+            + sv(code, f"{charge - now:.2f}", "0.00", 1, f"CAS*CO*45*{charge - now:.2f}~", mods=mods))
+
+
+@pytest.mark.parametrize("order", ["restated first", "taken first"])
+def test_a_payment_the_payers_own_later_answer_lowered_is_the_one_it_took_from(w, order):
+    """29 Dec 2026, $199.55 on one real claim: the payer refused the main procedure, paid the second in full, then paid the main one and halved
+    the second, as it always does, and took the half back. The page said it had cut the main procedure, to dispute. Nothing is owed."""
+    w.remit([clm(f"CB0000{800 + i}C017", "1", "600.00", "300.00", sv("17311", "600.00", "300.00", 1, "CAS*CO*45*300.00~", allowed="300.00"), payer_ctl=f"PM{i}")
+             for i in range(25)], "20260301")
+    w.remit([clm(CLAIM, "1", "780.00", "90.00", sv("17311", "600.00", "0.00", 1, "CAS*CO*97*600.00~")
+                 + sv("17110", "180.00", "90.00", 1, "CAS*CO*45*90.00~", allowed="90.00", mods="79"), WHO, "PC300")], "20260415")
+    main = sv("17311", "600.00", "300.00", 1, "CAS*CO*45*300.00~", allowed="300.00", mods="79")
+    paid_now = lambda: w.remit([clm(CLAIM, "1", "780.00", "300.00", main + restated("17110", 180, 45, "79"), WHO, "PC301")], "20260610")      # noqa: E731
+    if order == "restated first":
+        paid_now()
+        take(w, "45.00")
+    else:
+        take(w, "45.00", day="20260608")
+        paid_now()
+    w.run("r1", today=TODAY)
+    assert items(w) == [], brief(items(w))
+    assert apart(w) == {"still_paid": [1, 4500]}, w.meta(TAKEN_IN_PART_META)
+    took = [tuple(r) for r in w.store.conn.execute("""SELECT l.procedure_code, t.taken_cents, t.standing_cents FROM ledger_taken t
+                                                      JOIN lines l ON l.line_key = t.line_key""")]
+    assert took == [("17110", 4500, 4500)], took
+
+
+def test_a_payment_restated_as_it_was_names_nothing(w):
+    """A later answer that repeats the payment says nothing of what was taken: the largest payment is read as cut, as before."""
+    w.remit([of_claim(120, 90)], "20260415")
+    w.remit([clm(CLAIM, "1", "420.00", "0.00", restated("99214", 240, 120, "25") + restated("17110", 180, 90), WHO, "PC301")], "20260610")
+    take(w, "45.00")
+    w.run("r1", today=TODAY)
+    assert {f["procedure_code"]: f["shortfall_cents"] for f in items(w)} == {"99214": 4500}, brief(items(w))
+
+
 def two_services(visit, wart, status="1"):
     """A visit and a wart treatment on one claim, allowed and paid at these whole dollars, or their reversal (claim status 22)."""
     sign = -1 if status == "22" else 1

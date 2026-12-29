@@ -1386,6 +1386,8 @@ class _Pass:
                 state = "accepted"
             elif wk == "done" or st == "resolved":
                 state = "done"
+            elif wk == sc.UNTIL_REPORT:
+                state = "cant_check"        # (its answer was due after EMA's reports end: remitwatch.silence)
             elif wk in ("expired", "cant_check"):
                 state = wk
             else:

@@ -29,6 +29,8 @@ const POSTING_LABEL = {label: 'Posting problem in EMA: nothing is owed back', sh
   next: 'Fix the posting in EMA as the item shows. Nobody is owed the credit: do not refund it.'};
 // a refusal whose payer's own answer says another thing than its signal's label (r.said: a coverage policy, the wrong payer, no
 // coverage that day: api._with_said) is named by it
+// an item's payer: its group, or the company's own name where the group is our label for many of them (api._with_said)
+function payerOf(r){ return r.payer_said || r.payer_group || ''; }
 function rowLabelOf(b, r){ return r.signal === 'CREDIT_BALANCE' && POSTING_CREDIT.has(r.state_rule) ? POSTING_LABEL : Object.assign({}, labelOf(b, r.signal), r.said || {}); }
 // today as the site counts it: the brief's date, the practice's day (a window stays open until midnight where the practice
 // is), so the page agrees with the lists on which windows are still open. Before the brief is read: the reader's own day.
@@ -92,11 +94,13 @@ function signalKindFor(b, r){
   return k;
 }
 // the kind its signal's problem takes (insights._signal_kind): a modifier denial detection gives a dispute (its payer paid
-// others like it as billed: insights.AS_BILLED_SIGNALS) is the dispute with the note; a whole claim denied, and a denial only
+// others like it as billed: insights.AS_BILLED_SIGNALS) is the dispute with the note; a share whose second payer has the claim
+// already (insights.ASKED_SIGNALS) is a follow-up with it, never a bill to send; a whole claim denied, and a denial only
 // EMA saw, by its action and reason (b.claim_denials, insights.CLAIM_DENIALS; the review of 11 Dec 2026: an EMA denial's row
 // named another kind than its list and count)
 function ownKindFor(b, r){
   if(r.signal === 'DENIED_MISSING_MODIFIER' && r.actionable === 'appeal') return 'note';
+  if(r.signal === 'SECONDARY_NOT_BILLED' && r.actionable === 'ask_second') return 'follow';
   if(((b && b.claim_denials) || ['CLAIM_DENIED_UNPAID']).includes(r.signal)){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = (b && b.claim_kinds) || {};
@@ -284,7 +288,7 @@ function twDue(r){
 }
 function twRowHtml(b, r){
   const lb = rowLabelOf(b, r), lk = r.likely || {}, on = !!(r.flags || []).length;
-  const where = [r.patient || '', r.payer_group || '', r.procedure_code || '', r.patient_control_number ? 'Claim ' + r.patient_control_number : ''].filter(Boolean).map(esc).join(' · ');
+  const where = [r.patient || '', payerOf(r), r.procedure_code || '', r.patient_control_number ? 'Claim ' + r.patient_control_number : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="tw-row${on ? ' is-flagged' : ''}" data-id="${esc(r.finding_id)}" data-flags="${esc(flagKeys(r))}">
     <span class="tw-chance" title="${esc(lk.basis || '')}">${esc(lk.words || '')}</span>
     <a href="#item=${esc(r.finding_id)}" class="tw-open">${on ? `<span class="tw-flags">${flagBoxesHtml(r)}</span>` : ''}<span class="tw-l1">${kindBadge(b, kindFor(b, r))}<span class="tw-what">${esc(lb.short || lb.label)}</span></span><span class="tw-l2">${where}</span></a>
@@ -627,7 +631,7 @@ function tdScoreHtml(sb){
 function tdStatesHtml(td){
   if(!td.ready) return '';
   const st = td.states || {}, aw = td.auto_written_off, un = td.unworked, bs = td.basis || {};
-  const aT = ["EMA's posting rule wrote the denial off the day it posted, nobody worked it, and its safe date to appeal has not passed", bs.auto_written_off || ''].join(' ');
+  const aT = ["EMA's posting rule wrote the denial off the day it posted, nobody worked it since, and its safe date to appeal has not passed", bs.auto_written_off || ''].join(' ');
   const uT = `No work in EMA or here in the 21 days to ${longDate(un ? un.data_through : '')}. ${bs.unworked || ''}`;
   if(tdNarrow()){
     const one = (key, label, x) => x ? `<a href="#" data-td="${key}" title="${esc(key === 'unworked' ? uT : key === 'auto_written_off' ? aT : (bs.shortfall || ''))}">${esc(label)} <b>${Number(x.n||0).toLocaleString()}</b>${x.n ? ' ' + short$(x.cents) + ' est.' : ''}</a>` : '';

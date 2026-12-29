@@ -17,9 +17,11 @@ diagnosis; EMA's weekly export does, for each charge. So:
 When every diagnosis of the visit is one those surgeries treated, or names no problem (history, status, screening, aftercare), the
 visit is theirs: done, with the rows that say so. A skin cancer of no named site is the surgery's own cancer of the same kind. Beside
 small procedures alone it must share a diagnosis with them, and a history or screening code is a reason of its own (a full skin
-exam); where it shares only one the procedure was billed for second, the note decides, as with none on file. One diagnosis none of
-them treated keeps the visit on the list at its price, and the step names it. A 90-day surgery nobody planned before is the visit's own decision (57, followup). No diagnosis on file leaves
-the item as it was: the note decides, and such items are counted apart. A strapping or cast code (`strap`) put on as the dressing of
+exam); where it shares only one the procedure was billed for second, the note decides, as with none on file. It decides too on a
+growth the visit names after one was removed as uncertain (D48.5, billed before the pathology report): it may be that very one. One
+diagnosis none of them treated keeps the visit on the list at its price, and the step names it. A 90-day surgery nobody planned
+before is the visit's own decision (57, followup). No diagnosis on file leaves the item as it was: the note decides, and such items
+are counted apart. A strapping or cast code (`strap`) put on as the dressing of
 a procedure is not billed apart from it on the same area (NCCI Policy Manual, chapter IV, casting, splinting and strapping): it is
 read the same way against the surgeries of its day and the ones whose follow-up period covers it. One for another diagnosis, or on
 the other side of the body, keeps the words it has.
@@ -33,7 +35,7 @@ from collections import defaultdict
 from typing import Any, Iterable, Mapping
 
 from . import patient_days
-from .codes import EM_CODES, GLOBAL_DAYS
+from .codes import EM_CODES, GLOBAL_DAYS, item_payer
 
 KEY = "package"                 # evidence: the reading of a refused visit (read)
 RULE = "surgery_package"        # the state's rule: done, in the surgery's own payment
@@ -46,6 +48,10 @@ SKIN_EXAM = ("Z00", "Z08", "Z12", "Z85")
 # a surgery's own trouble (infection, bleeding, a wound that opened): in its payment under Medicare's rules, not under every plan's
 TROUBLE = ("T81", "L76")
 MEDICARE_RULES = ("medicare", "medicare_advantage")
+# what a growth is billed as before the pathology report names it (uncertain or unspecified behaviour, a lump, a lesion), and the
+# names a report can give it
+UNCERTAIN = ("D481", "D485", "D489", "D492", "D499", "R22", "L989")
+GROWTHS = ("B07", "C43", "C44", "C4A", "D03", "D04", "D17", "D18", "D21", "D22", "D23", "D36", "D48", "D49", "L72", "L82", "L91", "L980", "Q825")
 _ICD = re.compile(r"\b([A-Z][0-9][0-9A-Z])\.?([0-9A-Z]{0,4})\b")
 
 
@@ -161,7 +167,7 @@ def read(det: Any, l: Mapping, mods: Any, strap: bool = False) -> dict | None:
     own), 'visit' (its diagnoses), 'other' (the ones none of the surgeries treated), 'of' (the surgeries: {'code', 'date',
     'global_days', 'claim', 'dx'}), 'before' (what planned it), 'needs' (the modifiers another problem asks for)}, or
     {'why', 'unknown' ('visit' or 'surgery': whose diagnoses are not on file; 'second': the ones it shares were not what the small
-    procedure was done for), 'of', 'before'}. None where no surgery could hold
+    procedure was done for; 'report': the growth it names may be the one removed before, billed without its name), 'of', 'before'}. None where no surgery could hold
     the visit, where a 90-day one of that day or the next was planned by nothing before (the visit may be its decision: 57), and
     where no payer allowed that one yet. A strap (`strap`) decides no surgery: the ones of its day hold it whatever planned them;
     its reading is given only where it is theirs."""
@@ -220,6 +226,12 @@ def read(det: Any, l: Mapping, mods: Any, strap: bool = False) -> dict | None:
         return dict(rec, unknown="surgery" if mine else "visit")
     if why == "same_day" and not other and not shares_first(mine, (dx.of(x) for x in around)):
         return dict(rec, unknown="second")      # (sun damage beside a keratosis destroyed for the keratosis: the note decides)
+    if why == "after" and other and any(_is(c, UNCERTAIN) for x in after.values() for c in dx.of(x)):
+        # the growth removed went out before its pathology report: one the visit names may be that very one, by the report's name
+        # (the read of 29 Dec 2026: a mole named six days after an excision billed as uncertain). Another problem still stands
+        other = [c for c in other if not _is(c, GROWTHS)]
+        if not other:
+            return dict(rec, unknown="report")
     needs = (["24"] if after else []) + (["25"] if major or minor else [])
     return dict(rec, own=not other, visit=[shown(c) for c in mine], other=[shown(c) for c in other], needs=needs)
 
@@ -417,7 +429,7 @@ def argument(f: Mapping) -> tuple[list[str], str] | None:
     rec = of(f)
     if not leads(f):
         return None
-    grp, s = f.get("payer_group") or "the payer", _surgery(rec, f.get("service_date"))
+    grp, s = item_payer(f), _surgery(rec, f.get("service_date"))
     note = f"the {'operative' if rec.get('strap') else 'visit'} note of {_day(f.get('service_date'))}"
     if rec["own"]:
         return ([f"{note} showing {_else(rec)}"],

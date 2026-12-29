@@ -1151,21 +1151,38 @@ def _case(w, case):
     return w.one(f"signal = '{SIG}'")
 
 
+# the same request as the item's page words it, which is what the lists say (29 Dec 2026)
+PAGE_ASKS = {
+    "medicare_no_25": "If yes, ask Medicare for a reopening on myCGS or by phone: add modifier 25 to 99213 (claim CB0000901C017), and pay the 77280 without the cut",
+    "medicare_has_25": "If yes, file a redetermination with the note, and ask Medicare to pay the 77280 without the cut",
+    "advantage_no_25": "If yes, add modifier 25 to 99213 (claim CB0000901C017), send that as a corrected claim (frequency 7), and ask Anthem Medicare Advantage to pay",
+    "advantage_has_25": "If yes, dispute the cut with the note, and ask Anthem Medicare Advantage to pay the 77280 without the cut",
+    "commercial_no_25": "If yes, add modifier 25 to 99213 (claim CB0000901C017), send that as a corrected claim (frequency 7), and ask Anthem / BCBS to pay",
+    "kentucky_medicaid_no_25": "If yes, add modifier 25 to 99213 (claim CB0000901C017), send that as a corrected claim (frequency 7), and ask Medicaid KY to pay",
+    "kentucky_medicaid_has_25": "If yes, send a corrected or new claim with the note, and ask Medicaid KY to pay the 77280 without the cut",
+}
+
+
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_the_row_and_the_export_say_the_note_first_then_the_one_request(tmp_path, kind, monkeypatch, case):  # noqa: F811
-    """The export's "What to do" is the row's: read the note, then the request this payer takes for what the pair lacked. The export
-    reads the list without the evidence, so it has to know that this item's step rests on it."""
+    """The export's "What to do" is the page's: read the note, then the request this payer takes for what the pair lacked, and when to let it
+    go. A store no run has worded yet has the short form of the same (part_cut.next_step)."""
     import csv
     import io
-    from tests.test_dispute_after_corrected_limit import _send_site
+
+    from remitwatch import part_cut
+    from tests.test_dispute_after_corrected_limit import _page_line, _send_site
     w = World(tmp_path, kind)
-    _case(w, case)
+    f = _case(w, case)
+    assert part_cut.next_step(dict(f, evidence=f["ev"])) == (f"Read the note: if 77280 and 99213 were separate services, the cut is owed. {CASES[case][3]} If one was "
+                                                             "part of the other, let it go.")
     c = _send_site(w, "server" if kind == "file" else "serverless", tmp_path, monkeypatch, TODAY)
     got = [(r["What happened"], r["What to do"]) for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
            if r["Claim ID"] == "CB0000902C017"]
-    assert got == [("Paid in part, the rest cut as bundled with another service",
-                    f"Read the note: if 77280 and 99213 were separate services, the cut is owed. {CASES[case][3]} If one was part of the "
-                    "other, let it go.")], got
+    assert got == [("Paid in part, the rest cut as bundled with another service", _page_line(c, f["finding_id"]))], got
+    said = got[0][1]
+    assert said.startswith("Read the note of Apr 1, 2026: was the 99213 about a problem separate from the 77280") and PAGE_ASKS[case] in said, said
+    assert "$90.00 more" in said and "Let it go with the reason" in said, said
 
 
 @pytest.mark.parametrize("case", sorted(CASES))

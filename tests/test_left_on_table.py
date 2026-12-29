@@ -723,7 +723,7 @@ SHAPES = {
     "E2": (LINK_E2, lambda svc: _e2_rows(svc), 15286, 30, 120, ec.NOTHING_PAID, "the payer answered the visit and paid nothing"),
     "E2_denied": (LINK_E2, lambda svc: _e2_rows(svc, status="Denied"), 15286, 30, 40, ec.NOTHING_PAID,
                   "the payer answered the visit and paid nothing"),
-    "N1": (LINK_N1, lambda svc: _n1_rows(svc), 8420, 40, 130, ec.NOTHING_PAID, "the payer answered the visit and paid nothing"),
+    "N1": (LINK_N1, lambda svc: _n1_rows(svc), 8420, 40, 130, ec.NOTHING_PAID, "the payer priced it and paid nothing"),
     "N1_taken_back": (LINK_N1, _n1_taken_back, 8420, 60, 150, ec.TAKEN_BACK, "the payer took its payment back and has not paid again"),
 }
 

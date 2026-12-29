@@ -165,7 +165,9 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
     "DENIED_COVERAGE_DATES": ("Denied: not covered on the date of service", "Check the patient's coverage on that date and bill the plan that covered it, else the patient."),
     "DENIED_PLAN_EXCLUSION": ("Denied: the plan excludes this service", "Check the plan's exclusion; bill the patient only if the plan allows it (never a Medicaid member)."),
     "DENIED_CONTRACT_RATE": ("Denied: no contracted rate for this clinician", "Ask the payer to load the clinician on the agreement, then have the claim paid at the contracted rate."),
-    "SECONDARY_NOT_BILLED": ("Second payer never billed", "Send the claim to the second payer with the first payer's remittance."),
+    # (every share of a second payer, billed or not: what happened to one of them is second_payer.label's, by who has the claim)
+    "SECONDARY_NOT_BILLED": ("The second payer has not paid its share", "Ask the second payer for its payment, or send it the claim with the first "
+                             "payer's remittance where it has none."),
     "CREDIT_BALANCE": ("Paid more than was owed", "The item says whose money it is. Medicare's, Medicaid's and a patient's goes back; an insurer has to ask for its own."),
 }
 STATUS_LABELS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
@@ -199,7 +201,7 @@ SHORT_LABELS: dict[str, str] = {
     "EM25_REDUCTION_POLICY": "Visit with 25 cut to half", "HMO_ZERO_ALLOWED": "Nothing allowed on an HMO",
     "SEQUESTRATION": "Federal 2 percent reduction", "NOT_SENT": "Not sent from EMA", "EMA_DENIED": "EMA denial, no 835",
     "REMIT_NOT_POSTED": "Payment not posted", "EMA_DENIAL_AS_CONTRACTUAL": "Denials posted as contractual",
-    "FORWARDED_TO_CARRIER": "Sent on to another carrier", "SECONDARY_NOT_BILLED": "Second payer never billed",
+    "FORWARDED_TO_CARRIER": "Sent on to another carrier", "SECONDARY_NOT_BILLED": "Second payer has not paid",
     "DENIED_REFERRAL": "No referral", "DENIED_COVERAGE_DATES": "Not covered that day", "DENIED_PLAN_EXCLUSION": "Plan excludes it",
     "DENIED_CONTRACT_RATE": "No contracted rate",
     "CREDIT_BALANCE": "Paid too much",
@@ -228,6 +230,15 @@ LATE_DISPUTE_NOT = ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT")
 # names (the judge read of 11 Dec 2026). today.js ownKindFor reads the same rule.
 AS_BILLED_SIGNALS = ("DENIED_MISSING_MODIFIER",)
 AS_BILLED_KIND = "note"
+
+# A second payer's share whose insurer has the claim already (actionable 'ask_second': second_payer.action_of) is a follow-up with it, never
+# a bill to send (29 Dec 2026: 198 rows said "Bill the second payer" of claims the first payer had sent on). today.js ownKindFor reads the
+# same rule.
+ASKED_SIGNALS = ("SECONDARY_NOT_BILLED",)
+ASKED_ACTION = "ask_second"
+ASKED_KIND = "follow"
+# (the signals whose action alone names another kind than theirs, the action, the kind)
+KIND_BY_ACTION = ((AS_BILLED_SIGNALS, "appeal", AS_BILLED_KIND), (ASKED_SIGNALS, ASKED_ACTION, ASKED_KIND))
 
 
 def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None,
@@ -321,6 +332,21 @@ def decided_no_appeal_step(item: dict, today: str) -> str:
 EXPIRED_STEP = "Expired: its last day has passed, and nothing can be recovered. There is no work to do."
 
 
+NOTHING_TO_DO = "Nothing to do"
+SENT_WAIT = "Wait for the payer's answer. The next analysis dates the follow-up."
+
+
+def page_step(item: dict | None, state: str | None, today: str) -> str | None:
+    """The first line of the item's own page as the newest run worded it (findings.page_step), while it holds: in the state that run
+    gave it, until its first last day (page_step_to), and not once a person set its status since (state_by_status; a list's rows
+    carry none then: api._finding_cols). None: word the step from the row."""
+    it = item or {}
+    said, to = str(it.get("page_step") or "").strip(), str(it.get("page_step_to") or "")[:10]
+    if not said or state not in ("work_now", "waiting", "cant_check") or it.get("state_by_status") or (to and to < today):
+        return None
+    return said
+
+
 def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None,
             state: str | None = None, item: dict | None = None, today: str | None = None) -> str | None:
     """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
@@ -333,8 +359,27 @@ def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: 
     (`item`) on the practice's day (`today`; decided_no_appeal_step): its signal's step was the appeal alone, so a biller
     working from the export or Ask appealed a claim a person had decided not to appeal (the release review's
     story_export-3). An expired item a longer window of its payer's may still cover (states.longer_mark) says what to check;
-    any other expired item says that nothing can go (EXPIRED_STEP)."""
+    any other expired item says that nothing can go (EXPIRED_STEP). An item no EMA report on file can show the answer to yet
+    (remitwatch.silence) says to leave it until a newer one is loaded.
+    First of all it says the item's own page's first line, where the run kept it (page_step). The reading below stands in where it did
+    not: a serverless host's run, and an item a person changed since. A finished item says that nothing is to do, and one that waits
+    says so: the export told people to appeal claims that were paid, let go or already appealed (29 Dec 2026)."""
+    from . import silence
     from .states import WORK_AGAIN, _today, longer_mark, longer_step
+    if state in ("done", "accepted"):
+        return f"{NOTHING_TO_DO}: {str(basis).strip().rstrip('.')}." if str(basis or "").strip() else f"{NOTHING_TO_DO}."
+    kept = page_step(item, state, _today(today))
+    if kept:
+        return kept
+    if state == "waiting":
+        # its follow-up day has come since the run (the lists show it as due), or it still waits: its state's own words either way
+        back = str((item or {}).get("follow_up_on") or "")[:10]
+        said = str(basis or "").strip()
+        if back and back <= _today(today):
+            return said or next(t["short"] for t in WORK_TYPES if t["key"] == "follow")
+        return f"Wait. {said}" if said else SENT_WAIT
+    if rule == silence.RULE and state == "cant_check":
+        return silence.STEP         # no report on file reaches the day its answer was due: nothing to do before a newer one
     if rule == "decided_no_appeal" and state == "work_now":
         return decided_no_appeal_step(dict(item or {}, state_basis=basis), _today(today))
     mark = longer_mark(dict(item or {}, work_state=state), _today(today)) if state == "expired" else None
@@ -376,8 +421,9 @@ def what_happened(f: dict) -> str | None:
 
 def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
     """The kind of work its signal names (work_type with no state rule)."""
-    if signal in AS_BILLED_SIGNALS and actionable == "appeal":
-        return AS_BILLED_KIND
+    own = next((k for sigs, act, k in KIND_BY_ACTION if signal in sigs and actionable == act), None)
+    if own:
+        return own
     if signal in CLAIM_DENIALS:
         if actionable == "correct_and_resubmit":
             return "fix"
@@ -486,17 +532,18 @@ def _signal_kind_sql(kind: str) -> tuple[str, list]:
         known = sorted(WORK_SIGNALS)
         parts.append(f"(COALESCE(signal,'') NOT IN ({','.join('?' * len(known))}) AND {fallback})")
         params += known
-    # a modifier denial detection gives a dispute is of the dispute's kind, never its signal's (_signal_kind)
-    asb = sorted(AS_BILLED_SIGNALS)
-    as_billed = f"(COALESCE(signal,'') IN ({','.join('?' * len(asb))}) AND COALESCE(actionable,'') = 'appeal')"
-    if kind == AS_BILLED_KIND:
-        parts.append(as_billed)
-        params += asb
+    # an item whose action alone names its kind is of that kind, never of its signal's (_signal_kind)
+    held, less = [], []
+    for sigs, act, own in KIND_BY_ACTION:
+        one = f"(COALESCE(signal,'') IN ({','.join('?' * len(sigs))}) AND COALESCE(actionable,'') = ?)"
+        if kind == own:
+            parts.append(one)
+            params += [*sigs, act]
+        elif any(SIGNAL_WORK.get(sg) == kind for sg in sigs):
+            held.append(f" AND NOT {one}")
+            less += [*sigs, act]
     out = ("(" + " OR ".join(parts) + ")") if parts else "0"
-    if kind != AS_BILLED_KIND and any(SIGNAL_WORK.get(sg) == kind for sg in asb):
-        out = f"({out} AND NOT {as_billed})"
-        params += asb
-    return out, params
+    return (f"({out}{''.join(held)})" if held else out), params + less
 
 
 def utc_today() -> str:
@@ -1106,8 +1153,9 @@ def _unanswered_weeks_item(conn: sqlite3.Connection) -> list[dict]:
 # why a never-answered claim is counted, not listed (detect.UNSEEN_REASONS), in the words the pages use
 UNSEEN_WORDS = {
     "no_ema_reports": "no EMA report is in the store yet, so nothing can show the payer's answer",
-    "payer_remittances_stop": "the payer's remittances stop before the claim was due, so no 835 can show its answer",
-    "production_stale": "EMA's newest Production report is more than 14 days old, so it cannot show whether the payer answered",
+    "payer_remittances_stop": "the payer's remittances stop before the claim was due, and EMA's reports do not show its answer",
+    "production_stale": ("the answer was due after EMA's newest Production report, which is more than 14 days old, so nothing can show "
+                         "whether the payer answered"),
     "payer_quiet": ("the payer has posted nothing in EMA in the 30 days before the newest Production report, so EMA cannot show "
                     "whether it answered"),
     "ambiguous": "EMA holds several claims with the same date, code and charge, and nothing says which is this one",
@@ -1325,7 +1373,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                               "Billing lead, with TriZetto: ask whether newer remittances exist and why they are not in the downloads." if recent
                               else "Billing lead: put the latest TriZetto downloads in the Dropbox folder.")})
     # One payer's remittances stopped while the feed goes on (misuse check CH-8): the claims sent to it and due since its last
-    # remittance are not listed as never answered, since nothing on file says whether it answered them. The analysis saves
+    # remittance, and that EMA's Production report does not show unanswered on the day the answer was due, are not listed as
+    # never answered, since nothing on file says whether it answered them. The analysis saves
     # them (detect.PAYERS_BEHIND_META), most dollars first; a payer is named once its last remittance is more than
     # PAYER_QUIET_DAYS behind the day the feed reaches (before that it is between two files).
     from .detect import PAYER_QUIET_DAYS, PAYERS_BEHIND_META
@@ -1598,6 +1647,9 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200, live: tuple 
     return rows[:limit]
 
 
+DECIDE_ACTIONS = ("review", ASKED_ACTION)       # what an item a person decides or asks about first carries as its action
+
+
 def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, today: str | None = None, live: tuple | None = None) -> dict:
     """Items with no filing date because a person has to decide what they are (a code the payer changed, a service
     called not covered, a duplicate, a payer's takeback): those paid in the last `days` days to today, where the practice
@@ -1610,7 +1662,7 @@ def to_decide(conn: sqlite3.Connection, newest: str | None, days: int = 120, tod
     groups = _rows(conn, f"""SELECT signal, COALESCE(payer_group,'Unknown') payer_group, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents,
                                     MAX(payment_date) last_paid
                              FROM findings WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NULL
-                               AND actionable='review' AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}{_billers()}{now}
+                               AND actionable IN {DECIDE_ACTIONS} AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}) AND payment_date >= ?{_not_skin(conn)}{_billers()}{now}
                              GROUP BY 1,2 ORDER BY cents DESC""", TODO + MONEY_CATEGORIES + (since,) + its)
     return {"n": sum(g["n"] for g in groups), "cents": sum(g["cents"] for g in groups), "since": since, "days": days, "groups": groups[:30]}
 

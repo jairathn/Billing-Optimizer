@@ -154,6 +154,29 @@ def test_a_payment_reversed_and_denied_again_is_worth_the_payment_taken_back(tmp
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("mods, signal", [("24:57", "DENIED_MISSING_MODIFIER"), ("", "DOWNCODE_LEVEL_DENIED")])
+def test_a_visit_refused_over_its_level_is_worth_the_payment_taken_back_too(tmp_path, kind, mods, signal):
+    """The plan paid the visit $85.00 and left a $40.00 copay, then took the payment back and refused the visit CO-16 N657 (bill with the
+    right code). It owes the $85.00 it took, as after any other refusal: this one was listed at the visit's whole price, the patient's
+    copay in it (a row of the hand read of 29 Dec 2026: $127.80 where $84.85 had been taken back)."""
+    w = World(tmp_path, kind)
+    plan = {"payer": "HUMANA", "payer_id": "61101"}
+    w.remit(usual("99214", "223.65", "125.00", 100, payer_cfi="16"), "20260320", **plan)
+
+    def visit(status, sign, paid, cas, ctl):
+        line = sv("99214", f"{sign * 223.65:.2f}", f"{sign * paid:.2f}", sign, cas, DOS, mods=mods, **({"allowed": f"{sign * 125.0:.2f}"} if paid else {}))
+        return clm(PCN, status, f"{sign * 223.65:.2f}", f"{sign * paid:.2f}", line, who=who(700), payer_ctl=ctl, dos=DOS).replace("*12*", "*16*", 1)
+    w.remit([visit("1", 1, 85.0, "CAS*CO*45*98.65~CAS*PR*3*40.00~", "P1")], "20260415", **plan)
+    w.remit([visit("22", -1, 85.0, "CAS*CO*45*-98.65~CAS*PR*3*-40.00~", "P1"), visit("1", 1, 0.0, "CAS*CO*16*223.65~LQ*HE*N657~", "P2")],
+            "20260601", **plan)
+    w.run()
+    (r,) = [x for x in w.rows("patient_control_number=?", PCN) if x["category"] in ("denial", "downcoding", "bundling")]
+    assert (r["signal"], r["expected_cents"], r["shortfall_cents"]) == (signal, 8500, 8500), (r["signal"], r["shortfall_cents"], ev(r).get("basis"))
+    assert "took back" in ev(r)["basis"], ev(r)["basis"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_payment_taken_back_is_the_size_to_the_cent_after_sequestration(tmp_path, kind):
     """As the review's claim was paid: Medicare's 2 percent sequestration (CO-253) came off its payments, $548.80 for the
     14040 and $235.20 for the 17311-51. The reversal took back exactly those, and they are the items' sizes (not 80
@@ -747,6 +770,39 @@ def test_a_medicare_advantage_plans_own_fee_in_ema_comes_before_medicares_fee(tm
                                      [("99214", "2026-06-11", 22365, 1, []), ("99213", "2026-06-11", 15666, 1, [])], bases=bases)
     print(got, bases)
     assert got[1][3] == 11800 and "Humana Medicare Advantage's allowed amount for 99214 in EMA" in bases[1]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_price_ema_shows_beside_a_dearer_procedure_of_the_day_is_no_yardstick(tmp_path, kind):
+    """The hand read of 29 Dec 2026: a claim the VA never answered took the patient's own $30.67 for 17000 as its full price and halved it
+    again, though the VA had allowed that beside a dearer biopsy: half of its $61.33. A procedure's allowed amount is the payer's price
+    only where nothing dearer was done to the patient that day: the patient's own cut one is left out, then the payer's cut ones, and a
+    payer whose every line was cut has no price of its own in EMA."""
+    w = _ema_world(tmp_path, kind)
+    c = w.store.conn
+    net = "Ridgeway Test Network"
+
+    def day(i, person, svc, *lines):
+        for cpt, amt in lines:
+            _ema_line(c, i, cpt, amt, group=net, person=person, svc=svc)
+    day(7000, 55, "2026-04-01", ("11102", 8735), ("17000", 3067))       # the patient's own: beside a dearer biopsy
+    for i in range(4):                                                   # other patients': most were cut too
+        day(7010 + i, 60 + i, "2026-04-02", ("11102", 8735), ("17000", 3067), ("17110", 4000))
+    for i in range(3):                                                   # and three were done alone
+        day(7020 + i, 70 + i, "2026-04-03", ("17000", 6133))
+    det = Detector(w.store, run_id="probe")
+    det.load()
+    det.build_baselines()
+
+    def price(cpt, charge):
+        got = det.price_unanswered_lines("Zephyr Test Plan", "other", "2026", [(cpt, "2026-06-11", charge, 1, [])],
+                                         ema={"person": ("p", 55), "group": net}, bases=(bases := []))
+        return got[0][3], bases[0]
+    amount, basis = price("17000", 12000)
+    assert amount == 6133 and "3 of its 3 lines" in basis, (amount, basis)
+    assert price("11102", 20000)[0] == 8735         # the day's dearest keeps its amount, the patient's own
+    assert price("17110", 15000)[0] is None         # nothing but cut amounts: no price of the payer's own
     w.store.close()
 
 

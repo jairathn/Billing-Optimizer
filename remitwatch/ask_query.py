@@ -60,7 +60,9 @@ TABLES = {
                 "last day: what can still go, corrected, appeal or reopening, and until when), longer_kind and longer_until (with "
                 "work_state expired: a longer window of the payer's that may still cover it once a person checks, and until when; an "
                 "item is one of these only while that day is not past), service_date, payment_date, "
-                "service_family, stale (1: no longer listed). The owner's line is the signals in detect.OWNER_WORK_SIGNALS.",
+                "service_family, stale (1: no longer listed), actionable (the kind of answer it takes; ask_second: the second payer has the "
+                "claim already, so it is asked for its answer, never sent the claim). What to do on one item is the item tool's to say. "
+                "The owner's line is the signals in detect.OWNER_WORK_SIGNALS.",
     "finding_events": "Each item's history: finding_id, at, kind, from_status, to_status, actor (the staff member), note.",
     "finding_heirs": "Item ids carried to new ids by a later analysis (old_id, new_id).",
     "item_decisions": "Every automatic change to an item: rule, rule version, before and after.",
@@ -229,8 +231,9 @@ PHI_COLUMNS = {
     # an item's evidence: a vendor fee's (FEE_SKIM) copies the provider-level adjustment's reference whole, and a Medicare one can
     # carry the patient's Medicare number and name (plb.reference above). A takeback's keeps only the words that name a claim
     # (and what a person typed is kept more than once: an item let go, done or sent says it again in its state's sentence,
-    # the decision log, a report's record and a spot check keep that sentence, and a change's Undo the note before it)
-    "findings": {"notes", "evidence", "state_basis"},
+    # the decision log, a report's record and a spot check keep that sentence, and a change's Undo the note before it; the first line of
+    # an item's page, kept beside it, can say that sentence too)
+    "findings": {"notes", "evidence", "state_basis", "page_step"},
     "item_decisions": {"evidence"},
     "finding_events": {"note", "undo"},
     "item_reports": {"note", "state_before"},

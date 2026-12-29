@@ -318,6 +318,12 @@ def _send_site(w: World, host: str, tmp_path, monkeypatch, today: str):
     return TestClient(api.app)
 
 
+def _page_line(c, fid: str) -> str:
+    """What the item's own page says to do, as every list gives it: its first line, and when not to do it (story.list_line)."""
+    page = c.get(f"/api/findings/{fid}?story=1").json()
+    return story.list_line(page["finding"], page["explain"]["next_step"])
+
+
 def _send(c, fid: str) -> dict:
     # the remittances here are months older than the day pinned: a person's "still unpaid in EMA" lets the send go on
     return c.post("/api/appeals/send", json={"finding_id": fid, "stale_ok": True}, headers={"X-Requested-With": "remitwatch"}).json()
@@ -564,7 +570,9 @@ def test_each_hosts_letter_and_export_ask_for_the_25_past_the_limit(host, tmp_pa
     assert "billed correctly" not in p["letter"] and "We ask that CPT 99215 be reprocessed with modifier 25 and paid." in p["letter"], p["letter"]
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "99215"]
-    assert row["What to do"] == appeals.LATE_ADD_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, row["What to do"]
+    said = row["What to do"]
+    assert said == _page_line(c, fid) and said.startswith("Do not send a corrected claim") and "not confirmed for this practice" in said, said
+    assert "reprocess 99215 with modifier 25 added" in said and said.endswith("let it go."), said
 
 
 MEDICARE = {"payer": "KY MEDICARE", "payer_id": "MCRKY"}
@@ -623,10 +631,12 @@ def test_each_hosts_packet_box_and_export_of_a_post_op_visit_say_24_inside_the_l
     fid = _item(w, "EM_BUNDLED_NO_MODIFIER")["finding_id"]
     c = _send_site(w, host, tmp_path, monkeypatch, EARLY)
     assert c.get(f"/api/appeal/{fid}").json()["corrected_claim_instructions"].startswith("Add modifier 24 to 99214, only if the note")
-    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == appeals.POSTOP_24_NEXT
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "99214"]
-    assert row["What to do"] == appeals.POSTOP_24_NEXT, row["What to do"]
+    said = row["What to do"]
+    assert said == c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == _page_line(c, fid), said
+    assert "with modifier 24 and the note only if the note shows a problem unrelated to that surgery" in said and "25" not in said, said
+    assert said.endswith("if it does not, let it go."), said
 
 
 @pytest.mark.parametrize("host", ["server", "serverless"])
@@ -643,11 +653,13 @@ def test_each_hosts_export_of_a_post_op_visit_past_the_limit_says_24_as_the_item
     w.run(today=LATE)
     fid = _item(w, "EM_BUNDLED_NO_MODIFIER")["finding_id"]
     c = _send_site(w, host, tmp_path, monkeypatch, LATE)
-    want = appeals.LATE_24_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT
-    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == want
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "99214"]
-    assert row["What to do"] == want, row["What to do"]
+    said = row["What to do"]
+    assert said == c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == _page_line(c, fid), said
+    assert said.startswith("Do not send a corrected claim") and "not confirmed for this practice" in said, said
+    assert "only if the note shows a problem unrelated to the" in said and "with modifier 24 added" in said and "modifier 25" not in said, said
+    assert said.endswith("let it go."), said
 
 
 # ------------------------------------------------- Humana Medicare Advantage and UnitedHealthcare (list/states' own tests)

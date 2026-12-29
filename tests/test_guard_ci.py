@@ -143,12 +143,16 @@ def test_k10_a_reversal_whose_replacement_paid_another_code_is_no_work_on_a_leap
     assert [(r["work_state"], r["state_rule"]) for r in got] == [("done", "takeback_netted")], brief(got)
 
 
-def test_k10_ema_holding_the_newest_payment_after_posting_the_takebacks_proves_it_at_a_year_end(world, tmp_path):
+@pytest.mark.parametrize("under,settled", [("HAND-1", True), ("880000104", False)], ids=["on a check of its own", "under the recoupment's own check"])
+def test_k10_ema_holding_the_newest_payment_after_posting_the_takebacks_proves_it_at_a_year_end(world, tmp_path, under, settled):
     """The 835s on file net short ($888.48 and $923.48 withheld from $1,888.82), but EMA posted both takebacks and holds
-    the corrected claim's $1,000.34 with nothing open (a person reposted the second recoupment, which no 835 on file
-    explains). EMA's books prove each service paid once; the $923.48 between them is named on the item. Each recoupment
-    nets the services of the answer it names: PC100's 17311 and 14040, each with an item of its own (it took both payments to
-    the cent), PC200's three lines. The recoupments come across a year end."""
+    the corrected claim's $1,000.34 with nothing open: the money came again on a check no 835 on file shows. EMA's books prove
+    each service paid once; the $923.48 between them is named on the item. Each recoupment nets the services of the answer
+    it names: PC100's 17311 and 14040, each with an item of its own (it took both payments to the cent), PC200's three lines.
+    The recoupments come across a year end.
+    Posted again under the recoupment's own check, it is no money: that remittance is on file and withheld it, so a person
+    took the takeback's posting off. The payer has the $923.48 and EMA shows the visit paid: work (the read of 29 Dec 2026: a
+    surgery visit paid three times and taken back three times, about $890 short, closed as settled on such a posting)."""
     store, lg = world
     svc, cid = D(2025, 10, 20), F.claim_id(1)
     first_and_corrected(store, cid, svc)
@@ -162,10 +166,14 @@ def test_k10_ema_holding_the_newest_payment_after_posting_the_takebacks_proves_i
              pay(link, "880000102", 77.56, "99213", svc=svc, posted=D(2025, 12, 18)),
              pay(link, "880000103", -606.73, "14040", svc=svc, posted=D(2026, 1, 4)), pay(link, "880000103", -281.75, "17311", svc=svc, posted=D(2026, 1, 4)),
              pay(link, "880000104", -641.73, "14040", svc=svc, posted=D(2026, 1, 5)), pay(link, "880000104", -281.75, "17311", svc=svc, posted=D(2026, 1, 5)),
-             pay(link, "880000104", 641.73, "14040", svc=svc, posted=D(2026, 2, 9)), pay(link, "880000104", 281.75, "17311", svc=svc, posted=D(2026, 2, 9)),
+             pay(link, under, 641.73, "14040", svc=svc, posted=D(2026, 2, 9)), pay(link, under, 281.75, "17311", svc=svc, posted=D(2026, 2, 9)),
              later(posted=D(2026, 2, 20))]
     load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=svc, current=0, aging=D(2026, 2, 15))])
     run(store, today="2026-03-01")
+    if not settled:
+        got = listed(store, "TAKEBACK")
+        assert got and not any(r["state_rule"] == "takeback_netted" for r in items(store, "TAKEBACK")), brief(items(store, "TAKEBACK"))
+        return
     assert listed(store, "TAKEBACK") == [], brief(items(store, "TAKEBACK"))
     done = items(store, "TAKEBACK")
     assert done and all(r["state_rule"] == "takeback_netted" for r in done), brief(done)
@@ -831,6 +839,13 @@ def test_k15_one_claim_level_item_per_bill_the_newest_answer_carries_it():
     wider = dict(old, evidence=json.dumps({"codes": ["14301", "17000"]}))
     got = {"1" * 24: decided(rule="work_answered"), "2" * 24: decided()}
     assert once.listed_once([wider, new], got) == 0
+    # the newest answer's item cannot be checked yet (EMA's reports do not cover the visit): the older one is no work before it is, either
+    # (29 Dec 2026: $602.12 stood on the list beside the same claim's $1,337.32 under "Can't be checked")
+    got = {"1" * 24: decided(rule="work_answered"), "2" * 24: decided(state="cant_check", rule="cant_check_patient")}
+    assert once.listed_once([old, new], got) == 1 and got["1" * 24]["listed_under"] == "2" * 24 and got["2" * 24]["work_state"] == "cant_check"
+    for state in ("done", "accepted", "expired"):       # (decided: the older refusal keeps the verdict of its own)
+        got = {"1" * 24: decided(rule="work_answered"), "2" * 24: decided(state=state, rule="x")}
+        assert once.listed_once([old, new], got) == 0, state
     same_day = dict(new, finding_id="3" * 24)          # two answers on one day: the higher id carries it, the other waits
     got = {"2" * 24: decided(), "3" * 24: decided()}
     assert once.listed_once([new, same_day], got) == 1 and got["2" * 24]["listed_under"] == "3" * 24

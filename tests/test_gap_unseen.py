@@ -29,6 +29,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from remitwatch import actions, states  # noqa: E402
 from remitwatch.detect import UNSEEN_KEY, Detector  # noqa: E402
 from tests.test_837_sends import KINDS, _store, clm837, il_segment, send  # noqa: E402
 from tests.test_gap_one_claim import _world  # noqa: E402
@@ -651,13 +652,15 @@ def test_the_first_payers_payment_after_the_send_does_not_answer_the_second_paye
     s.close()
 
 
-def _second_payer_world(tmp_path, kind, monkeypatch, *, eaf, contractual, written_off, paid_on=D(2026, 3, 6)):
+def _second_payer_world(tmp_path, kind, monkeypatch, *, eaf, contractual, written_off, paid_on=D(2026, 3, 6), off_on=D(2026, 4, 12), also=(),
+                        keep=False):
     """Claim 75: a visit March 5 (11102 at $86.66). EMA files it under Medicare Test Region, its first payer, which paid $60
     (posted `paid_on`, March 6 unless said) and wrote `contractual` dollars off as contractual, and names Blue Cross as its
     second payer. The 837s show
     claim 75 sent March 9 to Blue Cross as the second payer, saying Medicare left the patient `eaf` dollars (AMT*EAF; None:
-    the 837 does not say). Blue Cross never posted anything; on April 12 the practice wrote `written_off` dollars off in EMA
-    (CO-206, not contractual, under Medicare's name). Returns the listed items and the unseen count."""
+    the 837 does not say). No payment by Blue Cross is posted; on April 12 (`off_on`) the practice wrote `written_off` dollars
+    off in EMA (CO-206, not contractual, under Medicare's name). `also`: more adjustments, (reason, dollars, day, the payer it
+    is posted under). Returns the listed items and the unseen count."""
     from tests import ema_fixtures as F
     from tests.test_ema_wiring import adj, charge, pay
     MED, BCP = F.PAYERS["medicare"], F.PAYERS["bcbs"]
@@ -668,7 +671,9 @@ def _second_payer_world(tmp_path, kind, monkeypatch, *, eaf, contractual, writte
     if contractual:
         rows.append(adj(F.link_no(75), "CO-45", contractual, posted=paid_on, contractual=True, payer=MED, **v, **both))
     if written_off:
-        rows.append(adj(F.link_no(75), "CO-206", written_off, posted=D(2026, 4, 12), payer=MED, **v, **both))
+        rows.append(adj(F.link_no(75), "CO-206", written_off, posted=off_on, payer=MED, **v, **both))
+    rows += [adj(F.link_no(75), reason, amount, posted=on, contractual=reason == "CO-45", payer=F.PAYERS[who], **v, **both)
+             for reason, amount, on, who in also]
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
     send(s, tmp_path, [clm837_second(F.claim_id(75), [("11102", "86.66", "20260305")], BC, "MEMBER000075", left=eaf,
                                      who=F.x12_name(1))], "20260309")
@@ -676,7 +681,8 @@ def _second_payer_world(tmp_path, kind, monkeypatch, *, eaf, contractual, writte
     # the denials EMA alone shows on the visit's EMA claim (the first payer's CO-206), listed apart
     det.denials = [dict(r) for r in s.query("SELECT finding_id, shortfall_cents FROM findings WHERE signal='EMA_DENIED' "
                                             "AND ema_link=? AND COALESCE(stale,0)=0", (F.link_no(75),))]
-    s.close()
+    if not keep:            # (`keep`: the store stays open for the claim's page)
+        s.close()
     return det, listed, unseen
 
 
@@ -700,17 +706,82 @@ def test_a_second_payers_claim_whose_remainder_ema_wrote_off_is_listed_at_what_t
         "and the practice's write-off in EMA is no answer")
     item = listed[F.claim_id(75)]
     assert item["ema_link"] is None and json.loads(item["evidence"]).get("visit_ema_claim") == F.link_no(75), item
-    # the first payer's payment, posted the day the claim went to Blue Cross, and the write-off settle EMA's claim: that is
-    # the first payer's settlement, never this claim's answer, so the claim is work, not done
-    assert item["work_state"] == "work_now", (item["work_state"], item["state_rule"])
+    # the write-off is no answer of Blue Cross's, and it is a person's decision about the whole visit, made after the claim went
+    # out: the claim leaves the billers' list for the owner's list of staff write-offs, as Medicare's denial of the visit does
+    # (the read of 29 Dec 2026: a claim to call about whose visit a person had written off a month after it was sent again)
+    assert (item["work_state"], item["state_rule"]) == ("accepted", "staff_writeoff"), (item["work_state"], item["state_rule"])
     ev = json.loads(item["evidence"])
     assert ev.get("second_payer_left_cents") == 2000 and ev.get("ema_open_cents") == 0, ev
-    assert "has posted nothing" in (item["hint"] or ""), item["hint"]
+    assert "The first payer left $20.00, and EMA has closed the visit since the claim went out" in (item["hint"] or ""), item["hint"]
+    assert "check the payer's portal" not in item["hint"] and "still missing" not in item["hint"], item["hint"]
     # the CO-206 under Medicare's name is listed apart as a denial only EMA saw: the $20.00 is counted once, on it, and the
     # claim to Blue Cross counts what is left after it (review gapfix-r1-4)
     on_denial = sum(d["shortfall_cents"] or 0 for d in det.denials)
     assert item["shortfall_cents"] == max(0, 2000 - on_denial), (item["shortfall_cents"], det.denials)
     assert (unseen.get("n") or 0) == 0, unseen
+
+
+def _said(tmp_path, kind, det) -> dict:
+    """The claim's stored state and what its page says."""
+    from tests import ema_fixtures as F
+    from remitwatch import story
+    was, det.conn.row_factory = det.conn.row_factory, __import__("sqlite3").Row
+    f = dict(det.conn.execute("SELECT * FROM findings WHERE signal = 'NO_ANSWER' AND patient_control_number = ?", (F.claim_id(75),)).fetchone())
+    got = story.explain(det.conn, f["finding_id"], today="2026-05-03")
+    got = got.get("explain") or got
+    det.conn.row_factory = was
+    return {"state": (f["work_state"], f["state_rule"]), "basis": f["state_basis"], "hint": f["hint"], "verdict": got["verdict"]["sentence"],
+            "rows": got["story"], "do": (got["next_step"] or {}).get("action") or "", "steps": " ".join((got["next_step"] or {}).get("steps") or []), "f": f}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_visit_a_person_wrote_off_after_the_claim_went_to_the_second_payer_is_that_persons_decision(tmp_path, kind, monkeypatch):
+    """The page says who decided it, when, for how much and why it leaves, with EMA's posting as its proof."""
+    det, listed, _unseen_ = _second_payer_world(tmp_path, kind, monkeypatch, eaf="20.00", contractual=6.66, written_off=20, keep=True)
+    said = _said(tmp_path, kind, det)
+    assert said["state"] == ("accepted", "staff_writeoff"), said
+    assert said["basis"].startswith("A person wrote this visit off in EMA on Apr 12, 2026 (CO-206, $20.00), after the claim went to "), said["basis"]
+    assert "that person's decision, on the owner's list of staff write-offs" in said["basis"], said["basis"]
+    assert "Call" not in said["do"] and "portal" not in said["do"], said["do"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_visit_emas_books_close_as_contractual_after_the_claim_went_out_is_answered(tmp_path, kind, monkeypatch):
+    """Medicare left $20.00; five weeks after the claim went to Blue Cross EMA took the $20.00 off as contractual, under Blue
+    Cross's name and with no check (a $0 answer posted by hand from a paper EOB), and holds nothing open. Nobody has to ask
+    Blue Cross for an answer EMA holds: done, with the posting as its proof (the read of 29 Dec 2026, one claim of $33.42)."""
+    det, listed, _unseen_ = _second_payer_world(tmp_path, kind, monkeypatch, eaf="20.00", contractual=6.66, written_off=0, keep=True,
+                                                also=[("CO-45", 20, D(2026, 4, 12), "bcbs")])
+    said = _said(tmp_path, kind, det)
+    assert said["state"] == ("done", "second_closed_in_ema"), said
+    assert "On Apr 12, 2026, after the claim went to " in said["basis"] and "EMA took the rest off as contractual (CO-45)" in said["basis"], said["basis"]
+    assert "no answer from this payer" not in (said["hint"] or ""), said["hint"]
+    assert "press Done" in said["steps"] and "Paid with" not in said["steps"], said["steps"]
+    proof = [r for r in states.state_of(det.conn, said["f"], today="2026-05-03")["evidence"] if r.get("date") == "2026-04-12"]
+    assert proof and "nothing open" in proof[0]["text"], proof
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("what", ["half of it is open", "before the claim went out", "with the first payer's answer", "a person set it back to do"])
+def test_a_visit_not_closed_since_the_claim_went_out_stays_work(tmp_path, kind, monkeypatch, what):
+    kw = {"half of it is open": dict(written_off=10), "before the claim went out": dict(written_off=20, off_on=D(2026, 3, 8)),
+          "with the first payer's answer": dict(written_off=0, paid_on=D(2026, 4, 12), also=[("CO-45", 20, D(2026, 4, 12), "medicare")]),
+          "a person set it back to do": dict(written_off=20)}[what]
+    det, listed, _unseen_ = _second_payer_world(tmp_path, kind, monkeypatch, eaf="20.00", contractual=6.66, keep=True, **kw)
+    if what.startswith("a person"):
+        from tests import ema_fixtures as F
+        was, det.conn.row_factory = det.conn.row_factory, __import__("sqlite3").Row
+        fid = det.conn.execute("SELECT finding_id FROM findings WHERE signal = 'NO_ANSWER' AND patient_control_number = ?", (F.claim_id(75),)).fetchone()[0]
+        for to, at in (("lost", "2026-05-01T15:00:00+00:00"), ("open", "2026-05-02T15:00:00+00:00")):
+            actions.apply_status(det.conn, fid, to, None, actor="Owner One", at=at)
+        det.conn.commit()
+        f = dict(det.conn.execute("SELECT * FROM findings WHERE finding_id = ?", (fid,)).fetchone())
+        got = states.state_of(det.conn, f, today="2026-05-03")
+        det.conn.row_factory = was
+        assert got["work_state"] == "work_now", (got["work_state"], got["rule"], got["state_basis"])
+        return
+    said = _said(tmp_path, kind, det)
+    assert said["state"][0] == "work_now", said
 
 
 @pytest.mark.parametrize("kind", KINDS)

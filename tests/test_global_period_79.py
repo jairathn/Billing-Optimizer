@@ -338,7 +338,8 @@ def test_a_same_day_bundle_denied_with_m144_and_no_earlier_surgery_is_a_separate
     nxt = _bundle_step(w)
     words = _words(nxt)
     assert nxt["route"] == "appeal", nxt["route"]
-    assert nxt["action"].startswith("Appeal to UHC Medicare Advantage: 11305 is separately reportable"), nxt["action"]
+    assert nxt["action"].startswith("Have a coder read the procedure note of Mar 10, 2026 first. It shows a distinct lesion, site or session for "
+                                    "11305: appeal to UHC Medicare Advantage."), nxt["action"]
     assert "the right modifier is 79 (not 59 or XS)" not in words and "inside another surgery's global period" not in words, words
     assert "no earlier surgery on file whose global period covers this date" in words and "79 instead" in words, words
     w.store.close()
@@ -508,8 +509,7 @@ def test_each_hosts_letter_and_export_argue_79_for_a_global_period_denial(host, 
     import csv
     import io
 
-    from remitwatch import appeals
-    from tests.test_dispute_after_corrected_limit import _send_site
+    from tests.test_dispute_after_corrected_limit import _page_line, _send_site
     w = World(tmp_path, "file" if host == "server" else "compact")
     _graft_days(w, PLAN, graft_mods="")
     w.run(today=TODAY)
@@ -520,7 +520,11 @@ def test_each_hosts_letter_and_export_argue_79_for_a_global_period_denial(host, 
     assert "We ask that CPT 15002 be reprocessed with modifier 79 and paid." in p["letter"], p["letter"]
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "15002"]
-    assert row["What to do"] == appeals.GLOBAL_PERIOD_NEXT, row["What to do"]
+    said = row["What to do"]
+    assert said == _page_line(c, fid) and "a corrected claim that adds modifier 79 to 15002, and appeal only if it is refused" in said, said
+    # only where it had nothing to do with that surgery; 58 or 78 where it had, and nothing where it was that surgery's own care
+    assert "When it was unrelated to that surgery, the right modifier is 79 (not 59 or XS)" in said and "the modifier is 58 instead, or 78" in said, said
+    assert said.endswith("If it was part of that surgery's own care, let it go."), said
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -625,8 +629,7 @@ def test_each_hosts_letter_box_and_export_argue_a_58_line_as_billed(host, tmp_pa
     import csv
     import io
 
-    from remitwatch import appeals
-    from tests.test_dispute_after_corrected_limit import _send_site
+    from tests.test_dispute_after_corrected_limit import _page_line, _send_site
     w = World(tmp_path, "file" if host == "server" else "compact")
     _graft_days(w, PLAN, graft_mods="", line_mods="58")
     w.run(today=TODAY)
@@ -635,11 +638,12 @@ def test_each_hosts_letter_box_and_export_argue_a_58_line_as_billed(host, tmp_pa
     p = c.get(f"/api/appeal/{fid}").json()
     assert "We ask that CPT 15002-58 be reprocessed as billed and paid." in p["letter"] and "modifier 79" not in p["letter"], p["letter"]
     assert "CPT 15220 on 2026-03-02, whose 90-day global period" in p["letter"], p["letter"]
-    want = appeals.GLOBAL_PERIOD_AS_BILLED_NEXT["58"]
-    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == want
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "15002"]
-    assert row["What to do"] == want, row["What to do"]
+    said = row["What to do"]
+    assert said == c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == _page_line(c, fid), said
+    assert "15002 was billed with modifier 58" in said and "as billed" in said and "with 79 in place of 58 is the fix" in said, said
+    assert "add modifier 79" not in said and said.endswith("was part of that surgery's own care, let it go."), said
 
 
 @pytest.mark.parametrize("kind", KINDS)

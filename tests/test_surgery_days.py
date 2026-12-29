@@ -347,7 +347,8 @@ def test_another_patients_surgery_is_never_counted(store, ledger, tmp_path):
         {"pcn": F.claim_id(9), "status": "1", "cfi": "16", "patient_id": "MEMBER-TEST-2",
          "lines": [ln("17311", 900, 300, [("CO", "45", 600)], svc=dd(0), lcn="1", allowed=300)]}])
     out, all_ = step(store, ledger, tmp_path)
-    assert "17311" not in all_ and out["next_step"]["action"].startswith("Appeal to Humana: Modifier 57"), all_
+    act = out["next_step"]["action"]
+    assert "17311" not in all_ and "the decision for the 90-day procedure (14060) was made at this visit" in act and "appeal to Humana for modifier 57" in act, all_
 
 
 def test_past_the_corrected_claims_limit_the_dispute_names_both(store, ledger, tmp_path):
@@ -363,9 +364,12 @@ def test_with_25_and_57_on_the_claim_the_refusal_is_argued_as_billed(store, ledg
     """Everything the day calls for was on the claim: the note answers it, and each modifier is argued with its own surgery (U1)."""
     refused(store, payer=payer, mods="25,57", signal="EM_BUNDLED_MOD25", beside=("14060", "17311"))
     out, all_ = step(store, ledger, tmp_path)
-    assert out["next_step"]["action"].startswith("File a redetermination by" if payer == MED else "Dispute the denial by"), all_
-    assert "57 for the decision for 14060" in out["next_step"]["action"] and "25 for 17311" in out["next_step"]["action"], all_
-    assert "to add 25" not in all_ and "send a corrected claim" not in all_, all_
+    act = out["next_step"]["action"]
+    # what the note has to show comes first: nobody has read it yet (29 Dec 2026)
+    assert act.startswith(f"If the visit note of {states.day(dd(0))} shows that the decision for 14060 (on this bill) was made at this visit, and a problem of its own, "
+                          "beside 17311 (on this bill), " + ("file a redetermination with it by" if payer == MED else "dispute the denial with it by")), all_
+    assert "99213 went out with 25 and 57, so the note is what answers it" in act and "to add 25" not in all_ and "send a corrected claim" not in all_, all_
+    assert "57 for 14060: that the decision" in all_ and "25 for 17311: a problem of its own" in all_, all_
 
 
 @pytest.mark.parametrize("payer", [MED, HUM])
@@ -375,8 +379,9 @@ def test_a_visit_that_needs_three_modifiers_has_each_of_them_argued(store, ledge
     refused(store, payer=payer, mods="24,25,57", signal="EM_BUNDLED_MOD24", beside=("14060", "17311"), before=[(40, "15240")])
     out, all_ = step(store, ledger, tmp_path)
     act = out["next_step"]["action"]
-    assert "57 for the decision for 14060" in act and "24 because the visit had nothing to do with the 15240 of" in act, all_
-    assert "25 for 17311" in act and "to add 25" not in all_ and "send a corrected claim" not in all_, all_
+    assert "the decision for 14060 (on this bill) was made at this visit" in act and "a problem unrelated to the 15240 of" in act, all_
+    assert "a problem of its own, beside 17311" in act and "to add 25" not in all_ and "send a corrected claim" not in all_, all_
+    assert "57 for 14060: " in all_ and "24 for the 15240 of" in all_ and "25 for 17311: " in all_, all_
 
 
 @pytest.mark.parametrize("payer", [MED, HUM])
@@ -559,3 +564,51 @@ def test_what_a_claim_lacked_is_only_said_where_the_claim_is_on_file(mods, says,
     got = surgery_days._visit(f, dict(item=f, around=around, r835=dict(rows=[], bill_rows=[]), ema=dict(lines=[], pays=[], reasons=[]), s837=[]), dd(400))
     assert got["do"].startswith("If the visit note of ") and "dispute the denial by " in got["do"], got["do"]
     assert says in got["do"] and never not in got["do"], got["do"]
+
+
+# ------------------------------------------------------------------- the patient under two member numbers
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("number, first, found", [("the first answer's", "ALPHA", True), ("nobody's", "ALPHA", False), ("the first answer's", "BETA", False)])
+def test_a_surgery_filed_under_the_patients_former_member_number_is_the_patients(store, ledger, tmp_path, host, number, first, found):
+    """The plan paid the visit, then took the payment back and refused it under a new member number (a row of the hand read of 29 Dec 2026).
+    The repair of nine days before stands under the old number, and the page said none was on file. Our claim's own first answer
+    names the old number, so the repair is this patient's; a relative's under the same number is not."""
+    refused(store, payer=ANT, rarc="", signal="CLAIM_DENIED_UNPAID", before=[(9, "12032")], evidence={
+        "unpaid": [[VISIT, dd(0)]], "codes": [VISIT], "refused_lines": [[VISIT, dd(0), "", "CO", "97", [], 21000]]})
+    c = store.conn
+    mine = c.execute("SELECT claim_key FROM findings WHERE finding_id='F1'").fetchone()[0]
+    c.execute("UPDATE claims SET patient_id = 'MEMBER-TEST-NEW' WHERE claim_key = ?", (mine,))
+    c.execute("UPDATE findings SET line_key = NULL, procedure_code = NULL, modifiers = NULL")
+    for k, on, status, sign, member in ((20, 10, "1", 1, "MEMBER-TEST-1" if number == "the first answer's" else "MEMBER-TEST-NEW"),
+                                        (21, 20, "22", -1, "MEMBER-TEST-NEW")):
+        remit(store, trace=F.check_no(k), paid_on=dd(on), payer=ANT["payer_name"], claims=[
+            {"pcn": F.claim_id(1), "status": status, "cfi": "12", "patient_id": member,
+             "lines": [ln(VISIT, 210 * sign, 51 * sign, [("CO", "45", 159 * sign)], svc=dd(0), lcn="1", allowed=51 * sign)]}])
+    c.execute("UPDATE claims SET patient_first = ? WHERE patient_control_number = ?", (first, F.claim_id(3)))
+    c.commit()
+    run_keeps(store)
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert ("12032" in all_ and "24" in all_) is found, (found, all_)
+    assert ("is on file here" in all_) is not found, all_
+
+
+# ------------------------------------------------------ past the appeal's last day, inside the limit for a corrected claim: what the claim can still change
+@pytest.mark.parametrize("mods,beside,before,adds", [
+    ("24,57", ("15260", "17311"), [(14, "14040")], "25"), ("57", ("15260", "17311"), [(14, "14040")], "24 and 25"), ("24,25,57", ("15260", "17311"), [(14, "14040")], None),
+    ("25", ("17000",), [], None)])
+def test_a_corrected_claim_adds_the_modifier_the_day_calls_for_and_the_visit_lacked(store, mods, beside, before, adds):
+    """A visit with 24 and 57 on it, refused on the day of a graft and a Mohs layer: the claim can still go with 25 for the Mohs, and the step
+    spoke of the graft's diagnosis alone (the reading of 24 Dec 2026, $127.80). A visit that carried every modifier keeps its step."""
+    signal = "EM_BUNDLED_MOD25" if mods == "25" else "EM_BUNDLED_MOD57_MAJOR"
+    refused(store, "99214", payer=ANT, mods=mods, rarc="", beside=beside, before=before, signal=signal)
+    run_keeps(store)
+    store.conn.row_factory = sqlite3.Row
+    f = dict(store.conn.execute("SELECT * FROM findings").fetchone())
+    fx = states.facts_of(store.conn, [f], today=dd(300))[f["finding_id"]]
+    said = story._corrected_change(f, fx)
+    assert said.startswith(f"Read the visit note of {day(dd(0))}. If it "), said
+    if adds:
+        assert f", add {adds} to 99214: the claim went out without " in said and "a problem of its own, beside 17311 (on this bill)" in said, said
+        assert said.endswith("; if not, a corrected claim changes nothing: let it go") and "diagnosis to 99214" not in said, said
+    else:
+        assert "point it there" in said and "went out without" not in said, said

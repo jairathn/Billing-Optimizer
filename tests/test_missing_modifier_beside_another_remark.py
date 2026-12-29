@@ -350,10 +350,11 @@ def test_the_list_the_export_the_page_the_packet_and_the_card_say_one_thing(tmp_
     row, = [r for r in c.get("/api/findings", params={"limit": 100}).json()["items"] if r["finding_id"] == fid]
     assert row["said"]["label"] == "Medicare returned the claim: it needs a new one", row["said"]
     got, = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == CLAIM]
-    assert got["What to do"] == line, got
+    assert got["What to do"] == story.list_line(f, page), got
+    assert all(x in got["What to do"] for x in (ADD_JZ, BILL_JW, NAME_TOO, "a new claim by Mar 2, 2027")), got
     # the item's page, its "What to do" box and its card on how to send it
     told_ = c.get(f"/api/findings/{fid}?story=1").json()
-    assert told_["finding"]["next_step"] == line and told_["explain"]["next_step"]["action"] == page["action"], told_["finding"]["next_step"]
+    assert told_["finding"]["next_step"] == got["What to do"] and told_["explain"]["next_step"]["action"] == page["action"], told_["finding"]["next_step"]
     # the payer's reason beside it: what each of its remarks means, not the first one's alone
     assert told_["finding"]["rarc_text"].endswith("dosage of the drug furnished; Missing procedure modifier(s)"), told_["finding"]["rarc_text"]
     card = told_["route_card"]

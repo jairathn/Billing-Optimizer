@@ -35,9 +35,9 @@ def test_a_forwarded_claim_silent_for_months_is_asked_about_before_it_is_sent_ag
     w.run("2026-09-10")
     assert state(w) == ("work_now", "open", 1800), w.snb()
     _verdict, action, steps, _title, _why = said(w, "2026-09-10")
-    assert action.startswith(f"Ask {HAVE} for its answer on the claim Medicare") and "forwarded to it on Apr 1, 2026" in action, action
+    assert action.startswith(f"Ask {HAVE} for its answer on the claim {MED835}") and "forwarded to it on Apr 1, 2026" in action, action
     assert "nothing came in 5 months" in action and action.endswith("Send it the claim only if it has none."), action
-    ask, send = steps.index("whether it has the forwarded claim"), steps.index("send it from EMA with Medicare")
+    ask, send = steps.index("whether it has the forwarded claim"), steps.index(f"send it from EMA with {MED835}")
     assert ask < send and "It has no claim: send it from EMA" in steps and "Bill the patient only when" in steps, steps
 
 
@@ -50,7 +50,7 @@ def test_with_its_last_day_two_weeks_away_the_claim_goes_out_first(w):
     last = item(w)["appeal_deadline"][:10]
     near, far = [(dt.date.fromisoformat(last) - dt.timedelta(days=n)).isoformat() for n in (14, 15)]
     _verdict, action, steps, _title, _why = said(w, near)
-    assert action.startswith(f"Send {HAVE} the claim yourself with Medicare") and "its filing limit is" in action, action
+    assert action.startswith(f"Send {HAVE} the claim yourself with {MED835}") and "its filing limit is" in action, action
     assert f"Call {HAVE} the same day" in steps and "do not wait for that copy" in steps, steps
     assert said(w, far)[1].startswith(f"Ask {HAVE} for its answer"), said(w, far)[1]
 
@@ -70,7 +70,7 @@ def test_beside_an_unread_note_the_forwarded_claim_is_asked_about_too(w, ema_nam
     if ema_names == OTHER:
         assert "EMA lists" in tail and "ROCK VALLEY" in tail.upper() and "ROCK VALLEY" in steps.upper(), (tail, steps)
     else:
-        assert "bill it only if it has no claim" in tail and "send it from EMA with Medicare" in steps, (tail, steps)
+        assert "bill it only if it has no claim" in tail and f"send it from EMA with {MED835}" in steps, (tail, steps)
 
 
 # ============================================================ a claim EMA lists: the payer is asked about it
@@ -80,7 +80,7 @@ def test_a_second_claim_ema_lists_is_asked_about_not_only_looked_up(w):
     assert state(w) == ("work_now", "second_claim_not_seen", 1800), w.snb()
     _verdict, action, steps, _title, _why = said(w, "2026-07-10")
     assert action.startswith(f"Ask {HAVE} whether it has the claim for the coinsurance ($18.00) and when it will pay."), action
-    assert "If it has none, or EMA shows that the claim never left, send it now with Medicare" in action, action
+    assert f"If it has none, or EMA shows that the claim never left, send it now with {MED835}" in action, action
     assert steps.index("look at its submission history") < steps.index(f"ask {HAVE} whether it has it"), steps
 
 
@@ -116,7 +116,7 @@ def test_beside_an_unread_note_the_administrator_is_named_the_same_way(w, paper)
     w.run("2026-06-10")
     assert state(w) == ("work_now", "note_unread", 1800), w.snb()
     _verdict, action, steps, _title, _why = said(w, "2026-06-10")
-    assert (f"otherwise look in EMA for {PLAN}'s payment" if paper else f"otherwise ask {PLAN} for its answer on the claim Medicare") in action, action
+    assert (f"otherwise look in EMA for {PLAN}'s payment" if paper else f"otherwise ask {PLAN} for its answer on the claim {MED835}") in action, action
     assert paper or f"forwarded to {RUNS}, its administrator, on Apr 1, 2026" in action, action
     assert f"{RUNS} runs plans for other insurers" in steps and "Put the right second insurer" not in steps, steps
 
@@ -190,7 +190,7 @@ def test_what_goes_back_to_a_second_payer_carries_the_first_payers_answer(w):
     w.load(in_ema(posted=D(2026, 4, 3)))
     w.run("2026-07-10")
     got = with_it(step_of(w, "DENIED_MISSING_INFO")[1])
-    assert got and "answered first, on Apr 1, 2026, paid $72.00 and left $18.00" in got and "Send Medicare (other)'s remittance with whatever goes to Cigna" in got, got
+    assert got and "answered first, on Apr 1, 2026, paid $72.00 and left $18.00" in got and f"Send {MED835}'s remittance with whatever goes to Cigna" in got, got
 
 
 @pytest.mark.parametrize("left,says", [(1800, " answered first and left $18.00."), (0, " answered first.")])
@@ -220,8 +220,19 @@ def test_emas_posting_of_the_first_payer_counts_where_no_file_names_it(w):
     kk = dict(posted=D(2026, 5, 21), patient=2, payer=SEC, primary=P["medicare"], secondary=SEC)
     w.load(in_ema(pay(F.link_no(8), "PAPER-2", 0, **kk), adj(F.link_no(8), "CO-208", 18, **kk), posted=D(2026, 4, 3)))
     w.run("2026-07-10")
-    got = with_it(step_of(w, "DENIED_ENROLLMENT")[1])
-    assert got and "EMA shows Medicare" in got and "payment of $72.00, posted on Apr 3, 2026. Send Medicare" in got, got
+    action, steps = step_of(w, "DENIED_ENROLLMENT")
+    said = "Medicare Test Region's answer that EMA posted on Apr 3, 2026"
+    assert f"Then send the claim again with {said}" in action and any(f"{said}, which came first" in s for s in steps), (action, steps)
+    assert with_it(steps) is None, "one name for the first payer in every sentence, so nothing says it a second time"
+    # a refusal whose own step does not name that answer says it in a step of its own, from the same posting
+    f = dict(one(w, "DENIED_ENROLLMENT"))
+    was, w.conn.row_factory = w.conn.row_factory, sqlite3.Row
+    try:
+        fx = states.facts_of(w.conn, [f], today="2026-07-10")[f["finding_id"]]
+    finally:
+        w.conn.row_factory = was
+    got = second_payer.behind_step(fx, "Send the claim again.")
+    assert got and "EMA shows Medicare Test Region's payment of $72.00, posted on Apr 3, 2026. Send Medicare Test Region's remittance" in got, got
 
 
 @pytest.mark.parametrize("how", ["the only payer", "answered after the refusal", "Medicaid, the last payer", "taken back"])
@@ -253,7 +264,7 @@ def test_a_step_that_names_the_first_payers_remittance_says_it_once(w):
     w.load(in_ema())
     w.run("2026-07-10")
     action, steps = step_of(w, "DENIED_DUPLICATE_UNPAID")
-    assert "process the claim again with Medicare" in action and with_it(steps) is None, (action, steps)
+    assert f"process the claim again with {MED835}" in action and with_it(steps) is None, (action, steps)
 
 
 # ============================================================ a denial (claim status 4) of the payer that got the claim second
@@ -266,7 +277,7 @@ def test_a_denial_of_the_second_payer_is_read_as_one_whatever_its_claim_status(w
     w.load(in_ema())
     w.run("2026-07-10")
     action, steps = step_of(w, "DENIED_DUPLICATE_UNPAID")
-    assert "process the claim again with Medicare" in action and "remittance of May 1, 2026" in action, action
+    assert f"process the claim again with {MED835}" in action and "remittance of May 1, 2026" in action, action
     assert "earlier answer of Mar 20, 2026 paid nothing" in " ".join(steps), steps
 
 
@@ -363,7 +374,7 @@ def test_a_commercial_plans_own_rule_is_no_answer_to_the_share_medicare_left(w, 
     second_835(w, 1, "2026-05-20", [(S, "G2211", 150, 0, [("CO", "252", 150)])])
     w.load(ema_claim(8, paid=72, co45=60, cpt="G2211", second=SEC, primary=P["medicare"], payer=P["medicare"]) + [late(D(2026, 7, 8))])
     w.run("2026-07-10")
-    block = {"verdict": "never_payable", "single": True, "payer_group": "Cigna", "code": "G2211", "sources": [], "in_table": False}
+    block = {"verdict": "never_payable", "single": True, "payer_group": "Cigna", "payer": "Cigna", "code": "G2211", "sources": [], "in_table": False}
     monkeypatch.setattr(story, "_why_unpaid", lambda conn, f: [block])
     f = one(w, "DENIED_MISSING_INFO")
     fx = states.facts_of(w.conn, [f], today="2026-07-10")[f["finding_id"]]
@@ -381,14 +392,14 @@ def test_a_claim_sent_on_to_another_blue_plan_names_that_plan(w, carrier, own):
     """Every Blue plan is a company of its own: the one Medicare sent the claim on to is the one to ask, and Anthem's filing limit is not
     its limit, so the last day being near does not make the forwarded claim a claim to send again."""
     medicare_crossed(w, 8, carrier=carrier)
-    w.load(ema_medicare(8, second=P["bcbs"]) + [late(D(2026, 5, 8))])
+    w.load(ema_medicare(8, second=P["bcbs"]) + [late(D(2026, 5, 16))])      # (EMA's report reaches the day its answer was due)
     w.run("2026-05-16")
     f = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]
     near = (dt.date.fromisoformat(f["appeal_deadline"][:10]) - dt.timedelta(days=5)).isoformat()
     for today in ("2026-05-16", near):
         verdict, action, steps, _title, _why = said(w, today)
         if own:
-            assert action.startswith(f"Ask {ILLINOIS} for its answer: Medicare") and "forwarded the claim to it on Apr 1, 2026" in action, action
+            assert action.startswith(f"Ask {ILLINOIS} for its answer: {MED835} paid") and "forwarded the claim to it on Apr 1, 2026" in action, action
             assert "It is a Blue plan of its own, not Anthem" in steps and "Look at the claim in EMA first" in steps, steps
             assert "Anthem / BCBS's filing limit (its own is not on file)" in steps and "Anthem / BCBS's filing limit (its own is not on file)" in verdict, steps
             assert f"No answer from {ILLINOIS}" in verdict and "do not wait for that copy" not in steps, (verdict, steps)
@@ -433,10 +444,12 @@ def deductible_bill(w, *, answer=None, posted=None, reason=None, allowed=None, y
 LEFT = (0, [("OA", "23", 50), ("PR", "1", 100)])
 
 
-@pytest.mark.parametrize("shown", [dict(answer=LEFT), dict(posted=0, allowed=100), dict(posted=0, patient=100)],
-                         ids=["its remittance", "EMA alone", "EMA's $0 and the patient's payment"])
+@pytest.mark.parametrize("shown", [dict(answer=LEFT), dict(answer=(0, [("OA", "23", 50), ("OA", "1", 100)])), dict(answer=(0, [("CO", "1", 100)])),
+                                   dict(posted=0, allowed=100), dict(posted=0, patient=100)],
+                         ids=["its remittance", "its remittance, under OA", "its remittance, under CO", "EMA alone", "EMA's $0 and the patient's payment"])
 def test_a_deductible_bill_the_plan_answered_with_nothing_says_that_it_covers_none(w, shown):
-    """The patient's other bill of the year was all deductible, and the supplement paid nothing of it and left it to the patient."""
+    """The patient's other bill of the year was all deductible, and the supplement paid nothing of it and left it to the patient. Some
+    supplements report that under OA or CO instead of PR, with the same reason, 1: the deductible (the read of 24 Dec 2026)."""
     medicare_crossed(w, 8, lines=DED)
     w.load(deductible_bill(w, **shown) + ema_claim(8, second=SUP, primary=P["medicare"], payer=P["medicare"], paid=0, co45=60) + [late(D(2026, 7, 8))])
     w.run("2026-07-10")
@@ -445,6 +458,34 @@ def test_a_deductible_bill_the_plan_answered_with_nothing_says_that_it_covers_no
     assert action.startswith(f"Bill the patient $90.00: {HAVE}'s plan does not cover the deductible"), action
     assert "on this patient's bill of Jan 12, 2026 it paid nothing of the deductible" in action, action
     assert "paid nothing of the deductible ($100.00)" in why and "$0.00" not in why + action + steps and "the coinsurance" not in action, (why, steps)
+
+
+@pytest.mark.parametrize("third", [True, False], ids=["a line of coinsurance beside them", "nothing else left"])
+def test_a_line_that_is_the_patients_waits_for_no_answer_of_the_supplement(w, third):
+    """One visit: a line wholly on the deductible the supplement leaves to the patient, one partly on it, and one of coinsurance alone. The
+    pages count, and call open with the supplement, only what the supplement owes (the read of 29 Dec 2026: "4 lines waiting for the same
+    answer, $220.48" where three of them said to bill the patient, and $2.56 was the supplement's)."""
+    lines = [(S, "99213", 150, 0, [("CO", "45", 60), ("PR", "1", 90)], {"allowed_cents": 9000}),
+             (S, "17003", 20, 6, [("CO", "45", 2), ("PR", "1", 9), ("PR", "2", 3)], {"allowed_cents": 1800})]
+    if third:
+        lines.append((S, "11102", 120, 80, [("CO", "45", 20), ("PR", "2", 20)], {"allowed_cents": 10000}))
+    medicare_crossed(w, 8, lines=lines)
+    kw = dict(second=SUP, primary=P["medicare"], payer=P["medicare"])
+    rows = [r for _s, code, amount, paid, adj_, _a in lines for r in ema_claim(8, cpt=code, amount=amount, paid=paid, co45=adj_[0][2], **kw)]
+    w.load(deductible_bill(w, answer=LEFT) + rows + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    got = {f["procedure_code"]: f for f in w.items("signal = 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0") if f["service_date"] == S}
+    assert {c: (f["state_rule"], f["shortfall_cents"]) for c, f in got.items()} == {
+        "99213": ("second_skips_deductible", 9000), "17003": ("open", 1200), **({"11102": ("open", 2000)} if third else {})}, got
+    was, w.conn.row_factory = w.conn.row_factory, sqlite3.Row
+    page = {c: story.next_step(w.conn, f["finding_id"], today="2026-07-10") for c, f in got.items()}
+    w.conn.row_factory = was
+    words = {c: " ".join([n["action"], *n["steps"]]) for c, n in page.items()}
+    assert ("2 lines waiting for the same answer ($23.00 in all)" in words["17003"]) == third, words["17003"]
+    assert "3 lines waiting" not in " ".join(words.values()) and "lines waiting" not in words["99213"], words
+    assert "The deductible of this line ($9.00) is the patient's" in words["17003"] and "99213 (to bill to the patient, $90.00)" in words["17003"], words["17003"]
+    if third:
+        assert "11102 (the second payer has not paid its share, $20.00, due " in words["99213"], words["99213"]
 
 
 @pytest.mark.parametrize("shown", [
@@ -520,9 +561,9 @@ def test_a_pending_claim_the_second_payer_answered_on_the_old_refusal_goes_out_w
         return
     assert state(w)[:2] == ("work_now", "second_needs_new_answer"), w.snb()
     verdict, action, steps, _title, why = said(w, "2026-07-10")
-    assert action.startswith(f"Send {HAVE} Medicare") and "new remittance" in action and "it answered on Apr 10, 2026, before Medicare" in action, action
+    assert action.startswith(f"Send {MED835}'s new remittance to {HAVE} and ask it to process") and f"it answered on Apr 10, 2026, before {MED835} paid" in action, action
     assert "its remittance of Apr 10, 2026 paid $0" in why and "a date nobody recorded" not in action + steps + verdict, (why, steps)
-    assert re.search(r"before Medicare[^.]* paid\b", action) and re.search(r"before Medicare[^.]* paid\b", why), (action, why)
+    assert f"before {MED835} paid" in action and f"before {MED835} paid" in why, (action, why)
     assert second_payer._first_since({}, "Medicare") == "Medicare paid"
     assert second_payer._first_since({"wholly_on_patient": True}, "Medicare") == "Medicare answered", "it paid nothing: the deductible took it all"
 
@@ -611,7 +652,7 @@ def test_a_second_plan_that_misses_the_order_of_the_payers_gets_a_call_and_the_f
     if not known:
         assert "which payer comes first" not in action, action
         return
-    assert "ask what it is missing to know which payer comes first, and send it Medicare" in action and "($18.00)" in action, action
+    assert f"ask what it is missing to know which payer comes first, and send it {MED835}'s remittance" in action and "($18.00)" in action, action
     assert "it paid $72.00 and left $18.00" in steps[0] and "move the $18.00 to the patient's responsibility" in " ".join(steps), steps
 
 
@@ -655,3 +696,25 @@ def test_the_claim_to_the_second_payer_is_named_by_its_insurer_not_by_its_group(
     fx = states.facts_of(w.conn, f, today="2026-07-10")[f[0]["finding_id"]]
     got = second_payer.behind_step(fx, "")
     assert f[0]["payer_group"] == "Medicare Supplement carriers" and "goes to TEST MEDIGAP LIFE" in got and "carriers" not in got, (f[0]["payer_group"], got)
+
+
+# ============================================================ a claim that went to another insurer than the one EMA lists
+@pytest.mark.parametrize("sent_to,two", [("HOLLOWAY MUTUAL", True), ("ROCK VALLEY MEDICARE SUPPLEMENT", True), (HAVE, False), ("TEST MEDIGAP LIFE INS CO", False)])
+def test_a_claim_that_went_to_another_insurer_names_both(w, sent_to, two):
+    """The read of 24 Dec 2026: the practice sent the share to one insurer, EMA lists another with a name like it, and the step asked
+    the one EMA lists for a claim it never got. The one that has the claim is asked, and the page says that EMA lists another."""
+    first_payer(w, 8)
+    to_second(w, "2026-04-20", payer=sent_to)
+    w.load(ema_medicare(8) + [late(D(2026, 9, 8))])
+    w.run("2026-09-10")
+    assert state(w)[:2] == ("work_now", "follow_up_due"), w.snb()
+    _verdict, action, steps, _title, _why = said(w, "2026-09-10")
+    if not two:
+        assert action.startswith(f"Ask {HAVE} (one of the Medicare Supplement carriers) whether it received the claim billed on Apr 20, 2026"), action
+        assert "EMA lists" not in action + steps, (action, steps)
+        return
+    to = states.name_words(sent_to)
+    assert action.startswith(f"Ask {to} whether it received the claim billed on Apr 20, 2026 and when it will pay the coinsurance ($18.00)."), action
+    assert action.endswith(f"EMA lists another insurer as the second payer, {HAVE}."), action
+    assert "Check which of the two covered the patient on Mar 2, 2026 (the insurance card, or an eligibility check), and correct it in EMA." in steps, steps
+    assert f"It was {HAVE}: send it the claim now, with the first payer's remittance attached." in steps, steps

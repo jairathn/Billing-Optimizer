@@ -49,6 +49,7 @@ PROVIDER_VIEWS = tuple(PROVIDER_TAKES)
 MAX_ROWS = 10               # rows of one list an item's answer carries (newest first), the rest counted
 MAX_MONTHS = 24             # months or quarters a clinician's series carries, newest first
 WORDS_CAP = 600             # characters of one sentence the rules wrote
+STEP_CAP = 1800             # characters of what an item's page says to do: when not to do it stands at the end, and is never cut off
 STEPS = 12                  # steps of an item's next step
 COLLECTIONS = ("By month of service, from the payers' remittances (835s): insurer_paid is what payers paid on each clinician's "
                "services; patient payments are not in it. A month is incomplete until its claims are answered.")
@@ -433,8 +434,9 @@ def _base(f: dict, secrets: tuple) -> dict:
     step = None if again else next_step(f)
     return {
         "id": f.get("finding_id"), "type": sig, "what_happened": what_happened(f),
-        "what_to_do": _said(again or step, secrets) if (again or step) else (said[1] if said else None),
+        "what_to_do": _said(again or step, secrets, STEP_CAP) if (again or step) else (said[1] if said else None),
         "kind_of_work": _work_kind(f), "category": f.get("category"), "payer": f.get("payer_group"), "payer_kind": f.get("payer_kind"),
+        **({"payer_name": f["payer_said"]} if f.get("payer_said") else {}),
         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),
         "modifiers": f.get("modifiers"), "service": SERVICE_ROW_WORDS.get(f.get("service_family") or "unlabeled"),
         "dollars": _dollars(f.get("shortfall_cents")),
@@ -769,8 +771,14 @@ def item_answer(fid: str, part: str = "all") -> dict:
     out = _base(f, secrets)
     nx = ((page.get("explain") or {}).get("next_step") or {}) if isinstance(page.get("explain"), dict) else {}
     want = (lambda p: part in ("all", p))
+    told = _story(f, page, secrets)
+    if (told.get("next_step") or {}).get("route") != "status" and nx.get("action") and f.get("work_state") != "expired":
+        # the page's own words, worked out just now, never a second wording of them. An item whose status a person set since the newest
+        # analysis keeps the lists' words until the next one, and an expired one says that it expired, or the window to check first
+        from .story import list_line
+        out["what_to_do"] = _said(list_line(f, nx), secrets, STEP_CAP)
     if want("next_step"):
-        out.update(_story(f, page, secrets))
+        out.update(told)
         rep = _report(page, f)
         if rep:
             out["already_worked_or_paid"] = rep

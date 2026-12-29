@@ -159,7 +159,8 @@ def test_a_reason_ema_wrote_with_the_reductions_beside_it_gets_that_reasons_step
     out = told(store, ledger, tmp_path, host, dd(60))
     action, all_ = out["next_step"]["action"], words(out)
     assert not action.startswith("Read the reason") and " | " not in all_, action
-    assert "25 for 17110 (on this bill)" in action and "99214 went out with 25" in action, action
+    assert action.startswith("If the visit note of ") and "shows a problem of its own, beside 17110 (on this bill), dispute the denial with it" in action, action
+    assert "99214 went out with 25, so the note is what answers it" in action, action
     assert "counts the visit in another service's payment (CO-97)" in action, action
 
 
@@ -439,7 +440,7 @@ def test_an_appeal_the_payer_upheld_is_due_by_the_next_levels_day(store, ledger,
     out = told(store, ledger, tmp_path, "server", dd(70))
     assert out["state"]["rule"] == "work_answered", out["state"]
     if appealed:
-        assert out["next_step"]["deadline"] > dd(90) and "take it to the next level" in words(out), (out["next_step"], words(out))
+        assert out["next_step"]["deadline"] > dd(90) and "Take the appeal to its next level" in words(out), (out["next_step"], words(out))
     else:
         assert out["next_step"]["deadline"] == dd(90) and "Send Humana the note." in words(out), (out["next_step"], words(out))
 
@@ -563,6 +564,20 @@ def test_a_second_refusal_of_a_course_is_disputed_with_the_day_the_payer_paid(st
     action, all_ = out["next_step"]["action"], words(out)
     assert "Do not send it again" in action and "with the authorization of the whole radiation course and Humana's own payment of the same code" in action, action
     assert "it paid 77437 of Feb 26, 2026 for the same patient" in action and "Attach Humana's remittance" in all_, all_
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("on_the_paid_day,asks", [("59", True), (None, False)])
+def test_a_second_refusal_of_a_line_that_went_out_without_59_asks_for_it(store, ledger, tmp_path, host, on_the_paid_day, asks):
+    """The image guidance of a radiation day was refused as part of the day's other services, sent again and refused the same way. The payer
+    paid the same code two days later, with 59 on it: neither send carried it (the reading of 24 Dec 2026: the page said "send its own
+    payment" and never named the modifier). A paid day without a modifier proves nothing about one."""
+    other_day(store, 2, 2, "77437", paid=300, mods=on_the_paid_day)
+    refused(store, "77437", "97", "N19", signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal", answers=(20, 60), freq=("1", "7"))
+    out = told_again(store, ledger, tmp_path, host)
+    action = out["next_step"]["action"]
+    assert "Do not send it again" in action and "own payment of the same code" in action, action
+    assert ("Neither send carried modifier 59, and Humana paid that day's 77437 with it: ask for 77437 with 59" in action) is asks, action
 
 
 def test_a_second_refusal_with_nothing_paid_elsewhere_keeps_its_words(store, ledger, tmp_path):
@@ -729,3 +744,22 @@ def test_the_why_line_names_the_reason_the_step_answers(carc, group, outcome, sa
     """The page argued the units (CO-119) while its why line said the payer had answered CO-97, the line's other reason (24 Dec 2026)."""
     from remitwatch import states
     assert states._carcs_text({"item": {"carc": carc, "carc_group": group}, "outcome": {"carcs": outcome}, "r835": {"rows": []}}) == said
+
+
+@pytest.mark.parametrize("carc, given, whole, outcome, said, posted", [
+    ("119", [("CO", "119")], [], ["CO-97"], "CO-119", "CO-119, CO-97"),                      # EMA posted the payer's CO-119 as CO-97
+    ("96", [("CO", "96")], [], ["CO-15"], "CO-96", "CO-96, CO-15"),                          # and its CO-96 as "no authorization"
+    ("97", [("PI", "97")], [], ["CO-97"], "PI-97", "CO-97"),                                  # the same reason under another group
+    ("16", [("CO", "16"), ("CO", "45")], [], ["CO-16", "CO-45"], "CO-16, CO-45", "CO-16, CO-45"),
+    ("16", [("CO", "16")], [("CO", "B7")], ["CO-B7"], "CO-16, CO-B7", "CO-16, CO-B7"),        # a reason given for the claim as a whole
+    (None, [("CO", "45")], [], ["CO-97"], "CO-97", "CO-97"),                                  # no reason of its own to name: EMA's is all there is
+    (None, [("CO", "97"), ("CO", "45")], [], ["CO-15", "CO-97"], "CO-97", "CO-15, CO-97"),
+])
+def test_a_code_only_ema_posted_is_not_the_payers_answer(carc, given, whole, outcome, said, posted):
+    """Thirteen pages said "answered CO-96, CO-15" of a line refused with CO-96 alone: a biller looked for an authorization (29 Dec 2026)."""
+    from remitwatch import states
+    row = {"line_key": "L1", "claim_key": "C1", "adj": [(g, c, 9000) for g, c in given], "cadj": [(g, c, 100) for g, c in whole]}
+    other = {"line_key": "L2", "claim_key": "C1", "adj": [("CO", "15", 9000)], "cadj": []}
+    fx = {"item": {"carc": carc, "carc_group": given[0][0], "line_key": "L1", "claim_key": "C1"}, "outcome": {"carcs": outcome}, "r835": {"rows": [other, row]}}
+    assert states._carcs_text(fx) == said
+    assert states._carcs_text(fx, posted=True) == posted

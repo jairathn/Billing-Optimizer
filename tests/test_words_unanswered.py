@@ -223,8 +223,31 @@ def test_an_answer_posted_in_ema_keeps_the_first_filing_limit_beside_it(tmp_path
     f = chases(s)[F.claim_id(551)]
     act = drawer(s, f, today)["action"]
     assert act.startswith("Open EMA's posting on this claim: it is answered in EMA, and the remittance is not on file here."), act
-    assert act.endswith(said), act
+    assert act.endswith(said + USUAL), act
     assert unanswered.says(f, f["appeal_deadline"], today) == act
+    lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("bare", [True, False])
+def test_a_later_posting_with_no_amount_is_opened_before_the_claim_is_looked_up(tmp_path, kind, monkeypatch, bare):
+    """EMA holds a posting of six weeks after the charge with no amount, no check number and no reason (four claims, $531, 29 Dec 2026):
+    the insurer's answer may stand on it, so it is the first thing to open. A claim with its charge alone keeps its steps."""
+    from tests.test_837_sends import clm837
+    s, lg = _world(tmp_path, kind, monkeypatch)
+    svc, plain = D(2026, 3, 2), dict(cpt="99214", patient=_name(551), svc=D(2026, 3, 2), payer=BCP, primary=BCP, status="Payment Pending")
+    rows = [ema_charge(F.link_no(551), amount=223.65, posted=D(2026, 3, 4), **plain)]
+    if bare:
+        rows.append(F.production_row(link=F.link_no(551), charges=0, ins_paid=0, check=None, posted=D(2026, 4, 14), **plain))
+    ar = [F.ar_row(claim=F.claim_id(551), link=F.link_no(551), status="Payment Pending", current=223.65, aging=D(2026, 6, 1), svc=svc, patient=_name(551),
+                   cpt="99214", primary=BCP)]
+    _sent_beside_ema(s, lg, tmp_path, [clm837(F.claim_id(551), [("99214", "223.65", "20260302")], payer=("BLUE CROSS TEST", "BCT01"), who=_who(551))], rows, ar)
+    run(s, lg)
+    f = chases(s)[F.claim_id(551)]
+    steps = drawer(s, f)["steps"]
+    said = "Open the posting of Apr 14, 2026 on this claim in EMA first: it has no amount, no check number and no reason, so the insurer's answer may stand on it."
+    assert (steps[0] == said) is bare and any("Have ready" in x for x in steps), steps
     lg.close()
     s.close()
 
@@ -255,6 +278,59 @@ def test_a_claim_sent_again_must_reach_the_payer_by_its_first_filing_limit(store
     assert ("send it again at once as a new claim, with proof it was first sent on time" in action) is (today > 40), action
     f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone(), work_state="work_now", state_rule="open")
     assert today == 40 or says in (story.short_step(f, dd(today)) or ""), story.short_step(f, dd(today))
+
+
+USUAL = " (That limit is not confirmed for Anthem / BCBS: check it with them.)"
+
+
+@pytest.mark.parametrize("said,ends", [
+    ("Ask Testcare Health whether it has the claim. Send it by May 1, 2026, its first-filing limit.", "check it with them.)"),
+    ("Send the claim by May 1, 2026, its first-filing limit.", "check it with them.)"),
+    ("Look at the task in EMA first, then send it by May 1, 2026, its first-filing limit.", "check it with them.)"),
+    ("Ask Testcare Health for its answer.", None), ("", None), (None, None)])
+def test_only_a_step_that_names_a_filing_limit_says_it_is_not_confirmed(said, ends):
+    f = {"payer_group": "Testcare Health", "payer_name": "TESTCARE HEALTH", "payer_kind": "commercial", "signal": "NO_ANSWER"}
+    got = unanswered.usual_limit(f, said)
+    assert got == (f"{said} (That limit is not confirmed for Testcare Health: {ends}" if ends else said)
+    assert unanswered.usual_limit(f, got) == got            # (said once)
+    if ends:
+        # as the end of another sentence it keeps one full stop
+        assert story._otherwise(got, f) + "." == f"{said[0].lower()}{said[1:]} (That limit is not confirmed for Testcare Health: check it with them)."
+
+
+HUMANA_MA = {"payer_group": "Humana Medicare Advantage", "payer_kind": "medicare_advantage", "payer_name": "HUMANA TEST MEDICARE ADVANTAGE"}
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("payer,until,today,evidence,says", [
+    # a common limit used where the plan's own is not on file: ahead, near, passed
+    (ANT, 820, 40, {}, True), (ANT, 820, 85, {}, True), (ANT, 820, 120, {}, True),
+    # sent twice, and with an answer posted in EMA that nobody can read
+    (ANT, 820, 60, {"sends": [dd(5), dd(40)]}, True),
+    # a limit Humana's own manual gives
+    (HUMANA_MA, 700, 40, {}, False), (HUMANA_MA, 700, 360, {}, False), (HUMANA_MA, 700, 380, {}, False)])
+def test_a_filing_limit_nobody_confirmed_is_said_to_be_one(store, ledger, tmp_path, host, payer, until, today, evidence, says):
+    """29 Dec 2026: 137 claims named "its first-filing limit" as the insurer's own where only the usual one is known."""
+    never_answered(store, payer, until=until, evidence=evidence)
+    load(store, ledger, tmp_path, [ema_charge(F.link_no(1), cpt="99213", amount=210), later(posted=D.fromisoformat(dd(min(today, 60))))])
+    action = told(store, ledger, tmp_path, host, dd(today))["next_step"]["action"]
+    assert "first-filing limit" in action, action
+    assert action.count(USUAL) == int(says) and action.count("not confirmed") == int(says), action
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone(), work_state="work_now", state_rule="open")
+    row = story.short_step(f, dd(today)) or ""
+    assert ("first-filing limit" in row) is (USUAL in row) or not says, row
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_claim_dated_by_its_filing_limit_says_to_send_it_again(store, ledger, tmp_path, host):
+    """Sent past the usual 90 days to an insurer whose limit nobody knows, a claim is dated by the longest one. "If not, it must reach the
+    payer by Mar 2, 2027" left out what to do."""
+    never_answered(store, {"payer_group": "Testcare Health", "payer_kind": "other", "payer_name": "TESTCARE HEALTH"}, until=365,
+                   evidence={"sent": dd(160), "days_waiting": 104, "answer_due": dd(190)})
+    load(store, ledger, tmp_path, [ema_charge(F.link_no(1), cpt="99213", amount=210), later(posted=D.fromisoformat(dd(60)))])
+    action = told(store, ledger, tmp_path, host, dd(264))["next_step"]["action"]
+    assert (f", send it again now as a new claim: it must reach Testcare Health by {day(365)}, its first-filing limit. (That limit is not "
+            "confirmed for Testcare Health: check it with them.)") in action, action
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -325,7 +401,8 @@ def test_the_reason_that_says_something_is_read_out_of_several(store, ledger, tm
 
 # ------------------------------------------------------------------------------------- a refusal EMA holds no reason for: what to look for
 NEAR = {        # the refused code, what it went out with, the bill's other lines, an earlier surgery {code: days before}
-    "a visit beside a biopsy": ("99213", "25", ["11102"], {}, "the payment of 11102, done the same day", "dispute the denial with the visit note: 25 for 11102"),
+    "a visit beside a biopsy": ("99213", "25", ["11102"], {}, "the payment of 11102, done the same day",
+                                "if the visit note shows a problem of its own, beside 11102 (on this bill), dispute the denial with it. 25 was on the claim"),
     "a biopsy beside a shave": ("11102", None, ["11312"], {}, "the payment of 11312, done the same day",
                                 "if the note shows another lesion, site or specimen than the day's 11312"),
     "inside a flap's period": ("15275", None, [], {"14040": 21}, f"the follow-up period of the 14040 of {day(-21)} (90 days)", "compare the two notes, then"),
@@ -400,6 +477,14 @@ def test_a_claim_taken_back_for_no_coverage_goes_to_the_plan_that_covered_the_da
     assert action.startswith(f"Find the plan that covered the patient on {day(0)} and send it the claim now, with Humana's takeback of {day(60)} as the "
                              "reason it is late"), action
     assert ("No plan covered that day: bill the patient" if kind == "one line" else "Bill the patient $210.00 only if no plan covered that day.") in all_, all_
+    if kind != "one line":
+        # (29 Dec 2026: the red box and the state's words said to bill the patient, above a page that says to find that plan first)
+        st = state_of(store, today=dd(70))
+        assert st["rule"] == "bill_patient_denial" and not st["bills_patient"], st
+        assert "find the plan that covered" in st["state_basis"] and "bill the patient $210.00 only if none did" in st["state_basis"], st["state_basis"]
+        nx = out["next_step"]
+        assert [x for x in nx["steps"] if "next statement" in x] == [x for x in nx["steps"] if x.startswith("Only if no plan covered that day: ")] != [], nx["steps"]
+        assert nx["buttons"][0] == "mark_sent" and nx["ask_first"] == "plan" and nx["deadline"] is None, (nx["buttons"], nx["deadline"])
 
 
 @pytest.mark.parametrize("host", HOSTS)

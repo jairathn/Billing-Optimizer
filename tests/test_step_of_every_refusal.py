@@ -311,7 +311,7 @@ def test_the_covering_plan_gets_one_claim_for_the_whole_visit(store, ledger, tmp
     refused(store, "17000", "26", payer=MED, group="PR", signal="DENIED_NONCOVERED", beside=(ln("99213", 210, 0, [("PR", "26", 210)], svc=dd(0), lcn="2"),))
     _in_ema(store, ledger, tmp_path, "AETNA TEST")
     action, all_ = step(store, ledger, tmp_path, host)
-    assert action.startswith("Send Aetna one new claim for the whole visit of Mar 2, 2026 (17000, 99213)"), all_
+    assert action.startswith("Send Aetna one new claim for the whole visit of Mar 2, 2026, to reach it by May 31, 2026 (17000, 99213)"), all_
     assert "it proves the claim went out in time" in all_ and "Do not bill the patient" in all_ and "bill the patient, as" not in all_, all_
 
 
@@ -340,7 +340,8 @@ MORE = {
     "the patient has to answer the plan": (dict(code="99213", carc="227", rarc="N179", group="PR", signal="DENIED_MISSING_INFO", actionable="correct_and_resubmit"),
                                            ["Call the patient: Humana will not pay until they answer it"], [], ["corrected claim"]),
     "the first payer's answer asked for": (dict(code="99213", carc="252", rarc="MA04", signal="DENIED_MISSING_INFO", actionable="correct_and_resubmit"),
-                                           ["Send Humana the other insurer's EOB"], ["The patient has no other insurance", "not a corrected claim"], ["the visit note"]),
+                                           ["Find out which plan Humana holds as the one that pays first, then send Humana that plan's EOB", "no other plan is on file here"],
+                                           ["They had no other plan that day", "not a corrected claim"], ["the visit note", "Send Humana the other insurer's EOB"]),
     "a paper nobody names": (dict(code="99213", carc="226", rarc="N706", signal="DENIED_MISSING_INFO", actionable="correct_and_resubmit"),
                              ["Send Humana the visit note"], ["N706 does not say which paper", "other-insurance record"], []),
 }
@@ -617,7 +618,7 @@ def test_a_whole_claims_visit_that_carried_24_names_the_surgery_it_stands_agains
     whole(store, [("99212", "24", "97", ["M144"], 110)], "97", "M144")
     action, all_ = step(store, ledger, tmp_path)
     assert "14040 of Jan 31, 2026" in all_ and "99212 went out with 24" in all_, all_
-    assert "add 24" not in all_ and action.startswith("Dispute the denial by"), action
+    assert "add 24" not in all_ and action.startswith("If the visit note of Mar 2, 2026 shows a problem unrelated to the 14040") and "dispute the denial with it by" in action, action
 
 
 @pytest.mark.parametrize("host", HOSTS)

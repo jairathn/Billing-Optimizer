@@ -36,7 +36,35 @@ _INVALID, _REJECTED = re.compile(r"INVALID", re.I), re.compile(r"REJECT", re.I)
 
 
 # ------------------------------------------------------------------------------------------------ whom the claim went to
-def sent_to(payer_id: str | None, payer_name: str | None, id_votes: Mapping[str, Counter], place: str | None = None) -> tuple[str, str]:
+# how many answered claims sent under one payer name say which plan it is (most of them must be the plan the name itself stands for)
+NAME_MIN = 10
+
+
+def name_key(payer_id: str | None, payer_name: str | None) -> tuple[str, str]:
+    """One payer name under one payer id, whatever its case and spacing."""
+    return (payer_id or "").strip().upper(), " ".join(str(payer_name or "").split()).upper()
+
+
+def _by_its_name(payer_id: str | None, payer_name: str | None, name_votes: Mapping[tuple, Counter] | None, later: bool) -> tuple[str, str] | None:
+    """The plan most claims sent under this very payer name were answered as, where the name stands for that plan too: the same
+    kind of plan of the same company, or the company's Medicaid plan where the name says Medicaid. None where the two differ: a
+    company's Medicare Advantage plan often answers under the company's plain name, and a network's claims come back from many
+    administrators."""
+    said = (name_votes or {}).get(name_key(payer_id, payer_name)) or Counter()
+    if not payer_name or sum(said.values()) < NAME_MIN:
+        return None
+    from .detect import payer_company
+    own, (by, n) = codes.normalize_payer(payer_name), said.most_common(1)[0]
+    medicaid = codes.names_medicaid_plan(payer_name)
+    if 2 * n <= sum(said.values()) or (later and medicaid and by[1] != "medicaid"):
+        return None                         # (a Medicaid plan that pays second is that plan, whatever it answered as a first payer)
+    if by[1] != own[1] and not (medicaid and by[1] == "medicaid"):
+        return None
+    return by if codes.shared_group(own[0]) or payer_company(by[0]) == payer_company(own[0]) else None
+
+
+def sent_to(payer_id: str | None, payer_name: str | None, id_votes: Mapping[str, Counter], place: str | None = None,
+            name_votes: Mapping[tuple, Counter] | None = None) -> tuple[str, str]:
     """(payer group, kind) of the payer a claim file sent a claim to: the VA's network by its payer id; else what most claims
     sent under the payer id were answered as (id_votes), unless the claim file's own payer name says it went to another
     product of the company behind that id; else that name's group.
@@ -46,9 +74,18 @@ def sent_to(payer_id: str | None, payer_name: str | None, id_votes: Mapping[str,
     which plan it is wins over them: a state's Medicaid plan, a Medicare Advantage plan where the answers are not one's, the
     marketplace plan where they are not, and a Medicaid plan the claim went to as the second payer (the first payer is
     another plan; `place`: SBR01). The hand read of 24 Dec 2026: a claim sent to a Medicare Advantage plan was chased at the
-    company's marketplace plan, with that plan's portal and its 90 days."""
+    company's marketplace plan, with that plan's portal and its 90 days.
+
+    `name_votes`: the same count for each payer name written under the id ({name_key: answers}). Where the name and most answers to
+    claims sent under it agree on the plan (_by_its_name), this one went to that plan, before what the id says: 4,311 of the 4,417
+    claims sent to "United HealthCare of all states" were the commercial plans', and four more were shown as the Medicare Advantage
+    plan's, with a year to send them again where 90 days had passed (the read of 29 Dec 2026)."""
     if (payer_id or "").strip().upper() in codes.VA_PAYER_IDS:
         return codes.VA_GROUP
+    later = str(place or "").strip().upper() in ("S", "T")
+    by = _by_its_name(payer_id, payer_name, name_votes, later)
+    if by:
+        return first_by_its_claim(by, place)
     own = codes.normalize_payer(payer_name) if payer_name else None
     if own and own[1] == "medicaid" and codes.plan_state(None, payer_name):
         return own
@@ -62,7 +99,7 @@ def sent_to(payer_id: str | None, payer_name: str | None, id_votes: Mapping[str,
         named = None
         if own[1] != top[1] and (own[0] in codes.FIXED_KIND_GROUPS or own[1] == "medicare_advantage"):
             named = own
-        elif codes.names_medicaid_plan(payer_name) and str(place or "").strip().upper() in ("S", "T"):
+        elif codes.names_medicaid_plan(payer_name) and later:
             # (the company's Medicaid plan, the group its own remittances are read under: codes.payer_group_kind)
             named = codes.payer_group_kind(" ".join(re.sub(r"\bMEDI?CAID\b", " ", str(payer_name), flags=re.I).split()) or payer_name, "MC")
         if named:
@@ -116,15 +153,12 @@ def _day(iso: Any) -> str:
 
 def _payer(f: dict) -> str:
     """The payer as a biller knows it: its own name within a group of many payers (the supplements, the administrators, the
-    Medicaid plans of no state the rules know)."""
-    from . import story
-    grp = story._payer_words(f)
-    return (f.get("payer_name") or grp) if grp.endswith("(other)") else grp
+    Medicaid plans of no state the rules know: codes.payer_words)."""
+    return codes.item_payer(f)
 
 
 def _poss(name: Any) -> str:
-    n = str(name or "the payer")
-    return n + ("'" if n.endswith("s") else "'s")
+    return codes.whose(name)
 
 
 def sends_on_file(ev: dict) -> tuple[int, str | None, str | None]:
@@ -334,7 +368,22 @@ def ask_first(f: dict) -> tuple[str, list[str]] | None:
     return None
 
 
+def usual_limit(f: dict, said: str | None) -> str | None:
+    """A step that names a first-filing limit, with the word that nobody has confirmed it where the rule used is only the usual one for that
+    kind of payer or a plan's own that could not be checked (29 Dec 2026: 137 pages called it "its first-filing limit" and no more)."""
+    if not said or "first-filing limit" not in said or "limit is not confirmed for" in said:
+        return said
+    if codes.filing_rule(f.get("payer_group"), f.get("payer_kind"), **codes.rule_facts(f)).get("verified"):
+        return said
+    return f"{said} (That limit is not confirmed for {_payer(f)}: check it with them.)"
+
+
 def says(f: dict, filing: str | None, today: str) -> str | None:
+    """_says, with the word that a limit it names is not confirmed (usual_limit)."""
+    return usual_limit(f, _says(f, filing, today))
+
+
+def _says(f: dict, filing: str | None, today: str) -> str | None:
     """What to do about a claim no payer answered, never sent or rejected before the payer, in the words every page shows,
     from its own row; None where its evidence says no more than that no answer came. `filing`: the item's own date. What to
     do comes first and ends in twenty words at a colon, whoever the payer is: that is all a biller sees before opening the
@@ -470,8 +519,9 @@ def steps(f: dict, filing: str | None, today: str, facts: str | None = None) -> 
 
 def own_work(f: dict, filing: str | None, today: str) -> str | None:
     """says' sentence as the words after "otherwise" of a check that comes first (a billing note nobody has read), or None."""
-    said = says(with_limit(f, filing), filing, today)
-    return said[:1].lower() + said[1:].rstrip(".") if said else None
+    from .states import unstopped
+    said = unstopped(says(with_limit(f, filing), filing, today) or "")
+    return said[:1].lower() + said[1:] if said else None
 
 
 def who(f: dict) -> str:

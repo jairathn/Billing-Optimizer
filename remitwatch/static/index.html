@@ -379,7 +379,7 @@ async function findingsTable(v, container, base, opts={}){
       <select data-f="signal"><option value="">All signals</option>${sigs.map(x=>`<option ${f.signal===x?'selected':''}>${x}</option>`).join('')}</select>
       <select data-f="payer"><option value="">All payers</option>${payers.map(x=>`<option ${f.payer===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
       <select data-f="severity"><option value="">Any severity</option>${['high','medium','low'].map(x=>`<option ${f.severity===x?'selected':''}>${x}</option>`).join('')}</select>
-      <select data-f="actionable"><option value="">Any action</option>${['appeal','correct_and_resubmit','review','opt_out','renegotiate','raise_fee'].map(x=>`<option ${f.actionable===x?'selected':''}>${x}</option>`).join('')}</select>
+      <select data-f="actionable"><option value="">Any action</option>${['appeal','correct_and_resubmit','review','ask_second','opt_out','renegotiate','raise_fee'].map(x=>`<option ${f.actionable===x?'selected':''}>${x}</option>`).join('')}</select>
       <select data-f="deadline"><option value="">Any deadline</option><option value="valid" ${f.deadline==='valid'?'selected':''}>Still appealable</option><option value="due" ${f.deadline==='due'?'selected':''}>Due in 45 days</option><option value="expired" ${f.deadline==='expired'?'selected':''}>Date passed</option><option value="longer" ${f.deadline==='longer'?'selected':''}>Expired, a longer window may be open</option></select>
       <select data-f="handling"><option value="">Any EMA handling</option>${Object.keys(HANDLING).map(x=>`<option value="${x}" ${f.handling===x?'selected':''}>${HANDLING[x]}</option>`).join('')}</select>
       <input data-f="q" maxlength="200" placeholder="${showPhi()?'patient name, member ID, claim ID, code…':'claim ID, code, CARC…'}" value="${esc(f.q)}" ${showPhi()?'style="min-width:20rem"':''}>
@@ -649,7 +649,7 @@ async function openDetail(id, opts){
   // the verdict, the next step and the story, when they come: or, if they cannot be worked out, the item's What to do box
   told.then(x => { if(!panelShows(seq, id) || !d.contains(d.querySelector('#xpSlot'))) return; xpFill(f, r, x || {}, d, id, seq); });
   panelPrefetch(id);                           // the next items' answers, so Next opens at once
-  const what = `${plain}${f.payer_group ? ' · ' + f.payer_group : ''}${f.shortfall_cents ? ' · ' + money2(f.shortfall_cents) : ''}`;
+  const what = `${plain}${payerOf(f) ? ' · ' + payerOf(f) : ''}${f.shortfall_cents ? ' · ' + money2(f.shortfall_cents) : ''}`;
   const oc = d.querySelector('#openClaim'); if(oc) oc.onclick = e => { e.preventDefault(); openClaim(r.bill, id); };
   d.querySelectorAll('a.claim-link').forEach(a => a.onclick = e => { e.preventDefault(); openClaim(a.dataset.claim, id); });
   bindDrawerExtras(id, d);

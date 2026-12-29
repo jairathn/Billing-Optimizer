@@ -89,12 +89,26 @@ def test_a_payment_of_the_clinicians_claim_never_answers_the_surgery_centers(tmp
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_an_old_report_that_passed_its_day_gives_the_centers_claim_its_item_too(tmp_path, kind, monkeypatch):
+    """EMA's newest Production report ends on May 5, 36 days before June 10 and 17 after the answer to the center's claim was due: the
+    item stands under Can't check as with a recent report, and the claim is not counted a second time."""
+    s, lg = _world(tmp_path, kind, monkeypatch)
+    _both(s, lg, tmp_path, 703, end=D(2026, 5, 5))
+    run(s, lg)
+    f = chases(s)[_ids(703)[1]]
+    assert (f["work_state"], f["state_rule"], f["charge_cents"]) == ("cant_check", "cant_check_facility", 140000), f["state_basis"]
+    assert not unseen(s).get("cents"), unseen(s)
+    lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_while_the_report_is_old_the_centers_claim_is_counted_as_one_the_app_cannot_check(tmp_path, kind, monkeypatch):
-    """The same two claims, and EMA's newest Production report ends on May 5: on June 10 it is 36 days old, so the check
+    """The same two claims, and EMA's newest Production report ends on Apr 5, before the answer to the center's claim was due: the check
     lists nothing new. The center's claim is counted with its dollars among those the app cannot check yet; before, it was
     in no count at all."""
     s, lg = _world(tmp_path, kind, monkeypatch)
-    _both(s, lg, tmp_path, 702, end=D(2026, 5, 5))
+    _both(s, lg, tmp_path, 702, end=D(2026, 4, 5))
     run(s, lg)
     _mine, theirs = _ids(702)
     assert theirs not in chases(s)
@@ -104,6 +118,46 @@ def test_while_the_report_is_old_the_centers_claim_is_counted_as_one_the_app_can
     assert "production_stale" in listed, u
     lg.close()
     s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("whose", ["the center's", "the clinician's", "the clinician's, its number unknown"])
+def test_each_claims_page_names_the_other_one_by_its_owner(tmp_path, kind, monkeypatch, whose):
+    """The two claims have the same patient, day and code, so each page shows the other one apart. The page of the center's claim called
+    the clinician's claim "the surgery center's facility claim" too, and its payment the center's (29 Dec 2026)."""
+    from remitwatch import story
+    s, lg = _world(tmp_path, kind, monkeypatch)
+    _both(s, lg, tmp_path, 708, doctor_paid=whose == "the center's", center="open" if whose == "the center's" else "ema")
+    run(s, lg)
+    mine, theirs = _ids(708)
+    f = chases(s)[theirs if whose == "the center's" else mine]
+    if whose.endswith("unknown"):
+        s.conn.execute("UPDATE findings SET patient_control_number=NULL WHERE finding_id=?", (f["finding_id"],))
+        s.conn.commit()
+    got = story.explain(s.conn, f["finding_id"], ledger=lg if kind == "file" else None, today="2026-06-10")
+    got = got.get("explain") or got
+    (row,) = [r["text"] for r in got["story"]["rows"] if r["kind"] == "twin"]
+    said = " ".join([row, got["story"]["twin"]["note"], got["verdict"]["sentence"]])
+    if whose == "the center's":
+        assert row.startswith("The clinician's own claim for the same patient, date and code (13121 on Mar 2, 2026): charged $900.00, insurance paid "
+                              "$300.00") and "It is the clinician's claim, not this line" in row, row
+        assert "The payment on this day belongs to the clinician's own claim ($300.00), not this line" in got["verdict"]["sentence"], got["verdict"]["sentence"]
+        assert "facility's claim" not in said and "belongs to the surgery center" not in said, said
+    else:
+        assert row.startswith("The surgery center's facility claim for the same patient, date and code (13121 on Mar 2, 2026): charged "
+                              "$1,400.00, insurance paid $700.00") and "clinician" not in said, said
+    lg.close()
+    s.close()
+
+
+def test_a_second_claim_of_the_center_is_the_centers_too():
+    """Each claim's number says whose it is: the clinician's name stands only on a claim of theirs beside one of the center's."""
+    from remitwatch import story
+    mine, theirs = _ids(708)
+    other = dict(claim_id=theirs[:-3] + "018", svc="2026-03-02", cpt="13121", charges=140000, facility=None)
+    of = lambda pcn: dict(item=dict(patient_control_number=pcn), ema=dict(lines=[]))          # noqa: E731
+    assert story._twin_kind(of(theirs), other) == story._twin_kind(of(mine), other) == "facility"
+    assert story._twin_kind(of(theirs), dict(other, claim_id=mine)) == "clinician"
 
 
 @pytest.mark.parametrize("kind", KINDS)

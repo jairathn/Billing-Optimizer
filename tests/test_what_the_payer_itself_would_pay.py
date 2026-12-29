@@ -142,6 +142,26 @@ def test_a_refusal_ema_shows_is_priced_by_what_the_payer_allowed_on_the_same_cla
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("code, beside, allowed, worth, why", [
+    ("11442", "13152", 540, 4500, "the day's repair is worth more and was paid: the second procedure's half"),
+    ("11442", "17000", 27, 9000, "the day's other procedure is worth less: this one is the first"),
+    ("99213", "13152", 540, 9000, "a visit is never cut as a later procedure"),
+])
+def test_that_price_is_a_later_procedures_beside_a_dearer_one_paid(tmp_path, kind, ema_env, code, beside, allowed, worth, why):  # noqa: F811
+    """No usual price for the refused $100.00. On its claim the payer allowed 90 percent of the other procedure's charge and paid it: the
+    price alone is $90.00, and beside a dearer procedure of the day the payer pays half of it (an excision stood in Work now at its whole
+    price beside a repair paid in full, 29 Dec 2026)."""
+    on = SVC + dt.timedelta(days=30)
+    kw = dict(patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending", payer=P["commercial"])
+    billed = round(allowed / 0.9)
+    rows = [charge(LINK, cpt=code, amount=100, **kw), adj(LINK, "CO-16", 100, cpt=code, posted=on, **kw),
+            charge(LINK, cpt=beside, amount=billed, allowed=allowed, **kw), pay(LINK, "PAPER-1", allowed, cpt=beside, posted=on, allowed=allowed, **kw),
+            adj(LINK, "CO-45", billed - allowed, cpt=beside, posted=on, contractual=True, allowed=allowed, **kw)]
+    got = ema_items(tmp_path, kind, rows)
+    assert [(i["expected_cents"], i["shortfall_cents"]) for i in got] == [(worth, worth)], (why, [i["evidence"] for i in got])
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("reason,short", [("CO-186", 7800), ("CO-16", 11800)])
 def test_a_visit_ema_shows_paid_at_a_lower_level_is_short_of_the_rest_alone(tmp_path, kind, ema_env, reason, short):  # noqa: F811
     """The payer pays 99215 $118.00. It paid $40.00 at a lower level and posted the rest of the $200.00 charge under CO-186 a day later:

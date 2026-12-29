@@ -667,13 +667,14 @@ def _row(it: dict) -> dict:
     flags: its red boxes' labels; likelihood: its chance in the pages' words (remitwatch.flags)."""
     from . import flags
     from .insights import SHORT_LABELS
-    out = {"id": it.get("finding_id"), "type": it.get("signal"), "type_words": SHORT_LABELS.get(it.get("signal")),
+    out = {"id": it.get("finding_id"), "type": it.get("signal"), "type_words": (it.get("said") or {}).get("short") or SHORT_LABELS.get(it.get("signal")),
            "category": it.get("category"), "payer": it.get("payer_group"), "code": it.get("procedure_code"),
            "dollars": _dollars(it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")),
            "state": "owner_line" if it.get("work_state") == "work_now" and it.get("signal") in _owner_signals() else it.get("work_state"),
            "service": it.get("service_family"), **day_fields(it),
            "flags": [flags.LABELS[k] for k in flags.keys_of(it)], "likelihood": flags.likelihood(it)["words"],
-           **{k: v for k, v in (("clinician", it.get("rendering_provider_name")), ("office", it.get("location"))) if v}}
+           # (payer_name: the company, where "payer" is our own label for many of them; the filter still takes "payer")
+           **{k: v for k, v in (("payer_name", it.get("payer_said")), ("clinician", it.get("rendering_provider_name")), ("office", it.get("location"))) if v}}
     if it.get("window_cents") is not None:
         n = int(it.get("window_lines") or 0)
         out["in_range"] = f"{n:,} line{'s' if n != 1 else ''} in range, of a review worth {_money_words(it.get('shortfall_cents'))} in all"
@@ -1286,7 +1287,7 @@ def _full_list(flt: Any) -> dict:
         """The owner's open questions are in no biller's list, so never "Work now"."""
         mine = it.get("work_state") == "work_now" and it.get("signal") in owners
         return LIST_TITLES["owner_line"] if mine else STATE_LABELS.get(it.get("work_state"), it.get("work_state"))
-    rows = [[SHORT_LABELS.get(it.get("signal"), it.get("signal")), SWING_CATEGORY_LABELS.get(it.get("category"), it.get("category")),
+    rows = [[(it.get("said") or {}).get("short") or SHORT_LABELS.get(it.get("signal"), it.get("signal")), SWING_CATEGORY_LABELS.get(it.get("category"), it.get("category")),
              it.get("payer_group"), it.get("procedure_code"), services.get(it.get("service_family") or "unlabeled"),
              ", ".join(x["label"] for x in it.get("flags") or []), _dollars(amount(it)), state(it), *act_and_last(it, today),
              str(it.get("service_date") or "")[:10], it.get("patient_control_number")]

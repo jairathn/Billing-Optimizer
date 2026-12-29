@@ -180,7 +180,8 @@ person's Started and their note), and `unposted_bonus`, a payer's bonus
 check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
 out, never money to post, all counted in meta ema:unposted; the unseen claims are
 counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
-remittances stop before its due day is counted unseen too,
+remittances stop before its due day, and whose answer EMA's Production report does not show either (it ends before that day, or
+holds no such claim), is counted unseen too,
 but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
 payer's remittances never empties the list in silence. Detection hands the check the ids it retired, and the decision
 log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
@@ -384,6 +385,30 @@ rules act on (a call read where there was none, holding the item) is a person's 
 reproduce it, write an invented note of the same shape in a test with a stand-in client (tests/test_note_reader.py):
 never the real note's words, which are patient data.
 
+**A list says one thing to do and the item's page another.** Since Dec 29, 2026 the lists, the export and Ask say the page's own
+first line, which the analysis writes down as its last step (`detect.Detector._page_steps`, column `findings.page_step`, with the
+day it holds to in `page_step_to`). If that step fails, the run goes on, "page_steps" stands in the run's warnings and in meta
+`ema:wiring` (`errors`), and the lists fall back to the usual step for that kind of problem until the next analysis. An item whose page
+cannot be put together is counted there too, and only that item falls back. The serverless site writes no such line: it always
+shows the usual step. To see the line of one item: `SELECT page_step, page_step_to FROM findings WHERE finding_id = '<id>'` on a copy.
+
+**Many items moved to "Can't be checked" and say "A newer EMA report is needed".** They were on the list only because no
+answer had come back, and EMA's reports end before the day that answer was due (the rule `cant_check_files_end`,
+remitwatch/silence.py). To do: load EMA's newest A/R and Production reports. The next analysis closes each one or puts it
+back on the list. If they stay after that, the reports loaded do not cover those visits: the Production report has to
+cover their dates of service, or every posting since the last one (docs/OPERATIONS.md, "When nothing came back").
+
+**A claim nobody answered left the list, and no remittance came.** EMA closed the visit after the claim went to its second payer. The
+item's state rule says how: `staff_writeoff` (a person wrote the visit off, on the owner's list of staff write-offs) or
+`second_closed_in_ema` (a contractual posting left nothing open). Its proof row names the day. If the claim is to be chased after
+all, set the item back to do: a person's mark is never overruled.
+
+**A payment to post left the list, or its page changed, though no new Production report was loaded.** While that report is more
+than 14 days old, the payments listed before are judged again as of the day it ends (`detect.Detector.run_ema_unposted`, step
+`unposted_on_the_reports_day` in meta `ema:wiring`). One whose claims now explain what EMA lacks leaves as `unposted_explained`:
+the insurer reported more than its check, EMA holds what its newest answer pays, or a person took the overpaid part out. The
+others keep their amounts and get the newest words. Nothing new is listed until a newer report is loaded.
+
 **A feed is stale.** STALE_FEED (no new 835 file for more than ten days) and EMA_STALE (a report more than eight days old)
 alerts, and the pages say in dollars what cannot be checked. To do: the weekly EMA routine (docs/OPERATIONS.md), the
 TriZetto download, the Dropbox folder.
@@ -446,7 +471,8 @@ usual price: version 7); a service EMA wrote off by itself where the payer's all
 EMA posted it in (the patient seemed to owe the difference: version 8); a claim sent on time that no payer answered
 counted for as long as it can go again with proof of its first send (it was past its window before: version 9); and an
 insurer's own part of a credit as a line of its own (held: the insurer has to ask for it) and Medicaid's credits due within
-60 days, as Medicare's are (version 10: no money to get back is in either). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
+60 days, as Medicare's are (version 10: no money to get back is in either); and a line whose answer was due after EMA's
+reports end counted as held by its item, until a newer report shows whether it came (version 11). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
 the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 

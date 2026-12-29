@@ -155,19 +155,20 @@ def test_a_payers_shorter_second_level_is_the_lists_day_too(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("payer, page, window", [
-    (AETNA, "2026-05-31", "2026-11-22"),            # a corrected claim: the usual 90 days from the visit
-    (MEDICARE, "2026-08-09", "2026-09-28"),         # refused the same way both times: the appeal counts from the first answer
-    (PLAN, "2026-07-05", "2027-03-02")], ids=["Aetna", "Medicare", "a Medicaid plan"])
-def test_an_answer_to_the_practices_own_request_is_due_by_its_own_steps_day(tmp_path, kind, payer, page, window):
+@pytest.mark.parametrize("payer, mods, page, window", [
+    (AETNA, "", "2026-05-31", "2026-11-22"),        # a corrected claim: the usual 90 days from the visit
+    (AETNA, "25", "2026-10-03", "2026-11-22"),      # the modifier was on it both times: a dispute, counted from the first answer
+    (MEDICARE, "25", "2026-08-09", "2026-09-28"),   # refused the same way both times: the appeal counts from the first answer
+    (PLAN, "25", "2026-07-05", "2027-03-02")], ids=["Aetna", "Aetna with the modifier on it", "Medicare", "a Medicaid plan"])
+def test_an_answer_to_the_practices_own_request_is_due_by_its_own_steps_day(tmp_path, kind, payer, mods, page, window):
     """25 Dec 2026: six pages named the last day of the payer's window beside a step whose own day came 3 to 49 days earlier."""
     w = World(tmp_path, kind)
     cas = "CAS*CO*16*260.00~LQ*HE*N822~"
-    _refused(w, payer, cas, mods="25")
+    _refused(w, payer, cas, mods=mods)
     w.run(today=after(20))
     fid = _item(w)["finding_id"]
     actions.apply(w.store.conn, {"kind": "status", "finding_id": fid, "status": "appealed", "actor": "Biller", "at": after(21) + "T15:00:00"})
-    again = clm(VISIT, "1", "260.00", "0.00", sv("99215", "260.00", "0.00", 1, cas, DOS, mods="25"), who=who(900), payer_ctl="UH900B", dos=DOS)
+    again = clm(VISIT, "1", "260.00", "0.00", sv("99215", "260.00", "0.00", 1, cas, DOS, mods=mods), who=who(900), payer_ctl="UH900B", dos=DOS)
     w.remit([again.replace("*0.00*12*", f"*0.00*{payer[1]}*", 1)], after(50).replace("-", ""), **payer[0])
     w.run(run_id="r2", today=after(52))
     f = _item(w)
@@ -175,6 +176,8 @@ def test_an_answer_to_the_practices_own_request_is_due_by_its_own_steps_day(tmp_
     st = states.state_of(w.store.conn, dict(f), today=after(52))
     got = story.next_step(w.store.conn, fid, today=after(52))
     assert (st["answer_window"]["date"], got["deadline"]) == (window, page), (st["answer_window"], got)
+    if payer is AETNA:
+        assert ("dispute the denial with the note by Oct 3, 2026" in got["action"]) == bool(mods), got["action"]
     w.store.close()
 
 

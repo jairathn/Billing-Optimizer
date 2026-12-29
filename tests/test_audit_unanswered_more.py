@@ -8,6 +8,10 @@ Invented data only: made-up claim ids (ZZ00T...), payers and amounts (tests/test
 detection runs on, tests/ema_fixtures.py and tests/test_ema_wiring.py's). Every rule test runs on the server's file store,
 the compact store of the serverless host and that store's image opened again; the last part runs the real detection
 first and checks that the audit and detection agree on the same money.
+
+In several of those worlds EMA's reports on the claim end in January or March 2026, before its answer was due. Since 29 Dec 2026 such a
+claim waits under "Can't be checked" for a newer report (remitwatch.silence) instead of standing on Work now: the item, its dates and the
+audit's line it holds are the same, so those cases say cant_check.
 """
 from __future__ import annotations
 
@@ -1379,7 +1383,7 @@ def _rejected_then_sent(w: World, second: str | None) -> int:
 
 
 @pytest.mark.parametrize("second,signal,state,want", [
-    ("20260201", "NO_ANSWER", "work_now", ("listed", "2028-04-05")),
+    ("20260201", "NO_ANSWER", "cant_check", ("listed", "2028-04-05")),
     (None, "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05"))])
 def test_side_by_side_NA2_a_rejection_older_than_the_claims_newest_send_does_not_date_its_line(w, second, signal, state, want):
     """The claim EMA called Rejected in January (_rejected_then_sent). Detection reads a claim's status only where it is
@@ -1410,7 +1414,7 @@ def test_side_by_side_NA2_a_claim_sent_again_after_its_rejection_waits_with_dete
 
 
 @pytest.mark.parametrize("ar_as_of,signal,state,want", [
-    (D(2026, 1, 25), "NO_ANSWER", "work_now", ("listed", "2028-04-05")),
+    (D(2026, 1, 25), "NO_ANSWER", "cant_check", ("listed", "2028-04-05")),
     (D(2026, 6, 5), "NOT_SENT", "expired", ("past_window", "2026-04-05"))])
 def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as_detection_lists_the_claim(
         w, ar_as_of, signal, state, want):
@@ -1449,8 +1453,8 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
 
 @pytest.mark.parametrize("c2_submitted,c2_837,signal,state,want", [
     (None, None, "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05")),
-    ("2026-03-10", None, "NO_ANSWER", "work_now", ("listed", "2028-04-09")),
-    (None, "20260312", "NO_ANSWER", "work_now", ("listed", "2028-04-11"))])
+    ("2026-03-10", None, "NO_ANSWER", "cant_check", ("listed", "2028-04-09")),
+    (None, "20260312", "NO_ANSWER", "cant_check", ("listed", "2028-04-11"))])
 def test_side_by_side_NA2_a_print_batch_of_a_newer_submission_beside_an_older_send_dates_the_line_as_their_path_does(
         w, c2_submitted, c2_837, signal, state, want):
     """Anthem bill ZZ00T0398 (99213 $150, service Jan 5, 2026, charged Jan 6): C001 went out on Jan 8 (its 837, and the
@@ -1545,7 +1549,7 @@ def test_side_by_side_NA2_a_rejection_older_than_the_claims_own_submission_date_
     ln = line(o, "ZZ00T0394|2026-01-05|99213")
     assert (ln["deadline"], ln["cents"], ln["finding_id"]) == ("2028-04-05", 8000, it[0]["finding_id"]), ln
     if export_says:
-        assert (it[0]["signal"], it[0]["work_state"], ln["list"]) == ("NO_ANSWER", "work_now", "listed"), (it, ln)
+        assert (it[0]["signal"], it[0]["work_state"], ln["list"]) == ("NO_ANSWER", "cant_check", "listed"), (it, ln)
     else:
         # listed once P1's report check reads the claim's own submission date; a gap naming its item until then
         assert ln["list"] in ("gap", "listed"), ln
@@ -1595,7 +1599,7 @@ def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_
 
 @pytest.mark.parametrize("export_says,signal,state,want", [
     ("Rejected", "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05")),
-    ("Submitted", "NO_ANSWER", "work_now", ("listed", "2028-04-05"))])
+    ("Submitted", "NO_ANSWER", "cant_check", ("listed", "2028-04-05"))])
 def test_side_by_side_NA2_the_exports_own_status_after_their_submission_date_dates_the_line_as_their_path_does(
         w, export_says, signal, state, want):
     """Anthem claim ZZ00T0399C001 (99213 $150, service Jan 5, 2026, charged Jan 6) went out on Jan 8 (its 837). Production

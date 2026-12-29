@@ -353,7 +353,7 @@ def test_r1_5_the_next_payers_patient_share_caps_the_bill(sstore):
     n = story.next_step(sstore.conn, "F1", today=TODAY2)
     assert n["action"].startswith("Bill the patient $120.00:") and n["expected_cents"] == 12000, (n["action"], n["expected_cents"])
     first = n["steps"][0]
-    assert first == ("Before billing: Medicare Supplement carriers answered after it: it took $30.00 off as contractual (CO-45), which is "
+    assert first == ("Before billing: TESTCARE SUPPLEMENT answered after it: it took $30.00 off as contractual (CO-45), which is "
                      "not the patient's to pay, and put $120.00 on the patient (PR-1): bill no more than that."), first
 
 
@@ -366,7 +366,7 @@ def test_r1_5_a_next_payer_that_put_nothing_on_the_patient_settles_it(sstore):
     st = _state(sstore)
     assert (st["work_state"], st["rule"]) == ("done", "next_payer_contractual"), st["state_basis"]
     n = story.next_step(sstore.conn, "F1", today=TODAY2)
-    assert n["action"].startswith("Nothing to do: Medicare Supplement carriers answered after it") and "(CO-45, $150.00)" in n["action"], n["action"]
+    assert n["action"].startswith("Nothing to do: TESTCARE SUPPLEMENT answered after it") and "(CO-45, $150.00)" in n["action"], n["action"]
     assert "billed_patient" not in n["buttons"], n["buttons"]
 
 
@@ -377,7 +377,7 @@ def test_r1_5_a_next_payer_that_paid_and_put_nothing_on_the_patient_is_said_plai
     _supplement_answer(sstore, co=50, pr=0, allowed=100, paid=100)
     n = story.next_step(sstore.conn, "F1", today=TODAY2)
     first = n["steps"][0]
-    assert first == ("Before billing: Medicare Supplement carriers answered after it: it paid $100.00, took $50.00 off as contractual "
+    assert first == ("Before billing: TESTCARE SUPPLEMENT answered after it: it paid $100.00, took $50.00 off as contractual "
                      "(CO-45), which is not the patient's to pay, and put nothing on the patient. If its answer settled the service, "
                      "do not bill: press Done."), first
 

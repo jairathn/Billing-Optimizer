@@ -42,6 +42,9 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from . import silence
+from .codes import item_payer, whose
+
 # ------------------------------------------------------------------------------------------------ the owner's floor (C)
 FLOOR_KEY = "policy:nothing_at_stake_floor"
 FLOOR_DEFAULT_CENTS = 0             # the owner's decision (2 Dec 2026): no dollar floor; the owner may set one on the policy page
@@ -2189,7 +2192,7 @@ def _filed_late(fx, j, today, put, res, past_all):
     if not (first_837 <= dos or (first_837 <= limit and first_835 and first_835 <= dos
                                  and not any(d < first for d, _p, _r in answers))):
         return None             # an earlier send could lie before the 837s on file: nothing is proven
-    grp = f.get("payer_group") or "The payer"
+    grp = item_payer(f, "The payer")
     what = f"{code} of {_day(dos)}" if code else f"the claim of {_day(dos)}"
     sub = tp.get("submitted")
     rows = [{"source": "837", "kind": "proof", "date": first, "text": f"First claim sent on {_day(first)} to {payer or 'a payer'}"},
@@ -2269,7 +2272,7 @@ def _filed_late_by_charge(fx, j, tp, put, res):
     seen = [d for d in [entered, tp.get("received"), tp.get("submitted")] + list(j.get("sends_all") or []) if d]
     if min(seen) <= limit:
         return None             # entered, sent, received or submitted inside the limit: the CO-29 may be wrong
-    grp = f.get("payer_group") or "The payer"
+    grp = item_payer(f, "The payer")
     codes = ", ".join(sorted(charged))
     denied = f.get("payment_date") or min((str(ln.get("denial_first_posted") or "")[:10] for ln in (fx.get("ema") or {}).get("lines") or []
                                            if ln.get("denial_first_posted")), default=None)
@@ -2298,7 +2301,7 @@ def _auth_window_closed(fx, j, today, put, res, past_all):
     f = fx["item"]
     lw = res.get("last_window") or {}
     closed = lw.get("date")
-    grp = f.get("payer_group") or "The payer"
+    grp = item_payer(f, "The payer")
     first = (a.get("dates") or [None])[0]
     rule_words = lw.get("basis") or "the payer's rule"
     rows = [{"source": "837", "kind": "proof", "date": first,
@@ -2337,7 +2340,7 @@ def _needs_authorization(fx, j):
     f = fx["item"]
     how = ("no claim sent for this bill is on file" if not a.get("sends") else
            "no claim sent for this bill carries an authorization number")
-    text = (f"EMA shows {f.get('payer_group') or 'the payer'} denied it for authorization (CO-{f.get('carc')}), no remittance is on "
+    text = (f"EMA shows {item_payer(f)} denied it for authorization (CO-{f.get('carc')}), no remittance is on "
             f"file, and {how}: whether an authorization existed cannot be checked here. Find the authorization (or confirm none was "
             "needed) and the EOB before any appeal")
     return ("authorization_not_on_file", text)
@@ -2354,7 +2357,7 @@ def _needs_notes(fx, j):
     text = (f"Can't check here: {', '.join(t.get('codes') or []) or 'the same codes'} at the same charges were billed {t.get('days')} "
             f"day(s) earlier for this patient and paid ({_usd(t.get('paid_cents'))}): either one visit entered twice, or a visit "
             f"inside the global period of a procedure billed that first day. The visit notes of both days decide; read them "
-            f"before any appeal to {f.get('payer_group') or 'the payer'}")
+            f"before any appeal to {item_payer(f)}")
     return ("twin_visit_needs_notes", text)
 
 
@@ -2368,7 +2371,7 @@ def _needs_level_record(fx, j):
     carc = str(f.get("carc") or "")
     if f.get("signal") != "EMA_DENIED" or carc not in LEVEL_REASONS:
         return None
-    text = (f"Can't check here: EMA shows {f.get('payer_group') or 'the payer'} denied {f.get('procedure_code') or 'the service'} as "
+    text = (f"Can't check here: EMA shows {item_payer(f)} denied {f.get('procedure_code') or 'the service'} as "
             f"not supported by the record (CO-{carc}), and no remittance is on file. The payer's EOB (its remark codes) and the "
             "visit note decide whether to appeal; get both first")
     return ("level_needs_record", text)
@@ -2421,7 +2424,7 @@ def _ready_for_posting(fx, j, today, put, res, past_all):
     from .ema_checks import _lag
     lag = _lag((fx.get("ctx") or {}).get("posting_lag") or {}, f.get("payer_group"))
     follow = _add(since, lag)
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     # the payer answered, but its answer is not on file: the item's amount is the payer's rate for the claim, not what it paid
     # or denied (the judges' read of 11 Dec 2026), and where its claims never get an ERA, only EMA's posting can show it
     gap = _ev(f).get("payer_no_era")
@@ -2437,8 +2440,10 @@ def _ready_for_posting(fx, j, today, put, res, past_all):
                    f"answered, but {unsure}. It waits for EMA's posting (usually within {lag} days); check on {_day(follow)} if it is "
                    "not posted", rows, follow=follow)
     res["appeal_block"] = "post"
-    return put("work_now", "ready_for_posting", f"EMA has held {grp}'s remittance Ready for Posting since {_day(since)}, longer than "
-               f"EMA usually takes ({lag} days): post it in EMA; the posting or the 835 closes the item. Until then {unsure}", rows)
+    got = put("work_now", "ready_for_posting", f"EMA has held {grp}'s remittance Ready for Posting since {_day(since)}, longer than "
+              f"EMA usually takes ({lag} days): post it in EMA; the posting or the 835 closes the item. Until then {unsure}", rows)
+    return silence.mark(got, "ready_for_posting", follow,
+                        f"EMA held {grp}'s remittance Ready for Posting on {_day(since)}, and usually posts one within {lag} days", silence.POSTING)
 
 
 def cent_a_unit(fx: dict) -> int | None:
@@ -2475,7 +2480,7 @@ def _nothing_at_stake(fx, j, today, put, res, past_all):
     if sig in OWN_MONEY:
         return None
     code = f.get("procedure_code") or "the line"
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     short = f.get("shortfall_cents")
     if cat == "downcoding" and short is not None and int(short) <= 0:
         text = (f"Nothing at stake: {grp}'s answer of {code} leaves nothing short of what it is due (the patient's share or "
@@ -2510,7 +2515,7 @@ def _nothing_at_stake(fx, j, today, put, res, past_all):
 
 def ready_step(f: dict, fx: dict, st: dict):
     """The story's next step for EMA's Ready for Posting held past its usual lag (C25)."""
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     action = (f"Post {grp}'s remittance in EMA: EMA shows it Ready for Posting and has not posted it. Until it is posted, whether "
               f"{grp} paid or denied the claim, and the amount, are not confirmed.")
     steps = ["Open the claim in EMA and post the remittance that is waiting: payment, adjustments and patient share as the EOB shows.",
@@ -2527,7 +2532,7 @@ def _gap_step(f: dict) -> str | None:
     pid = _ev(f).get("payer_no_era")
     if not pid:
         return None
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     return (f"{grp}'s 835s do not reach RemitWatch (almost none of its claims sent under payer id {pid} get one): ask TriZetto to "
             "enroll its ERAs, so its answers come here and close items by themselves.")
 
@@ -2535,7 +2540,7 @@ def _gap_step(f: dict) -> str | None:
 def ready_wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
     """The story's step while EMA's Ready for Posting waits for its usual posting lag (C25): the payer answered, its answer is
     not on file, so the amount is not confirmed; nothing to work unless the posting shows a denial or a short payment."""
-    grp = f.get("payer_group") or "the payer"
+    grp = item_payer(f)
     follow = st.get("follow_up_on")
     steps = [f"Work it only if the posting shows a denial or a short payment: EMA's posting of {_poss_(grp)} remittance, or its 835, "
              "closes this item."]
@@ -2548,7 +2553,7 @@ def ready_wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
 
 
 def _poss_(name: str) -> str:
-    return name + ("'" if name.endswith("s") else "'s")
+    return whose(name)
 
 
 def postop_step(f: dict) -> str | None:

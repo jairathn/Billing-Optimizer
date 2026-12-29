@@ -325,13 +325,13 @@ def test_one_rule_for_several_codes_of_a_claim_is_told_once():
     blocks = rp.researched_blocks(f, blocks=[rp.block_for(f, c, "2026-03-02", pairs=pairs) for c in ("99213", "11102", "88305")])
     assert [b["code"] for b in blocks] == ["99213", "11102", "88305"] and len({b["what_to_show"] for b in blocks}) == 1
     got = rp.checklist(f, blocks=blocks)
-    assert len(got) == 1 and got[0].startswith("What the note or claim must show for Medicaid (other) to pay 99213, 11102 and 88305")
+    assert len(got) == 1 and got[0].startswith("What the note or claim must show for the Medicaid plan to pay 99213, 11102 and 88305")
     inp = rp.review_input(f, blocks=blocks)
     assert [(r["code"], r["codes"]) for r in inp] == [("99213, 11102 and 88305", ["99213", "11102", "88305"])]
     nxt = {"action": "Send a corrected claim.", "steps": ["Fix the claim."], "buttons": [], "route": "corrected"}
     out = story._with_payer_rule(nxt, blocks, f, {"work_state": "work_now"})
     rule_steps = [s for s in out["steps"] if "needs to pay" in s]
-    assert len(rule_steps) == 1 and rule_steps[0].startswith("What Medicaid (other) needs to pay 99213, 11102 and 88305")
+    assert len(rule_steps) == 1 and rule_steps[0].startswith("What the Medicaid plan needs to pay 99213, 11102 and 88305")
     assert out["steps"][-1] == "Fix the claim." and out["payer_rule"] == "claim"
     # Optum's 77600 of 2025 (the VA referral) and its 2026 rule are two rules: two lines
     two = rp.checklist(_whole_claim("Optum (UHC)", ["77600"], "2025-09-02")) + rp.checklist(_whole_claim("Optum (UHC)", ["77600"]))

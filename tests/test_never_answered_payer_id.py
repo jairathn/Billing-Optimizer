@@ -70,7 +70,8 @@ def test_a_claim_under_the_payer_id_that_never_answered_is_sent_under_the_one_th
     nxt = story.next_step(s.conn, f["finding_id"], today=TODAY)
     assert nxt["action"] == ("Send it again now as a new claim to Humana under payer ID HUX02, not HUX01: this patient's claim of Feb 23, "
                              "2026 went under payer ID HUX01 with no answer, and Humana paid it on May 1, 2026 after it went under HUX02 on "
-                             "Apr 10, 2026. It must reach Humana by May 31, 2026, its first-filing limit."), nxt["action"]
+                             "Apr 10, 2026. It must reach Humana by May 31, 2026, its first-filing limit."
+                             " (That limit is not confirmed for Humana: check it with them.)"), nxt["action"]
     assert any("Change the payer on the patient's insurance in EMA to payer ID HUX02" in x for x in nxt["steps"]), nxt["steps"]
     assert nxt["expected_cents"] == f["shortfall_cents"]
     s.close()

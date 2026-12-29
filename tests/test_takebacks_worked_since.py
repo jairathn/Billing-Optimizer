@@ -55,6 +55,13 @@ def taken_back(s, ledger, tmp_path, who=KY, note: str | None = None, seen: dt.da
          ar_rows=[other_row(seen)] + ([line(seen, note)] if note or action else []))
 
 
+def newer(s, ledger, tmp_path, day: dt.date, note: str, who=KY) -> None:  # noqa: F811
+    """EMA's next reports, of `day`, with the line still Payment Pending and the same note: "nothing came by the follow-up day" is a fact
+    only on reports that run to that day (29 Dec 2026, remitwatch.silence). Until they are loaded nobody can tell."""
+    load(s, ledger, tmp_path, [later(link=80, posted=day)], ar_rows=[other_row(day), F.ar_row(
+        claim=PCN, link=F.link_no(1), svc=D(2026, 3, 2), cpt="99213", status="Payment Pending", current=80.00, aging=day, note=note, primary=who[1])])
+
+
 def on(s, today: str) -> dict:
     """The bill's one item as an analysis on `today` leaves it."""
     Detector(s, run_id=f"r{today}", today=today).run()
@@ -70,12 +77,15 @@ def state(r: dict) -> tuple:
 def test_a_billing_note_that_the_claim_was_resubmitted_holds_it(store, ledger, tmp_path):  # noqa: F811
     """The note says the claim went again on Sep 1: it waits, comes back as a follow-up, and is lost only after the claim's own
     limit. Before, "find out why, then send a corrected or new claim" on every one of these days."""
-    taken_back(store, ledger, tmp_path, note="Test note: resubmitted fixture claim 9/1/26")
+    note = "Test note: resubmitted fixture claim 9/1/26"
+    taken_back(store, ledger, tmp_path, note=note)
     r = on(store, "2026-09-08")
     assert state(r) == ("waiting", "work_waiting", "2026-10-23"), r["state_basis"]
     said = story.explain(store.conn, r["finding_id"], ledger=None, today="2026-09-08")["next_step"]
     assert said["action"].startswith("Wait for Medicaid KY's answer to the resubmitted claim (sent Sep 1, 2026)")
     assert "before Mar 2, 2027" in " ".join(said["steps"]) and "May 20" not in " ".join(said["steps"]), said["steps"]
+    assert state(on(store, "2026-12-20"))[:2] == ("cant_check", "cant_check_files_end")       # EMA's reports end on Sep 7
+    newer(store, ledger, tmp_path, D(2026, 12, 18), note)
     assert state(on(store, "2026-12-20"))[:2] == ("work_now", "follow_up_due")
     assert on(store, "2027-03-03")["work_state"] == "expired"
 
@@ -83,10 +93,13 @@ def test_a_billing_note_that_the_claim_was_resubmitted_holds_it(store, ledger, t
 def test_a_dispute_is_followed_up_inside_its_own_window(store, ledger, tmp_path):  # noqa: F811
     """Appealed on May 1, inside the 30 days: it waits for that answer and is due again before the window to dispute closes,
     where a claim sent again would have until next March."""
-    taken_back(store, ledger, tmp_path, note="Test note: appealed fixture claim 5/1/26", seen=D(2026, 5, 4))
+    note = "Test note: appealed fixture claim 5/1/26"
+    taken_back(store, ledger, tmp_path, note=note, seen=D(2026, 5, 4))
     r = on(store, "2026-05-05")
     assert r["work_state"] == "waiting" and r["state_rule"] == "work_waiting", r["state_basis"]
     assert "2026-05-05" < r["follow_up_on"] <= DISPUTE, r["follow_up_on"]
+    assert state(on(store, "2026-07-01"))[:2] == ("cant_check", "cant_check_files_end")       # EMA's reports end on May 4
+    newer(store, ledger, tmp_path, D(2026, 6, 29), note)
     assert on(store, "2026-07-01")["work_state"] == "work_now"
 
 
@@ -157,6 +170,8 @@ def test_a_call_about_a_claim_approved_again_is_followed_up_and_never_lost_to_an
     approved_again(store, ledger, tmp_path, note=f"{CALLED} 9/1/26")
     r = on(store, "2026-09-08")
     assert state(r) == ("waiting", "takeback_call_pending", "2026-10-16"), r["state_basis"]
+    assert state(on(store, "2026-12-20"))[:2] == ("cant_check", "cant_check_files_end")       # EMA's reports end on Sep 7
+    newer(store, ledger, tmp_path, D(2026, 12, 18), f"{CALLED} 9/1/26", MEDICARE)
     for today in ("2026-12-20", "2027-11-20", "2028-11-20"):
         r = on(store, today)
         assert (r["work_state"], r["appeal_deadline"], r["closes_on"]) == ("work_now", None, None), (today, r["state_rule"], r["state_basis"])

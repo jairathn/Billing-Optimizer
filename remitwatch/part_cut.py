@@ -18,6 +18,8 @@ import json
 from collections import Counter, defaultdict
 from typing import Any, Iterable, Mapping
 
+from .codes import item_payer
+
 SIGNAL = "BUNDLED_IN_PART"
 # B10: the allowed amount was reduced because a component of the basic procedure was paid. 97: included in the payment of another
 # service already decided. 234: not paid separately. 236: not compatible with another service or modifier of that day (NCCI)
@@ -577,14 +579,15 @@ def decided(f: Mapping) -> tuple[str, str] | None:
                  if kind(visit) == "visit" and "57" in str(mods or "").split(",") and GLOBAL_DAYS.get(other) == 90), None)
 
 
-def head(f: Mapping, usd: Any, refs: str = "") -> str:
+def head(f: Mapping, usd: Any, refs: str = "", left: str = "") -> str:
     """The verdict's words: what was allowed, what was due, what was taken off and for which service, and why it is no ordinary
-    write-down."""
-    c, code, grp = of(f), f.get("procedure_code"), f.get("payer_group") or "the payer"
+    write-down. left: why less than the whole difference is counted (story._sum_words), said right after it."""
+    c, code, grp = of(f), f.get("procedure_code"), item_payer(f)
     cents, short, w, fix = int(c.get("cents") or 0), int(f.get("shortfall_cents") or 0), c.get("with") or {}, c.get("fix") or {}
     under = int(c.get("under_usual") or 0)
+    gap = int(f.get("expected_cents") or 0) - int(f.get("allowed_cents") or 0)
     out = (f"Paid in part, and the rest cut as bundled: {grp} allowed {usd(f.get('allowed_cents'))} for {code} where "
-           f"{usd(f.get('expected_cents'))} was due{f' {refs}' if refs else ''}, {usd(short)} less. It looks like a normal write-down, "
+           f"{usd(f.get('expected_cents'))} was due{f' {refs}' if refs else ''}, {usd(max(gap, short))} less.{left} It looks like a normal write-down, "
            f"but it is money taken off this service: {_reason(f)} says "
            f"\"{PLAIN.get(str(c.get('carc')), 'bundled')}\"")
     out += f", {usd(cents)} in all." if abs(cents - short) > SAME_CENTS else "."
@@ -652,7 +655,7 @@ def step(f: Mapping, usd: Any, day: Any, portal: str, late: str | None = None, s
     """(what to do, its steps, who, the buttons): read the note first, then the request that gets the money back, by what the pair
     lacked and by payer, and when the cut is right. late: the later window's process, where the item's own has closed. shut: the
     words that say the payer's corrected-claim limit has passed, '' while it is open."""
-    c, code, grp = of(f), f.get("procedure_code"), f.get("payer_group") or "the payer"
+    c, code, grp = of(f), f.get("procedure_code"), item_payer(f)
     short, w, fix = usd(f.get("shortfall_cents")), c.get("with") or {}, c.get("fix") or {}
     mode, medicare, on, gone = _mode(f, late), f.get("payer_kind") == "medicare", day(f.get("service_date")), w.get("gone")
     under = int(c.get("under_usual") or 0)

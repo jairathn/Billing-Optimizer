@@ -143,6 +143,7 @@ Analysis (rules only)
   (patient_days.py): in a surgery's own payment, in an earlier surgery's follow-up period, a patient seen within three years,
   a copy of another line. refused_day.py: what a refused procedure is worth beside the day's others. plan_price.py: a payment
   that looks short and is the plan's own price. unanswered.py: a claim no payer answered, where it stands and its step.
+  silence.py: "nothing came back" is work only once EMA's reports run past the day the answer was due.
   refunds.py: money paid beyond what was owed: whose it is, and who has to ask for it. returned.py: money an insurer gave
   back by an entry of its own on a later check, whose it is, and a claim approved again whose payment never came.
   every_dollar.py: every dollar on the remittances in one named place, from the raw rows, and what nobody is working;

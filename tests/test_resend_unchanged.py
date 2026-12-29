@@ -57,9 +57,10 @@ def _send(s, *, day: str, freq: str = "1", lines=LINES, auth: str | None = None,
     s.conn.commit()
 
 
-def _world(s, ledger, tmp_path, *, resend: dict | None = None, carc: str = "288", group: str = "PR") -> None:
+def _world(s, ledger, tmp_path, *, resend: dict | None = None, carc: str = "288", group: str = "PR", ends: dt.date = D(2026, 7, 9)) -> None:
     """The claim went on day 8; the plan answered on day 12 (the visit and the culture {group}-{carc}); the claim went again
-    on day 28 (`resend`: how it changed); nothing since. The A/R of day 150 holds the line Denied with a note."""
+    on day 28 (`resend`: how it changed); nothing since. EMA's reports end on `ends` (day 150), and its A/R holds the line Denied
+    with a note."""
     _send(s, day=dd(8))
     _send(s, day=dd(28), **(resend or {}))
     ans = dd(12)
@@ -77,12 +78,12 @@ def _world(s, ledger, tmp_path, *, resend: dict | None = None, carc: str = "288"
          deadline_basis="Bigco Health Medicaid: corrected claim within 365 days of the date of service", evidence=ev,
          line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk)
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=VISIT, cpt="99204", current=245, denial=245, status="Denied",
-                   note="resubmitted claim", aging=D(2026, 7, 9), primary=PLAN_EMA)]
+                   note="resubmitted claim", aging=ends, primary=PLAN_EMA)]
     load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="99204", amount=245, svc=VISIT, status="Denied", primary=PLAN_EMA,
                                       payer=PLAN_EMA),
                                pay(F.link_no(1), F.check_no(1), 0, cpt="99204", svc=VISIT, posted=D(2026, 2, 24), payer=PLAN_EMA,
                                    reason=f"{group}-{carc}"),
-                               later(posted=D(2026, 7, 9))], ar_rows=ar)
+                               later(posted=ends)], ar_rows=ar)
 
 
 def _state(s) -> dict:

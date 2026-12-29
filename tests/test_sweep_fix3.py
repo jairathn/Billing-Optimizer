@@ -1316,7 +1316,7 @@ def test_p4_controls_a_deeper_cut_a_thin_record_or_another_product_stay_listed(w
 SVC_B = D(2026, 2, 2)
 
 
-def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=False, last=("226", "N706"), action=None, note=None):
+def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=False, last=("226", "N706"), action=None, note=None, ends=140):
     """Bill n (99214 $281.76 and 17110 $200.00, $481.76) went first to Cigna, whose payments EMA posted ($72.52 and $50.00,
     $122.52, under a check no 835 carries) with its write-downs ($159.24 and $111.95, $271.19); the patient paid $40.00.
     Blue Cross (its usual rates $150.00 and $111.65 on other patients' claims) processed it as second payer (status 2 on
@@ -1326,7 +1326,8 @@ def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=
     the claim as primary (status 1) and denied it the same way, and Cigna paid nothing. first_835: Cigna's payment came on
     an 835 (the archive's rule reads it). paid_later: Blue Cross then paid its $48.05 as second payer. last: the reason and
     remark of Blue Cross's newest denial (CO-226 N706; CO-50 with no remark, a denial of its own that asks for nothing).
-    action: the A/R's claim action on the line (work on file after the denial); note: its last billing note."""
+    action: the A/R's claim action on the line (work on file after the denial); note: its last billing note; ends: the day after the
+    service EMA's Production report runs to."""
     cid, link = F.claim_id(n), F.link_no(n)
     after = lambda d: SVC_B + dt.timedelta(days=d)      # noqa: E731
     day = SVC_B.isoformat()
@@ -1367,7 +1368,7 @@ def b_world(store, lg, tmp_path, *, n, second=True, first_835=False, paid_later=
                  F.production_row(link=link, cpt="99214", svc=SVC_B, posted=after(20), payer="Cigna", reason="CO-45", contractual=159.24, **pp),
                  F.production_row(link=link, cpt="17110", svc=SVC_B, posted=after(20), payer="Cigna", reason="CO-45", contractual=111.95, **pp),
                  F.production_row(link=link, cpt="17110", svc=SVC_B, posted=after(80), payer=P["bcbs"], reason="CO-253", noncontractual=3.10, **pp)]
-    rows.append(later(SVC_B, after(140)))
+    rows.append(later(SVC_B, after(ends)))
     load(store, lg, tmp_path, rows, [F.ar_row(claim=cid, link=link, svc=SVC_B, current=44.95, aging=after(130), cpt="99214",
                                               primary=first, secondary=second_payer, action=action, note=note)])
     return cid

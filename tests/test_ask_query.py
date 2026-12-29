@@ -687,7 +687,7 @@ def test_a_join_word_glued_to_a_number_is_seen_too(planted):
 def test_each_copy_of_what_is_withheld_is_withheld_too(planted):
     """The check of 23 Dec 2026: a note, a plan's group and a file's name are withheld where they are written first, and the store keeps
     each again under another name. Notes and groups where names are off; a file's name, which people choose, always."""
-    again = {"findings": ["state_basis"], "finding_events": ["undo"], "item_decisions": ["evidence"], "item_reports": ["state_before"],
+    again = {"findings": ["state_basis", "page_step"], "finding_events": ["undo"], "item_decisions": ["evidence"], "item_reports": ["state_before"],
              "spot_checks": ["basis"], "claims_837": ["sbr_group_number", "sbr_group_name"],
              "contract_schedules": ["note"]}             # (what a person wrote beside a contract)
     files = {t: [c] for t, c in (("ema_rows", "source_name"), ("transactions", "source_name"), ("claims_837", "source_name"),
@@ -875,7 +875,7 @@ def test_every_name_the_schemas_words_give_can_be_read(every_table, tmp_path):
     """The words of a table name its columns, and a query is written from them: `units` for lines.paid_units cost a trial's question a failed
     query. Each name with an underscore is a column of that table, another table, or one of the values listed here."""
     from remitwatch import ask_query, cloud
-    values = {"findings": {"work_now", "cant_check"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"},
+    values = {"findings": {"work_now", "cant_check", "ask_second"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"},
               "every_dollar_lines": {"no_answer"}}
     served, have = str(tmp_path / "served.sqlite"), {}
     cloud.empty_serving(served)

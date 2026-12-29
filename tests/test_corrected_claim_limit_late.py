@@ -105,7 +105,8 @@ def test_inside_the_appeal_window_and_its_own_last_day_the_same_visit_is_still_a
     assert (f["work_state"], f["state_rule"], f["late_until"]) == ("work_now", "open", None), f["state_basis"]
     assert f["closes_on"] == "2027-04-01"
     nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-07-01")
-    assert nxt["route"] == "appeal" and nxt["action"].startswith("Appeal to Anthem / BCBS Medicaid"), nxt["action"]
+    assert nxt["route"] == "appeal" and nxt["action"].startswith("Have a coder read the visit note of Apr 1, 2026 first"), nxt["action"]
+    assert "appeal to Anthem / BCBS Medicaid for modifier 24" in nxt["action"], nxt["action"]
     assert "build_packet" in nxt["buttons"]
     w.run(run_id="r2", today="2026-08-20")
     f = _item(w)
@@ -190,8 +191,8 @@ def test_the_worklist_export_says_the_corrected_claim_and_its_last_day(host, tmp
     import csv
     import io
 
-    from remitwatch import appeals, insights
-    from tests.test_dispute_after_corrected_limit import _send_site
+    from remitwatch import insights
+    from tests.test_dispute_after_corrected_limit import _page_line, _send_site
     w = World(tmp_path, "file" if host == "server" else "compact")
     _postop_visit(w)
     w.run(today=LATE)
@@ -200,8 +201,9 @@ def test_the_worklist_export_says_the_corrected_claim_and_its_last_day(host, tmp
     c = _send_site(w, host, tmp_path, monkeypatch, LATE)
     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == VISIT]
     labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
-    assert [(r["File by"], r["Kind of work"], r["What to do"]) for r in table] == [("2027-04-01", labels["fix"], appeals.LATE_FIX_NEXT)], table
-    assert appeals.LATE_FIX_NEXT.startswith("Do not appeal"), appeals.LATE_FIX_NEXT
+    said = _page_line(c, f["finding_id"])
+    assert [(r["File by"], r["Kind of work"], r["What to do"]) for r in table] == [("2027-04-01", labels["fix"], said)], table
+    assert said.startswith("Do not appeal: ") and "A corrected claim can still go until Apr 1, 2027" in said and "let it go" in said, said
 
 
 @pytest.mark.parametrize("host", ["server", "serverless"])
@@ -211,21 +213,24 @@ def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tm
     import csv
     import io
 
-    from remitwatch import appeals
     from tests.test_dispute_after_corrected_limit import LATE as LATE_DISPUTE
     from tests.test_dispute_after_corrected_limit import VISIT as DISPUTED
-    from tests.test_dispute_after_corrected_limit import _send_site, _surgery_day
+    from tests.test_dispute_after_corrected_limit import _item as _disputed
+    from tests.test_dispute_after_corrected_limit import _page_line, _send_site, _surgery_day
     w = World(tmp_path, "file" if host == "server" else "compact")
     _surgery_day(w)
     w.run(today=LATE_DISPUTE)
+    fid = _disputed(w)["finding_id"]
     c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
     # (57 is right for that day's 90-day surgery and 25 is what the visit lacks for the Mohs beside it; the plan's corrected-claim
     # limit is not confirmed for this practice, and the words say so)
     (r,) = table
     said = r["What to do"]
-    assert r["File by"] == "2027-04-06" and said.startswith(appeals.LATE_DISPUTE_NEXT.split(". ")[0] + ". Dispute its answer"), r
-    assert "Add modifier 25 beside 57" in said and said.endswith(appeals.UNCONFIRMED_LIMIT_NEXT), said
+    assert r["File by"] == "2027-04-06" and said == _page_line(c, fid) and said.startswith("Do not send a corrected claim: "), r
+    assert "Its window to dispute the answer is open until Apr 6, 2027" in said and "Dispute it with UHC Medicare Advantage" in said, said
+    assert "with modifier 25 added beside 57" in said and "not confirmed for this practice" in said, said
+    assert said.endswith("or UHC Medicare Advantage takes no change past its corrected-claim limit, let it go."), said
 
 
 @pytest.mark.parametrize("kind", KINDS)

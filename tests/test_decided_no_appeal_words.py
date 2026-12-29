@@ -29,7 +29,7 @@ import json
 
 import pytest
 
-from remitwatch import insights
+from remitwatch import insights, story
 from tests import test_dispute_after_corrected_limit as surgery
 from tests.test_appeal_own_limit_row import _due_cell, _pin
 from tests.test_corrected_claim_limit_late import PLAN, VISIT, _item, _postop_visit
@@ -39,9 +39,6 @@ from tests.test_expected_amounts import World
 TODAY = "2026-07-20"            # inside our target for the appeal (Aug 8, 2026)
 BASIS = "EMA's billing note records a decision not to appeal (first on the A/R of Jul 1, 2026)"
 STEP = BASIS + ". If that decision stands, Let go with that reason; if not, appeal by Aug 8, 2026."
-# Ask says each day of one claim as days from today, as it says every such day
-ASK_STEP = ("EMA's billing note records a decision not to appeal (first on the A/R of [19 days ago]). If that decision stands, "
-            "Let go with that reason; if not, appeal by [in 19 days].")
 
 
 def test_the_words_are_the_drawers_and_only_for_the_decision_in_work_now():
@@ -52,7 +49,7 @@ def test_the_words_are_the_drawers_and_only_for_the_decision_in_work_now():
         BASIS + ". If that decision stands, Let go with that reason; if not, appeal it."
     assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="work_now", item=row, today=TODAY) == STEP
     # accepted: the person's decision stands and is no work; and any other rule keeps what it had
-    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="accepted", item=row, today=TODAY) is None
+    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="accepted", item=row, today=TODAY) == f"Nothing to do: {BASIS}."
     assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "open", BASIS, state="work_now", item=row, today=TODAY) is None
 
 
@@ -117,24 +114,22 @@ def test_a_payer_that_takes_no_appeal_is_sent_a_corrected_or_new_claim():
 
 @pytest.mark.parametrize("host", ["server", "serverless"])
 def test_the_export_and_ask_give_the_decision_to_confirm_never_the_appeal(host, tmp_path, monkeypatch):
-    """The post-op visit's denial, listed as an appeal, whose stored state is the decision not to appeal in Work now (as
-    states stores it for a note that records the decision beside other work): the export's What to do and Ask's what_to_do
-    say to confirm the decision and Let go, or to appeal by the day the row shows (Aug 8, 2026; in 19 days, as Ask says it),
+    """The post-op visit's denial, listed as an appeal, that EMA's billing note says not to appeal: the export's What to do and Ask's
+    what_to_do say to confirm the decision and Let go, or to appeal by the day the row shows (Aug 8, 2026; in 19 days, as Ask says it),
     never the appeal alone."""
     from remitwatch import ask_items
     monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
     _pin(monkeypatch, TODAY)
     w = World(tmp_path, "file" if host == "server" else "compact")
     _postop_visit(w)
+    _noted(w, tmp_path, claim=VISIT, code="99214", charge=210, svc=dt.date(2026, 4, 1), posted=dt.date(2026, 5, 12), note=NOTES["no appeal rights"],
+           on=dt.date(2026, 7, 1))
     w.run(today=TODAY)
     f = _item(w)
-    assert (f["work_state"], f["state_rule"], f["appeal_deadline"]) == ("work_now", "open", "2026-08-08"), f["state_basis"]
-    w.store.conn.execute("UPDATE findings SET state_rule = 'decided_no_appeal', state_basis = ? WHERE finding_id = ?",
-                         (BASIS, f["finding_id"]))
-    w.store.conn.commit()
-    f = _item(w)
+    assert (f["work_state"], f["state_rule"], f["appeal_deadline"]) == ("work_now", "decided_no_appeal", "2026-08-08"), f["state_basis"]
+    STEP = f["state_basis"].rstrip(".") + ". If that decision stands, Let go with that reason; if not, appeal by Aug 8, 2026."
     got = ask_items._base(dict(f, evidence=json.loads(f["evidence"])), ())
-    assert got["what_to_do"] == ASK_STEP, got["what_to_do"]
+    assert got["what_to_do"].endswith("Let go with that reason; if not, appeal by [in 19 days]."), got["what_to_do"]
     c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
              if r["Claim ID"] == f["patient_control_number"] and r["Code"] == "99214"]
@@ -235,8 +230,11 @@ def test_the_other_way_round_a_corrected_claims_denial_names_its_own_work(host, 
     assert (f["work_state"], f["state_rule"]) == ("work_now", "decided_no_appeal"), (f["state_rule"], f["state_basis"])
     got = _read_everywhere(w, host, tmp_path, monkeypatch, f, day)
     end = "If that decision stands, Let go with that reason; if not, " + want
-    assert got["export"]["What to do"].endswith(end), got["export"]
-    assert got["box"].endswith(end) and got["drawer"]["action"].endswith(end), (got["box"], got["drawer"]["action"])
+    assert got["drawer"]["action"].endswith(end), got["drawer"]["action"]
+    # the lists have no steps, so they also say what changes on the claim before anything goes out
+    line = story.list_line(f, got["drawer"])
+    assert got["export"]["What to do"] == got["box"] == line and line.startswith(got["drawer"]["action"] + " "), (got["box"], line)
+    assert "Before anything goes out, add modifier 25 beside 57 on 99215, and keep 57" in line and "Add 25 for the same-day 17311" in line, line
     assert f"by {days}" in got["ask"], got["ask"]
     assert (got["export"]["Kind of work"], got["ask_kind"]) == kind
     assert got["drawer"]["deadline"] == got["export"]["File by"] == ("2026-05-31" if day < "2026-05-31" else "2027-04-06")

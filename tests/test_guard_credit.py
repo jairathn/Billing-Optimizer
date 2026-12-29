@@ -145,21 +145,21 @@ def test_m1_m2_a_supplements_double_payment_beside_medicares_correction_names_th
     proof = [x["text"] for x in rows if x.get("kind") == "proof"]
     # what each insurer holds in EMA, its takebacks beside its payments; and what the supplement has to ask for
     assert proof[0] == "EMA: Medicare KY (CGS J15) paid $480.00 on this claim", proof
-    assert proof[1] == "EMA: Medicare Supplement carriers paid $340.00 on this claim and took back $100.00", proof
+    assert proof[1] == f"EMA: {SUPP_EMA} paid $340.00 on this claim and took back $100.00", proof
     assert [x["text"] for x in rows if x.get("kind") == "insurer_asks"] == \
         [f"{SUPP_EMA} paid $100.00 too much: nothing to send, it has to ask for it"], rows
     store.conn.row_factory = None
     # the drawer's verdict says the same (the reason line is cut at 300 characters; the verdict is not)
     verdict = story.explain(store.conn, r["finding_id"], today="2026-11-15")["verdict"]["sentence"]
     assert verdict.startswith("Posting problem in EMA, not money owed back: ") and "it has to ask" in verdict, verdict
-    assert "EMA never posted Medicare Supplement carriers' takeback of $20.00" in basis and "post the takeback" in basis, basis
+    assert f"EMA never posted {SUPP_835}'s takeback of $20.00" in basis and "post the takeback" in basis, basis
     assert "\u2014" not in basis and len(basis) <= 300, basis
     # the proof: the payer cleared, by its 835s and EMA, and what the named one holds against the share
     who = ev["overpayer"]
     assert who["settled"] == {"Medicare KY (CGS J15)": 48000} and who["share_cents"] == 12000, who
     assert (who["payer"], who["kind"], who["ema_cents"]) == (SUPP_EMA, "supplement", 24000), who
     nxt = story.explain(store.conn, r["finding_id"], today="2026-11-15")["next_step"]
-    assert nxt["action"].startswith("Posting problem in EMA: post Medicare Supplement carriers' takeback of $20.00"), nxt["action"]
+    assert nxt["action"].startswith(f"Posting problem in EMA: post {SUPP_835}'s takeback of $20.00"), nxt["action"]
     assert "Nothing is sent for the rest" in nxt["action"], nxt["action"]
     assert any(s.startswith(f"Nothing to send for the $100.00 {SUPP_EMA} paid too much: it has to ask for it") for s in nxt["steps"]), nxt["steps"]
 
@@ -180,7 +180,7 @@ def test_m2_medicares_part_is_only_what_ema_holds_above_its_835s_and_a_takeback_
     assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "credit_unposted_takeback", 10000), (r["state_rule"], r["state_basis"])
     assert ev["credit_cents"] == 20000 and ev["insurer_asks"] == {"cents": 10000, "by": [[SUPP_EMA, 10000]]}, (ev["credit_cents"], ev.get("insurer_asks"))
     assert r["appeal_deadline"] is None and "Medicare expects" not in r["state_basis"], (r["appeal_deadline"], r["state_basis"])
-    assert ("EMA never posted takebacks of $100.00 (Medicare KY (CGS J15) $80.00, Medicare Supplement carriers $20.00): post them."
+    assert (f"EMA never posted takebacks of $100.00 (Medicare KY (CGS J15) $80.00, {SUPP_835} $20.00): post them."
             in r["state_basis"]), r["state_basis"]
     assert f"{SUPP_EMA} also paid $100.00 too much: nothing to send for that, it has to ask." in r["state_basis"], r["state_basis"]
 

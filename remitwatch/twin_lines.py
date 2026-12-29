@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any, Iterable, Mapping
 
+from .codes import item_payer
 from .patient_days import _day
 
 KEY = "twin"
@@ -264,7 +265,7 @@ def mode(f: Mapping, late: str | None = None) -> str:
 def step(f: Mapping, portal: str, by: str = "", late: str | None = None) -> tuple[str, list[str], str, list[str]]:
     """(what to do, its steps, who, the buttons): the note first, then the request that sets the lines apart, or the line let go."""
     from .states import day, usd
-    t, code, grp, how = of(f), f.get("procedure_code"), f.get("payer_group") or "the payer", mode(f, late)
+    t, code, grp, how = of(f), f.get("procedure_code"), item_payer(f), mode(f, late)
     n, worth = t["lines"], usd(f.get("shortfall_cents"))
     ask = {"reopening": f"ask Medicare for a reopening on {portal} or by phone: {tell_apart(t)}, and pay it at {worth}",
            "corrected claim": f"send a corrected claim (frequency 7, with {grp}'s claim number): {tell_apart(t)}; repeat every other line unchanged",

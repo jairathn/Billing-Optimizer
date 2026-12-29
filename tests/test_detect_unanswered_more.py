@@ -17,8 +17,8 @@ NA7, NA9, NA4), each on the server's file store and on the compact in-memory ima
        guards: a line written down to $0, given a reason, a $0 row under the check that paid the visit, paid later, paid
        in part by the patient, or a code payers fold into the visit; and a claim with a line paid above its charge.
 
-  NA4  Production's check (G8) lists nothing while Production is more than 14 days old, and nothing for a payer group with
-       no EMA posting in the 30 days before Production's date. It skipped those claims and counted them nowhere. Each is
+  NA4  Production's check (G8) lists no claim due after a Production report more than 14 days old, and nothing for a payer group
+       with no EMA posting in the 30 days before Production's date. It skipped those claims and counted them nowhere. Each is
        now counted unseen (production_stale, payer_quiet) with its dollars, never listed; a claim listed before stays
        listed. Whether 'unseen, shown in dollars' counts as held for the 95% figure is the owner's question.
 
@@ -881,17 +881,17 @@ def test_NA4_control_the_same_claim_when_the_payer_posted_within_30_days_is_list
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_NA4_c_production_older_than_14_days_counts_its_never_answered_claims_unseen(tmp_path, kind, monkeypatch):
-    """EMA claim 332: Blue Cross's 99213 of March 2, charged March 4, never answered. The newest Production ends May 20 and
-    today is June 10 (21 days later): Production's check lists nothing while Production is stale (EMA may have posted the
-    answer since). Before, it counted nothing either. The claim is counted unseen (production_stale) with its dollars."""
+    """EMA claim 332: Blue Cross's 99213 of April 22, charged April 24, never answered, its answer due by June 8. The newest
+    Production ends May 20 and today is June 10 (21 days later): EMA may have posted the answer since, so the check lists nothing of
+    it, and the claim is counted unseen (production_stale) with its dollars. (A claim due before May 20 is work: the old report shows
+    that nothing came: tests/test_an_old_report_still_proves_what_it_covers.py.)"""
     s, lg = _world(tmp_path, kind, monkeypatch)
     lk = F.link_no(332)
-    load(s, lg, tmp_path, [charge(lk, cpt="99213", amount=150, patient=_name(332), svc=D(2026, 3, 2), posted=D(2026, 3, 4),
+    load(s, lg, tmp_path, [charge(lk, cpt="99213", amount=150, patient=_name(332), svc=D(2026, 4, 22), posted=D(2026, 4, 24),
                                   status="Payment Pending")] + activity(D(2026, 5, 20), 382) + activity(D(2026, 5, 5), 383))
     run(s, lg)
     assert f"link:{lk}" not in chases(s)
-    # Production's check gives the claim, marked unseen, only to a caller that asks (the detection run); any other caller
-    # gets nothing while Production is stale, as before
+    # Production's check gives the claim, marked unseen, only to a caller that asks (the detection run)
     assert ec.unanswered_claims(s.conn, today=TODAY) == []
     assert [(p["key_parts"], p.get("unseen")) for p in ec.unanswered_claims(s.conn, today=TODAY, unseen=True)] == [
         ((f"link:{lk}",), "production_stale")]

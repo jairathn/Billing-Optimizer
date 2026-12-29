@@ -128,7 +128,7 @@ def test_a_bill_wholly_on_the_deductible_the_payer_sent_on_is_listed_to_be_chase
     assert "deductible" in title and "$90.00" in title, title
     assert "sent" in verdict and "TEST MEDIGAP LIFE" in verdict, verdict
     assert "portal" in step and "TEST MEDIGAP LIFE" in step, step
-    assert "for its answer: Medicare (other) put the whole allowed amount on the patient on Apr 1, 2026: $90.00 (deductible), and forwarded " \
+    assert f"for its answer: {MED835} put the whole allowed amount on the patient on Apr 1, 2026: $90.00 (deductible), and forwarded " \
         "the claim, and nothing from TEST MEDIGAP LIFE" in step and "for its payment" not in step, step
     assert "Nothing from TEST MEDIGAP LIFE on file: the first payer sent it the claim, so ask TEST MEDIGAP LIFE for its answer on the share " \
         "(the whole allowed amount)" in why, why

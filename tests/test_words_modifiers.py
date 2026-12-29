@@ -202,7 +202,8 @@ def test_a_follow_up_on_a_refusal_ends_with_the_refusals_own_work(store, ledger,
     item(store, signal=signal, carc=carc, actionable=kind, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99213", current=150, denial=150, status="Denied",
                    follow=D(2026, 5, 20), aging=D(2026, 4, 28))]
-    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()], ar_rows=ar)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"),
+                                   later(posted=D(2026, 5, 21))], ar_rows=ar)
     out = story.explain(store.conn, "F1", ledger=ledger, today="2026-05-25")
     assert out["state"]["rule"] == "follow_up_due", out["state"]
     act, steps = out["next_step"]["action"], " ".join(out["next_step"]["steps"])

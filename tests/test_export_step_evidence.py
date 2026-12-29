@@ -18,7 +18,7 @@ import io
 import pytest
 
 from remitwatch import appeals, insights
-from tests.test_dispute_after_corrected_limit import _send_site
+from tests.test_dispute_after_corrected_limit import _page_line, _send_site
 from tests.test_expected_amounts import World
 
 HOSTS = ["server", "serverless"]
@@ -30,14 +30,23 @@ def _export(c, claim_id: str) -> list[tuple]:
     return [(r["Code"], r["Kind of work"], r["What to do"]) for r in rows if r["Claim ID"] == claim_id]
 
 
+def _id_of(w, claim_id: str, code: str) -> str:
+    (f,) = [f for f in w.rows("patient_control_number=?", claim_id) if f["procedure_code"] == code and f["work_state"] == "work_now"]
+    return f["finding_id"]
+
+
 @pytest.mark.parametrize("host", HOSTS)
 def test_a_denial_the_payer_paid_as_billed_is_asked_as_billed_in_the_export(host, tmp_path, monkeypatch):
     from tests.test_paid_as_billed_pattern import TODAY, VISIT, _item_world
     w = World(tmp_path, "file" if host == "server" else "compact")
     _item_world(w)
     w.run(today=TODAY)
+    fid = _id_of(w, VISIT, "99215")
     c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
-    assert _export(c, VISIT) == [("99215", LABELS["note"], appeals.AS_BILLED_NEXT)]
+    (code, kind, said), = _export(c, VISIT)
+    assert (code, kind, said) == ("99215", LABELS["note"], _page_line(c, fid)), said
+    # as it was billed, and why: the payer paid others like it with the modifier unchanged
+    assert "to reprocess 99215-57 as billed, with the visit note" in said and "with the modifier unchanged and no corrected claim" in said, said
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -46,8 +55,11 @@ def test_a_line_lacking_the_79_its_paid_twin_carries_gets_the_79_in_the_export(h
     w = World(tmp_path, "file" if host == "server" else "compact")
     _graft_days(w, PLAN)
     w.run(today=TODAY)
+    fid = _id_of(w, DAY, "15002")
     c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
-    assert _export(c, DAY) == [("15002", LABELS["fix"], appeals.GLOBAL_79_NEXT)]
+    (code, kind, said), = _export(c, DAY)
+    assert (code, kind, said) == ("15002", LABELS["fix"], _page_line(c, fid)), said
+    assert "dd modifier 79 to 15002, as 15220-79 on the same claim" in said and "modifier 58 instead" in said and said.rstrip(".").endswith("let it go"), said
 
 
 
@@ -59,6 +71,10 @@ def test_past_the_corrected_claim_limit_the_export_disputes_for_the_79(host, tmp
     w = World(tmp_path, "file" if host == "server" else "compact")
     _graft_days(w, PLAN)
     w.run(today=LATE)
+    fid = _id_of(w, DAY, "15002")
     c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+    (code, kind, said), = _export(c, DAY)
+    assert (code, kind, said) == ("15002", LABELS["note"], _page_line(c, fid)), said
     # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
-    assert _export(c, DAY) == [("15002", LABELS["note"], appeals.LATE_79_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT)]
+    assert said.startswith("Do not send a corrected claim") and "not confirmed for this practice" in said, said
+    assert "reprocess 15002 with modifier 79 added" in said and "ask for 58 instead" in said and said.endswith("let it go."), said

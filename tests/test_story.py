@@ -658,8 +658,12 @@ def test_an_appeal_needs_the_visit_note_and_faxes_only_to_a_confirmed_number(sto
     n = story.next_step(store.conn, "F1", today=TODAY)
     assert n["route"] == "appeal" and n["appeal_ok"] and n["buttons"][0] == "build_packet"
     assert "upload_note" in n["buttons"] and "fax_payer" not in n["buttons"]
-    assert n["action"].startswith("Appeal to Anthem / BCBS: Modifier 25: 99214 was a separate problem evaluated and managed beyond the "
-                                  "pre-procedure work of 17311")
+    # nobody has read the note yet: the first line says what it has to show, and what to do where it does not (29 Dec 2026: 129 open items
+    # said "99214 was a separate problem", as a fact)
+    assert n["action"] == ("Have a coder read the visit note of Mar 2, 2026 first. It shows a separate problem evaluated and managed beyond the pre-procedure "
+                           "work of 17311 (NCCI Policy Manual, chapter I): appeal to Anthem / BCBS for modifier 25. It shows none: let it go with that reason.")
+    assert story.list_line({"signal": "EM_BUNDLED_MOD25"}, n) == n["action"]
+    assert any(s_.startswith(story.IN_FULL + "Modifier 25: 99214 was a separate problem") for s_ in n["steps"]), n["steps"]
     assert "the visit note of Mar 2, 2026 showing a significant, separately identifiable problem" in n["needs"][0]
     # where the appeal goes (M15): Anthem's disputes go on Availity
     assert any(s_.startswith("File it on Availity as a Claim Payment Dispute (Claims & Payments > Disputes)") for s_ in n["steps"])
@@ -1036,7 +1040,7 @@ def test_a_bundling_denial_that_needs_the_visit_note_has_no_reopening_and_its_cl
     assert max(c["date"] for c in clocks) == "2026-07-23" and out["verdict"]["state"] == "work_now"
     assert "(today is the last day): send it now" in out["next_step"]["action"]
     # the argument's first sentence is cut at its end, never inside "ch. 12 sec. 40.2"
-    assert "(CMS Claims Processing Manual ch. 12 sec. 40.2). Medicare contractors take no faxed redeterminations" in out["next_step"]["action"]
+    assert "A visit before it made the decision: let it go with that reason. Medicare contractors take no faxed redeterminations" in out["next_step"]["action"]
     late = story.explain(store.conn, "F1", today="2026-07-24")
     assert late["verdict"]["state"] == "expired" and max(c["date"] for c in late["next_step"]["clocks"]) < "2026-07-24"
 
@@ -1630,6 +1634,24 @@ def test_small_wording_and_button_rules(store):
     assert sib and "DENIED_FREQUENCY" not in sib[0] and "17003 (denied: too many units or too often" in sib[0], sib
 
 
+def test_a_line_of_the_visit_that_waits_for_its_answer_is_not_open_work(store):
+    """A page said "Also open on this visit: 99213 (..., due ...). Work them together" of a visit whose review was already asked for, which
+    would have had a biller ask twice (29 Dec 2026)."""
+    tk = denied(store, reason=("CO", "50"))
+    item(store, finding_id="F2", signal="DENIED_MEDICAL_NECESSITY", carc="50", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    item(store, finding_id="F3", signal="DENIED_FREQUENCY", carc="151", procedure_code="17003", billed_code="17003", line_key=None,
+         appeal_deadline="2026-09-01")
+    store.conn.execute("UPDATE findings SET work_state = 'waiting', state_rule = 'work_waiting' WHERE finding_id = 'F3'")
+    says = lambda: next(s_ for s_ in story.next_step(store.conn, "F2", today=TODAY)["steps"] if "on this visit" in s_)  # noqa: E731
+    assert says().startswith("Also listed on this visit: 17003 (denied: too many units or too often"), says()
+    assert says().endswith(", already waiting for the payer's answer)."), says()            # (no day to act by, and nothing to work)
+    item(store, finding_id="F4", signal="DENIED_FREQUENCY", carc="151", procedure_code="17000", billed_code="17000", line_key=None,
+         appeal_deadline="2026-09-01")
+    store.conn.execute("UPDATE findings SET work_state = 'work_now', state_rule = 'open' WHERE finding_id = 'F4'")
+    assert says().startswith("Also open on this visit: 17000 (denied") and ", due Sep 1, 2026); 17003 (denied" in says(), says()
+    assert says().endswith(", already waiting for the payer's answer). Work them together."), says()
+
+
 # ------------------------------------------------------------------------------------------- the balance line
 def test_the_835_balance_counts_every_standing_payment_of_the_line(store):
     """Money review 6: with no EMA postings, the balance counts the second payer's $50.00 too, or says it does not
@@ -1750,15 +1772,21 @@ def test_a_patient_who_paid_a_denial_the_payer_put_on_the_practice_is_owed_it_un
 
 def test_an_ema_follow_up_date_waits_until_that_day_then_asks_to_follow_up_once(store, ledger, tmp_path):
     """Money review 3: a follow-up date a person set in EMA holds the item in Waiting until that day; after it, the step
-    says to read the notes and follow up, once (practice-manager M4: plain words)."""
+    says to read the notes and follow up, once (practice-manager M4: plain words). With EMA's reports ending before that day
+    nobody can tell whether the person did it (29 Dec 2026, remitwatch.silence): it waits for a newer report."""
     tk = denied(store, reason=("CO", "50"))
     item(store, signal="DENIED_MEDICAL_NECESSITY", carc="50", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99213", current=150, denial=150, status="Denied",
                    follow=D(2026, 5, 20), aging=D(2026, 4, 28))]
-    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()], ar_rows=ar)
+    rows = [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()]
+    load(store, ledger, tmp_path, rows, ar_rows=ar)
     out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
     assert (out["verdict"]["state"], out["state"]["rule"], out["state"]["follow_up_on"]) == ("waiting", "ema_follow_up", "2026-05-20")
     assert out["next_step"]["route"] == "wait" and not out["next_step"]["appeal_ok"]
+    out = story.explain(store.conn, "F1", ledger=ledger, today="2026-05-25")
+    assert (out["verdict"]["state"], out["state"]["rule"]) == ("cant_check", "cant_check_files_end") and not out["next_step"]["appeal_ok"]
+    assert out["next_step"]["action"].startswith("Leave it for now: once EMA's newer Production and A/R reports are loaded")
+    load(store, ledger, tmp_path, rows + [later(98, posted=D(2026, 5, 24))])
     out = story.explain(store.conn, "F1", ledger=ledger, today="2026-05-25")
     n = out["next_step"]
     assert (out["state"]["rule"], out["state"]["appeal_block"], n["route"]) == ("follow_up_due", "follow_up", "call")
@@ -1828,3 +1856,47 @@ def test_the_next_step_opens_the_claim_in_ema_when_its_address_is_set(store, led
     ("read at 2026-07-02:15 and 2026-07-02T15:00", "read at 2026-07-02:15 and 2026-07-02T15:00")])
 def test_a_day_before_a_colon_is_written_as_the_other_days(said, shown):
     assert story._words(said) == shown
+
+
+@pytest.mark.parametrize("signal, mods, shows, ask, other", [
+    ("EM_BUNDLED_MOD24", "24", "a problem unrelated to the surgery whose post-op period the visit falls in", "for modifier 24",
+     "It shows only that surgery's own care (a wound check or suture removal, billed as 99024): let it go with that reason."),
+    ("EM_BUNDLED_MOD57_MAJOR", "57", "that the decision for the 90-day procedure (14041) was made at this visit (CMS Claims Processing Manual ch. 12 sec. 40.2)",
+     "for modifier 57", "A visit before it made the decision: let it go with that reason."),
+])
+def test_what_the_note_has_to_show_is_a_condition_never_a_fact(store, signal, mods, shows, ask, other):
+    tk = denied(store, reason=("CO", "97"), code="99213", charge_=128)
+    item(store, signal=signal, category="bundling", carc="97", procedure_code="99213", billed_code="99213", modifiers=mods, charge_cents=12800,
+         evidence={"same_day_codes": ["14041"]} if mods == "57" else {}, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    n = story.next_step(store.conn, "F1", today=TODAY)
+    assert n["action"] == f"Have a coder read the visit note of Mar 2, 2026 first. It shows {shows}: appeal to Anthem / BCBS {ask}. {other}", n["action"]
+    assert n["route"] == "appeal" and any(s_.startswith("Build the appeal packet") for s_ in n["steps"]), n
+
+
+@pytest.mark.parametrize("sentence, line", [
+    ("11102 is separately reportable: a distinct lesion, site or session, as documented",
+     "Have a coder read the procedure note of Mar 2, 2026 first. It shows a distinct lesion, site or session for 11102: appeal to Cigna. It shows the same "
+     "lesion, site and session: let it go with that reason."),
+    ("29580 was a service separate from the same-day 14021, as the operative note documents",
+     "Have a coder read the operative note of Mar 2, 2026 first. It shows 29580 as a service separate from the same-day 14021 (its own site or problem): "
+     "appeal to Cigna. It was part of that surgery's own care: let it go with that reason."),
+    ("88305 is separately reportable: it is the reading of a specimen of its own, as the pathology report shows",
+     "Read the pathology report first. It names a specimen of its own for 88305: appeal to Cigna. It names one specimen for both: let it go with that reason."),
+    ("99212 was billed with modifier 24, so ask Cigna to pay it as billed: it evaluated D22.71, a problem the 11401 of Feb 24, 2026 did not treat (CMS Claims "
+     "Processing Manual ch. 12 sec. 40.1)",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows D22.71 evaluated and managed that day, a problem the 11401 of Feb 24, 2026 did not treat: "
+     "appeal to Cigna for modifier 24. It does not: let it go with that reason."),
+    ("only if the note shows a separate problem evaluated and managed that day: every diagnosis billed on 99213 (C44.729) is what the 90-day 15220 of that day "
+     "treated",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows a separate problem evaluated and managed that day: appeal to Cigna. It shows none (every "
+     "diagnosis billed on 99213 (C44.729) is what the 90-day 15220 of that day treated): let it go with that reason."),
+    ("only if the note shows a problem separate from the planned surgery, evaluated and managed that day (modifier 25): the 17311 was planned on Feb 24, 2026",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows a problem separate from the planned surgery, evaluated and managed that day: appeal to "
+     "Cigna for modifier 25. It shows none (the 17311 was planned on Feb 24, 2026): let it go with that reason."),
+    # an argument that already asks for a look first, or that rests on a remittance, keeps its own words
+    ("only if the note shows a problem unrelated to the 14060 of Feb 24, 2026, ask Cigna to reprocess 99212 with modifier 24 added", None),
+    ("the claim was on time: the claim files show it first sent on Mar 4, 2026", None),
+])
+def test_a_first_line_that_rests_on_a_note_or_a_report_begins_with_reading_it(sentence, line):
+    f = {"service_date": "2026-03-02", "procedure_code": sentence.split(" ")[0]}
+    assert story._note_first(f, sentence, "appeal to Cigna") == line

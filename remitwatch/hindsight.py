@@ -39,6 +39,9 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from typing import Any
 
+from . import silence
+from .codes import item_payer
+
 VERSION = "2"
 WAIT_DAYS = 30                      # an activity holds an item this long for its answer, then the item is Work now again
 RULE = "touched_since"              # waiting: handled evidence since the listing, no answer to it yet
@@ -260,7 +263,7 @@ def _touches(fx: dict) -> list[dict]:
             kind = "claim_resent" if _to_first_payer(fx, s, grp, company) else "next_payer_billed"
         else:
             kind = "claim_resent" if grp == (f.get("payer_group") or "") else "claim_sent_other"
-        add(kind, s["date"], "837", payer=grp or s.get("payer") or "", group=grp or None)
+        add(kind, s["date"], "837", payer=S.answer_words(dict(s, group=grp), ""), group=grp or None)
     # EMA's postings on the item's lines after the remittance's own posting day
     post = _posting_day(fx, base)
     own_traces = [x.get("trace") for x in S.own_rows(fx) if x.get("trace")] if f.get("payment_date") else []
@@ -292,8 +295,8 @@ def _touches(fx: dict) -> list[dict]:
         if not d or d <= post:
             continue
         kind, cents = _reason_kind(z)
-        if kind == "ema_contractual" and _posting_of_answer(z, cents, answers):
-            continue            # EMA's posting of a payer's answer on file, its own pricing: that answer, never work on the item
+        if kind == "ema_contractual" and (_posting_of_answer(z, cents, answers) or _priced_by_an_answer(fx, z, cents, answers)):
+            continue            # EMA's posting of a payer's answer, its own pricing: that answer, never work on the item
         if kind == "ema_contractual" and f.get("signal") in NEXT_PAYER_SIGNALS and owed and S._ema_line_totals(fx)["balance"] >= owed:
             # a share the second payer owes, all of it still open in EMA after that adjustment (the first payer's write-down
             # posted twice and taken back): nobody worked the share (the read of 24 Dec 2026)
@@ -360,17 +363,12 @@ def _answers_posted(fx: dict) -> dict[str, dict[tuple, int]]:
     remittance's payment with that remittance's own pricing (CO-45, CO-253) the same day. So a paper check EMA posted under
     another number, the check match's pair of the item's own 835, brings that 835's pricing, never work on the item (release
     2's merge: a crossover's line found by the patient, date and code, OB6, had its CO-45 held as work for 30 days)."""
-    from . import states as S
-    rows = [x for x in fx["r835"]["rows"] if x.get("trace") or x.get("tk")]
     out: dict[str, dict[tuple, int]] = {}
     for p in fx["ema"]["pays"]:
         d = _day10(p.get("posted"))
         if not d:
             continue
-        mine = [x for x in rows if (p.get("trace_key") and p.get("trace_key") == x.get("tk"))
-                or (p.get("trace_835") and p.get("trace_835") == x.get("tk"))
-                or (x.get("trace") and S._same_check(p.get("check"), x["trace"]))]
-        for x in {id(x): x for x in mine}.values():
+        for x in _remitted_as(fx, p):
             if x.get("status") == "22" or str(x.get("date") or "")[:10] > d:
                 continue
             got = out.setdefault(d, {})
@@ -378,6 +376,35 @@ def _answers_posted(fx: dict) -> dict[str, dict[tuple, int]]:
                 k = (str(g or "").upper(), str(c or "").upper())
                 got[k] = got.get(k, 0) + int(a or 0)
     return out
+
+
+def _remitted_as(fx: dict, p: dict) -> list[dict]:
+    """The 835 lines on file of the answer EMA posted as the payment row `p` (a $0 answer has one too): its own record of the 835, the
+    one the check match paired it with, or the same check number."""
+    from . import states as S
+    return [x for x in fx["r835"]["rows"] if (p.get("trace_key") and p.get("trace_key") == x.get("tk"))
+            or (p.get("trace_835") and p.get("trace_835") == x.get("tk")) or (x.get("trace") and S._same_check(p.get("check"), x["trace"]))]
+
+
+def _priced_by_an_answer(fx: dict, z: dict, cents: int, answers: dict[str, dict[tuple, int]]) -> bool:
+    """Whether one of EMA's routine reason rows is the price an insurer's own answer set, though no check of that answer says so (the hand
+    read of 29 Dec 2026: three items said "Worked since the payer's answer" and asked for a second-level appeal of claims nobody had
+    appealed):
+    - a $0 answer has no check, so EMA shows its write-down alone, days after the remittance: the row is to the cent what an answer on
+      file, or all of them up to that posting together, carry of the reason for the service;
+    - an answer EMA posted whose remittance is not on file: the row was posted with it, that very day.
+    Any other row stays work on file: another amount, or another day."""
+    first, last = _day10(z.get("first")), _day10(z.get("last"))
+    if not first or not last or cents <= 0:
+        return False
+    k, code = (str(z.get("grp") or "").upper(), str(z.get("code") or "").upper()), str(z.get("cpt") or "").upper()
+    carried = [sum(int(a or 0) for g, c, a in x.get("adj") or () if (str(g or "").upper(), str(c or "").upper()) == k)
+               for x in fx["r835"]["rows"] if x.get("status") != "22" and x.get("date") and str(x["date"])[:10] <= first
+               and (not code or code in (str(x.get("code") or "").upper(), str(x.get("ocode") or "").upper()))]
+    if any(a > 0 and abs(a - cents) <= 1 for a in (*carried, sum(carried))):
+        return True
+    unseen = {_day10(p.get("posted")) for p in fx["ema"]["pays"] if not _remitted_as(fx, p)} - {""}
+    return bool(unseen & {first, last}) and {first, last} <= unseen | set(answers)
 
 
 def _posting_of_answer(z: dict, cents: int, answers: dict[str, dict[tuple, int]]) -> bool:
@@ -465,7 +492,7 @@ def summary(fx: dict) -> dict:
             continue
         top = xs[-1]
         if key == "837":
-            to = ", ".join(sorted({str(t.get("group") or t.get("payer") or "a payer") for t in xs}))
+            to = ", ".join(sorted({str(t.get("payer") or "a payer") for t in xs}))
             parts.append(f"{label}: {_n(len(xs))} to {to}, the newest on {day(top['date'])}")
         elif key == "ar":
             notes = [t for t in xs if t["kind"] == "ar_note"]
@@ -600,7 +627,7 @@ def decide(fx: dict, res: dict, today: str, put) -> dict | None:
     ts = touches(fx)
     held = held_of(fx)
     if not held:
-        return None
+        return _priced_again(fx, res, today, put)
     base = anchor(fx)
     newest = max(t["date"] for t in held)
     top = max(held, key=lambda t: (t["date"], t["kind"]))
@@ -639,8 +666,46 @@ def decide(fx: dict, res: dict, today: str, put) -> dict | None:
         res["appeal_block"] = "waiting"
         return put("waiting", RULE, (lead + f" It comes back on {day(follow)} unless something settles it.")[:300], rows,
                    follow=follow)
-    return put("work_now", RULE_BACK, (f"Nothing settled it by {day(follow)}. " + lead + " Then work what is still open.")[:300],
-               rows, follow=follow)
+    got = put("work_now", RULE_BACK, (f"Nothing settled it by {day(follow)}. " + lead + " Then work what is still open.")[:300],
+              rows, follow=follow)
+    return silence.mark(got, RULE_BACK, follow, f"something happened on this claim since {day(base)}", silence.CHECK)
+
+
+def _priced_again(fx: dict, res: dict, today: str, put) -> dict | None:
+    """The payer's newer answer that priced the service, known only from EMA (the hand read of 29 Dec 2026): a $0 answer of the item's own
+    payer posted after this refusal, its remittance not on file, with a routine write-down that day and no reason for refusing, and money
+    still open on the line. The first answer's reason is no longer the payer's word, so nobody sends what it asked for: the newer answer is
+    looked up first. None when there is no such answer, or a person has worked the item."""
+    from . import states as S
+    from .settled import same_company
+    f = fx["item"]
+    base = anchor(fx)
+    if not base or res.get("person") or not f.get("payment_date") or not f.get("line_key") or (f.get("signal") or "") in NEXT_PAYER_SIGNALS:
+        return None
+    post, tot = _posting_day(fx, base), S._ema_line_totals(fx)
+    late = [p for p in fx["ema"]["pays"] if _day10(p.get("posted")) > post and same_company(p.get("group"), f.get("payer_group"))]
+    if not late or tot["n"] != 1 or tot["balance"] <= 0:
+        return None
+    last = max(late, key=lambda p: _day10(p["posted"]))
+    on = _day10(last["posted"])
+    if last.get("in_835") or _remitted_as(fx, last) or any(int(p.get("cents") or 0) for p in late):
+        return None
+    cut: dict[str, int] = defaultdict(int)
+    for z in fx["ema"]["reasons"]:
+        if on not in (_day10(z.get("first")), _day10(z.get("last"))) or str(z.get("grp") or "").upper() == "PR":
+            continue
+        kind, cents = _reason_kind(z)
+        if kind != "ema_contractual" or cents <= 0 or _day10(z.get("first")) != on:
+            return None                 # a refusal, a person's write-off or a correction posted that day: not a plain price
+        cut[f"{str(z.get('grp') or '').upper()}-{z.get('code')}"] += cents
+    if not cut:
+        return None
+    S._size(res, tot["balance"], "newer_answer_open")
+    who = last.get("group") or item_payer(f, "The payer")
+    text = (f"{who} answered again on {day(on)}, after this refusal: EMA shows $0 paid and {usd(sum(cut.values()))} written down "
+            f"({', '.join(sorted(cut))}), and that remittance is not on file here. Look it up first. What it left to the patient is billed to "
+            f"the patient ({usd(tot['balance'])} is open in EMA); a new refusal is worked by its own reason.")
+    return put("work_now", RULE_ANSWERED, text, [{"source": "production", "kind": "answer", "date": on, "text": text[:text.index(". ")]}])
 
 
 def _margin_words() -> str:
@@ -669,6 +734,10 @@ def _follow_day(f: dict, newest: str, today: str) -> str:
     prev_rule = f["_prev_state_rule"] if "_prev_state_rule" in f else f.get("state_rule")
     prev_follow = _day10(f["_prev_follow_up_on"] if "_prev_follow_up_on" in f else f.get("follow_up_on"))
     own = _add(newest, WAIT_DAYS) or today
+    if prev_rule == silence.RULE:
+        # its wait was over, and it was held only because EMA's reports ended before that day (remitwatch.silence): the newer report
+        # decides it now. Only something newer than what started the wait starts another
+        return max(_day10(f["_prev_due"] if "_prev_due" in f else silence.due_of(f)) or own, own)
     if prev_rule == RULE and prev_follow:
         return max(prev_follow, own)                    # the wait it started, or a newer activity's
     if prev_rule == RULE_BACK and prev_follow and own <= prev_follow:

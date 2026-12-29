@@ -20,7 +20,7 @@ import json
 
 import pytest
 
-from remitwatch import actions, ema_checks as ec, ema_ledger as el, ema_reports as er, selfcheck as sc, states, story
+from remitwatch import actions, ema_checks as ec, ema_ledger as el, ema_reports as er, selfcheck as sc, silence, states, story
 from remitwatch.detect import Detector
 from remitwatch.store import Store
 from tests import ema_fixtures as F
@@ -1309,7 +1309,10 @@ def test_OB7_the_45_days_count_from_a_reprocessing_ema_never_posted(w):
     assert w.snb() == [], w.snb()
     got, _ = w.audit("2026-05-25")
     assert got == EMPTY, got
-    w.load([late(D(2026, 6, 28))])
+    w.load([late(D(2026, 5, 24)), late(D(2026, 6, 28))])    # EMA's reports end the day before the 45 days are over: nobody can tell yet
+    w.run("2026-06-30")
+    assert [x[:2] for x in w.snb()] == [("cant_check", silence.RULE)], w.snb()
+    w.load([late(D(2026, 6, 29))])
     w.run("2026-06-30")
     assert [x[:2] for x in w.snb()] == [("work_now", "open")], w.snb()
     got, _ = w.audit("2026-06-30")

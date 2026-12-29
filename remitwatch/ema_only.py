@@ -28,7 +28,7 @@ from typing import Any
 from . import answer_steps as A
 from . import states as S
 from .codes import EM_CODES
-from .states import day
+from .states import day, usd
 
 SIGNAL = "EMA_DENIED"
 WHOLE = "CLAIM_DENIED_UNPAID"
@@ -397,6 +397,40 @@ def _likely(f: dict, fx: dict | None, t: str) -> tuple[str, list[str]] | None:
                   *([f"The last days: {', '.join(last)}."] if last else [])]
 
 
+def _priced(f: dict) -> dict | None:
+    """What EMA shows the payer priced and left unpaid (ema_checks.ema_denials): {'whole': the item is nothing else, 'left': its cents,
+    'lines': 'CODE priced at $X' of the lines beside the refused ones}."""
+    ev = S._ev(f)
+    if ev.get("priced"):
+        return {"whole": True, "left": int(ev["priced"]), "lines": []}
+    beside = [x for x in ev.get("priced_beside") or [] if isinstance(x, (list, tuple)) and len(x) == 2]
+    return {"whole": False, "left": 0, "lines": [f"{c} priced at {usd(left)}" for c, left in beside]} if beside else None
+
+
+def _and_all(words: list[str]) -> str:
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 2 else words)
+
+
+def _next_insurer(fx: dict | None) -> str | None:
+    """The second insurer EMA lists on the claim, by its name; None where it lists none, or a stand-in ('CONFIRM W/PATIENT')."""
+    names = [str(ln.get("secondary_payer") or "").strip() for ln in ((fx or {}).get("ema") or {}).get("lines") or []]
+    return next((S.name_words(n, n) for n in names if n.lower() not in ("", "none", "-") and not A.NO_PLAN.search(n)), None)
+
+
+def _priced_whole(f: dict, fx: dict | None, left: int) -> dict:
+    """An answer EMA posted with a price and no payment: what it left is most likely the patient's, and only the EOB says so."""
+    payer, code, nxt = A._payer(f), A._code(f), _next_insurer(fx)
+    return {"do": f"Get the EOB: EMA shows that {payer} priced {code} at {usd(left)} and paid nothing, with no reason posted. That is usually the "
+                  "patient's copay or deductible.",
+            "line": f"Get the EOB: EMA shows the payer priced it at {usd(left)} and paid nothing, usually the patient's copay or deductible.",
+            "steps": [f"Download the EOB from {A._poss(payer)} portal for the check of that answer (EMA shows the posting day).",
+                      f"The EOB puts the {usd(left)} on the patient: " + (f"send {nxt} the claim with that EOB." if nxt else
+                                                                         "bill the patient's second insurance with that EOB, or the patient if there is none.")
+                      + " Never bill a patient whom Medicaid or a Medicare Savings Program covers for it.",
+                      "The EOB shows a payment: post it. It gives a reason for paying nothing: work that reason."],
+            "needs": [], "who": "Biller", "until": None, "packet": False}
+
+
 def _no_reason(f: dict, fx: dict | None, t: str) -> dict:
     payer = A._payer(f)
     if f.get("signal") == WHOLE:
@@ -406,12 +440,17 @@ def _no_reason(f: dict, fx: dict | None, t: str) -> dict:
                           "Then work that reason: a corrected claim for something missing or wrong, a dispute with the note for a decision, let it go "
                           "where the payer is right."],
                 "needs": [], "who": "Biller", "until": A.dispute_day(f, fx, t), "packet": False}
+    priced = _priced(f)
+    if priced and priced["whole"]:
+        return _priced_whole(f, fx, priced["left"])
     guess = _likely(f, fx, t)
     likely = f" The likely one: {payer} counted it in {guess[0]}." if guess else ""
     return {"do": f"Get the EOB for the reason: EMA shows that {payer} refused {A._code(f)} and holds no reason code for it.{likely}",
             "line": f"Get the EOB for the reason: EMA shows the refusal and holds no reason code for it.{likely}",
             "steps": [f"Download the EOB from {A._poss(payer)} portal for the check that carried the refusal (EMA shows the posting day).",
                       *(guess[1] if guess else []),
+                      *([f"EMA shows {_and_all(priced['lines'])} with nothing paid on it: usually the patient's copay or deductible, which the same "
+                         "EOB shows. Bill it then; it is no part of this refusal."] if priced else []),
                       ("It gives another reason: a corrected claim for something missing or wrong, a dispute with the note for a decision, let it go "
                        "where the payer is right." if guess else
                        "Then work the reason and remark codes on it: a corrected claim for something missing or wrong, a dispute with the note for a "
@@ -441,6 +480,9 @@ def _no_remark(f: dict, fx: dict | None, t: str) -> dict:
 
 def _duplicate(f: dict, fx: dict | None, t: str) -> dict:
     payer, code, svc = A._payer(f), A._code(f), day(f.get("service_date"))
+    taken = A.copy_of_taken(f, fx)
+    if taken:
+        return A.pay_it_again(f, fx, taken, A.dispute_day(f, fx, t), "The takeback has to be posted in EMA too, so the line shows open.")
     return {"do": f"Find the claim {payer} says this one repeats, and work that claim's answer: it took {code} of {svc} for a second copy {A._named(f, fx)}.",
             "line": "Find the claim the payer says this one repeats, and work that claim's answer.",
             "steps": [f"Look in EMA for another claim with {code} for {svc}, and on {A._poss(payer)} portal for the claim number it counted first.",

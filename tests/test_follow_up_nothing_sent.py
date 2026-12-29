@@ -111,6 +111,10 @@ def test_where_an_837_cannot_show_it_or_a_claim_went_the_follow_up_stands(store,
     st = _state(store)
     assert st["rule"] != "follow_up_nothing_sent", (case, st["rule"], st["state_basis"])
     if case in ("feed_ends_early", "commercial"):
+        # EMA's reports end on Apr 7, before the follow-up day of May 1: nobody can tell from them whether it was done (remitwatch.silence)
+        assert (st["work_state"], st["rule"]) == ("cant_check", "cant_check_files_end"), (case, st["rule"], st["state_basis"])
+        ar_line(store, ledger, tmp_path, note=NOTE, follow=D(2026, 5, 1), aging=D(2026, 5, 4), status="Denied", cpt="88305", amount=175)
+        st = _state(store)
         assert (st["work_state"], st["rule"]) == ("work_now", "follow_up_due"), (case, st["rule"], st["state_basis"])
     if case == "follow_up_ahead":
         assert (st["work_state"], st["rule"]) == ("waiting", "ema_follow_up"), (case, st["rule"], st["state_basis"])

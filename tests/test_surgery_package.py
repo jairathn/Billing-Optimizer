@@ -30,6 +30,7 @@ BIOPSY = "CB0000963C017"
 THIRD = "CB0000964C017"
 WEEK_AGO, SIX_AGO, NINE_AGO, MONTH_AGO = "20260325", "20260326", "20260323", "20260302"
 NOSE, LIP, WART, KERATOSIS, CYST, BENIGN, SUN = "C44.311", "C44.02", "B07.9", "L57.0", "L72.0", "L82.1", "L57.8"
+UNCERTAIN, MOLE, RASH = "D48.5", "D22.71", "L30.9"
 OTHERS = "1999999999"               # a colleague's number
 PLAN = {"humana": HUMANA, "medicare": KY, "anthem": {"payer": "ANTHEM", "payer_id": "ANTHM"}}
 PLANS.setdefault("anthem", (PLAN["anthem"], "12", ("ANTHEM", "ANTHM")))
@@ -388,6 +389,35 @@ def test_a_visit_beside_a_small_procedure(tmp_path, kind, marks, code, treated, 
     else:
         stays(w, "99213", 9000, dx.split(", ")[-1], "dispute the refusal with the note, as billed" if marks == "25" else
               "send a corrected claim with modifier 25 on 99213" + (", in place of 57" if marks == "57" else ""))
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("removed, dx, other", [(UNCERTAIN, MOLE, None), ("D49.2", f"{MOLE}, Z85.828", None), (UNCERTAIN, "C44.712", None),
+                                                (UNCERTAIN, f"{MOLE}, {RASH}", RASH), (UNCERTAIN, RASH, RASH), (BENIGN, MOLE, MOLE)],
+                         ids=["a mole", "unspecified, and history", "a cancer", "a rash too", "a rash alone", "a named lesion removed"])
+def test_a_lesion_named_after_one_was_removed_as_uncertain_may_be_that_one(tmp_path, kind, removed, dx, other):
+    """An excision goes out before the pathology report, as a growth of uncertain behaviour (D48.5). The visit six days later names a
+    mole: the one removed, by the report's name, or another. No claim can tell, so the page must not say that the surgery did not treat
+    it (the read of 29 Dec 2026): the note decides. A rash is another problem, and so is a mole where what was removed had its name."""
+    w = world(tmp_path, kind, "humana", "99213", "11421")
+    w.remit([answer("humana", OTHER, line("11421", dos=SIX_AGO), dos=SIX_AGO)], "20260410", **HUMANA)
+    w.remit([answer("humana", CLAIM, line("99213", "24", "CO*97", "N525"))], "20260421", **HUMANA)
+    billed(w, (OTHER, "11421", SIX_AGO, removed), (CLAIM, "99213", DAY, dx))
+    run(w)
+    r = item(w, "99213")
+    if other:
+        assert ev(r)[surgery_package.KEY]["other"] == [other], ev(r)[surgery_package.KEY]
+        stays(w, "99213", 9000, other, "which the 11421 of Mar 26, 2026 did not treat")
+    else:
+        assert (r["work_state"], r["expected_cents"], ev(r)[surgery_package.KEY].get("unknown")) == ("work_now", 9000, "report"), ev(r)
+        assert not surgery_package.of(r)
+        words, _nxt = step(w, r)
+        for text in (words, appeals.next_step(dict(r)) or "", r["title"]):
+            assert "did not treat" not in text, text
+        assert "note" in words and "let it go" in words.lower(), words
+        agrees(w, r)
+        missed(w, r)
     w.store.close()
 
 

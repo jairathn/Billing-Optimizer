@@ -107,3 +107,23 @@ def test_a_code_changed_and_allowed_something_is_judged_as_a_paid_line_as_before
     assert (f["signal"], f["expected_cents"], f["shortfall_cents"]) == (signal, 20000, 16000), (f["signal"], f["expected_cents"], f["shortfall_cents"])
     assert "usual 2026 rate" in (ev(f).get("basis") or ""), ev(f).get("basis")
     w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_whole_claim_refused_under_another_code_is_listed_once_at_what_was_billed(tmp_path, kind):
+    """One refusal stood on the list twice (the reading of 29 Dec 2026): as the visit's line, answered under a treatment's code, at the visit's price, and
+    as the whole claim, at the treatment's price, which is dearer, so the claim's item did not wait under its line's."""
+    w = World(tmp_path, kind)
+    never = svc("G2211", "30.00", "0.00", None, "CAS*CO*97*30.00~", dos=DOS)            # (an add-on this payer never pays)
+    w.remit([claim(100 + i, svc("99214", "250.00", "60.00", "60.00", "CAS*CO*45*190.00~", dos=DOS) + never, cfi="CI", plan="", dos=DOS) for i in range(25)]
+            + [paid(200 + i, "96910", "150.00", "75.00") for i in range(25)], "20260410", **BIGCO)
+    refused = claim(900, svc("96910", "250.00", "0.00", None, "CAS*CO*97*250.00~", dos=DOS, orig="99214") + never, cfi="CI", plan="", dos=DOS, status="4")
+    w.remit([refused], "20260420", **BIGCO)
+    w.run(today=TODAY)
+    got = {r["signal"]: r for r in w.rows("patient_control_number=?", CHANGED)}
+    assert set(got) == {"CODE_CHANGED", "CLAIM_DENIED_UNPAID"}, {k: (r["work_state"], r["shortfall_cents"]) for k, r in got.items()}
+    line, whole = got["CODE_CHANGED"], got["CLAIM_DENIED_UNPAID"]
+    assert (line["work_state"], line["shortfall_cents"]) == ("work_now", 6000), (line["shortfall_cents"], line["state_basis"])
+    assert ev(whole)["rate_expected"] == {"96910 2026-03-10": 6000} and ev(whole)["never_paid"] == ["G2211"], ev(whole)
+    assert (whole["work_state"], whole["state_rule"]) == ("waiting", "listed_under"), (whole["shortfall_cents"], whole["state_basis"])
+

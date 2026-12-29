@@ -64,5 +64,8 @@ def test_work_with_no_answer_stays_visible_and_returns_on_its_day(store, ledger,
     assert held["work_state"] == "waiting" and held["follow_up_on"] >= "2026-06-01", (held["rule"], held["state_basis"])
     import datetime as dt
     after = (dt.date.fromisoformat(held["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
+    # (nothing came by that day only once EMA's reports run to it: remitwatch.silence, 29 Dec 2026)
+    assert state(store, after)["rule"] == "cant_check_files_end"
+    ar_line(store, ledger, tmp_path, note="called, rep says resubmit, follow up", follow=D(2026, 6, 1), aging=dt.date.fromisoformat(after))
     back = state(store, after)
     assert back["work_state"] == "work_now", (back["rule"], back["state_basis"])

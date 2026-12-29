@@ -312,11 +312,11 @@ def test_inside_the_limit_the_packet_and_the_what_to_do_change_57_to_25_on_a_min
 @pytest.mark.parametrize("host", ["server", "serverless"])
 def test_each_hosts_packet_box_and_export_change_57_to_25_on_a_minor_day(host, tmp_path, monkeypatch):
     """Through the site, on the server's store and on the serverless dashboard's copy: the packet's correction instructions,
-    the item box's "What to do" and the Worklist export's say 25 in place of 57."""
+    the item box's "What to do" and the Worklist export's say 25 in place of 57, the last two in the words of the item's own page
+    (since 29 Dec 2026, where they had said the change in words of their own)."""
     import csv
     import io
 
-    from remitwatch import appeals
     from tests.test_dispute_after_corrected_limit import _send_site
     w = World(tmp_path, "file" if host == "server" else "compact")
     _minor_world(w, PLAN)
@@ -325,7 +325,10 @@ def test_each_hosts_packet_box_and_export_change_57_to_25_on_a_minor_day(host, t
     c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
     p = c.get(f"/api/appeal/{fid}").json()
     assert p["corrected_claim_instructions"].startswith("Replace modifier 57 with modifier 25 on 99215"), p["corrected_claim_instructions"]
-    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == appeals.MINOR_57_NEXT
+    page = c.get(f"/api/findings/{fid}?story=1").json()
+    step = page["explain"]["next_step"]["action"]
+    assert step.startswith("Change modifier 57 to 25 on 99215 when the note shows a separate evaluation"), step
+    assert page["finding"]["next_step"] == step, page["finding"]["next_step"]
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "99215"]
-    assert row["What to do"] == appeals.MINOR_57_NEXT, row["What to do"]
+    assert row["What to do"] == step, row["What to do"]

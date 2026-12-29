@@ -366,11 +366,12 @@ def test_t1_control_a_row_holding_more_than_the_answers_carry_still_holds_the_it
 
 
 def test_t1_control_a_contractual_adjustment_beside_no_payment_still_holds_the_item(ema_world, tmp_path):
-    """Guard: the same CO-45 posted on a day EMA posted no payment of an answer on file (a person adjusting the line) is
-    still work on file: the item waits for its answer, as before."""
+    """Guard: a CO-45 of an amount no answer on file carries, posted on a day EMA posted no payment of one (a person adjusting the line), is still
+    work on file: the item waits for its answer, as before. (One equal to the cent to an answer's own pricing is that answer's, whatever day EMA
+    posted it: tests/test_trace_net.py, since 29 Dec 2026.)"""
     store, lg = ema_world
     _two_lesions(store, lg, tmp_path, with_pay=False,
-                 extra=[adj(F.link_no(1), "CO-45", 140, cpt=T_CODE, svc=T_SVC, posted=D(2026, 3, 30), contractual=True)])
+                 extra=[adj(F.link_no(1), "CO-45", 95, cpt=T_CODE, svc=T_SVC, posted=D(2026, 3, 30), contractual=True)])
     run(store, today="2026-04-10")
     it = _lesion_item(store)
     assert (it["work_state"], it["state_rule"]) == ("waiting", hindsight.RULE), (it["work_state"], it["state_rule"])
@@ -606,11 +607,13 @@ def test_s1_a_pas_visit_is_sized_only_by_her_visit_at_an_office_of_the_same_stat
 E_CODE = "17000"
 
 
-def _closed_later(store, ledger, tmp_path, *, answered_again: bool = False, rest_on=D(2026, 7, 20), rest_with: str | None = None) -> None:
+def _closed_later(store, ledger, tmp_path, *, answered_again: bool = False, rest_on=D(2026, 7, 20), rest_with: str | None = None,
+                  ends=None) -> None:
     """The world above. answered_again: the claim was sent again and denied again on Jul 25 (CO-45 $72.40, CO-236
     $117.60), and EMA posted that $0 answer on Aug 5: the item rests on it, though the line closed before. rest_on: the day
     EMA took the rest off. rest_with: what EMA posted that day too: 'answer', another payer's answer on file that carries
-    CO-45 (a supplement taking the rest as contractual, $0 paid); 'check', a $0 check no 835 on file carries."""
+    CO-45 (a supplement taking the rest as contractual, $0 paid); 'check', a $0 check no 835 on file carries. ends: the day
+    EMA's Production report runs to."""
     cid, svc = F.claim_id(1), T_SVC.isoformat()
     remit(store, trace=F.check_no(1), paid_on="2026-03-14",
           claims=[{"pcn": cid, "lines": [(svc, E_CODE, 190, 0, [("CO", "45", 72.40), ("OA", "4", 117.60)])]}])
@@ -618,7 +621,7 @@ def _closed_later(store, ledger, tmp_path, *, answered_again: bool = False, rest
             pay(F.link_no(1), F.check_no(1), 0, cpt=E_CODE, svc=T_SVC, posted=D(2026, 3, 16)),
             adj(F.link_no(1), "CO-45", 72.40, cpt=E_CODE, svc=T_SVC, posted=D(2026, 3, 16), contractual=True),
             adj(F.link_no(1), "CO-45", 117.60, cpt=E_CODE, svc=T_SVC, posted=rest_on, contractual=True),
-            charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 7, 28), posted=D(2026, 8, 10 if answered_again else 1),
+            charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 7, 28), posted=ends or D(2026, 8, 10 if answered_again else 1),
                    status="Payment Pending")]
     if answered_again:
         remit(store, trace=F.check_no(2), paid_on="2026-07-25",
@@ -637,7 +640,7 @@ def test_e1_a_line_emas_later_contractual_adjustment_closed_is_closed_later(ema_
     later contractual adjustment, on its day. Once the item is back on Work now, the step names that $117.60 to reverse
     when the corrected claim goes, and the verdict dates it Jul 20 (not the day the remittance posted)."""
     store, lg = ema_world
-    _closed_later(store, lg, tmp_path)
+    _closed_later(store, lg, tmp_path, ends=D(2026, 8, 28))
     run(store, today="2026-07-25")
     run(store, today="2026-08-30")
     got = [i for i in items(store, "procedure_code = ?", E_CODE) if not i["stale"]]

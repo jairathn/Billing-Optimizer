@@ -232,8 +232,8 @@ def test_a_window_of_another_request_is_counted_apart_where_the_item_keeps_no_ro
 
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("builder,analysed,day,head,what", [
-    ("short appeal", "2026-08-20", "2026-08-20", "File by Sep 7, 2026 (in 18 days)", "What to do: Appeal with the note"),
-    ("appeal", "2026-08-20", "2026-08-20", "File by Sep 12, 2026 (in 23 days)", "What to do: Appeal with the note"),
+    ("short appeal", "2026-08-20", "2026-08-20", "File by Sep 7, 2026 (in 18 days)", "appeal to Anthem Medicare Advantage for modifier 24"),
+    ("appeal", "2026-08-20", "2026-08-20", "File by Sep 12, 2026 (in 23 days)", "Medicaid's own limit is Sep 12, 2026 (23 days left): send it now. Have a coder read the visit note"),
     ("appeal", "2026-09-20", "2026-09-20", "File by Apr 1, 2027 (in 193 days); its own deadline passed on Sep 12, 2026", "What to do: Do not appeal"),
     # the day after the appeal's own last day, on the row of the run before: the day the row says, never a closed window
     ("appeal", "2026-08-20", "2026-09-13", "File by Apr 1, 2027 (in 200 days); its own deadline passed on Sep 12, 2026", "What to do:"),

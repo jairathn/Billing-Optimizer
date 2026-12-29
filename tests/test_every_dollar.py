@@ -199,6 +199,14 @@ def test_who_holds_a_refusal_is_the_items_own_state(store, state, status, auto, 
     assert {k: v[:2] for k, v in a["open"].items()} == {("refused", holder): (1, 20000)} and a["gap"] == []
 
 
+def test_an_item_held_until_a_newer_ema_report_cannot_be_checked_yet(store):
+    """Its answer was due after EMA's reports end (remitwatch.silence): nobody is asked to work it, and it is never money nobody holds."""
+    remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
+    item(store, C1, state="cant_check", state_rule="cant_check_files_end")
+    a = look(store)
+    assert {k: v[:2] for k, v in a["open"].items()} == {("refused", "cant_check"): (1, 20000)} and a["gap"] == []
+
+
 def test_the_item_with_work_left_names_the_holder_where_a_service_has_several(store):
     remit(store, claim(C1, ln(adj=[("CO", "197", 20000)])))
     item(store, C1, state="expired")

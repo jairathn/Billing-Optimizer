@@ -666,7 +666,7 @@ def test_the_step_after_started_gives_no_day_that_has_passed(store, item, until)
         assert "proof it was first sent on time" not in step["action"], (when, step["action"])
         row = analysed(store)
         if item.get("signal") == "NO_ANSWER":
-            assert f"t must reach the payer by {states.day(until)}" in step["action"], (when, step["action"])
+            assert re.search(rf"t must reach .{{3,40}} by {states.day(until)}", step["action"]), (when, step["action"])
             if row["evidence"] and "never_reached" in row["evidence"]:
                 assert story.short_step(row, TODAY) == step["action"]
 

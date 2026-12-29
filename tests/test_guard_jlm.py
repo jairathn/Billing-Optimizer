@@ -966,6 +966,14 @@ def test_c16_an_ema_level_denial_with_no_remittance_is_cant_check_and_a_level_ch
     assert TS.state(store, today="2026-05-15")["rule"] != "level_needs_record"
 
 
+# what each one's page says to do: its answer is known, and something else is missing (29 Dec 2026: 25 items said to look the claim up on
+# the payer's portal, which shows the denial EMA already shows)
+C16_STEPS = {"authorization_not_on_file": "Find the authorization for 96405 (or confirm that none was needed) and get Anthem / BCBS's EOB",
+             "level_needs_record": "Get Anthem / BCBS's EOB and read the visit note against 99214",
+             "twin_visit_needs_notes": "Read the visit notes of both days before any work on 10060",
+             "no_own_bill": "Find out whose service A9282 is before any work"}
+
+
 @pytest.mark.parametrize("shape", ["authorization_not_on_file", "level_needs_record", "twin_visit_needs_notes", "no_own_bill"])
 def test_c16_t_past_every_window_is_expired_never_cant_check(store, shape):
     """What the app cannot check comes after what can no longer be recovered, as the base's own can't check does. Each
@@ -1001,6 +1009,9 @@ def test_c16_t_past_every_window_is_expired_never_cant_check(store, shape):
         inside = "2026-05-01"
     st = TS.state(store, today=inside)
     assert (st["work_state"], st["rule"]) == ("cant_check", shape), st["state_basis"]
+    from remitwatch import story
+    step = story.explain(store.conn, "F1", today=inside)["next_step"]
+    assert step["action"].startswith(C16_STEPS[shape]) and "portal" not in step["action"] and len(step["steps"]) >= 3, step["action"]
     st = TS.state(store, today="2028-12-01")                # every window long closed
     assert (st["work_state"], st["rule"]) == ("expired", "expired"), (st["work_state"], st["rule"], st["state_basis"])
     assert "before any appeal" not in st["state_basis"]
@@ -1010,12 +1021,16 @@ def test_c16_t_past_every_window_is_expired_never_cant_check(store, shape):
 def test_c25_emas_ready_for_posting_says_the_payer_answered(store, ledger, tmp_path):
     """A claim sent on Mar 5 that no 835 answered; EMA's newest status is Ready for Posting: the payer answered. It waits
     for EMA's usual posting lag, then asks for the posting (route post), never 'ask the payer'. Never closed by the
-    status alone."""
+    status alone. With no report since, it may be posted by now: nobody can tell (29 Dec 2026, remitwatch.silence)."""
     TS.item(store, signal="NO_ANSWER", category="denial", actionable="review", carc=None, line_key=None, claim_key=None,
             transaction_key=None, source="ema", ema_link=F.link_no(1), payment_date=None, evidence={"sent": "2026-03-05"})
     TS.load(store, ledger, tmp_path, [TS.charge(F.link_no(1), status="Ready for Posting", posted=dt.date(2026, 3, 30)), TS.later()])
     st = TS.state(store, today="2026-05-02")
     assert (st["work_state"], st["rule"]) == ("waiting", "ready_for_posting"), st["state_basis"]
+    st = TS.state(store, today="2026-09-01")
+    assert (st["work_state"], st["rule"]) == ("cant_check", "cant_check_files_end"), st["state_basis"]
+    assert "may be posted by now" in st["state_basis"], st["state_basis"]
+    TS.load(store, ledger, tmp_path, [TS.charge(F.link_no(1), status="Ready for Posting", posted=dt.date(2026, 3, 30)), TS.later(98, dt.date(2026, 8, 30))])
     st = TS.state(store, today="2026-09-01")
     assert (st["work_state"], st["rule"]) == ("work_now", "ready_for_posting"), st["state_basis"]
     fx = states.facts_of(store.conn, [dict(store.conn.execute("SELECT * FROM findings").fetchone())], today="2026-09-01")

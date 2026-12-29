@@ -73,6 +73,7 @@ def test_a_visit_that_went_out_with_its_modifiers_is_disputed_and_the_card_says_
     c = _send_site(w, "server" if kind == "file" else "serverless", tmp_path, monkeypatch, TODAY)
     page = c.get(f"/api/findings/{f['finding_id']}?story=1").json()
     step, card, appeal = page["explain"]["next_step"], page["route_card"], dt.date.fromisoformat(f["appeal_deadline"]).strftime("%b %-d, %Y")
-    assert step["action"].startswith(f"Dispute the denial by {appeal} with the visit note"), step["action"]
+    assert step["action"].startswith("If the visit note of Mar 2, 2026 shows a problem unrelated to the 13101 of Feb 25, 2026"), step["action"]
+    assert f"dispute the denial with it by {appeal}. 99213 went out with 24 and 25, so the note is what answers it." in step["action"], step["action"]
     assert card["request_label"] != "Corrected claim" and card["deadline"] == f["appeal_deadline"], (card["request_label"], card["deadline"], f["appeal_deadline"])
     assert f"You can still appeal until {appeal}" in page["explain"]["verdict"]["sentence"], page["explain"]["verdict"]["sentence"]

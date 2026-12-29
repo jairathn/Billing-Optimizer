@@ -1891,7 +1891,7 @@ def test_a_check_posted_a_little_short_stays_listed_when_production_turns_old(wo
 def test_a_check_posted_but_for_pennies_on_every_claim_leaves_as_posted(world, tmp_path):
     """The mirror: a $20,000 check of 40 claims was never posted, and EMA then posts each claim 75 cents short ($30 in all). No
     claim lacks more than $1, so EMA holds the check: the item leaves, though the next analysis comes when Production is too old
-    for C4 to judge anything, and compares no facts (the first of a new build)."""
+    for a new payment to be judged, and compares no facts (the first of a new build). C4 judges it as of the report's own day."""
     store, lg = world
     tk = _big(store, tmp_path, lg, {k: 0 for k in range(1, 41)}, n=40)
     assert got(store, tk) == [("post_payment", 2_000_000)], said(store, tk)
@@ -1902,7 +1902,7 @@ def test_a_check_posted_but_for_pennies_on_every_claim_leaves_as_posted(world, t
     store.conn.commit()
     run(store, today="2026-05-20")
     assert listed(store, tk) == [], (said(store, tk), _vanished(store))
-    assert _vanished(store)["info"]["routes"] == {"posted_in_ema": 1}, _vanished(store)
+    assert _vanished(store)["info"]["routes"] == {"retired:unposted_explained": 1}, _vanished(store)
 
 
 # ------------------------------------------------------------------------- NP4 (a): a check posted short by a small amount

@@ -35,13 +35,14 @@ AR_DAY = D(2026, 5, 21)
 TODAY = "2026-05-25"
 
 
-def _print_batch_world(tmp_path, kind, *, first_charge: dt.date):
+def _print_batch_world(tmp_path, kind, *, first_charge: dt.date, more=(), look=None):
     """Erin's visit of April 21 (an 88305 at $180, Blue Cross): EMA made the bill on `first_charge` and left it in its print
     batch. It never went out: the weekly exports list it Batched for Printing with no submission date and no bill date, and
     no 837 shows it. The exports reach May 24 (another patient's bill made that day). EMA's A/R of May 21 still calls the
     claim Batched for Printing, and Production shows its charge first posted on `first_charge`. Blue Cross's remittances
     on file reach May 20 (another patient's paid visit). Today May 25. Returns the claim's never-answered items, as
-    (signal, claim id or 'link:<EMA claim number>'), its waiting row (or None) and the run's counts."""
+    (signal, claim id or 'link:<EMA claim number>'), its waiting row (or None) and the run's counts. `more`: other rows of the
+    Production report; `look`: called with the store before it closes."""
     from tests import ema_fixtures as F
     from tests.test_ema_wiring import charge, load, remit as raw_remit
     from tests.test_workable import ema
@@ -51,7 +52,7 @@ def _print_batch_world(tmp_path, kind, *, first_charge: dt.date):
               claims=[{"pcn": F.claim_id(80), "last": "OTHERTEST", "first": "OLIVE", "member": "MEMBEROLIVE1",
                        "lines": [("2026-04-28", "99213", 150, 90, [("CO", "45", 60)])]}])
     rows = [charge(F.link_no(81), cpt="88305", amount=180, patient=who, svc=VISIT, posted=first_charge, status="Batched for Printing"),
-            charge(F.link_no(80), cpt="99213", amount=150, patient="Othertest, Olive", svc=D(2026, 4, 28), posted=AR_DAY)]
+            charge(F.link_no(80), cpt="99213", amount=150, patient="Othertest, Olive", svc=D(2026, 4, 28), posted=AR_DAY), *more]
     ar = [F.ar_row(claim=F.claim_id(81), link=F.link_no(81), status="Batched for Printing", current=180.0, cpt="88305",
                    svc=VISIT, aging=AR_DAY, patient=who)]
     load(s, lg, tmp_path, rows, ar)
@@ -61,6 +62,8 @@ def _print_batch_world(tmp_path, kind, *, first_charge: dt.date):
         service_date=VISIT.isoformat(), **bc)
     ema(s.conn, F.claim_id(82), service_date="2026-05-22", bill_created="2026-05-24", payer=F.PAYERS["bcbs"], payer_id="BCT01",
         patient_id="EMA082")
+    if more:            # (the status export runs to the same day: another claim's row)
+        ema(s.conn, F.claim_id(82), family="claim_status", claim_status="Submitted", service_date="2026-05-24", **bc)
     s.conn.commit()
     det = Detector(s, run_id="q1", today=TODAY)
     det.run()
@@ -72,6 +75,8 @@ def _print_batch_world(tmp_path, kind, *, first_charge: dt.date):
     w = json.loads((s.conn.execute("SELECT value FROM meta WHERE key=?", (WAITING_837_META,)).fetchone() or ["{}"])[0])
     row = next((r for r in w.get("claims") or [] if r and r[0] == F.claim_id(81)), None)
     counts = {k: v for k, v in det.ema_counts.items() if k.startswith(("export", "not_sent", "NOT_SENT", "REJECTED"))}
+    if look:
+        look(s)
     s.close()
     return got, row, counts
 
@@ -100,6 +105,28 @@ def test_a_print_batch_claim_still_unsent_15_days_after_its_charge_on_newer_expo
     got, row, counts = _print_batch_world(tmp_path, kind, first_charge=D(2026, 5, 9))
     assert got == [("REJECTED_PRE_PAYER", F.claim_id(81))], (got, counts)
     assert row is None, f"listed and on the waiting view at once: {row}"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_batch_only_the_exports_show_is_late_by_its_payers_own_usual_time_too(tmp_path, kind, ema_env):
+    """The same claim, still in the batch on May 24 by EMA's exports alone, which give no day it was charged: its visit of Apr 21 is all they
+    show. This payer's claims usually leave the batch within 56 days (its other visits in Production): nothing is late before Jun 16."""
+    from remitwatch import silence
+    from tests import ema_fixtures as F
+    from tests.test_nothing_came_back import _batch_history
+    seen: list = []
+
+    def look(s):
+        r = s.conn.execute("SELECT work_state, state_rule, follow_up_on, state_basis, evidence FROM findings WHERE patient_control_number = ? "
+                           "AND COALESCE(stale, 0) = 0", (F.claim_id(81),)).fetchall()
+        seen.extend([*tuple(x)[:4], json.loads(x[4])] for x in r)
+    got, row, counts = _print_batch_world(tmp_path, kind, first_charge=D(2026, 5, 9), more=_batch_history(AR_DAY, payer=F.PAYERS["bcbs"]), look=look)
+    assert got == [("REJECTED_PRE_PAYER", F.claim_id(81))] and row is None, (got, row, counts)
+    state, rule, follow, basis, ev = seen[0]
+    assert "status_as_of" not in ev and ev["export_as_of"] == "2026-05-24", ev
+    assert (state, rule, follow) == ("waiting", silence.BATCH_WAIT, "2026-06-16"), (rule, follow, basis)
+    assert basis == ("Not late yet: Anthem / BCBS's claims usually leave EMA's print batch within 56 days, and this one's visit was on Apr 21, 2026. "
+                     "Check on Jun 16, 2026"), basis
 
 
 @pytest.mark.parametrize("kind", KINDS)

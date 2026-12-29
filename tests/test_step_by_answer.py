@@ -21,7 +21,7 @@ from tests import ema_fixtures as F
 from tests.test_follow_up_nothing_sent import MA130
 from tests.test_guard_a import send_837
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
-from tests.test_states import charge, item, later, line_key, ln, load, pay, remit
+from tests.test_states import P, charge, item, later, line_key, ln, load, pay, remit
 from tests.test_story import _env, dashboard_copy, ledger  # noqa: F401  (fixtures, as the suite imports them)
 
 D = dt.date
@@ -95,8 +95,20 @@ def row_words(store) -> str:
 
 
 NOT_COVERED = ("Check benefits", "Not covered by this plan", "right payer")
+KEEPS_79 = ["keeps 79", "takes 58", "repair or closure", "Check who did", "none is on file here"]
 # name: (how the payer refused it, what the action has to say, what the whole page has to say, what it must not say)
 ANSWERS = {
+    # 0. no decision at all: the service was still under review, so there is nothing to correct or dispute yet (the reading of 29 Dec 2026)
+    "a line still under review": (
+        dict(code="99214", carc="133", group="OA", payer=ANT, signal="DENIED_OTHER"),
+        ["Ask Anthem / BCBS for its decision on 99214", "it still had the service under review", "(OA-133)", "no answer since is on file"],
+        ["the claim number it gave", "Do not send the claim again while it is under review"],
+        ["refused", "send a corrected claim,", "missing or wrong", "not covered", "denied"]),
+    "a claim still under review": (
+        dict(code="99214", carc="133", group="OA", payer=ANT, signal="CLAIM_DENIED_UNPAID"),
+        ["Ask Anthem / BCBS for its decision on 99214", "it still had the service under review", "(OA-133)", "no answer since is on file"],
+        ["the claim number it gave", "Do not send the claim again while it is under review"],
+        ["send a corrected claim,", "missing or wrong", "not covered"]),
     # 1. a decision under a coverage policy: the diagnosis against the policy, then a corrected claim or a dispute
     "a coverage policy at a Medicare Advantage plan": (
         dict(code="17000", carc="96", rarc="N115,N386", signal="DENIED_NONCOVERED"),
@@ -207,7 +219,8 @@ ANSWERS = {
         ["The document can still go until", "It is not a corrected claim"], ["still send a corrected claim"]),
     "a payer that asked for the other insurer's answer": (
         dict(code="99213", carc="16", rarc="N4", signal="DENIED_MISSING_INFO", actionable="correct_and_resubmit"),
-        ["Send Humana the other insurer's EOB"], [], ["Supply what the remark asks for", "still send a corrected claim"]),
+        ["Find out which plan Humana holds as the one that pays first, then send Humana that plan's EOB"], ["It is not a corrected claim"],
+        ["Supply what the remark asks for", "still send a corrected claim"]),
     # 10. the payer pays the facility
     "a slide paid to the facility": (
         dict(code="88305", carc="97", rarc="M97", payer=MED, signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal"),
@@ -219,6 +232,27 @@ ANSWERS = {
         # (no surgery on file whose follow-up period covers the day: 79 answers nothing until one is found; the read of 24 Dec 2026)
         ["Look in the chart for an earlier surgery whose follow-up period", "none is on file here", "There is none: send 11102 without 79"],
         ["79 is right for a new lesion"], ["repair or closure", "still send a corrected claim", "Modifier 79 is right for a new lesion"]),
+    # 12. a modifier of a surgery's follow-up period (58, 78, 79) on a service no such period covers: it comes off. Medicare returned every slide,
+    # injection, planning code, vessel study and drug billed with 79, and paid each one sent again without it (the read of 29 Dec 2026)
+    "79 refused on a frozen section": (
+        dict(code="88331", carc="4", rarc="MA130", payer=MED, signal="DENIED_CODING", actionable="correct_and_resubmit", mods="79,59"),
+        ["Take modifier 79 off 88331", "79 is for a procedure in a surgery's follow-up period", "a pathology or laboratory service is never in one", "a new claim by"],
+        ["Leave 59 as it is"], [*KEEPS_79, "59 off"]),
+    "79 on a frozen section, called a code that is not valid": (
+        dict(code="88332", carc="16", rarc="M20", payer=MED, signal="DENIED_CODING", actionable="correct_and_resubmit", mods="79"),
+        ["Take modifier 79 off 88332"], ["a pathology or laboratory service"], [*KEEPS_79, "Leave "]),
+    "79 refused on treatment planning": (
+        dict(code="77290", carc="4", signal="DENIED_CODING", actionable="correct_and_resubmit", mods="79"),
+        ["Take modifier 79 off 77290", "an x-ray or radiation service is never in one"], ["a corrected claim"], KEEPS_79),
+    "79 refused on an injection": (
+        dict(code="96372", carc="4", rarc="MA130", payer=MED, signal="DENIED_CODING", actionable="correct_and_resubmit", mods="79,59"),
+        ["Take modifier 79 off 96372", "the giving of a drug is never in one"], ["Leave 59 as it is"], KEEPS_79),
+    "79 refused on a drug": (
+        dict(code="J7345", carc="4", signal="DENIED_CODING", actionable="correct_and_resubmit", mods="79"),
+        ["Take modifier 79 off J7345", "a drug or a supply is never in one"], ["JZ"], KEEPS_79),
+    "58 refused on a slide": (
+        dict(code="88305", carc="4", signal="DENIED_CODING", actionable="correct_and_resubmit", mods="58,26"),
+        ["Take modifier 58 off 88305"], ["Leave 26 as it is"], KEEPS_79),
 }
 
 
@@ -280,7 +314,7 @@ def test_past_medicares_year_for_a_wrong_payer_no_passed_day_is_shown(store, led
     refused(store, "99213", "27", payer=ANT, group="PR", signal="DENIED_NONCOVERED", answers=(340,), deadline=dd(700))
     out = told(store, ledger, tmp_path, host, dd(400))
     assert out["next_step"]["deadline"] is None, out["next_step"]["deadline"]
-    assert "Original Medicare's year for a claim ended on Mar 2, 2027" in words(out), words(out)
+    assert "the year Original Medicare gives, the longest one, ended on Mar 2, 2027. Send it now, ask for an exception" in words(out), words(out)
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -362,6 +396,28 @@ def test_a_payment_the_payer_took_back_is_named_and_disputed(store, ledger, tmp_
         assert w in says and w in act, (w, says, act)
     assert act.startswith("Ask Medicare KY (CGS J15) why it took its payment back, then file a redetermination by"), act
     assert not [w for w in ("duplicate", "second payer", "nobody has worked it", "never paid") if w in words(out)], words(out)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_payment_made_under_the_payers_other_name_is_still_the_one_it_took_back(store, ledger, tmp_path, host):
+    """A row of the hand read of 29 Dec 2026: the plan's administrator paid the biopsy on a remittance under one of its names, then took that
+    payment back and refused the line under the other. The page said "Check benefits: send it to the right payer". It paid this line, so the
+    step asks it to restore the payment, and names the remittance to look for."""
+    umr = dict(payer_name="UMR TEST", payer_group="UMR", payer_kind="commercial")
+    cl = {"pcn": F.claim_id(1), "cfi": "12", "pccn": "PCN-A", "received": dd(5)}
+    remit(store, trace=F.check_no(7), paid_on=dd(35), payer="WAUSAU TEST", claims=[
+        dict(cl, status="1", lines=[ln("69100", 140, 37, [("CO", "45", 103)], svc=dd(0), lcn="1")])])
+    refused(store, "69100", "96", "N130", payer=umr, signal="DENIED_NONCOVERED", group="PI", answers=(120,), claims=[
+        dict(cl, status="1", lines=[ln("69100", 140, 0, [("PI", "96", 140)], svc=dd(0), lcn="1", rmk=["N130"])]),
+        dict(cl, status="22", lines=[ln("69100", -140, -37, [("CO", "45", -103)], svc=dd(0), lcn="1")])])
+    out = told(store, ledger, tmp_path, host, dd(150))
+    says, act, all_ = out["verdict"]["sentence"], out["next_step"]["action"], words(out)
+    assert act.startswith("Ask UMR why it took its payment back, then dispute the takeback by"), act
+    for w in ("paid 69100 $37.00 on Apr 6, 2026 under the name UHC Integrated Services (Wausau)", "took the payment back on Jun 30, 2026 and refused it",
+              "(PI-96)"):
+        assert w in act and w in says, (w, act, says)
+    assert "UHC Integrated Services (Wausau)'s remittance of Apr 6, 2026 that paid the line" in all_, all_
+    assert not [w for w in (*NOT_COVERED, "bill the patient") if w in all_], all_
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -518,6 +574,44 @@ def test_coverage_not_in_effect_is_never_another_plan_pays_first(store, ledger, 
         assert "EMA lists Humana: check whether it was active, and that this claim has not gone to it already" in said, said
 
 
+def _not_medicares(store, ledger, tmp_path, second: str, *, first: str = "KY MEDICARE TEST", named: str = ""):
+    """Medicare answered OA-109 (another payer's claim). EMA lists `first` before `second` for the visit; `named`: the plan the
+    remittance itself gives as the right one."""
+    refused(store, "99203", "109", payer=MED, signal="DENIED_NONCOVERED", group="OA", actionable="review", evidence={"carc_group": "OA"})
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99203", amount=210, payer=P["medicare"]), later()])
+    store.conn.execute("UPDATE ema_lines SET primary_payer=?, secondary_payer=? WHERE link=?", (first, second, F.link_no(1)))
+    if named:
+        store.conn.execute("UPDATE claims SET corrected_payer_name=?", (named,))
+    store.conn.commit()
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("second,sends", [("HOLLOWAY MUTUAL", False), ("TEST MEDIGAP LIFE", False), ("HUMANA TEST MEDICARE ADVANTAGE", True)],
+                         ids=["an insurer behind Medicare", "a supplement", "a Medicare Advantage plan"])
+def test_an_insurer_behind_medicare_never_takes_the_claim_medicare_refuses_as_anothers(store, ledger, tmp_path, host, second, sends):
+    """The read of 24 Dec 2026: Medicare refused a visit as another payer's (OA-109), and the step sent the claim to the patient's
+    Medicare Supplement, the only other insurer EMA lists. A plan that pays what Medicare leaves takes no claim first: the plan that
+    stood in for Medicare that day has to be found. A Medicare Advantage plan EMA lists is that plan, whatever its place."""
+    _not_medicares(store, ledger, tmp_path, second)
+    out = told(store, ledger, tmp_path, host, dd(60))
+    nx, said = out["next_step"], words(out)
+    if sends:
+        assert nx["action"].startswith("Send the claim to Humana Medicare Advantage: ") and "only behind Medicare" not in said, nx["action"]
+        return
+    name = states.name_words(second)
+    assert nx["action"].startswith("Find the plan that covered the patient on Mar 2, 2026 and send it the claim: "), nx["action"]
+    assert f"Send the claim to {name}" not in said, said
+    assert f"EMA lists {name} only behind Medicare: it pays what Medicare leaves, and takes no claim first." in said, said
+
+
+@pytest.mark.parametrize("named,plan", [("SOME PLAN UNKN", None), ("UNKNOWN", None), ("HOLLOWAY MUTUAL", "HOLLOWAY MUTUAL")])
+def test_a_remittance_that_names_no_real_plan_names_none(store, ledger, tmp_path, named, plan):
+    """A remittance's field for the right payer can say only that it does not know it."""
+    _not_medicares(store, ledger, tmp_path, "", named=named)
+    nx = told(store, ledger, tmp_path, "server", dd(60))["next_step"]
+    assert nx["action"].startswith(f"Send the claim to {plan}: " if plan else "Find the plan that covered the patient on "), nx["action"]
+
+
 # --------------------------------------------------------------------------------- the same words on the lists and the claim
 def test_the_pages_name_a_refusal_by_its_payers_own_answer():
     """desk.js's row, Today's row, the claim's page (tests/said_row_check.js): `said` before the signal's label."""
@@ -595,3 +689,42 @@ def test_the_letter_argues_the_policy_the_payer_cites(carc, rarc, said):
         assert "covered benefit" not in text and "may be billed" not in text, text
         with_note = appeals.build_packet({"finding": f, "claim": {}, "lines": []}, clinical=["Three scaly lesions on the scalp"])["letter"]
         assert "Three scaly lesions on the scalp" in with_note and "coverage policy" in with_note, with_note
+
+
+# ------------------------------------------------------------------------ the other insurer's EOB: whose it is, where the files say it
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("known", ["its remittance is on file", "EMA lists the plan", "no other plan is on file", "the refusal names it", "the refusal names it, billed",
+                                   "the refusal names nobody"])
+def test_the_other_insurers_eob_is_named_where_the_files_name_it(store, ledger, tmp_path, host, known):
+    """A payer that asks for the other insurer's answer (MA04) as the second payer: the page named "the other insurer" above a step that knew
+    Medicare had answered first, and on a claim with no other plan on file it asked for an EOB nobody has (the reading of 29 Dec 2026)."""
+    refused(store, "99213", "252", "MA04", payer=ANT, signal="DENIED_MISSING_INFO", actionable="correct_and_resubmit", answers=(40,))
+    if known == "its remittance is on file":
+        remit(store, trace=F.check_no(8), paid_on=dd(12), payer=MED["payer_name"], claims=[
+            {"pcn": F.claim_id(1), "status": "1", "cfi": "MB", "lines": [ln("99213", 180, 72, [("CO", "45", 90), ("PR", "2", 18)], svc=dd(0), lcn="1", allowed=90)]}])
+    if known.startswith("the refusal names"):
+        store.conn.execute("UPDATE claims SET corrected_payer_name = ?", ("PLAN TO CONFIRM" if known.endswith("nobody") else "AETNA",))
+        if known.endswith("billed"):
+            send_837(store, day=dd(4), payer="AETNA", payer_id="60054", code="99213", svc=dd(0))
+        store.conn.commit()
+    elif known != "no other plan is on file":
+        load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=180, svc=SERVICE, primary=P["medicare"], payer=P["medicare"], secondary=P["bcbs"]),
+                                       later(posted=SERVICE + dt.timedelta(days=60))])
+        store.conn.execute("UPDATE findings SET ema_link = ?", (F.link_no(1),))
+        store.conn.commit()
+    out = told(store, ledger, tmp_path, host, dd(60))
+    action, all_ = out["next_step"]["action"], words(out)
+    if known == "its remittance is on file":
+        assert action.startswith(f"Send Anthem / BCBS {MED['payer_group']}'s remittance of {states.day(dd(12))} (its EOB: what it allowed, paid and left)"), action
+        assert "The patient has no other insurance" not in all_ and "the other insurer's EOB for this service" not in all_, all_
+    elif known == "EMA lists the plan":
+        assert action.startswith("Send Anthem / BCBS the other insurer's EOB for this service (what it allowed, paid and left)"), action
+        assert "The patient has no other insurance" in all_, all_
+    elif known.startswith("the refusal names it"):
+        assert action.startswith("Send Anthem / BCBS Aetna's EOB for this service (what it allowed, paid and left)"), action
+        assert "its remittance names Aetna as the plan that pays first" in action and "The patient had no cover with Aetna that day" in all_, all_
+        assert (f"A claim file went to Aetna on {states.day(dd(4))} and no answer of it is on file here: ask it for its answer first." if known.endswith("billed") else
+                "No claim to Aetna is on file here: bill it first, and send its EOB when it answers.") in all_, all_
+    else:
+        assert action.startswith("Find out which plan Anthem / BCBS holds as the one that pays first, then send Anthem / BCBS that plan's EOB"), action
+        assert "no other plan is on file here" in action and "bill that plan now, and send Anthem / BCBS its EOB when it answers" in all_, all_

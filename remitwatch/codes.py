@@ -139,6 +139,8 @@ RARC: dict[str, str] = {
     "N362": "The number of days or units of service exceeds our acceptable maximum", "N382": "Missing/incomplete/invalid patient identifier",
     "N386": "Decision based on a National Coverage Determination (NCD)",
     "N393": "Missing progress notes/report", "N395": "Missing laboratory report", "N457": "Missing diagnostic report",
+    "N479": "Missing Explanation of Benefits (Coordination of Benefits or Medicare Secondary Payer)",
+    "N480": "Incomplete/invalid Explanation of Benefits (Coordination of Benefits or Medicare Secondary Payer)", "N503": "Missing work status report",
     "N461": "Missing nursing notes", "N791": "Missing history & physical report",
     "N163": "Medical record does not support code billed per the code definition",
     "N704": "Alert: you may not appeal this decision but can resubmit this claim or service with corrected information if warranted",
@@ -949,6 +951,10 @@ ANTHEM_EITHER_CHANNEL = ("Check on Availity whether the member is Anthem's own o
                          "with the records; otherwise file it on Availity as a Claim Payment Dispute (Claims & Payments > Disputes). "
                          "Attach the packet's PDF.")
 GEHA_MATCH = r"(?i)^(geha\b|government employees (health|hospital) association)"
+MHBP_MATCH = r"(?i)^(mhbp\b|mail ?handlers\b)"
+# the company behind a Medicare Advantage contract number a remittance gives for the right plan (CMS's own numbers): only those a source
+# confirms. H5253: UnitedHealthcare's own plan documents carry it (uhc.com, Summary of Benefits H5253-024-000, searched 29 Dec 2026)
+MA_CONTRACTS: dict[str, str] = {"H5253": "UnitedHealthcare Medicare Advantage"}
 FEP_PLAN = r"FEDERAL EMPLOYEE"
 # the Federal Employee Program reaches the practice through Anthem (the 835's contract class names it); Anthem's provider
 # manual, not the member's brochure, sets a participating provider's limits for it (deadlines reviews r1-1, r2-3, r2-4).
@@ -1545,6 +1551,11 @@ FILING_RULES: list[dict] = [
               "you received the service' is the member's own deadline and the latest the plan takes a claim; a network provider's own "
               "limit is in its agreement, which is not on file, and it can be 90 days",
      "source": "2026 GEHA Benefit Plan brochure RI 71-006, Section 7, Deadline for filing your claim"},
+    # another federal employees' plan with the same December 31, by its brochure and its website; no provider source was read (29 Dec 2026)
+    {"match": MHBP_MATCH, "kinds": None, "days": 365, "year_end": 1, "verified": False, "earliest": 90, "cob": "dos",
+     "label": "MHBP (Federal Employees Health Benefits): by its brochure the plan has to receive a claim by December 31 of the year after "
+              "the year of the service; a network provider's own limit is in its agreement, not confirmed here, and it can be 90 days",
+     "source": "2026 MHBP brochure RI 71-007, Section 7; mhbp.com, Frequently Asked Questions (as a web search quotes them, 29 Dec 2026)"},
     {"match": r"^Ambetter", "kinds": None, "days": 90, "verified": True, "legal": {"days": 180}, "cob": "remit",
      "label": "Ambetter: initial claims within 180 calendar days of the date of service for a participating provider and 90 for a "
               "non-participating one (its Kentucky and Indiana 2026 manuals); the date shown is 90 days, the participating limit 180. As "
@@ -1634,6 +1645,7 @@ FILING_DEFAULTS: dict[str, tuple[int, str]] = {
                    "shown is the longest; the agreement's own limit applies, and it can be 90 days"),
 }
 FILING_EARLIEST: dict[str, int] = {"other": 90}
+COMMON_LIMIT = "common limit for this kind of payer"     # the source of a limit the table only guesses, by the payer's kind
 # the defaults stated in years ("1 calendar year", "1 year"), counted in calendar months; the others are stated in days
 FILING_DEFAULT_MONTHS: dict[str, int] = {"medicare": 12, "medicare_advantage": 12, "supplement": 12, "tricare": 12, "other": 12}
 
@@ -1657,9 +1669,16 @@ def filing_rule(payer_group: str | None, payer_kind: str | None, **facts) -> dic
             return _public(r, earliest=r.get("earliest"))
     days, label = FILING_DEFAULTS.get(kind, FILING_DEFAULTS["other"])
     known = kind if kind in FILING_DEFAULTS else "other"
-    return {"days": days, "label": label, "source": "common limit for this kind of payer", "verified": kind == "medicare",
+    return {"days": days, "label": label, "source": COMMON_LIMIT, "verified": kind == "medicare",
             "earliest": FILING_EARLIEST.get(known), "months": FILING_DEFAULT_MONTHS.get(known), "year_end": None, "receipt_days": 0,
             "legal": None, "since": None, "before": None, "no_appeal": False, "no_appeal_step": None, "takeback_step": None, "cob": None}
+
+
+def own_filing_rule(payer_group: str | None, payer_kind: str | None, **facts) -> dict | None:
+    """The first-filing rule the table holds for this very payer; None where it only guesses by the payer's kind (COMMON_LIMIT). A guess
+    may date an item, but nobody is told it as the payer's own last day, and it never makes a claim a loss (settled.payer_limit)."""
+    rule = filing_rule(payer_group, payer_kind, **facts)
+    return rule if rule["verified"] or rule["source"] != COMMON_LIMIT else None
 
 
 def window_end(start: str | None, rule: dict) -> str | None:
@@ -1878,6 +1897,44 @@ def payer_group_kind(name: str | None, cfi: str | None) -> tuple[str, str]:
         base = grp[: -len(" Medicare Advantage")] if grp.endswith(" Medicare Advantage") else grp
         grp = f"{base} Medicaid"
     return grp, kind
+
+
+# Groups that stand for many companies: labels RemitWatch made for payers whose names its rules do not know one by one. Nobody can call
+# such a label, or find it on a portal or a remittance: a page names the company itself (payer_words)
+SHARED_GROUPS = ("Medicare Supplement carriers", "Self-funded plan TPAs", "Medicare (other)", "Medicaid (other)", "Unknown")
+_NAMELESS = {"Medicare Supplement carriers": "the Medicare supplement insurer", "Self-funded plan TPAs": "the plan's administrator",
+             "Medicare (other)": "Medicare", "Medicaid (other)": "the Medicaid plan"}
+
+
+def shared_group(payer_group: str | None) -> bool:
+    """Whether a payer group holds many companies, its products (" Medicare Advantage", " Medicaid": payer_group_kind) with it."""
+    pg = (payer_group or "").strip()
+    return any(pg == g or pg.startswith(g + " ") for g in SHARED_GROUPS)
+
+
+def payer_words(payer_group: str | None, payer_name: str | None = None, default: str = "the payer") -> str:
+    """The payer as a biller can call it: its group, and the company's own name, as the remittance or EMA writes it, where the group stands
+    for many (the read of 28 Dec 2026: eight pages said to ask "Self-funded plan TPAs"). With no name on file, what kind of payer it is.
+    `default`: the words where neither is known; "The payer" starts a sentence."""
+    grp, name = str(payer_group or "").strip(), " ".join(str(payer_name or "").split())
+    if grp and not shared_group(grp):
+        return grp
+    if name and not shared_group(name):
+        return name
+    kind = next((w for g, w in _NAMELESS.items() if grp == g or grp.startswith(g + " ")), None)
+    return default if kind is None else kind[:1].upper() + kind[1:] if default[:1].isupper() else kind
+
+
+def item_payer(f: dict, default: str = "the payer") -> str:
+    """An item's payer in every sentence that names it. Its group decides what the rules do; this only words it."""
+    return payer_words(f.get("payer_group"), f.get("payer_name"), default)
+
+
+def whose(name: object, default: str = "the payer") -> str:
+    """A name as its owner: Anthem / BCBS's and CGS's (letters), UMWA Health & Retirement Funds' and TESTCARE ADMINISTRATORS' (words, which
+    remittances write in capitals)."""
+    n = str(name or default)
+    return n + ("'" if n.endswith("s") or re.search(r"[AEIOUY][A-Z]*S$", n) else "'s")
 
 
 def carc_text(code: str | None) -> str:

@@ -14,7 +14,7 @@ import sqlite3
 
 import pytest
 
-from remitwatch import second_payer as sp, states, story
+from remitwatch import second_payer as sp, silence, states, story
 from tests import ema_fixtures as F
 from tests.test_detect_second_payer_more import (_env, MED835, S, SEC, SUP, SVC, W, ar, ema_claim, ema_medicare,  # noqa: F401
                                                  first_payer, late, medicare_crossed, patient_paid)
@@ -91,18 +91,35 @@ def test_a_payment_no_file_could_show_yet_is_waited_for(w):
     assert fits(why), why
 
 
-def test_once_that_day_has_passed_it_is_work_though_emas_report_ends_before(w):
-    """Nobody may ever load EMA's next report: once the payer's usual day has passed the share is work (112 of 135 such rows read by
-    hand on 24 Dec 2026 were right to list), and its step looks for the payment in EMA before anybody calls."""
+def test_once_that_day_has_passed_nothing_is_known_while_emas_report_ends_before(w):
+    """The payer's usual day has passed and no report on file reaches it: the payment may have been posted weeks ago (until 29 Dec 2026 it
+    was listed as work; tests/test_nothing_came_back.py). It cannot be checked until a newer report is loaded."""
     medicare_crossed(w, 8)
     w.load(pays_on_paper() + ema_medicare(8) + [late(D(2026, 4, 15))])
     w.run("2026-05-31")
     assert state(w) == ("waiting", "second_unseen_wait", 1800), w.snb()
     w.run("2026-06-10")
-    assert state(w) == ("work_now", "open", 1800), w.snb()
+    assert state(w) == ("cant_check", silence.RULE, 1800), w.snb()
     verdict, action, steps, title, why = said(w, "2026-06-10")
-    assert action.startswith("Look in EMA for TEST MEDIGAP LIFE's payment") and "only when there is none" in action, action
-    assert "EMA's report of Apr 15, 2026 ends before it would show (by May 31, 2026)" in steps, steps
+    assert action == silence.STEP, action
+    # its own usual time, 60 days after Medicare's answer of Apr 1, 2026: longer than the 45 days a forwarded claim gets
+    assert "its answer was due by May 31, 2026, and EMA's reports on file end on Apr 15, 2026" in why and fits(why), why
+    for text in (verdict, action, title):
+        assert "never billed" not in text and "Bill the" not in text, text
+
+
+def test_near_its_last_day_the_share_is_listed_though_emas_report_ends_before(w):
+    """Two weeks before the day the payer must have the claim nobody may wait for a report any more: the share is work, and its step looks
+    for the payment in EMA before anybody calls."""
+    first_payer(w, 8, status="19", crossover=SEC)
+    w.load(pays_on_paper(days=40, payer=SEC, primary=P["bcbs"]) + ema_claim(8) + [late(D(2026, 4, 15))])
+    w.run("2026-05-18")
+    f = item(w)
+    assert (f["appeal_deadline"], f["work_state"], f["state_rule"]) == ("2026-05-31", "work_now", "open"), (w.snb(), f["appeal_deadline"])
+    verdict, action, steps, title, why = said(w, "2026-05-18")
+    assert action.startswith("Look in EMA for Cigna's payment") and "only when there is none" in action, action
+    assert "EMA's report of Apr 15, 2026 ends before it would show" in steps, steps
+    assert steps.count("in EMA first") <= 1, steps              # its own step names the posting: the general look in EMA is not said twice
     for text in (verdict, action, title):
         assert "never billed" not in text and "Bill the" not in text, text
     assert "without an electronic remittance: look for its payment in EMA first" in verdict and "ends before it would show" in verdict, verdict
@@ -120,8 +137,9 @@ def test_once_emas_report_reaches_that_day_the_share_is_work_as_before(w):
     assert "Bill the patient only when TEST MEDIGAP LIFE says it did not cover the patient that day, or that its plan leaves the coinsurance" in steps, steps
 
 
-def test_a_payer_whose_payments_come_with_remittances_is_asked_as_before(w):
-    """The same supplement, its five earlier payments each on a remittance of its own: nothing came, so ask it."""
+def test_a_payer_whose_payments_come_with_remittances_is_asked_once_emas_report_reaches_the_day(w):
+    """The same supplement, its five earlier payments each on a remittance of its own. That none came proves nothing by itself: EMA had
+    posted a payment for 37 in 100 of such shares no remittance on file showed. With a report past the day, ask it."""
     for k in range(5):
         remit(w.s, trace=F.check_no(500 + k), paid_on="2025-12-05", payer=SUP, status="2",
               claims=[{"pcn": F.claim_id(40 + k), "last": "OTHER", "first": "ALPHA",
@@ -130,20 +148,32 @@ def test_a_payer_whose_payments_come_with_remittances_is_asked_as_before(w):
     medicare_crossed(w, 8)
     w.load(rows + ema_medicare(8) + [late(D(2026, 4, 15))])
     w.run("2026-06-10")
-    assert state(w) == ("work_now", "open", 1800), w.snb()
-
-
-def test_too_few_payments_to_know_reads_as_before(w):
-    medicare_crossed(w, 8)
-    w.load(pays_on_paper(n=2) + ema_medicare(8) + [late(D(2026, 4, 15))])
+    assert state(w) == ("cant_check", silence.RULE, 1800), w.snb()
+    w.load([late(D(2026, 5, 20))])
     w.run("2026-06-10")
     assert state(w) == ("work_now", "open", 1800), w.snb()
 
 
-def test_a_second_payer_never_sent_the_claim_is_still_work_to_bill(w):
-    """Nothing sent the claim on: that this payer's money comes on paper changes nothing, it has to be billed."""
+def test_too_few_payments_to_know_wait_the_usual_45_days(w):
+    """Two payments say nothing of how this payer pays: the 45 days a forwarded claim gets (May 16), not its 60."""
+    medicare_crossed(w, 8)
+    w.load(pays_on_paper(n=2) + ema_medicare(8) + [late(D(2026, 4, 15))])
+    w.run("2026-06-10")
+    assert state(w) == ("cant_check", silence.RULE, 1800), w.snb()
+    assert "its answer was due by May 16, 2026" in item(w)["state_basis"], item(w)["state_basis"]
+    w.load([late(D(2026, 5, 20))])
+    w.run("2026-06-10")
+    assert state(w) == ("work_now", "open", 1800), w.snb()
+
+
+def test_a_second_payer_never_sent_the_claim_is_work_to_bill_once_a_report_shows_no_payment(w):
+    """Nothing sent the claim on: that this payer's money comes on paper changes nothing, it has to be billed. Not before a report shows
+    that the practice's own bill to it brought no payment (30 days after the first payer's answer: May 1)."""
     first_payer(w, 8, payer=MED835, lines=[(S, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})])
     w.load(pays_on_paper() + ema_medicare(8) + [late(D(2026, 4, 15))])
+    w.run("2026-06-10")
+    assert state(w) == ("cant_check", silence.RULE, 1800), w.snb()
+    w.load([late(D(2026, 5, 2))])
     w.run("2026-06-10")
     assert state(w) == ("work_now", "open", 1800), w.snb()
 
@@ -175,7 +205,7 @@ def test_a_bill_ema_does_not_hold_is_looked_up_in_ema_first(w):
     verdict, action, steps, _title, why = said(w, "2026-06-25")
     assert action.startswith("Open the claim in EMA and look for TEST MEDIGAP LIFE's payment") and "only when there is none" in action, action
     assert "EMA's reports on file hold nothing of this bill" in steps and "pays without an electronic remittance" in steps, steps
-    assert "It never had the claim: send it with Medicare (other)'s remittance" in steps and fits(why), (steps, why)
+    assert f"It never had the claim: send it with {MED835}'s remittance" in steps and fits(why), (steps, why)
     assert "only EMA itself shows whether it paid" in verdict and "never billed" not in verdict + action, verdict
     assert any("hold no line of this bill" in r["text"] for r in states.state_of(w.conn, item(w), today="2026-06-25")["evidence"]), w.snb()
 
@@ -324,7 +354,7 @@ def test_a_share_the_first_payer_sent_on_with_an_older_answer_needs_the_new_one(
     w.run("2026-07-10")
     assert state(w) == ("work_now", "second_needs_new_answer", 1800), (w.snb(), w.wiring())
     verdict, action, steps, title, why = said(w, "2026-07-10")
-    assert action.startswith("Send TEST MEDIGAP LIFE") and "new remittance and ask it to process the coinsurance ($18.00) again" in action, action
+    assert action.startswith("Send ") and "new remittance to TEST MEDIGAP LIFE and ask it to process the coinsurance ($18.00) again" in action, action
     assert "sent it the claim on Apr 1, 2026 with its first answer, and changed that answer on May 10, 2026" in action, action
     assert words in steps and "a corrected claim (or the new EOB" in steps, steps
     assert "it has not seen the new one" in verdict and "Not billed" not in verdict, verdict
@@ -339,7 +369,7 @@ def test_a_billing_note_nobody_read_comes_before_the_new_answer_and_ends_with_it
     w.run("2026-07-10")
     assert state(w) == ("work_now", "note_unread", 1800), (w.snb(), w.wiring())
     _verdict, action, steps, _title, _why = said(w, "2026-07-10")
-    assert action.startswith("Read EMA's billing note on this claim first") and "; otherwise send TEST MEDIGAP LIFE" in action, action
+    assert action.startswith("Read EMA's billing note on this claim first") and "new remittance to TEST MEDIGAP LIFE and ask it to process" in action and "; otherwise send " in action, action
     assert "sent it the claim on Apr 1, 2026 with its first answer" in action and "bill TEST MEDIGAP LIFE" not in action, action
     assert "had left $36.00 of this service to pay" in steps, steps
 
@@ -395,13 +425,13 @@ def test_a_second_payer_that_answered_the_first_refusal_gets_the_new_remittance(
     assert state(w) == ("work_now", "second_needs_new_answer", 1800), w.snb()
     assert " answered before this payment came" in item(w)["title"] and "never billed" not in item(w)["title"], item(w)["title"]
     verdict, action, steps, _title, why = said(w, "2026-07-10")
-    assert "answered before Medicare" in why and "Send TEST MEDIGAP LIFE Medicare" in why and "new remittance" in why, why
+    assert f"answered before {MED835}" in why and f"Send {MED835}'s new remittance to TEST MEDIGAP LIFE" in why, why
     assert "never billed" not in verdict + action and "new remittance" in action and "May 1, 2026" in steps, (verdict, action, steps)
     assert "its first answer was to the first payer's refusal" in steps and "it has not seen that payment" in verdict, (verdict, steps)
 
 
 # ============================================================ 8, 19: the claim's other lines hold the share already
-def moved(w, patient_paid_cents, *, moved_share=True):
+def moved(w, patient_paid_cents, *, moved_share=True, ends=D(2026, 7, 8)):
     """Medicare put a $50 deductible on the 17110, the patient paid it, and Medicare's new answer moved it to the visit."""
     was = [(S, "99213", 150, 90, [("CO", "45", 60)], {"allowed_cents": 9000}),
            (S, "17110", 200, 50, [("CO", "45", 100), ("PR", "1", 50)], {"allowed_cents": 10000})]
@@ -412,7 +442,7 @@ def moved(w, patient_paid_cents, *, moved_share=True):
         first_payer(w, 8, paid_on="2026-05-01", payer=MED835, trace=F.check_no(209), status="22",
                     lines=[(s, c, -ch, -p, [(g, r, -a) for g, r, a in adj_], {}) for s, c, ch, p, adj_, _x in was])
     first_payer(w, 8, paid_on="2026-05-01", payer=MED835, lines=now)
-    return two_in_ema(8, patient_paid(8, patient_paid_cents, on_link=True, cpt="17110", primary=P["medicare"], secondary=SUP), late(D(2026, 7, 8)),
+    return two_in_ema(8, patient_paid(8, patient_paid_cents, on_link=True, cpt="17110", primary=P["medicare"], secondary=SUP), late(ends),
                       office=40, cryo=100 if moved_share else 50)
 
 
@@ -506,7 +536,7 @@ def test_a_second_claim_ema_lists_and_no_file_holds_is_checked_then_billed(w):
     assert state(w) == ("work_now", "second_claim_not_seen", 1800), w.snb()
     assert item(w)["title"].endswith(": EMA lists a claim to it, and no claim file shows that it was sent"), item(w)["title"]
     verdict, action, steps, _title, why = said(w, "2026-07-10")
-    assert "no claim file shows it was sent" in why and "if it did not, bill TEST MEDIGAP LIFE with Medicare" in why, why
+    assert "no claim file shows it was sent" in why and f"if it did not, bill TEST MEDIGAP LIFE with {MED835}" in why, why
     assert "Ask TEST MEDIGAP LIFE whether it has the claim" in action and "look at its submission history" in steps, (action, steps)
     assert "no known date" not in action + steps, (action, steps)
     assert "Apr 1, 2026" in steps, steps
@@ -645,9 +675,26 @@ def test_a_duplicate_refusal_after_the_first_payer_paid_late_is_no_duplicate(w, 
     w.run("2026-07-10")
     state_, why, action, steps, _verdict = refusal(w)
     assert state_ == ("work_now", "open", 1800), w.items("1=1")
-    assert why.startswith("Not a duplicate: Medicare") and "first refused this service on Mar 20, 2026, then paid $72.00 on May 1, 2026" in why, why
-    assert "process the claim again with Medicare" in action and "remittance of May 1, 2026" in action, action
+    assert why.startswith(f"Not a duplicate: {MED835}") and "first refused this service on Mar 20, 2026, then paid $72.00 on May 1, 2026" in why, why
+    assert f"process the claim again with {MED835}" in action and "remittance of May 1, 2026" in action, action
     assert "left $18.00" in steps and "the first payment this denial points to" not in action, (action, steps)
+
+
+def test_a_payment_as_if_first_taken_back_is_not_asked_back(w):
+    """The second payer paid the whole price ($90.00) as if no other plan had paid, took it back and calls the claim a duplicate. It owes
+    the $18.00 Medicare left, and never the payment it had made by mistake (the reading of 24 Dec 2026: "restore the $576.19" for a
+    share of $61.62)."""
+    lines = [(S, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})]
+    first_payer(w, 8, payer=MED835, status="19", crossover=SEC, lines=lines)
+    second_835(w, 1, "2026-04-20", [(S, "99213", 150, 90, [("CO", "45", 60)])])
+    second_835(w, 2, "2026-05-20", [(S, "99213", -150, -90, [("CO", "45", -60)])], status="22")
+    second_835(w, 3, "2026-05-20", [(S, "99213", 150, 0, [("OA", "18", 150)])])
+    w.load(ema_claim(8, second=SEC, paid=72, co45=60, primary=P["medicare"], payer=P["medicare"]) + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    state_, why, action, steps, _verdict = refusal(w)
+    assert state_ == ("work_now", "open", 1800), state_
+    assert "which claim its duplicate refusal points to" in action and f"to pay the $18.00 {MED835} left" in action and "restore" not in action + steps + why, (action, steps, why)
+    assert "the $90.00 it took back" in steps and "as if no other plan had paid" in steps, steps
 
 
 def test_a_duplicate_refusal_of_the_second_of_two_lesions_is_a_separate_lesion(w):
@@ -811,6 +858,38 @@ def test_medicaids_refusal_of_a_bill_left_to_the_patient_is_worth_what_the_remit
     assert f["shortfall_cents"] == 9000 and json.loads(f["evidence"])["asked_share"]["by"] == "835", f
 
 
+@pytest.mark.parametrize("shape", ["posted after the refusal, EMA names another second payer", "under another Medicaid plan's name"])
+def test_the_first_payers_payment_is_no_question_on_the_second_payers_refusal(w, shape):
+    """Two rows of the hand read (29 Dec 2026): the second payer refused the share, and the page said "Check first: EMA shows this line paid
+    $72.00 before this denial. Find out whether this denial is a duplicate". That money is the first payer's part, by its own remittance or by
+    the claim sent to the second one, which went out after it was posted: the step is the refusal's own."""
+    if shape.startswith("posted"):
+        first_payer(w, 8, payer=MED835, paid_on="2026-04-01", trace=F.check_no(108), lines=[(S, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)])])
+        to_second(w, payer=SEC)
+        second_835(w, 1, "2026-05-20", [(S, "99213", 150, 0, [("CO", "B7", 150)])], payer=SEC, status="1")
+        rows = ema_claim(8, second="TESTCARE HEALTH PLAN", paid=72, co45=60, posted=D(2026, 5, 25), primary=P["medicare"], payer=P["medicare"])
+        owed = 1800
+    else:
+        to_second(w, paid=1100, left=7900)
+        second_835(w, 1, "2026-05-20", [(S, "99213", 150, 0, [("CO", "B7", 150)])], payer=MCD, status="1")
+        kk = dict(cpt="99213", svc=SVC, posted=D(2026, 5, 23), payer=MCD, patient=2, secondary=MCD, primary=SEC)
+        rows = ema_claim(8, second=MCD, paid=11, co45=60, posted=D(2026, 4, 5), primary=SEC, payer="TESTCARE HEALTH PLAN MEDICAID") + [
+            pay(F.link_no(8), F.check_no(701), 0, **kk), adj(F.link_no(8), "CO-B7", 79, **kk)]
+        owed = 7900
+    w.load(rows + [late(D(2026, 7, 8))])
+    w.run("2026-07-10")
+    f = one(w, "DENIED_PROVIDER")
+    assert (f["work_state"], f["shortfall_cents"]) == ("work_now", owed) and "asked_share" in f["evidence"], f
+    was, w.conn.row_factory = w.conn.row_factory, sqlite3.Row
+    try:
+        step = story.next_step(w.conn, f["finding_id"], today="2026-07-10")
+    finally:
+        w.conn.row_factory = was
+    said = " ".join([step["action"], *step["steps"], f["state_basis"]])
+    assert not [x for x in ("before this denial", "duplicate", "check whether the denial still matters") if x in said], said
+    assert "credentialing" in step["action"], step["action"]
+
+
 @pytest.mark.parametrize("how", ["sent as the first payer", "sent after the refusal", "nothing left"])
 def test_a_sent_claim_that_names_no_share_changes_no_amount(w, how):
     to_second(w, "2026-06-20" if how == "sent after the refusal" else "2026-04-20", resp="P" if how == "sent as the first payer" else "S",
@@ -852,7 +931,7 @@ def test_a_rejected_second_claim_is_fixed_and_sent_again_on_one_row(w, where, fo
     # (one step for the one row: fix the rejection and send it, with the first payer's answer; nothing asks for a payment, and
     # nothing says to look for Medicare's answer, which is on file)
     words = step["action"] + " ".join(step["steps"] or [])
-    assert "fix what it names, and send it again" in step["action"] and "with Medicare (other)'s remittance" in step["action"], step["action"]
+    assert "fix what it names, and send it again" in step["action"] and f"with {MED835}'s remittance" in step["action"], step["action"]
     assert "ask" not in step["action"].lower() and "Find Medicare" not in words and "medicare_first" not in f["evidence"], words
 
 
@@ -919,7 +998,7 @@ def test_a_problem_visit_refused_as_a_routine_exam_is_looked_at_now(w, code, rea
     w.conn.row_factory = was
     if exam:
         assert step["action"].startswith("Look at the order of the diagnoses on 99213 first"), step["action"]
-        assert ("only once CIGNA TEST PLAN, to which Medicare (other) forwarded the claim, has answered (usually by Aug 4, 2026)" in step["action"]) == waits, step["action"]
+        assert (f"only once CIGNA TEST PLAN, to which {MED835} forwarded the claim, has answered (usually by Aug 4, 2026)" in step["action"]) == waits, step["action"]
         assert ("once CIGNA TEST PLAN has answered (by Aug 4, 2026)" in f["state_basis"]) == waits and fits(f["state_basis"]), f["state_basis"]
 
 

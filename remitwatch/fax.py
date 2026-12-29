@@ -44,7 +44,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from .codes import member_core, member_written
+from .codes import SHARED_GROUPS, member_core, member_written, shared_group      # noqa: F401  (SHARED_GROUPS: a test holds the lists equal)
 
 SRFAX_URL = "https://www.srfax.com/SRF_SecWebSvc.php"
 TIMEOUT = (10, 120)
@@ -484,13 +484,7 @@ SENDING_STUCK_HOURS = 24    # a send not settled for this long (SRFax could not 
 # adds " Medicare Advantage" or " Medicaid") holds as many. One number saved for such a group would send every insurer's
 # appeals, each with its patient's record, to one company's line: no number is kept for them, and their appeals are faxed by
 # hand. Numbers per insurer would need the payer_fax table keyed by the insurer's own name (an owner's decision).
-SHARED_GROUPS = ("Medicare Supplement carriers", "Self-funded plan TPAs", "Medicare (other)", "Medicaid (other)", "Unknown")
-
-
-def shared_group(payer_group: str | None) -> bool:
-    """Whether a payer group holds many insurers, so no one fax number can serve it."""
-    pg = (payer_group or "").strip()
-    return any(pg == g or pg.startswith(g + " ") for g in SHARED_GROUPS)
+# (codes.SHARED_GROUPS and codes.shared_group: the pages read the same list to name the company itself)
 
 
 def shared_why(payer_group: str | None) -> str:

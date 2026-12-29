@@ -748,7 +748,9 @@ FINDING_COLS = ("finding_id, signal, category, severity, actionable, title, pati
                 "service_family, "
                 # the flags the run stored (remitwatch.flags: the red boxes) and the past cases the recovery rate rests on
                 # (the default order's likelihood)
-                "item_flags, recovery_n")
+                "item_flags, recovery_n, "
+                # the first line of the item's own page, and the last day it holds (detect._page_steps, insights.page_step)
+                "page_step, page_step_to")
 
 
 def _day(offset: int) -> str:
@@ -849,6 +851,10 @@ def _finding_cols() -> str:
         at = {c: i for i, c in enumerate(cols)}
         for name, expr in zip(("work_state", "follow_up_on", "state_basis"), _state_cols(have)):
             cols[at[name]] = expr
+        fresh = _fresh_sql(have)
+        if fresh != "0" and "page_step" in have:
+            # what the run worded of an item is not what to do once a person changed it since: the next run words it again
+            cols[at["page_step"]] = f"(CASE WHEN {fresh} THEN NULL ELSE page_step END) AS page_step"
     if "service_family" in have:
         # the family the filters count it under (_family_expr): a stored value that is no family is none, as NULL is
         cols[cols.index("service_family")] = f"NULLIF({_family_expr(have)}, 'unlabeled') AS service_family"
@@ -1304,9 +1310,13 @@ def _flagged_sql() -> str:
 def _with_said(items: list[dict]) -> list[dict]:
     """What each refusal is ('said': label and short), in the words of its payer's own answer, where its signal's label says
     another thing (answer_steps: a coverage policy, the wrong payer, coverage not in effect that day, never "Not covered by
-    this plan" for each of them). The row, the item's box and its panel read it (today.js rowLabelOf)."""
+    this plan" for each of them). The row, the item's box and its panel read it (today.js rowLabelOf). And who the payer is
+    ('payer_said'), where its group is RemitWatch's own label for many companies (codes.item_payer; today.js payerOf)."""
     from . import answer_steps
+    from .codes import item_payer, shared_group
     for r in items:
+        if isinstance(r, dict) and shared_group(r.get("payer_group")) and r.get("signal") not in OWNER_WORK_SIGNALS:
+            r["payer_said"] = item_payer(r)
         if isinstance(r, dict) and answer_steps.label(r):
             r["said"] = {"label": answer_steps.label(r), "short": answer_steps.short_label(r)}
     return items
@@ -1597,12 +1607,14 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         params.append(runtime.practice_day_start(_day(-FOLLOW_UP_DAYS)))
     elif deadline == "older":
         # Today's "older ones": no filing date, and not among the items to decide
-        where.append("appeal_deadline IS NULL AND NOT (COALESCE(actionable,'')='review' AND COALESCE(payment_date,'') >= ?)")
+        from .insights import DECIDE_ACTIONS
+        where.append(f"appeal_deadline IS NULL AND NOT (COALESCE(actionable,'') IN {DECIDE_ACTIONS} AND COALESCE(payment_date,'') >= ?)")
         params.append(_day(-DECIDE_DAYS))
     elif deadline == "decide":
         # the home screen's "decide": no filing date until a person says what the item is, paid in the last DECIDE_DAYS days
         # (to today, where the practice is)
-        where.append("appeal_deadline IS NULL AND actionable='review' AND payment_date >= ?")
+        from .insights import DECIDE_ACTIONS
+        where.append(f"appeal_deadline IS NULL AND actionable IN {DECIDE_ACTIONS} AND payment_date >= ?")
         params.append(_day(-DECIDE_DAYS))
     q = (q or "").strip()[:200]
     if q:
@@ -2184,7 +2196,11 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
     _with_said(data)                    # what the refusal is, in its payer's own words (answer_steps)
     _with_longer(data)                  # expired, and a longer window of its payer's may still cover it (states.longer_mark)
+    from .insights import page_step
     for r in data:
+        # the first line of its own page where the run's words still hold (the row says it on hover, never another wording)
+        r["page_step"] = page_step(r, r.get("work_state"), _day(0))
+        r.pop("page_step_to", None)
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
         elif r.get("signal") == token_drug.SIGNAL and r.get("finding_id") in each:
@@ -2261,6 +2277,8 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
     for r in data:
         # the longer window in the row's own words, never the store's keys
         r[LONGER_CSV_COLUMN] = (r.pop("longer") or {}).get("words") or ""
+        r.pop("page_step", None)        # (what to do is the worklist export's: this file holds the item's own facts)
+        r.pop("page_step_to", None)
         r.pop("longer_until", None)
         r.pop("longer_kind", None)
         # the label in words a spreadsheet reader keeps: product, application or blank (never a column name of the store);
@@ -2350,6 +2368,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
     from .appeals import next_step, step_reads_evidence
+    from .codes import item_payer
     from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, due_now, what_happened, work_type
     from .states import _ev
     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
@@ -2394,7 +2413,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"),
                             state=r.get("work_state"), item=r, today=today)
             row = [file_by(r) or "", kind, what_happened(told) or r.get("title") or "",
-                   again or next_step(told) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                   again or next_step(told) or nxt, r.get("payer_group") if r.get("signal") in OWNER_WORK_SIGNALS else item_payer(r, ""), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),

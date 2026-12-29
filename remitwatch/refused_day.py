@@ -343,10 +343,11 @@ def _and(codes: Iterable[str]) -> str:
 
 def told(det: Any, l: Mapping | None, basis: Any) -> dict | None:
     """The place an item's size rests on, for its evidence (KEY) and its hint, or None: the words the size was given are in the
-    basis it is listed with. A size the payer's own price on the answer replaced ('; below ...') rests on that price."""
+    basis it is listed with, the last place asked for first (Detector._refused_place). A size the payer's own price on the answer
+    replaced ('; below ...') rests on that price."""
     got = (det.__dict__.get("_day_places") or {}).get((l or {}).get("line_key")) if l is not None else None
     said = str(basis or "").split("; below ", 1)[0]
-    return next((p for p in got or () if p["said"] and p["said"] in said), None)
+    return next((p for p in reversed(got or ()) if p["said"] and p["said"] in said), None)
 
 
 def evidence(p: Mapping) -> dict:
@@ -440,7 +441,7 @@ def paid_as_later(det: Any, l: Mapping, events: list, expected: int) -> bool:
     answered every other procedure of that day with no more than that share of its price, or with nothing. The day has no
     first procedure then: the other part of this one is still owed, however near half of its price the payment came. A
     procedure whose answer is not on file may have been that first one, so nothing is said beside it."""
-    p = next((p for p in (det.__dict__.get("_day_places") or {}).get(l.get("line_key"), ()) if p["rank"] == 1), None)
+    p = next((p for p in reversed((det.__dict__.get("_day_places") or {}).get(l.get("line_key"), ())) if p["rank"] == 1), None)
     if p is None or p["back_cents"] or not p["others"] or not expected or expected <= 0:
         return False
     from .detect import HALF_BAND

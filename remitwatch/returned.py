@@ -27,6 +27,8 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from typing import Any, Callable, Iterable, NamedTuple
 
+from .codes import item_payer
+
 # the entries that can bring withheld money back under a number of their own, naming no claim
 RETURNS = ("72", "C5")
 # The table the analysis keeps them in (detect.TAKEN_TABLES): the entry, the claim it was settled on, the cents, the day
@@ -72,6 +74,19 @@ def our_claim(word: Any) -> str | None:
 def claims_in(ref: Any) -> list[str]:
     """Our claim ids in the words of a reference, in their order (our_claim)."""
     return [c for w in _SPLIT.split(str(ref or "")) for c in [our_claim(w)] if c]
+
+
+def ours(ref: Any, held: dict[str, str]) -> str | None:
+    """Our claim a reference names, of those `held` ({its number in capitals: as it is on file}): the whole reference is its number, or
+    holds one claim id of ours, whatever stands around it, or else has the number as a word of its own (words_of). Never by a part of a
+    longer word: a few claims on file are numbered "0" or "40", which stand in almost every reference, and such a claim took the takebacks
+    of every other claim read in the same batch (29 Dec 2026). None where it names none of them, or two."""
+    from .detect import CLAIM_ID_IN_TEXT
+    text = str(ref or "").upper().strip()
+    if text in held:
+        return held[text]
+    found = {w for w in CLAIM_ID_IN_TEXT.findall(text) if w in held} or {w for w in words_of(text) if w in held}
+    return held[next(iter(found))] if len(found) == 1 else None
 
 
 def kept(ref: Any, known: Callable[[str], bool]) -> str | None:
@@ -497,7 +512,7 @@ def missing(f: dict) -> str | None:
     if not again:
         return None
     came = f" ({S.usd(again['back_cents'])} came back by {S.day(again.get('back_on'))})" if again.get("back_cents") else ""
-    return (f"{f.get('payer_group') or 'The payer'} approved it again on {S.day(again['date'])} and we have no payment for it: "
+    return (f"{item_payer(f, 'The payer')} approved it again on {S.day(again['date'])} and we have no payment for it: "
             f"{S.usd(f.get('shortfall_cents'))} is missing{came}")
 
 
@@ -507,7 +522,7 @@ def ask(f: dict) -> str | None:
     again = approved_of(f)
     if not again:
         return None
-    return (f"Call {f.get('payer_group') or 'the payer'}: it approved this claim again on {S.day(again['date'])}. Ask on which date and check "
+    return (f"Call {item_payer(f)}: it approved this claim again on {S.day(again['date'])}. Ask on which date and check "
             f"it sent the {S.usd(f.get('shortfall_cents'))} it had held back.")
 
 
@@ -554,7 +569,7 @@ def wait_step(f: dict, st: dict) -> tuple[str, list[str], str] | None:
     again, follow, asked = approved_of(f), st.get("follow_up_on"), (st.get("work") or {}).get("date")
     if not again or not follow or st.get("rule") == NOT_YET:
         return None
-    grp, owed = f.get("payer_group") or "the payer", S.usd(f.get("shortfall_cents"))
+    grp, owed = item_payer(f), S.usd(f.get("shortfall_cents"))
     return (f"Wait for the {owed} {grp} approved on {S.day(again['date'])}" + (f": it was asked for on {S.day(asked)}" if asked else "")
             + f". Follow up on {S.day(follow)} if nothing comes.",
             [f"This item closes by itself once the remittance that gives the money back is on file. If none is by {S.day(follow)}, call {grp} and "
@@ -588,7 +603,7 @@ def never_taken_state(f: dict, res: dict, put: Callable) -> dict | None:
     if not isinstance(got, dict) or not got.get("cents"):
         return None
     refunds.no_clock(res)
-    text = (f"Nothing was taken: {f.get('payer_group') or 'the payer'} reversed its payment and carried {S.usd(got['cents'])} forward to a "
+    text = (f"Nothing was taken: {item_payer(f)} reversed its payment and carried {S.usd(got['cents'])} forward to a "
             f"later check on {S.day(got.get('date'))}, and no check on file took it since")
     return put("done", NEVER_TAKEN, text, [{"source": "835", "kind": "proof", "date": got.get("date"), "text": text}])
 
@@ -606,7 +621,7 @@ def approved_state(f: dict, today: str, res: dict, put: Callable, since: str | N
     refunds.no_clock(res)
     until = (date.fromisoformat(str(again["date"])[:10]) + timedelta(days=APPROVAL_DAYS)).isoformat()
     if today <= until and (since is None or since < str(again["date"])[:10]):
-        payer, owed = f.get("payer_group") or "The payer", S.usd(f.get("shortfall_cents"))
+        payer, owed = item_payer(f, "The payer"), S.usd(f.get("shortfall_cents"))
         came = f" ({S.usd(again['back_cents'])} came back by {S.day(again.get('back_on'))})" if again.get("back_cents") else ""
         res["appeal_block"] = "waiting"
         return put("waiting", NOT_YET, f"{payer} approved it again on {S.day(again['date'])} and holds {owed} of that payment back{came}: it sends "

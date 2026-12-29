@@ -195,7 +195,8 @@ def test_work_type_reads_the_later_window_under_every_such_rule_and_nothing_else
         g = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "state_rule": rule}
         assert appeals.late_fix(dict(g, late_kind="corrected")) and not appeals.late_fix(dict(g, late_kind="appeal"))
     # a rule outside them keeps its signal's kind, or its own (WORK_AGAIN); a denial only EMA saw keeps its own
-    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "bill_patient", "appeal") == "fix"
+    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "bill_patient_denial", "appeal") == "fix"
+    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "bill_patient", "appeal") == "check"
     assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "follow_up_due", "appeal") == "follow"
     assert insights.work_type("EMA_DENIED", "correct_and_resubmit", "16", "person_started", "appeal") == "fix"
     assert not appeals.late_dispute({"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "carc": "16",
@@ -278,10 +279,11 @@ def test_asks_item_says_the_later_windows_work_as_the_export_and_the_box_do(tmp_
         f = _started(w, f, LATE)
     try:
         got = ask_items._base(_with_ev(f), ())
-        want = appeals.next_step(_with_ev(f))
-        assert want and want.startswith("Do not send a corrected claim"), want
+        want = insights.page_step(f, "work_now", LATE)
+        assert want and want.startswith("Do not send a corrected claim") and want.endswith("let it go.") and "Dispute it with" in want, want
         assert got["kind_of_work"]["key"] == "note", got["kind_of_work"]
-        assert got["what_to_do"] == ask_items._said(want, ()), got["what_to_do"]
+        assert got["what_to_do"] == ask_items._said(want, (), ask_items.STEP_CAP), got["what_to_do"]
+        assert got["what_to_do"].endswith("let it go."), got["what_to_do"]              # (the whole of it: never cut off before the condition)
         assert "resubmit as a corrected claim" not in got["what_to_do"], got["what_to_do"]
     finally:
         w.store.close()

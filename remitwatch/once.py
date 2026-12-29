@@ -39,11 +39,11 @@ import sqlite3
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
+from . import silence
 from .refunds import INSURER_ASKS
 
 TOLERANCE_CENTS = 100           # a dollar: rounding between a payer's processings, never a payment of its own
 PAYING = ("1", "19", "2", "3")
-LISTED_STATES = ("work_now", "waiting")
 OPEN_STATUSES = ("open", "in_progress", "appealed")
 UNDER_RULE = "listed_under"     # the state rule of an item that waits under the item carrying its money
 NETTED_RULE = "takeback_netted"
@@ -283,18 +283,19 @@ def _not_taken_back(det, bill: str, own: set, pays: list, comp: str) -> int:
     """What EMA's books hold of these payments (`pays`, of the (day of service, code) in `own`) that the payer has taken back, or less than
     zero: what EMA posted from the company under the remittances that paid them or took them back, beyond what those left of them. Compared as
     sums, never by counting takebacks: EMA shows none where it posted a payment and its takeback as one amount, or where a person left both
-    out, and one posted under another number is a takeback all the same (the readers of 23 Dec 2026: settled money came back as work). A
-    remittance whose takeback EMA posted in full is right as it is, whatever a person posted there since: money posted again that no 835
-    explains. So is money under a number the 835s do not show for these payments (a paper check): only what was taken off there, more than
-    was put on under the same number, is a takeback. What replaced a code that was taken back is no part of this: a takeback of it is on an
-    item of its own."""
+    out, and one posted under another number is a takeback all the same (the readers of 23 Dec 2026: settled money came back as work).
+    Money posted again under the number of a remittance that took it back is no payment: that remittance is on file and withheld it, so a
+    person took the takeback's posting off (the read of 29 Dec 2026: a visit paid three times and taken back three times was closed as
+    settled on such a posting, about $890 short). Money under a number the 835s do not show for these payments (a paper check) is right as it
+    is: only what was taken off there, more than was put on under the same number, is a takeback. What replaced a code that was taken back
+    is no part of this: a takeback of it is on an item of its own."""
     keys, took, paid = {l["line_key"] for l in pays}, defaultdict(int), defaultdict(int)
     for p, day, cents, _entry in (*(getattr(det, "plb_took", None) or ()), *(getattr(det, "rev_took", None) or ())):
         if p["line_key"] in keys:
             took[str(day or "")[:10]] += int(cents or 0)
     for l in pays:
         paid[_when(l)[:10]] += int(l["paid_cents"] or 0)
-    held, away, other = defaultdict(int), defaultdict(int), defaultdict(int)
+    held, other = defaultdict(int), defaultdict(int)
     for svc, code in sorted(own):
         for cents, grp, payer, check, day in det.conn.execute("""
                 SELECT COALESCE(y.ins_paid, 0), y.payer_group, y.payer, COALESCE(y.check_no, ''), substr(t.payment_date, 1, 10)
@@ -306,14 +307,9 @@ def _not_taken_back(det, bill: str, own: set, pays: list, comp: str) -> int:
                 continue
             if day in took or day in paid:
                 held[day] += int(cents)
-                away[day] += max(0, -int(cents))
             else:
                 other[check] += int(cents)
-    out = sum(min(0, cents) for cents in other.values())
-    for day in {*took, *paid}:
-        if not took[day] or away[day] < took[day] - TOLERANCE_CENTS:
-            out += held[day] - (paid[day] - took[day])
-    return out
+    return sum(min(0, cents) for cents in other.values()) + sum(held[day] - (paid[day] - took[day]) for day in {*took, *paid})
 
 
 def _ema_net(det, bill: str, day: str, codes: set, comp: str) -> dict | None:
@@ -489,7 +485,7 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
     tb = ev.get("taken_back") if isinstance(ev.get("taken_back"), dict) else {}
     if not ev.get("second_payer") or not tb.get("date"):
         return None
-    from .states import _grp_kind, standing_rows
+    from .states import name_words, payer_words, standing_rows
     rows = fx["r835"]["rows"]
     me = next((x for x in rows if x.get("line_key") and x["line_key"] == f.get("line_key")), None)
     if me is None:
@@ -506,8 +502,8 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
             or not any(g in ("CO", "OA", "PI") and a > 0 for g, _c, a in adj):
         return None
     said = ", ".join(sorted({f"{g}-{c}" for g, c, a in adj if g in ("CO", "OA", "PI") and a > 0}))
-    text = (f"Taken back correctly: the first payer ({_grp_kind(x.get('payer'))[0]}) answered this service last on "
-            f"{str(x.get('date') or '')[:10]} with {said}, nothing on the patient, so {f.get('payer_group') or 'the second payer'} "
+    text = (f"Taken back correctly: the first payer ({name_words(x.get('payer'))}) answered this service last on "
+            f"{str(x.get('date') or '')[:10]} with {said}, nothing on the patient, so {payer_words(f, 'the second payer')} "
             f"owed no share of it ({_usd(tb.get('cents'))} taken back)")
     res["appeal_block"] = "paid"
     return put("done", SECOND_RULE, text, [{"source": "835", "kind": "proof", "date": str(x.get("date") or "")[:10] or None, "text": text}])
@@ -830,8 +826,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
            same line that a person worked before the payer took it all back (detect._fold_measured folds one nobody worked); a
            payment taken back in part is short by what was taken beside what it was short by before, two sums, so neither waits;
       K15  an older whole-claim denial (CLAIM_DENIED_UNPAID) of a bill and day under the newest one, when the newest
-           lists every code the older one does: one claim-level item per bill; the newest under an older one that a person works
-           or decided about since, when that one lists every code the newest does;
+           lists every code the older one does: one claim-level item per bill, also where the newest cannot be checked yet; the
+           newest under an older one that a person works or decided about since, when that one lists every code the newest does;
       C10  a NO_ANSWER under the payer's denial of its services (EMA_DENIED or an 835 denial by the same payer company):
            every code it lists has one, or its evidence names the items that already carry its remainder
            (remainder_also_on) and nothing of its own is left. A claim to the visit's second payer (evidence
@@ -885,7 +881,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
 
     def listed(fid: str) -> bool:
         f, st = rows.get(fid), got.get(fid) or {}
-        return bool(f) and not f.get("stale") and f.get("status") in OPEN_STATUSES and st.get("work_state") in LISTED_STATES
+        # (an item held until a newer EMA report is loaded still carries its money: nothing else lists the same dollar meanwhile)
+        return bool(f) and not f.get("stale") and f.get("status") in OPEN_STATUSES and silence.live(st)
 
     def may_wait(fid: str) -> bool:
         f, st = rows[fid], got.get(fid) or {}
@@ -955,12 +952,26 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
     from .states import _same_payer
     whole: dict[tuple, list] = defaultdict(list)                       # K15: one item per bill for a whole claim's denial
     decided_whole: dict[tuple, list] = defaultdict(list)               # (and those a person let go, or marked lost or paid)
+    unsure_whole: dict[tuple, list] = defaultdict(list)                # (and those that cannot be checked yet)
     for fid, f in rows.items():
-        if f.get("signal") == "CLAIM_DENIED_UNPAID" and not f.get("line_key") and (listed(fid) or (not f.get("stale") and decided_there(f))):
-            (whole if listed(fid) else decided_whole)[(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10])].append(fid)
+        if f.get("signal") == "CLAIM_DENIED_UNPAID" and not f.get("line_key") and not f.get("stale"):
+            unsure = f.get("status") in OPEN_STATUSES and (got.get(fid) or {}).get("work_state") == "cant_check"
+            into = whole if listed(fid) else decided_whole if decided_there(f) else unsure_whole if unsure else None
+            if into is not None:
+                into[(_bill(f.get("patient_control_number")), str(f.get("service_date") or "")[:10])].append(fid)
     for key, fids in sorted(whole.items()):
-        if len(fids) + len(decided_whole.get(key, ())) < 2 or not key[0]:
+        if len(fids) + len(decided_whole.get(key, ())) + len(unsure_whole.get(key, ())) < 2 or not key[0]:
             continue
+        last = max([*fids, *unsure_whole.get(key, ())], key=lambda k: (str(rows[k].get("payment_date") or ""), k))
+        if last not in fids:
+            # the newest answer's item cannot be checked yet: an older answer of the same services is no work before that one is
+            for fid in sorted(fids):
+                if may_wait(fid) and _svc_keys(rows[fid], ev(fid)) <= _svc_keys(rows[last], ev(last)) \
+                        and _same_payer(rows[last].get("payer_group"), rows[fid].get("payer_group")):
+                    wait(fid, last, UNSURE_WORDS.format(keep=last))
+            fids = [k for k in fids if k not in under]
+            if len(fids) + len(decided_whole.get(key, ())) < 2:
+                continue
         newest = max(fids, key=lambda k: (str(rows[k].get("payment_date") or ""), k))
         mine = _svc_keys(rows[newest], ev(newest))
         if may_wait(newest):
@@ -1159,6 +1170,8 @@ def _second_bill_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> No
                 wait(b, keep)
 
 
+UNSURE_WORDS = ("Listed under {keep}: the payer answered this claim again since, and that answer's item is under \"Can't be checked\" for now. It is the "
+                "same money, counted there once. This one comes back on its own if that item leaves the lists")
 NEWER_ANSWER_WORDS = ("Listed under the item of the payer's earlier answer ({keep}), which a person is working: the same money on this "
                       "service, worked there and counted once. It comes back on its own if that item leaves the lists")
 
@@ -1280,12 +1293,14 @@ def _whole_claim_once(rows: dict, ev, listed, may_wait, wait, under: dict) -> No
     """W (the read of every item, 24 Dec 2026): one answer that refused a whole claim was on the list twice, as the claim (a visit and
     the add-on nobody pursues alone) and as the visit's own line, which the payer had answered under another code. The claim's item
     waits under its lines' items when each of its services has one from the same payer's same or newer answer, but for those the
-    rules never pursue on their own (evidence NOT_PURSUED_ALONE, 'never_paid'), and theirs together hold the claim's money."""
+    rules never pursue on their own (evidence NOT_PURSUED_ALONE, 'never_paid'), and theirs together hold the claim's money. A line
+    answered under another code and allowed nothing (CODE_CHANGED and the lower levels) is refused as the others are."""
     from .detect import NOT_PURSUED_ALONE
     from .states import _same_payer
     lines: dict[tuple, list] = defaultdict(list)
     for fid, f in rows.items():
-        if f.get("line_key") and listed(fid) and fid not in under and _is_denial(f):
+        if f.get("line_key") and listed(fid) and fid not in under and (_is_denial(f) or f.get("category") == "downcoding" and not (
+                int(f.get("paid_cents") or 0) or int(f.get("allowed_cents") or 0))):
             for k in _svc_keys(f):
                 lines[k].append(fid)
     for fid in sorted(rows):

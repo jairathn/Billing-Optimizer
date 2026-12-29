@@ -222,6 +222,9 @@ def test_k7_a_a_call_note_of_unknown_date_waits_from_the_report_that_first_showe
     ar_line(store, ledger, tmp_path, note="spoke with rep, sent for reprocessing, allow 5 days")
     st = state(store, "2026-04-30")
     assert (st["work_state"], st["rule"], st["follow_up_on"]) == ("waiting", "work_waiting", "2026-05-03"), st["state_basis"]
+    # (nothing came by that day is a fact only on reports that run to it: remitwatch.silence, 29 Dec 2026)
+    assert state(store, "2026-05-05")["rule"] == "cant_check_files_end"
+    ar_line(store, ledger, tmp_path, note="spoke with rep, sent for reprocessing, allow 5 days", aging=D(2026, 5, 4))
     due = state(store, "2026-05-05")
     assert (due["work_state"], due["rule"]) == ("work_now", "follow_up_due"), due["state_basis"]
 

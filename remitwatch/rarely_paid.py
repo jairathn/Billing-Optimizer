@@ -39,6 +39,8 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from typing import Any, Iterable
 
+from .codes import item_payer
+
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "payer_code_rules.json")
 WHY_META = "rarely_paid:why"            # meta: the run's evidence per pattern key (counts, codes and years only)
 SINCE = "2025-01-01"                    # the window the payer-policy rule counts (ema_checks.POLICY_SINCE)
@@ -630,7 +632,7 @@ def block_for(f: dict, code: str, service_date: str | None, *, lines: list[dict]
         e = None
     if e is None and ev is None:
         return None
-    payer = group or "the payer"
+    payer = item_payer(f)
     verdict = e.get("verdict") if e else None
     cond_holds, cond_why = _condition(e, f, lines) if e else (True, None)
     if e and cond_holds is not True:
@@ -658,7 +660,7 @@ def block_for(f: dict, code: str, service_date: str | None, *, lines: list[dict]
         words = (f"Not researched yet: no published rule of {payer} for {code} is on file. The evidence below is the store's "
                  "own; keep working it as its reason says.")
     return {
-        "code": code, "payer_group": group, "title": f"Why {payer} does not pay {code}", "pattern": key, "single": single,
+        "code": code, "payer_group": group, "payer": payer, "title": f"Why {payer} does not pay {code}", "pattern": key, "single": single,
         "verdict": verdict, "verdict_text": words, "researched_verdict": (e or {}).get("verdict"), "match": (e or {}).get("match"),
         "condition": cond_why if e else None,
         "rule": (e or {}).get("rule"), "what_to_show": (e or {}).get("what_to_show"),
@@ -750,12 +752,12 @@ def checklist(f: dict, lines: list[dict] | None = None, blocks: list[dict] | Non
         src = (b.get("sources") or [{}])[0]
         cite = f" ({src.get('title')}, {src.get('date')})" if src.get("title") else ""
         if b["verdict"] == "never_payable":
-            out.append(f"Before sending: {b['payer_group']} does not pay {b['code']} under its published rule{cite}, and an appeal "
+            out.append(f"Before sending: {b['payer']} does not pay {b['code']} under its published rule{cite}, and an appeal "
                        f"does not change that. {b.get('what_to_show') or ''}".strip())
         elif b["verdict"] == "unclear" and b.get("condition"):
-            out.append(f"{b['payer_group']}'s rule for {b['code']}{cite}: {b['condition']}")
+            out.append(f"{b['payer']}'s rule for {b['code']}{cite}: {b['condition']}")
         else:
-            out.append(f"What the note or claim must show for {b['payer_group']} to pay {b['code']}{cite}: {b.get('what_to_show') or ''}".strip())
+            out.append(f"What the note or claim must show for {b['payer']} to pay {b['code']}{cite}: {b.get('what_to_show') or ''}".strip())
     return out
 
 
