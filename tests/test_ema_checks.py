@@ -397,6 +397,20 @@ def test_claim_statuses_take_the_newest_report(store, ledger, tmp_path):
     assert st[F.claim_id(7)]["class"] == "pending"
 
 
+@pytest.mark.parametrize("party,source,word", [("Insurance", "ar", "rejected"), ("Patient", "production", "paid")])
+def test_productions_status_is_not_the_second_payers(store, ledger, tmp_path, party, source, word):
+    """The A/R of Mar 3 holds the claim on the Secondary coverage, and the Production report of May 1 calls the visit's first claim paid. The
+    second payer's claim keeps the A/R's word; a line the patient owes says nothing about whose claim it is."""
+    ar = [F.ar_row(claim=F.claim_id(7), link=F.link_no(7), status="Rejected", svc=D(2026, 3, 2), aging=D(2026, 3, 3), current=40, coverage="Secondary",
+                   party=party)]
+    rows = [charge(F.link_no(7), status="Resolved/Paid", posted=D(2026, 3, 3)),
+            pay(F.link_no(7), F.check_no(7), 90, posted=D(2026, 3, 20), status="Resolved/Paid"),
+            charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=D(2026, 5, 1))]
+    load(store, ledger, tmp_path, rows, ar)
+    st = ec.claim_statuses(store.conn, claim_ids=[F.claim_id(7)])[F.claim_id(7)]
+    assert (st["source"], st["class"]) == (source, word), st
+
+
 def test_a_claim_batched_for_printing_two_weeks_becomes_not_sent(store, ledger, tmp_path):
     ar = [F.ar_row(claim=F.claim_id(7), link=F.link_no(7), status="Batched for Printing", svc=D(2026, 4, 1), aging=None, current=150),
           F.ar_row(claim=F.claim_id(8), link=F.link_no(8), status="Invalid", svc=D(2026, 4, 21), aging=None, current=90, cpt="11102"),

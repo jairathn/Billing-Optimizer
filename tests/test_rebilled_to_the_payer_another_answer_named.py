@@ -13,8 +13,7 @@ the service counts as that answer too: traditional Medicare is one payer across 
 bill show. The item waits on Blue Cross for its usual answer time, its words name the answer that said so, and it comes
 back as a follow-up with Blue Cross if nothing comes.
 
-Controls keep their states: the later answer paid or named no other payer; it came before the denial; no new claim to
-another payer is on EMA's A/R. Invented data only (the builders of tests/test_states.py and tests/test_706_worked_rules.py),
+Controls keep their states: the later answer paid; no new claim to another payer is on EMA's A/R. Invented data only (the builders of tests/test_states.py and tests/test_706_worked_rules.py),
 on the server's store file and the compact image the serverless site builds.
 """
 from __future__ import annotations
@@ -23,7 +22,7 @@ import datetime as dt
 
 import pytest
 
-from remitwatch import states
+from remitwatch import states, story
 from tests import ema_fixtures as F
 from tests.test_706_worked_rules import after, d, dd, new_claim, other_row, st, wait_on
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
@@ -74,22 +73,73 @@ def test_the_same_payers_later_answer_naming_another_payer_holds_the_new_claim_w
     assert "Medicare IN (WPS J8)" in basis and "PR-22" in basis and "Anthem / BCBS" in basis, basis
     assert "Medicare KY (CGS J15) said another payer" not in basis, basis
     assert "Payment Pending" in basis, basis
+    page = lambda day: (lambda out: out.get("explain", out))(story.explain(store.conn, "F1", ledger=None, today=day))["next_step"]     # noqa: E731
+    assert "returned the claim" not in basis + str(page(d(57))), (basis, page(d(57)))        # (its later answer named the payer to bill)
     # nothing from Blue Cross by then, on EMA's next reports (remitwatch.silence): a follow-up with Blue Cross, never an appeal to Medicare
     assert st(store, after(follow, 1))["rule"] == "cant_check_files_end"
     _moved_to_blue_cross(store, ledger, tmp_path, on=dt.date.fromisoformat(follow))
     y = st(store, after(follow, 1))
     assert (y["work_state"], y["rule"]) == ("work_now", "follow_up_due") and "Anthem / BCBS" in y["state_basis"], (y["rule"], y["state_basis"])
+    assert "denial attached" in " ".join(page(after(follow, 1))["steps"]), page(after(follow, 1))["steps"]
 
 
-@pytest.mark.parametrize("case", ["paid", "no_other_payer", "before_the_denial", "no_new_claim"])
+@pytest.mark.parametrize("answer", [None, "older", "refused_again"])
+def test_a_returned_claim_whose_new_one_went_to_another_insurer_waits_for_that_one(store, ledger, tmp_path, answer):
+    """Medicare KY returned the claim without a decision (MA130): its one remedy is a new claim, and EMA shows that one out to Blue Cross
+    (rules 2.24). Nobody said another payer pays first, so the words never say so; and once the wait is over Blue Cross is asked about the
+    claim it has, before anybody sends another. An older answer changes nothing, nor does a second return the new claim was made after."""
+    _denied(store)
+    if answer == "older":
+        _answered(store, day=10)
+    elif answer == "refused_again":
+        _answered(store, adj=(("CO", "16", 165),), status="4")
+    _moved_to_blue_cross(store, ledger, tmp_path)
+    follow = after(d(51), wait_on(store, "Anthem / BCBS"))
+    x = st(store, d(57))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", follow), (x["rule"], x["state_basis"])
+    page = lambda day: (lambda out: out.get("explain", out))(story.explain(store.conn, "F1", ledger=None, today=day))     # noqa: E731
+    for words in (x["state_basis"], str(page(d(57)))):
+        assert "said another payer" not in words and "returned the claim" in words, words
+    late = after(follow, 1)
+    _moved_to_blue_cross(store, ledger, tmp_path, on=dt.date.fromisoformat(follow))
+    nx = page(late)["next_step"]
+    assert nx["action"].startswith("Ask Anthem / BCBS whether it received the new claim"), nx["action"]
+    said = " ".join(nx["steps"])
+    assert "Not on file: send it to Anthem / BCBS again" in said and "denial" not in said.split("Not on file")[1], said
+
+
+def test_what_a_person_marked_decides_beside_the_new_claim(store, ledger, tmp_path):
+    from remitwatch import actions
+    _denied(store)
+    _answered(store)
+    _moved_to_blue_cross(store, ledger, tmp_path)
+    assert actions.apply_status(store.conn, "F1", "appealed", "Sent", actor="Biller One", at=f"{d(45)}T15:00:00+00:00")
+    store.conn.commit()
+    x = st(store, d(57))
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting") and "Biller One" in x["state_basis"], (x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("faxed", [True, False])
+def test_a_fax_sent_before_the_new_claim_still_decides(store, ledger, tmp_path, faxed):
+    """What a person did in RemitWatch is what the item waits on, though EMA's new claim is younger; without it the new claim is."""
+    _denied(store)
+    _answered(store)
+    _moved_to_blue_cross(store, ledger, tmp_path)
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    fx = states.facts_of(store.conn, [f], today=d(57))["F1"]
+    if faxed:
+        fx["rw"]["faxes"].append({"direction": "out", "status": "sent", "created_at": f"{d(45)}T15:00:00+00:00", "sent_at": f"{d(45)}T15:01:00+00:00",
+                                  "purpose": "appeal", "level": 1, "payer_group": f["payer_group"]})
+    x = states.decide(fx, d(57), store.conn)
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting" if faxed else "new_claim_pending_in_ema"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("Faxed to Medicare KY") is faxed, x["state_basis"]
+
+
+@pytest.mark.parametrize("case", ["paid", "no_new_claim"])
 def test_controls_keep_their_state(store, ledger, tmp_path, case):
     _denied(store)
     if case == "paid":
         _answered(store, adj=(("CO", "45", 70), ("PR", "2", 20)), paid=75, status="1")
-    elif case == "no_other_payer":
-        _answered(store, adj=(("CO", "16", 165),), status="4")
-    elif case == "before_the_denial":
-        _answered(store, day=10)
     else:
         _answered(store)
     if case == "no_new_claim":

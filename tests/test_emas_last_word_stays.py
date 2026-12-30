@@ -236,13 +236,19 @@ def test_a_claim_ema_posts_an_answer_to_since_leaves(tmp_path, kind, monkeypatch
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_claim_sent_again_waits_for_its_answer_and_is_asked_about_when_none_comes(tmp_path, kind, monkeypatch):
-    """The $0.00 EMA posted on the drug before it called the claim Rejected answers no later send."""
+    """The $0.00 EMA posted on the drug before it called the claim Rejected answers no later send. The payer takes the claim until June 22:
+    two weeks before that day (a week after the send at the least) one look tells whether it has the new one."""
     s, lg = listed(tmp_path, kind, monkeypatch)
     remittances(s, "2026-06-05")
     sent_again(s, tmp_path, "20260601")
+    run(s, lg, "2026-06-07")
+    f = item(s)
+    assert (f["work_state"], f["state_rule"], f["follow_up_on"], f["hint"]) == ("waiting", "claim_sent_again", "2026-06-08", None), (
+        f["work_state"], f["state_rule"], f["follow_up_on"], f["hint"])
     run(s, lg, JUNE)
     f = item(s)
-    assert (f["work_state"], f["state_rule"], f["hint"]) == ("waiting", "claim_sent_again", None), (f["work_state"], f["state_rule"], f["hint"])
+    assert (f["work_state"], f["state_rule"], f["hint"]) == ("work_now", "follow_up_due", None), (f["work_state"], f["state_rule"], f["hint"])
+    assert "after Jun 22, 2026 no new claim can go" in f["state_basis"], f["state_basis"]
     remit(s, trace=F.check_no(990), paid_on="2026-07-15", claims=[{"pcn": F.claim_id(990), "lines": [("2026-06-01", "99213", 150, 80, [("CO", "45", 70)])]}])
     run(s, lg, "2026-07-20")
     f = item(s)         # EMA's newest word on this visit is of April 20: the answer may be posted there by now
@@ -452,7 +458,7 @@ def test_the_self_checks_note_goes_once_the_run_lists_the_item_for_a_reason(tmp_
         s.conn.commit()
         if again:
             remittances(s, "2026-06-05")
-            sent_again(s, tmp_path, "20260601")
+            sent_again(s, tmp_path, "20260609")
         run(s, lg, day)
         f = item(s)
         assert selfcheck.KEPT_LEAD not in (f["hint"] or ""), (day, f["work_state"], f["hint"])

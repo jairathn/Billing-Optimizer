@@ -30,6 +30,7 @@ STEP = ("Leave it for now: once EMA's newer Production and A/R reports are loade
 
 # the print batch: 14-day bands of the visits' age when EMA's report was made, and the share of them still in the batch
 BATCH_KEY = "states:print_batch"
+SERVICE_DAYS = 35         # an export of Production by Service Date comes once a month (uploads.EXPORTS), with a few days' grace
 BAND_DAYS, MIN_VISITS, STILL_IN, BATCH_MAX = 14, 20, 0.05, 70
 
 # what was due by the day, by the kind of silence: its words before "was due by" and what may have happened since
@@ -303,6 +304,51 @@ def blind_words(conn: sqlite3.Connection) -> dict:
     return dict(got, text=(f"{n:,} more item{'s' if n != 1 else ''} (${got['cents'] / 100:,.0f}) {'are' if n != 1 else 'is'} under Can't be checked: "
                            "the answer was due after EMA's reports end, so nobody can tell from here whether it came. They settle "
                            "themselves once newer reports are loaded.") if n else None)
+
+
+def out_of_sight(conn: sqlite3.Connection, today: str) -> dict:
+    """The items to work whose EMA claim only the Production report by Service Date can show as worked, where the newest such export that
+    covers the visit is more than a month old: {'items', 'cents', 'since', 'years', 'text'}, or {}. The A/R lists open balances only, and a
+    Production export by Posted Date only claims with something new posted: an appeal sent on a claim EMA wrote off is on neither until its
+    payer answers. An older year's newest posting can be weeks older than the export, so a file counts as pulled when those that arrived with
+    it the same day were. Asked only while the Production report as a whole is fresh: an old one puts every item to work in doubt, and the
+    banner says that already."""
+    from . import ema_checks as ec, refunds, states as S
+    from .detect import owner_work_sql
+    if not {"work_state", "state_rule", "ema_link", "service_date"} <= S._cols(conn, "findings") or not S._table(conn, "ema_ar"):
+        return {}
+    boxes = ec.freshness(conn, today)["boxes"]
+    if not boxes:
+        return {}
+    came = {r[0]: str(r[1] or "")[:10] for r in conn.execute("SELECT file_id, received_at FROM ema_report_files WHERE report = 'production'")}
+    ends_of = [(str(b.get("as_of") or "")[:10], came.get(b.get("file_id")), b) for b in boxes]
+    spans, first = [], S._add(today, -SERVICE_DAYS) or ""
+    for end, day, b in ends_of:
+        if end and b.get("scope") != "posted":
+            pulled = max([end] + [e for e, d, _b in ends_of if d and d == day and end < e <= (S._add(end, SERVICE_DAYS) or "")])
+            spans.append((pulled, end, str(b.get("svc_lo") or ""), str(b.get("svc_hi") or "")))
+    n = cents = 0
+    ends, years, bare = set(), set(), set()
+    for svc, short in conn.execute(f"""SELECT substr(f.service_date, 1, 10), f.shortfall_cents FROM findings f
+            WHERE f.work_state = 'work_now' AND COALESCE(f.stale, 0) = 0 AND f.category IN ('denial', 'bundling', 'downcoding', 'underpayment')
+              AND NOT {owner_work_sql('f.')} AND NOT {refunds.aside_sql('f.')} AND f.ema_link IS NOT NULL AND f.service_date IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM ema_ar a WHERE a.link = f.ema_link)"""):
+        pulled, end = max(((p, e) for p, e, lo, hi in spans if lo <= svc <= hi), default=(None, None))
+        if pulled and pulled >= first:
+            continue
+        n, cents = n + 1, cents + max(0, int(short or 0))
+        years.add(svc[:4])
+        (ends if end else bare).add(end or svc[:4])
+    if not n:
+        return {}
+    names = lambda ys: " and ".join(filter(None, (", ".join(sorted(ys)[:-1]), sorted(ys)[-1])))      # noqa: E731
+    one, since = n == 1, min(ends, default=None)
+    known = f"The newest one on file runs to {S.day(since)}" if since else ""
+    none = (f"none covers the visits of {names(bare)}" if since else f"No such report on file covers the visit{'' if one else 's'}") if bare else ""
+    return {"items": n, "cents": cents, "since": since, "years": sorted(years),
+            "text": f"EMA's A/R does not list the claim{'' if one else 's'} of {n:,} item{'' if one else 's'} to work (${cents / 100:,.0f}): only its "
+                    f"Production report by Service Date shows an appeal sent on {'it' if one else 'them'}. {'; '.join(filter(None, (known, none)))}. "
+                    f"Pull it by Service Date for {names(years)}{', one file for each year' if len(years) > 1 else ''}."}
 
 
 def came_due(conn: sqlite3.Connection, today: str) -> int:

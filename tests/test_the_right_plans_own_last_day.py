@@ -30,6 +30,7 @@ import pytest
 from remitwatch import api, codes, states
 from remitwatch.detect import Detector
 from tests import ema_fixtures as F
+from tests.test_706_worked_rules import other_row
 from tests.test_guard_a import send_837
 from tests.test_merge_last_day import _due
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
@@ -351,18 +352,23 @@ def test_a_claim_closes_by_the_last_day_its_plan_took_it_never_by_the_refusing_p
         assert "redetermination" not in str(got["closed_basis"]), got["closed_basis"]
 
 
-def test_a_plan_whose_time_is_over_first_leaves_the_refusing_payers_window_open(store, ledger, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("actionable", ["review", "correct_and_resubmit"])
+def test_a_plan_whose_time_is_over_first_leaves_the_refusing_payers_window_open(store, ledger, tmp_path, actionable):  # noqa: F811
     """The right plan's 180 days end while the payer that refused the claim can still be asked: the item stays until that window ends too, for
     an exception the plan may make."""
-    refused(store, "99203", "109", payer=ANT, signal="DENIED_NONCOVERED", actionable="review", deadline=dd(300))
+    refused(store, "99203", "109", payer=ANT, signal="DENIED_NONCOVERED", actionable=actionable, deadline=dd(300))
     first = "OPTUM VA CCN TEST"
     load(store, ledger, tmp_path, [pay(F.link_no(1), F.check_no(1), 0, cpt="99203", primary=first, payer=P["bcbs"], posted=dt.date(2026, 3, 25),
                                        status="Resolved/Other"), charge(None, cpt="99203", amount=210, payer=first, primary=first), later()])
-    assert _row(store, dd(170))["appeal_deadline"] == dd(180)
+    before = _row(store, dd(170))       # (while the plan still takes the claim, its day is the last one: nobody will use the other payer's)
+    assert (before["appeal_deadline"], before["closes_on"]) == (dd(180), dd(180)), (before["appeal_deadline"], before["closes_on"])
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    assert states.state_of(store.conn, f, today=dd(170))["last_window"]["date"] == dd(180)          # (what its page counts to)
     ends = "2028-03-22"                 # (the two years that payer gives to dispute its answer)
     for day_, state in ((dd(200), "work_now"), (ends, "work_now"), ("2028-03-23", "expired")):
-        assert _row(store, day_)["work_state"] == state, (day_, _row(store, day_)["state_basis"])
-    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+        row = _row(store, day_)
+        assert (row["work_state"], row["closes_on"]) == (state, ends), (day_, row["closes_on"], row["state_basis"])
+        assert row["appeal_deadline"] == dd(300), (day_, row["appeal_deadline"])           # (never the plan's day, which is over)
     assert states.state_of(store.conn, f, today="2028-03-23")["closed_on"] == ends
 
 
@@ -425,6 +431,65 @@ def test_what_the_refusing_payer_still_has_to_say_is_told(store, ledger, tmp_pat
     nx = told(store, ledger, tmp_path, host, SOON)["next_step"]
     said = " ".join([nx["action"], *nx["steps"]])
     assert nx["action"].startswith("Wait for Railroad Medicare's answer to the claim sent to it on Apr 11, 2026") and says in said and never not in said, said
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_returned_claim_whose_new_one_went_elsewhere_is_asked_about_there(store, ledger, tmp_path, host):  # noqa: F811
+    """Its answer is late: the page asked Medicare KY, which had only returned the claim, and told the biller to send the other contractor a new one."""
+    _moved(store, ledger, tmp_path, *MOVED["Railroad Medicare"][::2], sent=40, until=dt.date(2026, 7, 1))
+    store.conn.execute("""UPDATE findings SET carc='16', rarc='MA130,MA114', appeal_deadline='2027-03-02',
+                          deadline_basis='returned as unprocessable (MA130): a new claim within a year' WHERE finding_id='F1'""")
+    store.conn.commit()
+    nx = told(store, ledger, tmp_path, host, "2026-06-20")["next_step"]
+    said = " ".join([nx["action"], *nx["steps"]])
+    assert nx["action"].startswith("Ask Railroad Medicare for its answer to the claim sent to it on Apr 11, 2026: "), said
+    assert "Medicare KY (CGS J15) may have paid it" not in said and "send it there again by Mar 2, 2027." in said, said
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("today,says", [("2027-03-01", "Not on file: send it there again by Mar 2, 2027."), ("2027-03-10", "Not on file: send it there again. ")])
+def test_a_claim_on_its_way_past_the_last_day_names_no_day_gone_by(store, ledger, tmp_path, host, today, says):  # noqa: F811
+    """Sent six days before Medicare's year for a first claim ended, it is waited for past that day."""
+    _moved(store, ledger, tmp_path, *MOVED["Railroad Medicare"][::2], sent=359, until=dt.date(2026, 7, 1))
+    store.conn.execute("""UPDATE findings SET carc='16', rarc='MA130,MA114', appeal_deadline='2027-03-02',
+                          deadline_basis='returned as unprocessable (MA130): a new claim within a year' WHERE finding_id='F1'""")
+    store.conn.commit()
+    nx = told(store, ledger, tmp_path, host, today)["next_step"]
+    said = " ".join([nx["action"], *nx["steps"]])
+    assert nx["action"].startswith("Wait for Railroad Medicare's answer") and says in said and ("by Mar 2, 2027" in said) is (today < "2027-03-02"), said
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("carc", ["109", "26"], ids=["another payer's claim", "no coverage that day"])
+@pytest.mark.parametrize("way", ["a claim file of the visit went to it", "EMA's A/R shows a claim to it"])
+@pytest.mark.parametrize("which", ["Railroad Medicare", "another state's contractor"])
+def test_a_plan_that_already_got_the_claim_is_never_called_unbilled(store, ledger, tmp_path, host, which, way, carc):  # noqa: F811
+    """"With no claim to it on file" and "send it one new claim for the whole visit" would send the claim a second time, which that plan
+    refuses as a duplicate. Whichever source shows the first one, the page asks about it before anything else goes."""
+    to, named = MOVED[which][:2]
+    by_file = way.startswith("a claim file")
+    _moved(store, ledger, tmp_path, to, until=dt.date(2026, 4, 1))
+    if by_file:         # (with the visit's other service only: a claim file that carried this one is what the item waits on, the test above)
+        send_837(store, day=dd(25), payer=to, payer_id="PAYER1", code="17110")
+        store.conn.execute("UPDATE claims_837 SET payer_resp='P'")
+    store.conn.execute("UPDATE findings SET carc=? WHERE finding_id='F1'", (carc,))
+    store.conn.execute("UPDATE adjustments SET reason_code=? WHERE reason_code='109'", (carc,))
+    store.conn.commit()
+    if not by_file:
+        for on, rows in ((dt.date(2026, 4, 5), []), (dt.date(2026, 4, 20), [
+                F.ar_row(claim=F.claim_id(1, sub=2), link=F.link_no(1), svc=dt.date(2026, 3, 2), cpt="99203", coverage="Primary", status="Denied",
+                         current=210, aging=dt.date(2026, 4, 20), primary=to, secondary="None")])):
+            load(store, ledger, tmp_path, [later(posted=on)], ar_rows=[*rows, other_row(on)])
+    out, row = told(store, ledger, tmp_path, host, SOON), _row(store, SOON)
+    said = " ".join([row["state_basis"], out["verdict"]["sentence"], words(out)])
+    assert row["state_rule"] == "open", (row["state_rule"], row["state_basis"])
+    for wrong in ("with no claim to it on file", "one new claim for the whole visit", "First look in EMA for a claim"):
+        assert wrong not in said, (wrong, said)
+    if carc == "109":
+        asks = f"A claim file went to {named} on Mar 27, 2026" if by_file else f"EMA's A/R shows a claim to {named} since Apr 20, 2026"
+        assert f"{asks} and no answer is on file: ask it about that claim before sending another." in said, said
+    else:
+        assert "check whether it was active, and that this claim has not gone to it already" in said, said
 
 
 @pytest.mark.parametrize("host", HOSTS)

@@ -246,3 +246,11 @@ def test_a_plan_that_answered_the_appeal_is_named_and_so_is_its_window(tmp_path,
     assert st["answer_window"]["what"] == f"the window to dispute {name}' answer", st["answer_window"]
     assert states.answer_window_words(name, st["answer_window"]) == (f"{name}' answer can be disputed until", f"{name}' window to dispute that answer")
     w.store.close()
+
+
+@pytest.mark.parametrize("group", sorted({g for _p, g, _k in codes.PAYER_RULES}))
+def test_a_groups_own_name_is_read_back_as_that_group(group):
+    """The rules read payers' names, and a group's name handed to them came out as another group for four of them: one Medicare contractor as
+    "Medicare (other)", and the Medicare supplements as Medicare itself."""
+    kind = next(k for _p, g, k in codes.PAYER_RULES if g == group)
+    assert codes.normalize_payer(group) == (group, kind)

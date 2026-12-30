@@ -4222,7 +4222,9 @@ def claim_statuses(conn: sqlite3.Connection, *, claim_ids: Iterable[str] = (), l
     """C3a: each claim's newest status across the A/R, Production and the Claim & Claim Status export, by as_of (the A/R
     first on a tie, then Production): {claim id or claim number: {'status', 'class', 'source', 'as_of'}}. A claim status
     is claim-level and undated: it routes an item, it never closes one. Whether Production holds an insurance answer for
-    the claim (which tells Resolved/Other settled from given up) is line_answered_sql's: a bare $0 row is none."""
+    the claim (which tells Resolved/Other settled from given up) is line_answered_sql's: a bare $0 row is none.
+    Production's status is the visit's first claim's: it says nothing of a claim number the A/R holds for the second payer
+    (29 Dec 2026: a second payer's rejected claim read as paid when the A/R was a day older than Production)."""
     _prepare(conn)
     out: dict = {}
 
@@ -4244,6 +4246,8 @@ def claim_statuses(conn: sqlite3.Connection, *, claim_ids: Iterable[str] = (), l
             offer(cid, st, "ar", as_of)
         for cid, st, as_of, ans in conn.execute(f"""SELECT k.claim_id, l.status, l.as_of, {line_answered_sql('l')} FROM ema_claim_links k
                     JOIN ema_lines l ON l.link = k.link WHERE k.claim_id IN (SELECT cid FROM temp.ec_ids) AND l.status IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM ema_ar s WHERE s.claim_id = k.claim_id AND s.claim_status IS NOT NULL
+                                    AND lower(s.coverage) LIKE 'secondary%' AND lower(s.party) LIKE 'insur%')
                     ORDER BY l.last_posted"""):
             offer(cid, st, "production", as_of, bool(ans))
         if has_rows:
@@ -4269,6 +4273,133 @@ def _status_order(source: Any, as_of: Any) -> tuple:
     """Which status is newer: by the day of its as_of (an export's is a timestamp, a report's a date), the A/R first on a
     tie, then Production, then the Claim & Claim Status export."""
     return (str(as_of or "")[:10], _STATUS_RANK.get(source, -1))
+
+
+def went_out(conn: sqlite3.Connection, claims: Iterable[tuple]) -> dict[tuple, dict]:
+    """The claims EMA's reports show at their payer now, that an older report called Rejected, Invalid, closed or still in a batch: {(claim
+    id or None, EMA claim number or None): {'on': the first report that shows it out, 'after': the last that did not, 'was': what that one
+    called it, 'now', 'source'}}, or, where the A/R alone holds a later claim number of the bill for the same side out with its payer (the
+    claim made anew: _new_number), {'on': its first A/R, 'before': the last A/R without it, 'claim': that number, 'older': what the A/R last
+    called the number before it, 'payer', 'group', 'kind': whom the A/R names now, ...}. EMA gives no day for a claim that goes out (29 Dec 2026).
+
+    Read from every status the reports gave the claim: the A/R's own history of its rows, Production's lines and the changes kept of them
+    (ema_link_events), and the weekly Claim & Claim Status exports; of one day the A/R's word stands, then Production's (_status_order).
+    One whose newest word is that its payer answered or paid it is no such claim.
+    Production's status is the visit's first claim's, so a claim the A/R holds for the second payer is read from the A/R and the
+    exports. 'on' may be a report's own day, which the next report moves: the caller keeps the first one it saw for the same 'after'."""
+    asked = {(str(cid) if cid else None, int(lk) if lk is not None else None) for cid, lk in claims} - {(None, None)}
+    if not asked:
+        return {}
+    _prepare(conn)
+    by_cid: dict[str, list] = defaultdict(list)
+    by_link: dict[int, list] = defaultdict(list)
+    for key in asked:
+        if key[0]:
+            by_cid[key[0]].append(key)
+        if key[1] is not None:
+            by_link[key[1]].append(key)
+    seen: dict[tuple, list] = defaultdict(list)         # each claim: [(day, the source's rank, 1 for not out, status, source)]
+    heard: dict[tuple, tuple] = {}                      # each claim: the newest (day, rank) a report calls it answered or paid
+    second: set[tuple] = set()                          # the claims the A/R holds for the second payer
+    # each bill's claim numbers on the A/R: {number: (its first A/R, its status on the newest that lists it, for the second payer, that A/R)}
+    numbers: dict[str, dict] = defaultdict(dict)
+
+    def tell(key: tuple, day: Any, status: Any, source: str) -> None:
+        cls = status_class(status) if status else "none"
+        if day and cls in ("paid", "answered"):
+            heard[key] = max(heard.get(key, ("", 0)), (str(day)[:10], _STATUS_RANK[source]))
+        elif day and cls not in ("none", "unknown"):
+            seen[key].append((str(day)[:10], _STATUS_RANK[source], int(cls != "pending"), str(status), source))
+    bills = sorted({b for b in map(_bill, by_cid) if b})
+    for col, keys in (("rw_bill(i.claim_id)", bills), ("i.link", sorted(by_link))):
+        for part in _chunks(keys):
+            _temp(conn, "ec_wo", ["k PRIMARY KEY"], [(x,) for x in part])
+            for cid, lk, cov, party, d0, s0, d1, s1, on, was, after, b_on, b_after in conn.execute(
+                    f"""SELECT i.claim_id, i.link, i.coverage, i.party, i.first_seen, i.first_status, i.last_seen, i.last_status,
+                               i.resent_on, i.resent_from, i.resent_after, i.left_batch_on, i.left_batch_after
+                        FROM ema_ar_items i WHERE {col} IN (SELECT k FROM temp.ec_wo)"""):
+                if not str(party or "").lower().startswith("insur"):
+                    continue
+                later = str(cov or "").lower().startswith("secondary")
+                mine = list(by_cid.get(cid or "", ())) if col != "i.link" else [k for k in by_link.get(lk, ()) if not k[0] and not later]
+                for key in mine:
+                    if later:
+                        second.add(key)
+                    tell(key, d0, s0, "ar")
+                    tell(key, d1, s1, "ar")
+                    tell(key, after, was, "ar")
+                    tell(key, on, "Payment Pending" if was else None, "ar")
+                    tell(key, b_after, "Batched for Printing" if b_on else None, "ar")
+                    tell(key, b_on, "Payment Pending", "ar")
+                if col != "i.link" and cid and _bill(cid):
+                    had, last = numbers[_bill(cid)].get(cid) or ("9", s1, later, ""), str(d1 or "")[:10]
+                    numbers[_bill(cid)][cid] = (min(str(d0)[:10], had[0]), s1 if last >= had[3] else had[1], later, max(last, had[3]))
+    for part in _chunks(sorted(by_link)):
+        _temp(conn, "ec_wo", ["k PRIMARY KEY"], [(x,) for x in part])
+        rows = conn.execute(
+            "SELECT DISTINCT link, as_of, status FROM ema_lines WHERE link IN (SELECT k FROM temp.ec_wo) AND status IS NOT NULL").fetchall()
+        for lk, value, on in conn.execute("""SELECT link, value, first_seen FROM ema_link_events
+                                             WHERE link IN (SELECT k FROM temp.ec_wo) AND kind IN ('resent', 'left_batch')"""):
+            was, _bar, after = str(value or "").rpartition("|")
+            rows += [(lk, after, was), (lk, on, "Payment Pending")]
+        for lk, day, st in rows:
+            for key in by_link[lk]:
+                if key not in second:
+                    tell(key, day, st, "production")
+    if _table(conn, "ema_rows") and by_cid:
+        src_at = "COALESCE(s.created_at, substr(s.recorded_at, 1, 10))" if _table(conn, "ema_sources") else "NULL"
+        src_join = "LEFT JOIN ema_sources s ON s.sha256 = e.source_sha256" if _table(conn, "ema_sources") else ""
+        for part in _chunks(sorted(by_cid)):
+            _temp(conn, "ec_wo", ["k PRIMARY KEY"], [(x,) for x in part])
+            for cid, st, day in conn.execute(f"""SELECT DISTINCT e.claim_id, e.claim_status, {src_at} FROM ema_rows e {src_join}
+                        WHERE e.family = 'claim_status' AND e.claim_id IN (SELECT k FROM temp.ec_wo) AND e.claim_status IS NOT NULL"""):
+                for key in by_cid[cid]:
+                    tell(key, day, st, "export")
+    _drop(conn, "ec_wo")
+    out: dict[tuple, dict] = {}
+    ars = sorted({str(d)[:10] for (d,) in conn.execute("SELECT first_seen FROM ema_ar_items UNION SELECT last_seen FROM ema_ar_items") if d})
+    for key, told in seen.items():
+        told.sort()
+        held = max((x for x in told if x[2]), default=None)
+        since = [x for x in told if held and x > held]
+        if since and heard.get(key, ("", 0)) <= since[-1][:2]:      # (a report that calls it answered ends it; one before that send does not)
+            out[key] = {"on": since[0][0], "after": held[0], "was": held[3], "now": since[0][3], "source": since[0][4]}
+    for key, (day, cid, st, older) in _new_number(conn, {k: _bill(k[0]) for k in asked if k[0] and numbers.get(_bill(k[0]))}, numbers, second).items():
+        # (one the first A/R on file already held is of an unknown day)
+        before = max((d for d in ars if d < day), default=None)
+        if before and day >= (out.get(key) or {}).get("on", ""):
+            to = conn.execute("""SELECT CASE WHEN lower(coverage) LIKE 'secondary%' THEN COALESCE(secondary_payer, primary_payer) ELSE primary_payer END,
+                                        payer_group, payer_kind FROM ema_ar WHERE claim_id = ? AND lower(party) LIKE 'insur%' ORDER BY as_of DESC, row_no LIMIT 1""",
+                              (cid,)).fetchone() or (None, None, None)
+            out[key] = {"on": day, "before": before, "after": day, "was": None, "older": older, "now": st, "source": "ar", "claim": cid,
+                        "payer": to[0], "group": to[1], "kind": to[2]}
+    return out
+
+
+def _new_number(conn: sqlite3.Connection, bill_of_key: dict[tuple, str], numbers: dict[str, dict], second: set) -> dict[tuple, tuple]:
+    """Each of these claims ({(claim id, EMA claim number): its bill}) whose visit EMA has made a new claim for: {the claim: (the first A/R that
+    holds the new number, that number, its status, what the A/R last called the number before it)}. The new number is the bill's latest for
+    the same side on the A/R, out with its payer: a later one than the claim's own, or the claim's own where the bill had an earlier one.
+    Never one the claim files or the weekly exports hold: those say themselves when it went out (detect: the 837 pass and the exports' own)."""
+    if not bill_of_key:
+        return {}
+    dated: dict[str, set] = defaultdict(set)        # the numbers of these bills that a claim file or a weekly export holds
+    _temp(conn, "ec_wb", ["k PRIMARY KEY"], [(b,) for b in sorted(set(bill_of_key.values()))])
+    for table, col in (("claims_837", "patient_control_number"), ("ema_rows", "claim_id")):
+        if _table(conn, table):
+            for b, cid in conn.execute(f"SELECT DISTINCT w.k, x.{col} FROM temp.ec_wb w JOIN {table} x ON x.{col} >= w.k AND x.{col} < w.k || '~'"):
+                if _bill(cid) == b:
+                    dated[b].add(cid)
+    _drop(conn, "ec_wb")
+    out = {}
+    for key, b in bill_of_key.items():
+        side = {cid: x for cid, x in numbers[b].items() if x[2] == (key in second)}
+        cid = max(side, default="")
+        had_one = any(x < cid for x in set(side) | dated[b])
+        if cid and status_class(side[cid][1]) == "pending" and cid not in dated[b] and (cid > key[0] or (cid == key[0] and had_one)):
+            older = max((x for x in side if x < cid), default=None)
+            out[key] = (side[cid][0], cid, side[cid][1], side[older][1] if older else None)
+    return out
 
 
 def _claim_id_of_links(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int, str]:

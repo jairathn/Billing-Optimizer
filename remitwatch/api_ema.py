@@ -362,8 +362,9 @@ def blind_spot(c: sqlite3.Connection, work: dict | None = None) -> dict:
             d = _days(as_of, today)
             feeds.append({"feed": key, "label": label, "since": str(as_of)[:10], "days": d, "stale": d is not None and d > limit})
     stale = [f for f in feeds if f["stale"]]
-    out: dict = {"blind": bool(stale), "feeds": feeds, "cents": 0, "lines": [], "parts": [], "source": "run", "today": today}
-    if not stale:
+    unseen = silence.out_of_sight(c, today) if not any(f["feed"] == "production" and f["stale"] for f in feeds) else {}
+    out: dict = {"blind": bool(stale or unseen), "feeds": feeds, "cents": 0, "lines": [], "parts": [], "source": "run", "today": today}
+    if not stale and not unseen:
         return out
     if work is None:
         work = _work_now(c)
@@ -399,7 +400,13 @@ def blind_spot(c: sqlite3.Connection, work: dict | None = None) -> dict:
         if off.get("text"):         # the items held off the list until newer reports are loaded (remitwatch.silence)
             parts.append({"feed": "ema", "cents": off["cents"], "words": "held until newer EMA reports are loaded", "basis": BASIS["blind_held"]})
             lines.append(off["text"])
-    out.update(cents=sum(p["cents"] for p in parts), lines=lines, parts=parts, since=min(f["since"] for f in stale))
+    if unseen:
+        if not work_said and not ema_stale:          # (else all of Work now is counted above already)
+            parts.append({"feed": "ema", "cents": unseen["cents"], "words": "in Work now that only an export by Service Date shows as worked",
+                          "basis": BASIS["blind_work"]})
+        lines.append(unseen["text"])
+    out.update(cents=sum(p["cents"] for p in parts), lines=lines, parts=parts,
+               since=min([f["since"] for f in stale] + [x for x in [unseen.get("since")] if x], default=None))
     return out
 
 

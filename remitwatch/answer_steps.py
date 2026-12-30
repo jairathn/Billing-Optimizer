@@ -1823,8 +1823,7 @@ def first_now(f: dict, fx: dict | None) -> dict | None:
     the day a claim file on hand went to it; 'claim': the first A/R that showed a claim to it, made since the refusal, whose payer is the one."""
     if fx is None:
         return None
-    from .settled import _new_claims_after, same_company
-    mine = f.get("payer_group")
+    from .settled import _new_claims_after, _not_the_denier
     made: dict[str, str] = {}
     for a in _new_claims_after(fx):
         made[a["ar_payer_group"]] = max(made.get(a["ar_payer_group"], ""), str(a.get("hist_first_seen") or a.get("as_of") or "")[:10])
@@ -1833,8 +1832,7 @@ def first_now(f: dict, fx: dict | None) -> dict | None:
         return None
     grp, knd = seen.pop()
     # (two Medicare contractors are one program and two payers: each takes the claims of its own states)
-    same = S._same_payer(grp, mine) if knd == "medicare" and _medicare(f) else same_company(grp, mine)
-    if not grp or grp in ("Unknown", "Patient", "Self Pay") or same:
+    if grp in ("Unknown", "Patient", "Self Pay") or not _not_the_denier(grp, f):
         return None
     if any(S.row_group(x)[0] == grp for x in fx["r835"].get("bill_rows") or fx["r835"]["rows"]):
         return None                     # it answered already: that answer is the one to work

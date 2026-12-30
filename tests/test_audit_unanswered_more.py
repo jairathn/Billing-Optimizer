@@ -1332,18 +1332,20 @@ def test_side_by_side_NA2_a_claim_charged_on_time_is_listed_to_the_last_day_its_
     assert ln["deadline"] == last_day(it[0]) == "2028-04-05" and it[0]["deadline"] == "2028-04-04"
 
 
-@pytest.mark.parametrize("production_says,ar_says,signal,state,want", [
-    ("Rejected", "Payment Pending", "NO_ANSWER", "work_now", ("listed", "2028-04-05")),
-    ("Payment Pending", "Rejected", "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05"))])
+@pytest.mark.parametrize("production_says,ar_says,signal,state,ends,want", [
+    ("Rejected", "Payment Pending", "NO_ANSWER", "waiting", "2026-04-05", ("listed", "2028-04-05")),
+    ("Payment Pending", "Rejected", "REJECTED_PRE_PAYER", "expired", "2026-04-05", ("past_window", "2026-04-05"))])
 def test_side_by_side_NA2_a_line_is_dated_by_its_claims_newest_status_as_detection_routes_the_claim(
-        w, production_says, ar_says, signal, state, want):
+        w, production_says, ar_says, signal, state, ends, want):
     """Blue Cross claim 337 (service Jan 5, 2026, charged Jan 7), never answered: Production's line gives one status and the
     A/R of the same day another. Detection routes the claim by its newest status, the A/R's on a tie (G8 and C3f read
     ema_checks.claim_statuses). Production 'Rejected' and the A/R 'Payment Pending': G8 lists the claim as one the payer has,
-    its date running the appeal window past the limit, and the audit's line is listed by that item to its last day, Apr 5,
-    2028 (before: past its window on Apr 5, 2026, the money counted lost while its item was worked). Production 'Payment
-    Pending' and the A/R 'Rejected': C3f lists the claim as one that never reached the payer, its item expired after the
-    limit, and the line is past its window that day (before: a gap to 2028)."""
+    and the audit's line, dated by its first charge to Apr 5, 2028, is listed by that item (before: past its window on Apr 5,
+    2026, the money counted lost while its item was worked). The item waits for the payer until Jul 1: the A/R's word is the
+    newer, so the claim EMA called Rejected went out by then (29 Dec 2026). Its own last day is the filing limit, Apr 5, 2026:
+    EMA still called the claim Rejected on Jun 1, so no send had reached the payer in time, whatever day it was charged.
+    Production 'Payment Pending' and the A/R 'Rejected': C3f lists the claim as one that never reached the payer, its item
+    expired after the limit, and the line is past its window that day (before: a gap to 2028)."""
     usual_835(w.s, "99213", 80, 150, base=1500)
     lk = F.link_no(337)
     rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 7), status=production_says)]
@@ -1352,7 +1354,7 @@ def test_side_by_side_NA2_a_line_is_dated_by_its_claims_newest_status_as_detecti
     w.run("2026-06-10")
     o = observe(w, "2026-06-10")
     it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0337")]
-    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [(signal, state, want[1])], it
+    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [(signal, state, ends)], it
     ln = line(o, "ZZ00T0337|2026-01-05|99213")
     assert (ln["list"], ln["deadline"], ln["cents"]) == (want[0], want[1], 8000), ln
     assert ln["list"] == "past_window" or ln["finding_id"] == it[0]["finding_id"]
@@ -1650,7 +1652,8 @@ def test_side_by_side_NA2_a_claim_ema_calls_resolved_with_no_answer_is_listed_by
     """Blue Cross claim 398 (99213 $150, service Jan 5, 2026, charged Jan 7): Production calls it Resolved/Other (given up:
     no answer on file) or Resolved/Paid, with or without a newer A/R calling it Payment Pending, yet no payer answered it and
     its $150 is open. On Jun 10 G8 lists it as never answered, on Work now to Apr 5, 2028, and the audit's line is listed by
-    that item for $80. Before: the audit dropped the line, so money a biller works was in no row of Money on the table."""
+    that item for $80. Before: the audit dropped the line, so money a biller works was in no row of Money on the table.
+    One given up that a newer A/R calls Payment Pending was opened and sent again: it waits for the payer until Jul 3."""
     usual_835(w.s, "99213", 80, 150, base=1660)
     lk = F.link_no(398)
     rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 7), status=production_says)]
@@ -1660,7 +1663,8 @@ def test_side_by_side_NA2_a_claim_ema_calls_resolved_with_no_answer_is_listed_by
     w.run("2026-06-10")
     o = observe(w, "2026-06-10")
     it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0398")]
-    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [("NO_ANSWER", "work_now", "2028-04-05")], it
+    state = "waiting" if (production_says, ar_says) == ("Resolved/Other", "Payment Pending") else "work_now"
+    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [("NO_ANSWER", state, "2028-04-05")], it
     ln = line(o, ("ZZ00T0398" if ar_says else f"link:{lk}") + "|2026-01-05|99213")
     assert ln and (ln["list"], ln["deadline"], ln["cents"], ln["finding_id"]) == ("listed", "2028-04-05", 8000, it[0]["finding_id"])
     assert o["row"]["gap_n"] == 0

@@ -45,7 +45,7 @@ Its first cycle starts about 45 seconds later and, with an empty store, mirrors 
 
 ## 4. Keeping it current
 
-Nothing to do. While the dashboard runs it does one cycle every `REMITWATCH_SYNC_INTERVAL_MINUTES` (60 is a good value). A cycle is: list what changed in Dropbox, download it, ingest it, re-run detection if anything new arrived, run the alert checks, send new alerts, and send the summary report when one is due. Cycles are idempotent and cannot overlap. When Dropbox fails part-way through a listing, the files already downloaded are still read in the same cycle. A spreadsheet in the folder that is none of the three weekly EMA exports (an A/R or a production report) is not read, and nothing from it is stored: the cycle's log says "Not read". It will be read once RemitWatch reads that report.
+Nothing to do. While the dashboard runs it does one cycle every `REMITWATCH_SYNC_INTERVAL_MINUTES` (60 is a good value). A cycle is: list what changed in Dropbox, download it, ingest it, re-run detection if anything new arrived, run the alert checks, send new alerts, and send the summary report when one is due. Cycles are idempotent and cannot overlap. When Dropbox fails part-way through a listing, the files already downloaded are still read in the same cycle. A spreadsheet in the folder that is none of the five EMA reports RemitWatch reads (the three weekly exports, the A/R and Production) is not read, and nothing from it is stored: the cycle's log says "Not read".
 
 For updates within a minute of an upload, add a webhook in the Dropbox app console (Settings, Webhooks): `https://YOUR-HOST/api/dropbox/webhook`. Dropbox verifies the address once and then calls it whenever a file changes. Calls are checked against the app secret.
 
@@ -551,6 +551,61 @@ claims are listed after 30 days, as before.
 
 On the server an analysis also starts by itself on the day such a wait ends, with no new file. The rule is in
 `remitwatch/silence.py`, and `tests/test_nothing_came_back.py` shows each case.
+
+**What no weekly report shows (Dec 30, 2026).** The A/R lists open balances only. A Production export by Posted Date lists
+only claims with something new posted. So an appeal sent on a claim EMA has written off is on neither until the payer
+answers: only an export of Production by Service Date shows it, because every posting of the claim carries its newest claim
+action. Pull that export on the first Monday of each month, one file for each year. When the newest one that covers a visit
+is more than five weeks old, the banner at the top of each page says so: how many items to work it concerns, their dollars,
+and which years to pull. Until then a biller may be sent to work that is already done. An older year has few new postings,
+so its file counts as pulled when the files that arrived with it were (`silence.out_of_sight`,
+`tests/test_work_only_a_service_date_export_shows.py`).
+
+### After a claim is worked: when it comes back (Dec 29, 2026)
+
+What a biller does in EMA (a claim action, a claim sent again, a call) shows on the next Production or A/R report. From that
+day on:
+
+- **An appeal, records, a corrected claim or a reprocessing request** takes the item off Work now. It waits for the payer's
+  usual answer time, but comes back two weeks before the last day anything new can go: if the payer never got it, there is
+  still time to send it again.
+- **Work done close to that last day** gets a week before it comes back. With less than a week left it waits for the payer's
+  usual answer time. Before, such an item came back the day after the report showed it, as if nobody had touched it.
+- **An item back before its answer is late** says so. Its step is one look: "Check that (the payer) has the appeal". If it
+  does, use Log what happened > In process, and the item waits for the answer. If it does not, send it again by the day the
+  step names.
+- **A call or a portal check** holds no window open. The item comes back two weeks before its last day, or at once inside
+  them. The step names what still has to go and by when. A call made after the last day waits its usual time. It never
+  closes an appeal that went in time.
+- **A call that found a claim nobody answered** is different: the payer has the claim. After the claim action Claim In
+  Process, or Log what happened > In process, it waits the payer's usual time, also where its filing limit passes meanwhile.
+- **The day of a claim action** on the A/R is the first A/R that showed it. Work of today on a claim that has stood on the
+  A/R for months is dated today, not months ago.
+- **A claim sent again in EMA** keeps its number there. The claim file shows the day it went. Until that file is loaded,
+  EMA's reports show it only by the claim status: back from Denied, Rejected, Resolved or Invalid to Payment Pending, or
+  into a batch. The item waits from the first report with that change. Two changes of status do not count: one EMA may have
+  made because it posted a payment the insurer took back, and one an answer between the two reports explains. Many refused
+  claims stay Payment Pending in EMA the whole time: sent again, they show nothing until the claim file is loaded, so use
+  Log what happened when such a claim goes out on paper.
+- **A claim that never reached its payer and now goes out** (rejected, Invalid, left in the print batch, or closed in EMA
+  without an answer) leaves the list with the first report that shows it out, and waits for its payer's usual answer time.
+  Before, the next analysis listed it at once as a claim nobody had answered since its first day. The claim file and the
+  weekly Claim & Claim Status export give the day it went; the A/R and Production only the first day they showed it.
+- **A new claim number for the visit** on the A/R is the same item, under the new number. Where the new claim went to
+  another insurer, the item takes that insurer's name and time limits, and that insurer is the one waited for.
+- **One look before the filing limit.** Such a claim comes back two weeks before its limit, but never sooner than a week
+  after it was seen going out: see that the payer has it while a new claim can still go. If it does, use Log what happened
+  > In process, and it waits for its answer.
+- **A second insurer's claim** is read from its own line on the A/R (coverage Secondary). Production's claim status is the
+  first insurer's, so it says nothing of the second one, whichever report is newer.
+- **A new claim to another insurer**, where the first one said the claim is another plan's or returned it without a
+  decision, waits for that insurer's answer, and that insurer is the one to ask. Medicare Kentucky, Medicare Indiana and
+  Railroad Medicare are three payers here: a claim one of them would not take, sent to the next, waits for the next one.
+- **Work the first report on file already showed** has no day of its own: it may be months old. It gets no extra week.
+
+`tests/test_a_wait_never_outlasts_the_appeal.py`, `tests/test_706_worked_rules.py`, `tests/test_a_claim_sent_again_in_ema.py`,
+`tests/test_a_rejected_claim_sent_again_in_ema.py` and `tests/test_work_on_the_ar_is_dated_by_the_ar_that_showed_it.py` show
+each case.
 
 ### The lists say what the item's page says (Dec 29, 2026)
 
@@ -3003,13 +3058,20 @@ While ModMed's approval of the Bulk FHIR app and the synapSYS application is pen
 hand. On the server, open **Upload from EMA** at the top of the dashboard (`https://<the site>/upload`; the same login).
 The page has its own guide; in short:
 
-1. **Every week (say Monday), three reports from EMA, the last six weeks by date of service, saved as Excel:**
-   **Encounter & Charge Lines** in the full layout (Service Date, Patient ID, Bill ID, Bill Creation Date, Claim ID, Bill
-   Item Identifier, CPT/Product, Modifiers, Units, Charges, Insurance Payments, Activity Type, Primary Provider, Payer,
-   Location); **ERA & Payment Line Adjustments** (Claim ID, CPT, Service Date, Reason Code, RARC Code, Adjustment Status and
-   Subtype, Adjustments, Payments, Transaction Date); **Claim & Claim Status** with the Patient ID column added. These are
-   the reports the practice already saves to the Dropbox folder. Drop the three files on the page (several at once, or a
-   .zip). CSV works too; Excel is best.
+1. **Every Monday, five reports from EMA.** The page lists each with its filters, its columns and the day it last came:
+   - **A/R report:** no filter at all, insurance and patient balances, all 22 columns.
+   - **Production (collections) report:** by Posted Date, the last five weeks, all 39 columns. On the first Monday of each
+     month also by Service Date, this year and last year, one file for each year: only that export shows work done on a claim
+     with nothing new posted ("When nothing came back", above).
+   - **Encounter & Charge Lines** in the full layout (Service Date, Patient ID, Bill ID, Bill Creation Date, Claim ID, Bill
+     Item Identifier, CPT/Product, Modifiers, Units, Charges, Insurance Payments, Activity Type, Primary Provider, Payer,
+     Location), the last five weeks by posting date, else the last six weeks by date of service.
+   - **ERA & Payment Line Adjustments** (Claim ID, CPT, Service Date, Reason Code, RARC Code, Adjustment Status and Subtype,
+     Adjustments, Payments, Transaction Date), the same weeks.
+   - **Claim & Claim Status** with the Patient ID column added, the same weeks.
+
+   Drop the files on the page (several at once, or a .zip), or save them to the Dropbox folder. Excel and CSV both work;
+   Production is best as CSV.
 2. **Visit notes, as items need them:** the page lists the open items that rest on the visit note ("Visit notes appeals are
    waiting for"). For each, open the patient's visit in EMA on that date of service and save the signed note as a PDF;
    drop the PDFs on the page together. Each is matched to its visit by the patient's name and the date of service it
@@ -3028,8 +3090,8 @@ the next cycle (it starts within about a minute of an upload) with the same load
 follows when that cycle's analysis finishes. Each upload says what was in the file, what was new, what RemitWatch had
 already, and what it left out and why (the report's title lines, a totals line, a row repeated exactly, columns it does
 not use, columns it needs that are missing). Uploading the same file again changes nothing. A spreadsheet that is none of
-the three exports (an A/R or production report, say) is refused with the reason, and not kept. One upload can be up to
-240 MB, an EMA export up to 60 MB (export a shorter date range for a larger one), a visit note up to 15 MB. A note is kept
+the five reports is refused with the reason, and not kept. One upload can be up to 240 MB, each of the three weekly exports
+up to 60 MB (export a shorter date range for a larger one), a visit note up to 15 MB. A note is kept
 the same way and becomes one more place the appeal's note lookup searches, ahead of EMA's API, with the same matching
 rules (How a note is found, above). Taking a note back (the wrong file, or the wrong visit): a packet already built from
 it stays with its item for the record, but it is not faxed from then on; the next appeal builds it again from the note in

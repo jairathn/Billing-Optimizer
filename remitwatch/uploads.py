@@ -2717,11 +2717,14 @@ EXPORTS: tuple[dict, ...] = (
     {"key": "production", "report": "production", "title": "Production (collections) report", "overdue_days": 14,
      "purpose": "Every charge, payment and adjustment EMA posted. RemitWatch uses it to see what EMA paid, wrote off or never "
                 "got an answer for, including payments that came with no remittance.",
+     # (by posted date it lists only claims with something new posted: a claim action, an appeal say, set on a claim nobody has
+     # answered since shows on every posting of the claim, so only an export of its service date holds it)
      "filters": ["Posted Date: the last five weeks, through yesterday.",
-                 "No other filter: not payer, provider, location or biller.",
-                 "The whole service year only to catch up."],
+                 "Once a month, and after any gap, by Service Date instead: this year and last year, one file for each whole year. "
+                 "Only this shows what was done in EMA on a claim with nothing new posted, such as an appeal still waiting for its answer.",
+                 "No other filter: not payer, provider, location or biller."],
      "columns_note": "All 39 columns.", "format": "CSV. Any size: this page compresses it and sends it in pieces.",
-     "cadence": "Every week, on Monday."},
+     "cadence": "Every week, on Monday. By Service Date, the first Monday of each month."},
     {"key": "charge_lines", "family": "charge_lines", "title": "Encounter & Charge Lines", "overdue_days": 8,
      "purpose": "Each charge with its claim ID, bill, modifiers and the patient's EMA ID. RemitWatch uses it to tie each charge "
                 "to its remittance and to find the visit note.",

@@ -909,9 +909,11 @@ def _kept(s) -> int:
 @pytest.mark.parametrize("worked", [False, True])
 def test_19_a_claim_listed_before_and_sent_again_since_waits_for_that_send(tmp_path, kind, monkeypatch, status, signal, worked):
     """EMA claim 561 (99213 of April 6, $150) is Rejected, or in a batch, on EMA's A/R of June 1: listed. A claim file then
-    shows it sent on June 4. Nothing is left to do on it until its answer is due on July 4: it waits, with that send as its
-    proof, whoever had started it before. On July 10 Blue Cross's remittances reach July 8 and hold no answer: it is back,
-    once, as never answered, and nothing had to put it back. Before, it stood on Work now all the while."""
+    shows it sent on June 4: its answer is due on July 4. Nothing is left to do on it until June 21, two weeks before the
+    last day Blue Cross takes a new claim, when one look tells whether it has this one: it waits, with that send as its
+    proof, whoever had started it before. Once that last day has passed it waits for the answer again. On July 10 Blue
+    Cross's remittances reach July 8 and hold no answer: it is back, once, as never answered, and nothing had to put it
+    back. Before, it stood on Work now all the while."""
     from tests.test_837_sends import clm837, send
     s, lg = _world(tmp_path, kind, monkeypatch)
     _paid_codes(s, tmp_path, [("99213", "150.00", "70.00")], n=6)
@@ -928,12 +930,12 @@ def test_19_a_claim_listed_before_and_sent_again_since_waits_for_that_send(tmp_p
     send(s, tmp_path, [clm837(F.claim_id(561), [("99213", "150.00", "20260406")], payer=("BLUE CROSS TEST", "BCT01"), who=_who(561))], "20260604")
     run(s, lg)
     f = _item(s, 561)
-    assert (f["finding_id"], f["work_state"], f["state_rule"], f["follow_up_on"]) == (first["finding_id"], "waiting", "claim_sent_again", "2026-07-04"), (
-        f["work_state"], f["state_basis"])
+    assert (f["finding_id"], f["work_state"], f["state_rule"], f["follow_up_on"]) == (first["finding_id"], "waiting", "claim_sent_again", "2026-06-21"), (
+        f["work_state"], f["follow_up_on"], f["state_basis"])
     assert f["state_basis"].startswith("Sent again on Jun 4, 2026") and f"{status} (Jun 1, 2026)" in f["state_basis"], f["state_basis"]
     assert f["notes"] == ("Fixing it" if worked else None) and _kept(s) == 0, (f["notes"], _kept(s))
     act = drawer(s, f)["action"]
-    assert act.startswith("Wait for Anthem / BCBS's answer") and "Jun 4, 2026" in act and "Jul 4, 2026" in act, act
+    assert act.startswith("Wait for Anthem / BCBS's answer") and "Jun 4, 2026" in act and "Jun 21, 2026" in act, act
     # its day has passed, and Blue Cross's remittances on file still stop in June: silence says nothing yet
     run(s, lg, today="2026-07-06")
     f = _item(s, 561)

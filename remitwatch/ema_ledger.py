@@ -1763,7 +1763,8 @@ def _months(conn: sqlite3.Connection, nr: str, adj: str) -> int:
 
 
 def _events(conn: sqlite3.Connection) -> int:
-    """G14: each link's newest status and action, first seen at this Production as_of (kept first-seen by the store)."""
+    """G14: each link's newest status and action, first seen at this Production as_of (kept first-seen by the store), and each claim whose
+    status went back out to the payer since the last summary."""
     x = conn.execute
     W, L = _W, _L
     x(f"CREATE TABLE {W}.pa_lk AS SELECT link, MAX(as_of) AS as_of FROM {W}.pa_full GROUP BY link")
@@ -1777,6 +1778,14 @@ def _events(conn: sqlite3.Connection) -> int:
         SELECT s.link, 'action', n.name, l.as_of
         FROM (SELECT link, MAX(k) AS k, v FROM {W}.pa_ac GROUP BY link) s
         JOIN {L}.names n ON n.id = s.v JOIN {W}.pa_lk l ON l.link = s.link""")
+    # a claim that went back out to its payer (er.sent_again), or left a batch (er.left_batch): the last summary's status of a line against
+    # this one's, kept as an event of its own ("Denied|" and the day of the report that still said so), because a status that comes back is
+    # a value the claim already had. What else can explain it is weighed where it is read (states._sent_again_in_ema, ema_checks.went_out)
+    x(f"""INSERT INTO {W}.pa_ev (link, kind, value, first_seen)
+        SELECT DISTINCT f.link, CASE WHEN rw_left_batch(o.status, f.status) THEN 'left_batch' ELSE 'resent' END,
+               o.status || '|' || o.as_of, f.as_of
+        FROM main.ema_lines o JOIN {W}.pa_full f ON f.link = o.link AND f.svc = o.svc AND f.cpt = o.cpt
+        WHERE f.as_of > o.as_of AND (rw_sent_again(o.status, f.status) OR rw_left_batch(o.status, f.status))""")
     x(f"CREATE INDEX {W}.ix_pa_ev ON pa_ev(link, kind, value)")
     x(f"""UPDATE {W}.pa_full SET action_on = COALESCE(
               (SELECT e.first_seen FROM main.ema_link_events e WHERE e.link = pa_full.link AND e.kind = 'action' AND e.value = pa_full.action),

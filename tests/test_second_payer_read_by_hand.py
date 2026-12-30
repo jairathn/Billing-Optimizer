@@ -1024,6 +1024,28 @@ def test_the_first_payers_corrected_claim_holds_no_refusal_of_the_second_payer(w
 
 
 # ============================================================ 30: an adjustment posted twice and taken back is no work on the share
+@pytest.mark.parametrize("marked,follow,want", [
+    # whose work it was, by the day the A/R first showed it: the refusal is no answer to Medicare's corrected claim (it read "work its
+    # answer"). The note is the work here: a biller wrote it after the refusal
+    ("before", None, ("waiting", "note_waiting")), ("after", None, ("waiting", "work_waiting")),
+    # and set a day to come back to it
+    ("before", D(2026, 8, 20), ("waiting", "ema_follow_up"))])
+def test_a_later_note_does_not_make_the_first_payers_mark_newer(w, marked, follow, want):
+    """29 Dec 2026: the A/R's one mark of the newest change (a note) stood for the day of the corrected claim beside it."""
+    first_payer(w, 8, payer=MED835, lines=PAID)
+    second_835(w, 1, "2026-05-20", [(S, "99213", 150, 0, [("CO", "16", 150)])], payer=SUP)
+    w.conn.execute("""INSERT INTO remarks (transaction_key, claim_key, line_key, level, qualifier, code)
+                      SELECT transaction_key, claim_key, line_key, 'line', 'HE', 'N258' FROM lines WHERE claim_status_code = '2'""")
+    w.conn.commit()
+    kk = dict(claim=F.claim_id(8), link=F.link_no(8), current=18, status="Payment Pending", svc=SVC, patient=2, primary=P["medicare"], secondary=SUP)
+    act = {"action": "Corrected claim"}
+    w.load(ema_medicare(8) + [late(D(2026, 4, 20))], [F.ar_row(aging=D(2026, 4, 20), **kk, **(act if marked == "before" else {}))])
+    w.load(ema_medicare(8) + [late(D(2026, 7, 6))], [F.ar_row(aging=D(2026, 7, 6), note="Left a message.", follow=follow, **kk, **act)])
+    w.run("2026-07-10")
+    f = one(w, "DENIED_MISSING_INFO")
+    assert (f["work_state"], f["state_rule"]) == want, (f["work_state"], f["state_rule"], f["state_basis"])
+
+
 def test_an_adjustment_that_leaves_the_whole_share_open_is_no_work_on_it(w):
     medicare_crossed(w, 8)
     w.load(ema_medicare(8) + [late(D(2026, 5, 20))])

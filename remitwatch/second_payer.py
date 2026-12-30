@@ -1372,11 +1372,13 @@ def refusal_facts(fx: dict) -> None:
     primary = False
     rows = []
     for a in fx.get("ar") or []:
-        seen = str(a.get("hist_worked_on") or "")[:10]
+        # (the A/R that first showed the action; a note written since moves the line's mark of the newest change, never that day)
+        seen = str(a.get("hist_action_on") or "")[:10]
         if S.action_kind(a.get("action")) in _FIRST_WORK and not str(a.get("coverage") or "").lower().startswith("secondary") \
                 and not (seen and on and seen > on):
             primary = True
-            a = dict(a, action=None, follow_up=None)
+            set_on = str(a.get("hist_worked_on") or "")[:10] if "follow_up" in str(a.get("hist_worked_how") or "").split(",") else ""
+            a = dict(a, action=None, **({} if on and set_on > on else {"follow_up": None}))
         rows.append(a)
     fx["ar"] = rows
     first_report = str((fx.get("ctx") or {}).get("first_prod") or "")[:10]

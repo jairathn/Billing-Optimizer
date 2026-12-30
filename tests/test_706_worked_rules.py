@@ -135,6 +135,53 @@ def test_a_a_new_claim_to_another_payer_pending_in_emas_ar_waits_on_that_payer(s
     assert "Testcare Health" in out["next_step"]["action"], out["next_step"]["action"]
 
 
+RAILROAD, INDIANA = "RAILROAD MEDICARE TEST", "INDIANA MEDICARE TEST"
+
+
+@pytest.mark.parametrize("why", ["another payer's claim", "returned"])
+@pytest.mark.parametrize("to, group", [(RAILROAD, "Railroad Medicare"), (INDIANA, "Medicare IN (WPS J8)")])
+def test_a_a_new_claim_to_another_medicare_contractor_waits_on_that_one(store, ledger, tmp_path, to, group, why):
+    """Medicare KY said that the claim was not its own, and the practice made the new one to the contractor whose it is. RemitWatch read all of
+    Medicare as one payer, so its page went on saying that no claim to it was on file and asked for the same claim again (29 Dec 2026)."""
+    denial(store, reason=("CO", "109" if why.startswith("another") else "16"))
+    if why == "returned":
+        store.conn.execute("UPDATE findings SET rarc='MA130', deadline_basis=? WHERE finding_id='F1'",
+                           ("Medicare returned the claim as unprocessable (MA130): a new claim goes within a year of the service",))
+        store.conn.commit()
+    ema(store, ledger, tmp_path, [new_claim(primary=to)])
+    x = st(store, d(50))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", after(d(45), wait_on(store, group))), \
+        (x["rule"], x["follow_up_on"], x["state_basis"])
+    assert group.split(" (")[0] in x["state_basis"] and x["work"]["payer_group"] == group, x["state_basis"]
+    # refused there too: that answer is the one to work
+    load(store, ledger, tmp_path, [later(posted=dd(60))], ar_rows=[new_claim(primary=to, status="Denied", aging=dd(60)), other_row(dd(60))])
+    y = st(store, d(61))
+    assert (y["work_state"], y["rule"]) == ("work_now", "new_claim_denied_in_ema"), (y["rule"], y["state_basis"])
+
+
+@pytest.mark.parametrize("to", [MEDICARE, P["medicare"]], ids=["the same contractor", "Medicare, with no contractor's name"])
+def test_a_control_a_new_claim_to_the_medicare_that_refused_it_is_no_claim_to_another_payer(store, ledger, tmp_path, to):
+    """EMA often writes only "Medicare": such a claim is the refused one sent again (rules 2.24). It waits for Medicare's answer as any claim
+    sent again to it does, back two weeks before the appeal's last day at the latest; never as a claim another payer owes an answer on."""
+    denial(store)
+    ema(store, ledger, tmp_path, [new_claim(primary=to)])
+    x = st(store, d(50))
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("EMA has a new claim for the visit to Medicare KY"), x["state_basis"]
+    near = after(d(146), -13)                 # the appeal's last day is day 146 (Medicare's 120 days from the remittance)
+    newer(store, ledger, tmp_path, near, new_claim(primary=to, aging=dt.date.fromisoformat(near)))
+    assert st(store, near)["work_state"] == "work_now"
+
+
+def test_a_control_where_the_remittance_names_no_contractor_a_claim_to_one_is_the_claim_sent_again(store, ledger, tmp_path):
+    """The remittance came from a Medicare no list knows by name: EMA's Medicare of Kentucky may be the very one, so nobody can call it another."""
+    denial(store, payer="MEDICARE TEST CONTRACTOR", group="Medicare (other)")
+    ema(store, ledger, tmp_path, [new_claim(primary="Medicare of Kentucky - J15")])
+    x = st(store, d(50))
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+    assert x["work"].get("kind") != "new_claim", x["work"]
+
+
 def test_a_the_follow_up_day_passed_with_nothing_from_that_payer_is_a_follow_up_with_it(store, ledger, tmp_path):
     """Nothing came from Testcare Health by the follow-up day: back on Work now, a follow-up with Testcare Health (never
     an appeal to Medicare), the new claim's A/R row its evidence."""
@@ -254,11 +301,10 @@ def plain_verdict(out: dict) -> None:
     plain(dict(out, next_step=dict(out["next_step"], headline="Stub.", why="", action="Stub.", steps=[])))
 
 
-@pytest.mark.parametrize("case", ["same_payer", "before_denial", "secondary", "paid", "denied", "first_claim", "other_service",
-                                  "zero"])
+@pytest.mark.parametrize("case", ["before_denial", "secondary", "paid", "denied", "first_claim", "other_service", "zero"])
 def test_a_controls_what_is_not_a_new_claim_pending_at_another_payer_keeps_its_state(store, ledger, tmp_path, case):
-    """Controls, each keeps the state it had (work now, as a denial nobody worked): the new claim to the payer that denied
-    it (EMA's own Medicare name); an A/R pulled before the denial; the new claim on the Secondary coverage (the second
+    """Controls, each keeps the state it had (work now, as a denial nobody worked): an A/R pulled before the denial; the new
+    claim on the Secondary coverage (the second
     payer's claim: P3's rule, for SECONDARY_NOT_BILLED items); the new claim Paid, or Denied from the start; the
     service on the denied claim itself (C001); another service; a $0 balance. A new claim to another payer made after
     the denial is a day of work whatever became of it (paid, denied, $0): only the wait is the rule's. The review of 7 Dec
@@ -266,7 +312,7 @@ def test_a_controls_what_is_not_a_new_claim_pending_at_another_payer_keeps_its_s
     the new claim's payer and its status on EMA's A/R; the others keep their words."""
     from remitwatch import story
     denial(store)
-    row = {"same_payer": new_claim(primary=P["medicare"]), "before_denial": new_claim(aging=dd(20)),
+    row = {"before_denial": new_claim(aging=dd(20)),
            "secondary": new_claim(coverage="Secondary", primary=P["medicare"], secondary=TCARE),
            "paid": new_claim(status="Resolved/Paid"), "denied": new_claim(status="Denied"), "first_claim": new_claim(sub=1),
            "other_service": new_claim(cpt="99212"), "zero": new_claim(balance=0.0)}[case]
@@ -290,27 +336,25 @@ def test_a_controls_what_is_not_a_new_claim_pending_at_another_payer_keeps_its_s
         assert "new claim" not in x["state_basis"] + out["verdict"]["sentence"], (case, x["state_basis"], out["verdict"]["sentence"])
 
 
-def test_a_control_a_coordination_denial_billed_again_to_the_same_company_keeps_its_state(store, ledger, tmp_path):
+def test_a_control_a_coordination_denial_billed_again_to_the_same_company_is_no_claim_to_another_payer(store, ledger, tmp_path):
     """Control: Blue Cross denied the service for coordination of benefits (CO-22) and the service went on a new claim
-    (C002) to Blue Cross itself as the primary payer, Payment Pending. That is no claim to another payer: the item keeps
-    the state it had (work now, as a denial nobody worked) and the new claim gives it no work day."""
+    (C002) to Blue Cross itself as the primary payer, Payment Pending. That is no claim to another payer: it is Blue Cross's own
+    claim sent again (rules 2.24), and it waits for Blue Cross's answer from the A/R that first showed it."""
     denial(store, reason=("CO", "22"), payer="BLUE CROSS TEST", group="Anthem / BCBS", kind="commercial")
     ema(store, ledger, tmp_path, [new_claim(primary=P["bcbs"])], primary=P["bcbs"])
     x = st(store, d(50))
-    assert (x["work_state"], x["rule"]) == ("work_now", "open"), (x["rule"], x["state_basis"])
-    assert x["work_days"] == [], x["work_days"]
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("EMA has a new claim for the visit to Anthem / BCBS") and x["work_days"] == [d(45)], (x["state_basis"], x["work_days"])
 
 
-@pytest.mark.parametrize("case", ["no_new_claim", "same_payer", "reason_names_no_other_payer"])
+@pytest.mark.parametrize("case", ["no_new_claim", "reason_names_no_other_payer"])
 def test_a_no_other_item_moves(store, ledger, tmp_path, case):
-    """An ordinary denial (Blue Cross, CO-197: no authorization) keeps its state with no new claim, with the service billed
-    again to Blue Cross itself (C002, Payment Pending), and with a new claim to another payer pending (its reason names no
-    other payer, so the new claim is not the denial's work)."""
+    """An ordinary denial (Blue Cross, CO-197: no authorization) keeps its state with no new claim, and with a new claim to
+    another payer pending (its reason names no other payer, so the new claim is not the denial's work)."""
     tk = remit(store, trace=F.check_no(1), paid_on=d(26), claims=[
         {"pcn": F.claim_id(1), "received": d(5), "lines": [ln("99213", 150, 0, [("CO", "197", 150)], lcn="1")]}])
     item(store, payment_date=d(26), line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, ema_link=F.link_no(1))
-    rows = {"no_new_claim": [], "same_payer": [new_claim(primary=P["bcbs"])],
-            "reason_names_no_other_payer": [new_claim()]}[case]
+    rows = {"no_new_claim": [], "reason_names_no_other_payer": [new_claim()]}[case]
     ema(store, ledger, tmp_path, *([rows] if rows else []), primary=P["bcbs"])
     x = st(store, d(50))
     assert (x["work_state"], x["rule"], x["state_basis"]) == BASE_ORDINARY, (case, x["rule"], x["state_basis"])
@@ -627,6 +671,57 @@ def test_k706_1_a_new_claim_wait_ends_two_weeks_before_the_last_day_of_the_payer
     assert (y["work_state"], y["rule"], y["follow_up_on"]) == ("work_now", "follow_up_due", due), (y["rule"], y["state_basis"])
     gone = st(store, "2026-12-01")      # (its rule counts the 180 days from the other payer's answer too: to Sep 24)
     assert (gone["work_state"], gone["closed_on"]) == ("expired", "2026-09-24"), (gone["closed_on"], gone["state_basis"])
+
+
+def test_k706_1_a_claim_made_after_its_payers_last_day_still_gets_its_usual_answer_time(store, ledger, tmp_path):
+    """The VA's network took the claim until Aug 29; EMA's A/R first showed one to it on Sep 8. That day no longer cuts the wait short: the answer
+    (paid by an exception, or refused as late) is what decides, and the payer that refused first can be asked for months more."""
+    denial(store, deadline=d(400))
+    ema(store, ledger, tmp_path, [new_claim(aging=dd(190), primary=P["va"])])
+    due = after(d(190), wait_on(store, "VA Community Care"))
+    x = st(store, after(d(190)))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", due), (x["follow_up_on"], x["state_basis"])
+
+
+@pytest.mark.parametrize("first, until", [(170, 177), (176, None), (180, None)])
+def test_k706_1_a_claim_made_near_its_payers_last_day_is_not_asked_about_the_next_day(store, ledger, tmp_path, first, until):
+    """The VA's network takes a claim until day 180. One first seen on EMA's A/R ten days before is asked about a week later, while it can still
+    be sent again; one seen later went in time all the same, so it gets the payer's usual time (29 Dec 2026)."""
+    denial(store)
+    ema(store, ledger, tmp_path, [new_claim(aging=dd(first), primary=P["va"])])
+    due = d(until) if until else after(d(first), wait_on(store, "VA Community Care"))
+    x = st(store, after(d(first)))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", due), (x["follow_up_on"], x["state_basis"])
+
+
+def test_k706_1_a_claim_made_after_its_payers_last_day_is_looked_at_before_the_refusals_own_last_day(store, ledger, tmp_path):
+    """The VA's network took a claim until day 180, and this one was first seen on day 185: it may come back as late. The refusal itself can be
+    disputed until day 210, so the item is back two weeks before that, not a whole answer time later."""
+    denial(store, deadline=d(210))
+    ema(store, ledger, tmp_path, [new_claim(aging=dd(185), primary=P["va"])])
+    x = st(store, d(186))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "new_claim_pending_in_ema", d(196)), (x["follow_up_on"], x["state_basis"])
+
+
+def test_k706_1_a_claim_of_unknown_age_near_its_payers_last_day_is_asked_about_at_once(store, ledger, tmp_path):
+    """The same claim, already on the first A/R on file: nobody knows how long it has been out, so it gets no week of its own."""
+    denial(store)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), primary=P["medicare"]), later(posted=dd(170))],
+         ar_rows=[new_claim(aging=dd(170), primary=P["va"]), other_row(dd(170))])
+    x = st(store, d(171))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("work_now", "follow_up_due", d(170)), (x["follow_up_on"], x["state_basis"])
+
+
+def test_k706_1_a_call_made_after_the_takebacks_last_day_waits_its_usual_time(store, ledger, tmp_path):
+    """Kentucky Medicaid's 30 days to dispute the takeback ended on May 20. The biller called on May 22: no wait can cost that window any more, so
+    the call gets the usual time for an answer."""
+    end = payer_takeback(store, payer=KY_MEDICAID[0], group=KY_MEDICAID[1], kind=KY_MEDICAID[2], cfi="MC")
+    assert end == "2026-05-20", end
+    aging = dt.date(2026, 5, 25)
+    payer_tb_ema(store, ledger, tmp_path, KY_MEDICAID[3], line_row(note=f"{CALLED} 5/22/26", aging=aging, primary=KY_MEDICAID[3]), aging)
+    usual = after("2026-05-22", states.response_days(store.conn, KY_MEDICAID[1], "call"))
+    x = st(store, "2026-05-26")
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "takeback_call_pending", usual), (x["rule"], x["follow_up_on"], x["state_basis"])
 
 
 def test_a_claim_on_emas_ar_names_the_right_plan_and_is_asked_about_before_another_goes(store, ledger, tmp_path):

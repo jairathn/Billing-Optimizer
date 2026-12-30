@@ -398,6 +398,17 @@ remitwatch/silence.py). To do: load EMA's newest A/R and Production reports. The
 back on the list. If they stay after that, the reports loaded do not cover those visits: the Production report has to
 cover their dates of service, or every posting since the last one (docs/OPERATIONS.md, "When nothing came back").
 
+**The banner says EMA's A/R does not list the claims of so many items.** Every weekly report is fresh, but work done in EMA on
+those claims shows only on an export of Production by Service Date, and the newest one is more than five weeks old (or none
+covers the visits). To do: pull Production by Service Date for the years the banner names, one file for each year, and load
+the files together. The line goes away with the next analysis (docs/OPERATIONS.md, "When nothing came back").
+
+**A claim that was worked in EMA is still on the list.** Look at what the reports on file can show. "The story" in
+the item names every claim action, note and claim sent again they hold, with its day. If the work is not there: a claim on
+the A/R shows its action on the next A/R; a claim EMA has closed shows it only on an export of Production by Service Date; a
+claim sent again whose status never left Payment Pending shows only in the claim file (837); a call with no claim action and
+no note shows nowhere. Use Log what happened in the item to record it at once.
+
 **A claim nobody answered left the list, and no remittance came.** EMA closed the visit after the claim went to its second payer. The
 item's state rule says how: `staff_writeoff` (a person wrote the visit off, on the owner's list of staff write-offs) or
 `second_closed_in_ema` (a contractual posting left nothing open). Its proof row names the day. If the claim is to be chased after

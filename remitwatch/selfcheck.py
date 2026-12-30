@@ -4196,6 +4196,10 @@ def blindness(conn: sqlite3.Connection, *, today: Any = None, save: bool = True)
             if off.get("text"):
                 sources.append({"source": "held", "since": min(str(x[2])[:10] for x in stale), "days": max(x[3] for x in stale),
                                 "cents": off["cents"], "items": off["items"], "about": False, "text": off["text"]})
+        if fr and "production" not in {x[0] for x in stale}:        # every weekly report looks fresh, and one kind of work shows on none of them
+            unseen = silence.out_of_sight(conn, t)
+            if unseen:
+                sources.append(dict(unseen, source="service_date", days=_days(unseen["since"], t) if unseen["since"] else None, about=False))
     # the dollars the site cannot check: the charges with no payer answer, plus the items to work once (both EMA reports
     # being old concerns the same items), plus the items held off the list until newer reports are loaded
     cents = sum(int(x["cents"] or 0) for x in sources if x["source"] in ("835", "held")) + \

@@ -131,7 +131,13 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store
 
-DETECT_RULES = "2.23"           # 2.23: an item listed only because nothing came back is work once EMA's reports run to the day its answer was
+DETECT_RULES = "2.24"           # 2.24: a claim worked close to its last day gets a week, or its payer's usual time, before it comes back;
+                                #      a call never closes a request that went in time; a new claim to another Medicare contractor is
+                                #      one to another payer, waited for and asked about there; a claim whose status in EMA's reports goes
+                                #      back to Payment Pending was sent again; a rejected, unsent or given-up claim that goes out (a new
+                                #      number, another insurer and a second payer's claim too) waits for its answer as one item; a claim
+                                #      action on the A/R is dated by the first A/R that showed it.
+                                # 2.23: an item listed only because nothing came back is work once EMA's reports run to the day its answer was
                                 #      due; until then it cannot be checked (remitwatch.silence). The run keeps the first line of each open
                                 #      item's own page (page_step), which every list says. A refused procedure is worth what its place in
                                 #      the day leaves it, and a line taken back what the payer had paid. A takeback says the payer's own
@@ -320,6 +326,9 @@ SENT_AGAIN = "the day after the bill's previous submission or answer (EMA has no
 # sent that EMA's weekly exports do not list is chased on its own (run_837_open_claims, T-I2), under its own id signal so
 # its item never collides with the exports' one for the same claim.
 SENT_837 = "the day its 837 claim file was sent"
+SENT_SEEN = "the first of EMA's reports that shows it out"
+# what gives the day of a claim sent again (its evidence's 'resent': 'by'), for the words on its page (states.sent_again)
+SENT_BY = {SENT_837: "837", SENT_SUBMITTED: "ema", SENT_BILLED: "bill", SENT_AGAIN: "after"}
 OPEN_837_ID = "837_OPEN_CLAIM"
 # how long after a claim went out EMA's reports must reach before 'EMA holds nothing for it' is said of it: a charge is
 # posted within days of the visit, and a claim is made from it
@@ -1789,6 +1798,14 @@ def _another_payer(a: str | None, b: str | None) -> bool:
     """Whether two payer groups are surely two payers: never where one is not known, nor for two names of Medicare."""
     from .ema_checks import _same_payer
     return bool(a) and bool(b) and not _same_payer(a, b) and not ("medicare" in a.lower() and "medicare" in b.lower())
+
+
+def _another_insurer(group: str | None, name: str | None, f: dict) -> bool:
+    """Whether a claim sent since went to another insurer than the item's own: another group, or another company under one shared label (the
+    companies that run employers' own plans, the Medicare supplements)."""
+    from . import ema_checks as ec, settled
+    return settled._not_the_denier(group, f) or (group == f.get("payer_group") and group in MANY_PAYER_GROUPS and bool(name)
+                                                 and not ec._same_835_payer((None, name), (None, f.get("payer_name"))))
 
 
 def _last_word_on(signal: str | None, ev: dict, claim: dict, other: bool = False) -> str:
@@ -14541,7 +14558,7 @@ class Detector:
                 # guard JLM (C15): waiting only for a payer's paper checks: its item, listed before, leaves by that rule
                 stakes.paper_wait(self, pcn, grp, sent, days[0] if days else None, due, through or newest,
                                   sum(x[2] or 0 for x in items))
-                self._waiting_claim({"pcn": pcn, "k": k, "b": b, "items": items, "sent": sent, "grp": grp, "kind": kind,
+                self._waiting_claim({"pcn": pcn, "k": k, "b": b, "items": items, "sent": sent, "basis": basis, "grp": grp, "kind": kind,
                                      "ema_payer": ema_payer, "s837": r8, "token_lines": [(x[0], x[1], x[2]) for x in tokens],
                                      "first_sent": ((r8 or [None, None])[1] or str(k.get("sent") or "")[:10]
                                                     or str(k.get("created") or "")[:10] or None),
@@ -16072,7 +16089,7 @@ class Detector:
 
     def _open_claim_dates(self, grp: str | None, kind: str | None, ema_payer: str | None, payer_id: str | None, dos: str, sent: str,
                           due: str | None, basis: str, rejected: bool, unsent: bool, visit_first: tuple | None = None,
-                          pcn: str | None = None) -> dict:
+                          pcn: str | None = None, earliest: str | None = None) -> dict:
         """The date a never-answered claim's item is due by, and why ({'timely', 'deadline', 'basis', 'legal', 'first'}):
         sent on time, past the first-filing date the payer still owes a claim it has, and most take proof of timely filing
         for one they have no record of (Medicare's year from the date of service is firm). Its date runs the payer's appeal
@@ -16081,7 +16098,9 @@ class Detector:
         payer's limit is not known, only a claim sent within the shortest common limit was surely on time. visit_first:
         (day, claim id) of the visit's first send to this payer on an older bill a newer bill now carries (the one-visit
         rule), or of this claim's (pcn) own first send to it before it went out again: sent on time there, the visit keeps
-        its timely filing, and the basis names that send (fx-837-r1-2; a send to another payer proves nothing to this one)."""
+        its timely filing, and the basis names that send (fx-837-r1-2; a send to another payer proves nothing to this one).
+        earliest: where only two of EMA's reports show that the claim went out (`sent`: the day of the one that shows it), the first
+        day it can have gone. With the limit between those days it may have been in time, and nothing here says that it was lost."""
         rule = filing_rule(grp, kind, payer_name=ema_payer, payer_id=payer_id)
         file_by = window_end(dos, rule)
         file_legal = legal_deadline(dos, rule)      # the payer's own last day where later (Medicare's next workday)
@@ -16091,9 +16110,10 @@ class Detector:
         timely = bool(not rejected and not unsent and kind != "medicare" and file_by and basis != SENT_DOS and sent <= on_time_by)
         prior = (visit_first if (not timely and visit_first and visit_first[0] and not unsent and kind != "medicare" and file_by
                                  and visit_first[0] <= on_time_by and visit_first[0] < (sent or "9999")) else None)
+        maybe = bool(earliest and not timely and kind != "medicare" and file_by and earliest <= on_time_by)
         limit = rule["label"] + ("" if rule["verified"] else ", not confirmed against the payer's current manual")
         legal = file_legal
-        if timely or prior:
+        if timely or prior or maybe:
             ap = appeal_rule(grp, kind, payer_name=ema_payer, payer_id=payer_id)
             start = max(file_by, due or file_by)
             deadline = window_end(start, ap)
@@ -16111,6 +16131,12 @@ class Detector:
                           f"the clearinghouse's acceptance report for the {prior[0]} send, or EMA's submission date. The date shown "
                           f"runs the payer's appeal window past that limit ({ap['label']}), not confirmed for a claim the payer "
                           "never answered")
+            elif maybe:
+                when = f"on time if that was by {file_by}, the first-filing limit" if not early_by else f"on time for certain if that was by {early_by}"
+                dbasis = (f"It went out between {earliest} and {sent} (EMA's reports give no day): {when} ({limit}). The clearinghouse's acceptance "
+                          "report shows the day, and most payers take it as proof of timely filing. "
+                          f"The date shown runs the payer's appeal window past that limit ({ap['label']}), not confirmed for a claim the payer "
+                          "never answered")
             else:
                 dbasis = (f"Sent on time ({sent}). If the payer has no record of it, send it again {by}, the first-filing "
                           f"limit ({limit}); after that, most payers take proof of timely filing (EMA's submission date, or the "
@@ -16126,7 +16152,7 @@ class Detector:
                 dbasis = (f"If the payer has no record of the claim, send it again by {early_by} where you can; it must reach the payer "
                           f"by this date at the latest: {limit}" if early_by else
                           f"If the payer has no record of the claim, it must reach the payer by this date: {limit}")
-        on_time = timely or bool(prior)
+        on_time = timely or bool(prior) or maybe
         return {"timely": on_time, "deadline": deadline, "basis": dbasis, "legal": legal,
                 "first": early_by or (file_by if on_time else deadline), "prior": prior,
                 # a claim sent on time is dated past its first-filing limit: that limit, and the shorter common limit where the
@@ -16497,7 +16523,7 @@ class Detector:
                 # Its EMA claim is looked up all the same (run_ema_report_claims): the report checks leave it to this pass
                 self._note_waiting(pcn, grp, sent, due, sum(x[2] or 0 for x in items))
                 self._waiting_claim({"pcn": pcn, "k": {"payer_ids": Counter({r[4]: 1}) if r[4] else Counter(), "member": r[8]},
-                                     "b": b, "items": items, "sent": sent, "grp": grp, "kind": kind, "ema_payer": r[5] or grp,
+                                     "b": b, "items": items, "sent": sent, "basis": SENT_837, "grp": grp, "kind": kind, "ema_payer": r[5] or grp,
                                      "s837": r, "match_group": self._ema_group(r[5]), "first_sent": r[1] or sent})
                 continue
             billed = sum(x[2] or 0 for x in items)
@@ -19915,6 +19941,8 @@ class Detector:
                     continue
                 elif cls == "rejected" and not cd["rejected"]:
                     cd = dict(cd, rejected=True, status=st.get("status") or cd["status"])
+                elif cls == "pending" and cd["rejected"]:
+                    cd = dict(cd, rejected=False, status=st.get("status") or cd["status"])      # out since (its wait: _out_in_ema)
                 elif cls == "gave_up":
                     cd = dict(cd, gave_up=True, status=st.get("status") or cd["status"])
             cd = dict(cd, ema_bridge=a.get("bridge"), ema_link=a.get("link"), ema_twins=a.get("twins"), ema_bare_zero=a.get("bare_zero"),
@@ -21076,13 +21104,15 @@ class Detector:
         until that answer is due, with the send as its proof; when that day passes without one, the claim's own item takes
         it over. The send is the claim's own (its claim id, or another submission of its bill, or its EMA claim's), dated
         after the item's own send and after the day EMA last called it rejected or unsent; or the visit's under another
-        claim number (_sent_since)."""
+        claim number (_sent_since). Where no claim file shows one, EMA's own reports may (_out_in_ema): the item waits all the
+        same, whether an earlier run listed it or this one is the first to."""
         waiting, cds = self.__dict__.get("_waiting") or {}, self.__dict__.get("_waiting_cds") or {}
         cols = [r[1] for r in self.conn.execute("PRAGMA table_info(findings)")]
         rows = {r[cols.index("finding_id")]: dict(zip(cols, r)) for r in self.conn.execute(
             """SELECT * FROM findings WHERE signal IN ('NO_ANSWER','NOT_SENT','REJECTED_PRE_PAYER') AND line_key IS NULL
                AND COALESCE(stale,0)=0 AND status IN ('open','in_progress','appealed')""")}
-        if not rows:
+        now = {fid: f for fid, f in self.findings.items() if f.get("signal") in EMA_CLAIM_SIGNALS and not f.get("line_key")}
+        if not rows and not now:
             return
         from . import runlog
 
@@ -21121,21 +21151,32 @@ class Detector:
             elif fid not in self.findings and w in (self.__dict__.get("_answered_new") or ()):
                 self.ema_counts["sent_again_answered"] += 1         # no check lists it any more, and the visit's newer claim is answered
                 self._retire(fid, "sent_again_answered")
+        asked = {fid: f for fid, f in ({fid: r for fid, r in rows.items() if fid not in self.retired and fid not in carried} | now).items() if fid not in found}
+        went = self._ema_step("went_out_in_ema", self._went_out_in_ema, asked) or {}
+        carried |= self._ema_step("new_claim_in_ema", self._under_the_new_claim, asked, went) or set()
+        # (an older item whose claim this run lists under an id of its own, from the claim file of that send, goes to that one: Detector.save)
+        own = {f.get("patient_control_number") for f in now.values()} - {None, ""}
+        in_ema = self._ema_step("out_in_ema", self._out_in_ema, {fid: (f, ev_of(f), ev_of(rows.get(fid) or {}).get("resent")) for fid, f in asked.items()
+                                                                if fid in went and fid not in carried
+                                                                and (fid in self.findings or f.get("patient_control_number") not in own)}, went) or {}
+        for fid, g in in_ema.items():
+            f, kept = self.findings.get(fid), fid not in self.findings
+            if f is None:
+                f = self.findings[fid] = dict({k: v for k, v in rows[fid].items() if k != "stale"}, auto_status=None, auto_notes=None, run_id=self.run_id)
+            self._as_out_in_ema(f, ev_of(f), g, kept)
+            self.ema_counts["out_in_ema_waits" if g["waits"] else "out_in_ema_unanswered"] += 1
         for fid, r in rows.items():
+            if fid in in_ema:
+                continue
             got = found.get(fid)
             if got and (waiting.get(got[0]) or [None] * 4)[3]:
                 w, same = got
-                f = self.findings.get(fid)
+                f, kept = self.findings.get(fid), fid not in self.findings
                 if f is None:
                     f = self.findings[fid] = dict({k: v for k, v in r.items() if k != "stale"}, auto_status=None, auto_notes=None, run_id=self.run_id)
-                ev = ev_of(f)
-                ev["resent"] = {"on": str(cds[w]["sent"])[:10], "due": str(waiting[w][3])[:10], "claim": w, "same_claim": same,
-                                "payer": cds[w].get("ema_payer") if cds[w].get("grp") in MANY_PAYER_GROUPS else cds[w].get("grp")}
-                if ev["resent"]["due"] < str(self.today)[:10]:
-                    ev["resent"]["feed_behind"] = True      # (its day has passed, and the payer's remittances on file stop before it)
-                f["evidence"] = json.dumps(ev, default=str)
-                if f.get("signal") != "NO_ANSWER":
-                    f["hint"] = None                        # it is out: nothing in EMA is left to send or fix while it waits
+                self._as_sent_again(f, ev_of(f), cds[w], {
+                    "on": str(cds[w]["sent"])[:10], "due": str(waiting[w][3])[:10], "claim": w, "same_claim": same, "by": SENT_BY.get(cds[w].get("basis")),
+                    "payer": cds[w].get("ema_payer") if cds[w].get("grp") in MANY_PAYER_GROUPS else cds[w].get("grp")}, kept)
                 self.ema_counts["sent_again_waits"] += 1
                 continue
             before = ev_of(r).get("resent")
@@ -21143,6 +21184,154 @@ class Detector:
                 continue
             # it waited for a claim that waits no more: that claim's item carries it, or its payer has answered it
             self._after_the_wait(fid, r, str(before["claim"]))
+
+    def _as_sent_again(self, f: dict, ev: dict, cd: dict, g: dict, kept: bool) -> None:
+        """Makes an item of a claim that its claim file, or a day of EMA's own, shows sent again (`cd`: the claim as its pass holds it; `g`: the
+        evidence's 'resent') one that waits for that send's answer: its title names the send, and where it never reached its payer before,
+        nothing is left in EMA to fix or to release and it is dated as every claim sent is. One whose new claim went to another insurer is
+        that insurer's. `kept`: no check of this run lists it, so its dates are worked out here every time (the day it can be sent again by
+        gives way to the proof of its first send)."""
+        if g["due"] < str(self.today)[:10]:
+            g["feed_behind"] = True             # (its day has passed, and the payer's remittances on file stop before it)
+        old, never = ev.get("resent"), f.get("signal") != "NO_ANSWER"
+        old = old if isinstance(old, dict) and old.get("claim") == g["claim"] else {}
+        if never or ev.get("never_reached") or old.get("unreached"):
+            g["unreached"] = True               # (the send before this one never reached its payer: it proves nothing to it)
+        was = (ev.get("ema_status"), ev.get("status_as_of")) if never or ev.get("never_reached") else (old.get("was"), old.get("after"))
+        if all(was) and str(was[1])[:10] <= g["on"]:
+            g.update(was=was[0], after=str(was[1])[:10])            # what EMA called it before that send
+        codes_ = ", ".join(ev.get("codes") or []) or f.get("procedure_code") or ""
+        f["title"] = (f"Sent again after {_add_days(g['on'], -1)}" if g["by"] == "after" else f"Sent again {g['on']}") + f", no answer from {g['payer']} yet: {codes_}"
+        away, ids = _another_insurer(cd.get("grp"), cd.get("ema_payer"), f), (cd.get("k") or {}).get("payer_ids") or {}
+        if never or away:
+            f.update(payer_group=cd.get("grp"), payer_kind=cd.get("kind"), payer_name=cd.get("ema_payer") or f.get("payer_name"))
+        if f.get("service_date") and (never or away or kept):
+            pcn, sent = f.get("patient_control_number"), str(ev.get("sent") or "")[:10]
+            first = (sent, pcn) if sent and pcn and not (away or g.get("unreached")) else None      # (its first send may show it was on time)
+            d = self._open_claim_dates(f.get("payer_group"), f.get("payer_kind"), f.get("payer_name"), max(ids, key=ids.get) if ids else None,
+                                       f["service_date"], g["on"], g["due"], cd.get("basis") or SENT_837, False, False, first, pcn)
+            f.update(appeal_deadline=d["deadline"], deadline_basis=d["basis"], legal_deadline=d["legal"])
+            _file_by_into(ev, d)
+        if never:
+            ev = {k: v for k, v in ev.items() if k not in ("not_sent", "never_reached", "ema_status", "status_class", "status_source", "status_as_of")}
+            f.update(signal="NO_ANSWER", actionable="review", hint=None)
+        f["evidence"] = json.dumps(dict(ev, resent=g), default=str)
+
+    def _went_out_in_ema(self, items: dict[str, dict]) -> dict[str, dict]:
+        """What EMA's reports say of these items' claims going out since (ema_checks.went_out): {finding id: its entry}."""
+        from . import ema_checks as ec
+        key_of = {fid: (f.get("patient_control_number") or None, f.get("ema_link")) for fid, f in items.items()}
+        went = ec.went_out(self.conn, key_of.values()) if self.ema_on else {}
+        return {fid: went[k] for fid, k in key_of.items() if k in went}
+
+    def _under_the_new_claim(self, items: dict[str, dict], went: dict[str, dict]) -> set[str]:
+        """An item about a claim the practice made anew in EMA (went: its 'claim') goes to the item this run lists under the new number, with
+        what people recorded on it: one visit, one item. The ids that left so. Where no item of this run has that number, the older one stays
+        and says so itself (_as_out_in_ema)."""
+        by_claim = {f.get("patient_control_number"): fid for fid, f in items.items() if fid in self.findings and f.get("patient_control_number")}
+        gone = set()
+        for fid, g in went.items():
+            into, f = by_claim.get(g.get("claim")), items[fid]
+            if not g.get("claim") or not into or into == fid:
+                continue
+            pcn, link = f.get("patient_control_number"), f.get("ema_link")
+            for key in (("EMA_OPEN_CLAIM", pcn), (OPEN_837_ID, pcn), ("EMA_OPEN_CLAIM", f"link:{link}")):
+                if _fid(*key) == fid:
+                    self.__dict__.setdefault("_heirs", {}).setdefault(into, []).append(key)
+            self._fold_into(into, fid, "sent_again", f"The practice billed this visit again as claim {g['claim']}: only that claim is chased",
+                            signal=f.get("signal") or "NO_ANSWER", gone_item=f)
+            self.findings.pop(fid, None)
+            gone.add(fid)
+        self.ema_counts["under_the_new_claim_in_ema"] += len(gone)
+        return gone
+
+    def _out_in_ema(self, items: dict[str, tuple], went: dict[str, dict]) -> dict[str, dict]:
+        """The claims among these ({finding id: (the item, its evidence, the send an earlier run saw)}; went: _went_out_in_ema) that went out to
+        their payer after the last send on file and after the day EMA called them rejected or unsent, with nothing from the payer since:
+        {finding id: the evidence's 'resent', with 'waits': whether its answer is still to come}. The answer is due as after a send the
+        claim files show, counted from the first report that shows the claim out; a day the files on hand do not reach is waited for
+        (feed_behind), and an item no check of this run lists waits until one would. 'unreached': the send before it never reached its payer.
+        (29 Dec 2026: a rejected claim a biller fixed and sent again was back on Work now the next day, as one its payer had not answered for
+        two months; the claim files that show the send can come weeks after EMA's reports.)"""
+        from . import ema_checks as ec
+        from .ema_reports import status_class
+        keep = {fid: went[fid] for fid in items if fid in went}
+        if not keep:
+            return {}
+        key_of = {fid: (items[fid][0].get("patient_control_number") or None, items[fid][0].get("ema_link")) for fid in keep}
+        heard: dict[str, str] = {}          # each item: the newest day its payer said anything of the claim, on a remittance or in EMA
+        for fid in keep:
+            pcn, link = key_of[fid]
+            days = [str(x)[:10] for (x,) in self.conn.execute(
+                "SELECT MAX(posted) FROM ema_line_payments WHERE link = ? UNION ALL SELECT MAX(last_posted) FROM ema_line_reasons WHERE link = ?", (link, link)) if x]
+            b = bill_of(pcn) if pcn else None
+            days += [str(x)[:10] for (x,) in self.conn.execute(
+                """SELECT MAX(t.payment_date) FROM claims cl JOIN transactions t ON t.transaction_key = cl.transaction_key
+                   WHERE cl.patient_control_number >= ? AND cl.patient_control_number < ? AND COALESCE(t.superseded,0)=0""", (b, b + "~")) if x] if b else []
+            heard[fid] = max(days, default="")
+        newest, today, out = feed_date(self.conn) or "", str(self.today)[:10], {}
+        groups = ec._turnaround(self.conn).get("groups") or {}
+        charged = ec._first_charges(self.conn, (key_of[fid][1] for fid in keep if fid not in self.findings))
+        for fid, g in keep.items():
+            f, ev, was = items[fid]
+            was = was if isinstance(was, dict) else {}
+            on, sent, claim = g["on"], str(ev.get("sent") or "")[:10], g.get("claim") or key_of[fid][0]
+            if was.get("ema") and str(was.get("after") or "") == g["after"] and str(was.get("on") or on)[:10] < on:
+                # (the day the first of these reports gave it, and what that report said: the wait does not start over)
+                on = str(was["on"])[:10]
+                g = dict(g, source=was["ema"], now=was.get("now") or g["now"])
+            # (a send of that report's own day may have come before it or after it: the claim is out now either way)
+            if on <= _last_word_on(f.get("signal"), ev, f) or sent > g["after"] or heard[fid] >= g["after"]:
+                continue
+            # (the new claim may have gone to another insurer: that one is waited for, by its own usual time)
+            away = bool(g.get("group")) and _another_insurer(g["group"], g.get("payer"), f)
+            grp, name = (g["group"], g.get("payer")) if away else (f.get("payer_group"), f.get("payer_name"))
+            due = max(_add_days(on, NO_ANSWER_DAYS), _add_days(f.get("service_date"), self._turnaround_days(grp)) or "")
+            if fid not in self.findings and not away:
+                due = max(due, str(ev.get("answer_due") or "")[:10] or ec.g8_due(groups, grp, charged.get(key_of[fid][1]))[1] or "")
+            behind = due < today
+            over = behind and (self._answers_through(grp, newest) >= due or bool(self._ema_ran_to([f.get("service_date")], due)))
+            if over and fid not in self.findings and not self._pending_on_the_ar(*key_of[fid]):
+                continue                # (no check lists it any more: the self-check says why it leaves, or keeps it)
+            unreached = (f.get("signal") != "NO_ANSWER" or ev.get("never_reached") or status_class(g["was"] or g.get("older")) in ("rejected", "not_sent")
+                         or was.get("unreached") and was.get("claim") == claim)
+            out[fid] = {"on": on, "due": due, "claim": claim, "same_claim": not g.get("claim"),
+                        "payer": name if grp in MANY_PAYER_GROUPS else grp, **({"to": [grp, g.get("kind"), name]} if away else {}),
+                        "ema": g["source"], "was": g["was"], "now": g["now"], "after": g["after"], "waits": not over,
+                        **({"before": g["before"]} if g.get("before") else {}), **({"unreached": True} if unreached else {}),
+                        **({"feed_behind": True} if behind and not over else {})}
+        return out
+
+    def _pending_on_the_ar(self, pcn: str | None, link: int | None) -> bool:
+        """Whether the A/R on file still lists the claim as one its payer has not answered, with a balance: money nobody closed, so its item
+        stays, though no other check knows the claim (Production's check reads only the visits that report covers)."""
+        return bool(self.conn.execute("""SELECT 1 FROM ema_ar WHERE (claim_id = ? OR (? IS NULL AND link = ?)) AND status_class = 'pending'
+                                         AND lower(party) LIKE 'insur%' AND COALESCE(balance_cents, 0) > 0 LIMIT 1""", (pcn, pcn, link)).fetchone())
+
+    def _as_out_in_ema(self, f: dict, ev: dict, g: dict, kept: bool = False) -> None:
+        """Makes an item of a claim EMA's reports show out with its payer (_out_in_ema) one that waits for an answer, or never got one:
+        nothing is left in EMA to fix or to release, whatever the last run listed it for, and its title counts from that send. `kept`: no
+        check of this run lists it, so its dates are worked out here every time. EMA's reports give no day for the send, only the two days
+        it lies between; one before it that never reached the payer proves nothing to it."""
+        codes_ = ", ".join(ev.get("codes") or []) or f.get("procedure_code") or ""
+        how = "Out of EMA's batch" if "batch" in str(g["was"] or "").lower() else "Sent again" + ("" if g["same_claim"] else " as a new claim")
+        since = (date.fromisoformat(str(self.today)[:10]) - date.fromisoformat(g["on"])).days
+        f["title"] = (f"{how} by {g['on']} (EMA's report), no answer from {g['payer']} " + ("yet" if g["waits"] else f"in {since} days") + f": {codes_}")
+        if f.get("service_date") and (g.get("to") or kept or g.get("unreached")):
+            # it went out, by that day at the latest: dated as every claim sent is, and where the new claim went to another insurer (`to`) that
+            # one is asked, by its own filing limit
+            grp, kind, name = g.get("to") or (f.get("payer_group"), f.get("payer_kind"), f.get("payer_name"))
+            pcn, sent = f.get("patient_control_number"), str(ev.get("sent") or "")[:10]
+            first = (sent, pcn) if sent and pcn and not (g.get("to") or g.get("unreached")) else None       # (its first send may show it was on time)
+            d = self._open_claim_dates(grp, kind, name, None, f["service_date"], g["on"], g["due"], SENT_SEEN, False, False, first, pcn,
+                                       _add_days(g.get("before") or g["after"], 1))
+            f.update(payer_group=grp, payer_kind=kind, payer_name=name, appeal_deadline=d["deadline"], deadline_basis=d["basis"], legal_deadline=d["legal"])
+            _file_by_into(ev, d)
+        if f.get("signal") != "NO_ANSWER":
+            ev = {k: v for k, v in ev.items() if k not in ("not_sent", "never_reached")}
+            ev.update(ema_status=g["now"], status_class="pending", status_source=g["ema"], status_as_of=g["on"])
+            f.update(signal="NO_ANSWER", actionable="review", hint=None)
+        f["evidence"] = json.dumps(dict(ev, resent=g), default=str)
 
     def _after_the_wait(self, fid: str, r: dict, claim: str) -> None:
         """Where an item goes once the claim sent since (_sent_again_waits) has stopped waiting: to that claim's own item when

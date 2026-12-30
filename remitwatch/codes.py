@@ -538,10 +538,16 @@ PAYER_RULES: list[tuple[str, str, str]] = [
 ]
 
 
+_GROUP_KINDS = {group: kind for _pattern, group, kind in PAYER_RULES}
+
+
 def normalize_payer(name: str | None) -> tuple[str, str]:
-    """Return (payer_group, kind) for an 835 payer name."""
+    """Return (payer_group, kind) for an 835 payer name. A group's own name is that group: read by the rules for payers' names, one
+    Medicare contractor's group came out as "Medicare (other)", and so did the Medicare supplements' (29 Dec 2026)."""
     if not name:
         return ("Unknown", "other")
+    if name in _GROUP_KINDS:
+        return name, _GROUP_KINDS[name]
     u = name.upper()
     for pattern, group, kind in PAYER_RULES:
         if re.search(pattern, u):

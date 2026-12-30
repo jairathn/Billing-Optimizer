@@ -594,6 +594,10 @@ def test_the_checklist_says_what_each_export_is_and_whether_it_is_overdue(site):
     assert all(c["why"] for e in j["exports"] for c in e["columns"])
     assert rows["production"]["columns_note"] == "All 39 columns." and rows["ar"]["columns_note"] == "All 22 columns."
     assert "Posted Date: the last five weeks, through yesterday." in rows["production"]["filters"]
+    # ... and by posted date alone a claim worked in EMA with nothing new posted is on no file: once a month by service date (Dec 30, 2026)
+    monthly = [f for f in rows["production"]["filters"] if "by Service Date" in f]
+    assert len(monthly) == 1 and "Once a month" in monthly[0] and "this year and last year, one file for each whole year" in monthly[0], monthly
+    assert "nothing new posted" in monthly[0] and "first Monday of each month" in rows["production"]["cadence"]
     # EMA's menus are never described: the practice writes its own steps in the box
     words = json.dumps(j["exports"])
     assert not re.search(r"(?i)\bmenu\b|\bclick\b| > |→", words)

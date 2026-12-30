@@ -544,7 +544,7 @@ def describe(a: dict) -> str | None:
         return None
     from .states import NOTE_MARKS, WORK_WORDS, day
     when = a.get("note_date")
-    first = a.get("hist_first_seen") or a.get("as_of")
+    first = a.get("hist_note_changed") or a.get("hist_first_seen") or a.get("as_of")
     lead = f"Note of {day(when)}" if when else (f"Note first on the A/R of {day(first)}" if first else "Note")
     if a.get("note_by") == "ai" and a.get("note_said"):
         said = str(a["note_said"]).rstrip()

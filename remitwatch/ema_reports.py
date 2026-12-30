@@ -1156,6 +1156,8 @@ def register_functions(conn: sqlite3.Connection, salt: bytes | None = None, *, c
     codes.register_member_core(conn)
     conn.create_function("rw_status_class", 1, lambda s: status_class(s), deterministic=True)
     conn.create_function("rw_status_class", 2, lambda s, a: status_class(s, None if a is None else bool(a)), deterministic=True)
+    conn.create_function("rw_sent_again", 2, lambda was, now: int(sent_again(was, now)), deterministic=True)
+    conn.create_function("rw_left_batch", 2, lambda was, now: int(left_batch(was, now)), deterministic=True)
     conn.create_function("rw_bill", 1, bill_of_claim, deterministic=True)
     conn.create_function("rw_payer_group", 1, lambda n: holder[0](n)[0])
     conn.create_function("rw_payer_kind", 1, lambda n: holder[0](n)[1])
@@ -1222,6 +1224,25 @@ def status_class(status: str | None, has_answer: bool | None = None) -> str:
     if cls == "settled" and has_answer is False:
         return "gave_up"
     return cls
+
+
+# a claim that is out with its payer, or on its way there
+CLAIM_OUT = frozenset({"payment pending", "batched for sending", "batched for printing"})
+
+
+def claim_out(status: str | None) -> bool:
+    return status is not None and _status_word(status) in CLAIM_OUT
+
+
+def sent_again(was: str | None, now: str | None) -> bool:
+    """Whether a claim whose status was `was` went out again: EMA gave it as answered, refused, stopped or closed, and gives it now as
+    out with its payer. A claim sent again keeps its number in EMA, so nothing else in its reports shows it (29 Dec 2026)."""
+    return claim_out(now) and not claim_out(was) and status_class(was) not in ("pending", "none", "unknown")
+
+
+def left_batch(was: str | None, now: str | None) -> bool:
+    """Whether a claim that waited in one of EMA's batches went out to its payer: no new send, but the day its payer's answer counts from."""
+    return claim_out(was) and status_class(was) == "not_sent" and status_class(now) == "pending"
 
 
 _WORD_OK = re.compile(r"^[a-z][a-z0-9 /&().,'-]{0,39}$")
@@ -1476,7 +1497,8 @@ CREATE INDEX IF NOT EXISTS ix_ar_item ON ema_ar(item_key);
 CREATE TABLE IF NOT EXISTS ema_ar_items (item_key TEXT PRIMARY KEY, party TEXT, coverage TEXT, claim_id TEXT,
   link INTEGER, cpt TEXT, svc TEXT, first_seen TEXT, last_seen TEXT, snapshots INTEGER, absent_since TEXT,
   first_status TEXT, last_status TEXT, last_balance_cents INTEGER, max_balance_cents INTEGER, last_action TEXT,
-  last_note_hash INTEGER, note_changed TEXT, last_follow_up TEXT, worked_on TEXT, worked_how TEXT);
+  last_note_hash INTEGER, note_changed TEXT, last_follow_up TEXT, worked_on TEXT, worked_how TEXT,
+  resent_on TEXT, resent_from TEXT, resent_after TEXT, left_batch_on TEXT, left_batch_after TEXT, action_on TEXT);
 CREATE INDEX IF NOT EXISTS ix_eai_claim ON ema_ar_items(claim_id);
 CREATE TABLE IF NOT EXISTS ema_claim_links (claim_id TEXT PRIMARY KEY, link INTEGER, bill TEXT, first_seen TEXT, last_seen TEXT);
 CREATE INDEX IF NOT EXISTS ix_ecl_link ON ema_claim_links(link);
@@ -1550,6 +1572,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
     statements = [x.strip() for x in DDL.split(";") if x.strip()]
     conn.executescript(";\n".join(x for x in statements if x.upper().startswith("CREATE TABLE")) + ";")
+    older = False
     for table, cols in _expected_columns().items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         for name, decl in cols:
@@ -1557,12 +1580,41 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
                 if table == "ema_ar_items" and name == "absent_since" and "gone_since" in have:
                     conn.execute("UPDATE ema_ar_items SET absent_since = gone_since")
+                older = older or (table == "ema_ar_items" and name == "action_on")
+    if older:
+        _days_of_older_history(conn)
     conn.commit()
     conn.executescript(";\n".join(x for x in statements if x.upper().startswith("CREATE INDEX")) + ";")
     for ix in DROPPED_INDEXES:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (ix,)).fetchone():
             conn.execute(f"DROP INDEX {ix}")
     conn.commit()
+
+
+def _days_of_older_history(conn: sqlite3.Connection) -> None:
+    """The days a history written before they were kept still tells (29 Dec 2026), read once, when the store gets their columns: a report
+    loaded in the days before that is as good as one loaded after. The A/R's one mark of the newest change (worked_on) with what changed
+    (worked_how) is the day of the present action where that changed. A claim whose first and last status differ went out again
+    (sent_again), or left its batch (left_batch), by the A/R that changed the mark, else by the newest one. The Production report's
+    statuses keep the first day of each."""
+    conn.execute("""UPDATE ema_ar_items SET action_on = worked_on
+                    WHERE ',' || COALESCE(worked_how, '') || ',' LIKE '%,action,%'""")
+    for key, was, now, first, last, on, how in conn.execute("""
+            SELECT item_key, first_status, last_status, first_seen, last_seen, worked_on, worked_how FROM ema_ar_items
+            WHERE last_seen > first_seen AND first_status IS NOT NULL AND first_status IS NOT last_status""").fetchall():
+        if sent_again(was, now):
+            seen = on if on and "resubmitted" in str(how or "").split(",") else last
+            conn.execute("UPDATE ema_ar_items SET resent_on = ?, resent_from = ?, resent_after = ? WHERE item_key = ?", (seen, was, first, key))
+        elif left_batch(was, now):
+            conn.execute("UPDATE ema_ar_items SET left_batch_on = ?, left_batch_after = ? WHERE item_key = ?", (last, first, key))
+    before: dict[int, tuple] = {}
+    for link, now, on in conn.execute("""SELECT link, value, first_seen FROM ema_link_events WHERE kind = 'status'
+                                         ORDER BY link, first_seen, value""").fetchall():
+        was, after = before.get(link) or (None, None)
+        if was is not None and on > after and (sent_again(was, now) or left_batch(was, now)):
+            conn.execute("INSERT OR IGNORE INTO ema_link_events (link, kind, value, first_seen) VALUES (?, ?, ?, ?)",
+                         (link, "left_batch" if left_batch(was, now) else "resent", f"{was}|{after}", on))
+        before[link] = (now, on)
 
 
 def bill_sql(col: str) -> str:
@@ -3031,6 +3083,9 @@ _ACTION = "excluded.last_action IS NOT NULL AND excluded.last_action IS NOT ema_
 _RESUB = ("rw_status_class(ema_ar_items.last_status) IN ('denied','rejected') AND "
           "rw_status_class(excluded.last_status) IN ('pending','not_sent')")
 _ANY = f"(({_NOTE}) OR ({_FOLLOW}) OR ({_ACTION}) OR ({_RESUB}))"
+# (action_on, resent_on and left_batch_on keep a day of their own: worked_on moves with every later note and follow-up date)
+_RESENT = "rw_sent_again(ema_ar_items.last_status, excluded.last_status) AND excluded.last_seen > ema_ar_items.last_seen"
+_LEFT = "rw_left_batch(ema_ar_items.last_status, excluded.last_status) AND excluded.last_seen > ema_ar_items.last_seen"
 _HOW = (f"rtrim(CASE WHEN {_NOTE} THEN 'note,' ELSE '' END || CASE WHEN {_FOLLOW} THEN 'follow_up,' ELSE '' END || "
         f"CASE WHEN {_ACTION} THEN 'action,' ELSE '' END || CASE WHEN {_RESUB} THEN 'resubmitted,' ELSE '' END, ',')")
 _HISTORY_SQL = f"""
@@ -3052,7 +3107,13 @@ ON CONFLICT(item_key) DO UPDATE SET
     note_changed = CASE WHEN {_NOTE} THEN excluded.last_seen ELSE ema_ar_items.note_changed END,
     last_follow_up = excluded.last_follow_up,
     worked_on = CASE WHEN {_ANY} THEN excluded.last_seen ELSE ema_ar_items.worked_on END,
-    worked_how = CASE WHEN {_ANY} THEN {_HOW} ELSE ema_ar_items.worked_how END
+    worked_how = CASE WHEN {_ANY} THEN {_HOW} ELSE ema_ar_items.worked_how END,
+    resent_on = CASE WHEN {_RESENT} THEN excluded.last_seen ELSE ema_ar_items.resent_on END,
+    resent_from = CASE WHEN {_RESENT} THEN ema_ar_items.last_status ELSE ema_ar_items.resent_from END,
+    resent_after = CASE WHEN {_RESENT} THEN ema_ar_items.last_seen ELSE ema_ar_items.resent_after END,
+    left_batch_on = CASE WHEN {_LEFT} THEN excluded.last_seen ELSE ema_ar_items.left_batch_on END,
+    left_batch_after = CASE WHEN {_LEFT} THEN ema_ar_items.last_seen ELSE ema_ar_items.left_batch_after END,
+    action_on = CASE WHEN {_ACTION} THEN excluded.last_seen ELSE ema_ar_items.action_on END
 """
 _LINKS_SQL = """
 INSERT INTO ema_claim_links (claim_id, link, bill, first_seen, last_seen)
