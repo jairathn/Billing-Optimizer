@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 30 Dec 2026, 03:15 UTC (the "Now" block: rules 2.24 are live; rules 2.25, refusals an insurer filed under the patient's name, are in work).
+Last updated: 30 Dec 2026, 21:45 UTC (the "Now" block: rules 2.25 are live; the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,34 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (30 Dec 2026, 03:15 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.24 live, rules 2.25 in work
+### Now (30 Dec 2026, 21:45 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.25 live, the staff's files awaited
+
+**Start here.** Rules 2.25 are on main (8a6c3e49; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
+Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every claim on the list has to
+be checked by hand. All 2,052 rows ($200,059) that the rules of 2.25 list on those files have been read on their own pages, and 60 of them, drawn at random, once more against the raw remittances
+and postings: none of the 60 was wrong. It is still one reader's word, on files that end in November and December: no biller has checked it.
+
+**The next steps, in this order.** (1) When the staff's files arrive in Dropbox (the block below says which, and what to check first), load them into a private copy, run, read every new or changed row,
+and name a first small batch. (2) The same insurer's second plan that never answered (63 services, about $1,700, mostly settled or not due yet) is still only counted: list it where a claim file proves
+the other member id. (3) Shares that nobody bills the patient for although the second insurer owes nothing (a possible list of its own). (4) What the weekly check still misreads: the notes in the
+private folder name six kinds.
+
+**Rules 2.25: what they changed.**
+- **An insurer that has decided nothing** (another plan pays first, 22; the patient has to answer, 227; a paper is missing) files the dollars under CO or under PR. Both give the same item now:
+  `states.only_asks`, `Detector._asks_under_patient`; tests/test_the_group_an_answer_is_filed_under.py runs every situation under both. The recovered total rose once by about $59,000: refusals of
+  that kind that were paid later count like any other, and six shares of skin substitutes are most of it.
+- **A second insurer's answer is only to the share the first one had left by then** (`Detector._snb_old_answer`, `second_payer.new_answer_needed`): 33 shares left later, after a won appeal for
+  instance, were on no list. A refusal that only wanted the first insurer's answer is no answer to its share either (`Detector._wants_the_first`, `_refusals_overtaken`).
+- **Two plans of one insurer are two payers**, told apart by the visit (`codes.second_plans`, `Detector._two_plans_facts`). tests/test_two_plans_whatever_happens.py tells random stories twice, once with
+  two insurers and once with two plans of one, and wants the same work.
+- **What a payment settles is read as it stands today** (`states.still_paid`), and an answer turned round on its own day by one shared reading (`codes.answered_again_that_day`).
+- **A claim number an insurer misread** (the letter O for a zero) is put right at the start of each analysis (`store.own_numbers`). **A claim Medicare returned** (MA130, M117) is dated by the new
+  claim that mends it (`codes.NEW_CLAIM_ONLY`).
+- Before the release: a full run on the practice's files, the same run with every such refusal turned from PR to CO, the simulation of a biller's work on each row, a dress rehearsal with the next
+  reports, every open page built and compared, GitHub's four environments. The rehearsal found one fault: a bill to a second insurer marked in EMA after the claim files had ended was held against those
+  files (`second_payer.not_sent`).
+
+### Before that (30 Dec 2026, 03:15 UTC): rules 2.24 live
 
 **Start here.** Rules 2.24 are on main (26708871, 30 Dec 03:06 UTC; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the
 private copy EMA's Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every
