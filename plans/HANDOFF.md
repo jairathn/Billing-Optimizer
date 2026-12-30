@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 29 Dec 2026, 22:10 UTC (the "Now" block: rules 2.23 are live; rules 2.24, what happens after a claim is worked, are being checked).
+Last updated: 30 Dec 2026, 03:15 UTC (the "Now" block: rules 2.24 are live; rules 2.25, refusals an insurer filed under the patient's name, are in work).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,40 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (29 Dec 2026, 22:10 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.23 live, rules 2.24 in the checks
+### Now (30 Dec 2026, 03:15 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.24 live, rules 2.25 in work
+
+**Start here.** Rules 2.24 are on main (26708871, 30 Dec 03:06 UTC; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the
+private copy EMA's Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every
+claim on the list has to be checked by hand. All 1,995 rows that the rules of 2.24 list on those files have been read on their own pages (the private record holds each verdict).
+
+**The files the owner's staff were asked for** go into the Dropbox folder of the TriZetto files: the A/R with no filter, Production, Encounter & Charge Lines, Claim & Claim Status, ERA & Payment Line
+Adjustments, the 835s and 837s since 10 December. **Production has to come by SERVICE date, January 1, 2025 through today, one file for each year** (corrected with the owner on 29 December). An export by
+posted date holds only claims with a new posting: work on a claim whose insurer has not answered shows nowhere in it, and the A/R leaves out what EMA has closed (796 of 1,989 listed items). When the
+files arrive: check Production's scope (`ema_report_files.scope`, 'service'), load everything into a private copy, run, compare the list before and after, read every new or changed row, and only then
+name a first small batch. Leave out of it: claims EMA shows no trace of, rows whose billing note nobody has read, rows whose step or amount is in doubt.
+
+**Rules 2.24: what happens after a claim is worked.** Before the release every listed claim was worked on paper in two ways, and both belong to every candidate from now on (a comparison of the list as it
+stands does not show what happens the day after): a simulation that puts each action on each item and decides it again, and a dress rehearsal that writes the next Production and A/R with the billers'
+work in them and runs the whole analysis on them. Of 838 rehearsed appeals, corrections, records, reprocessings and calls all but one left the list (that one is the practice manager's by design); of 147
+claims that were only sent again inside EMA 111 left, and 33 of the rest said "Payment Pending" already, which only a claim file (837) can tell from a new send.
+- **Near the last day** (`states.margin_cap`, `_filed`, `_asked_before`): what had to go by the last day and is on record as sent waits at least a week, or the payer's usual time; a call holds no window.
+- **A claim sent again inside EMA** (`ema_reports.sent_again`, `states._sent_again_in_ema`, `detect._sent_again_waits`, `ema_checks.went_out`): EMA keeps the claim's number, so the trace is the status
+  going back to Payment Pending between two reports. A rejected claim, a new number, another payer, a second payer and a filing limit that fell between two reports each have their own tests.
+- **The A/R's action is dated by the A/R that first showed it** (`ema_ar_items.action_on`); an old store works it out once from the reports it holds.
+- **Production by service date** (`silence.out_of_sight`): every page says, in dollars, when none came for five weeks. The Upload page asks for it once a month.
+
+**In work: rules 2.25** (branch-local so far). An insurer that has decided nothing (another plan pays first, 22; the patient has to answer, 227; a paper is missing, 16, 226, 252 or A1 with a remark that
+names it) files the dollars under CO or under PR. Under PR it was read as the patient's own share, and 53 such refusals were on no list. `detect._asks_under_patient` and `states.only_asks` make them the
+same item under either group; tests/test_the_group_an_answer_is_filed_under.py runs every situation under both and wants the same work. It also raises the "recovered" total once by about $55,000:
+refusals of that kind that were paid later count like any other, and six shares of skin substitutes are most of it.
+
+**Known and left:** the lists of the blocks below still stand. About 42 items of the last year ($3,480) are closed on a time limit nobody has confirmed. The self-audit dates a claim EMA called rejected
+until after its limit by its first charge. A claim action set a second time with the same words is not seen on Production.
+
+**Checks of 2.24:** the whole suite in the four environments on GitHub's runners (run 52661760126), no failure; the 22 browser test files here; 315 conditions of the release put out of action on purpose;
+the simulation (12 actions) and the dress rehearsal on the release tree; the privacy scans on the exact tree; the files it adds listed (six, all tests).
+
+### Earlier, on 29 Dec (22:10 UTC, same session): rules 2.23
 
 **Start here.** Rules 2.23 are live (main c5ae9bbf, 29 Dec 21:43 UTC; the server answers with that commit). The owner said on 28 December: if the billers' time is wasted once more, the project is over,
 and every claim on the list has to be checked by hand. So every open row was read again on the page it opens, with its remittances, EMA's postings and the claim files, and what was wrong became rules.
