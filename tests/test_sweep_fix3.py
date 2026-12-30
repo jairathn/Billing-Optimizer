@@ -807,21 +807,21 @@ def test_p5_a_contractual_denial_that_stands_is_never_billed_to_the_patient_and_
 
 def test_p5_with_the_payers_standing_answer_on_the_patient_the_share_written_off_by_emas_posting_rule_is_given_up(world, tmp_path):
     """The same reversed first answer ($98.00 all on the deductible), and the answer that stands puts the claim on the
-    patient (PR-227: information the patient was to send is missing), yet EMA's posting rule wrote the $190.00 off the day
-    the remittance posted (CO-227). Nobody decided it and the patient paid nothing: the $98.00 was the patient's to collect.
+    patient (PR-204: their plan does not cover it), yet EMA's posting rule wrote the $190.00 off the day
+    the remittance posted (CO-204). Nobody decided it and the patient paid nothing: the $98.00 was the patient's to collect.
     Until 8 Dec 2026 the item stayed "bill the patient", its step putting the share back on the line first; the owner's order
     of that day (tests/test_bill_patient_in_ema.py) bills the patient only while EMA holds the money on the insurance side,
     so a share EMA's posting rule wrote off is not Work now: done, sized at the $98.00, counted with the money given up
     without a decision (the owner's rule 2), EMA's postings first and then the reversed answer and the reversal as proof;
     its next step says how to collect it (reverse the write-off in EMA and bill the patient)."""
     store, lg = world
-    cid = p5_world(store, lg, tmp_path, n=57, group="PR", reason="227")
+    cid = p5_world(store, lg, tmp_path, n=57, group="PR", reason="204")
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("done", "share_written_off_in_ema"), (r["state_rule"], r["state_basis"])
     assert r["shortfall_cents"] == 9800, r["shortfall_cents"]
     assert r["written_off_when"] == "at_posting" and r["written_off_cents"] >= 9800, (r["written_off_cents"], r["written_off_when"])
-    assert "$98.00" in r["state_basis"] and "CO-227" in r["state_basis"] and "given up without a decision" in r["state_basis"], r["state_basis"]
+    assert "$98.00" in r["state_basis"] and "CO-204" in r["state_basis"] and "given up without a decision" in r["state_basis"], r["state_basis"]
     st = state_now(store, r, TODAY_P5)
     kinds = [e.get("kind") for e in st["evidence"]]
     assert "write_off" in kinds and "answer" in kinds and "reversal" in kinds and "ema" in kinds, st["evidence"]
@@ -849,11 +849,11 @@ def test_p5_a_patient_who_paid_the_share_under_a_contractual_denial_never_closes
 
 def test_p5_when_the_patient_paid_the_share_the_payers_standing_answer_put_on_them_the_item_is_done_with_its_proof(world, tmp_path):
     """Settled: EMA posted the first answer (the CO-45 $92.00 under its check) and the patient paid the $98.00 the payer put
-    on the deductible; the answer that stands puts the claim on the patient (PR-227) and its posting took nothing off.
+    on the deductible; the answer that stands puts the claim on the patient (PR-204) and its posting took nothing off.
     Nothing is open and the patient's money covers the share: done, with the reversed answer, the reversal and EMA's
     postings as proof."""
     store, lg = world
-    cid = p5_world(store, lg, tmp_path, n=58, group="PR", reason="227", patient_paid=True)
+    cid = p5_world(store, lg, tmp_path, n=58, group="PR", reason="204", patient_paid=True)
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("done", "payer_share_was_patients"), (r["state_rule"], r["state_basis"])
@@ -993,11 +993,11 @@ def test_p5_with_the_patients_share_open_in_ema_under_a_contractual_denial_the_w
 
 
 def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_patient_never_the_payer(world, tmp_path):
-    """EMA still shows the line open and the answer that stands puts the claim on the patient (PR-227): the work is billing
+    """EMA still shows the line open and the answer that stands puts the claim on the patient (PR-204): the work is billing
     the patient the $98.00 the payer's first answer put on the deductible, sized at that share (never the payer's $150.00
-    nor the $190.00 the PR-227 answer named), kept out of every appeal."""
+    nor the $190.00 the PR-204 answer named), kept out of every appeal."""
     store, lg = world
-    cid = p5_world(store, lg, tmp_path, n=56, group="PR", reason="227", ema_open=True)
+    cid = p5_world(store, lg, tmp_path, n=56, group="PR", reason="204", ema_open=True)
     run(store, TODAY_P5)
     r = p5_item(store, cid)
     assert (r["work_state"], r["state_rule"], r["appeal_block"]) == ("work_now", "bill_patient", "patient_share"), (r["state_rule"], r["state_basis"])
@@ -1010,6 +1010,22 @@ def test_p5_with_the_patients_share_still_open_in_ema_the_work_is_billing_the_pa
     assert (nxt["route"], nxt["expected_cents"]) == ("bill_patient", 9800), (nxt["route"], nxt["expected_cents"], nxt["action"])
     assert nxt["action"].startswith("Bill the patient $98.00") and "deductible" in nxt["action"], nxt["action"]
     assert "reversed" in nxt["expected_basis"] and "Medicaid" not in nxt["expected_basis"], nxt["expected_basis"]
+
+
+@pytest.mark.parametrize("ema_open", [False, True], ids=["written off at posting", "open in EMA"])
+@pytest.mark.parametrize("group", ["CO", "PR"])
+@pytest.mark.parametrize("reason", ["227", "22"])
+def test_p5_an_answer_that_only_asks_for_something_stands_for_nothing_whatever_its_group(world, tmp_path, reason, group, ema_open):
+    """The payer took its first answer back and now only waits for the patient's answer (227), or says that another plan pays first (22). That puts
+    the claim on nobody, whichever group it is filed under: the patient is not billed, no write-off closes it, and the work is the payer's (the
+    owner's decision of 24 Dec 2026, and 30 Dec 2026 for the group). Worth the $98.00 it left the first time where it only waits; where another
+    plan pays first, this one's first answer is no measure, and it is worth the usual $150.00."""
+    store, lg = world
+    cid = p5_world(store, lg, tmp_path, n=57, group=group, reason=reason, ema_open=ema_open)
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    assert r["work_state"] == "work_now" and r["state_rule"] not in ("bill_patient", "bill_patient_denial"), (r["state_rule"], r["state_basis"])
+    assert (r["appeal_block"], r["shortfall_cents"]) == {"227": ("check_first", 9800), "22": ("cob", 15000)}[reason]
 
 
 @pytest.mark.parametrize("reason", ["97", "45"])

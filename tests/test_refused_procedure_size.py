@@ -559,3 +559,39 @@ def test_the_item_says_why_it_is_counted_at_half_and_the_drawer_shows_the_same_a
         assert all(x in nxt["expected_basis"] for x in want), nxt["expected_basis"]
     got = one_amount(w, host, tmp_path, monkeypatch, first["finding_id"], today="2026-06-01")
     assert got == {"list": 6500, "drawer": 6500, "export": 6500, "ask": 6500}, got
+
+
+# ===================================================================== the charge an insurer prints as "allowed" on a refused line
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("group,why", [("CO", "16"), ("PR", "227"), ("PR", "204"), ("OA", "18")])
+def test_the_charge_printed_as_allowed_on_a_refused_line_is_no_price(tmp_path, kind, group, why):
+    """Some insurers print the whole charge as the amount allowed on a line they refuse. Three such answers for a visit charged at $300.00
+    outvoted the one that paid it at $150.00, so a refusal of the same visit was listed at the charge (30 Dec 2026)."""
+    w = World(tmp_path, kind)
+    w.remit(usual("99204", "300.00", "150.00", 100, n=1, payer_cfi="16"), "20260320", **PLAN)
+    for n in range(3):
+        line = sv("99204", "300.00", "0.00", 1, f"CAS*{group}*{why}*300.00~", DOS, allowed="300.00")
+        w.remit([answer(f"CB000095{n}C017", line, who=(f"PATIENT95{n}", "TEST"), member=f"Z0000095{n}")], "20260410", **PLAN)
+    w.remit([answer(CLAIM, refused("99204", "150.00", ("CO", "16", "N822")))], "20260420", **PLAN)
+    w.run()
+    assert size(w, "99204") == 15000, ev(item(w, "99204")).get("basis")
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_code_only_refused_lines_print_an_amount_for_has_no_price_of_the_payers(tmp_path, kind):
+    """Nobody paid the visit yet: the charge three refusals print as allowed is not what the payer pays for it, and is not said to be. A visit left
+    whole to the patient's deductible at $150.00 is a price."""
+    w = World(tmp_path, kind)
+    for n in range(3):
+        line = sv("99204", "300.00", "0.00", 1, "CAS*PR*227*300.00~", DOS, allowed="300.00")
+        w.remit([answer(f"CB000095{n}C017", line, who=(f"PATIENT95{n}", "TEST"), member=f"Z0000095{n}")], "20260410", **PLAN)
+    w.remit([answer(CLAIM, refused("99204", "150.00", ("CO", "16", "N822")))], "20260420", **PLAN)
+    w.run()
+    r = item(w, "99204")
+    assert (r["expected_cents"] or 0) < 30000 and "own price for 99204" not in (ev(r).get("basis") or ""), (r["expected_cents"], ev(r).get("basis"))
+    line = sv("99204", "300.00", "0.00", 1, "CAS*CO*45*150.00~CAS*PR*1*150.00~", DOS, allowed="150.00")
+    w.remit([answer("CB0000960C017", line, who=("PATIENT960", "TEST"), member="Z00000960")], "20260421", **PLAN)
+    w.run(run_id="r2")
+    assert size(w, "99204") == 15000, ev(item(w, "99204")).get("basis")
+    w.store.close()

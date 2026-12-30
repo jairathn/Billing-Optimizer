@@ -17,7 +17,8 @@ from tests import ema_fixtures as F
 from tests.test_detect_second_payer_more import _env, MED835, P, S, SEC, W, D, ema_claim, first_payer, late  # noqa: F401
 from tests.test_guard_a import send_837
 from tests.test_second_payer_read_by_hand import second_835
-from tests.test_states import charge, item, later, ledger, line_key, ln, load, pay, remit, state, store  # noqa: F401
+from tests.test_scoreboard_year import store  # noqa: F401
+from tests.test_states import adj, charge, denied, item, later, ledger, line_key, ln, load, patient_pay, pay, remit, state  # noqa: F401
 
 CLAIM, BEHIND = F.claim_id(8), "C44.311"
 PR49, PR204 = [("PR", "49", 150)], [("PR", "204", 150)]
@@ -131,7 +132,87 @@ def test_an_answer_that_asks_for_a_paper_is_no_bill_to_the_patient(store, ledger
     assert "Do not bill the patient for this answer" in said, step["steps"]
 
 
+@pytest.mark.parametrize("reason, remark, asks", [
+    ("22", None, "find the plan that pays first and bill it"), ("227", None, "asked the patient"), ("227", "N479", "asked the patient")],
+    ids=["another insurer pays first", "the patient has not answered", "the patient has not answered about the other insurance"])
+def test_an_answer_that_waits_for_somebody_else_is_no_bill_to_the_patient(store, ledger, tmp_path, reason, remark, asks):  # noqa: F811
+    """The insurer files the dollars under the patient's group and only says who has to act first: nobody owes them yet."""
+    x, got = _asked_for(store, ledger, tmp_path, reason, remark)
+    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (x["rule"], x["state_basis"])
+    assert not x.get("bills_patient") and "bill the patient" not in x["state_basis"], x["state_basis"]
+    step = got["next_step"]
+    assert "Bill the patient" not in step["action"] and "billed_patient" not in step["buttons"], step["action"]
+    said = " ".join([step["action"], *step["steps"]])
+    assert asks in said and "work that answer" not in said, said
+    # who owes it in the end: for another insurer nobody here, for the patient's silence the patient, once they have been asked
+    assert ("Do not bill the patient for this answer" in said) == (reason == "22"), said
+    assert ("They do not answer: bill the patient" in said) == (reason == "227" and not remark), said
+    # the paper it misses is on file, and named with what it says
+    assert ("Send Humana Anthem / BCBS's answer of Mar 27, 2026 (its EOB: it paid nothing, PR-200), and call the patient" in said) == (remark == "N479"), said
+
+
 def test_an_answer_with_a_reason_of_its_own_stays_the_patients(store, ledger, tmp_path):  # noqa: F811
     x, got = _asked_for(store, ledger, tmp_path, "204", None)
     assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), (x["rule"], x["state_basis"])
     assert got["next_step"]["action"].startswith("Bill the patient $150.00: Humana put this service on the patient (PR-204 $150.00"), got["next_step"]["action"]
+
+
+@pytest.mark.parametrize("carc", ["22", "227"])
+@pytest.mark.parametrize("whole", [True, False], ids=["the whole claim", "one service"])
+@pytest.mark.parametrize("paid", [150, 149, 0], ids=["paid in full", "a dollar short", "nothing paid"])
+def test_a_visit_the_patient_has_paid_is_settled_whatever_the_insurer_asked(store, ledger, tmp_path, carc, whole, paid):  # noqa: F811
+    """The insurer put the visit on the patient until somebody answers its question, and the patient paid the practice all of it: there is
+    nothing left to get. Until then the question is the practice's work."""
+    tk = denied(store, reason=("PR", carc), status="4" if whole else "1")
+    item(store, signal="CLAIM_DENIED_UNPAID" if whole else "DENIED_OTHER" if carc == "22" else "DENIED_MISSING_INFO", carc=carc, carc_group="PR",
+         evidence={"unpaid": [["99213", S]], "codes": ["99213"]} if whole else {"carc_group": "PR"},
+         line_key=None if whole else line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
+         procedure_code=None if whole else "99213")
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0), later(),
+                                   *([patient_pay(paid)] if paid else [])])
+    x = state(store, today="2026-06-01")
+    if paid == 150:
+        assert x["work_state"] == "done" and x["rule"] in ("patient_paid", "settled_by_patient", "moved_to_patient"), (x["rule"], x["state_basis"])
+        assert "paid by the patient" in x["state_basis"] or "the patient paid $150.00" in x["state_basis"], x["state_basis"]
+    else:
+        assert x["work_state"] == "work_now" and x["rule"] not in ("bill_patient_denial", "patient_unpaid"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("carc,rule,said", [
+    ("22", "patient_paid", "Paid by the patient: EMA shows $60.00 paid by the patient, what Anthem / BCBS, which processed the claim first, left"),
+    ("227", "moved_to_patient", "Settled by the patient: EMA shows $60.00 paid by the patient and the line closed")])
+@pytest.mark.parametrize("paid", [60, 59, 0], ids=["paid in full", "a dollar short", "nothing paid"])
+def test_the_share_the_first_insurer_left_is_settled_once_the_patient_paid_it(store, ledger, tmp_path, carc, rule, said, paid):  # noqa: F811
+    """The first insurer left $60.00 of a $150.00 visit on the patient; the second one refused the whole claim until somebody answers its
+    question, and the patient paid the $60.00. Nothing is left to get. (Dec 30, 2026: two such visits on the practice's own list.)"""
+    remit(store, trace=F.check_no(1), paid_on="2026-03-27",
+          claims=[{"pcn": F.claim_id(1), "status": "1", "received": "2026-03-05", "lines": [ln("99213", 150, 0, [("PR", "1", 60), ("CO", "45", 90)], lcn="1")]}])
+    tk = denied(store, trace=F.check_no(2), paid_on="2026-04-10", payer="TESTCARE LIFE", reason=("PR", carc), status="4", received="2026-03-30")
+    item(store, signal="CLAIM_DENIED_UNPAID", carc=carc, evidence={"unpaid": [["99213", S]], "codes": ["99213"]}, line_key=None, claim_key=f"{tk}-0",
+         transaction_key=tk, procedure_code=None, payer_name="TESTCARE LIFE", payer_group="Testcare Life", payer_kind="other", payment_date="2026-04-10",
+         expected_cents=6000, shortfall_cents=6000)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0), adj(F.link_no(1), "CO-45", 90), later(),
+                                   *([patient_pay(paid)] if paid else [])])
+    x = state(store, today="2026-06-01")
+    if paid == 60:
+        assert (x["work_state"], x["rule"]) == ("done", rule) and x["state_basis"].startswith(said), (x["rule"], x["state_basis"])
+        assert x["proof"] and x["evidence"], x["proof"]
+    else:
+        assert x["work_state"] == "work_now" and x["rule"] not in ("bill_patient_denial", "patient_unpaid"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("first,own,paid", [
+    ([("CO", "45", 150)], [("PR", "22", 150)], 0),                                  # the first insurer left nothing on the patient
+    ([("PR", "1", 60), ("CO", "45", 90)], [("CO", "22", 125), ("PR", "3", 25)], 25)],  # the copay is paid, and the insurer kept the rest itself
+    ids=["nothing was the patient's", "only the copay was"])
+def test_a_patient_who_owes_nothing_of_it_settles_nothing(store, ledger, tmp_path, first, own, paid):  # noqa: F811
+    remit(store, trace=F.check_no(1), paid_on="2026-03-27",
+          claims=[{"pcn": F.claim_id(1), "status": "1", "received": "2026-03-05", "lines": [ln("99213", 150, 0, first, lcn="1")]}])
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-04-10", payer="TESTCARE LIFE",
+               claims=[{"pcn": F.claim_id(1), "status": "4", "received": "2026-03-30", "lines": [ln("99213", 150, 0, own, lcn="1")]}])
+    item(store, signal="CLAIM_DENIED_UNPAID", carc="22", evidence={"unpaid": [["99213", S]], "codes": ["99213"]}, line_key=None, claim_key=f"{tk}-0",
+         transaction_key=tk, procedure_code=None, payer_name="TESTCARE LIFE", payer_group="Testcare Life", payer_kind="other", payment_date="2026-04-10",
+         expected_cents=6000, shortfall_cents=6000)
+    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150), pay(F.link_no(1), F.check_no(1), 0), later(), *([patient_pay(paid)] if paid else [])])
+    x = state(store, today="2026-06-01")
+    assert x["work_state"] == "work_now" and x["rule"] != "patient_paid", (x["work_state"], x["rule"], x["state_basis"])

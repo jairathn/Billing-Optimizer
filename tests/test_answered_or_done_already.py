@@ -5,6 +5,7 @@
 2. The second insurer had answered the claim in full: it paid nothing and left the share on the patient. The first insurer
    repriced the claim months later, the practice sent the second one a copy, and the copy was refused (CO-129, OA-18). The
    page listed the refusal of the copy as a denial.
+   A bill to the first plan is no work on a refusal the second payer gave after that plan had processed the visit.
 3. A plan said the patient had no coverage on the date (PR-200), the claim was sent again, and it said so again. Its first
    answer leaves the list as the patient's (the owner's decision of 7 Dec 2026); the second one brought it back.
 
@@ -17,6 +18,7 @@ import re
 
 import pytest
 
+from remitwatch import story
 from tests import ema_fixtures as F
 from tests import test_states as TS
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
@@ -63,58 +65,138 @@ def test_what_is_no_such_new_claim_leaves_the_refusal_to_work(store, case):
     assert (x["work_state"], x["rule"]) == ("work_now", "open"), (x["work_state"], x["rule"], x["state_basis"])
 
 
+# ------------------------------------------------------------------- 1b. a bill whose answer the payer had when it refused again
+KY = dict(payer_name="KY MEDICARE TEST", payer_group="Medicare KY (CGS J15)", payer_kind="medicare")
+VISIT_100 = [("CO", "45", 80), ("PR", "1", 100)]
+PLANCO_SAID = {"left it on the deductible": (42, VISIT_100, 0), "paid part of it": (42, [("CO", "45", 80), ("PR", "2", 20)], 80), "refused it": (42, [("CO", "27", 180)], 0),
+               "asked the patient": (42, [("PR", "227", 180)], 0), "answered after the refusal": (82, VISIT_100, 0), "never answered": None}
+
+
+def _refused_twice(s, said: str, *, copy: bool, by: str = "PLANCO HEALTH") -> None:
+    """Medicare refused the visit as another plan's (day 20). It went to Planco as first payer (day 32), then to Medicare as the second one (day 62),
+    which refused it again (day 76, the item). `said`: Planco's answer; `copy`: Planco refused an older claim of the visit too, on day 56."""
+    for day, resp, payer, pid, sub in ((9, "P", KY["payer_name"], "15102", 1), (32, "P", "PLANCO HEALTH", "PLAN1", 2), (62, "S", KY["payer_name"], "15102", 1)):
+        _send(s, dd(day), lines=(("99213", "", 1),), resp=resp, payer=payer, pid=pid, sub=sub)
+
+    def answered(n: int, day: int, payer: str, status: str, reasons: list, paid: int = 0, sub: int = 1, **kw) -> str:
+        return remit(s, trace=F.check_no(n), paid_on=dd(day), payer=payer, claims=[
+            {"pcn": F.claim_id(1, sub=sub), "status": status, "lines": [ln("99213", 180, paid, reasons, svc=DAY, lcn="1")], **kw}])
+    answered(1, 20, KY["payer_name"], "2", [("PR", "22", 180)], cfi="MB", received=dd(12))
+    if PLANCO_SAID[said]:
+        day, reasons, paid = PLANCO_SAID[said]
+        answered(2, day, by, "1", reasons, paid, sub=2)
+        if copy:
+            answered(3, 56, by, "4", [("CO", "226", 180)], sub=3)
+    tk = answered(4, 76, KY["payer_name"], "2", [("CO", "22", 180)], cfi="MB", received=dd(64))
+    item(s, signal="DENIED_OTHER", category="denial", carc="22", rarc="N36,MA01", actionable="review", procedure_code="99213", billed_code="99213",
+         charge_cents=18000, expected_cents=10000, shortfall_cents=10000, payment_date=dd(76), service_date=DAY, appeal_deadline=dd(201),
+         deadline_basis="Medicare: 120 days to a redetermination", evidence={"carc_group": "CO"}, line_key=line_key(s, tk), claim_key=f"{tk}-0",
+         transaction_key=tk, **KY)
+
+
+@pytest.mark.parametrize("copy", [False, True], ids=["one answer", "an older claim refused too"])
+@pytest.mark.parametrize("said", list(PLANCO_SAID))
+def test_a_refusal_given_after_the_first_plan_processed_the_visit_is_worked_with_the_payer_that_gave_it(store, said, copy):
+    """30 Dec 2026: the page sent billers after the first plan's answer to an older claim, though that plan had processed the visit and the
+    second payer had refused again since. Where the first plan has settled nothing, its answer is still the one to work, or to wait for."""
+    _refused_twice(store, said, copy=copy)
+    x = TS.state(store, today=dd(90))
+    nx = story.explain(store.conn, "F1", ledger=None, today=dd(90))
+    nx = nx.get("explain", nx)["next_step"]
+    words = " ".join([x["state_basis"], nx["action"], *nx["steps"]])
+    if said in ("left it on the deductible", "paid part of it"):
+        assert (x["work_state"], x["rule"]) == ("work_now", "open"), (x["work_state"], x["rule"], x["state_basis"])
+        assert nx["action"].startswith("Send Medicare KY (CGS J15) the claim again as second payer, with Planco Health's remittance"), nx["action"]
+        assert "CO-226" not in words, words
+    else:
+        assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due" if said == "never answered" else "work_answered"), (x["work_state"], x["rule"], x["state_basis"])
+        assert "Billed to Planco Health on " in x["state_basis"], x["state_basis"]
+
+
+def test_another_plans_answer_ends_no_bill(store):
+    """The visit went to Planco, and a third plan processed it: Planco's answer is still to come."""
+    _refused_twice(store, "left it on the deductible", copy=False, by="THIRDCO LIFE")
+    x = TS.state(store, today=dd(90))
+    assert "Billed to Planco Health on " in x["state_basis"], (x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_a_bill_sent_after_that_plans_answer_is_work(store):
+    """Planco had processed the visit, and it was sent to Planco once more after Medicare's second refusal: that bill is waited for."""
+    _refused_twice(store, "left it on the deductible", copy=False)
+    _send(store, dd(80), lines=(("99213", "", 1),), resp="P", payer="PLANCO HEALTH", pid="PLAN1", sub=2)
+    x = TS.state(store, today=dd(90))
+    assert x["work_state"] == "waiting" and "Billed to Planco Health on " in x["state_basis"], (x["work_state"], x["rule"], x["state_basis"])
+
+
 # ------------------------------------------------------------------------------- 2. the copy of a claim already answered
 SECOND = dict(payer_name="PLANCO HEALTH", payer_group="Planco Health", payer_kind="commercial")
 
 
 def _second(s, *, earlier: list | None = None, refusal: list | None = None, later: list | None = None, carc: str = "129",
-            who: str = "PLANCO HEALTH", kind: dict | None = None, paid: int = 0) -> None:
-    """Day 28: the first insurer paid 224.22 and left 57.20. Day 63: the second one's own answer (`earlier`). Day 300: the
-    first insurer repriced (68.96 left). Day 336: the refusal of the copy, the item; `later`: an answer of day 364."""
+            who: str = "PLANCO HEALTH", kind: dict | None = None, paid: int = 0, also: list = ()) -> None:
+    """Day 28: the first insurer paid 240.00 and left 60.00. Day 63: the second one's own answer (`earlier`). Day 300: the
+    first insurer repriced (70.00 left). Day 336: the refusal of the copy, the item, with what else that remittance holds
+    (`also`: claim status, reasons, charge); `later`: an answer of day 364."""
     remit(s, trace=F.check_no(1), paid_on=dd(28), payer="FIRSTCO INSURANCE", claims=[
-        {"pcn": F.claim_id(1), "status": "19", "lines": [ln("99213", 286, 224.22, [("CO", "253", 4.58), ("PR", "2", 57.20)], svc=DAY, lcn="1")]}])
+        {"pcn": F.claim_id(1), "status": "19", "lines": [ln("99213", 300, 240.00, [("PR", "2", 60.00)], svc=DAY, lcn="1")]}])
     remit(s, trace=F.check_no(2), paid_on=dd(63), payer=who, claims=[
-        {"pcn": F.claim_id(1), "status": "2", "lines": [ln("99213", 286, paid, earlier or [("PR", "2", 57.20), ("OA", "23", 228.80)], svc=DAY, lcn="1")]}])
+        {"pcn": F.claim_id(1), "status": "2", "lines": [ln("99213", 300, paid, earlier or [("PR", "2", 60.00), ("OA", "23", 240.00)], svc=DAY, lcn="1")]}])
     remit(s, trace=F.check_no(3), paid_on=dd(300), payer="FIRSTCO INSURANCE", claims=[
-        {"pcn": F.claim_id(1), "status": "19", "lines": [ln("99213", 344.80, 270.32, [("CO", "253", 5.52), ("PR", "2", 68.96)], svc=DAY, lcn="1")]}])
+        {"pcn": F.claim_id(1), "status": "19", "lines": [ln("99213", 350.00, 280.00, [("PR", "2", 70.00)], svc=DAY, lcn="1")]}])
     tk = remit(s, trace=F.check_no(4), paid_on=dd(336), payer="PLANCO HEALTH", claims=[
-        {"pcn": F.claim_id(1), "status": "2", "lines": [ln("99213", 344.80, 0, refusal or [("CO", carc, 68.96), ("OA", "23", 275.84)], svc=DAY, lcn="1")]}])
+        {"pcn": F.claim_id(1), "status": "2", "lines": [ln("99213", 350.00, 0, refusal or [("CO", carc, 70.00), ("OA", "23", 280.00)], svc=DAY, lcn="1")]},
+        *({"pcn": F.claim_id(1), "status": st, "lines": [ln("99213", amount, 0, adj_, svc=DAY, lcn="1")]} for st, adj_, amount in also)])
     if later:
         remit(s, trace=F.check_no(5), paid_on=dd(364), payer="PLANCO HEALTH", claims=[
-            {"pcn": F.claim_id(1), "status": "2", "lines": [ln("99213", 344.80, later[1], later[0], svc=DAY, lcn="1")]}])
+            {"pcn": F.claim_id(1), "status": "2", "lines": [ln("99213", 350.00, later[1], later[0], svc=DAY, lcn="1")]}])
     item(s, signal="DENIED_OTHER", category="denial", carc=carc, actionable="appeal", procedure_code="99213", billed_code="99213",
-         charge_cents=34480, expected_cents=6896, shortfall_cents=1176, payment_date=dd(336), service_date=DAY,
+         charge_cents=35000, expected_cents=7000, shortfall_cents=1000, payment_date=dd(336), service_date=DAY,
          appeal_deadline=dd(700), evidence={"carc_group": "CO"}, line_key=line_key(s, tk), claim_key=f"{tk}-0", transaction_key=tk,
          **(kind or SECOND))
 
 
-@pytest.mark.parametrize("carc,later", [("129", None), ("18", None), ("129", ([("OA", "18", 57.20), ("OA", "23", 287.60)], 0))])
+@pytest.mark.parametrize("carc,later", [("129", None), ("18", None), ("129", ([("OA", "18", 60.00), ("OA", "23", 290.00)], 0))])
 def test_a_refused_copy_of_an_answered_share_is_no_denial(store, carc, later):
     _second(store, carc=carc, later=later)
     x = TS.state(store, today=dd(400))
     assert (x["work_state"], x["rule"]) == ("done", "share_already_answered"), (x["work_state"], x["rule"], x["state_basis"])
-    assert "left $57.20 on the patient (PR-2)" in x["state_basis"] and "nothing to recover" in x["state_basis"], x["state_basis"]
+    assert "left $60.00 on the patient (PR-2)" in x["state_basis"] and "nothing to recover" in x["state_basis"], x["state_basis"]
     assert [r["date"] for r in x["evidence"]] == [dd(63), dd(336)], x["evidence"]
+
+@pytest.mark.parametrize("that_day, done", [("given again", True), ("only taken back", False), ("given again and taken back", False), ("nothing", True)])
+def test_the_answer_can_stand_beside_the_refused_copy_on_one_remittance(store, that_day, done):
+    """30 Dec 2026: on one day the second plan turns its old answer round, gives it again and notes that it processed the practice's correction (CO-129,
+    N770). The answer that stands is that day's: the row came back to the billers' list with nothing to do on it."""
+    share = [("PR", "2", 60.00), ("OA", "23", 240.00)]
+    turned = ("22", [(g, c, -a) for g, c, a in share], -300)
+    also = {"given again": [("2", share, 300), turned], "only taken back": [turned], "given again and taken back": [("2", share, 300), turned, turned], "nothing": []}[that_day]
+    _second(store, also=also)
+    x = TS.state(store, today=dd(400))
+    assert ((x["work_state"], x["rule"]) == ("done", "share_already_answered")) is done, (x["work_state"], x["rule"], x["state_basis"])
+    if done:
+        assert x["state_basis"].startswith("Answered the same day:" if also else "Answered before:"), x["state_basis"]
+        assert "left $60.00 on the patient (PR-2)" in x["state_basis"], x["state_basis"]
+        assert [r["date"] for r in x["evidence"]] == [dd(336) if also else dd(63), dd(336)], x["evidence"]
 
 
 @pytest.mark.parametrize("case", ["refused then too", "another reason", "paid since", "another plan's answer", "a Medicaid plan", "it paid part",
                                   "no benefit of the plan", "it waited for the patient"])
 def test_a_share_the_plan_never_left_on_the_patient_stays_listed(store, case):
-    _second(store, **{"refused then too": dict(earlier=[("CO", "16", 57.20), ("OA", "23", 228.80)]),
-                      "another reason": dict(refusal=[("CO", "252", 68.96), ("OA", "23", 275.84)], carc="252"),
-                      "paid since": dict(later=([("OA", "23", 275.84), ("CO", "45", 28.96)], 40)),
+    _second(store, **{"refused then too": dict(earlier=[("CO", "16", 60.00), ("OA", "23", 240.00)]),
+                      "another reason": dict(refusal=[("CO", "252", 70.00), ("OA", "23", 280.00)], carc="252"),
+                      "paid since": dict(later=([("OA", "23", 280.00), ("CO", "45", 30.00)], 40)),
                       "another plan's answer": dict(who="THIRDCO LIFE"),
                       "a Medicaid plan": dict(kind=dict(SECOND, payer_kind="medicaid")),
-                      "it paid part": dict(earlier=[("PR", "2", 27.20), ("OA", "23", 228.80)], paid=30),
+                      "it paid part": dict(earlier=[("PR", "2", 30.00), ("OA", "23", 240.00)], paid=30),
                       # the first insurer had refused the service, so these answered no share: its new answer is news to them
-                      "no benefit of the plan": dict(earlier=[("PR", "204", 286)], carc="18"),
-                      "it waited for the patient": dict(earlier=[("PR", "227", 286)], carc="18")}[case])
+                      "no benefit of the plan": dict(earlier=[("PR", "204", 300)], carc="18"),
+                      "it waited for the patient": dict(earlier=[("PR", "227", 300)], carc="18")}[case])
     x = TS.state(store, today=dd(400))
     assert x["rule"] != "share_already_answered", (x["work_state"], x["rule"], x["state_basis"])
 
 
-@pytest.mark.parametrize("earlier, listed", [([("OA", "23", 228.80), ("CO", "45", 57.20)], False), ([("OA", "23", 286)], False),
-                                             ([("CO", "45", 286)], True), ([("OA", "23", 228.80), ("OA", "18", 57.20)], True)],
+@pytest.mark.parametrize("earlier, listed", [([("OA", "23", 240.00), ("CO", "45", 60.00)], False), ([("OA", "23", 300)], False),
+                                             ([("CO", "45", 300)], True), ([("OA", "23", 240.00), ("OA", "18", 60.00)], True)],
                          ids=["the first payer's result and a contract cut", "the first payer's result alone", "no word of the first payer",
                               "refused as a copy then too"])
 def test_a_copy_refused_after_the_second_payer_answered_at_nothing_is_no_denial(store, earlier, listed):
@@ -308,8 +390,7 @@ def _paid_and_refused(tmp_path, kind, *, lines: int | None = 1, charge: str = "1
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_refusal_repeated_beside_the_payment_of_the_same_service_is_nothing_to_work(tmp_path, kind):
-    """The claim billed the service once. The plan paid it and repeated its old refusal on a second line of the same answer ($93.91 on the
-    billers' list, the hand read of 24 Dec 2026)."""
+    """The claim billed the service once. The plan paid it and repeated its old refusal on a second line of the same answer (the hand read of 24 Dec 2026)."""
     assert _paid_and_refused(tmp_path, kind) == []
 
 

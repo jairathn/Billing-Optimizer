@@ -301,7 +301,9 @@ def s1_world(store, lg, tmp_path, *, reads: list | None = None, earlier=(D(2024,
     the second payer (its 837, or to `earlier_to`), and the answer came on an 835 under Testcarrier One's name as second
     payer (claim status 2) paying $0 (the first one `paid_once`). `answer`: what each answer did with the share Medicare
     left: put it on the patient (share, PR), wrote it off as contractual (contractual, CO-45: the patient may not be
-    billed), or asked for the first payer's payment information (info, CO-16 with remark MA04: send the claim again); or
+    billed), or asked for the first payer's payment information (info, CO-16 with remark MA04: send the claim again; info_on_patient,
+    the same filed under PR), for the patient's own answer (patient_asked, PR-227; asked_on_the_claim, its reason on the claim itself) or for
+    another plan (another_first, PR-22); or
     only the first bill's answer wrote it off (one_contractual); or the first bill's answer put it on the patient and ten
     days later the payer reversed that answer and answered again, writing it off (reprocessed); or the first bill's answer
     wrote it off and ten days later the payer reversed that answer and answered again, putting it on the patient
@@ -339,10 +341,14 @@ def s1_world(store, lg, tmp_path, *, reads: list | None = None, earlier=(D(2024,
                "reversed_then_left": "contractual" if i == 0 else "share", "split": "share"}.get(answer, answer)
         kinds = {"share": ([("OA", "23", 150.00 - left - pay_), ("PR", "1", left)], ()),
                  "contractual": ([("OA", "23", 150.00 - left - pay_), ("CO", "45", left)], ()),
-                 "info": ([("CO", "16", 150.00 - pay_)], ("MA04",))}
+                 "info": ([("CO", "16", 150.00 - pay_)], ("MA04",)),
+                 "info_on_patient": ([("PR", "16", 150.00 - pay_)], ("MA04",)), "patient_asked": ([("PR", "227", 150.00 - pay_)], ("N179",)),
+                 "another_first": ([("PR", "22", 150.00 - pay_)], ()), "asked_on_the_claim": ([("PR", "227", 150.00 - pay_)], ("N179",))}
         adj_, rmk_ = kinds[how]
-        remit(store, trace=f"6620{n0 + i:02d}1", paid_on=(when + dt.timedelta(days=35)).isoformat(), payer=UNDER,
-              claims=[{"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, adj_, svc=s, rmk=rmk_)]}])
+        tk_ = remit(store, trace=f"6620{n0 + i:02d}1", paid_on=(when + dt.timedelta(days=35)).isoformat(), payer=UNDER,
+                    claims=[{"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, adj_, svc=s, rmk=rmk_)]}])
+        if how == "asked_on_the_claim":
+            store.conn.execute("UPDATE adjustments SET line_key = NULL, level = 'claim' WHERE transaction_key = ?", (tk_,))
         if answer in ("reprocessed", "reversed_then_left") and i == 0:
             back = [(g, r, -a) for g, r, a in adj_]
             again = kinds["contractual" if answer == "reprocessed" else "share"][0]
@@ -527,7 +533,7 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
     assert drawer(store, r, due)["next_step"]["action"].startswith("Ask "), case
 
 
-@pytest.mark.parametrize("answer", ["contractual", "info", "one_contractual", "reprocessed"])
+@pytest.mark.parametrize("answer", ["contractual", "info", "info_on_patient", "patient_asked", "asked_on_the_claim", "another_first", "one_contractual", "reprocessed"])
 def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_follow_up(world, tmp_path, answer):
     """The second review of 11 Dec 2026 (R2-2): the rule read only what the second payer's earlier answers paid, never what
     they did with the share, yet its words say each "left the share to the patient". The four earlier bills over two
@@ -536,7 +542,8 @@ def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_
     is to be sent again). The evidence counts no bill that left the share to the patient, and the item is followed up with
     the payer as before, never "expect a $0 answer" or a bill to the patient with "Do not call". One such answer among the
     four is enough to keep the follow-up: the first bill's answer wrote the share off, or put it on the patient and was
-    reversed and answered again writing it off (the two answers' shares are not added together)."""
+    reversed and answered again writing it off (the two answers' shares are not added together). An answer that only asks for
+    something left nobody anything, also where it is filed under the patient's group (30 Dec 2026)."""
     store, lg = world
     reads: list = []
     cid = s1_world(store, lg, tmp_path, reads=reads, answer=answer)
@@ -553,6 +560,27 @@ def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_
     assert "Do not call" not in r["state_basis"], r["state_basis"]
     nxt = drawer(store, r, due)["next_step"]
     assert nxt["action"].startswith("Ask Testshare Health Plan") and nxt["route"] != "bill_patient", (answer, nxt["action"])
+
+
+def test_s1_a_share_past_its_safe_date_goes_again_with_the_proof_of_its_first_send(world, tmp_path):
+    """Nobody confirms how some second payers count a claim they get second: the safe date runs from the date of service, and the claim closes
+    only on the later day counted from the first payer's remittance. Between the two, sent again as it was, it looks late: the step has the proof
+    of its first send go with it (30 Dec 2026: seven such shares, about $120)."""
+    store, lg = world
+    reads: list = []
+    cid = s1_world(store, lg, tmp_path, reads=reads, answer="contractual")
+    run(store, "2026-04-29")
+    due = s1_due(store, lg, tmp_path, reads, s1_item(store, cid))
+    plain = "Not on file: send it again to Testshare Health Plan now, with the first payer's remittance attached."
+    late = ("Not on file: send it again to Testshare Health Plan now, with the first payer's remittance and proof that it was first sent on Mar 23, 2026 "
+            "(the clearinghouse acceptance report or EMA's submission date): the filing limit passed on Mar 2, 2027.")
+    for day, said in ((due, plain), ("2027-03-02", plain), ("2027-03-03", late), ("2027-03-18", late)):
+        run(store, day)
+        r = s1_item(store, cid)
+        assert (r["work_state"], r["state_rule"], r["appeal_deadline"]) == ("work_now", "follow_up_due", "2027-03-02"), (day, brief([r]))
+        assert said in drawer(store, r, day)["next_step"]["steps"], (day, drawer(store, r, day)["next_step"]["steps"])
+    run(store, "2027-03-19")
+    assert s1_item(store, cid)["work_state"] == "expired"
 
 
 @pytest.mark.parametrize("answer", ["reversed_then_left", "split", "answered_twice", "reversed_only"])

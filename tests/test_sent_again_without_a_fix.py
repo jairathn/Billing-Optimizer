@@ -41,14 +41,14 @@ def dd(n: int) -> str:
 TODAY = dd(170)
 
 
-def _send(s, day: str, *, freq: str = "1", lines=VISIT, resp: str = "P", payer: str = PLAN, pid: str = "BIG01") -> None:
+def _send(s, day: str, *, freq: str = "1", lines=VISIT, resp: str = "P", payer: str = PLAN, pid: str = "BIG01", sub: int = 1) -> None:
     x12_837.ensure_schema(s.conn)
     key = f"K837-{day}-{freq}-{resp}"
     s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id, "
-                   "payer_resp, read_version) VALUES (?,?,?,?,?,?,?,?)", (key, F.claim_id(1), day, freq, payer, pid, resp, x12_837.READ_VERSION))
+                   "payer_resp, read_version) VALUES (?,?,?,?,?,?,?,?)", (key, F.claim_id(1, sub=sub), day, freq, payer, pid, resp, x12_837.READ_VERSION))
     for i, (code, mods, units) in enumerate(lines):
         s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
-                       "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i}", key, F.claim_id(1), i + 1, code, mods or None,
+                       "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i}", key, F.claim_id(1, sub=sub), i + 1, code, mods or None,
                                                                          DAY.isoformat(), units))
     s.conn.commit()
 

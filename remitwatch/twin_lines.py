@@ -57,9 +57,10 @@ def of(f: Mapping | None) -> dict:
 
 # ------------------------------------------------------------------------------------------------ what the archive holds
 def _refused_as_copy(det: Any, x: Mapping) -> bool:
+    """Whether the payer refused the line as a duplicate. (One insurer prints the whole charge as allowed beside that: 30 Dec 2026.)"""
     from .detect import DUP_CARCS
-    return not (x.get("paid_cents") or 0) and not (x.get("allowed_cents") or 0) and any(
-        rc in DUP_CARCS and g != "PR" for g, rc, _a in det.adj.get(x["line_key"], ()))
+    took = [a or 0 for g, rc, a in det.adj.get(x["line_key"], ()) if rc in DUP_CARCS and g != "PR"]
+    return not (x.get("paid_cents") or 0) and bool(took) and sum(took) >= (x.get("allowed_cents") or 0)
 
 
 def _index(det: Any) -> dict:
@@ -129,7 +130,8 @@ def find(det: Any, l: Mapping, code: str | None) -> dict | None:
         return None
     who = det._who_answered(l)
     paid = [x for x in mine if x["line_key"] != l["line_key"] and x.get("claim_status_code") not in ("2", "3", "20", "21")
-            and det._who_answered(x) == who and (x.get("allowed_cents") or 0) + (x.get("paid_cents") or 0) > 0 and not det._gone(x)]
+            and det._who_answered(x) == who and (x.get("allowed_cents") or 0) + (x.get("paid_cents") or 0) > 0 and not det._gone(x)
+            and not _refused_as_copy(det, x)]
     refused = [x for x in mine if x["patient_control_number"] == pcn and _refused_as_copy(det, x)]
     if len([x for x in refused if x["claim_key"] == l["claim_key"]]) >= n or (not paid and len(refused) >= n):
         return None

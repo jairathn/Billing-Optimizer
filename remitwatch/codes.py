@@ -9,6 +9,7 @@ from __future__ import annotations
 import calendar
 import re
 from datetime import date, timedelta
+from typing import Callable, Iterable
 
 # --------------------------------------------------------------------------- CARC
 CARC: dict[str, str] = {
@@ -17,10 +18,13 @@ CARC: dict[str, str] = {
     "8": "Procedure inconsistent with the provider's type/specialty (taxonomy)",
     "11": "Diagnosis inconsistent with procedure", "15": "Authorization number missing/invalid",
     "16": "Claim lacks information or has billing error (see RARC)", "18": "Exact duplicate claim/service",
+    "19": "Work-related injury or illness: the workers' compensation carrier's to pay", "20": "Injury or illness covered by the liability carrier",
+    "21": "Injury or illness the no-fault carrier's to pay",
     "22": "Coordination of benefits: may be covered by another payer", "23": "Prior payer adjudication impact",
     "24": "Charges covered under capitation/managed care", "26": "Expenses incurred prior to coverage",
     "27": "Expenses incurred after coverage terminated", "29": "Time limit for filing has expired",
-    "31": "Patient cannot be identified as insured", "35": "Lifetime benefit maximum reached",
+    "31": "Patient cannot be identified as insured", "32": "Patient is not an eligible dependent in the payer's records",
+    "33": "Insured has no dependent coverage", "35": "Lifetime benefit maximum reached",
     "39": "Services denied at the time authorization was requested", "45": "Charge exceeds fee schedule/maximum allowable",
     "49": "Routine/preventive service not covered", "50": "Not deemed a medical necessity by payer",
     "51": "Pre-existing condition", "54": "Multiple physicians/assistants not covered",
@@ -62,7 +66,32 @@ CARC: dict[str, str] = {
     "B22": "Payment adjusted based on the diagnosis", "B23": "Procedure billed is not authorized per your CLIA certification",
     "P1": "State-mandated requirement for property and casualty", "W1": "Workers compensation state fee schedule",
     "114": "Procedure/product not approved by the Food and Drug Administration", "B9": "Patient is enrolled in a Hospice",
-    "177": "Patient has not met the required eligibility requirements", "288": "Referral absent",
+    "177": "Patient has not met the required eligibility requirements", "179": "Patient has not met the required waiting requirements",
+    "288": "Referral absent",
+    # seen on remittances with no words beside them (30 Dec 2026)
+    "37": "Balance does not exceed the deductible", "40": "Charges do not meet qualifications for emergent/urgent care",
+    "89": "Professional fees removed from charges", "94": "Processed in excess of charges", "102": "Major medical adjustment",
+    "115": "Procedure postponed, canceled, or delayed", "121": "Indemnification adjustment: compensation for outstanding member responsibility",
+    "132": "Prearranged demonstration project adjustment", "149": "Lifetime benefit maximum has been reached for this service/benefit category",
+    "161": "Provider performance bonus", "163": "Attachment or other documentation named on the claim was not received",
+    "183": "The referring provider is not eligible to refer the service billed",
+    "189": "An unlisted procedure code was billed when there is a specific code for this procedure/service",
+    "192": "Non-standard adjustment code from a paper remittance",
+    "193": "Original payment decision is being maintained: the payer reviewed the claim and says it was processed properly",
+    "207": "National Provider Identifier (NPI) in an invalid format", "225": "Penalty or interest payment by the payer",
+    "228": "Information a previous payer asked the provider or the subscriber for was not supplied",
+    "250": "The attachment/other documentation that was received was the incorrect one", "251": "The attachment/other documentation that was received was incomplete",
+    "257": "Undetermined during the premium payment grace period", "261": "Procedure or service is inconsistent with the patient's history",
+    "274": "Not payable per the patient's care coordination arrangement", "280": "Not a benefit of the medical plan: submit to the patient's pharmacy plan",
+    "286": "Appeal time limits not met", "299": "The billing provider is not eligible to receive payment for the service billed",
+    "A0": "Patient refund amount", "B1": "Non-covered visits", "P12": "Workers' compensation fee schedule adjustment",
+    "P24": "Payment adjusted based on a preferred provider organization (PPO)",
+    # read by the rules, seen on no remittance yet
+    "38": "Services not provided or authorized by the designated (network/primary care) providers",
+    "42": "Charges exceed our fee schedule or maximum allowable amount", "62": "Denied/reduced for absence of, or exceeded, precertification/authorization",
+    "66": "Blood deductible", "209": "Per regulatory or other agreement the provider cannot collect this amount from the patient; it may be billed to a later payer",
+    "237": "Legislated/regulatory penalty", "A2": "Contractual adjustment", "B6": "Payment adjusted for this type of provider, facility or specialty",
+    "152": "The information submitted does not support this length of service",
 }
 
 # --------------------------------------------------------------------------- RARC
@@ -134,14 +163,14 @@ RARC: dict[str, str] = {
     "N180": "This item or service does not meet the criteria for the category under which it was billed",
     "N197": "The subscriber must update insurance information directly with the payer",
     "N210": "Alert: you may appeal this decision", "N245": "Incomplete/invalid plan information for other insurance",
-    "N258": "Missing/incomplete/invalid billing provider/supplier address",
     "N276": "Missing/incomplete/invalid other payer referring provider identifier",
-    "N362": "The number of days or units of service exceeds our acceptable maximum", "N382": "Missing/incomplete/invalid patient identifier",
+    "N362": "The number of days or units of service exceeds our acceptable maximum",
+    "N375": "Missing/incomplete/invalid questionnaire/information required to determine dependent eligibility", "N382": "Missing/incomplete/invalid patient identifier",
     "N386": "Decision based on a National Coverage Determination (NCD)",
     "N393": "Missing progress notes/report", "N395": "Missing laboratory report", "N457": "Missing diagnostic report",
     "N479": "Missing Explanation of Benefits (Coordination of Benefits or Medicare Secondary Payer)",
     "N480": "Incomplete/invalid Explanation of Benefits (Coordination of Benefits or Medicare Secondary Payer)", "N503": "Missing work status report",
-    "N461": "Missing nursing notes", "N791": "Missing history & physical report",
+    "N668": "Incomplete/invalid prescription", "N461": "Missing nursing notes", "N791": "Missing history & physical report",
     "N163": "Medical record does not support code billed per the code definition",
     "N704": "Alert: you may not appeal this decision but can resubmit this claim or service with corrected information if warranted",
     "N421": "Claim payment was the result of a payer's retroactive adjustment due to a review organization decision",
@@ -150,6 +179,68 @@ RARC: dict[str, str] = {
     "N646": "Reimbursement has been adjusted based on the guidelines for an assistant",
     "N815": "Missing/incomplete/invalid National Drug Code (NDC) unit count",
     "N816": "Missing/incomplete/invalid National Drug Code (NDC) unit of measure",
+    # seen on remittances with no words beside them (30 Dec 2026)
+    "N105": "Misdirected claim: the patient is a Railroad Medicare beneficiary, whose claims go to its own contractor",
+    "N127": "Misdirected claim: the patient is a beneficiary of a mine workers' health fund", "N472": "Payment for this service has been issued to another provider",
+    "N686": "Missing/incomplete/invalid questionnaire needed to complete the payment determination", "N675": "Additional information is required from the injured party",
+    "N559": "Not payable in this service area: file with the plan where the ordering physician is located",
+    "N549": "Alert: the patient's yearly out-of-pocket maximum has been met", "N517": "Resubmit a new claim with the requested information",
+    "N111": "No appeal right except on the question of a duplicate: the service was on a claim already decided", "N578": "Coverages do not apply to this loss",
+    "N465": "Missing physical therapy notes/report", "N709": "Incomplete/invalid notes", "N710": "Missing notes", "N929": "Missing/incomplete/invalid photo(s)",
+    "N705": "Incomplete/invalid documentation", "N939": "Alert: you may contact us for a peer-to-peer review",
+    "N888": "Alert: an electronic request for additional information was sent for this claim",
+    "N48": "Claim information does not agree with information received from the other insurance carrier",
+    "N448": "This drug/service/supply is not included in the fee schedule or contracted fee arrangement",
+    "M115": "This item is denied when provided by a non-contract or non-demonstration supplier",
+    "N891": "The first insurer already paid the most this plan allows", "N936": "Reduced as the second or a later procedure of the day",
+    "N670": "This service is the primary procedure under the multiple procedure reduction", "N846": "The National Drug Code (NDC) does not match the code billed",
+    "N442": "Payment based on an alternate fee schedule", "N425": "Statutorily excluded service", "MA125": "Payment constitutes payment in full by law",
+    "N36": "Claim must meet the primary payer's processing requirements before this payer can consider payment",
+    "N10": "Decision based on the findings of a review organization, a professional consultant or a manual review",
+    "N572": "Not payable unless the required reporting codes and modifiers are submitted", "N650": "This policy was not in effect for this date of loss",
+    "N82": "Provider must accept insurance payment as payment in full when a third party payer contract specifies full reimbursement",
+    "MA27": "Missing/incomplete/invalid entitlement number or name shown on the claim", "N34": "Incorrect claim form/format for this service",
+    "N211": "Alert: you may not appeal this decision", "MA44": "Alert: no appeal rights; the decision is based on law",
+    "N535": "Payment is adjusted when the procedure is performed in this place of service", "N520": "Alert: paid from a consumer spending account",
+    "N367": "Alert: claim information forwarded to a consumer spending account processor", "N510": "Alert: the consumer spending account does not hold enough to pay this",
+    "M117": "Not covered unless submitted electronically", "N199": "Additional payment or recoupment approved based on a payer-initiated review/audit",
+    "N216": "This type of service is not covered, or the patient is not enrolled in this portion of the benefit package",
+    "N192": "Alert: patient is a Medicaid/Qualified Medicare Beneficiary",
+    "N12": "Policy provides coverage supplemental to Medicare, and the member is not enrolled in that part of Medicare",
+    "N122": "Add-on code cannot be billed by itself", "N598": "Health care policy coverage is primary",
+    "N694": "Alert: this reversal is due to a resubmission/change to the claim by the provider", "N692": "Alert: this reversal is due to an incorrect rate on the initial adjudication",
+    "N377": "Payment based on a processed replacement claim", "MA83": "The claim did not say whether this plan is the primary or secondary payer",
+    "N202": "Alert: additional information/explanation will be sent separately", "N1": "Alert: you may appeal this decision in writing within the required time limits",
+    "N617": "The enrollee is in the second or third month of the premium grace period", "N619": "Coverage ended for non-payment of premium",
+    "N674": "Not covered unless a prerequisite procedure/service has been provided", "N426": "No coverage when self-administered",
+    "N573": "Alert: you have been overpaid and will be asked separately to refund it",
+    "N6": "Under federal employees' law the payer cannot pay more than Medicare would have allowed", "N170": "A new/revised/renewed certificate of medical necessity is needed",
+    "M47": "Missing/incomplete/invalid payer claim control number", "N181": "Additional information is required from another provider involved in this service",
+    "N538": "A facility is responsible for payment to outside providers who furnish these services to its residents", "N656": "Interest payment",
+    "MA13": "Alert: you may be subject to penalties if you bill the patient for amounts not reported with the PR (patient responsibility) group code",
+    "MA59": "Alert: the patient overpaid you for these services", "MA72": "Alert: the patient overpaid you for these assigned services",
+    "MA91": "Alert: this determination is the result of the appeal you filed", "MA64": "This payer pays third: it needs what the first and the second one paid",
+    "MA30": "Missing/incomplete/invalid type of bill", "M13": "Only one initial visit is covered per specialty per medical group", "M23": "Missing invoice",
+    "M28": "Does not qualify for payment under Part B when Part A coverage is exhausted or not otherwise available",
+    "M41": "Not paid: the patient has no legal obligation to pay for this", "M135": "Missing/incomplete/invalid plan of treatment", "N3": "Missing consent form",
+    "N13": "Payment based on professional/technical component modifier(s)", "N15": "Services for a newborn must be billed separately",
+    "N26": "Missing itemized bill/statement", "N35": "Program integrity/utilization review decision", "N37": "Missing/incomplete/invalid tooth number/letter",
+    "N113": "Only one initial visit is covered per physician, group practice or provider", "N123": "Split service: this part represents some of the units submitted",
+    "N152": "Missing/incomplete/invalid replacement claim information", "N161": "This drug/service/supply is covered only when the associated service is covered",
+    "N182": "This claim/service must be billed according to the schedule for this plan", "N189": "Paid as a one-time exception to the plan's benefit restrictions",
+    "N206": "The supporting documentation does not match the information sent on the claim", "N237": "Incomplete/invalid patient medical record for this service",
+    "N347": "Payment has already been made for this same service to another provider", "N354": "Incomplete/invalid invoice",
+    "N363": "Alert: new policies/procedures that would affect this determination are to come", "N397": "Benefits are not available for incomplete services/undelivered items",
+    "N416": "This service is allowed once in a three-year period", "N428": "Not covered when performed in this place of service",
+    "N435": "Exceeds the number/frequency approved within the time period without support documentation", "N569": "Not covered when performed for the reported diagnosis",
+    "N607": "Service provided for a non-compensable condition", "N623": "Not covered when deemed unscientific/unproven/outmoded/experimental/excessive/inappropriate",
+    "N658": "The billed service is not considered a medical expense", "N693": "Alert: this reversal is due to a cancellation of the claim by the provider",
+    "N755": "Missing/incomplete/invalid ICD indicator", "N776": "This service is not a covered telehealth service",
+    "N783": "Alert: patient is a Medicaid/QMB beneficiary; review your records for any wrongfully collected copayment",
+    # read by the rules, seen on no remittance yet
+    "M85": "Subjected to review of physician evaluation and management services", "N610": "Alert: payment based on an appropriate level of care",
+    "N102": "Denied without reviewing the medical record: the requested records were not received, or not in time",
+    "N109": "Alert: this claim/service was chosen for complex review", "N55": "Procedures for billing with group/referring/performing providers were not followed",
 }
 
 # --------------------------------------------------------------------------- code attributes
@@ -1228,10 +1319,17 @@ APPEAL_DEFAULT_RECEIPT = {"medicare": MEDICARE_RECEIPT_DAYS}
 # not the appeal window: some payers count from the date of service, others from the original remittance. Only rules
 # read in the payer's own manual or the regulation are listed; for other payers the filing limit in the participation
 # agreement applies, and the finding keeps the appeal window with a note saying so.
+# (what traditional Medicare says of a claim it will not decide on: it returned it as unprocessable, or the claim came on paper. No appeal goes, and a
+# new claim mends either, whatever reason stands beside the remark. The weekly check reads it too)
+NEW_CLAIM_ONLY = frozenset({"MA130", "M117"})
 CORRECTED_RULES: list[dict] = [
     {"match": r"^Medicare|^Railroad Medicare", "kinds": {"medicare"}, "rarc": "MA130", "days": 365, "months": 12, "clock": "dos", "verified": True,
      "label": "Medicare Part B: a claim returned as unprocessable (MA130) is fixed by sending a new claim within 1 calendar year of the date of service (42 CFR 424.44)",
      "source": "42 CFR 424.44; WPS, How to correct a rejected claim"},
+    {"match": r"^Medicare|^Railroad Medicare", "kinds": {"medicare"}, "rarc": "M117", "days": 365, "months": 12, "clock": "dos", "verified": True,
+     "label": "Medicare Part B: a claim refused for coming on paper (M117) has no appeal (MA44). Like one returned as unprocessable (MA130) it is fixed by a new "
+              "claim, sent electronically, within 1 calendar year of the date of service (42 CFR 424.44)",
+     "source": "42 CFR 424.32(d) and 424.44; the remarks' own words"},
     {"match": r"^Medicare|^Railroad Medicare", "kinds": {"medicare"}, "clerical": True, "days": 365, "months": 12, "clock": "remit", "verified": True,
      "label": "Medicare Part B takes no corrected claims: ask for a reopening (a clerical error, including a wrong or missing modifier) within 1 year of the initial determination (42 CFR 405.980)",
      "source": "42 CFR 405.980(b); CMS Claims Processing Manual ch. 34 sec. 10.4; CGS reopening and redetermination job aid, December 2025"},
@@ -1330,6 +1428,29 @@ MEDICARE_CLERICAL_SIGNALS = {"EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR",
 MEDICARE_CLERICAL_CARCS = {"4", "5", "6", "11", "146", "181", "182", "199"}         # a whole claim denied for its codes or modifiers
 
 
+# the plan asked the patient for something and has no answer yet: it pays or refuses once it has one, so nobody is billed first, and nothing on the
+# claim is there to correct
+WAITS_FOR_PATIENT = "227"
+# ... or it leaves the visit to another kind of insurance, for an injury: at work (19), by somebody's liability (20), in a car (21). Only the
+# patient can say whether it was one, so such an answer waits for them as well
+INJURY_CARCS = frozenset({"19", "20", "21"})
+# reasons that say a paper is missing: one the payer asks for (252, 226), one the claim names that never reached it (163), a wrong one (250), an
+# incomplete one (251)
+PAPER_CARCS = frozenset({"226", "252", "163", "250", "251"})
+# reasons that only restate the payer's price, an earlier payer's part or the patient's share: they refuse nothing
+IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
+
+
+def nothing_allowed(charge: int | None, paid: int | None, allowed: int | None, adj) -> bool:
+    """Whether the amount a payer prints as allowed says nothing: the whole charge, on a line it paid nothing for, left none of to the patient's
+    share and refused, or on the reversal of such a line (`adj`: its reasons, or its claim's where it has none: group, reason and cents). One
+    insurer prints it so. It allowed nothing, and the analysis reads nothing (30 Dec 2026: a second lesion refused as a duplicate was on no
+    list, and such a line ranked as the day's dearest surgery)."""
+    if not charge or paid or allowed != charge:
+        return False
+    return any(a and rc not in IGNORE_CARCS for _g, rc, a in adj) and not any(a and g == "PR" and rc in ("1", "2", "3") for g, rc, a in adj)
+
+
 def corrected_rule(payer_group: str | None, payer_kind: str | None, rarcs: str | None = None, signal: str | None = None,
                    carc_code: str | None = None, **facts) -> dict | None:
     """The clock for fixing and resending a claim to this payer: {'days', 'clock' ('dos' or 'remit'), 'label', 'source',
@@ -1343,6 +1464,10 @@ def corrected_rule(payer_group: str | None, payer_kind: str | None, rarcs: str |
     carc = carc_code or f.get("carc")
     if carc and not f.get("carc"):
         f["carc"] = carc
+    if (carc == WAITS_FOR_PATIENT or carc in INJURY_CARCS) and "MA130" not in (rarcs or "") and not _appeal_one(grp, kind, f).get("no_appeal"):
+        # no corrected claim goes, so its limit never closes such an item: the day that counts is the payer's window to look at its answer again
+        # (30 Dec 2026: a visit whose patient had to answer the plan was past the limit of a claim nobody had to send, and its page disputed it)
+        return None
     clerical = signal in MEDICARE_CLERICAL_SIGNALS or (signal == "CLAIM_DENIED_UNPAID" and (carc or "") in MEDICARE_CLERICAL_CARCS)
     for r in CORRECTED_RULES:
         if r.get("rarc") and r["rarc"] not in (rarcs or ""):
@@ -1924,11 +2049,81 @@ def payer_words(payer_group: str | None, payer_name: str | None = None, default:
     `default`: the words where neither is known; "The payer" starts a sentence."""
     grp, name = str(payer_group or "").strip(), " ".join(str(payer_name or "").split())
     if grp and not shared_group(grp):
-        return grp
+        return grp[:1].upper() + grp[1:] if default[:1].isupper() else grp
     if name and not shared_group(name):
         return name
     kind = next((w for g, w in _NAMELESS.items() if grp == g or grp.startswith(g + " ")), None)
     return default if kind is None else kind[:1].upper() + kind[1:] if default[:1].isupper() else kind
+
+
+_OWN_CLAIM = re.compile(r"(F?[A-Z]{2})([0-9OI]{2}[A-Z0-9]{5}C[0-9OI]{3})")
+
+
+def own_claim_number(said: str | None) -> str | None:
+    """The practice's claim number, where the payer has it with a letter O or I for a zero or a one: it read the number off a claim sent on paper.
+    EMA's numbers never hold those two letters (30 Dec 2026: none of the 157,000 the practice had sent, and 74 in its remittances), so the
+    answer is that claim's own. None where the number needs no such reading, or has another shape."""
+    m = _OWN_CLAIM.fullmatch(said or "")
+    own = m.group(1) + m.group(2).translate(str.maketrans("OI", "01")) if m else None
+    return own if own != said else None
+
+
+def own_line_number(said: str | None) -> str:
+    """The practice's own number of a service line as a payer's answer repeats it (REF 6R), or "" where it names no line among all the claims:
+    a mere place on the claim (1, 2), a word (UNKNOWN)."""
+    n = (said or "").strip()
+    return n if len(n) >= 5 and any(c.isdigit() for c in n) else ""
+
+
+def answered_again_that_day(given: Iterable[str], backs: Iterable[str], on: str) -> bool:
+    """Whether a payer that turned an answer round on day `on` answered the service more than once that day, so that the reversal can be of
+    that day's own answer (30 Dec 2026). `given`, `backs`: the days of its answers to one service of a claim, and of their reversals. One has
+    to be left standing: as many reversals as answers by then means that the claim's first answer is not on file (the archive starts in 2024)
+    and the day's answer is that one given again. A file names a day's answers in any order, so their place in it says nothing."""
+    given = [d for d in given if d <= on]
+    return given.count(on) > 1 and len(given) > sum(d <= on for d in backs)
+
+
+def claim_versions(a: str, b: str) -> bool:
+    """Whether two numbers a payer gave its claims are one claim processed again: the same number, or versions of it, as some
+    payers number what they process again (the last three characters or fewer changed, or as many added)."""
+    a, b = sorted((a, b), key=len)
+    kept = len(a) - (3 if len(a) == len(b) else 0)
+    return a == b or (len(b) - len(a) <= 3 and kept >= 6 and a[:kept] == b[:kept])
+
+
+def one_line(x, y, *, line: Callable, claim: Callable, mods: Callable) -> bool:
+    """Whether two answers a payer that pays first gave to a service are about one line of it, answered again, or about two (two lesions, each
+    answered on its own). The practice's own line numbers (own_line_number) say so where both answers name one. Else the payer's claim
+    number: the same one is one claim processed again. A new one says nothing (many payers number each answer anew), and there the modifiers do: a
+    second lesion is billed with one that sets it apart (30 Dec 2026: 281 such pairs of answers without a line number, none of two lesions)."""
+    a, b = line(x), line(y)
+    if a and b:
+        return a == b
+    m, n = claim(x), claim(y)
+    return not m or not n or claim_versions(m, n) or set(mods(x) or ()) == set(mods(y) or ())
+
+
+def second_plans(asked: Iterable, firsts: Iterable, *, group: Callable, claim: Callable, day: Callable, stood: Callable) -> list:
+    """The answers a patient's second plan with an insurer gave to one visit, whose first plan answered it too. The two are two payers: what one answers,
+    pays or takes back is never the other's (30 Dec 2026: since 2024 one insurer had refused about 60 shares, worth $5,000, as copies of its first
+    plan's claims, and no list named one). `asked`: the visit's answers given as second payer; `firsts`: the ones given as the payer that pays first
+    that paid a service of it or left the patient a share. Two plans show where an insurer answered as second payer while such an answer of its own stood
+    on another claim (`stood(answer, day)`), and no other insurer answered first. One that learns that another plan pays first takes its first answer
+    back before it answers as second payer. Medicare has no second plan: its answers are left out by the callers."""
+    firsts = list(firsts)
+    if len({group(y) for y in firsts}) != 1:
+        return []
+    mine = [x for x in asked if group(x) == group(firsts[0])]
+    return mine if any(claim(y) != claim(x) and stood(y, day(x)) for x in mine for y in firsts) else []
+
+
+def plan_words(payer_group: str | None, payer_name: str | None, which: str, beside: str | None) -> str:
+    """The name of one of a patient's two plans with one insurer, the one that pays 'first' or the 'second'. As a payer group it is like no other: every
+    rule that asks whether two answers are one payer's reads two payers. Two administrators that share a group (`beside`: the other plan's payer's
+    own name) are two companies, and each keeps its name."""
+    words = payer_words(payer_group, payer_name)
+    return words if shared_group(payer_group) and payer_name != beside else f"the {which} {words} plan"
 
 
 def item_payer(f: dict, default: str = "the payer") -> str:

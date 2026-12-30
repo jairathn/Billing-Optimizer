@@ -397,6 +397,18 @@ def _same_payer_named(group: Any, name: Any, other: Any) -> bool:
     return _same_payer(group, other)
 
 
+def first_payers(p: dict, share: dict, refused: str | None) -> bool:
+    """Whether a payment EMA posted is the first payer's, beside a second payer's refusal of the share it left (`share`: the item's second_share).
+    EMA posts two plans of one insurer under one name: the remittance its check is tells whose it is (first_checks), and a payment with none is the
+    first plan's where it was posted by the day of the refusal (`refused`)."""
+    group = share.get("first_payer_group")
+    if not group:
+        return _same_payer_named(p["group"], p["payer"], share.get("first_payer"))
+    key = p.get("tk835")
+    return _same_payer_named(p["group"], p["payer"], group) and (
+        key in (share.get("first_checks") or ()) if key else bool(refused) and (p["posted"] or "") <= refused)
+
+
 def next_payer_need(answers: Iterable[tuple], pat_paid: Any, written: Any) -> int:
     """What one line of a claim needed from the next payer for itself, in cents: the share the first payer's answers left on
     it, less what EMA shows the patient paid there (`pat_paid`) and what EMA wrote off there beyond the first payer's own
@@ -6901,9 +6913,9 @@ def _outcome_of(f, ts, cand, mapped, own, pays, reasons, handled, code_once, fr,
         key = (ln["link"], ln["svc"], ln["cpt"])
         prows = pays.get(key, [])
         if first_payer:
-            res["first_payer_paid"] = res.get("first_payer_paid", 0) + sum(p["cents"] or 0 for p in prows
-                                                                           if _same_payer_named(p["group"], p["payer"], first_payer))
-            prows = [p for p in prows if not _same_payer_named(p["group"], p["payer"], first_payer)]
+            theirs = [p for p in prows if first_payers(p, share, f.get("payment_date"))]
+            res["first_payer_paid"] = res.get("first_payer_paid", 0) + sum(p["cents"] or 0 for p in theirs)
+            prows = [p for p in prows if p not in theirs]
 
         def is_own(p: dict) -> bool:
             # the item's own remittance: its trace, or another number C1 paired with that trace (EMA keyed it wrong)
@@ -7079,7 +7091,10 @@ def _outcome_of(f, ts, cand, mapped, own, pays, reasons, handled, code_once, fr,
                                     or (own_carc is not None and own_carc != "29" and f.get("category") in ("denial", "bundling")))
     patient_kinds = ("denial", "bundling")
     co_closed = any(z["grp"] == "CO" and z["cents"] > 0 for z in counted)
-    moved = category in patient_kinds and res["patient_after"] > 0 and co_closed and not no_patient
+    # (a patient's payment settles what it could pay for, half of it or more, as in states.settled_in_ema: the dollar or two left of a copay, posted
+    # on the visit the payer had refused beside it, closed that visit. 30 Dec 2026)
+    enough = max(1, math.ceil(CLOSE_SHARE * (f.get("shortfall_cents") or 0)))
+    moved = category in patient_kinds and res["patient_after"] >= enough and co_closed and not no_patient
     res["moved_to_patient"] = moved
     nothing_after = not any_after and res["patient_after"] == 0 and not others_later
     pay_after = res["paid_after_same"] + res["paid_after_other"]

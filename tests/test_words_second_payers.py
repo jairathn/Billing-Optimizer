@@ -485,7 +485,7 @@ def test_a_line_that_is_the_patients_waits_for_no_answer_of_the_supplement(w, th
     assert "3 lines waiting" not in " ".join(words.values()) and "lines waiting" not in words["99213"], words
     assert "The deductible of this line ($9.00) is the patient's" in words["17003"] and "99213 (to bill to the patient, $90.00)" in words["17003"], words["17003"]
     if third:
-        assert "11102 (the second payer has not paid its share, $20.00, due " in words["99213"], words["99213"]
+        assert "11102 (no answer from the second payer is on file, $20.00, due " in words["99213"], words["99213"]
 
 
 @pytest.mark.parametrize("shown", [

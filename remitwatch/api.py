@@ -1696,7 +1696,7 @@ def _name(last: str | None, first: str | None, middle: str | None = None) -> str
 def _links_typed(text: str) -> list[int]:
     """EMA's visit numbers of the claim whose number is typed (whole, or its bill's nine characters or more), else none. Any
     other text (a member number, a name) is never looked up: with names hidden, no such search may read the claims."""
-    up = re.sub(r"[\s\-#]+", "", text).upper()
+    up = claim_numbers.typed(re.sub(r"[\s\-#]+", "", text).upper())
     if not claim_numbers.shaped(up) or "ema_link" not in _columns():
         return []
     conn = db()
@@ -3833,7 +3833,7 @@ def claims_search(q: Optional[str] = None, request: Request = None, _: str = Dep
     found: list[dict] = []
     conn = db()
     try:
-        for key in dict.fromkeys(k for k in (up, bare) if len(k) >= 3):
+        for key in dict.fromkeys(k for k in (up, bare, claim_numbers.typed(bare)) if len(k) >= 3):
             # any submission of a bill, answered or not
             found += [{"pcn": x} for x in [*claim_numbers.starting_with(conn, key), claim_numbers.bill_of(key), key]]
     finally:

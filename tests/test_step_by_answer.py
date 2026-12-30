@@ -447,6 +447,71 @@ def test_a_refusal_paid_later_and_then_taken_back_is_no_longer_argued_as_the_old
     assert "nobody has worked it" not in words(out) + why, words(out)
 
 
+# the payer's own answers of one line, on the days after the visit: what it paid then (0: refused, below zero: the payment it took back)
+PAID_AND_BACK = {
+    "it paid more in between": ({20: [60], 60: [-60, 160], 120: [-160, 0]}, "paid 11606 $160.00 on May 1, 2026", "took the payment back on Jun 30, 2026 and refused it"),
+    "it paid less, and undid that on the same day": ({20: [160], 120: [-160, 60, -60, 0]}, "paid 11606 $160.00 on Mar 22, 2026", "took the payment back on Jun 30, 2026 and refused it"),
+    "it paid the same twice": ({20: [160], 60: [-160, 160], 120: [-160, 0]}, "paid 11606 $160.00 on Mar 22, 2026", "took the payment back on Jun 30, 2026 and refused it"),
+    "it took it back in two steps": ({20: [160], 60: [-160, 60], 120: [-60, 0]}, "paid 11606 $160.00 on Mar 22, 2026",
+                                     "took the payment back in parts, the last of it on Jun 30, 2026, and refused it"),
+}
+
+
+def answers_of_one_line(store, days: dict) -> None:
+    """Medicare's answers of 11606 (charge $410.00), a remittance a day; the item rests on the newest, a refusal with CO-B15."""
+    cl = {"pcn": F.claim_id(1), "cfi": "MB", "pccn": "PCN-A", "received": dd(5)}
+
+    def one(cents: int, first: bool) -> dict:
+        back = cents < 0 or first       # (a refusal it turned round before it paid)
+        adj = [("CO", "45", 410 - abs(cents))] if cents else [("CO", "B15", 410)]
+        return dict(cl, status="22" if back else "1", lines=[ln("11606", -410 if back else 410, cents, [(g, c, -a if back else a) for g, c, a in adj],
+                                                                 svc=dd(0), lcn="1")])
+    for i, (n, paid) in enumerate(days.items()):
+        claims = [one(c, first=not c and k + 1 < len(paid)) for k, c in enumerate(paid)]
+        if n < max(days):
+            remit(store, trace=F.check_no(i + 3), paid_on=dd(n), payer=MED["payer_name"], claims=claims)
+        else:
+            refused(store, "11606", "B15", payer=MED, signal="DENIED_OTHER", actionable="appeal", answers=(n,), claims=[claims[-1], *claims[:-1]])
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("story_", PAID_AND_BACK)
+def test_the_payment_taken_back_is_named_with_its_own_day(store, ledger, tmp_path, host, story_):
+    """The page named the most the payer had paid with the day of its first payment, and called every line it paid two amounts for "taken back in
+    parts", an answer it undid the day it gave it included (30 Dec 2026)."""
+    days, paid, back = PAID_AND_BACK[story_]
+    answers_of_one_line(store, days)
+    out = told(store, ledger, tmp_path, host, dd(130))
+    says, act = out["verdict"]["sentence"], out["next_step"]["action"]
+    for w in (paid, back):
+        assert w in says and w in act, (w, says, act)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_payment_undone_the_day_it_was_made_was_never_one(store, ledger, tmp_path, host):
+    """Refused; later, on one day, paid, turned round and refused again. No money came, so nothing was taken back and nothing is to post."""
+    answers_of_one_line(store, {20: [0], 120: [0, 160, -160, 0]})
+    out = told(store, ledger, tmp_path, host, dd(130))
+    assert not [w for w in ("taken back", "took the payment back", "takeback") if w in words(out)], words(out)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_whole_claim_taken_back_names_what_the_claim_was_paid(store, ledger, tmp_path, host):
+    """Three services paid on one day, all taken back on one day and the claim refused: the verdict said the payer "paid the line" the largest of
+    the three, and took it back "in parts" (one of two such pages of 30 Dec 2026)."""
+    cl, paid = {"pcn": F.claim_id(1), "cfi": "12", "pccn": "PCN-A", "received": dd(5)}, {"99203": 49, "11102": 62, "11103": 67}
+    lines = lambda sign, got, why: [ln(c, 210 * sign, sign * a if got else 0, [("CO", why, sign * (210 - (a if got else 0)))], svc=dd(0), lcn=str(i + 1))    # noqa: E731
+                                    for i, (c, a) in enumerate(paid.items())]
+    remit(store, trace=F.check_no(7), paid_on=dd(20), payer=ANT["payer_name"], claims=[dict(cl, status="1", lines=lines(1, True, "45"))])
+    refused(store, "99203", "133", payer=ANT, signal="CLAIM_DENIED_UNPAID", actionable="appeal", answers=(120,),
+            evidence={"unpaid": [[c, dd(0)] for c in paid], "codes": list(paid)}, claims=[
+                dict(cl, status="4", lines=lines(1, False, "133")), dict(cl, status="22", lines=lines(-1, True, "45"))])
+    store.conn.execute("UPDATE findings SET line_key=NULL, procedure_code=NULL, billed_code=NULL, charge_cents=63000 WHERE finding_id='F1'")
+    store.conn.commit()
+    says = told(store, ledger, tmp_path, host, dd(130))["verdict"]["sentence"]
+    assert "paid the claim $178.00 on Mar 22, 2026, took the payment back on Jun 30, 2026 and refused it" in says, says
+
+
 def kept_back(store, paid: str, paid_cents: int, paid_on: int, *, on: int, cents: int | None = None, payer: dict = MED, k: int = 9) -> dict:
     """A later check of the payer's, cut by a payment it had made on the remittance `paid` (a provider-level WO that names the claim), and what
     a run keeps of it on the item (detect._taken_back_detail). cents: what it kept, all of the payment unless said."""
@@ -693,8 +758,8 @@ def test_the_letter_argues_the_policy_the_payer_cites(carc, rarc, said):
 
 # ------------------------------------------------------------------------ the other insurer's EOB: whose it is, where the files say it
 @pytest.mark.parametrize("host", HOSTS)
-@pytest.mark.parametrize("known", ["its remittance is on file", "EMA lists the plan", "no other plan is on file", "the refusal names it", "the refusal names it, billed",
-                                   "the refusal names nobody"])
+@pytest.mark.parametrize("known", ["its remittance is on file", "EMA lists the plan", "EMA lists the plan, billed", "EMA lists the plan second",
+                                   "no other plan is on file", "the refusal names it", "the refusal names it, billed", "the refusal names nobody"])
 def test_the_other_insurers_eob_is_named_where_the_files_name_it(store, ledger, tmp_path, host, known):
     """A payer that asks for the other insurer's answer (MA04) as the second payer: the page named "the other insurer" above a step that knew
     Medicare had answered first, and on a claim with no other plan on file it asked for an EOB nobody has (the reading of 29 Dec 2026)."""
@@ -708,8 +773,11 @@ def test_the_other_insurers_eob_is_named_where_the_files_name_it(store, ledger, 
             send_837(store, day=dd(4), payer="AETNA", payer_id="60054", code="99213", svc=dd(0))
         store.conn.commit()
     elif known != "no other plan is on file":
-        load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=180, svc=SERVICE, primary=P["medicare"], payer=P["medicare"], secondary=P["bcbs"]),
+        one, two = (P["bcbs"], P["medicare"]) if known.endswith("second") else (P["medicare"], P["bcbs"])
+        load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=180, svc=SERVICE, primary=one, payer=one, secondary=two),
                                        later(posted=SERVICE + dt.timedelta(days=60))])
+        if known.endswith("billed"):
+            send_837(store, day=dd(4), payer=P["medicare"].upper(), payer_id="00000", code="99213", svc=dd(0))
         store.conn.execute("UPDATE findings SET ema_link = ?", (F.link_no(1),))
         store.conn.commit()
     out = told(store, ledger, tmp_path, host, dd(60))
@@ -717,9 +785,18 @@ def test_the_other_insurers_eob_is_named_where_the_files_name_it(store, ledger, 
     if known == "its remittance is on file":
         assert action.startswith(f"Send Anthem / BCBS {MED['payer_group']}'s remittance of {states.day(dd(12))} (its EOB: what it allowed, paid and left)"), action
         assert "The patient has no other insurance" not in all_ and "the other insurer's EOB for this service" not in all_, all_
-    elif known == "EMA lists the plan":
-        assert action.startswith("Send Anthem / BCBS the other insurer's EOB for this service (what it allowed, paid and left)"), action
-        assert "The patient has no other insurance" in all_, all_
+    elif known in ("EMA lists the plan", "EMA lists the plan, billed"):
+        plan = P["medicare"]            # (EMA's own name for it)
+        assert action.startswith(f"Send Anthem / BCBS {plan}'s EOB for this service (what it allowed, paid and left)"), action
+        assert f"EMA lists {plan} as the plan that pays first" in action and "The patient had no cover with" in all_, all_
+        assert (f"A claim file went to {plan} on {states.day(dd(4))} and no answer of it is on file here: ask it for its answer first." if known.endswith("billed") else
+                f"No claim to {plan} is on file here: bill it first, and send its EOB when it answers.") in all_, all_
+    elif known == "EMA lists the plan second":
+        # the payer that refused got the claim first, and wants the EOB of a plan that was to pay after it: which one pays first is the question
+        plan = P["medicare"]
+        assert action.startswith(f"Settle which plan pays first, Anthem / BCBS or {plan}"), action
+        assert f"{plan} pays first: send it the claim as the first payer by {states.day(dd(365))}" in all_ and "Anthem / BCBS pays first: the patient has to tell" in all_, all_
+        assert "the other insurer's EOB for this service" not in all_ and "appeal packet" not in all_, all_
     elif known.startswith("the refusal names it"):
         assert action.startswith("Send Anthem / BCBS Aetna's EOB for this service (what it allowed, paid and left)"), action
         assert "its remittance names Aetna as the plan that pays first" in action and "The patient had no cover with Aetna that day" in all_, all_

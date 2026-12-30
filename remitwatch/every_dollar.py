@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
 from . import returned
 
-VERSION = "3"
+VERSION = "4"
 
 # ------------------------------------------------------------------------------------------------------------ reasons
 # the reasons that put an amount above what the payer allows (its price): a cut beside what it allowed. On an answer that
@@ -135,7 +135,7 @@ PRICED_MODS = frozenset({"26", "TC", "52", "53", "54", "55", "56", "62", "66", "
 class Reply:
     """One claim's answer to one service (a bill's day and code): the lines of the code on the claim, added."""
     __slots__ = ("ck", "tk", "day", "st", "payer", "cfi", "pid", "plan", "group", "kind", "company", "pcn", "icn", "freq",
-                 "charge", "paid", "adj", "units", "lks", "mods", "npi", "pos", "rev", "gone", "undoes", "alone", "notice", "copy",
+                 "charge", "paid", "adj", "asks", "units", "lks", "mods", "npi", "pos", "rev", "gone", "undoes", "alone", "notice", "copy",
                  "plb", "nxt", "fwd", "_bag")
 
     def __init__(self, c: dict):
@@ -146,6 +146,7 @@ class Reply:
         self.charge = self.paid = self.plb = 0
         self.units = 0.0
         self.adj: dict[tuple, int] = {}
+        self.asks: set[tuple] = set()           # its reasons under the patient's group that only ask for something (states.only_asked)
         self.lks: list = []
         self.mods, self.npi = "", None
         self.rev = self.gone = self.copy = self.nxt = self.alone = False
@@ -161,12 +162,15 @@ class Reply:
         q.paid, q.rev = paid, r.rev or paid < 0
         return q
 
-    def add(self, p: list) -> None:
-        """Another line of the code on the claim: [day, code, charge, paid, adjustments, units, line key, modifiers, npi]."""
+    def add(self, p: list, asks: Any = ()) -> None:
+        """Another line of the code on the claim: [day, code, charge, paid, adjustments, units, line key, modifiers, npi]. `asks`: the lines and
+        claims whose PR reasons only ask for something."""
         self.charge += p[2]
         self.paid += p[3]
         for g, r, a in p[4]:
             self.adj[(g, r)] = self.adj.get((g, r), 0) + a
+        if p[6] in asks or self.ck in asks:
+            self.asks |= {(g, r) for g, r, _a in p[4] if g == "PR"}
         self.units += p[5]
         if p[6]:
             self.lks.append(p[6])
@@ -202,7 +206,7 @@ def _split(r: Reply) -> dict:
             price[(g, c)] = a
         elif a < 0:
             added += a
-        elif g == "PR":
+        elif g == "PR" and (g, c) not in r.asks:
             put[(g, c)] = a
         elif a:
             ref[(g, c)] = a
@@ -235,8 +239,9 @@ def _undo(replies: list[Reply], billed: int | None = None) -> None:
     same charge and the same payment first (the oldest reversal first, the newest answer before it), else the same charge on
     the payer's own claim number or claim id. An answer of the reversal's own day is its redo, never what it undid, unless
     both are lines of one claim, or the payer answered more often that day than the service was billed (`billed`: EMA's
-    charge for it): then it changed its mind twice in one day, and the last answer stands. A reversal with no payment of
-    its payer before it undoes one that is not on file ('alone'): it takes nothing from the answer that came with it."""
+    charge for it): then it changed its mind twice in one day, and the last answer stands, but where the reversal turns
+    round the very reasons of one of them: that one it undid, wherever the file names it. A reversal with no payment of its
+    payer before it undoes one that is not on file ('alone'): it takes nothing from the answer that came with it."""
     pos = [r for r in replies if not r.rev]
     revs = [r for r in replies if r.rev]
     if not revs:
@@ -252,10 +257,13 @@ def _undo(replies: list[Reply], billed: int | None = None) -> None:
         mine = [v for v in left if (v.day, v.company) == (day, co)]
         same = sorted((p for p in pos if (p.day, p.company) == (day, co) and not p.gone and p.charge > 0), key=lambda p: p.ck)
         times = max(1, round(billed / same[0].charge)) if billed and same else len({p.pcn for p in same})
-        for p in same[:-1]:
+        undoes = lambda v, p: v.undoes is None and v.charge == -p.charge and v.paid == -p.paid      # noqa: E731
+        turns = lambda v, p: undoes(v, p) and bool(p.adj) and {k: -a for k, a in v.adj.items()} == p.adj      # noqa: E731
+        named = [p for p in same if any(turns(v, p) for v in mine)]
+        for p in named + [p for p in same[:-1] if p not in named]:
             if len([q for q in same if not q.gone]) <= times:
                 break
-            v = next((v for v in mine if v.undoes is None and v.charge == -p.charge and v.paid == -p.paid), None)
+            v = next((v for v in mine if turns(v, p)), None) or next((v for v in mine if undoes(v, p)), None)
             if v is not None:
                 p.gone, v.undoes = True, p
         for v in mine:
@@ -489,15 +497,16 @@ class Service:
 
     def next_says(self, left: int) -> tuple[int, int, str]:
         """Of the share still open after every payment: (what the next payer refused, what it says is above its own price
-        (nothing due from anyone), the reason of the refusal). What it put on the patient is the patient's."""
+        (nothing due from anyone), the reason of the refusal). What it put on the patient is the patient's, unless it only asks for
+        something."""
         r = self.nxt_best
         if r is None or left <= 0:
             return 0, 0, ""
-        ref = {k: a for k, a in r.adj.items() if a > 0 and k[0] != "PR" and k[1] not in SHARE_CARCS | PRICE_CARCS | LAW_CARCS
+        ref = {k: a for k, a in r.adj.items() if a > 0 and (k[0] != "PR" or k in r.asks) and k[1] not in SHARE_CARCS | PRICE_CARCS | LAW_CARCS
                and k[1] not in (NEXT_CARC, OTHER_CARC)}
         if r.paid == 0 and not r.adj:
             ref = {NO_REASON: r.charge}
-        left -= min(left, sum(a for (g, c), a in r.adj.items() if a > 0 and (c in SHARE_CARCS or (g == "PR" and c not in PRICE_CARCS))))
+        left -= min(left, sum(a for (g, c), a in r.adj.items() if a > 0 and (c in SHARE_CARCS or g == "PR" and c not in PRICE_CARCS and (g, c) not in r.asks)))
         no = min(left, sum(ref.values()))
         price = min(left - no, sum(a for (_g, c), a in r.adj.items() if a > 0 and c in PRICE_CARCS))
         return no, price, _reason(ref) if no else ""
@@ -718,6 +727,8 @@ class _Pass:
             x = same.setdefault(x, x)
             (self.adj if lk is not None else self.cadj).setdefault(lk if lk is not None else ck, []).append(x)
         del same
+        from .states import only_asked
+        self.asks = only_asked(conn)
         self._plb()
         self.rate_rows = self._load_rates()
         self.prices = self._load_prices()
@@ -954,13 +965,13 @@ class _Pass:
                 r = got.get(ck)
                 if r is None:
                     r = got[ck] = Reply(c)
-                r.add(p)
+                r.add(p, self.asks)
             if own is not None:
                 if c["lines"]:
                     self._claim_level(c, own)
                 else:
                     r = Reply(c)
-                    r.add([c["from"], "", own[0], own[1], own[2], 1.0, None, "", c["npi"]])
+                    r.add([c["from"], "", own[0], own[1], own[2], 1.0, None, "", c["npi"]], self.asks)
                     whole.append((c["from"], r))
         services: list[Service] = []
         for key, got in by.items():

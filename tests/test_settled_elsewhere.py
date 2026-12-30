@@ -237,7 +237,8 @@ def test_a_denial_the_same_payer_then_put_on_the_patients_share_is_closed(tmp_pa
       closed, $0 recovered (trace finding T-N6: before, it stayed open, a payment being the only later answer counted).
     - P02, P03, P06, P07, P08: allowed, nothing paid, put on the patient as out of network (PR-242), coordination of
       benefits (PR-22), coverage ended (PR-27), information the patient did not send (PR-227), not the payer's insured
-      (PR-31). Those are denials to work, not the patient's balance (calibration fix 7): still open.
+      (PR-31). Those are denials to work, not the patient's balance (calibration fix 7): still open. The newest answers
+      of P03, P06 and P07 are refusals of their own: the item to work is theirs, and the older denial folds into it.
     - P04: Humana, another payer, puts the visit to its deductible: a second payer may owe a first payer's deductible, so
       Anthem's denial is not settled by it. Still open.
     - P05: put to the deductible, and Anthem reverses that answer on November 12: still open.
@@ -285,12 +286,15 @@ def test_a_denial_the_same_payer_then_put_on_the_patients_share_is_closed(tmp_pa
     closed = {pcn for pcn, r in rows.items() if r["status"] == "resolved"}
     assert closed == {"CB0000P01C017", "CB0000C01C017", "CB0000C02C017"}, (
         f"closed {sorted(closed)}: P01, C01 and C02 were put on the patient's share by the payer that denied them")
-    for pcn in ("CB0000P02C017", "CB0000P03C017", "CB0000P04C017", "CB0000P05C017", "CB0000P07C017", "CB0000P08C017"):
+    for pcn in ("CB0000P02C017", "CB0000P04C017", "CB0000P05C017", "CB0000P08C017"):
         assert rows[pcn]["status"] == "open", f"{pcn} was closed: {rows[pcn]['auto_note']}"
     # P06: the payer's newest answer, coverage ended (PR-27), is the item to work (the archive's rule 8 lists it, and the
     # denial it replaces folds into it); it is never closed as the patient's share
     assert (rows.get("CB0000P06C017") or {}).get("status") != "resolved"
     assert (rows["CB0000P06C024"]["signal"], rows["CB0000P06C024"]["status"]) == ("DENIED_COVERAGE_DATES", "open")
+    # P03 and P07 the same (another plan pays first, the patient has to answer): one item each, the newest answer's
+    for bill, signal in (("CB0000P03", "DENIED_OTHER"), ("CB0000P07", "DENIED_MISSING_INFO")):
+        assert bill + "C017" not in rows and (rows[bill + "C024"]["signal"], rows[bill + "C024"]["work_state"]) == (signal, "work_now"), bill
     p = rows["CB0000P01C017"]
     assert p["auto_note"] == ("Processed to the patient's responsibility: Anthem / BCBS answered this service again on 2026-11-10 "
                               "(claim CB0000P01C024), allowed $117.60 and put $117.60 on the patient's deductible; nothing is owed "

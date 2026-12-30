@@ -481,7 +481,12 @@ WHAT_TO_DO_FOR = {
     ("taken_back", "PLB"): "The payer kept it out of a later check. Ask the payer which letter or review it was for. If the payment was right, dispute it before the last day.",
     ("refused", "B13"): "The payer says it paid this before. Find that payment. If there is none, ask the payer for its check number, or appeal.",
     ("refused", "181"): "The payer says the code was not valid on that day. Check the code for the day of service, then send a corrected claim.",
-    ("put_on_patient", "22"): "The payer says another insurer pays first. Ask the patient which one, bill that insurer, and do not bill the patient yet.",
+    ("refused", "22"): "The payer says another insurer pays first. Ask the patient which one, bill that insurer, and do not bill the patient yet.",
+    ("refused", "227"): "The payer waits for an answer from the patient. Call the patient, then ask the payer to work the claim again.",
+    ("refused", "19"): "The payer says workers' compensation pays for it. Ask the patient whether it was a work injury, then tell the payer it was not, or bill that insurer.",
+    ("refused", "20"): "The payer says somebody's liability insurance pays for it. Ask the patient about the injury, then tell the payer, or bill that insurance.",
+    ("refused", "21"): "The payer says the car's insurance pays for it. Ask the patient whether it was a car accident, then tell the payer it was not, or bill that insurance.",
+    ("refused", "32"): "The payer does not hold the patient as an eligible dependent. The member who holds the policy has to send it the form, or the patient has another plan.",
     ("put_on_patient", "119"): "The payer says the plan's limit for this service is used up. Check the count and the dates; appeal if it is wrong, or bill the patient if it is right.",
     ("share_unasked", "sent on by the first insurer, no answer"): "The first insurer sent the claim on and the second one never answered. Look it up with the second insurer, and "
                                                                   "bill it yourself if it has no claim.",

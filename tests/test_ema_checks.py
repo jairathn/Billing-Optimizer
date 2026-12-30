@@ -755,11 +755,19 @@ def test_the_pending_and_timely_filing_labels(store, ledger, tmp_path):
     assert o["F2"]["outcome"] == "lost_to_timely_filing"
 
 
+@pytest.mark.parametrize("paid, worth, settles", [(45, 9000, True), (44.99, 9000, False), (2, 9000, False), (2, 0, True), (2, None, True), (0, 0, False), (0, None, False)])
+def test_what_the_patient_paid_after_a_denial_settles_it_when_it_could_pay_for_it(store, ledger, tmp_path, paid, worth, settles):
+    """Half of what the service is worth, or any payment where that is not known. The rest of a copay posted on it is no payment for it."""
+    tk = denial_world(store, ledger, tmp_path, [patient_pay(paid, posted=D(2026, 4, 15))] if paid else [])
+    o = outcomes(store, [finding(tk, expected_cents=worth, shortfall_cents=worth)])["F1"]
+    assert o["outcome"] == ("patient" if settles else "written_off_at_posting" if paid else "auto_written_off")
+
+
 def test_patient_money_after_a_co_denial_is_moved_to_the_patient_unless_an_835_moved_it(store, ledger, tmp_path):
-    tk = denial_world(store, ledger, tmp_path, [patient_pay(40, posted=D(2026, 4, 15))])
+    tk = denial_world(store, ledger, tmp_path, [patient_pay(50, posted=D(2026, 4, 15))])
     f = finding(tk)
     o = outcomes(store, [f])["F1"]
-    assert o["outcome"] == "patient" and o["patient_after"] == 4000
+    assert o["outcome"] == "patient" and o["patient_after"] == 5000
     assert ec.written_off_in_ema(store.conn, [f], {"F1": o})["F1"]["written_off_kind"] == "moved_to_patient"
     # an 835 after the denial put the amount on the patient (PR): EMA followed the payer, so it is not "moved"
     remit(store, trace="REPROC1", paid_on="2026-04-10", claims=[{"pcn": F.claim_id(1), "lines": [(S, "99213", 150, 0, [("PR", "1", 90)])]}])

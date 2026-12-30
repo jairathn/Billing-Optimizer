@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone
 from typing import Iterable, Iterator
 
+from .codes import nothing_allowed, own_claim_number
 from .x12_835 import Parsed835, iter_835_paths, parse_835_file
 
 SCHEMA_VERSION = 3
@@ -390,6 +391,82 @@ SUPERSEDE_META = "supersede:rule"
 # after it was never decided (a run stopped between reading it and deciding, hosts-2), so the next recheck decides again.
 # Transactions are never deleted or replaced (INSERT OR IGNORE; the archive keeps them), so any new one moves this.
 SUPERSEDE_SEEN = "supersede:seen"
+# Which of a line's printed allowed amounts say nothing (codes.nothing_allowed): the store keeps none for such a line, and the amount
+# as printed beside it, under its own qualifier. A release that changes the rule reads every stored line again once (recheck_allowed).
+ALLOWED_RULE = "1"
+ALLOWED_META = "allowed:rule"
+PRINTED = "B6"
+
+
+def _no_price(lines: list[dict], adjustments: list[dict]) -> None:
+    """Take the allowed amount off the lines of a parsed file whose printed amount says nothing, before they are stored: every rule and page
+    reads the store, so none has to know that one insurer prints the whole charge as allowed on a service it refuses (30 Dec 2026: three
+    readers knew, and some fifteen others still read it as a price)."""
+    said: dict[str, list] = {}
+    for a in adjustments:
+        said.setdefault(a.get("line_key") or a.get("claim_key"), []).append((a.get("group_code"), a.get("reason_code"), a.get("amount_cents")))
+    for x in lines:
+        if nothing_allowed(x.get("charge_cents"), x.get("paid_cents"), x.get("allowed_cents"),
+                           said.get(x.get("line_key")) or said.get(x.get("claim_key")) or ()):
+            x["other_amounts"] = {**(x.get("other_amounts") or {}), PRINTED: x["allowed_cents"]}
+            x["allowed_cents"] = None
+
+
+def recheck_allowed(conn: sqlite3.Connection) -> int:
+    """Read the stored lines' printed allowed amounts again where the rule that reads them is newer than the store: once, at the start of
+    an analysis (Detector.run). How many lines had an amount taken off."""
+    got = conn.execute("SELECT value FROM meta WHERE key=?", (ALLOWED_META,)).fetchone()
+    if got and got[0] == ALLOWED_RULE:
+        return 0
+    rows = {lk: (ck, charge, paid, allowed, other) for lk, ck, charge, paid, allowed, other in conn.execute(
+        """SELECT line_key, claim_key, charge_cents, paid_cents, allowed_cents, other_amounts FROM lines
+           WHERE allowed_cents = charge_cents AND charge_cents <> 0 AND COALESCE(paid_cents, 0) = 0""")}
+    claims = {v[0] for v in rows.values()}
+    said: dict[str, list] = {}
+    if rows:            # (one pass over the reasons: a compact store keeps no index of them)
+        for lk, ck, g, rc, cents in conn.execute("SELECT line_key, claim_key, group_code, reason_code, amount_cents FROM adjustments"):
+            if lk in rows if lk is not None else ck in claims:
+                said.setdefault(lk or ck, []).append((g, rc, cents))
+    off = []
+    for lk, (ck, charge, paid, allowed, other) in rows.items():
+        if nothing_allowed(charge, paid, allowed, said.get(lk) or said.get(ck) or ()):
+            off.append((json.dumps({**(json.loads(other) if other else {}), PRINTED: allowed}), lk))
+    conn.executemany("UPDATE lines SET allowed_cents = NULL, other_amounts = ? WHERE line_key = ?", off)
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (ALLOWED_META, ALLOWED_RULE))
+    conn.commit()
+    return len(off)
+
+
+# the claim number as the payer has it, kept beside the practice's own among the claim's references, under the name of its place in an 835
+AS_READ = "CLP01"
+
+
+def own_numbers(conn: sqlite3.Connection) -> int:
+    """Give every answer whose payer misread the claim number (codes.own_claim_number) the practice's own, at the start of each analysis: every
+    rule and page ties an answer to its claim by that number. Refusals of paper copies stood on the list as claims nobody knew, though the visit
+    had been paid (30 Dec 2026). The payer's own reading is kept (AS_READ): its portal finds the claim under it. Nothing is changed where a number
+    the practice sent, or one EMA's reports give, holds such a letter itself. How many claims were given their number."""
+    has = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    letters = "GLOB '*[OI]*'"
+    for table, col in (("claims_837", "patient_control_number"), ("ema_claim_links", "claim_id"), ("ema_ar", "claim_id")):
+        if table in has and any(own_claim_number(n) for (n,) in conn.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col} {letters}")):
+            return 0
+    got = [(json.dumps({**json.loads(refs or "{}"), AS_READ: n}), own, ck) for ck, n, refs in conn.execute(
+        f"SELECT claim_key, patient_control_number, other_refs FROM claims WHERE patient_control_number {letters}") if (own := own_claim_number(n))]
+    if not got:
+        return 0
+    conn.executemany("UPDATE claims SET other_refs = ?, patient_control_number = ? WHERE claim_key = ?", got)
+    conn.create_function("rw_own_number", 1, own_claim_number, deterministic=True)
+    conn.create_function("rw_own_bill", 1, lambda n: (own_claim_number(n) or "")[:-4] or None, deterministic=True)
+    # (EMA's visits tied to such an answer by its check, and the items people already have)
+    for table, col, more in (("lines", "patient_control_number", ""), ("findings", "patient_control_number", ""),
+                             ("ema_link_map", "claim_id", ", bill = rw_own_bill(claim_id)"), ("ema_lines", "claim_id", ", bill = rw_own_bill(claim_id)")):
+        if table in has:
+            conn.execute(f"UPDATE {table} SET {col} = rw_own_number({col}){more} WHERE {col} {letters} AND rw_own_number({col}) IS NOT NULL")
+    conn.commit()
+    return len(got)
+
+
 # versions of one remittance that differ (both counted), and broken copies holding claims no standing version holds (not
 # counted, kind "lost"): shown on the Data tab's checks
 DIFFER_META = "supersede:differ"
@@ -667,6 +744,7 @@ class Store:
                 known.add(fp)
         c = self.conn
         cols = self._cols
+        _no_price(parsed.lines, parsed.adjustments)
         if self.compact:        # the file hash is kept on the transaction and the file row; repeating it on every line is 40 MB
             for x in parsed.claims:
                 x["file_sha256"] = None

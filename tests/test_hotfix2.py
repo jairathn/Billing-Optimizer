@@ -513,6 +513,54 @@ def test_h8_one_stray_remittance_does_not_make_every_payer_look_current(tmp_path
     s.close()
 
 
+@pytest.mark.parametrize("stray", [None, "20261110", "20991231"])
+def test_h8_however_long_the_other_payers_have_been_silent(tmp_path, stray):
+    """120 days after the last remittance of the payers that stopped, a stray file filled the window alone, and the feed read as current: every
+    claim nobody had answered would have been listed (30 Dec 2026)."""
+    from remitwatch.detect import feed_date
+    s = _payers(tmp_path, stray)
+    for today in ("2026-11-12", "2026-12-29", "2026-12-30", "2027-03-10", "2027-03-11", "2027-08-15", "2029-01-02"):
+        assert feed_date(s.conn, today=today) == "2026-09-01", today
+    s.close()
+
+
+BIG, SMALL = ("ANTHEM", "KY MEDICARE", "HUMANA"), ("AETNA", "CIGNA TEST", "UNITED HEALTHCARE")
+
+
+def _remits(conn, payer: str, first: str, last: str, every: int, lines: int = 3) -> None:
+    """One remittance every so many days, each with a few lines."""
+    day = date.fromisoformat(first)
+    while day <= date.fromisoformat(last):
+        tk = f"{payer}:{day}"
+        conn.execute("INSERT INTO transactions (transaction_key, payer_name, payment_date) VALUES (?, ?, ?)", (tk, payer, day.isoformat()))
+        conn.executemany("INSERT INTO lines (line_key, transaction_key, payer_name, payment_date) VALUES (?, ?, ?, ?)",
+                         [(f"{tk}:{i}", tk, payer, day.isoformat()) for i in range(lines)])
+        day += timedelta(days=every)
+
+
+@pytest.mark.parametrize("name,since,want", [
+    ("three small payers go on after the others stopped", {"BIG": None, "SMALL": 30}, "2026-09-01"),
+    ("and pay less often than before", {"BIG": None, "SMALL": 60}, "2026-09-01"),
+    ("every payer goes on", {"BIG": 7, "SMALL": 30}, "2027-03-30"),
+    ("every payer pays a tenth as often", {"BIG": 70, "SMALL": 105}, "2027-03-30"),
+    ("the big payers pay half as often", {"BIG": 14, "SMALL": 30}, "2027-03-30")], ids=lambda x: x if isinstance(x, str) else "")
+def test_h8_a_few_small_payers_that_go_on_are_not_the_feed(tmp_path, name, since, want):
+    """Three payers paid every week until September 1, 2026 and three small ones every month. Seven months later the feed reaches the day most of the
+    remittances come from: the day the big payers stopped, or today where all of them still pay, however seldom."""
+    from remitwatch.detect import feed_date
+    from remitwatch.store import Store
+    s, today = Store(str(tmp_path / "s.sqlite")), "2027-03-30"
+    for payer in (*BIG, *SMALL):
+        _remits(s.conn, payer, "2025-06-10", "2026-09-01", 7 if payer in BIG else 30)
+        every = since.get(payer) or since["BIG" if payer in BIG else "SMALL"]
+        if every:
+            _remits(s.conn, payer, (date(2026, 9, 1) + timedelta(days=every)).isoformat(), today, every)
+            _remits(s.conn, payer, today, today, 1, lines=1) if not s.conn.execute(
+                "SELECT 1 FROM transactions WHERE transaction_key=?", (f"{payer}:{today}",)).fetchone() else None
+    assert feed_date(s.conn, today=today) == want, name
+    s.close()
+
+
 def test_h8_the_feed_date_with_fewer_than_three_payers_is_the_newest_day_never_after_today(tmp_path):
     from remitwatch.detect import feed_date
     from remitwatch.store import Store

@@ -865,7 +865,7 @@ def test_the_denying_payers_own_answer_after_another_payers_is_its_own_payment(k
 # ------------------------------- DN2 third review: another payer's share alone reads the same with claim status 1 as with 2
 SHARE = [("99213", 150, 0.88, [("OA", "23", 149.12)], SVC)]      # the supplement's $0.88 coinsurance, OA-23 for the rest
 SECOND_HINT = ("{who} paid {paid} as secondary on {on}, and its remittance says a prior payer settled {prior} of this service: "
-               "the primary's payment is probably on a remittance that is not on file. Look it up before appealing this denial; "
+               "no such payment is on file. Look it up before appealing this denial; "
                "the secondary's share is not an underpayment.")      # archive_rules.second_payer_share's words
 
 
@@ -1579,14 +1579,17 @@ def test_a_supplements_share_after_medicares_zero_co22_answer_is_not_rated_besid
     # ... the same with the paid answer first: the denial, with no amount, is listed, and TESTCARE's $45 carries the dollars
     ("no_plan_usual_answer_first", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "open", None, None),
                                     ("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
-    # a $0 CO-22 answer sent as second payer makes no denial item: TESTCARE's answer is rated, as before
-    ("status_2", [("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
+    # a $0 CO-22 answer sent as second payer says itself that the other plan comes first: that plan's payment closes it, whatever it names on it
+    ("status_2", [("ZZ00T0145C001", "DENIED_OTHER", "done", "auto_closed", 9000, 3600),
+                  ("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
+    # ... and the same with the paid answer first: another plan had answered, so nothing says that nobody did
+    ("status_2_answer_first", [("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_where_the_denial_rules_settle_a_zero_co22_answer_the_later_answer_is_rated(kind, world, want):
     """The guards of gate M1 (they pass before and after the fix): where the denial rules close OTHERPLAN's $0 CO-22 answer
-    on TESTCARE's later answer (half of the denial's worth or more, or no worth to measure by), or where the $0 answer makes
-    no denial item at all, TESTCARE's answer is its own and is rated as N2 rates it; the self-audit finds the short payment
-    listed, never a gap."""
+    on TESTCARE's later answer (half of the denial's worth or more, no worth to measure by, or OTHERPLAN answered as second payer), or
+    where the $0 answer makes no denial item at all, TESTCARE's answer is its own and is rated as N2 rates it; the self-audit finds the
+    short payment listed, never a gap."""
     c = kind.conn
     if world == "half":
         _co22_world(c, later=("99213", 150, 45, [("PR", "2", 11.25), ("CO", "45", 53.75), ("OA", "23", 40)], SVC, {"allowed": 56.25}))
@@ -1597,7 +1600,7 @@ def test_where_the_denial_rules_settle_a_zero_co22_answer_the_later_answer_is_ra
     elif world == "no_plan_usual_answer_first":
         _co22_world(c, denier_usual=False, answer_first=True)
     else:
-        _co22_world(c, status="2")
+        _co22_world(c, status="2", answer_first=world.endswith("answer_first"))
     det = _run(kind)
     assert failing_checks(det) == []
     c = kind.conn
@@ -1605,6 +1608,37 @@ def test_where_the_denial_rules_settle_a_zero_co22_answer_the_later_answer_is_ra
     short = [w[4] for w in want if w[1] == "UNDERPAID_VS_OWN_RATE"][0]
     assert [cents for lst, cents in audit_line(c, M1_KEY, "short_vs_payer_rate") + audit_line(c, M1_KEY) if lst == "gap"] == []
     assert ("listed", short) in audit_line(c, M1_KEY, "short_vs_payer_rate") + audit_line(c, M1_KEY), short
+
+
+@pytest.mark.parametrize("status", ["2", "20"])
+def test_a_supplements_share_does_not_answer_a_refusal_given_as_second_payer(kind, status):
+    """Medicare refused the visit as second payer because another plan pays first, and nobody had answered before it. The supplement then paid
+    its $18 share: that is no answer of the plan that pays first, so the refusal stays on the list at Medicare's own $72."""
+    c = kind.conn
+    _supplement_with_usual_answers(c)
+    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "22", 150)], SVC)], status=status, **KYM)
+    remit(c, "2026-10-27", "ZZ00T0141C002", [("99213", 150, 18, [("OA", "23", 132)], SVC)], **SUPP)
+    det = _run(kind)
+    assert failing_checks(det) == []
+    got = [(i["pcn"], i["signal"], i["work_state"], i["shortfall_cents"]) for i in items(kind.conn, "ZZ00T0141")]
+    assert got == [("ZZ00T0141C001", "DENIED_OTHER", "work_now", 7200)], got
+
+
+@pytest.mark.parametrize("on_claim", [False, True], ids=["one line refused", "the whole claim refused"])
+@pytest.mark.parametrize("first_refused", ["2026-09-20", "2026-09-25", "2026-10-20"], ids=["before it", "the same day", "after it"])
+def test_the_first_plans_own_refusal_is_the_work_where_it_came_first(kind, first_refused, on_claim):
+    """OTHERPLAN refused the visit as second payer because another plan pays first. Where TESTCARE had refused it by then as the plan that pays
+    first (missing information), that refusal is the work: nothing says that nobody answered first, and the visit is listed once."""
+    c = kind.conn
+    _visits(c, 90, 24, 800)
+    _visits(c, 90, 24, 950, **OTHER)
+    remit(c, first_refused, "ZZ00T0145C002", [("99213", 150, 0, [("CO", "16", 150)], SVC)], status="4" if on_claim else "1", **TC)
+    remit(c, "2026-09-25", "ZZ00T0145C001", [("99213", 150, 0, [("CO", "22", 150)], SVC)], status="2", **OTHER)
+    det = _run(kind)
+    assert failing_checks(det) == []
+    got = {i["pcn"]: (i["work_state"], i["shortfall_cents"]) for i in items(kind.conn, "ZZ00T0145")}
+    after = first_refused > "2026-09-25"        # (then its item was there first: it stays, as the one of a refusal with claim status 1 does)
+    assert got == {"ZZ00T0145C002": ("work_now", 9000), **({"ZZ00T0145C001": ("work_now", 9000)} if after else {})}, got
 
 
 # ================================================================== TB7: taken back, then answered again with $0 and no reason
@@ -2266,3 +2300,27 @@ def test_what_reads_a_second_payers_answer_as_a_denial_of_the_share(kind):
     # the first payer's own answer is never its own first payer, by its payer id or by its group
     assert det._second_share_denied(dict(l, payer_id=first["payer_id"]), "16", 0, 0) is None
     assert det._second_share_denied(dict(l, payer_group=first["payer_group"]), "16", 0, 0) is None
+
+
+# ------------------------------------------- a claim Medicare returned was never decided: a new claim within a year of the service, no appeal
+@pytest.mark.parametrize("asked", ("first", "second"))
+@pytest.mark.parametrize("served, answered, still", [
+    ("2025-10-20", "2026-08-01", False),            # refused 113 days ago, but the year for a new claim is over
+    ("2026-03-10", "2026-04-01", True)])            # past the 120 days of an appeal, and the year runs until March
+def test_the_weekly_check_dates_a_returned_claim_by_the_new_claims_limit(kind, served, answered, still, asked):
+    """The remark MA130 says so. 30 Dec 2026: the check called a visit of over a year ago missed, by the last day of an appeal nobody can make."""
+    c = kind.conn
+    usual(c, payer=KYM)
+    usual(c, start=950)
+    key, cents = f"ZZ00T0150|{served}|99213", 9000
+    if asked == "second":
+        remit(c, served[:8] + "28", "ZZ00T0150C001", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], served, {"allowed": 90})], **TC)
+        cents = 1800
+    lk = remit(c, answered, "ZZ00T0150C001", [("99213", 150, 0, [("CO", "16", 150 if asked == "first" else 18), *([("OA", "23", 132)] if asked == "second" else [])], served)],
+               status="2" if asked == "second" else "1", **KYM)[0]
+    remark(c, lk, "MA130")
+    detect(kind)
+    c = kind.conn
+    mine = [x for x in items(c, "ZZ00T0150") if x["signal"] == "DENIED_MISSING_INFO"]
+    assert [x["work_state"] for x in mine] == ["work_now" if still else "expired"]
+    assert audit_line(c, key, "denial_in_window" if asked == "first" else "second_payer_denied") == [("listed", cents)] * still

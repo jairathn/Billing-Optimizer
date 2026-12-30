@@ -6,6 +6,7 @@ most (25 Dec 2026, when a week's list was handed out by claim number). And a den
 number and no claim number, so its row had none to copy and its panel no claim to open.
 
   bill_of(claim_id)           the bill of a claim ID, the surgery center's own included
+  typed(text)                 a claim ID as it was typed, a letter O or I read as the digit it stands for
   shaped(text)                whether a text is a whole bill or claim ID by its shape
   starting_with(conn, text)   the claim IDs that start with a text, from every table that holds one
   of_bill(conn, bill)         every claim ID (submission) on file of one bill
@@ -46,6 +47,12 @@ def bill_of(claim_id: str | None) -> str:
     """The bill of a claim ID: the ID less its submission suffix. The surgery center's own claims (EMA puts an F before the
     usual number) are bills like any other here; the analysis's own (detect.bill_of) leaves each submission of theirs apart."""
     return bill_of_claim(claim_id) or ""
+
+
+def typed(text: str) -> str:
+    """A claim ID as it was typed, with the digits its number has where a letter O or I was typed for them, as a payer that misread it has it too
+    (codes.own_claim_number): after its first letters no number of ours holds either."""
+    return text[:2] + text[2:].translate(str.maketrans("OI", "01"))
 
 
 def shaped(text: str | None) -> bool:

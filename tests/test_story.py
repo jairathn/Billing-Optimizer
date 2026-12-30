@@ -585,6 +585,30 @@ def test_a_coordination_of_benefits_denial_is_a_task_to_find_the_first_payer(sto
     assert any("timely-filing exception" in s_ for s_ in n["steps"]) and any("coordination of benefits" in s_ for s_ in n["steps"])
 
 
+@pytest.mark.parametrize("own", [False, True])
+def test_the_answer_it_took_back_is_the_refusing_payers_own(store, own):
+    """Two payers answered the procedure. The first one refused it (Mar 10), took that back and put it on the deductible (Apr 5). The other says
+    another plan pays first (Apr 20): its only answer, or (own) the one that replaced what it had put on the patient on Mar 24. The page said "it had answered on
+    Mar 10 and reversed that answer on Apr 5" of a payer that had done neither."""
+    first, other = [("CO", "16", 180)], [("PR", "1", 107), ("CO", "45", 73)]
+    back = lambda adj_: [(g, c, -x) for g, c, x in adj_]        # noqa: E731
+    remit(store, trace=F.check_no(1), paid_on="2026-03-10", payer="HUMANA TEST", claims=[{"pcn": F.claim_id(1), "pccn": "H-1", "lines": [ln("17110", 180, 0, first)]}])
+    if own:
+        remit(store, trace=F.check_no(2), paid_on="2026-03-24", claims=[{"pcn": F.claim_id(1), "pccn": "B-1", "lines": [ln("17110", 180, 0, other)]}])
+    remit(store, trace=F.check_no(3), paid_on="2026-04-05", payer="HUMANA TEST", claims=[
+        {"pcn": F.claim_id(1), "status": "22", "pccn": "H-1", "lines": [ln("17110", -180, 0, back(first))]},
+        {"pcn": F.claim_id(1), "pccn": "H-2", "lines": [ln("17110", 180, 0, [("CO", "45", 80), ("PR", "1", 100)])]}])
+    tk = remit(store, trace=F.check_no(4), paid_on="2026-04-20", claims=[
+        *([{"pcn": F.claim_id(1), "status": "22", "pccn": "B-1", "lines": [ln("17110", -180, 0, back(other))]}] if own else []),
+        {"pcn": F.claim_id(1), "pccn": "B-1", "lines": [ln("17110", 180, 0, [("CO", "22", 180)])]}])
+    k = f"{tk}-{int(own)}"
+    item(store, signal="DENIED_OTHER", carc="22", procedure_code="17110", billed_code="17110", payment_date="2026-04-20", line_key=f"{k}-0", claim_key=k, transaction_key=tk)
+    said = story.explain(store.conn, "F1", today=TODAY)["verdict"]["sentence"]
+    assert said.startswith("Coordination of benefits: Anthem / BCBS says another plan pays first (CO-22)"), said
+    took = re.findall(r"It had answered on (\w+ \d+), 2026 and reversed that answer on (\w+ \d+), 2026", said)
+    assert took == ([("Mar 24", "Apr 20")] if own else []), said
+
+
 def test_a_short_payment_on_the_days_main_procedure_carries_the_argument(store):
     """C28: the day's highest-valued procedure paid at half, as if it were a second procedure."""
     tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "pccn": "PCN-A", "received": "2026-03-05",
@@ -1409,13 +1433,13 @@ def test_an_archive_hint_that_says_look_it_up_first_is_a_check_first(store):
     tk = denied(store, reason=("CO", "50"))
     hint = {"rule": "second_payer_share", "reclass": "secondary_paid", "label": "Paid by a secondary; the primary's payment not on file",
             "hint": "Testcare paid $20.00 as secondary on 2026-04-10, and its remittance says a prior payer settled $70.00 of this service: "
-                    "the primary's payment is probably on a remittance that is not on file. Look it up before appealing this denial; the "
+                    "no such payment is on file. Look it up before appealing this denial; the "
                     "secondary's share is not an underpayment.", "state_hint": "work_now", "strength": "likely", "proof": []}
     item(store, signal="DENIED_MEDICAL_NECESSITY", carc="50", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk,
          hint=hint["hint"], evidence={"archive_rule": hint})
     st = states.state_of(store.conn, dict(store.conn.execute("SELECT * FROM findings").fetchone()), today=TODAY)
     assert "testcare paid" not in st["state_basis"] and "Testcare paid" in st["state_basis"], st["state_basis"]
-    assert " ; act by" not in st["state_basis"] and "that is not on ;" not in st["state_basis"], st["state_basis"]
+    assert " ; act by" not in st["state_basis"] and "no such payment is on file" in st["state_basis"], st["state_basis"]
     n = story.next_step(store.conn, "F1", today=TODAY)
     assert not n["appeal_ok"] and not n["action"].startswith("Appeal to"), n["action"]
 
@@ -1632,6 +1656,24 @@ def test_small_wording_and_button_rules(store):
     assert not any("(LCD)" in x for x in n["needs"] + n["steps"]), n["needs"]
     sib = [s_ for s_ in n["steps"] if s_.startswith("Also open on this visit")]
     assert sib and "DENIED_FREQUENCY" not in sib[0] and "17003 (denied: too many units or too often" in sib[0], sib
+
+
+@pytest.mark.parametrize("carc,remark,words", [
+    ("50", "", "denied as not medically necessary"), ("A1", "M127", "the payer asked for a document"), ("A1", "N480", "the payer asked for a document"),
+    ("A1", "MA130", "Medicare returned the claim: it needs a new one")])
+def test_the_visits_other_services_are_named_by_the_payers_own_answer(store, carc, remark, words):
+    """A page called the visit's other service "denied as not medically necessary" though its payer had only asked for a paper (30 Dec 2026): it is
+    named as the lists name it, by what the payer said of it. So is the second listing of the same service."""
+    tk = denied(store, reason=("CO", "50"))
+    item(store, finding_id="F2", signal="DENIED_FREQUENCY", carc="151", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    item(store, finding_id="F3", signal="DENIED_MEDICAL_NECESSITY", carc=carc, rarc=remark or None, procedure_code="17003", billed_code="17003", line_key=None,
+         **({"payer_kind": "medicare", "payer_group": "Medicare KY (CGS J15)", "deadline_basis": "Returned (MA130): a new claim"} if remark == "MA130" else {}))
+    steps = story.next_step(store.conn, "F2", today=TODAY)["steps"]
+    said = next(x for x in steps if "on this visit" in x)
+    assert f"17003 ({words}, $" in said, said
+    store.conn.execute("UPDATE findings SET procedure_code = '99213', billed_code = '99213' WHERE finding_id = 'F3'")
+    twice = story.item_verdict(store.conn, "F2", today=TODAY)["sentence"]
+    assert f'the same service is also listed as "{words[:1].upper()}{words[1:]}"' in twice, twice
 
 
 def test_a_line_of_the_visit_that_waits_for_its_answer_is_not_open_work(store):

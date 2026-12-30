@@ -264,7 +264,7 @@ def test_the_second_insurer_refusing_as_not_the_first_leaves_the_bill_to_send(w)
     # (until the read of 24 Dec 2026 the row said only that nobody had billed it: Cigna has to see Blue Cross's answer now)
     assert state(w) == ("work_now", "second_needs_new_answer", 12000), w.snb()
     basis, words = item(w)["state_basis"], json.dumps(said(w))
-    assert "answered before " in basis and " answered on Apr 1, 2026" in basis and " paid on Apr 1" not in basis, basis
+    assert "refused the claim on Mar 20, 2026, before Anthem / BCBS answered on Apr 1, 2026" in basis, basis
     assert "had not answered yet" in words and "first payer's refusal" not in words and "it has not seen that answer" in words, words
 
 

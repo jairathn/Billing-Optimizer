@@ -235,8 +235,11 @@ def test_every_kind_of_row_says_what_a_person_has_to_do():
         assert (rep.what_to_do(part, "CO-97", "past") == rep.TOO_LATE) == (part != "paid_not_posted"), part
     assert "took its payment back and paid less" in rep.what_to_do("lowered", "CO-59") and "ask for a reopening" in rep.what_to_do("lowered", "CO-59")
     assert "out of a later check" in rep.what_to_do("taken_back", "PLB") and rep.what_to_do("taken_back", "reversal") == rep.WHAT_TO_DO["taken_back"]
-    assert "another insurer pays first" in rep.what_to_do("put_on_patient", "PR-22", "inside") and "limit" in rep.what_to_do("put_on_patient", "PR-119")
-    assert "another insurer" not in rep.what_to_do("refused", "CO-22")         # (that step is the patient's row's own)
+    assert "limit" in rep.what_to_do("put_on_patient", "PR-119")
+    # a question is a question whatever group the payer filed it under
+    for code, words in (("22", "another insurer pays first"), ("227", "Call the patient"), ("19", "work injury"), ("20", "liability"), ("21", "car accident"),
+                        ("32", "eligible dependent")):
+        assert words in rep.what_to_do("refused", f"CO-{code}", "inside") and rep.what_to_do("refused", f"PR-{code}") == rep.what_to_do("refused", f"CO-{code}")
     assert "paid this before" in rep.what_to_do("refused", "CO-B13", "inside") and "corrected claim" in rep.what_to_do("refused", "CO-181", "inside")
     assert "No claim file" in rep.what_to_do("no_answer", "nothing judged it: billed in EMA, no claim file", "unknown")
     assert rep.what_to_do("no_answer", "nothing judged it: sent, no answer") == rep.WHAT_TO_DO["no_answer"] == rep.what_to_do("no_answer", None)

@@ -1129,18 +1129,18 @@ def test_a_patients_share_written_off_by_nobodys_decision_is_never_read_as_a_per
 
 
 # ================================================== sweep 3: a later payer's answer never bills more than the first payer left
-def first_processed_then_other(s, ledger, tmp_path, *, pat_paid=63.89, second="CIGNA TEST", first_status="1"):
+def first_processed_then_other(s, ledger, tmp_path, *, pat_paid=63.89, second="CIGNA TEST", first_status="1", why="22"):
     """The plan that pays first (Blue Cross) processed the visit on Mar 20: 99214 allowed $63.89, all of it the patient's
     deductible (PR-1), the rest contractual (CO-45); G2211 bundled into the visit (CO-97), nothing allowed. A plan of another
-    company then answered the whole claim on Apr 20 with PR-22 (another payer is primary), every line's charge on the
-    patient."""
+    company then answered the whole claim on Apr 20 with PR-22 (another payer is primary), or for a reason of its own (`why`: 204,
+    not covered), every line's charge on the patient."""
     visit = ln("99214", 210, 0, [("PR", "1", 63.89), ("CO", "45", 146.11)], allowed=63.89, lcn="1")
     remit(s, trace=F.check_no(1), paid_on="2026-03-20", claims=[{"pcn": F.claim_id(1), "status": first_status, "received": "2026-03-05",
                                                                 "lines": [visit, ln("G2211", 40, 0, [("CO", "97", 40)], lcn="2")]}])
     tk = remit(s, trace=F.check_no(2), paid_on="2026-04-20", payer=second, claims=[
         {"pcn": F.claim_id(1), "status": "4", "received": "2026-04-02", "lines": [
-            ln("99214", 210, 0, [("PR", "22", 210)], lcn="1"), ln("G2211", 40, 0, [("PR", "22", 40)], lcn="2")]}])
-    item(s, signal="CLAIM_DENIED_UNPAID", carc="22", carc_group="PR", procedure_code=None, billed_code=None, charge_cents=25000,
+            ln("99214", 210, 0, [("PR", why, 210)], lcn="1"), ln("G2211", 40, 0, [("PR", why, 40)], lcn="2")]}])
+    item(s, signal="CLAIM_DENIED_UNPAID", carc=why, carc_group="PR", procedure_code=None, billed_code=None, charge_cents=25000,
          expected_cents=25000, shortfall_cents=25000, payer_name=second, payer_group=codes.normalize_payer(second)[0],
          payment_date="2026-04-20", line_key=None, claim_key=f"{tk}-0", transaction_key=tk,
          evidence={"codes": ["99214", "G2211"], "unpaid": [["99214", S], ["G2211", S]], "carc_group": "PR"})
@@ -1152,12 +1152,13 @@ def first_processed_then_other(s, ledger, tmp_path, *, pat_paid=63.89, second="C
     load(s, ledger, tmp_path, rows + [later(posted=D(2026, 6, 1))])
 
 
-def test_a_later_payers_answer_of_a_share_the_patient_paid_is_done(store, ledger, tmp_path):
+@pytest.mark.parametrize("why", ["22", "204"])
+def test_a_later_payers_answer_of_a_share_the_patient_paid_is_done(store, ledger, tmp_path, why):
     """Sweep 3's judges (CLAIM_DENIED_UNPAID, two items): the plan that pays first left $63.89 on the patient (the 99214
     deductible) and took the rest off as contractual; another company's plan then put the whole claim on the patient
     (PR-22). EMA shows the patient paid the $63.89. Nothing is owed: what the first payer took off is never the patient's
     to pay. Done, with the first payer's answer of each line as proof; never 'bill the patient $186.11'."""
-    first_processed_then_other(store, ledger, tmp_path)
+    first_processed_then_other(store, ledger, tmp_path, why=why)
     x = st(store, "2026-06-05")
     assert (x["work_state"], x["rule"]) == ("done", "patient_paid"), (x["work_state"], x["rule"], x["state_basis"])
     assert "$63.89" in x["state_basis"] and "Anthem / BCBS" in x["state_basis"], x["state_basis"]
@@ -1170,8 +1171,9 @@ def test_a_later_payers_answer_of_a_share_the_patient_paid_is_done(store, ledger
 @pytest.mark.parametrize("paid, left", [(0.0, 6389), (30.00, 3389)])
 def test_a_later_payers_answer_bills_the_patient_only_what_the_first_payer_left(store, ledger, tmp_path, paid, left):
     """Not yet paid (or paid in part): bill the patient what the first payer left on them, less what EMA shows paid, never
-    the later plan's whole $250.00; the list ranks it at that bill."""
-    first_processed_then_other(store, ledger, tmp_path, pat_paid=paid)
+    the later plan's whole $250.00; the list ranks it at that bill. (The later plan refused it for good: one that only says another
+    plan pays first gets that plan's answer, tests/test_a_refusal_filed_under_the_patients_name.py.)"""
+    first_processed_then_other(store, ledger, tmp_path, pat_paid=paid, why="204")
     x = st(store, "2026-06-05")
     assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), (x["work_state"], x["rule"], x["state_basis"])
     assert f"${left / 100:,.2f}" in x["state_basis"] and "Anthem / BCBS" in x["state_basis"], x["state_basis"]
@@ -1183,7 +1185,7 @@ def test_only_another_companys_first_processing_caps_the_patients_bill(store, le
     """Controls: the same company's own earlier answer is no first payer (its newest answer stands), and an answer as the
     second payer (status 2) is not the payer that pays first: the bill stays what the answer put on the patient."""
     first_processed_then_other(store, ledger, tmp_path, second="BLUE CROSS TEST" if case == "same_company" else "CIGNA TEST",
-                               first_status="2" if case == "first_as_second_payer" else "1")
+                               first_status="2" if case == "first_as_second_payer" else "1", why="204")
     x = st(store, "2026-06-05")
     assert (x["work_state"], x["rule"]) == ("work_now", "bill_patient_denial"), (case, x["work_state"], x["rule"], x["state_basis"])
     assert x.get("size_cents") == 25000 - 6389, (case, x.get("size_cents"), x["state_basis"])
@@ -1192,7 +1194,7 @@ def test_only_another_companys_first_processing_caps_the_patients_bill(store, le
 def test_the_bill_after_a_first_payers_answer_says_why_it_is_smaller(store, ledger, tmp_path):
     """The next step bills what the first payer left and says so, with the first payer's answer of each line as proof."""
     from remitwatch import story
-    first_processed_then_other(store, ledger, tmp_path, pat_paid=0.0)
+    first_processed_then_other(store, ledger, tmp_path, pat_paid=0.0, why="204")
     x = st(store, "2026-06-05")
     proof = [r for r in x["evidence"] if r.get("kind") == "first_payer"]
     assert len(proof) == 2 and any("$146.11 taken off as contractual (CO-45)" in r["text"] for r in proof), proof

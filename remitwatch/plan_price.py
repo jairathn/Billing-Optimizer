@@ -448,13 +448,7 @@ class _Index:
 
     def price(self, l: Any) -> tuple[int, str] | None:
         """What a line shows of its plan's price for one unit: a clean paid line, or one the plan priced and left to the patient."""
-        det = self.det
-        if (l.get("paid_cents") or 0) <= 0:
-            allowed = l.get("allowed_cents") or 0
-            left = sum(a or 0 for g, _r, a in det.adj.get(l.get("line_key"), ()) if g == "PR")
-            if allowed <= 0 or left < allowed - 5:
-                return None
-        return det._rate_line(l, on_patient=True)
+        return self.det._rate_line(l, on_patient=True)
 
 
 def is_later(det: Any, l: Any) -> bool:

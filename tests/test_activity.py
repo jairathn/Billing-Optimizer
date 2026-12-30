@@ -489,6 +489,10 @@ def test_reversals_denials_and_two_payers_that_both_decide(tmp_path):
         ("20260410", "KY MEDICARE", [clp(1, svc("99214", "-200.00", "-104.00", None, D, lcn="50000001"), cfi="MB", status="22"),
                                      clp(1, svc("99214", "200.00", "0.00", None, D, lcn="50000001", cas="CAS*CO*50*200.00~"), cfi="MB", status="4")])])
     assert (day_["allowed_cents"], day_["paid_cents"], svcs["99214"]["denied"]) == (0, 0, 1)
+    # refused, the whole charge printed as allowed beside it (30 Dec 2026): denied, and nothing was allowed
+    day_, svcs, _k, _i = fold(tmp_path, "p", [("20260320", "ANTHEM", [clp(1, svc("99214", "200.00", "104.00", "130.00", D, lcn="50000001")
+                                              + svc("17110", "180.00", "0.00", "180.00", D, lcn="50000002", cas="CAS*PR*204*180.00~"))])])
+    assert (day_["allowed_cents"], svcs["17110"]["allowed_cents"], svcs["17110"]["denied"]) == (13000, 0, 1)
     # the wrong contractor pays, the right one pays, the wrong one takes its money back and denies: the right one's decision stands
     wrong, right = "IN MEDICARE", "KY MEDICARE"
     day_, svcs, kinds, _i = fold(tmp_path, "c", [

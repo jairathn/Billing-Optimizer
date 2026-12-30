@@ -71,10 +71,10 @@ from collections import Counter, defaultdict
 from contextlib import nullcontext
 from functools import lru_cache
 from statistics import median
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Container, Iterable, Mapping, Sequence
 
 from . import part_cut, runlog, twin_lines
-from .codes import DRUG_RE, SKIN_SUBSTITUTE_RE, carc_text, code_category, component_of, is_unlisted, payer_group_kind, rarc_text
+from .codes import DRUG_RE, INJURY_CARCS, PAPER_CARCS, SKIN_SUBSTITUTE_RE, answered_again_that_day, carc_text, code_category, component_of, is_unlisted, one_line, own_line_number, payer_group_kind, rarc_text, whose
 
 CHUNK = 500
 PAYMENT_STATUSES = ("1", "2", "3", "19", "20", "21")
@@ -87,9 +87,10 @@ AFTER_OTHER_CARCS = frozenset({"22", "23"})
 def _after_other_payer(x) -> bool:
     """This answer was processed after another payer's (CARC 22 or 23 on its line or its claim, by the payer): a supplement
     answering with claim status 1 pays its share as second payer, never another plan's payment as primary (F1's
-    fx-ledger-r1-3 reads it the same way in states.paid_proof and detect._taken_back_items)."""
+    fx-ledger-r1-3 reads it the same way in states.paid_proof and detect._taken_back_items). An answer that paid nothing says so
+    under the patient's group too (PR-22)."""
     claim = getattr(x, "claim", None)
-    return any(r in AFTER_OTHER_CARCS and g != "PR" for g, r, _c in list(x.adj or []) + list(getattr(claim, "adj", None) or []))
+    return any(r in AFTER_OTHER_CARCS and (g != "PR" or r == "22" and not x.paid) for g, r, _c in list(x.adj or []) + list(getattr(claim, "adj", None) or []))
 SECONDARY_STATUSES = ("2", "3", "20", "21")
 REVERSAL_STATUS = "22"
 COST_SHARE_CARCS = frozenset({"1", "2", "3"})           # the patient's deductible, coinsurance and copay: never a denial
@@ -175,10 +176,11 @@ class Ans:
     `restated` marks a paid line whose claim pays less than its lines say (_restated_claims): its money is its share of
     what the claim paid, not the amount the line lists. `beside`: the keys of the lines that answer another lesion than the
     one an item's line is about (_line_items), which answers_of leaves out. `recouped`: what a recoupment on another check
-    took back since of a payment that still stands in part (_recouped_in_part)."""
+    took back since of a payment that still stands in part (_recouped_in_part). `second_plan`: the patient's second plan with a company gave it,
+    whose first plan answered the visit too (detect._second_plan)."""
     __slots__ = ("line_key", "claim_key", "txn", "pcn", "bill", "code", "orig", "mods", "charge", "paid", "allowed", "units",
                  "orig_units", "dos", "status", "payer", "payer_name", "group", "kind", "paid_on", "trace", "lcn", "adj", "rem",
-                 "standing", "claim", "restated", "beside", "recouped")
+                 "standing", "claim", "restated", "beside", "recouped", "second_plan")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -233,6 +235,11 @@ class Ans:
         """The payer's reasons for not paying (not its pricing, not the patient's cost share), largest first."""
         out = [(g, r, c) for g, r, c in (self.adj or []) if c > 0 and r not in PRICING_CARCS and not (g == "PR" and r in COST_SHARE_CARCS)]
         return sorted(out, key=lambda x: (-x[2], x[0], x[1]))
+
+    def asks_only(self) -> bool:
+        """Whether it paid nothing and only asks for something, whatever group its reasons are filed under (states.asks_only)."""
+        from .states import asks_only
+        return asks_only({"paid": self.paid, "adj": self.adj, "cadj": getattr(self.claim, "adj", None), "rmk": self.rem, "crmk": getattr(self.claim, "rem", None)})
 
     def to_patient_only(self) -> bool:
         """Processed with nothing paid and the allowed amount on the patient: a cost share and no denial reason. A payer
@@ -324,11 +331,11 @@ class Archive:
     def cancelled(self) -> dict[str, Ans]:
         """{line_key of an answer: the reversal that cancels it}. A reversal (claim status 22) restates the answer it
         takes back with every amount negated; it cancels the payer's most recent earlier answer of that service with those
-        amounts, on an earlier remittance (a remittance that reverses an answer and answers again carries both). The payer
+        amounts, on an earlier remittance (a remittance that reverses an answer and answers again carries both), the one of its own
+        claim first: the payer's number of it, then the claim id (two plans of one insurer can refuse a service alike). The payer
         may answer under another payer id or name than the answer it takes back (_same_payer_loose). Where no earlier
-        remittance holds such an answer, a remittance that carries the answer itself, then its reversal, then the payer's
-        new answer of the line, in that order (the payer processed, reversed and processed the claim again in one cycle),
-        cancels the answer that comes before the reversal in it."""
+        remittance holds such an answer, it cancels the one of its own day, if the payer answered the line again that day (it processed,
+        reversed and processed the claim again in one cycle: codes.answered_again_that_day)."""
         if self._cancelled is not None:
             return self._cancelled
         out: dict[str, Ans] = {}
@@ -343,29 +350,27 @@ class Archive:
                         and ((a.charge or 0), (a.paid or 0), tuple(sorted(a.adj))) == want]
                 cands = [a for a in same if (a.paid_on or "") < (r.paid_on or "") or ((a.paid_on or "") == (r.paid_on or "") and a.trace != r.trace)]
                 if not cands:
-                    cands = [a for a in same if _before_in_remittance(a, r)
-                             and any(_before_in_remittance(r, x) and x.status != REVERSAL_STATUS and _same_payer_loose(x, r) for x in g)]
+                    mine = [x for x in g if x.pcn == r.pcn and _same_payer_loose(x, r)]
+                    if answered_again_that_day([x.paid_on or "" for x in mine if x.status != REVERSAL_STATUS],
+                                               [x.paid_on or "" for x in mine if x.status == REVERSAL_STATUS], r.paid_on or ""):
+                        # (of two alike the first in the file: the page shows the newer one)
+                        cands = sorted((a for a in same if a.pcn == r.pcn and (a.paid_on or "") == (r.paid_on or "")),
+                                       key=lambda a: (a.trace != r.trace, a.claim.seq or 0, a.line_key))[:1]
                 if cands:
-                    out[max(cands, key=lambda a: (a.paid_on or "", a.trace or "", a.line_key)).line_key] = r
+                    out[max(cands, key=lambda a: (bool(r.claim.pccn) and a.claim.pccn == r.claim.pccn, a.pcn == r.pcn, a.paid_on or "", a.trace or "",
+                                                  a.line_key)).line_key] = r
         self._cancelled = out
         return out
 
 
-def _before_in_remittance(a: "Ans", b: "Ans") -> bool:
-    """a comes before b in one remittance (the same payment and transaction, an earlier claim loop), where both claims'
-    places in it are recorded."""
-    ca, cb = a.claim, b.claim
-    return (ca is not None and cb is not None and ca is not cb and a.txn == b.txn and a.trace == b.trace
-            and (a.paid_on or "") == (b.paid_on or "") and ca.seq is not None and cb.seq is not None and ca.seq < cb.seq)
-
-
 def load_archive(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Mapping[str, int] | None = None,
-                 line_keys: Iterable[str] = ()) -> Archive:
+                 line_keys: Iterable[str] = (), second_plans: Container[str] = ()) -> Archive:
     """The archive view for these items: every claim on their bills (every submission of each bill, whoever answered
     it), with service lines, adjustments, remarks and the remittances' dates, traces and payers. Superseded remittances
     are left out. `line_keys` adds the bills of these 835 lines too. `standing` is the Detector's ledger of payments
     still standing once takebacks are applied (Detector.standing, {line_key: cents}); without it the payments are
-    netted here for these bills alone (reversals paired as detect.py pairs them; claim-level takebacks are not seen)."""
+    netted here for these bills alone (reversals paired as detect.py pairs them; claim-level takebacks are not seen). `second_plans`:
+    the answers of a patient's second plan with an insurer (detect._second_plan), which are another payer's (_two_plans)."""
     arch = Archive()
     bills = {bill_of(f.get("patient_control_number")) for f in items
              if f.get("patient_control_number") and (f.get("line_key") or f.get("claim_key"))}
@@ -424,7 +429,7 @@ def load_archive(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing
                     mods=ml, charge=charge or 0, paid=paid or 0, allowed=allowed, units=units, orig_units=ounits, dos=dos,
                     status=st or cl.status, payer=_payer_key(pid, pname) or cl.payer, payer_name=pname or cl.payer_name,
                     group=cl.group, kind=cl.kind, paid_on=pay or cl.paid_on, trace=cl.trace, lcn=lcn, adj=[], rem=[], standing=0,
-                    claim=cl, restated=False)
+                    claim=cl, restated=False, second_plan=lk in second_plans)
             arch.lines[lk] = a
             cl.lines.append(a)
         # a line with no date of its own takes its claim's one-day statement period (as detect.py's load does)
@@ -646,9 +651,17 @@ def _answers_part(got: str, want: str) -> bool:
 def _two_plans(a, b) -> bool:
     """Two plans of one company: the claim filing indicators make them different kinds (its Medicaid plan and its
     Medicare Advantage plan, or its commercial plan), whatever name or payer id they share. A kind the rules do not
-    know ('other') says nothing."""
+    know ('other') says nothing. So are the patient's first and second plan with it; whose a reversal is, the answer it turns round says."""
+    sa, sb = getattr(a, "second_plan", None), getattr(b, "second_plan", None)
+    if sa is not None and sb is not None and sa != sb and "22" not in (a.status, b.status):
+        return True
     ka, kb = getattr(a, "kind", None), getattr(b, "kind", None)
     return bool(ka and kb and ka != kb and "other" not in (ka, kb))
+
+
+def _named(x: Ans) -> str:
+    """The payer of an answer as an item names it: a patient's second plan with an insurer is named as that."""
+    return f"{whose(x.payer_name)} second plan" if x.second_plan else x.payer_name or "the payer"
 
 
 def _same_payer(a, b) -> bool:
@@ -1337,6 +1350,12 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
         own_piece = bool(a.restated_cents()) and _restates_code(a, a, stand)
         if not before and not restating and not own_piece:
             continue
+        # a second payer that had answered the share before (detect._answered_before): all of it, and this is a second copy; or a smaller one, and
+        # what it paid then does not answer what the first payer leaves now
+        told = _ev(f).get("second_share")
+        told = told.get("answered_before") if isinstance(told, dict) else None
+        if told and not told["whole"]:
+            continue
         who = (before[0] if before else restating[0] if restating else a).payer_name or "The payer"
         if (f.get("paid_cents") or 0) > 0:
             mine = [x for x in before if _attribute(a, x, gm) != "other"]
@@ -1400,11 +1419,15 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
         own_restated = [x for x in restating if tag[x.line_key] == "own"]
         if own:
             got = _units_paid(own)
-            prim = [x for x in own if x.status in PRIMARY_STATUSES]
+            prim = [x for x in own if told or x.status in PRIMARY_STATUSES]
             strength = "proven" if prim else "likely"
             proof = [_proof(x, "payment", True) for x in own] + [_proof(a, _kind(a), False)]
             if got >= a.billed_units:
-                hint = (f"Already paid by {who} on {own[0].paid_on} ({_usd(sum(x.standing for x in own))}); this is a later denial of the "
+                hint = (f"{who} had answered this share on {told['on']}: it paid {_usd(told['paid'])}"
+                        + (f" and left {_usd(told['patient'])} on the patient" if told["patient"] else "")
+                        + f". This is its refusal of a second copy of the claim ({_reasons_text(a)}): it owes nothing more unless it takes that payment back."
+                        if told else
+                        f"Already paid by {who} on {own[0].paid_on} ({_usd(sum(x.standing for x in own))}); this is a later denial of the "
                         f"same line. Nothing is owed unless the payer takes that payment back.")
                 out.append(_reclass(R_PAID_BEFORE, f, "paid_before", "Already paid by this payer, denied again", hint, 0, "done", proof,
                                     strength, units_billed=a.billed_units, units_paid=got))
@@ -1438,12 +1461,26 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
 
 
 # ----------------------------------------------------------------------------------------- 2. another payer paid first
-WRONG_PAYER_CARCS = frozenset({"B11", "109", "22", "24", "26", "27", "31", "32", "33", "177", "200"})
+WRONG_PAYER_CARCS = frozenset({"B11", "109", "22", "24", "26", "27", "31", "32", "33", "177", "200"}) | INJURY_CARCS
 WRONG_PAYER_RARCS = frozenset({"N418", "N30"})
 COB_CARCS = frozenset({"22"})           # another payer covers this first: the payer is a secondary that wants the primary's answer
 NOT_ITS_CARCS = WRONG_PAYER_CARCS - COB_CARCS   # not its member, not its claim, not covered that day
-INFO_CARCS = frozenset({"16", "226", "252"})    # the payer asks for information, records or an attachment: what it declined
+INFO_CARCS = PAPER_CARCS | {"16"}               # the payer asks for information, records or an attachment: what it declined
                                                 # is collectible once that is sent, not the patient's
+
+
+def _in_force(answers: Sequence[Ans]) -> list[Ans]:
+    """A payer's answers without the ones it gave again: where each of its claims for one claim number carries the line once, its newest answer stands
+    in the place of the ones before, though no reversal of them is on file. What it left on the patient is what the newest says, never the sum (30 Dec
+    2026: a plan that first left $5 of a visit and then $50 read as two units of $27.50 each). Answers to two lines of the claim are of two
+    lesions, and both stand (codes.one_line). A payer is one by its name or group, whatever id its remittances carry: that one changed it between the two."""
+    out = []
+    for x in answers:
+        its = [y for y in answers if y is x or y.pcn == x.pcn and _same_payer(x, y)]
+        again = len({y.claim_key for y in its}) == len(its) and any((y.paid_on or "") > (x.paid_on or "") and one_line(
+            x, y, line=lambda z: own_line_number(z.lcn), claim=lambda z: z.claim.pccn, mods=lambda z: z.mods) for y in its)
+        out += [] if again else [x]
+    return out
 
 
 def _denied_units(a: Ans, prim: Sequence[Ans]) -> float:
@@ -1528,13 +1565,17 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
                                 paid_by=_ev(f)["second_share"].get("first_payer"), patient_share_left_cents=0))
     for f, a in _line_items(items, arch, zero_paid=True):
         ans = arch.answers_of(a)
-        prim = [x for x in ans if x.line_key != a.line_key and x.standing > 0 and not _same_payer_loose(x, a) and x.status in PRIMARY_STATUSES
-                and not _after_other_payer(x) and (_before(x, a) or ((x.paid_on or "") == (a.paid_on or "") and x.trace != a.trace))]
-        if not prim:
+        firsts = [x for x in ans if x.line_key != a.line_key and (x.standing > 0 or x.line_key not in gone and x.to_patient_only())
+                  and not _same_payer_loose(x, a) and x.status in PRIMARY_STATUSES
+                  and not _after_other_payer(x) and (_before(x, a) or ((x.paid_on or "") == (a.paid_on or "") and x.trace != a.trace))]
+        prim = [x for x in firsts if x.standing > 0]
+        # (a payment its payer has since answered again, leaving the whole service on the patient, is no payment of it any more, though no
+        # reversal is on file: the share detection read is what that newest answer leaves)
+        if not prim or isinstance(_ev(f).get("second_share"), dict) and not any(x.standing > 0 for x in _in_force(firsts)):
             continue
         p = prim[0]
         proof = [_proof(x, "payment", True) for x in prim]
-        who = a.payer_name or "the payer"
+        who = _named(a)
         own_rem = set(a.rem or []) | set(a.claim.rem or [])
         elsewhere = "109" in {r for _g, r, _c in a.denial_reasons()} or "N104" in own_rem
         if a.kind == "medicare" and all(x.kind == "medicare" for x in prim) and not elsewhere:
@@ -1547,7 +1588,8 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
             out.append(_reclass(R_OTHER_PAYER, f, "other_medicare_contractor", "Paid by the other Medicare contractor", hint, None,
                                 "work_now", proof + [_proof(a, _kind(a), False)], "likely", paid_by=p.payer_name))
             continue
-        share = sum(x.pr_cents(COST_SHARE_CARCS) for x in prim)
+        now = _in_force(prim)
+        share = sum(x.pr_cents(COST_SHARE_CARCS) for x in now)
         taken = {x.line_key for x in prim}
         # detection read the share line by line where the answer speaks for several lines of the service (two lesions, DN7): this
         # line's share is its own, never split over the units again
@@ -1566,10 +1608,10 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
                       if a.claim.status != REVERSAL_STATUS and len(own_claim) == len(a.claim.lines) else 0)
         settled += claim_paid
         denier_paid = claim_paid + sum(x.standing for x in later if _same_payer(x, a))
-        units = _units_paid(prim)
+        units = _units_paid(now)
         left = max(0, share - settled)
-        mine = _denied_units(a, prim)
-        if not by_line and units > mine and (a.charge or 0) < sum(x.charge or 0 for x in prim) - 100:
+        mine = _denied_units(a, now)
+        if not by_line and units > mine and (a.charge or 0) < sum(x.charge or 0 for x in now) - 100:
             # the item's line billed fewer units than the primary paid: its part of what is left, over the units the denying payer
             # has not paid itself on its other lines (three lines, one paid: each of the two it denied holds half of what is left,
             # never a third), and never more than its part of the share
@@ -1579,7 +1621,7 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
         paid_later = [x for x in later if x.standing > 0]
         hint = (f"Paid by {p.payer_name} as primary on {p.paid_on} ({_usd(sum(x.standing for x in prim))}"
                 + (f" for {_units_text(units)}" if units > 1 else "") + ")"
-                + (f", and by {paid_later[0].payer_name} ({_usd(sum(x.standing for x in paid_later))})" if paid_later else ""))
+                + (f", and by {_named(paid_later[0])} ({_usd(sum(x.standing for x in paid_later))})" if paid_later else ""))
         reasons = {r for _g, r, _c in a.denial_reasons()}
         not_its = bool(reasons & NOT_ITS_CARCS) or any(r in WRONG_PAYER_RARCS for r in (a.rem or []))
         cob = bool(reasons & COB_CARCS)
@@ -1606,7 +1648,8 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
                 state, size = "done", 0
         elif left and cob:
             hint += (f": {who} says another payer covers this claim first ({_reasons_text(a)}): it is not its to pay as primary. Send it as a "
-                     f"secondary claim with {p.payer_name}'s payment: the patient's share the primary left, {_usd(left)}, is what is left "
+                     f"secondary claim with {'the first plan' if a.second_plan and not p.second_plan else p.payer_name}'s payment: the patient's share "
+                     f"the primary left, {_usd(left)}, is what is left "
                      "(never billed to a Medicaid member).")
         elif left:
             hint += (f": this denial by {who} is about the patient's share the primary left, {_usd(left)}, not the whole service. "
@@ -1702,8 +1745,8 @@ def _claim_after_primary(items: list, arch: Archive) -> list[dict]:
         paid_later = [x for x in later if x.standing > 0]
         hint = ((f"Paid by {p.payer_name} as primary on {p.paid_on} ({_usd(sum(x.standing for x in mine))})" if paid else
                  f"Put on the patient by {p.payer_name} as primary on {p.paid_on} ({_usd(int(refused.get('put_cents') or 0) or share)})")
-                + (f", and by {paid_later[0].payer_name} ({_usd(sum(x.standing for x in paid_later))})" if paid_later and paid else
-                   f", and paid by {paid_later[0].payer_name} ({_usd(sum(x.standing for x in paid_later))})" if paid_later else ""))
+                + (f", and by {_named(paid_later[0])} ({_usd(sum(x.standing for x in paid_later))})" if paid_later and paid else
+                   f", and paid by {_named(paid_later[0])} ({_usd(sum(x.standing for x in paid_later))})" if paid_later else ""))
         state, size = ("work_now" if left else "done"), left
         if left and denier_paid > 0 and not reasons & INFO_CARCS:
             hint += (f": {who} paid {_usd(denier_paid)} of the patient's share as secondary and declined the rest of the claim ({said}). "
@@ -2029,13 +2072,15 @@ def short_pay_topped_up(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
 
 # ------------------------------------------------------------------------------------------------ 5. same-day answers
 def same_day_answers(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: Archive | None = None,
-                     standing: Mapping[str, int] | None = None) -> list[dict]:
+                     standing: Mapping[str, int] | None = None, let_go: Mapping[str, str] | None = None) -> list[dict]:
     """Two answers for one line, and the line's later fate on the payer's own records.
     a) The payer reversed the item's own answer (a claim status 22 that restates it negated) and answered again, on that
        remittance or later. The item's answer no longer stands; the new answer for the item's own line decides:
        - it pays every unit billed (a payment that still stands): closed with that payment as proof;
        - it pays some units: the item is the units left, at the payer's rate per unit;
        - it has its own open item: this one folds into it (the payer's newest answer is the one to work);
+       - it is a payment the line rules read in this run and found nothing short on (`let_go`: the items they made none of, with why):
+         a short payment of the answer it replaced is over ('done');
        - it puts the amount on the patient (a cost share and no denial reason): nothing to appeal ('done', C11, C12);
        - it pays nothing and only restates what a prior payer paid (OA-23): nothing is owed by this payer ('done');
        - it denies again with no item of its own: reclassified with the new reasons;
@@ -2082,7 +2127,7 @@ def same_day_answers(conn: sqlite3.Connection, items: Iterable[Mapping], *, arch
         need = _units_billed(a, gm)
         r = cancelled.get(a.line_key)
         if r is not None:
-            act = _replaced(f, a, r, ans, cancelled, open_by_line, gm, need, arch)
+            act = _replaced(f, a, r, ans, cancelled, open_by_line, gm, need, arch, let_go or {})
             if act is not None:
                 out.append(act)
             continue
@@ -2224,7 +2269,7 @@ def _newest_reanswer(a: Ans, r: Ans, arch: Archive) -> list[Claim]:
     acks = {id(q) for q in arch.adj_requests.get(a.pcn or "", ())}
     cands = [cl for cl in arch.by_bill.get(a.bill, []) if cl.pcn == a.pcn and cl.status != REVERSAL_STATUS and cl.claim_key != a.claim_key
              and id(cl) not in acks and (cl.paid_on or "") >= (r.paid_on or "") and (_same_payer(cl, a) or _same_payer_loose(cl, r))
-             and any(not _void(x) for x in cl.lines)]
+             and any(not _void(x) and x.second_plan == a.second_plan for x in cl.lines)]
     if not cands:
         return []
     top = max(cands, key=lambda cl: (cl.paid_on or "", cl.trace or ""))
@@ -2318,8 +2363,25 @@ def _dropped_on_correction(a: Ans, ans: Sequence[Ans], gm: tuple, arch: Archive)
     return newest
 
 
+# Why the line rules made no item of a payment below the payer's usual rate, where the reason says that it was paid as it should be. Every other
+# reason (no price to compare it with, or another item that holds the money) says nothing of the payment, and an item it could close stays.
+FOUND_RIGHT = frozenset({
+    "mppr_paid_its_share", "mppr_other_claim", "mppr_day_nets_out", "mppr_day_total_paid", "mppr_own_product_rate", "mppr_at_facility_rate",
+    "short_beside_refused_first", "part_cut_at_usual",                                                          # its place among the day's procedures
+    "np_level_medicare_85", "paid_np_rate_by_837",                                                              # the clinician's own price
+    "paid_its_settings_rate", "short_at_facility_price",                                                        # the place's
+    "paid_product_own_amount", "physician_at_np_price_own_product", "on_patient_plan_amount", "small_short_plan_price", "short_at_plan_price",
+    "short_at_class_price", "short_at_new_price"})                                                              # the plan's
+
+
+def _found_right(x: Ans, let_go: Mapping[str, str]) -> bool:
+    """Whether the line rules read the payer's answer `x` in this run and found it paid as it should be (FOUND_RIGHT)."""
+    from .detect import _fid            # at call time: detect.py is loaded (it calls this)
+    return any(let_go.get(_fid(sig, x.line_key)) in FOUND_RIGHT for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"))
+
+
 def _replaced(f: Mapping, a: Ans, r: Ans, ans: list[Ans], cancelled: dict, open_by_line: dict, gm: tuple,
-              need: float, arch: Archive) -> dict | None:
+              need: float, arch: Archive, let_go: Mapping[str, str]) -> dict | None:
     """5a: the payer reversed the item's answer; what its new answer for the item's own line says (its answers on the
     reversal's remittance and any it sent later). None when a zero-paid item's line was paid before and that payment
     still stands (rule 1's case: the reversal of a denied copy changes nothing). When the payer's newest answer of the
@@ -2331,11 +2393,11 @@ def _replaced(f: Mapping, a: Ans, r: Ans, ans: list[Ans], cancelled: dict, open_
         # the payer that reversed may answer under its new name (it reversed under the id it shares with the answer); a
         # line with no charge, no payment and no adjustment is the payer voiding the claim it replaced, not an answer
         return (x.status != REVERSAL_STATUS and x.line_key != a.line_key and x.line_key not in cancelled
-                and (_same_payer(x, a) or _same_payer_loose(x, r)) and not _void(x))
+                and (_same_payer(x, a) or _same_payer_loose(x, r)) and x.second_plan == a.second_plan and not _void(x))
     def paying(x: Ans) -> bool:
         # a payment of the payer's that still stands, whichever reversal the ledger netted (its standing is the money)
         return (x.line_key != a.line_key and x.status in PAYMENT_STATUSES and x.standing > 0
-                and (_same_payer(x, a) or _same_payer_loose(x, r)))
+                and (_same_payer(x, a) or _same_payer_loose(x, r)) and x.second_plan == a.second_plan)
     tag = {x.line_key: _attribute(a, x, gm) for x in ans if x.line_key != a.line_key and x.status != REVERSAL_STATUS}
     if not (f.get("paid_cents") or 0):
         before = [x for x in ans if paying(x) and _same_payer(x, a) and _before(x, a) and tag[x.line_key] != "other"]
@@ -2391,7 +2453,8 @@ def _replaced(f: Mapping, a: Ans, r: Ans, ans: list[Ans], cancelled: dict, open_
                 # the payment was taken back and nothing replaced it: the whole line is unpaid now, from the latest takeback's
                 # remittance (a payment the payer made in its place and took back too counts: the newest takeback dates it)
                 later = [cancelled[x.line_key] for x in ans if x.line_key in cancelled and x.line_key != a.line_key and (x.paid or 0) > 0
-                         and tag.get(x.line_key) != "other" and (_same_payer(x, a) or _same_payer_loose(x, r)) and not _before(x, a)]
+                         and tag.get(x.line_key) != "other" and (_same_payer(x, a) or _same_payer_loose(x, r)) and x.second_plan == a.second_plan
+                         and not _before(x, a)]
                 last = max([r] + later, key=lambda y: (y.paid_on or "", y.trace or "", y.line_key))
                 if last is not r:
                     proof.append(_proof(last, "reversal", True, f"{who} took back the payment it made in its place on {last.paid_on}"))
@@ -2419,6 +2482,12 @@ def _replaced(f: Mapping, a: Ans, r: Ans, ans: list[Ans], cancelled: dict, open_
             same_sig = [g for g in carriers if g.get("signal") == f.get("signal")]
             return _act("fold_into", R_SAME_DAY, f, "proven", proof, into=(same_sig or carriers)[0]["finding_id"],
                         note=f"{who} reversed this payment on {r.paid_on} and paid again; the new payment is listed on its own.")
+        if best.billed_code == a.billed_code and _found_right(best, let_go):
+            # (30 Dec 2026: a surgery paid at half beside a dearer one that this answer refused; the next one paid that one in full, so the
+            # half was right, and the item still asked for the other half)
+            hint = (f"{who} reversed this payment on {r.paid_on} and answered the claim again ({_says(best)}). That is its usual amount for the "
+                    "service as it answered the whole day then, so nothing is short.")
+            return _reclass(R_SAME_DAY, f, "replaced", "Replaced by a new answer", hint, 0, "done", proof)
         left = (exp - (best.allowed or 0)) if exp else f.get("shortfall_cents")
         hint = (f"{who} reversed this payment on {r.paid_on} and answered again ({_says(best)})"
                 + (f": {_usd(left)} is still short of the expected {_usd(exp)}." if exp else "."))
@@ -2519,7 +2588,7 @@ def _replaced(f: Mapping, a: Ans, r: Ans, ans: list[Ans], cancelled: dict, open_
 
 def _claim_level_same_day(items: Sequence[Mapping], arch: Archive) -> list[dict]:
     """5d: a whole-claim denial whose codes the same remittance answered on another claim of the bill."""
-    out = []
+    out, gone = [], arch.cancelled()
     for f in items:
         if not _is_open(f) or f.get("line_key") or not f.get("claim_key") or f.get("signal") != "CLAIM_DENIED_UNPAID":
             continue
@@ -2530,8 +2599,13 @@ def _claim_level_same_day(items: Sequence[Mapping], arch: Archive) -> list[dict]
         pairs = [tuple(p) for p in ev.get("unpaid") or [] if isinstance(p, (list, tuple)) and len(p) == 2]
         if not pairs:
             continue
+        # (an answer its payer turned round settles nothing, but beside its note that it processed the practice's correction: detect's rule for whole
+        # refused claims reads both so. Turned round later, it still made this a copy where the payer called it one: the money it took is an item of its own)
+        note = any(q is cl for q in arch.adj_requests.get(cl.pcn or "", ()))
+        copy = str(f.get("carc") or "") in COPY_CARCS
         others = [x for c2 in arch.by_bill.get(cl.bill, []) if c2.claim_key != cl.claim_key and c2.trace == cl.trace
-                  and _same_payer(c2, cl) for x in c2.lines if x.status != REVERSAL_STATUS]
+                  and _same_payer(c2, cl) for x in c2.lines if x.status != REVERSAL_STATUS
+                  and (note or not ((r := gone.get(x.line_key)) and (not copy or (r.paid_on or "") <= (cl.paid_on or ""))))]
         found: dict[tuple, list[Ans]] = {}
         for code, dos in pairs:
             hit = [x for x in others if x.billed_code == code and (x.dos == dos or dos is None)
@@ -2610,9 +2684,8 @@ def second_payer_share(conn: sqlite3.Connection, items: Iterable[Mapping], *, ar
             continue
         s = sec[0]
         proof = [_proof(a, _kind(a), False)] + [_proof(x, "payment", True) for x in sec]
-        hint = (f"{s.payer_name} paid {_usd(paid)} as secondary on {s.paid_on}, and its remittance says a prior payer settled {_usd(prior)} "
-                f"of this service: the primary's payment is probably on a remittance that is not on file. Look it up before appealing "
-                f"this denial; the secondary's share is not an underpayment.")
+        hint = (f"{_named(s)} paid {_usd(paid)} as secondary on {s.paid_on}, and its remittance says a prior payer settled {_usd(prior)} "
+                "of this service: no such payment is on file. Look it up before appealing this denial; the secondary's share is not an underpayment.")
         out.append(_reclass(R_SECOND, f, "secondary_paid", "Paid by a secondary; the primary's payment not on file", hint, None,
                             "work_now", proof, "likely", prior_payer_cents=prior, secondary_paid_cents=paid))
     return out
@@ -2675,7 +2748,8 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     groups: dict[tuple, list[tuple[Mapping, Ans]]] = defaultdict(list)
     for f, a in _line_items(items, arch, zero_paid=True, categories=("denial", "bundling", "downcoding")):
         # one billed line: two lines of one code on a claim (77401 and 77401-59) are two units, never repeats of each other
-        groups[(a.bill, a.billed_code, a.dos, _line_identity(a, arch), a.group or a.payer)].append((f, a))
+        # (an insurer's two plans are two payers: _two_plans)
+        groups[(a.bill, a.billed_code, a.dos, _line_identity(a, arch), a.group or a.payer, bool(a.second_plan))].append((f, a))
     # each payer's newest answer of each line: its newest listings that are not a copy's denial (else its newest). The same
     # answer delivered again the same day on another remittance (the very same claim id, status, code, date, modifiers,
     # charge, payment and reasons) is no unit of that answer: it folds into the first delivery, a worked one first (review
@@ -2811,8 +2885,9 @@ def patient_share_of(a: Ans, svc: Sequence[Ans]) -> tuple[int, int]:
     paid = sum(x.standing for x in svc if x.line_key != a.line_key and x.standing > 0 and x.status in PAYMENT_STATUSES)
     share = max(min(a.pr_cents(), (a.charge or 0) - paid), 0)
     # a payer that answered the service after this one (the next payer) set the patient's part itself: never more than the
-    # patient share it left, its contractual part being no one's to bill (review r1-5; states.patient_share the same)
-    later = [x for x in svc if x.line_key != a.line_key and _after(x, a) and x.status != REVERSAL_STATUS and not _void(x)]
+    # patient share it left, its contractual part being no one's to bill (review r1-5; states.patient_share the same). One that only asks for
+    # something set nothing
+    later = [x for x in svc if x.line_key != a.line_key and _after(x, a) and x.status != REVERSAL_STATUS and not _void(x) and not x.asks_only()]
     if later:
         nxt = max(later, key=lambda x: (x.paid_on or "", x.line_key or ""))
         if nxt.pr_cents() > 0:
@@ -3511,7 +3586,8 @@ RULE_FUNCS: dict[str, Callable] = {
 
 def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Mapping[str, int] | None = None,
              rate: Callable[..., Any] | None = None, rules: Iterable[str] | None = None,
-             hide_rules: Sequence[Mapping] | None = None, worked: set[str] | None = None, dropped: Iterable[str] = ()) -> dict:
+             hide_rules: Sequence[Mapping] | None = None, worked: set[str] | None = None, dropped: Iterable[str] = (),
+             second_plans: Container[str] = (), let_go: Mapping[str, str] | None = None) -> dict:
     """Run the rules on the run's items and settle what happens to each:
       - one primary action per item, by PRECEDENCE (a closure the archive proves, then the payer's replacement of the
         item's answer, then what happened before it, then the size of what is left);
@@ -3523,7 +3599,8 @@ def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Ma
       - expected_cents (rule 10) and hide_match (rule 9) for items that stay;
       - raise_item (rule 8) for lines no item lists.
     The archive is read once, for the items' bills and the bills of the lines rule 8 looks at, and released before this
-    returns (the actions hold no reference to it). `dropped`: the items the save will not make (hook_archive_rules).
+    returns (the actions hold no reference to it). `dropped`: the items the save will not make (hook_archive_rules). `second_plans`: load_archive's.
+    `let_go`: the items this run made none of, with why (Detector.retired).
     Returns {'actions': [...] (what to apply, in order), 'by_rule': {rule: [actions each rule returned]}, 'summary':
     {rule: {action: count}}}."""
     items = [f for f in items]
@@ -3532,7 +3609,7 @@ def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Ma
     cand = _pr_candidates(conn, {f.get("line_key") for f in items if f.get("line_key")}) if R_PR in wanted else {}
     if worked is None:
         worked = worked_ids(conn, [f["finding_id"] for f in claim_items if f.get("finding_id")])
-    arch = load_archive(conn, claim_items, standing=standing, line_keys=cand)
+    arch = load_archive(conn, claim_items, standing=standing, line_keys=cand, second_plans=second_plans)
     by_rule: dict[str, list[dict]] = {}
     try:
         for r in wanted:
@@ -3545,6 +3622,8 @@ def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Ma
                 by_rule[r] = fn(conn, items, archive=arch, standing=standing, worked=worked)
             elif r in (R_PAID_BEFORE, R_TOPPED_UP):
                 by_rule[r] = fn(conn, items, archive=arch, standing=standing, dropped=set(dropped))
+            elif r == R_SAME_DAY:
+                by_rule[r] = fn(conn, items, archive=arch, standing=standing, let_go=let_go)
             else:
                 by_rule[r] = fn(conn, items, archive=arch, standing=standing)
     finally:
@@ -3594,13 +3673,13 @@ def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Ma
             return fid
         seen.add(fid)
         return carrier(nxt["into"], seen)
-    for fid, act in list(folds.items()):
-        tgt = carrier(act["into"], {fid})
-        if tgt == fid:
+    for fid in list(folds):
+        if carrier(folds[fid]["into"], {fid}) == fid:
             del folds[fid]              # a cycle: keep the item
-            continue
-        if tgt != act["into"]:
-            folds[fid] = dict(act, into=tgt)
+    # (only then the chains: one that led into a cycle goes on to the item kept. An answer the payer reversed and gave again as a copy's
+    # refusal is such a cycle; an older listing sent to the member that folds stayed on the list or not by the order of the ids)
+    for fid, act in list(folds.items()):
+        folds[fid] = dict(act, into=carrier(act["into"], {fid}))
     gone = closed | set(folds)
     actions: list[dict] = []
     for fid in sorted(primary):
@@ -3722,6 +3801,12 @@ def _not_made(det) -> set[str]:
     return late
 
 
+def _second_plans(det) -> Container[str]:
+    """The answers the patients' second plans with an insurer gave (detect._two_plans_facts), or none where the detector has no such reading."""
+    facts = getattr(det, "_two_plans_facts", None)
+    return facts()["second"] if facts else ()
+
+
 def hook_archive_rules(det) -> dict:
     """Detector.hook_archive_rules, between emit_second_rates and resolve_elsewhere (amendment 4.5 step 9: the archive
     branches first, before every EMA closure): rules 1 to 8 on the items still open. Closures with proof,
@@ -3731,7 +3816,7 @@ def hook_archive_rules(det) -> dict:
     rules = [r for r in RULES if r not in (R_DRUG, R_HIDE)]
     rate = _det_rate(det)
     res = evaluate(det.conn, list(det.findings.values()), standing=getattr(det, "standing", None), rate=rate, rules=rules,
-                   hide_rules=[], dropped=_not_made(det))
+                   hide_rules=[], dropped=_not_made(det), second_plans=_second_plans(det), let_go=getattr(det, "retired", None))
     det.archive_folds = [dict(a, proof=[]) for a in res["actions"] if a["action"] == "fold_into"]
     res["summary"]["applied_counts"] = apply_actions(det, [a for a in res["actions"] if a["action"] != "fold_into"])
     if rate.errors:

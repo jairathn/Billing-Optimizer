@@ -754,13 +754,28 @@ def test_what_the_patient_paid_comes_off_two_denied_lines_once(w):
     assert audited(w) == counted(19000), audited(w)
 
 
-@pytest.mark.parametrize("numbers,want", [(("CLAIM-A", "CLAIM-B"), [2000, 4000]), (("CLAIM-A", "CLAIM-A"), [1000, 1000])],
-                         ids=["two_claims_of_its", "one_claim_answered_again"])
-def test_two_lesions_the_first_payer_answered_on_two_days_leave_two_shares(w, numbers, want):
+# what sets a second lesion apart on the practice's own claim: the number it gives each line (REF 6R), or a modifier
+APART = {"line_numbers": ({"line_control_number": "LN0011"}, {"line_control_number": "LN0012"}), "a_modifier": ({}, {"modifiers": '["59"]'}),
+         "nothing": ({}, {})}
+
+
+def _with(line, extra):
+    """The line with what the practice's claim says of it."""
+    return (*line[:5], {**line[5], **extra})
+
+
+@pytest.mark.parametrize("apart,numbers,want", [
+    ("line_numbers", ("CLAIM-A", "OTHER-B"), [2000, 4000]), ("a_modifier", ("CLAIM-A", "OTHER-B"), [2000, 4000]),
+    ("nothing", ("CLAIM-A", "CLAIM-A"), [1000, 1000]), ("nothing", ("CLAIM-A", "OTHER-B"), [1000, 1000])],
+    ids=["two_claims_of_its", "two_claims_of_its_one_with_59", "one_claim_answered_again", "answered_again_under_a_new_number"])
+def test_two_lesions_the_first_payer_answered_on_two_days_leave_two_shares(w, apart, numbers, want):
     """Blue Cross answered the two lesions on two claims of its own, $40.00 left on Apr 1 and $20.00 on Apr 8; Cigna denied both lines
-    on one answer: $60.00 of work. The same claim number answered again is one claim, whose newest answer leaves $20.00."""
+    on one answer: $60.00 of work. The same claim number answered again is one claim, whose newest answer leaves $20.00. So is a new number
+    where nothing on the claim sets a second lesion apart: many payers number each answer anew (30 Dec 2026: 281 such pairs in three years,
+    none of two lesions)."""
     for i, (day, line) in enumerate((("2026-04-01", _left(40)), ("2026-04-08", _left(20)))):
-        tk = first_payer(w, 8, lines=[line], last=ME[0], first=ME[1], paid_on=day, trace=F.check_no(108 + i), pcn=F.claim_id(8, sub=1 + i))
+        tk = first_payer(w, 8, lines=[_with(line, APART[apart][i])], last=ME[0], first=ME[1], paid_on=day, trace=F.check_no(108 + i),
+                         pcn=F.claim_id(8, sub=1 + i))
         w.s.conn.execute("UPDATE claims SET payer_claim_control_number = ? WHERE transaction_key = ?", (numbers[i], tk))
     remit(w.s, trace=F.check_no(400), paid_on=ON, payer="CIGNA TEST", status="2",
           claims=[{"pcn": F.claim_id(8), "last": ME[0], "first": ME[1], "lines": [_refused(40), _refused(20)]}])
@@ -1053,21 +1068,25 @@ def test_a_rest_the_second_payer_answers_in_full_is_no_work(w, last, back, ema):
     assert all(x[0] == "listed" for x in audited(w)) and failing_checks(w, TODAY) == [], (audited(w), failing_checks(w, TODAY))
 
 
+@pytest.mark.parametrize("apart", ["line_numbers", "a_modifier"])
 @pytest.mark.parametrize("listed_before", [False, True], ids=["one_run", "listed_before"])
-def test_another_lesions_denial_never_goes_with_the_rest_of_the_first(w, listed_before):
+def test_another_lesions_denial_never_goes_with_the_rest_of_the_first(w, listed_before, apart):
     """The same review. Blue Cross answered two lesions on two claims of its own, $30.00 left on each. Cigna denied the first, paid $10.00 of
     it and denied $20.00 again, then denied the second one's $30.00. That last denial was read as the $20.00 denied once more and left the
     lists without a word."""
     for i, day in enumerate(("2026-04-01", "2026-04-02")):
-        tk = first_payer(w, 8, lines=[_left(30)], last=ME[0], first=ME[1], paid_on=day, trace=F.check_no(108 + i), pcn=F.claim_id(8, sub=1 + i))
-        w.s.conn.execute("UPDATE claims SET payer_claim_control_number = ? WHERE transaction_key = ?", (("CLAIM-A", "CLAIM-B")[i], tk))
-    for i, (day, number, line) in enumerate(((APR, "CLAIM-C", _refused(30)), (MAY, "CLAIM-C", _part(10, 20)), (ON, "CLAIM-D", _refused(30)))):
+        tk = first_payer(w, 8, lines=[_with(_left(30), APART[apart][i])], last=ME[0], first=ME[1], paid_on=day, trace=F.check_no(108 + i),
+                         pcn=F.claim_id(8, sub=1 + i))
+        w.s.conn.execute("UPDATE claims SET payer_claim_control_number = ? WHERE transaction_key = ?", (("CLAIM-A", "OTHER-B")[i], tk))
+    for i, (day, number, line) in enumerate(((APR, "CLAIM-C", _refused(30)), (MAY, "CLAIM-C", _part(10, 20)), (ON, "OTHER-D", _refused(30)))):
         if listed_before and i == 2:
             w.s.conn.commit()
             w.run("2026-05-10")
             assert _open(w) == [2000]
+        # (a second payer's copy of the claim carries the modifiers, and line numbers of its own or none)
+        mods = {k: v for k, v in APART[apart][i == 2].items() if k == "modifiers"}
         tk = remit(w.s, trace=F.check_no(400 + i), paid_on=day, payer="CIGNA TEST", status="2",
-                   claims=[{"pcn": F.claim_id(8, sub=1 + (i == 2)), "last": ME[0], "first": ME[1], "lines": [line]}])
+                   claims=[{"pcn": F.claim_id(8, sub=1 + (i == 2)), "last": ME[0], "first": ME[1], "lines": [_with(line, mods)]}])
         w.s.conn.execute("UPDATE claims SET payer_claim_control_number = ? WHERE transaction_key = ?", (number, tk))
     w.s.conn.commit()
     w.run(TODAY)

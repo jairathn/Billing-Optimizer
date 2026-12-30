@@ -164,9 +164,11 @@ def test_the_service_an_amount_names(name, cents, kw, want):
 
 # ------------------------------------------------------------------- the day's main procedure, paid in a later answer
 def ranked(p: dict, other: dict) -> int:
+    second = other.pop("second", False)
     mine = pay_line("P1", 6000, **{"allowed_cents": 7500, "surg_rank": 1, "modifiers": "", **p})
     x = pay_line("P2", 20000, **{"claim_key": "C2", "procedure_code": "14040", "allowed_cents": 25000, "modifiers": "", **other})
-    stub = SimpleNamespace(standing={"P1": 6000, "P2": x["paid_cents"]}, _bills_index=lambda: {detect.bill_of(mine["patient_control_number"]): [mine, x]})
+    stub = SimpleNamespace(standing={"P1": 6000, "P2": x["paid_cents"]}, _bills_index=lambda: {detect.bill_of(mine["patient_control_number"]): [mine, x]},
+                           _second_plan=lambda key: second and key == "P2", _same_plan=lambda a, b: detect.Detector._same_plan(stub, a, b))
     return detect.Detector._beside_a_dearer(stub, mine)["surg_rank"]
 
 
@@ -181,6 +183,7 @@ def ranked(p: dict, other: dict) -> int:
     ("beside a visit", {}, {"procedure_code": "99215"}, 1),
     ("beside an add-on code", {}, {"procedure_code": "17312"}, 1),
     ("another insurer's payment", {}, {"payer_group": "H"}, 1),
+    ("the payment of the patient's other plan with it", {}, {"second": True}, 1),
     ("paid and taken back since", {}, {"paid_cents": 0}, 1),
     ("a cheaper one", {}, {"allowed_cents": 5000}, 1)])
 def test_a_procedure_beside_a_dearer_one_paid_later_is_the_days_second(name, p, other, rank):

@@ -40,7 +40,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from . import silence
-from .codes import item_payer
+from .codes import PAPER_CARCS, item_payer
 
 VERSION = "2"
 WAIT_DAYS = 30                      # an activity holds an item this long for its answer, then the item is Work now again
@@ -109,7 +109,6 @@ NOT_ITS_MONEY = ("sister", "misposted", "back")      # insurance money on EMA's 
 PATIENT_GROUPS = ("PR",)                            # EMA's group of a reason that moves money to the patient
 NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED",)      # items whose work is billing the next payer
 SIGNALS_SKIPPED = ("CREDIT_BALANCE", "EMA_DENIAL_AS_CONTRACTUAL", "MIPS_ADJUSTMENT", "SEQUESTRATION")
-RECORDS_CARCS = ("252", "226")                      # an answer that asks for records or information
 RESEND_KINDS = ("claim_resent", "claim_sent_other", "next_payer_billed", "ema_charge")
 OPEN = ("open", "in_progress", "appealed")
 
@@ -584,7 +583,7 @@ def _next_step(fx: dict, a: dict, held: list[dict]) -> str:
         return f"check what is still open{rest} and appeal the rest"
     if a.get("status") == "22":
         return "work the reversal: the payer took its answer back"
-    if codes & set(RECORDS_CARCS):
+    if codes & PAPER_CARCS:
         return "send the records the payer asks for"
     if any(t["kind"] in RESEND_KINDS for t in held):
         return "the claim sent again was denied too: appeal at the next level, or correct what the denial names"
@@ -592,11 +591,12 @@ def _next_step(fx: dict, a: dict, held: list[dict]) -> str:
 
 
 def _answer_words(a: dict) -> str:
+    from . import states as S
     who = a.get("group") or a.get("payer") or "the payer"
     if int(a.get("paid") or 0) > 0:
         return f"{who} paid {usd(a['paid'])} on {day(a['date'])}"
     if a.get("status") == "22":
-        return f"{who} reversed its answer on {day(a['date'])}"
+        return f"{who} {S.answer_did(a)} on {day(a['date'])}"
     codes = [c for c in a.get("codes") or [] if c]
     return f"{who} answered again on {day(a['date'])}" + (f" ({', '.join(codes[:3])})" if codes else " with $0.00")
 

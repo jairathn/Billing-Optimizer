@@ -36,7 +36,7 @@ def test_the_paper_asked_for_is_read_from_that_answers_own_remarks(monkeypatch):
     monkeypatch.setattr(S, "asks_for_paper", lambda codes, remarks: seen.append(sorted(remarks)) or True)
     x = {"line_key": "L", "code": "99213", "ocode": None, "svc": DOS, "date": "2026-05-04", "claim_key": "C2", "rmk": ["N1"], "crmk": ["MA1"], "adj": [], "status": "1"}
     rows = [x, dict(x, date="2026-04-01", rmk=["OLD"], crmk=[]), dict(x, code="17110", rmk=["OTHER"], crmk=[]), dict(x, claim_key="C1", rmk=["CLAIM"], crmk=[])]
-    fx = {"item": {"line_key": "L0", "procedure_code": "99213", "service_date": DOS}, "r835": {"rows": rows}}
+    fx = {"item": {"line_key": "L0", "procedure_code": "99213", "service_date": DOS}, "r835": {"rows": rows}, "ema": {"lines": []}}
     a = {"date": "2026-05-04", "codes": ["PR-16"], "claim_key": "C2"}
     assert G.patient_answer(fx, a, "text", [], None) is None and seen == [["MA1", "N1"]], seen
     G.patient_answer(fx, dict(a, claim_key=None), "text", [], None)         # (an answer whose claim is not known: all of that day)
@@ -51,7 +51,7 @@ def settled(*answers, cob=True):
         lines.append({"line_key": key, "claim_key": "K" + key, "patient_control_number": pcn, "claim_status_code": status, "payment_date": day,
                       "procedure_code": "99213", "service_date": DOS, "paid_cents": 0, "payer_group": "G", "payer_name": "N", "modifiers_list": []})
         adj[key] = [(g, c, 100) for g, c in why]
-    det = SimpleNamespace(adj=adj, standing={}, _one_payer=lambda o, who: True, _applied_primary=lambda o: False,
+    det = SimpleNamespace(adj=adj, standing={}, _second_plan=lambda key: False, _one_payer=lambda o, who: True, _applied_primary=lambda o: False,
                           _to_patient=lambda o: {g for g, _c, _a in adj[o["line_key"]]} == {"PR"})
     got = detect.Detector._settled_by_answer(det, lines, "99213", DOS, ("P", "G", "N"), "2026-04-01", "B1", cob)
     return got and (got[0], [o["line_key"] for o in got[1]])
@@ -498,7 +498,7 @@ def paper(monkeypatch, rarc, *, kind="commercial", known=True, first=None, other
     f = {"signal": "DENIED_MISSING_INFO", "category": "denial", "carc": "16", "rarc": rarc, "procedure_code": "17110", "payer_kind": kind, "evidence": "{}",
          "payer_group": "Medicare KY (CGS J15)" if kind == "medicare" else "Aetna", "payer_name": "KY MEDICARE TEST" if kind == "medicare" else "AETNA",
          "service_date": DOS, "payment_date": "2026-04-01", "appeal_deadline": "2026-09-01", "_eob": eob}
-    got = A._document(f, {"s837": []} if known else None, "2026-06-01")
+    got = A._document(f, {"s837": [], "ema": {"lines": []}} if known else None, "2026-06-01")
     return got["do"], " ".join(got["steps"])
 
 

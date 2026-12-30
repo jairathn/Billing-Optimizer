@@ -25,7 +25,7 @@ from tests.test_sweep_fix3 import _env, kind, world  # noqa: E402,F401  (the fix
 
 def _p5_paid_in_part(store, lg, tmp_path, *, n: int, pat: float) -> str:
     """P5's claim (88305, $190.00): the payer's first answer allowed $98.00 and put all of it on the deductible (PR-1,
-    CO-45 $92.00); it reversed that answer and denied the claim on the patient (PR-227, the answer that stands). EMA posted
+    CO-45 $92.00); it reversed that answer and denied the claim on the patient (PR-96, the answer that stands). EMA posted
     the denial's $0 and took the rest of the charge off under the denial's check the same day (its posting rule: nobody's
     decision), and the patient paid `pat` dollars: nothing open."""
     cid, link, day = F.claim_id(n), F.link_no(n), SF.SVC_P5.isoformat()
@@ -41,12 +41,12 @@ def _p5_paid_in_part(store, lg, tmp_path, *, n: int, pat: float) -> str:
     SF.remit(store, trace=f"8861{n:02d}102", paid_on=after(60), claims=[
         {"pcn": cid, "status": "22", "icn": icn, "received": after(4), "lines": [
             SF.ln("88305", -190, 0, [(g, c, -a) for g, c, a in first], svc=day, allowed=-98)]},
-        {"pcn": cid, "status": "4", "icn": icn, "received": after(50), "claim_adj": [("PR", "227", 190)],
-         "lines": [SF.ln("88305", 190, 0, [("PR", "227", 190)], svc=day)]}])
+        {"pcn": cid, "status": "4", "icn": icn, "received": after(50), "claim_adj": [("PR", "96", 190)],
+         "lines": [SF.ln("88305", 190, 0, [("PR", "96", 190)], svc=day)]}])
     posted = SF.SVC_P5 + dt.timedelta(days=62)
     rows = [SF.charge(link, "88305", 190, svc=SF.SVC_P5, posted=SF.SVC_P5 + dt.timedelta(days=2), payer=F.PAYERS["bcbs"]),
             SF.pay(link, f"8861{n:02d}102", 0, "88305", svc=SF.SVC_P5, posted=posted),
-            F.production_row(link=link, cpt="88305", svc=SF.SVC_P5, posted=posted, payer=F.PAYERS["bcbs"], reason="CO-227",
+            F.production_row(link=link, cpt="88305", svc=SF.SVC_P5, posted=posted, payer=F.PAYERS["bcbs"], reason="CO-96",
                              noncontractual=190 - pat, check=f"8861{n:02d}102"),
             F.production_row(link=link, cpt="88305", svc=SF.SVC_P5, posted=SF.SVC_P5 + dt.timedelta(days=70), payer="Patient",
                              pat_paid=pat),

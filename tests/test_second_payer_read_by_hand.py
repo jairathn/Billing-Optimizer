@@ -552,6 +552,23 @@ def test_a_second_claim_the_files_cannot_speak_of_waits_on_ema_as_before(w, how)
     assert state(w)[1] != "second_claim_not_seen", (how, w.snb())
 
 
+@pytest.mark.parametrize("where", ["the A/R", "Production"])
+@pytest.mark.parametrize("marked, waits", [(D(2026, 7, 8), True), (D(2026, 6, 10), False)], ids=["after the files end", "while the files run"])
+def test_a_bill_marked_since_the_claim_files_ended_is_not_judged_by_them(w, where, marked, waits):
+    """EMA has listed a claim to the second payer since May that never left. A biller has billed it since, and the claim files end before that day:
+    the row stayed on the list after the work (the dress rehearsal of 30 Dec 2026). A mark the files do reach is still held against them."""
+    listed_in_ema(w)
+    mark = "Claim Billed To Secondary Tertiary Insurance"
+    if where == "Production":
+        w.rows = []
+        w.load(ema_medicare(8, action=mark) + [late(marked)])
+    else:
+        w.load([], [F.ar_row(claim=F.claim_id(8, 2), coverage="Secondary", current=18, aging=marked, action=mark, link=F.link_no(8), svc=SVC, patient=2,
+                             primary=P["medicare"], secondary=SUP)])
+    w.run("2026-07-10")
+    assert (state(w)[0] == "waiting") is waits and (state(w)[1] == "second_claim_not_seen") is not waits, (state(w), item(w)["state_basis"])
+
+
 # ============================================================ 7, 14 and two insurers named
 OTHER = "OMAHA TEST LIFE"
 

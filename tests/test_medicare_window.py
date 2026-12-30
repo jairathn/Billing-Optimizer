@@ -177,9 +177,10 @@ WRONG_PAYER = sorted(archive_rules.WRONG_PAYER_CARCS | states.OTHER_PAYER_CARCS)
 
 
 def test_the_wrong_payer_reasons_are_one_list_the_union_of_both():
-    """One list for this rule: every reason either list says names another payer, and the misrouted-claim remark."""
+    """One list for this rule: every reason either list says names another payer (a work injury, another party's liability and no-fault cover
+    among them since 30 Dec 2026), and the misrouted-claim remark."""
     assert states.WRONG_PAYER_CARCS == archive_rules.WRONG_PAYER_CARCS | states.OTHER_PAYER_CARCS
-    assert set(WRONG_PAYER) == {"22", "24", "26", "27", "31", "32", "33", "109", "177", "200", "B9", "B11"}
+    assert set(WRONG_PAYER) == {"19", "20", "21", "22", "24", "26", "27", "31", "32", "33", "109", "177", "200", "B9", "B11"}
     assert states.WRONG_PAYER_RARCS == frozenset({"N418"})
 
 

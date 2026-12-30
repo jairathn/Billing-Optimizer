@@ -482,9 +482,14 @@ usual price: version 7); a service EMA wrote off by itself where the payer's all
 EMA posted it in (the patient seemed to owe the difference: version 8); a claim sent on time that no payer answered
 counted for as long as it can go again with proof of its first send (it was past its window before: version 9); and an
 insurer's own part of a credit as a line of its own (held: the insurer has to ask for it) and Medicaid's credits due within
-60 days, as Medicare's are (version 10: no money to get back is in either); and a line whose answer was due after EMA's
-reports end counted as held by its item, until a newer report shows whether it came (version 11). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and
-the next week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+60 days, as Medicare's are (version 10: no money to get back is in either); a line whose answer was due after EMA's
+reports end counted as held by its item, until a newer report shows whether it came (version 11); a refusal filed under the
+patient's group that only asks for something counted as the practice's to work (another plan's answer, a paper, what the
+patient has to tell their plan); a second payer's answer counted only for the share the first payer had left by then; a
+patient's two plans with one insurer read as two payers; a whole charge printed as allowed on a line that paid nothing
+read as no price; and a claim Medicare returned, or refused for coming on paper, dated by the new claim that mends it (version
+12). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next
+week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
 **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the

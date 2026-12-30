@@ -245,11 +245,15 @@ _CLASSES: list[tuple[str, frozenset]] | None = None
 ROUTINE_CLASSES = ("none", "routine", "patient", "ema_kind")      # not a payer's denial
 
 
+# a price under another name than CO-45: a state's fee schedule for work injuries (P12, W1 of old), a network's (P24)
+PRICE_CARCS = frozenset({"P12", "P24"})
+
+
 def _reason_sets() -> list[tuple[str, frozenset]]:
     global _CLASSES
     if _CLASSES is None:
         from . import detect as d           # noqa: PLC0415
-        _CLASSES = [("routine", frozenset(d.IGNORE_CARCS)), ("timely", frozenset(d.TIMELY_CARCS)),
+        _CLASSES = [("routine", frozenset(d.IGNORE_CARCS) | PRICE_CARCS), ("timely", frozenset(d.TIMELY_CARCS)),
                     ("bundling", frozenset(d.BUNDLING_CARCS)), ("level", frozenset(d.LEVEL_CARCS)),
                     ("coding", frozenset(d.CODING_CARCS)), ("cob", frozenset(d.PRIMARY_CARCS)),
                     ("information", frozenset(d.INFO_CARCS | d.UNDER_REVIEW_CARCS)), ("auth", frozenset(d.AUTH_CARCS)),
@@ -261,7 +265,7 @@ def _reason_sets() -> list[tuple[str, frozenset]]:
 
 def reason_class(grp: str | None, code: str | None, kind: str | None = None) -> str:
     """The class of an adjustment's reason. A CARC with its group: 'patient' for group PR, 'routine' for the codes
-    detect.py ignores (CO-45 and the like), else the class of detect.py's reason sets ('bundling', 'level', 'coding',
+    detect.py ignores (CO-45 and the like) and for a price under another name (PRICE_CARCS), else the class of detect.py's reason sets ('bundling', 'level', 'coding',
     'cob', 'information', 'auth', 'medical_necessity', 'frequency', 'noncovered', 'provider', 'duplicate', 'timely') or
     'other'. EMA's own adjustment kinds (Small Balance, Pro Courtesy ...) are 'ema_kind'; no reason at all is 'none'.
     In ema_line_reasons an EMA kind is stored with group '' and its name as the code."""
@@ -1290,8 +1294,9 @@ def sync_catalog(store: Any, ledger: Ledger, file_ids: Iterable[str] | None = No
 # EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once. "4":
 # the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026).
 # "5": the patient's payment is tied to the one claim line of the day and code that stands, never held back by a line EMA
-# took the charge of. "6": a line's allowed amount is one answer's (allowed_standing), never every posting row's added
-KEEP_RULE = "6"
+# took the charge of. "6": a line's allowed amount is one answer's (allowed_standing), never every posting row's added. "7": a
+# price posted under P12 or P24 is routine, as CO-45 is (PRICE_CARCS)
+KEEP_RULE = "7"
 KEEP_RULES = ("nonroutine", "no835", "unmapped", "on_ar", "open_status", "second_payer")
 
 

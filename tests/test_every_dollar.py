@@ -168,6 +168,22 @@ C1, C2 = F.claim_id(1), F.claim_id(1, 2)
 
 
 # ------------------------------------------------------------------------------------------------ one service, one answer
+@pytest.mark.parametrize("order", list(itertools.permutations(range(3))), ids=lambda o: "".join(map(str, o)))
+@pytest.mark.parametrize("undone", ["the refusal", "the deductible"])
+def test_a_reversal_undoes_the_answer_whose_reasons_it_turns_round(store, order, undone):
+    """30 Dec 2026: an insurer refused a visit, took that back and left a deductible, all on one remittance; the account read the refusal as the last
+    word, since the file named it last, and listed the contract's reduction as money nobody works."""
+    says = {"the refusal": ln(adj=[("PR", "227", 20000)]), "the deductible": ln(adj=[("CO", "45", 9000), ("PR", "1", 11000)])}
+    back = ln(charge=-20000, adj=[(g, r, -a) for g, r, a in says[undone]["adj"]])
+    three = [claim(C1, says["the refusal"], st="4"), claim(C1, says["the deductible"]), claim(C1, back, st="22")]
+    remit(store, *(three[i] for i in order))
+    a = look(store)
+    if undone == "the refusal":
+        assert places(a) == {"price": 9000, "share_unknown": 11000} and a["gap"] == []
+    else:
+        assert places(a) == {"refused": 20000} and gap(a) == [("refused", "PR-227", 20000)]
+
+
 def test_a_paid_service_is_split_into_its_places(store):
     remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("CO", "253", 160), ("PR", "2", 2840)])))
     a = look(store)
@@ -243,7 +259,7 @@ def test_a_refusal_put_on_the_patient_is_the_patients_only_for_the_reasons_the_o
     # another insurer covers it, a missing referral of a Medicaid member (never billed): work, not the patient's
     remit(store, claim(F.claim_id(2), ln(charge=7000, adj=[("PR", "22", 7000)])))
     remit(store, claim(F.claim_id(3), ln(charge=3000, adj=[("PR", "288", 3000)]), cfi="MC"), payer="MEDICAID TEST")
-    assert sorted(gap(look(store))) == [("put_on_patient", "PR-22", 7000), ("put_on_patient", "PR-288", 3000)]
+    assert sorted(gap(look(store))) == [("put_on_patient", "PR-288", 3000), ("refused", "PR-22", 7000)]
 
 
 def test_a_line_whose_figures_do_not_add_up_is_a_visible_row_both_ways(store):

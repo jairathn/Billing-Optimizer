@@ -1267,8 +1267,9 @@ def test_the_payers_note_beside_an_answer_that_says_nothing_or_another_plans_sta
 
 def test_the_share_to_collect_is_what_the_first_payers_answers_leave_now(kind):
     """The first payer put $90 on the deductible and the second denied it. Then the first payer paid the $90, taking its answer back
-    (531) or on a second claim with no reversal (532): nothing is left. It paid $72 and left $18 (533): $18. Two biopsies it
-    answered on two claims and two days, both denied by the second payer on one (534): both shares. A second payer that owed
+    (531) or on a second claim with no reversal (532): nothing is left. It paid $72 and left $18 (533): $18. Two biopsies, the
+    second billed with modifier 59, that it answered on two claims and two days, both denied by the second payer on one (534): both
+    shares. With nothing that tells them apart they are one biopsy, answered again (536): one share. A second payer that owed
     nothing past the first payer's $90, then was asked for the $18 a new answer left and denied it (535): $18."""
     c = kind.conn
     usual(c)
@@ -1279,15 +1280,16 @@ def test_the_share_to_collect_is_what_the_first_payers_answers_leave_now(kind):
         if n != 532:
             undo(c, n, "2026-10-20", 0, ON_PATIENT, number="A")
         answer(c, n, "2026-10-20", paid, left, number="A" if n != 532 else "Z", claim="C001" if n != 532 else "C002")
-    answer(c, 534, "2026-09-22", 0, ON_PATIENT, number="A", code=L)
-    answer(c, 534, "2026-09-25", 0, ON_PATIENT, number="Z", claim="C002", code=L)
-    denied(c, 534, "2026-10-05", status="2", code=L, also=((0, REFUSED),), **SECOND)
+    for n, mods in ((534, "59"), (536, None)):
+        answer(c, n, "2026-09-22", 0, ON_PATIENT, number="A", code=L)
+        answer(c, n, "2026-09-25", 0, ON_PATIENT, number="Z", claim="C002", code=L, mods=mods)
+        denied(c, n, "2026-10-05", status="2", code=L, also=((0, REFUSED),), **SECOND)
     answer(c, 535, "2026-09-22", 90, [("CO", "45", 60)], number="A")
     answer(c, 535, "2026-09-28", 0, UMBRELLA, status="2", number="B1", **SECOND)
     undo(c, 535, "2026-10-05", 90, [("CO", "45", 60)], number="A")
     answer(c, 535, "2026-10-05", 72, FIRST, number="A")
     denied(c, 535, "2026-10-12", status="2", number="B2", **SECOND)
-    assert shares(kind) == {"ZZ00T0533": 1800, "ZZ00T0534": 18000, "ZZ00T0535": 1800}
+    assert shares(kind) == {"ZZ00T0533": 1800, "ZZ00T0534": 18000, "ZZ00T0535": 1800, "ZZ00T0536": 9000}
 
 
 def test_two_plans_run_by_two_administrators_are_two_payers(kind):

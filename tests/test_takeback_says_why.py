@@ -143,6 +143,22 @@ def test_a_duplicate_refused_while_the_payment_stood_is_no_copy_of_a_takeback(w)
         assert not _page(w, f)["action"].startswith("Ask Anthem / BCBS to pay 99214 again"), (f["signal"], _page(w, f)["action"])
 
 
+@pytest.mark.parametrize("beside", [True, False], ids=["another service paid again", "alone"])
+def test_a_visit_answered_again_with_no_charge_and_no_reason_was_taken_back(w, beside):
+    """The payer turned its answer round and answered the claim again: the visit now with a $0.00 charge, no payment and no reason. That line read
+    as a new answer to work, no rule listed it, and the $117.60 was on no list (read on 30 Dec 2026 beside the audit that named it)."""
+    lesion = lambda sign, n: sv("17110", f"{sign}177.56", f"{sign}60.00", n, f"CAS*CO*45*{sign}117.56~", DOS, allowed=f"{sign}60.00") if beside else ""     # noqa: E731
+    w.remit(clean_visits(200, 25, "17110", "177.56", "60.00"), "20260302")
+    visit = lambda sign, n: sv("99214", f"{sign}223.65", f"{sign}117.60", n, f"CAS*CO*45*{sign}106.05~", DOS, allowed=f"{sign}117.60")                     # noqa: E731
+    w.remit([clm(PCN, "1", "401.21" if beside else "223.65", "177.60" if beside else "117.60", visit("", 1) + lesion("", 1), payer_ctl="PC1", dos=DOS)], PAID)
+    w.remit([clm(PCN, "22", "-401.21" if beside else "-223.65", "-177.60" if beside else "-117.60", visit("-", -1) + lesion("-", -1), payer_ctl="PC1", dos=DOS),
+             clm(PCN, "1", "177.56" if beside else "0.00", "60.00" if beside else "0.00", sv("99214", "0.00", "0.00", 0, "", DOS) + lesion("", 1), payer_ctl="PC2", dos=DOS)], BACK)
+    w.run("r1", today=TODAY)
+    (f,) = [r for r in w.rows("COALESCE(stale, 0) = 0") if r["patient_control_number"] == PCN]
+    assert (f["signal"], f["procedure_code"], f["work_state"], f["shortfall_cents"]) == ("TAKEBACK", "99214", "work_now", 11760), f
+    assert _page(w, f)["action"].startswith("Match the takeback to the payer's overpayment letter"), _page(w, f)["action"]
+
+
 # ------------------------------------------------------------------------------------------------ the first payer's answer by the same insurer
 def test_the_first_answer_of_an_insurer_that_is_both_payers_is_found(w):
     """A patient with two plans of one insurer: it answered as first payer (the whole price on the deductible), then paid $71.25 as second payer and took
@@ -157,7 +173,8 @@ def test_the_first_answer_of_an_insurer_that_is_both_payers_is_found(w):
 
 
 def test_a_second_plans_share_refused_as_a_duplicate_of_itself_is_asked_for_before_the_patient(w):
-    """The same insurer took the share back and refused it as a duplicate of that very payment: its own slip, so it is asked first, not the patient."""
+    """The patient's second plan with the same insurer took its share back and refused it as a duplicate of that very payment: its own slip, so it is
+    asked first, not the patient."""
     w.remit([clm(PCN, "1", "223.65", "0.00", sv("99214", "223.65", "0.00", 1, CUT + "CAS*PR*1*117.60~", DOS, allowed="117.60"), payer_ctl="PC1", dos=DOS)], PAID)
     w.remit([clm(PCN, "2", "223.65", "71.25", sv("99214", "223.65", "71.25", 1, "CAS*OA*23*106.05~CAS*PR*3*46.35~", DOS), payer_ctl="PC2", dos=DOS)], "20260422")
     back = clm(PCN, "22", "-223.65", "-71.25", sv("99214", "-223.65", "-71.25", -1, "CAS*OA*23*-106.05~CAS*PR*3*-46.35~", DOS), payer_ctl="PC2", dos=DOS)
@@ -166,7 +183,10 @@ def test_a_second_plans_share_refused_as_a_duplicate_of_itself_is_asked_for_befo
     f = _taken(w)
     assert f["state_rule"] in ("fees", "listed_under") and not S._ev(f).get("taken_part"), f["state_basis"]
     nxt = _page(w, f if f["work_state"] == "work_now" else next(r for r in w.rows("work_state = 'work_now' AND COALESCE(stale, 0) = 0")))
-    assert nxt["action"].startswith(f"Ask {S.payer_words(f)} to pay 99214 again: on Jun 10, 2026 it took back its $71.25 and refused the service"), nxt["action"]
+    name = S.payer_words(f)
+    assert nxt["action"] == f"Ask {name} which claim its duplicate refusal points to, and to restore the $71.25 it paid on Apr 22, 2026 and took back."
+    assert f"The first {name} plan may have forwarded the claim itself too: " in nxt["steps"][1]
+    assert nxt["steps"][2].startswith(f"That one never paid: ask {name} to put its payment back ($71.25), or to pay the copy it kept."), nxt["steps"]
 
 
 # ------------------------------------------------------------------------------------------------ EMA's side
