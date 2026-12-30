@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 28 Dec 2026, 22:50 UTC (the "Now" block: rules 2.22, a drug question counts dose by dose).
+Last updated: 29 Dec 2026, 22:10 UTC (the "Now" block: rules 2.23 are live; rules 2.24, what happens after a claim is worked, are being checked).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,32 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (28 Dec 2026, 22:50 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.22
+### Now (29 Dec 2026, 22:10 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.23 live, rules 2.24 in the checks
+
+**Start here.** Rules 2.23 are live (main c5ae9bbf, 29 Dec 21:43 UTC; the server answers with that commit). The owner said on 28 December: if the billers' time is wasted once more, the project is over,
+and every claim on the list has to be checked by hand. So every open row was read again on the page it opens, with its remittances, EMA's postings and the claim files, and what was wrong became rules.
+**The billers have not started, and must not until newer reports are read:** on the private copy EMA's Production and A/R end on 20 November and the remittances on 9 December. The owner has the
+email that asks for the files (A/R with no filter, Production, Encounter & Charge Lines, Claim & Claim Status, ERA & Payment Line Adjustments, new 835s and 837s from TriZetto); they go into the
+Dropbox folder of the TriZetto files. When they arrive: load them into a private copy, run, compare the list before and after, read every new or changed row, and only then name a first small batch.
+
+- **Silence past the end of the files is no work** (`silence.py`). An item listed only because nothing came back is work where EMA's own reports run to the day its answer was due. Where they do not, it
+  waits under "Can't be checked" (`cant_check_files_end`) and comes back by itself with newer reports, or two weeks before its last day. On the private copy this took 534 items ($32,682) off the list.
+- **A claim that goes to another plan** (`answer_steps.py`: `first_now`, `send_by`, `plan_limit`; `states.py`) is dated by that plan's own last day, stays open until it, and once a claim went there that
+  plan is the one waited for and asked.
+- **One answer everywhere.** The run keeps the first line of each open item's page (`findings.page_step`); the list, its export and Ask say it word for word.
+- **Money taken back and payments never posted** (`refunds.py`, `ema_checks.py`, `detect.py`: the ledger of takebacks): the service it was taken from, the insurer's own reason, only what the check brought.
+- **Known and left:** the "known and left" lists of the blocks below still stand. About 42 items of the last year ($3,480) are closed on a time limit nobody has confirmed, and their pages say so only
+  in part. 53 services (about $9,870 billed) an insurer refused under the patient's name have no item yet: that is the next piece of work (`detect._asks_under_patient`, branch-local so far).
+
+**In the checks: rules 2.24, what happens after a claim is worked.** A simulation of the day after the billers worked the whole list (new reports in which each claim was appealed, corrected, called about,
+sent to another plan...) showed two faults: work done close to the last day came back the next day, and a new claim to another Medicare contractor was not seen as one. `states.margin_cap`, `_filed`,
+`_asked_before`, `settled._not_the_denier`, `story._wait_step` and `_call_step`; tests in `test_a_wait_never_outlasts_the_appeal.py` and `test_706_worked_rules.py`. Run that simulation on every candidate:
+a comparison of the list as it stands does not show what happens the day after.
+
+**Checks of 2.23:** the whole suite in the four environments on GitHub's runners (run 52612092716), no failure; the 22 browser test files and the 15 page checks (node) here; every condition of the
+release put out of action on purpose; the privacy scans on the exact release tree. Before a release, list the files it adds: a backup copy of a module had slipped in and was taken out in time.
+
+### Earlier, on 28 Dec (22:50 UTC, same session): rules 2.22
 
 **Start here.** One small change on top of rules 2.21: the owner's question on a drug billed at a token charge counts dose by dose. The question was dated by its last claim alone, so on 28 December a
 dose with three days left was on no list of the week and in no alert; it was found by hand, after the staff's emails were written. DETECT_RULES is 2.22, so the first analysis after the release
