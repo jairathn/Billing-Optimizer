@@ -44,7 +44,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from remitwatch import detect, ema_reports as er, stakes, states  # noqa: E402
+from remitwatch import detect, ema_reports as er, stakes, states, story  # noqa: E402
 from remitwatch.detect import Detector, _fid  # noqa: E402
 from remitwatch.store import Store  # noqa: E402
 from remitwatch.x12_837 import DDL as DDL_837  # noqa: E402
@@ -572,6 +572,8 @@ def test_a_g2211_is_the_owners_line_and_counts_only_real_denials(tmp_path, kind)
     e = ev(g[0])
     assert (e["zero"], e["paid"]) == (26, 10), e
     assert "G2211_DENIED" in detect.OWNER_WORK_SIGNALS
+    # it carries no amount: its page says "At stake: Not known", as its row does, never $0.00 (31 Dec 2026)
+    assert g[0]["shortfall_cents"] is None and story.next_step(s.conn, g[0]["finding_id"])["expected_cents"] is None
     s.close()
 
 

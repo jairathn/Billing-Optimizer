@@ -70,7 +70,8 @@ contract     CONTRACT_RATE_GAP         commercial payer's usual rate far below M
                                        (not the PA/NP 85 percent of a PA or NP): one review per payer and clinician
 info         G2211_DENIED              per payer and year: G2211 denied most of the time
              DRUG_TOKEN_CHARGE         per drug and payer: a drug billed at a cent a unit or a dollar a line on some doses,
-                                       and at its price, and paid, on others: did the practice buy it? (token_drug)
+                                       and at its price, and paid, on others: did the practice buy it? One question for
+                                       the patients who had it at its price within a year, one for the others (token_drug)
              MIPS_ADJUSTMENT           per year: net MIPS adjustment (CARC 144)
              SEQUESTRATION             per year: sequestration (CARC 253)
 
@@ -131,7 +132,12 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store, own_numbers, recheck_allowed
 
-DETECT_RULES = "2.27"           # 2.27: a course of treatment refused session by session keeps every session (up to 60: it was cut at twelve
+DETECT_RULES = "2.28"           # 2.28: a drug billed at a token charge is measured by the paid doses of its own quarter (it was the middle of all
+                                #      of them since 2024, and the price named to bill was a tenth too high), with what the first payer left
+                                #      where no second payer's answer is on file, and each claim names the practice's price to bill. The doses of
+                                #      patients who did not have the drug at its price within a year are a question of their own, which counts no
+                                #      dollars.
+                                # 2.27: a course of treatment refused session by session keeps every session (up to 60: it was cut at twelve
                                 #      beside the item's own, and 44 pages counted 13 where 14 to 17 were refused), each with the line its
                                 #      letter names, and none of a code the owner set aside. The step over a clinician's enrollment names the
                                 #      clinician, from the claim as sent where the payer names nobody or the practice. A whole claim paid and
@@ -1504,9 +1510,10 @@ REVIEW_HEIR_NOTE = "the same claims were listed under another review number befo
 #   (G2211_DENIED, one per payer and year), a clinician's enrollment or credentialing with a payer (DENIED_ENROLLMENT: the
 #   claims it denied, each with its dollars and windows), a payer's routine half rate for a visit with 25 beside a minor
 #   procedure (EM25_REDUCTION_POLICY) and $0 allowed on an HMO product (HMO_ZERO_ALLOWED: capitation or another arrangement).
-# - and whether the practice bought a drug it billed at a token charge (DRUG_TOKEN_CHARGE, one per drug and payer, 25 Dec 2026:
+# - and whether the practice bought a drug it billed at a token charge (DRUG_TOKEN_CHARGE, per drug and payer, 25 Dec 2026:
 #   remitwatch.token_drug). Its dollars are money only if it did, so its category is 'info': they are in no total of money, and
-#   stand on the owner's own line alone (results.live_sql, api._owner_work_figure).
+#   stand on the owner's own line alone (results.live_sql, api._owner_work_figure). The question about patients who did not have
+#   the drug at its price within a year counts none there either.
 OWNER_WORK_SIGNALS = PATTERN_SIGNALS + ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE", "MPPR_POLICY", "CHARGE_BELOW_RATE",
                                         "PROVIDER_RATE_GAP", "EMA_DENIAL_AS_CONTRACTUAL", "FEE_SKIM", "G2211_DENIED",
                                         "DENIED_ENROLLMENT", "EM25_REDUCTION_POLICY", "HMO_ZERO_ALLOWED", "DRUG_TOKEN_CHARGE")

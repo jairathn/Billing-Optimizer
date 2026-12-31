@@ -3847,7 +3847,8 @@ def _bill_extras(pcns: list[str], payer_numbers: set, line_keys: set) -> tuple[l
                 # a repricing request's claim rows: [claim, date, code, allowed, owed, due]
                 cents = sum(max((c[4] or 0) - (c[3] or 0), 0) for c in own if len(c) > 5)
             elif f["signal"] == token_drug.SIGNAL:
-                cents = sum(c[2] or 0 for c in own) if own else None    # (its claim rows: [claim, day, what it would add, due], the first 200)
+                # (its claim rows: [claim, day, what it would add, due], the first 200. No money of a dose nothing says the practice bought)
+                cents = sum(c[2] or 0 for c in own) if own and f["shortfall_cents"] is not None else None
             else:
                 cents = max((ev.get("usual_cents") or 0) - (ev.get("amount_cents") or 0), 0) * len(mine)
             # the claim's due date by its place in the row (a repricing request's sixth field, a review's fourth): the payer's

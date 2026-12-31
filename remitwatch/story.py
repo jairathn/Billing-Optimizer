@@ -3696,6 +3696,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     if sized and int(st["size_cents"]) == expected:
         # sweep fix 3: a size the state set (P5's share, B's share), also while work on file holds the item: its own words
         expected_basis = QMB_SHORT_BASIS if st.get("size_by") == S.QMB_SIZE and f.get("category") in S.SHORT else sized
+    listed = (expected, expected_basis)         # the item's own figure: one a branch below works out takes its place, with a basis of its own
     clocks = _clocks(f, fx, st, t)
     url = _claim_url(conn, fx)
     appeal_block = st.get("appeal_block")
@@ -4585,7 +4586,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
               (int(expected * rec["rate"]) if rec and rec.get("rate") is not None and expected else None))
     if mark:            # an expired item is ranked at nothing: beside the dollars at stake that reads as "not worth checking"
         ranked = None
-    out = {"action": _clean(action), "who": who, "deadline": deadline, "basis": basis, "expected_cents": expected,
+    # an item that carries no amount (an owner's question on whose drug it was, a code this payer has no usual rate for) is worth "not known", as its row
+    # says: never $0.00, which is said where a branch above worked it out (nothing to collect, no write-off left inside its window, nothing left to do)
+    unknown = f.get("shortfall_cents") is None and not expected and (expected, expected_basis) == listed
+    if unknown and expected_basis == LISTED_AMOUNT:
+        expected_basis = None
+    out = {"action": _clean(action), "who": who, "deadline": deadline, "basis": basis, "expected_cents": None if unknown else expected,
            "expected_basis": _whose_price(f, expected_basis), "buttons": btn, "instructions": instructions, "route": route,
            "steps": [_clean(s) for s in steps if s], "needs": needs, "clocks": clocks, "appeal_ok": appeal_ok,
            "appeal_block": appeal_block if not appeal_ok else None, "claim_url": url, "recovery": rec, "ranked_cents": ranked,
@@ -7777,6 +7783,9 @@ def _era_request(conn: sqlite3.Connection, fx: dict, proof: dict) -> str | None:
     return text
 
 
+LISTED_AMOUNT = "the amount the item lists"
+
+
 def _less_what(f: dict, exp: int) -> str:
     """What an item's own figure is. A payment short of its price is short of what the payer allowed, the patient's part with it
     (what it paid is less by that part), and a contract question's is the gap to what Medicare allows over every payment the rate was
@@ -7790,7 +7799,7 @@ def _less_what(f: dict, exp: int) -> str:
     if f.get("signal") == token_drug.SIGNAL and ev.get("basis"):
         return str(ev["basis"])
     if not rate:
-        return "the amount the item lists"
+        return LISTED_AMOUNT
     if f.get("signal") in ("CONTRACT_RATE_GAP", "MA_BELOW_MEDICARE") and isinstance(ev.get("lines"), int):
         fee, usual = (f" ({usd(ev[k])}{w})" if isinstance(ev.get(k), int) else ""
                       for k, w in (("medicare_cents", ""), ("payer_rate_cents", ", the patient's part included")))

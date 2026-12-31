@@ -5,13 +5,25 @@ it free, or the patient's pharmacy supplied it. The payer pays the few cents, no
 reads the payer's answer can list such a line. Where the practice did buy the drug, the same line lost its whole price. The one sign
 is the practice's own billing: the same code went out at its price on other doses, and an insurer paid it.
 
-A remittance cannot say which of the two it was, so nothing here is a biller's item and nothing here is called lost. One question for
-the owner per drug and payer group: the doses at the token charge, what a dose is paid at its price (the practice's own payments, the
-insurer's part and the second payer's), the claims that can still be corrected, each with its last day, and what makes the token charge
-right. A drug that is always billed at the token charge raises nothing. The item's id is the drug and the payer group, so a person's
-answer ("we never buy it", Let go) holds for every dose to come; what a person marked Paid, Sent or Lost is said of the doses it listed,
-and later ones are asked about on their own. Its dollars are money only if the practice bought the drug: they are on the owner's own line
-and in no total of money to get back, closing soon or lost (category 'info').
+A remittance cannot say which of the two it was, so nothing here is a biller's item and nothing here is called lost. The owner is asked,
+per drug and payer group: the doses at the token charge, what a dose is paid at its price (the practice's own payments, the insurer's part
+and what is left to the second payer or the patient), the claims that can still be corrected, each with its last day, and what makes the
+token charge right. A drug that is always billed at the token charge raises nothing.
+
+There are two such questions, because the practice's own billing tells two kinds of patient apart (31 Dec 2026: 14 of 15 open doses were of
+patients who had not had the drug at its price for years, or never, and the question called all of them money):
+- the same patient had the drug at its price within a year of this dose (NEAR_DAYS), or this very dose went out again at the price. A slip is
+  likely, and the item counts what those doses would bring. A person's answer is said of the doses it listed: the next one is asked about on
+  its own.
+- the patient did not, as far as the files go: most likely a drug the practice did not buy. The item counts no money, its words say what the
+  doses would bring if it did, and its id is the drug and the payer group, so a person's answer ("we never buy it", Let go) holds for every
+  dose to come of such patients.
+What a person marked Paid, Sent or Lost is said of the doses it listed, in both, and says that the practice bought them: their dollars count then.
+A dose a person's answer lists stays with that answer, whatever its patient got since. The dollars are on the owner's own line and in no total of
+money to get back, closing soon or lost (category 'info').
+
+A dose is measured by the doses paid at the price in its own calendar quarter, or the nearest one that has some: Medicare sets a drug's limit
+anew each quarter, and the practice's price moves with it (the middle of three years was named as the price to bill, 10% too high).
 
 A dose stays in the question until it is settled. Sent again at its price, it waits for the payer's answer; answered at its price and paid,
 it leaves; refused at its price, it leaves only where that refusal has an item of its own. A dose the practice corrected DOWN to the token
@@ -24,17 +36,25 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from functools import lru_cache
 from typing import Any, Iterable, Mapping, NamedTuple
 
 SIGNAL = "DRUG_TOKEN_CHARGE"
 LINE_CENTS = 100            # a dollar for the line, or a cent for each unit: the two ways a drug nobody bought is put on a claim
 SMALL_SHARE = 10            # ... and a tenth of the practice's usual charge for a unit at most: a cheap drug's own price is no token
 NO_RULE_DAYS = 365          # a payer whose limit only its contract gives: the claims of the last year are listed, with no day
+NEAR_DAYS = 365             # a dose at the price further than a year from another says little of that one: a pharmacy's supply or the maker's free one is
+#                             arranged for about a year at a time, and a drug bought once with every dose since at a dollar is no slip
 CLAIM_ROWS = 200            # the claims an item names
 NO_ANSWER = ("22", "25")    # a reversal takes an answer back, a predetermination is none
 FIRST = ("1", "19", "4")    # a first payer's own answer, before any other kind of one
-WORKED = ("resolved", "appealed", "lost")       # said of the doses a question listed, never of those to come (Let go is)
-SETTLED = "drug_token_settled"      # the counter of a question no dose is left for: each was corrected, or no price is on file any more
+WORKED = ("resolved", "appealed", "lost")       # said of the doses a question listed, never of those to come (Let go is, but for SAME)
+LET_GO = "dismissed"
+SAME = "the same patient at the price"          # in the id of the question about doses whose patients had the drug at its price too
+SHARE = ("1", "2", "3")     # what a first payer leaves to the second one or the patient: the deductible, the coinsurance, the copay
+QUARTERS = ("January to March", "April to June", "July to September", "October to December")
+SETTLED = "drug_token_settled"      # the counter of a question no dose is left for: each was corrected, or is asked about in the other question, or no
+#                                     price is on file any more
 PAST = "drug_token_past"            # doses whose question was never asked, because the last day of every one had passed
 SECOND_ONLY = "drug_token_second_only"      # doses only a second payer's answer is on file for: nothing says when they close
 UNREAD = "drug_token_unread"        # doses whose units nothing on file says, at a charge that could be a token or a small dose's price
@@ -174,17 +194,17 @@ def _filed(det: Any) -> list[dict]:
     if len(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('claims_837', 'lines_837')").fetchall()) < 2:
         return out
     have = {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}
-    resp, first = ("c.payer_resp" if "payer_resp" in have else "NULL"), ("c.patient_first" if "patient_first" in have else "NULL")
+    resp, first, key = (f"c.{k}" if k in have else "NULL" for k in ("payer_resp", "patient_first", "person_key"))
     drug: dict[Any, bool] = {}
-    for pcn, code, svc, cents, units, send, made, freq, whose, member, name in c.execute(
+    for pcn, code, svc, cents, units, send, made, freq, whose, member, name, person in c.execute(
             f"""SELECT l.patient_control_number, l.procedure_code, l.service_date, l.charge_cents, l.units, l.claim_837_key, c.bht_created,
-                       c.frequency_code, {resp}, c.subscriber_id, {first}
+                       c.frequency_code, {resp}, c.subscriber_id, {first}, {key}
                 FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key WHERE SUBSTR(l.procedure_code, 1, 1) IN ('J', 'Q')"""):
         if code not in drug:
             drug[code] = is_drug(code)
         if drug[code] and (cents or 0) > 0 and str(freq or "").strip() != "8" and (whose or "P") == "P":
             out.append({"bill": _bill(pcn), "code": code, "day": real_day(svc) or "", "cents": cents, "units": units, "send": send,
-                        "made": real_day(made) or "", "who": _person(member, name)})
+                        "made": real_day(made) or "", "who": _person(member, name), "key": None if person is None else ("person", person)})
     return out
 
 
@@ -192,6 +212,54 @@ def _person(member: Any, first: Any) -> tuple | None:
     """A patient as two claims show the same one: the member id as written and the first name (stakes.patient_claims reads it so)."""
     m = str(member or "").strip()
     return (m, str(first or "").strip().upper()) if m else None
+
+
+def _names(det: Any, d: Mapping) -> set[tuple]:
+    """Every name the files have for a dose's patient: the member numbers with the first name, as each payer's answer writes them (`people`), and
+    the keyed name and birth date of its bill's claim file, which stay the same when the patient changes insurers."""
+    keys = det.__dict__.get("_token_keys")
+    if keys is None:
+        keys = det.__dict__["_token_keys"] = defaultdict(set)
+        for x in _filed(det):
+            keys[x["bill"]] |= {k for k in (x["who"], x["key"]) if k}
+    return set(d["people"]).union(*(keys.get(b) or () for b in d["bills"]))
+
+
+def _priced_days(det: Any, code: str, doses: list[dict]) -> dict[tuple, set[str]]:
+    """{a patient, by each name on file: the days on which the drug went out at its price for them}. The last word on a day counts: its newest claim
+    file (one no payer has answered yet says so too), or an answer after that. A dose corrected down to the token charge is no day of these."""
+    says = _codes(det)[code].scale.says
+    last: dict[tuple, tuple] = {}
+
+    def word(names: Iterable[tuple], day: str, *said: Any) -> None:
+        for name in names:
+            last[(name, day)] = max(last.get((name, day)) or ("",), said)
+    for d in doses:
+        word(_names(det, d), d["day"], _answered(d["line"]), True, bool(d["real"]))
+    sends: dict[tuple, list] = defaultdict(list)
+    for x in _filed(det):
+        if x["code"] == code:
+            sends[(x["made"], x["send"], x["bill"], x["day"])].append(x)
+    for (made, _send, _bill_, day), lines in sends.items():
+        word({k for x in lines for k in (x["who"], x["key"]) if k}, day, made, False, any(says(x["cents"], x["units"]) is False for x in lines))
+    out: dict[tuple, set[str]] = defaultdict(set)
+    for (name, day), said in last.items():
+        if said[-1]:
+            out[name].add(day)
+    return out
+
+
+def _patients(doses: list[dict]) -> list[int | None]:
+    """A number for the patient of each dose, in the order the doses are listed: 1 for the first one's, and so on. None where no file names one."""
+    people: list[set] = []                  # one set of names for each patient: two sets that a later dose's names join are one patient
+    for d in doses:
+        people = [p for p in people if not p & d["names"]] + [set(d["names"]).union(*(p for p in people if p & d["names"]))]
+    number: dict[int, int] = {}
+    out: list[int | None] = []
+    for d in doses:
+        at = next((i for i, p in enumerate(people) if p & d["names"]), None)
+        out.append(None if at is None else number.setdefault(at, len(number) + 1))
+    return out
 
 
 def token_lines(det: Any) -> set[str]:
@@ -286,15 +354,18 @@ def corrected(det: Any, l: Mapping) -> tuple[int, str, list[str]] | None:
     if not first:
         return None
     group = l.get("payer_group") or ""
-    p = _price(drug.pool, group, _total([x for x in d["lines"] if x["claim_key"] == l["claim_key"] and c.token[x["line_key"]] is False], c.units))
+    p = _price(drug.pool, group, _total([x for x in d["lines"] if x["claim_key"] == l["claim_key"] and c.token[x["line_key"]] is False], c.units),
+               _quarter(d["day"]))
     paid = sum(det.standing.get(x["line_key"]) or 0 for x in first)
-    return (max(p["paid"] - paid, 0), "what a dose is paid: " + _measure(p["of"], p["whose"] == "payer", p["same_size"], group or "the payer"),
+    return (max(p["paid"] - paid, 0), "what a dose is paid: " + _measure(p["of"], p["whose"] == "payer", p["same_size"], group or "the payer", p["day"]),
             [x["line_key"] for x in first])
 
 
-def _measure(paid: int, own: bool, same_size: bool, group: str) -> str:
-    """What the price rests on, in words."""
-    return ((f"the middle of {_n(paid, 'paid dose')}" if paid > 1 else "the one paid dose") + ("" if same_size else ", reckoned by the units given")
+def _measure(paid: int, own: bool, same_size: bool, group: str, day: str = "") -> str:
+    """What the price rests on, in words: how many paid doses, of which months (`day`: that of one of them), by which payer."""
+    q = _quarter(day)
+    when = f" of {QUARTERS[q % 4]} {q // 4}" if q is not None else ""
+    return ((f"the middle of {_n(paid, 'paid dose')}{when}" if paid > 1 else f"the one paid dose{when}") + ("" if same_size else ", reckoned by the units given")
             + ("" if own else f", all by other payers: {group} has paid none at the price yet"))
 
 
@@ -309,8 +380,11 @@ def _sent(det: Any) -> dict[tuple, dict]:
 
 def _by_payer(det: Any) -> tuple[dict[tuple[str, str], list[dict]], Counter]:
     """({(code, payer group): its doses to ask about}, {(code, payer group): the doses corrected down to the token charge}), for the drugs
-    paid at their price on some dose. A dose has its claim, its day, what it was paid, its price at that payer, its last day and where it stands
-    (_stands). One whose claim at the price was refused is asked about only where no item of another rule holds that refusal."""
+    paid at their price on some dose. A dose has its claim, its day, what it was paid, its price at that payer and the practice's own to bill, both of
+    its time, its patient's names and other days at the price ('others'), its last day and where it stands (_stands). 'slip': the practice's own
+    billing says that it bought the drug, on one of those days within a year of this one (NEAR_DAYS) or on this dose itself (a part of it, or its
+    newest claim, at the price). One whose claim at the price was refused is asked about only where no item of another rule holds that refusal."""
+    from .detect import _days_between
     held = {f.get("line_key") or f.get("claim_key") for f in det.findings.values()
             if f.get("signal") != SIGNAL and f.get("category") != "info" and (f.get("line_key") or f.get("shortfall_cents"))}
     sent = _sent(det)
@@ -318,7 +392,8 @@ def _by_payer(det: Any) -> tuple[dict[tuple[str, str], list[dict]], Counter]:
     down: Counter = Counter()
     for code, (c, doses, second_only, pool) in _drugs(det).items():
         det.ema_counts[SECOND_ONLY] += second_only
-        prices: dict[tuple, dict] = {}
+        priced = _priced_days(det, code, doses)
+        found: dict[tuple, tuple[dict, dict]] = {}          # (a common injection goes out thousands of times: each price is looked for once)
         for d in doses:
             group = d["line"].get("payer_group") or ""
             stand = _stands(det, c, d, sent, code)
@@ -327,10 +402,14 @@ def _by_payer(det: Any) -> tuple[dict[tuple[str, str], list[dict]], Counter]:
             if not pool or stand not in ("asked", "refused") or stand == "refused" and d["answer"] & held:
                 continue
             units = _total(d["small"] or d["real"], c.units)
-            if (group, units) not in prices:
-                prices[(group, units)] = _price(pool, group, units)
+            at = (group, units, _quarter(d["day"]))
+            if at not in found:
+                found[at] = (_price(pool, *at), _to_bill(pool, *at))
+            names = _names(det, d)
+            others = sorted({day for name in names for day in priced.get(name) or ()} - {d["day"]})
             out[(code, group)].append(dict(
-                d, claim=d["line"].get("patient_control_number"), units=units, price=prices[(group, units)],
+                d, claim=d["line"].get("patient_control_number"), units=units, price=found[at][0], bill=found[at][1], names=names, others=others,
+                slip=bool(any(abs(_days_between(d["day"], x) or 0) <= NEAR_DAYS for x in others) or d["real"] or d["again"]),
                 got=sum(det.standing.get(l["line_key"]) or 0 for l in d["lines"] if c.token[l["line_key"]]),
                 charge=sum(l["charge_cents"] for l in d["small"]), **_last_day(det, d["first"], d["line"])))
     return out, down
@@ -354,8 +433,10 @@ def _total(lines: Iterable[Mapping], units: Mapping[str, float | None]) -> float
 
 
 def _paid_at_price(det: Any, c: _Code, d: dict) -> dict | None:
-    """What the dose was paid on its lines at a price, by the first payer and by the others. None where the newest answer has none, or where the
-    first payer's payment does not stand: what a second payer paid alone is a part of a price."""
+    """What the dose brought on its lines at a price: the first payer's payment and what the others paid, or, where no answer of theirs is on file, what
+    the first one left to them or the patient ('second_left': many second payers' remittances never reach the files, and the share is owed all the
+    same). None where the newest answer has no such line, or where the first payer's payment does not stand: what a second payer paid alone is a part
+    of a price."""
     if not d["real"]:
         return None
     own = {l["line_key"] for l in d["first"]}
@@ -366,8 +447,11 @@ def _paid_at_price(det: Any, c: _Code, d: dict) -> dict | None:
     first, second = (sum(det.standing.get(l["line_key"]) or 0 for l in part) for part in (mine, rest))
     if first + second <= 0 or (first <= 0 and any((l.get("paid_cents") or 0) > 0 for l in mine)):
         return None
-    return {"group": d["line"].get("payer_group") or "", "units": _total(d["real"], c.units), "paid": first + second, "first_cents": first,
-            "second_cents": second, "day": d["day"], "charge": sum(l["charge_cents"] for l in d["real"]), "claim": d["line"].get("patient_control_number")}
+    left = 0 if rest else sum(cents for l in mine if (det.standing.get(l["line_key"]) or 0) > 0 for group, carc, cents in det.adj.get(l["line_key"], ())
+                              if group == "PR" and carc in SHARE and cents > 0)
+    return {"group": d["line"].get("payer_group") or "", "units": _total(d["real"], c.units), "paid": first + second + left, "first_cents": first,
+            "second_cents": second + left, "second_left": left > 0, "day": d["day"], "charge": sum(l["charge_cents"] for l in d["real"]),
+            "claim": d["line"].get("patient_control_number")}
 
 
 def _stands(det: Any, c: _Code, d: dict, sent: Mapping, code: str) -> str:
@@ -381,7 +465,7 @@ def _stands(det: Any, c: _Code, d: dict, sent: Mapping, code: str) -> str:
     says = [[c.scale.says(x["cents"], x["units"]) for x in lines] for _k, lines in sends]
     was_small = any(c.token[l["line_key"]] and "JW" not in (l.get("modifiers_list") or ()) for l in d["lines"])
     priced = [_answered(l) for l in d["first"] if c.token[l["line_key"]] is False]
-    again = says and False in says[-1] and (was_small or small) and max(priced, default="") < sends[-1][0][0]
+    d["again"] = again = bool(says and False in says[-1] and (was_small or small) and max(priced, default="") < sends[-1][0][0])
     if again and not says[-1].count(True):
         made = sends[-1][0][0]
         got = [x for b in d["bills"] | {x["bill"] for x in sends[-1][1]} for x in _whole(det).get(b, ()) if x[0] >= made]
@@ -453,11 +537,33 @@ def _due(det: Any, group: str | None, made: str) -> tuple[str, bool]:
     return (due if late else max(due, det.today)), late
 
 
-def _price(pool: list[dict], group: str | None, units: float | None) -> dict:
-    """The dose on file a dose of this size at this payer is measured by: the middle one of those this payer paid, of the same size, else of any
-    size by the unit; where it paid none, of those every payer paid. A dose whose units nobody knows is taken for one of the same size."""
+@lru_cache(maxsize=4096)
+def _quarter(day: Any) -> int | None:
+    """The calendar quarter of a day, counted through the years (2026-04-01 is 2026 * 4 + 1). None for no day of the calendar."""
+    from .detect import real_day
+    d = real_day(day)
+    return int(d[:4]) * 4 + (int(d[5:7]) - 1) // 3 if d else None
+
+
+def _nearest(paid: list[dict], quarter: int | None) -> list[dict]:
+    """Those of the paid doses that a dose of this calendar quarter is measured by: of the same quarter, else of the nearest one that has any (of two as
+    near, the later). Medicare sets a drug's limit anew each quarter, and the practice's price moves with it. The newest quarter's for a dose
+    without a day; all of them where none has a day."""
+    known = [(q, p) for p in paid if (q := _quarter(p["day"])) is not None]
+    if not known:
+        return paid
+    quarters = {q for q, _p in known}
+    best = max(quarters) if quarter is None else min(quarters, key=lambda q: (abs(q - quarter), -q))
+    return [p for q, p in known if q == best]
+
+
+def _price(pool: list[dict], group: str | None, units: float | None, quarter: int | None = None) -> dict:
+    """The dose on file a dose of this size and calendar quarter at this payer is measured by: of those this payer paid in the nearest quarter (_nearest)
+    the middle one of the same size, else of any size by the unit; where it paid none, of those every payer paid. A dose whose units nobody knows
+    is taken for one of the same size."""
     mine = [p for p in pool if p["group"] == group]
     whose, got = ("payer", mine) if mine else ("all", pool)
+    got = _nearest(got, quarter)
     same = [p for p in got if not units or not p["units"] or p["units"] == units]
     if same:
         return dict(_middle(same, lambda p: (p["paid"], p["day"], str(p["claim"]))), whose=whose, same_size=True, of=len(same))
@@ -465,6 +571,19 @@ def _price(pool: list[dict], group: str | None, units: float | None) -> dict:
     size = units / p["units"]
     first, second = round(p["first_cents"] * size), round(p["second_cents"] * size)
     return dict(p, paid=first + second, first_cents=first, second_cents=second, charge=round(p["charge"] * size), whose=whose, same_size=False, of=len(got))
+
+
+def _to_bill(pool: list[dict], group: str | None, units: float | None, quarter: int | None) -> dict:
+    """The practice's own price for a dose of this size and quarter: {'cents', 'claim' and 'day' of the paid dose it is read from}. Whoever paid that dose:
+    the practice bills one price, so the nearest quarter counts before the payer (whose own dose comes first within it)."""
+    near = _nearest(pool, quarter)
+    near = [p for p in near if p["group"] == group] or near
+    same = [p for p in near if not units or not p["units"] or p["units"] == units]
+    if same:
+        p = _middle(same, lambda p: (p["charge"], p["day"], str(p["claim"])))
+        return {"cents": p["charge"], "claim": p["claim"], "day": p["day"]}
+    p = _middle(near, lambda p: (p["charge"] / p["units"], p["day"], str(p["claim"])))
+    return {"cents": round(p["charge"] * units / p["units"]), "claim": p["claim"], "day": p["day"]}
 
 
 def _last_day(det: Any, first: list[dict], newest: dict) -> dict:
@@ -493,24 +612,30 @@ def _last_day(det: Any, first: list[dict], newest: dict) -> dict:
 
 # --------------------------------------------------------------------------------------------------------------- the question
 def raise_questions(det: Any) -> None:
-    """One question for the owner per drug and payer group. None starts once every claim is past its last day (counted, PAST). One on
-    file whose claims ran out uncorrected is made again with their last day, so that the states expire it; one whose claims were all
-    corrected leaves by a counter of its own (SETTLED). What a person decided on it stays with the item (Detector.save): a question marked
-    Paid, Sent or Lost keeps the doses it listed, and the later ones are a question of their own."""
+    """The owner's questions per drug and payer group: one on the doses of patients who had the drug at its price too (SAME), one on the others. None
+    starts once every claim is past its last day (counted, PAST). One on file whose claims ran out uncorrected is made again with their last day, so
+    that the states expire it; one whose claims were all corrected leaves by a counter of its own (SETTLED). What a person decided on it stays with
+    the item (Detector.save): a question marked Paid, Sent or Lost keeps the doses it listed, and the later ones are a question of their own. So does
+    the first kind when it is let go: that the pharmacy supplied one dose says nothing of the next slip."""
     from .detect import _fid
     from .stakes import retire
     on_file = {fid: (status, _ev({"evidence": raw}), bool(stale)) for fid, status, raw, stale in det.conn.execute(
         "SELECT finding_id, status, evidence, COALESCE(stale, 0) FROM findings WHERE signal=?", (SIGNAL,))}
     by_payer, down = _by_payer(det)
+    answered = {k: bool(ev.get("same_patient")) for status, ev, _stale in on_file.values() if status in (*WORKED, LET_GO) for k in ev.get("line_keys") or ()}
+    asks: dict[tuple[str, str, bool], list[dict]] = defaultdict(list)
+    for (code, group), doses in by_payer.items():
+        for d in doses:                 # (a dose a person's answer lists stays with that answer, whatever its patient got since)
+            asks[(code, group, next((answered[l["line_key"]] for l in d["lines"] if l["line_key"] in answered), d["slip"]))].append(d)
     asked = set()
-    for (code, group), left in sorted(by_payer.items()):
-        n = 1
+    for (code, group, same), left in sorted(asks.items()):
+        n, base, worked = 1, (code, group, SAME) if same else (code, group), (*WORKED, LET_GO) if same else WORKED
         while left:
-            parts = (code, group) if n == 1 else (code, group, "continuation", n)
+            parts = base if n == 1 else (*base, "continuation", n)
             fid = _fid(SIGNAL, *parts)
             status, ev, stale = on_file.get(fid) or (None, {}, True)
             mine = left
-            if status in WORKED:
+            if status in worked:
                 keys = set(ev.get("line_keys") or ())
                 mine = [d for d in left if any(l["line_key"] in keys for l in d["lines"])]
             left, n = [d for d in left if not any(d is x for x in mine)], n + 1
@@ -520,25 +645,31 @@ def raise_questions(det: Any) -> None:
             named = [d for d in mine if d["open"]] or [d for d in mine if (_bill(d["claim"]), d["day"]) in was]
             if named:
                 asked.add(fid)
-                _question(det, parts, mine, sorted(named, key=lambda d: (d["later"] or d["due"] or "9999", d["day"], str(d["claim"]))), down[(code, group)])
+                # (what was corrected down is said once: on the first of the open questions, the one about patients who never had it at its price)
+                told = 0 if status in (*WORKED, LET_GO) else down.pop((code, group), 0)
+                _question(det, parts, mine, sorted(named, key=lambda d: (d["later"] or d["due"] or "9999", d["day"], str(d["claim"]))),
+                          told, same, same or status in WORKED)
             elif stale:
                 det.ema_counts[PAST] += len(mine)
     for fid in sorted(f for f, (_status, _e, stale) in on_file.items() if not stale and f not in asked):
         retire(det, fid, SETTLED)
 
 
-def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down: int) -> None:
-    """One drug and payer group's item: its evidence, its words and its last day. `named`: the claims it lists, the first to close
-    first: those that can still be corrected, or once none can, those it listed that ran out. `down`: the doses corrected down since."""
+def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down: int, same: bool, money: bool) -> None:
+    """One item: its evidence, its words and its last day. `named`: the claims it lists, the first to close first: those that can still be
+    corrected, or once none can, those it listed that ran out. `down`: the doses corrected down since. `same`: the patients had the drug at its
+    price too. `money`: its dollars are what the doses would bring. Else it counts none, and its evidence and its words say what it could be."""
     from .detect import _deadline_rows, _fid
+    from .states import usd
     code, group = parts[:2]
     live = [d for d in named if d["open"]]
     past = [d for d in doses if not d["open"]]
     sizes = Counter(d["units"] for d in named)
     size = max(sorted(sizes, key=lambda n: n or 0), key=lambda n: sizes[n])
-    p = next(d["price"] for d in named if d["units"] == size)
+    p = max((d for d in named if d["units"] == size), key=lambda d: (d["day"], str(d["claim"])))["price"]        # (the newest claim's: today's price)
     charges = Counter(d["charge"] for d in doses if d["units"] == size and d["charge"]) or Counter(d["charge"] for d in doses if d["charge"]) or {LINE_CENTS: 1}
-    cents = sum(_worth(d) for d in live)         # ($0 once every claim ran out: nobody said that the practice bought the drug, so nothing was lost)
+    could = sum(_worth(d) for d in live)         # ($0 once every claim ran out: nobody said that the practice bought the drug, so nothing was lost)
+    cents = could if money else None
     newest = max(doses, key=lambda d: (_answered(d["line"]), d["line"]["line_key"]))["line"]
     rest = named[CLAIM_ROWS:]
     waits = [d for d in live if d.get("sent") and not d["sent"][2]]
@@ -547,7 +678,7 @@ def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down
     for d in live:                              # (one that went out again, its answer not due yet, has nothing to do by its day)
         days = (d["due"], d["later"]) if d["due"] and not any(d is x for x in waits) else None
         n_c = by_due.setdefault(days, [0, 0])
-        n_c[0], n_c[1] = n_c[0] + 1, n_c[1] + _worth(d)
+        n_c[0], n_c[1] = n_c[0] + 1, n_c[1] + (_worth(d) if money else 0)
         if days:
             limits.setdefault(d["label"], set()).add(d["due"])
     evidence = {
@@ -562,9 +693,21 @@ def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down
         "price_from": p["whose"], "price_same_size": p["same_size"], "price_claim": p["claim"], "price_day": p["day"], "charge_cents": p["charge"],
         # [claim, date, what it would add at the price, its last day] and the payer's own last day where that is later
         "claims": [[d["claim"], d["day"], _worth(d), d["due"]] + ([d["later"]] if d["later"] else []) for d in named[:CLAIM_ROWS]],
+        # ... and what the table says beside it: [claim, date, its patient's number in this list, the practice's price to bill for it, the claim and the day of
+        # the paid dose that price is read from, on how many other days the patient had the drug at its price, the last of them]
+        "claim_facts": [[d["claim"], d["day"], who, d["bill"]["cents"], d["bill"]["claim"], d["bill"]["day"], len(d["others"]), max(d["others"], default=None)]
+                        for d, who in zip(named[:CLAIM_ROWS], _patients(named[:CLAIM_ROWS]))],
         "line_keys": sorted(l["line_key"] for d in named for l in d["lines"]),
-        "basis": "what the doses that can still be corrected would bring at the price of the practice's other doses, if the practice bought them"}
+        "basis": "what the doses that can still be corrected would bring at the price of the practice's other doses, if the practice bought them" if money else
+                 "no money is counted, because no file shows that the practice bought these doses. If it did, those that can still be corrected would bring up "
+                 f"to {usd(could)} more"}
+    everyone = _patients(doses)
     more = {
+        # (neither: a person's answer to the one question an earlier release asked about them all, or what became of its doses since)
+        "same_patient": same, "never_priced": (never := not money and not any(d["slip"] for d in doses)), "if_bought_cents": None if money else could,
+        # ... the doses among those whose patient did have it at its price, more than a year away
+        "long_ago": sum(bool(d["others"]) for d in doses) if never else 0,
+        "patients": 0 if None in everyone else len(set(everyone)), "price_second_left": p["second_left"],
         # what a claim's row does not say: [claim, date, the day it went out again at the price, the day its answer is due]
         "sent": [[d["claim"], d["day"], *d["sent"][:2]] for d in named if d.get("sent")],
         # ... and [claim, date, the payer's reason, its remark codes, the day, whether the claim at the price was the one refused]
@@ -575,7 +718,8 @@ def _question(det: Any, parts: tuple, doses: list[dict], named: list[dict], down
         "waits_until": min(d["sent"][1] for d in waits) if waits and len(waits) == len(live) else None}
     evidence.update({k: v for k, v in more.items() if v})
     f = {"procedure_code": code, "payer_group": group, "payer_kind": newest.get("payer_kind"), "evidence": evidence}
-    det._emit(SIGNAL, "info", "high" if cents >= 200000 else "medium", "review", title(f), None, sum(d["price"]["paid"] for d in live), cents,
+    det._emit(SIGNAL, "info", "high" if (cents or 0) >= 200000 else "medium", "review", title(f), None,
+              sum(d["price"]["paid"] for d in live) if money else None, cents,
               None, None, evidence, key_parts=parts,
               claim={"payer_group": group, "payer_kind": newest.get("payer_kind"), "payer_name": newest.get("payer_name") or group,
                      "procedure_code": code})
@@ -643,12 +787,29 @@ def _charge(ev: Mapping) -> str:
     return f"a cent a unit ({usd(cents)})" if units >= 2 and cents <= units else usd(cents)
 
 
+def _never(ev: Mapping, one: bool, short: bool = False) -> str:
+    """Of the patients of the question that counts no money: that they never had the drug at its price, or not within a year of the doses it asks about."""
+    who, year = "The patient" if one else "None of these patients", "at its price within a year"
+    if ev.get("long_ago"):
+        days = "" if short else f" of {'this dose' if ev.get('doses') == 1 else 'these doses'}"
+        return f"{who} {'did not have' if one else 'had'} it {year}{days}"
+    return f"{who} {'never' if one else 'ever'} had it at its price"
+
+
 def title(f: Mapping) -> str:
     from .states import usd
     ev = _ev(f)
+    one = 1 in (ev.get("doses"), ev.get("patients"))
     by = "" if ev.get("price_from") == "payer" else " by other payers"
-    return (f"{f.get('procedure_code')} went to {f.get('payer_group') or 'the payer'} at {_charge(ev)} on {_n(int(ev.get('doses') or 0), 'dose')}, and a "
-            f"dose at its price is paid {usd(ev.get('price_cents'))}{by}")
+    if ev.get("same_patient"):
+        rest = f", though the same patient{'' if one else 's'} had it at its price: a dose is paid"
+    elif ev.get("never_priced"):
+        rest = (f" of {'a patient' if one else 'patients'} who {'had it at its price on no day within a year' if ev.get('long_ago') else 'never had it at its price'}"
+                ". A dose at its price is paid")
+    else:
+        rest = ", and a dose at its price is paid"          # (saved by a release that asked one question about them all)
+    return (f"{f.get('procedure_code')} went to {f.get('payer_group') or 'the payer'} at {_charge(ev)} on {_n(int(ev.get('doses') or 0), 'dose')}{rest} "
+            f"{usd(ev.get('price_cents'))}{by}")
 
 
 def _why(refused: list) -> tuple[str, str]:
@@ -726,9 +887,24 @@ def step(f: Mapping, today: Any = None) -> dict:
     first_by = "" if not known else f", by {day(known[0])}" if each and known[0] == known[-1] else f", the first by {day(known[0])}"
     until = first_by + (f" and the last by {day(known[-1])}" if each and known[0] != known[-1] else "")
     first, second = int(ev.get("price_first_cents") or 0), int(ev.get("price_second_cents") or 0)
-    ours, same = ev.get("price_from") == "payer", ev.get("price_same_size", True)
-    parts = f": {usd(first)} by {group if ours else 'the insurer'} and {usd(second)} by the second payer" if first and second else ""
-    basis = _measure(int(ev.get("price_doses") or 0), ours, same, group)
+    ours, sized = ev.get("price_from") == "payer", ev.get("price_same_size", True)
+    parts = (f": {usd(first)} by {group if ours else 'the insurer'} and {usd(second)} "
+             f"{'left to the second payer or the patient' if ev.get('price_second_left') else 'by the second payer'}") if first and second else ""
+    facts = of("claim_facts")                   # (none on a question an earlier release saved, which measured every dose by the middle of them all)
+    basis = _measure(int(ev.get("price_doses") or 0), ours, sized, group, ev.get("price_day") if facts else "")
+    slip, never = bool(ev.get("same_patient")), bool(ev.get("never_priced"))
+    known_of = [facts[at(c)] for c in ask if at(c) in facts]
+    people = len({x[2] for x in known_of}) if len(known_of) == count and all(x[2] for x in known_of) else 0        # (0: not all are known)
+    one = people == 1 or count == 1                                     # one patient's claims are open (what the row speaks of) ...
+    in_all = 1 in (ev.get("doses"), ev.get("patients"))                 # ... and one patient's doses are asked about at all (what the page counts first)
+    also = sum(bool(x[6]) for x in known_of) if slip else 0                                 # the claims whose patient had it at its price on another day
+
+    def other_days(one: bool) -> str:
+        if also == len(ask):
+            return f"the same patient{'' if one else 's'} had it at its price on other days"
+        return (f"{also:,} of the {len(ask):,} claims listed here {'is' if also == 1 else 'are'} of {'a patient' if also == 1 else 'patients'} who had it at its "
+                "price on other days") if also else ""
+    money = usd(sum(int(c[2] or 0) for c in ask) + int(beyond.get("cents") or 0))
     back = min(int(ev.get("returned") or 0), count)
     how = []
     if back < count:
@@ -739,11 +915,22 @@ def step(f: Mapping, today: Any = None) -> dict:
                    "(what Medicare returned has no reopening)")
     listed = f"The first {len(rows):,} to close are listed here, and all of them" if beyond else "It is listed here, and" if count == 1 else \
         "They are listed here, and"
+    bills, read = sorted({x[3] for x in known_of}), {x[5] for x in known_of}
+    to_bill = (f"{usd(bills[0])} to {usd(bills[-1])}: the table names each claim's own, because the price changes by the quarter" if len(bills) > 1 else
+               usd(bills[0]) + (f", as on the dose of {day(*read)}" if len(read) == 1 and all(read) else "") if bills else
+               f"{usd(ev.get('charge_cents'))} {'on the dose that was paid' if sized else 'for that many units'}")
     steps = [f"If it did not buy it (the maker gave it free, or the patient's pharmacy supplied it), {charge} is right: press Let go and say which. "
-             f"{code} at {group} is not asked about again.",
-             f"If it did, the charge was wrong on {_n(count, 'claim')} that can still be corrected{until}. {listed} would bring "
-             f"{usd(sum(int(c[2] or 0) for c in ask) + int(beyond.get('cents') or 0))} more. In EMA put the practice's price for the units given "
-             f"({usd(ev.get('charge_cents'))} {'on the dose that was paid' if same else 'for that many units'}), then {'; '.join(how)}."]
+             + ("That settles the doses listed here: a later one is asked about again." if slip else
+                f"{code} at {group} is not asked about again{', unless the patient had it at its price within a year of the dose' if never else ''}."),
+             f"If it did, the charge was wrong on {_n(count, 'claim')} that can still be corrected{until}. {listed} would bring {'up to ' if never else ''}"
+             f"{money} more. In EMA put the practice's price for the units given ({to_bill}), then {'; '.join(how)}."]
+    far = [x for x in known_of if None not in (_quarter(x[1]), _quarter(x[5])) and _quarter(x[1]) != _quarter(x[5])]
+    if far:
+        steps.append(("No paid dose is on file for the quarter of this claim" if count == 1 else f"No paid dose is on file for the quarter of {len(far):,} of them")
+                     + ", so the price named is that of the nearest one: check the practice's price for that quarter first.")
+    if never and people and people < count and not beyond:
+        steps.append("They are all of one patient, so one answer settles them." if people == 1 else
+                     f"These {count:,} claims are of {people:,} patients, numbered in the table: one answer for each patient settles them.")
     no = [refused[at(c)] for c in ask if at(c) in refused]
     by_reason = Counter(_why(x) for x in no)
     for (why, fix), k in sorted(by_reason.items(), key=lambda x: (-x[1], x[0])):
@@ -754,20 +941,25 @@ def step(f: Mapping, today: Any = None) -> dict:
         steps.append(f"{group}'s limit for a corrected claim is in the practice's contract, so no last day is shown{' for each' if known else ''}: check it first. The "
                      "claims of the last year are listed.")
     if second:
-        steps.append(f"Once {'Medicare' if medicare else group} has paid, send the second payer its claim with the new remittance.")
+        # (the price may come from another payer's doses, and not every patient has a second insurer)
+        steps.append(f"Once {'Medicare' if medicare else group} has paid, send the patient's second insurer, if there is one, its claim with the new remittance.")
     if odd := int(ev.get("by_units") or 0):
         steps.append(f"No paid dose is of the same size as {_n(odd, 'dose')} here: what {'it' if odd == 1 else 'they'} would bring is reckoned by the units given.")
     if is_unlisted(code):
         steps.append(f"{code} stands for any drug that has no code of its own: make sure that the paid doses were the same drug (the name and the NDC "
                      "on the claim).")
     top = by_reason.most_common(1)[0][0][0].split(":")[0] if by_reason else ""
-    return {"do": f"Did the practice buy the {code} it billed to {group} at {charge}? {_n(int(ev.get('doses') or 0), 'dose')} went out at that charge. A dose at "
-                  f"its price is paid {usd(ev.get('price_cents'))}{parts} ({basis}).",
+    return {"do": f"Did the practice buy the {code} it billed to {group} at {charge}? {_n(int(ev.get('doses') or 0), 'dose')} went out at that charge"
+                  + (f", {'though' if also == len(ask) else 'and'} {said}" if (said := other_days(in_all)) else "") + "."
+                  + (f" {_never(ev, in_all)}, as far as the files show: that points to a drug the practice did not buy." if never else "")
+                  + f" A dose at its price is paid {usd(ev.get('price_cents'))}{parts} ({basis}).",
             "steps": steps + more, "open": n,
             "needs": ["For each day listed, the purchase invoice of the drug or its lot number in the visit note: they say whose drug it was."],
-            "line": f"Did the practice buy the {code} it billed at {charge}? If it did, correct the charge on {_n(count, 'claim')}"
-                    + f"{first_by} (a dose is paid {usd(ev.get('price_cents'))})"
+            "line": f"Did the practice buy the {code} it billed at {charge}?"
+                    + (f" {_never(ev, one, True)}, so probably not: then press Let go." if never else f" {said[0].upper()}{said[1:]}." if (said := other_days(one)) else "")
+                    + f" If it did, correct the charge on {_n(count, 'claim')}{first_by} "
+                    + (f"(up to {money} more)" if never else f"(a dose is paid {usd(ev.get('price_cents'))})")
                     + (f", and put right why {group} refused {'it' if count == 1 else f'{len(no):,} of them'} ({top})" if no else "")
-                    + ". If the maker gave it free or the patient's pharmacy supplied it, press Let go."
+                    + ("." if never else ". If the maker gave it free or the patient's pharmacy supplied it, press Let go.")
                     + (f" {_n(len(turned) + len(late), 'more claim')} {again} and {'needs' if len(turned) + len(late) == 1 else 'need'} work: open the item."
                        if turned or late else "")}

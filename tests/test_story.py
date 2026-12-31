@@ -935,6 +935,9 @@ def test_a_credit_balance_keeps_medicares_date(store):
          deadline_basis="Medicare expects an overpayment back within 60 days of finding it", evidence={"credit_cents": 4500, "overpaid_by": "Medicare Part B"})
     n = story.next_step(store.conn, "F1", today=TODAY)
     assert (n["route"], n["deadline"], n["expected_cents"]) == ("refund", "2026-05-30", 0)
+    store.conn.execute("UPDATE findings SET shortfall_cents=NULL, expected_cents=NULL")
+    store.conn.commit()
+    assert story.next_step(store.conn, "F1", today=TODAY)["expected_cents"] == 0            # (nothing to collect, whatever the item says)
     assert n["action"].startswith("Overpaid by $45.00: decide whether to refund it") and n["basis"].startswith("Medicare expects")
 
 
@@ -1613,6 +1616,15 @@ def test_a_facility_claim_nobody_can_check_is_never_resent_as_a_new_claim(store)
     assert not any("send it again now as a new claim" in s_ for s_ in n["steps"]), n["steps"]
 
 
+def test_a_step_that_works_out_zero_says_zero_though_its_item_carries_no_amount(store):
+    """The owner's question on denials EMA posts as contractual counts the write-offs still inside their window. None left is $0.00, a figure, and not an
+    amount nobody knows."""
+    item(store, signal="EMA_DENIAL_AS_CONTRACTUAL", category="contract", actionable="review", carc="97", expected_cents=None, shortfall_cents=None,
+         evidence={"inside_window_cents": 0, "lines": 3, "written_off_cents": 110000})
+    n = story.next_step(store.conn, "F1", today=TODAY)
+    assert (n["route"], n["expected_cents"], n["expected_basis"]) == ("policy", 0, "the write-offs still inside their window (EMA's postings)"), n
+
+
 def test_every_dollar_figure_of_the_next_step_has_its_basis_and_a_zero_shortfall_is_worth_zero(store):
     """Practice-manager M17, M21 (orchestrator decision 5): the next step's figure carries its basis; an estimate says so;
     a $0 shortfall is worth $0."""
@@ -1623,6 +1635,19 @@ def test_every_dollar_figure_of_the_next_step_has_its_basis_and_a_zero_shortfall
     store.conn.execute("UPDATE findings SET shortfall_cents=0")
     store.conn.commit()
     assert story.next_step(store.conn, "F1", today=TODAY)["expected_cents"] == 0
+    # with no shortfall of its own it is worth what it expects
+    store.conn.execute("UPDATE findings SET shortfall_cents=NULL")
+    store.conn.commit()
+    n = story.next_step(store.conn, "F1", today=TODAY)
+    assert n["expected_cents"] == 9000 and n["expected_basis"].startswith("RemitWatch's estimate"), n["expected_basis"]
+    # an item that carries no amount (this payer has no usual rate for the code) is worth "not known", as its row says, and has no basis to give:
+    # never $0.00, which is what a denial past its last window is worth
+    store.conn.execute("UPDATE findings SET shortfall_cents=NULL, expected_cents=NULL")
+    store.conn.commit()
+    n = story.next_step(store.conn, "F1", today=TODAY)
+    assert (n["route"], n["expected_cents"], n["expected_basis"]) == ("appeal", None, None), n
+    n = story.next_step(store.conn, "F1", today="2031-01-02")
+    assert (n["route"], n["expected_cents"]) == ("nothing", 0), n
 
 
 def test_an_ema_only_denial_after_the_first_payers_payment_is_worth_what_the_denial_took(store, ledger, tmp_path):

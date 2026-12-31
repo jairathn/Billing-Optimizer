@@ -335,6 +335,13 @@ def test_a_payment_taken_back_is_marked_by_the_rule_that_dates_it(tmp_path, kind
     assert det.ema_counts["expired_longer_" + key + "_cents"] == got["shortfall_cents"] == 12000
     step = story.explain(w.store.conn, got["finding_id"], today=TODAY)["next_step"]
     assert "Name the longer window in what you send." in step["steps"][1] and "Nothing can be recovered" not in step["action"]
+    # its money is at stake while that window may cover it, and it is "not known" (never $0.00) where the item carries none
+    assert step["expected_cents"] == 12000
+    w.store.conn.execute("SAVEPOINT bare")
+    w.store.conn.execute("UPDATE findings SET shortfall_cents=NULL, expected_cents=NULL WHERE finding_id=?", (got["finding_id"],))
+    assert story.explain(w.store.conn, got["finding_id"], today=TODAY)["next_step"]["expected_cents"] is None
+    w.store.conn.execute("ROLLBACK TO bare")
+    w.store.conn.execute("RELEASE bare")
     # taken up by a person, it goes by the longer window
     assert actions.apply(w.store.conn, {"kind": "status", "finding_id": got["finding_id"], "status": "in_progress", "actor": "Biller Test",
                                         "at": f"{TODAY}T15:00:00+00:00"}) is True

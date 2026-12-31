@@ -20,8 +20,8 @@ def _world(tmp_path, kind, tokens):
         answer(s, tmp_path, n, 150_000, 96_000, "2026-06-01", dos=dos, left=24_000, units=200, code=DRUG)
         answer(s, tmp_path, n, 150_000, 24_000, "2026-06-15", dos=dos, units=200, code=DRUG, who=dict(payer="RIVERBEND HEALTH NETWORK", payer_id="90210"),
                cfi="12", status="2")
-    for n, (cents, dos, units) in enumerate(tokens, 10):
-        answer(s, tmp_path, n, cents, cents, "2026-09-28", dos=dos, units=units, code=DRUG, who=UMR, cfi="12")
+    for n, (cents, dos, units) in enumerate(tokens, 10):        # (of the patients who had the drug at its price in May)
+        answer(s, tmp_path, n, cents, cents, "2026-09-28", dos=dos, units=units, code=DRUG, who=UMR, cfi="12", member=f"W{n - 9:05d}00")
     return s
 
 

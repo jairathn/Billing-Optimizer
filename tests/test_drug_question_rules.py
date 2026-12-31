@@ -280,7 +280,7 @@ def asked(**more) -> dict:
 
 
 def test_the_second_payer_gets_its_claim_once_medicare_paid():
-    says = "Once Medicare has paid, send the second payer its claim with the new remittance."
+    says = "Once Medicare has paid, send the patient's second insurer, if there is one, its claim with the new remittance."
     assert says in T.step(asked(), TODAY)["steps"]
     assert says not in T.step(asked(price_first_cents=1_200_000, price_second_cents=0), TODAY)["steps"]
 

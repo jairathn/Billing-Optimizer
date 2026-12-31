@@ -29,12 +29,13 @@ def _refused(s, tmp_path) -> None:
 @pytest.mark.parametrize("before", [_taken_back, _refused])
 def test_a_dose_corrected_down_to_the_token_charge_is_no_price(tmp_path, kind, before):
     s = _store(tmp_path, kind)
-    bought(s, tmp_path, 1, 960_000, 240_000, "2026-05-01", "2026-05-20")                # the one dose at its price: $12,000.00
+    # the one dose at its price: $12,000.00. The patient's own next one went out at $1.00
+    bought(s, tmp_path, 1, 960_000, 240_000, "2026-05-01", "2026-05-20", member="W0000500")
     before(s, tmp_path)
     answer(s, tmp_path, 11, TOKEN, 80, "2026-07-20", dos=DOWN, claim="C018")            # its corrected claim, at $1.00
-    answer(s, tmp_path, 5, TOKEN, 80, "2026-09-28", dos="2026-09-10")                   # another dose at $1.00, never at its price
+    answer(s, tmp_path, 5, TOKEN, 80, "2026-09-28", dos="2026-09-10")                   # another dose at $1.00, itself never at its price
     f, = questions(run(s, today=TODAY))
-    assert "a dose at its price is paid $12,000.00" in f["title"] and f["shortfall_cents"] == 1_199_920, \
+    assert f["title"].endswith("a dose is paid $12,000.00") and f["shortfall_cents"] == 1_199_920, \
         (f["title"], f["shortfall_cents"], token_drug.step(f, TODAY)["steps"][1])
 
 

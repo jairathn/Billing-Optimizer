@@ -184,7 +184,7 @@ def test_a_refusal_of_the_claim_at_the_price_is_a_billers_item_worth_a_dose(tmp_
     rows = run(s, today="2026-12-01")
     assert on_the_lists(rows) == [(signal, "work_now", WORTH)], on_the_lists(rows)
     f, = by_signal(rows, signal)
-    assert ev(f)["basis"] == f"what a dose is paid: the middle of 3 paid doses, all by other payers: {HUMANA} has paid none at the price yet"
+    assert ev(f)["basis"] == f"what a dose is paid: the middle of 3 paid doses of April to June 2026, all by other payers: {HUMANA} has paid none at the price yet"
     x = story.explain(s.conn, f["finding_id"], today="2026-12-01")
     assert "lready paid" not in str(x["verdict"]) and "lready paid" not in str(x["next_step"]), x["verdict"]
     s.close()

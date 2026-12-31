@@ -36,7 +36,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 
 from .api_chat import (DAYS_WORDS, FID, MAX_LIST, NOT_ANALYSED, ToolError, _activity, _api, _dollars, _given, _months,
-                       _need_analysis, _owner_signals, _refused, _text, _who, day_fields, mask_question)
+                       _need_analysis, _owner_signals, _refused, _text, _who, _worth, day_fields, mask_question)
 
 STATIC = Path(__file__).with_name("static")
 PARTS = ("all", "next_step", "why_ranked", "codes", "history", "faxes", "route", "why_unpaid", "ema")
@@ -439,7 +439,7 @@ def _base(f: dict, secrets: tuple) -> dict:
         **({"payer_name": f["payer_said"]} if f.get("payer_said") else {}),
         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),
         "modifiers": f.get("modifiers"), "service": SERVICE_ROW_WORDS.get(f.get("service_family") or "unlabeled"),
-        "dollars": _dollars(f.get("shortfall_cents")),
+        "dollars": _worth(f.get("shortfall_cents")),
         "state": "owner_line" if owners else ws, "state_label": "For the owner" if owners else LABELS.get(ws or "", ws),
         "rule": f.get("state_rule"),
         "state_basis": _said(f.get("state_basis"), secrets),
@@ -466,7 +466,7 @@ def _ranked(f: dict, nx: dict, secrets: tuple) -> dict:
         words = "low chance" if rate <= low else ("high chance" if rate >= high else None)
     rec = nx.get("recovery") if isinstance(nx.get("recovery"), dict) else {}
     return {"likely_worth": _dollars(f.get("expected_value_cents")) if f.get("expected_value_cents") is not None else None,
-            "of_dollars": _dollars(f.get("shortfall_cents")), "chance": rate, "chance_words": words,
+            "of_dollars": _worth(f.get("shortfall_cents")), "chance": rate, "chance_words": words,
             "basis": _said(f.get("recovery_basis"), secrets),
             "history_of_the_pattern": {k: rec.get(k) for k in ("n", "paid", "lost", "rate")} if rec else None,
             "ranked_dollars": _dollars(nx.get("ranked_cents")) if nx.get("ranked_cents") is not None else None,
@@ -512,7 +512,7 @@ def _story(f: dict, x: dict, secrets: tuple) -> dict:
             "more": _said(todo[1], secrets), "steps": [w for w in (_said(s, secrets) for s in (nx.get("steps") or [])[:STEPS]) if w],
             "needs": [w for w in (_said(n, secrets, 200) for n in (nx.get("needs") or [])[:8]) if w],
             "buttons": _buttons(nx.get("buttons"), nx),
-            "expected_dollars": _dollars(nx.get("expected_cents")), "expected_basis": _said(nx.get("expected_basis"), secrets, 300),
+            "expected_dollars": _worth(nx.get("expected_cents")), "expected_basis": _said(nx.get("expected_basis"), secrets, 300),
             "appeal_ok": nx.get("appeal_ok"), "appeal_block": nx.get("appeal_block"), "payer_rule": nx.get("payer_rule"),
             "days_left": _from_today(nx.get("deadline")), "deadline_basis": _said(nx.get("basis"), secrets, 300),
             "also_open_on_this_visit": len(nx.get("siblings") or []), "pattern": nx.get("pattern")}
@@ -734,7 +734,7 @@ def _archived(fid: str, page: dict) -> dict:
     said = SIGNAL_LABELS.get(f.get("signal") or "")
     return {"id": fid, "archived": True, "type": f.get("signal"), "what_happened": said[0] if said else None,
             "category": f.get("category"), "payer": f.get("payer_group"), "code": f.get("procedure_code"),
-            "dollars": _dollars(f.get("shortfall_cents")), "state": f.get("work_state"), "state_label": LABELS.get(f.get("work_state") or ""),
+            "dollars": _worth(f.get("shortfall_cents")), "state": f.get("work_state"), "state_label": LABELS.get(f.get("work_state") or ""),
             "status_label": STATUS_LABELS.get(f.get("status") or "", f.get("status")),
             "why_it_left": _said(left.get("note"), secrets), "archived_days_ago": _ago(page.get("archived_at")),
             "words": "The archive took this item: an older claim, settled or past every window. Find a claim still opens it, and "

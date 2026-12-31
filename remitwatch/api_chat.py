@@ -441,6 +441,11 @@ def _dollars(cents: Any) -> float:
     return round((cents or 0) / 100, 2)
 
 
+def _worth(cents: Any) -> float | None:
+    """One item's own amount: null where nobody knows it (the pages write "not known"), never $0."""
+    return None if cents is None else _dollars(cents)
+
+
 EXPIRED_WORDS = ("Under the same filters, what is in the list Expired: its last day has passed and nothing can be recovered, except what "
                  "longer_window counts, where it is given. Where you say how much is left to chase or that little is, say this beside it.")
 LONGER_WORDS = ("Of what expired, the items a longer window of the payer's may still cover: the remittance does not say, so a person checks "
@@ -669,7 +674,7 @@ def _row(it: dict) -> dict:
     from .insights import SHORT_LABELS
     out = {"id": it.get("finding_id"), "type": it.get("signal"), "type_words": (it.get("said") or {}).get("short") or SHORT_LABELS.get(it.get("signal")),
            "category": it.get("category"), "payer": it.get("payer_group"), "code": it.get("procedure_code"),
-           "dollars": _dollars(it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")),
+           "dollars": _worth(it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")),
            "state": "owner_line" if it.get("work_state") == "work_now" and it.get("signal") in _owner_signals() else it.get("work_state"),
            "service": it.get("service_family"), **day_fields(it),
            "flags": [flags.LABELS[k] for k in flags.keys_of(it)], "likelihood": flags.likelihood(it)["words"],

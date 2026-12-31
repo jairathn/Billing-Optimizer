@@ -21,8 +21,8 @@ def _world(tmp_path, kind, sizes):
     s = _store(tmp_path, kind)
     for n, dos in ((1, "2026-05-04"), (2, "2026-05-11"), (3, "2026-05-18")):
         _paid(s, tmp_path, n, 60, dos)                                                          # 60 units, $2,400.00 each
-    for n, units in enumerate(sizes, 10):
-        answer(s, tmp_path, n, units, units, "2026-09-28", dos=f"2026-09-{n}", units=units, code=DRUG)      # a cent a unit
+    for n, units in enumerate(sizes, 10):                                                       # a cent a unit, of the patient of the first dose above
+        answer(s, tmp_path, n, units, units, "2026-09-28", dos=f"2026-09-{n}", units=units, code=DRUG, member="W0000100")
     return s
 
 

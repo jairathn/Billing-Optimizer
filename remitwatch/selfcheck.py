@@ -87,7 +87,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Sequence
 
-from . import refunds, returned, silence
+from . import refunds, returned, silence, token_drug
 from .archive import LINE_DAY_SQL      # an 835 line's day as detection reads it (its period or its claim's, NA10)
 
 VERSION = "1"                       # this rule set's version (the history and the decision log name it)
@@ -4910,6 +4910,8 @@ def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, st
     if item.get("state_rule") == "listed_under":
         # it waits under the item that carries the same money (remitwatch.once): counted there, once
         return 0, 0.0, "Counted on the item it is listed under", None
+    if sig == token_drug.SIGNAL and item.get("shortfall_cents") is None:
+        return 0, None, "No money is counted until someone says that the practice bought the drug, so it ranks below money to recover", None
     if dollars <= 0:
         if cat in ("denial", "bundling") and item.get("shortfall_cents") is None and item.get("expected_cents") is None:
             # no size at all: no rate of the payer's own prices it (a payer with no remittance on file and none of its

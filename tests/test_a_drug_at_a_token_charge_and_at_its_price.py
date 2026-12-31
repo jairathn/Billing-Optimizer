@@ -76,31 +76,39 @@ def answer(s, tmp_path, n: int, charge: int, paid: int, on: str, *, who: dict = 
 
 
 def bought(s, tmp_path, n: int, first: int, second: int, dos: str, on: str, *, units: int = 1, charge: int = PRICE, code: str = DRUG, who: dict = KYM,
-           cfi: str = "MB") -> None:
+           cfi: str = "MB", member: str | None = None) -> None:
     """A dose at its price: the first payer's payment, and the second payer's of what it left."""
-    answer(s, tmp_path, n, charge, first, on, left=second, dos=dos, units=units, code=code, who=who, cfi=cfi)
+    answer(s, tmp_path, n, charge, first, on, left=second, dos=dos, units=units, code=code, who=who, cfi=cfi, member=member)
     if second:
-        answer(s, tmp_path, n, charge, second, on, who=SECOND, cfi="12", status="2", dos=dos, units=units, code=code)
+        answer(s, tmp_path, n, charge, second, on, who=SECOND, cfi="12", status="2", dos=dos, units=units, code=code, member=member)
+
+
+def patient(n: int) -> str:
+    """The member number of the patient of bill n."""
+    return f"W{n:05d}00"
 
 
 def prices(s, tmp_path) -> None:
-    """Three doses at the price. The middle one brought $12,000.00: $9,600.00 of Medicare's and $2,400.00 of the second payer's."""
-    bought(s, tmp_path, 1, 940_000, 235_000, "2026-04-01", "2026-04-20")
-    bought(s, tmp_path, 2, 960_000, 240_000, "2026-05-01", "2026-05-20")
-    bought(s, tmp_path, 3, 980_000, 245_000, "2026-06-01", "2026-06-20")
+    """Three doses at the price. The middle one brought $12,000.00: $9,600.00 of Medicare's and $2,400.00 of the second payer's. Their patients are those
+    of bills 4, 5 and 6, whose doses the tests bill at the token charge: the practice bought the drug for the same patient on another day, so a
+    slip is likely and the question counts money. (One about patients who never had it at its price counts none, `world(same=False)`: what such a
+    question says is in tests/test_a_drugs_price_is_that_of_its_quarter.py.)"""
+    bought(s, tmp_path, 1, 940_000, 235_000, "2026-04-01", "2026-04-20", member=patient(4))
+    bought(s, tmp_path, 2, 960_000, 240_000, "2026-05-01", "2026-05-20", member=patient(5))
+    bought(s, tmp_path, 3, 980_000, 245_000, "2026-06-01", "2026-06-20", member=patient(6))
 
 
-def tokens(s, tmp_path) -> None:
-    """Three doses at $1.00: two Medicare can still be asked to reopen, and one whose year has passed."""
-    answer(s, tmp_path, 4, TOKEN, 80, "2026-03-20", dos="2026-03-02")
-    answer(s, tmp_path, 5, TOKEN, 80, "2026-09-28", dos="2026-09-10")
-    answer(s, tmp_path, 6, TOKEN, 80, "2025-10-24", dos="2025-10-06")
+def tokens(s, tmp_path, same: bool = True) -> None:
+    """Three doses at $1.00: two Medicare can still be asked to reopen, and one whose year has passed. `same`: of the patients of `prices`, else of
+    three who never had the drug at its price."""
+    for n, dos, on in ((4, "2026-03-02", "2026-03-20"), (5, "2026-09-10", "2026-09-28"), (6, "2025-10-06", "2025-10-24")):
+        answer(s, tmp_path, n, TOKEN, 80, on, dos=dos, member=patient(n if same else n + 700))
 
 
-def world(tmp_path, kind: str = "file"):
+def world(tmp_path, kind: str = "file", same: bool = True):
     s = _store(tmp_path, kind)
     prices(s, tmp_path)
-    tokens(s, tmp_path)
+    tokens(s, tmp_path, same)
     return s
 
 
@@ -108,8 +116,9 @@ def questions(rows: dict) -> list[dict]:
     return sorted(by_signal(rows, SIGNAL), key=lambda f: (f["procedure_code"], f["payer_group"]))
 
 
-def of(rows: dict, group: str = MEDICARE, code: str = DRUG) -> dict:
-    got = [f for f in questions(rows) if (f["payer_group"], f["procedure_code"]) == (group, code)]
+def of(rows: dict, group: str = MEDICARE, code: str = DRUG, same: bool | None = None) -> dict:
+    """The one question on the drug and payer group: of the kind asked for (`same`: whose patients had the drug at its price too), where there are two."""
+    got = [f for f in questions(rows) if (f["payer_group"], f["procedure_code"]) == (group, code) and same in (None, bool(ev(f).get("same_patient")))]
     assert len(got) == 1, [(f["payer_group"], f["procedure_code"], f["title"]) for f in questions(rows)]
     return got[0]
 
@@ -127,7 +136,7 @@ def test_one_question_with_the_doses_the_price_and_each_claims_last_day(tmp_path
     rows = run(s, today=TODAY)
     f = of(rows)
     e = ev(f)
-    assert len(questions(rows)) == 1 and f["finding_id"] == _fid(SIGNAL, DRUG, MEDICARE)
+    assert len(questions(rows)) == 1 and f["finding_id"] == _fid(SIGNAL, DRUG, MEDICARE, token_drug.SAME)
     assert (f["category"], f["status"], f["work_state"], f["state_rule"]) == ("info", "open", "work_now", "owner_decision"), f["state_basis"]
     # how many doses went out at the token charge, and how many can still be corrected
     assert (e["doses"], e["open"], e["passed"], e["token_cents"]) == (3, 2, 1, TOKEN)
@@ -430,8 +439,9 @@ def test_where_only_the_contract_gives_the_limit_a_question_ends_a_year_after_th
 # ----------------------------------------------------------------------------------------- a person's answer
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_persons_answer_holds_whatever_goes_out_later(tmp_path, kind):
-    """The owner let it go ("the pharmacy supplies it"). New doses at the token charge, new payments and later runs never bring it back."""
-    s = world(tmp_path, kind)
+    """The owner let it go ("the pharmacy supplies it"): patients who never had the drug at its price. New doses at the token charge, new payments and
+    later runs never bring it back."""
+    s = world(tmp_path, kind, same=False)
     fid = of(run(s, today=TODAY))["finding_id"]
     s.conn.execute("UPDATE findings SET status='dismissed', notes='The pharmacy supplies it', status_changed_at='2026-12-01T15:00:00+00:00' WHERE finding_id=?", (fid,))
     s.conn.commit()
@@ -519,8 +529,8 @@ def clock(monkeypatch, day: str) -> None:
     monkeypatch.setattr(runtime, "_utc_now", lambda: midday)
 
 
-def _site(tmp_path):
-    s = world(tmp_path)
+def _site(tmp_path, same: bool = True):
+    s = world(tmp_path, same=same)
     fid = of(run(s, today=TODAY))["finding_id"]
     s.close()
     return str(tmp_path / "s.sqlite"), fid
@@ -647,7 +657,7 @@ def test_every_figure_of_every_page_is_the_same_with_it_and_without_it_but_the_o
 
 def test_let_go_on_the_page_is_an_answer(tmp_path, monkeypatch, practice_day):
     """Pressed on the site with its reason, kept through the next analysis, and out of the owner's open questions."""
-    db, fid = _site(tmp_path)
+    db, fid = _site(tmp_path, same=False)
     c = next(hosts(monkeypatch, db, tmp_path))[1]
     r = c.post(f"/api/findings/{fid}/status", json={"status": "dismissed", "notes": "We never buy it: the pharmacy supplies it", "seen_status": "open"}, headers=XHR)
     assert r.status_code == 200, r.text
@@ -697,7 +707,7 @@ def test_the_list_and_the_panel_in_a_browser(tmp_path):
         site.wait(timeout=10)
     assert r.stdout.strip(), r.stderr[-2000:]
     got = json.loads(r.stdout.strip().splitlines()[-1])
-    assert got["wrong"] == {} and got["checks"] == 7 and r.returncode == 0, json.dumps(got["wrong"], indent=1)
+    assert got["wrong"] == {} and got["checks"] == 12 and r.returncode == 0, json.dumps(got["wrong"], indent=1)
 
 
 @pytest.mark.parametrize("host", ["server", "copy"])

@@ -19,7 +19,7 @@ from remitwatch import api_chat, ask_items, detect, states, story, token_drug
 from tests.test_837_sends import _remits
 from tests.test_a_dose_sent_again_at_its_price import again
 from tests.test_a_drug_at_a_token_charge_and_at_its_price import (  # noqa: F401
-    CLAIMS, KINDS, KYM, PRICE, SIGNAL, TODAY, TOKEN, _no_step_fails_quietly, _read, answer, bought, clock, clp, ev, line, of, pcn, run, world)
+    CLAIMS, KINDS, KYM, PRICE, SIGNAL, TODAY, TOKEN, _no_step_fails_quietly, _read, answer, bought, clock, clp, ev, line, of, patient, pcn, run, world)
 from tests.test_owner_work import hosts
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -145,7 +145,7 @@ def test_the_panel_says_which_claim_closes_and_by_which_rule(tmp_path):
     """Medicare reopens a claim it answered for a year from that answer. One it only sent back goes as a new claim, within a year of the service: the
     panel says the rule of the claim that is next, not of the last one."""
     s = world(tmp_path)
-    answer(s, tmp_path, 7, TOKEN, 0, "2026-03-25", dos="2026-03-06", remark="MA130")
+    answer(s, tmp_path, 7, TOKEN, 0, "2026-03-25", dos="2026-03-06", remark="MA130", member=patient(4))
     f = of(run(s, today=TODAY))
     assert ev(f)["deadlines"] == [["2027-03-06", 1, DOSE + 80], [FIRST, 1, DOSE], [LAST, 1, DOSE]], ev(f)["deadlines"]
     rules = {}
