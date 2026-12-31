@@ -498,7 +498,7 @@ def test_the_words_say_the_remittance_names_nobody_and_the_claim_a_physician(w):
     assert "price for a physician for 99213" in step["expected_basis"], step["expected_basis"]
     f = dict(row, evidence=row["ev"])
     letter = appeals.build_packet({"finding": f, "remit": {}, "claim": {}, "lines": []})["letter"]
-    for words in ("CPT 99213 on the date of service above was allowed at $68.00.", "is $80.00 (Cigna usual 2026 rate for 99213 where the claim",
+    for words in ("CPT 99213 on the date of service above was allowed at $68.00.", "is $80.00, as 13 of its other payments to this practice in 2026 show.",
                   "The remittance names no rendering clinician. The claim as submitted names a physician, and the amount allowed is the plan's "
                   "lower rate for physician assistants and nurse practitioners.", "Requested action: pay the difference of $12.00."):
         assert words in letter, (words, letter)

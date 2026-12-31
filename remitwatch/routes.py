@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import codes, followup, new_patient, runlog, twin_lines, x12_837
+from . import activity, codes, followup, new_patient, runlog, twin_lines, x12_837
 
 TABLE_PATH = Path(__file__).with_name("payer_routes.json")
 FALLBACK = "No checked route for this payer yet. Use its provider portal, then note what worked."
@@ -295,6 +295,32 @@ def _medicare_first(f: dict, route: str) -> tuple[str, str]:
     return "medicare_redetermination", "Original Medicare's first-level appeal is a redetermination."
 
 
+# what the page's own step asks the payer for (answer_steps.asks_for): the request of the table it is, and why, in words
+ASKED = {
+    "records": ("records_or_attachments", "The payer asked for papers and pays nothing until they come. They answer its request: this is no corrected claim."),
+    "reopening": ("medicare_reopening", "A clerical error Original Medicare fixes by reopening, not by appeal."),
+    "redetermination": ("medicare_redetermination", "Original Medicare's first-level appeal is a redetermination."),
+    "corrected": ("corrected_claim", "A corrected claim replaces the one the payer has."),
+    "dispute": ("reconsideration_or_first_appeal", "The payer's first-level review of its decision."),
+    "again": ("claim_status_or_reprocess", "Ask the payer to work the claim again."),
+    "patient": ("claim_status_or_reprocess", "Once the patient has answered the payer, ask it to work the claim again."),
+}
+
+
+def _as_the_page(asks: list[str], medicare: bool) -> tuple[str, str, str | None, dict | None, str]:
+    """(request, why, a second request beside it, None, why that one) of an item whose page gives a step of its own: the requests that step names, in its order."""
+    asks = ["redetermination" if medicare and x == "dispute" else x for x in asks]
+    request, why = ASKED[asks[0]]
+    if len(asks) > 1:
+        return request, why, ASKED[asks[1]][0], None, "Where the claim was right as sent, or the payer does not take the change." if asks[0] in ("reopening", "corrected") else \
+            "Where the note calls for a change to the claim."
+    if asks[0] == "reopening":
+        return request, why, "medicare_redetermination", None, "Only if Medicare turns the reopening down."
+    if asks[0] == "records":
+        return request, why, "medicare_redetermination" if medicare else "reconsideration_or_first_appeal", None, "Only if the payer no longer takes the papers that way: send them with a dispute."
+    return request, why, None, None, ""
+
+
 def _own_first(f: dict, route: str, medicare: bool) -> str:
     """The first request this item's own route takes (what a Sent whose note does not say most likely carried)."""
     if route == "corrected" or f.get("actionable") == "correct_and_resubmit":
@@ -328,7 +354,8 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
     none = {"request": None, "why": "", "also": None, "also_why": "", "after": None, "first": None}
     route = nx.get("route") or st.get("route") or ""
     fixed = bool(twin_lines.of(f) or new_patient.of(f))
-    if not route or (route in NO_CARD and not (route == "decide" and fixed)):
+    asks = [x for x in nx.get("asks") or [] if x in ASKED]      # what the page's own step asks this payer for, first to last
+    if not route or (route in NO_CARD and not (route == "decide" and (fixed or asks))):
         return none             # (a copy of its own claim's other line, or a new-patient code of a patient seen before: the note
         #                          first, then the request its card describes)
     if f.get("signal") in NEVER_REACHED:
@@ -362,13 +389,15 @@ def _request(conn: sqlite3.Connection | None, f: dict, st: dict, nx: dict, today
     if route in ("eob_first", "cob"):
         return out("claim_status_or_reprocess", "Get the payer's answer first." if route == "eob_first" else
                    "Have the payer update which plan pays first, then reprocess.")
-    if timely and route in ("appeal", "corrected", "rate"):
+    if timely and (route in ("appeal", "corrected", "rate") or route == "decide" and asks):
         return out("timely_filing_proof", "A timely filing denial: send the proof the claim reached the payer in time.")
-    if route in ("appeal", "rate", "repricing", "corrected"):
+    if route in ("appeal", "rate", "repricing", "corrected") or route == "decide" and asks:
         first = _first_level(conn, f, st)
         nxt = _after_no(first, f, route, medicare)
         if nxt:
             return out(*nxt, first=first)
+    if route in ("appeal", "corrected", "decide") and asks:
+        return out(*_as_the_page(asks, medicare))
     if route == "appeal" and followup.lead(f):
         # refused as part of a surgery's follow-up period without the modifier that says it was not: the change first, the appeal
         # only where that is refused (followup.argument)
@@ -1369,6 +1398,8 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
         f = dict(f, payer_group=a["group"], payer_kind=a.get("kind") or "", payer_name=a.get("payer") or "", payer_id=None,
                  claim_key=a["claim_key"], line_key=ln_.get("line_key"), carc=first, rarc=None,
                  paid_cents=ln_["paid_cents"] if ln_.get("paid_cents") is not None else int(a.get("paid") or 0))
+    # (a payer's form asks who did the service: the clinician of the claim as sent where the remittance names nobody or the practice, as the letter)
+    f = activity.with_clinician(conn, f)
     if f.get("claim_key"):
         claim = _one(conn, "SELECT * FROM claims WHERE claim_key=?", (f["claim_key"],))
     else:
@@ -1398,6 +1429,13 @@ def card(conn: sqlite3.Connection, finding_id: str, *, explain: dict | None = No
     carcs = _carcs(conn, f)
     block = (_request_block(conn, f, claim, line, nx, st, request, route, group, show_names, today, carcs, extra)
              if group else None)
+    if block is None and group and request == "records_or_attachments" and also:
+        # no checked way for papers alone is on file for this payer: they go the way its disputes go, which one is
+        block = _request_block(conn, f, claim, line, nx, st, also, route, group, show_names, today, carcs, extra)
+        if block:
+            request, also = also, None
+            base.update(request=request, request_label=_request_name(request, f), sent_words=SENT_WORDS.get(request, ""),
+                        request_why="The payer asked for papers and pays nothing until they come: send them the way its disputes go.")
     if block is None:
         base["fallback"] = (not_covered + " " + FALLBACK) if not_covered else FALLBACK
         # a payer the table does not cover still asks for the claim's own facts: they are shown, Copy all copies them,

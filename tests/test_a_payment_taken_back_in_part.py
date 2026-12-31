@@ -1773,7 +1773,7 @@ def test_the_words_say_what_was_paid_taken_left_and_usual(w):
     lt = letter(w)
     body = json.dumps(lt)
     assert "$40.00" in lt["subject"] and "partial" in lt["subject"], lt["subject"]
-    for said in ("paid $120.00 for CPT 99214", "withheld $40.00 of that payment", "adjustment FB", "leaves $80.00 allowed", "$120.00 (", "$40.00 is missing",
+    for said in ("paid $120.00 for CPT 99214", "withheld $40.00 of that payment", "adjustment FB", "leaves $80.00 allowed", "is $120.00, as ", "$40.00 is missing",
                  "Left after $40.00 was taken back on 2026-08-03: $80.00"):
         assert said in body, (said, body)
     assert "adjustment WO" not in body and "Actual allowed" not in body, body

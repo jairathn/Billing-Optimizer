@@ -8801,7 +8801,8 @@ def short_check(conn: sqlite3.Connection | None, fx: dict) -> dict | None:
     """Why a short payment may be right: a higher-valued procedure the same day (the payer pays the second procedure at a
     reduced rate) or a surgery-center day (the payer pays its lower facility rate for the professional service), or why
     it is not (the day's highest-valued procedure was cut as if it were a second one: top_cut; a second one was paid under its own
-    share: cut_twice). {'kind': 'reduced' | 'top_cut' | 'cut_twice', 'text'} or None. Memoized on the facts; the same-day lines are looked up only where a cut of about half, or a facility
+    share: cut_twice). {'kind': 'reduced' | 'top_cut' | 'cut_twice', 'text'} or None, a top_cut with 'how' ('first', the dearest of several;
+    'only'; 'add_on') and 'others', the day's other procedures, for the letter (answer_letters.day_order). Memoized on the facts; the same-day lines are looked up only where a cut of about half, or a facility
     day, makes a reduction possible. A line of several units (units_short) is of a code no multiple-procedure rule cuts, so a dearer
     procedure of the day explains nothing there, and a facility's rate explains no whole number of units left out."""
     if "_short_check" in fx:
@@ -8825,7 +8826,7 @@ def short_check(conn: sqlite3.Connection | None, fx: dict) -> dict | None:
         elif _ev(f).get("default_share") or _ev(f).get("facility_price"):
             pass                # (its amount says what went wrong, plan_price.why_short: no procedure of the day explains it)
         elif half and f.get("procedure_code") in ADD_ON_CODES:
-            out = {"kind": "top_cut", "text": (f"{f.get('procedure_code')} is an add-on code, which takes no second-procedure reduction, "
+            out = {"kind": "top_cut", "how": "add_on", "others": [], "text": (f"{f.get('procedure_code')} is an add-on code, which takes no second-procedure reduction, "
                                                "and it was still paid at about half")}
         elif visit:
             # a visit is not reduced as a second procedure; on a surgery-center day the payer pays its lower facility rate. (Not where
@@ -8858,11 +8859,11 @@ def short_check(conn: sqlite3.Connection | None, fx: dict) -> dict | None:
             elif others and half and all((d["allowed"] or 0) < exp for d in others):
                 low = ", ".join(f"{d['code']} (" + ("its answer is not on file" if d.get("unseen") else "refused" if not d["allowed"] and not d["paid"]
                                                     else f"allowed {usd(d['allowed'])}") + ")" for d in others[:3])
-                out = {"kind": "top_cut", "text": (f"{f.get('procedure_code')} was the highest-valued procedure of the day (the others: {low}) "
+                out = {"kind": "top_cut", "how": "first", "others": others, "text": (f"{f.get('procedure_code')} was the highest-valued procedure of the day (the others: {low}) "
                                                    "and was still paid at about half: only the lower-valued procedures take that reduction")}
             elif not others and half and is_surgical(f.get("procedure_code")):
                 beside = f" ({', '.join(dict.fromkeys(apart))} beside it {'takes' if len(set(apart)) == 1 else 'take'} no such reduction)" if apart else ""
-                out = {"kind": "top_cut", "text": (f"{f.get('procedure_code')} was the only procedure of the day a second-procedure "
+                out = {"kind": "top_cut", "how": "only", "others": [], "text": (f"{f.get('procedure_code')} was the only procedure of the day a second-procedure "
                                                    f"reduction can apply to{beside} and was still paid at about half")}
     fx["_short_check"] = out
     return out

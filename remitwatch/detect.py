@@ -131,7 +131,12 @@ from .codes import member_core, member_written, part_fits
 from .fees import FeeTable, family_of, is_downcode
 from .store import Store, own_numbers, recheck_allowed
 
-DETECT_RULES = "2.26"           # 2.26: what a charge was billed for is read from the claim as it was sent (its diagnoses, in the claim files
+DETECT_RULES = "2.27"           # 2.27: a course of treatment refused session by session keeps every session (up to 60: it was cut at twelve
+                                #      beside the item's own, and 44 pages counted 13 where 14 to 17 were refused), each with the line its
+                                #      letter names, and none of a code the owner set aside. The step over a clinician's enrollment names the
+                                #      clinician, from the claim as sent where the payer names nobody or the practice. A whole claim paid and
+                                #      taken back names every service it was paid for, and the payments together.
+                                # 2.26: what a charge was billed for is read from the claim as it was sent (its diagnoses, in the claim files
                                 #      since 2024) where EMA's weekly export doesn't hold it. A visit refused as part of a surgery that names
                                 #      another problem says which; one that names only what the surgery treated stays at its price and says
                                 #      what the note has to show. It closes only on the claim's own word (aftercare, 57 for a small procedure,

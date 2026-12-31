@@ -2501,6 +2501,22 @@ def _initials(last: str | None, first: str | None) -> str:
     return "".join(x[0] for x in (first or "", last or "") if x).upper() or "?"
 
 
+def _with_clinician(f: dict) -> dict:
+    """The item with the clinician its own claim names, where the remittance names nobody or gives the practice's number (activity.
+    clinician_sent): its panel, its letter, the search for its note and what a review teaches name who did the service."""
+    from .activity import with_clinician
+    try:
+        conn = db()
+        try:
+            return with_clinician(conn, f)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        from .runlog import caught
+        caught(exc, "api.clinician", level="warning")       # the item keeps what the remittance says
+        return f
+
+
 def finding_detail(finding_id: str, _: str = "ok"):
     """One finding with everything its panel shows from the store: the claim (allowlisted columns), its lines, reasons
     and remarks, its remittances, the EMA export rows, the history, packets and faxes. The routes that build a letter or
@@ -2511,6 +2527,7 @@ def finding_detail(finding_id: str, _: str = "ok"):
     f["evidence"] = json.loads(f["evidence"]) if f.get("evidence") else {}
     _with_skin([f])                 # the Skin substitute label (a row saved before its column is labeled by the same rule)
     _with_number([f])               # the claim it is, where the analysis had only EMA's visit number
+    f = _with_clinician(f)          # who did the service, where the payer's remittance names nobody or the practice
     from .appeals import next_step
     f["next_step"] = next_step(f)
     if f.get("signal") == token_drug.SIGNAL:
@@ -3631,10 +3648,34 @@ def volume(_: str = Depends(require_auth)):
 
 
 # --------------------------------------------------------------------------- appeal packet
+def _letter_facts(detail: dict) -> dict:
+    """The facts the letter of an item's own kind of answer is written from (answer_letters.facts): its other sessions, the payment taken
+    back, the first insurer's answer, the clinician. A read that fails leaves a prompt in the letter, never a letter that says less in silence."""
+    f = detail.get("finding") or {}
+    if "fx" in detail or "facts_failed" in detail or not f.get("claim_key") or f.get("signal") == "FEE_SKIM":
+        return detail
+    from . import answer_letters, story
+    try:
+        conn = db()
+        try:
+            return dict(detail, **answer_letters.facts(conn, story._load(conn, f["finding_id"]) or f, _day(0)))
+        finally:
+            conn.close()
+    except HTTPException:
+        raise
+    except Exception as exc:        # noqa: BLE001  (logged; the letter says that a person has to read it against the page)
+        from .runlog import caught
+        caught(exc, "api.letter_facts")
+        return dict(detail, facts_failed=True)
+
+
 def _with_payer_rules(detail: dict) -> dict:
     """The item's "Why <payer> does not pay <code>" blocks (remitwatch.rarely_paid, the owner's decision 4), as the drawer
     shows them from the newest run, for the packet's checklist and the note review's input. Without them (a store that
-    cannot be read just now) the packet falls back on the rules that name the item's payer group, and the log says why."""
+    cannot be read just now) the packet falls back on the rules that name the item's payer group, and the log says why.
+    Every letter passes here (the item's panel, a note uploaded or read from EMA, the fax run), so this is where it gets the
+    facts the item's page reads as well (_letter_facts): what goes to a payer says what the page tells the biller."""
+    detail = _letter_facts(detail)
     if "payer_rules" in detail:
         return detail
     try:

@@ -44,6 +44,7 @@ import re
 import sqlite3
 from typing import Any, Iterable, Sequence
 
+from . import activity
 from . import answer_steps
 from . import note_reader
 from . import part_cut
@@ -1204,6 +1205,8 @@ def _more(conn: sqlite3.Connection, f: dict, fx: dict) -> dict:
     fx["dx"] = answer_steps.billed_diagnoses(conn, f)     # the diagnoses the claim sent for this line
     if str(f.get("carc") or "") == "186":
         fx["place"] = ema_only.place_of(conn, f.get("claim_key"))       # where the service was done: what this answer is about
+    if f.get("signal") in ("DENIED_PROVIDER", "DENIED_ENROLLMENT") or answer_steps.remarks(f) & answer_steps.NOT_LINKED_REMARKS:
+        fx["clinician"] = activity.clinician_sent(conn, f, fx.get("ctx"))       # whose enrollment it is, where the payer names nobody or the practice
     fx["around"] = surgery_days.facts(conn, f, fx)      # the surgeries of the day and of an earlier follow-up period, where the refusal is about them
     return fx
 
@@ -3129,10 +3132,44 @@ def _payer_paid_like(conn: sqlite3.Connection, f: dict) -> dict | None:
     # puts this line inside (the judge read of 11 Dec 2026): never evidence that the payer pays this line
     for d in _surgery_days(conn, f, list(hits)):
         hits.pop(d, None)
+    if f.get("signal") in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+        hits = {d: paid for d, paid in hits.items() if _a_day_like_it(conn, f, d)}
     if not hits:
         return None
     dates = sorted(hits)
-    return {"n": len(dates), "dates": dates[:4], "paid": hits[dates[0]]}
+    return {"n": len(dates), "dates": dates[:4], "paid": hits[dates[0]], "code": code}
+
+
+# the codes another one can be counted in: procedures, treatments and tests, never a visit, a reading of the laboratory or a drug
+_COUNTED_IN = re.compile(r"^(?:[1-7]\d{4}|9[0-8]\d{3}|G0\d{3})$")
+_SIDES = frozenset({"RT", "LT", "E1", "E2", "E3", "E4", "FA", "TA", *(f"F{n}" for n in range(1, 10)), *(f"T{n}" for n in range(1, 10))})
+
+
+def _a_day_like_it(conn: sqlite3.Connection, f: dict, other: str) -> bool:
+    """Whether the payer's payment of the item's code on the day `other` answers a refusal "part of another service": every procedure it allowed on
+    the item's day was done on that day too, it allowed more of the code there than on the item's day itself, and the code went out there with no
+    modifier the item's line lacks. (Six pages told the biller that the payer had paid the code on another day "with nothing different": an ear
+    biopsy paid where it was the day's only one, a strap paid on days with no surgery, the reading of 31 Dec 2026.)"""
+    code, svc0 = f.get("procedure_code"), str(f.get("service_date") or "")[:10]
+    b = S.bill_of(f.get("patient_control_number"))
+    what = "COALESCE(l.service_date, c.statement_from), l.procedure_code, COALESCE(l.paid_units, 1), l.modifiers, l.line_key"
+    allowed = "COALESCE(t.superseded, 0) = 0 AND c.claim_status_code <> '22' AND (COALESCE(l.paid_cents, 0) > 0 OR COALESCE(l.allowed_cents, 0) > 0)"
+    rows = [r[:5] for r in conn.execute(
+        f"""SELECT {what}, c.patient_control_number FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+            JOIN lines l ON l.claim_key = c.claim_key WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND {allowed}
+            AND COALESCE(l.service_date, c.statement_from) IN (?, ?)""", (b, b + "~", svc0, other)) if S.bill_of(r[5]) == b] if b else []
+    if "patient_id" in S._cols(conn, "claims") and f.get("claim_key"):
+        rows += S._same_patient_rows(
+            conn, f["claim_key"],
+            f"""SELECT {what}, c.patient_id, c.patient_last, c.patient_first FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+                JOIN transactions t ON t.transaction_key = c.transaction_key
+                WHERE {allowed} AND l.service_date IN (?, ?) AND rw_member_core(c.patient_id) = ?""", (svc0, other))
+    lines = list({r[4]: r for r in rows}.values())
+    here, there = ([r for r in lines if str(r[0])[:10] == d] for d in (svc0, other))
+    beside = [{str(r[1]) for r in day_ if r[1] != code and _COUNTED_IN.match(str(r[1] or ""))} for day_ in (here, there)]
+    many = [sum(max(float(r[2] or 1), 1) for r in day_ if r[1] == code) for day_ in (here, there)]
+    mods = [answer_steps._set(r[3]) - _SIDES for r in there if r[1] == code]
+    return beside[0] <= beside[1] and many[1] > many[0] and any(m <= answer_steps._mods(f) for m in mods)
 
 
 def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
@@ -3256,7 +3293,9 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
     like = _payer_paid_like(conn, f) if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED", "DENIED_NONCOVERED", "DENIED_MEDICAL_NECESSITY") else None
     paid_like = (f" {S.payer_words(f, 'The payer')} paid {code} for this patient on {like['n']} other "
                  f"{'date' if like['n'] == 1 else 'dates'} ({', '.join(day(d) for d in like['dates'])}" + (", ..." if like["n"] > 4 else "")
-                 + ") with nothing different: ask it to pay this one the same way." if like else "")
+                 + (") with nothing different: ask it to pay this one the same way." if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") else
+                    # (a refusal over the diagnosis or a policy: what the claim said the service was for on that day is not compared here)
+                    "): where it went out with the same diagnosis, ask it to pay this one the same way.") if like else "")
     # a service refused for another surgery of the patient: every modifier the surgeries around a visit call for (surgery_days),
     # else which surgery it was, and the modifier that answers it (followup)
     around = surgery_days.argument(f, fx)
@@ -3572,6 +3611,8 @@ EMA_DONE_STEPS = {
     "share_written_off_in_ema": ("Nothing is worked here: EMA's posting rule wrote the patient's share off with nobody's decision, "
                                  "and it is counted with the money given up without a decision. To collect it, reverse that "
                                  "write-off in EMA and bill the patient; or press Done to close it yourself."),
+    "patient_no_coverage": ("Nothing comes from a payer: the patient had no coverage that day, and EMA bills the patient as any patient balance. Press "
+                            "Done to close it yourself (it counts as done, with nothing recovered)."),
     "patient_settled_in_ema": ("Nothing to bill: EMA shows the line settled and its newest A/R holds nothing for it. Press Done to "
                                "close it yourself (it counts as done, with nothing recovered)."),
     "patient_share_written_off": ("Nothing to bill: a person wrote the patient's share off in EMA, a decision on the owner's report of "
@@ -3674,8 +3715,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     # an answer with a step of its own (answer_steps: a coverage policy, a claim Medicare returned, the wrong payer, ...)
     ownstep = (answer_steps.own(f, fx, t) if (route in ("decide", "corrected", "appeal") or rule == "rebill_covering_payer")
                and st["work_state"] == "work_now" else None)
-    since = _answered_since(f, fx) if route in ("decide", "corrected", "appeal") and rule in NEWEST_LEADS and st["work_state"] == "work_now" else None
-    newest = _newest_reason(f, dict(st, answered=since), fx) if since else f
+    since, newest = _newest_answer(f, fx, st, route)
     if newest is not f and (ownstep or {}).get("kind") != "taken_back":
         led = answer_steps.own(newest, fx, t)
         if led:
@@ -4529,6 +4569,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         # with it): its letter names that window (states.under_longer) and its fax waits for the answer, so the panel says what to
         # check before either goes
         steps.insert(0, f"{asks['words']} {asks['how']} The letter names the longer window.")
+    asked = answer_steps.asks_for(ownstep) if ownstep and ownstep["do"] in action else []
     look = silence.first_look(st)
     if look and not st.get("second_unseen"):        # (a second payer's own step names its posting already)
         steps = [look, *steps]
@@ -4553,6 +4594,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         out["ask_first"] = st["ask_first"]["ask"]       # (something goes to a payer before any bill: Mark sent leads, features.js xpPrimary)
     if f.get("recovery_basis") and rec is not None:
         out["recovery"] = dict(rec, basis=f["recovery_basis"])
+    if asked:
+        out["asks"] = asked             # (what goes to the payer, for the card that says where: routes._request)
     return out
 
 
@@ -6970,6 +7013,23 @@ def _newest_reason(f: dict, st: dict, fx: dict | None = None) -> dict:
     if window.get("date") and "corrected" not in str(window.get("what") or ""):
         out.update(payment_date=a.get("date"), appeal_deadline=window["date"], legal_deadline=None, deadline_basis=window.get("basis"))
     return out
+
+
+def _newest_answer(f: dict, fx: dict, st: dict, route: str) -> tuple[dict | None, dict]:
+    """(the refusing payer's newer answer, the item under it), where the page works that answer: (None, the item) where it works the item's own."""
+    since = (_answered_since(f, fx) if route in ("decide", "corrected", "appeal") and st.get("rule") in NEWEST_LEADS and st["work_state"] == "work_now" else None)
+    return since, _newest_reason(f, dict(st, answered=since), fx) if since else f
+
+
+def worked_answer(conn: sqlite3.Connection, fx: dict, today: str | None = None) -> dict:
+    """The item as its page works it, for its letter (answer_letters): under the payer's newest answer where the page's step is that answer's
+    (_next), else as it is. So a refusal as filed late, answered since with the whole charge written down, is asked to be priced in both."""
+    f, t = fx["item"], S._today(today)
+    st = _state_of(conn, fx, today)
+    _since, newest = _newest_answer(f, fx, st, _route_for(conn, f, fx, st))
+    if newest is f or answer_steps.kind(f, fx) == "taken_back" or not answer_steps.own(newest, fx, t):
+        return f
+    return newest
 
 
 def _answered_since(f: dict, fx: dict) -> dict | None:

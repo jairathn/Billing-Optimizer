@@ -62,6 +62,69 @@ def money(c: int | None) -> str:
     return f"${(c or 0) / 100:,.2f}"
 
 
+def _said(f: dict) -> str:
+    """The payer's reason and every remark in their own words (answer_letters.refusal): a letter gave the first remark's words for all of them."""
+    from .answer_letters import refusal
+    return refusal(f)
+
+
+def _why(f: dict) -> str:
+    """The reason code's own words, for a letter's subject."""
+    from .answer_letters import reason_words
+    return reason_words(f.get("carc"))
+
+
+def _allowed(f: dict, words: str = "allowed amount") -> str:
+    """What a letter asks the payer to pay: the amount where one is known, and never "$0.00" for one nobody knows."""
+    cents = int(f.get("expected_cents") or 0)
+    return f"the {words} of {money(cents)}" if cents > 0 else "the plan's allowed amount"
+
+
+# a prompt, so no fax takes the letter until a person has read it (fax.letter_blanks)
+UNREAD = "[RemitWatch could not read this item's facts just now. Read the item's page, make this letter say what its next step says, then take this line out.]"
+
+
+def _same_day(f: dict) -> str:
+    """The other services of the day a refusal as part of another one is about; '' where none is on file."""
+    return ", ".join(c for c in (f.get("evidence") or {}).get("same_day_codes") or [] if c and c != f.get("procedure_code"))
+
+
+_USUAL = re.compile(r"\b(20\d\d) rate for\b")
+# "what <payer> pays its physicians for 17003 in 2025, $16.00 on 155 of its 458 lines (the others' price is $14.00) x 13 units billed"
+_PAYS = re.compile(r"^what .+? pays its .+? for \S+ in (20\d\d), \$[\d,]+(?:\.\d\d)? on (\d+) of its \d+ lines")
+_PLANS_OWN = "the plan's own price for the code"
+
+
+def own_payments(ev: dict | None) -> bool:
+    """The expected amount is what the payer's own other payments to this practice show: the one ground a payer is told. How the analysis came to any
+    other amount (other plans' prices, too few lines for a rate, what is left in EMA) is the practice's own business, and the page of evidence that
+    goes out with a letter gave the payer such workings in 451 of 935 cases (the reading of 31 Dec 2026)."""
+    basis = str((ev or {}).get("basis") or "")
+    return bool(_PAYS.search(basis) or _USUAL.search(basis) or basis.startswith(_PLANS_OWN))
+
+
+def usual_words(ev: dict | None) -> str:
+    """Where the usual amount comes from, as a payer reads it: "as 48 of its other payments to this practice in 2026 show". The evidence keeps
+    the analysis's own shorthand ("usual 2026 rate for 17000 (physician, n=48)"), which 81 letters repeated (the reading of 31 Dec 2026)."""
+    basis = str((ev or {}).get("basis") or "")
+    pays, n, part = _PAYS.search(basis), re.search(r"\bn=(\d+)", basis), re.search(r"(\d+)% of (?:it|that)\b", basis)
+    year = pays or _USUAL.search(basis)
+    many = int(pays.group(2) if pays else n.group(1) if n else 0)
+    said = f"as {f'{many} of ' if many > 1 and not part else ''}its other payments to this practice{f' in {year.group(1)}' if year else ''} show"
+    if "in this claim's plan" in basis or basis.startswith(_PLANS_OWN):
+        said += " for this member's own plan"
+    place = re.search(r"in its setting \((\w+)\)", basis)
+    if place:
+        said += " for a service done in " + ("a facility" if place.group(1) == "facility" else "the office")
+    if part and part.group(1) != "100":
+        said += f", at the {part.group(1)}% of it this plan pays a physician assistant or nurse practitioner"
+    if "capped at the line's charge" in basis:
+        said += ", and never more than the charge"
+    if "sequestration" in basis:
+        said += ", less the 2 percent of sequestration"
+    return said
+
+
 def _taken_besides(ev: dict) -> str:
     """The words for what the payer took of the same payment in a larger takeback, which is an item, and a letter, of its own (evidence
     on_a_listing_cents: detect._emit_taken_in_part): the sums of a payment taken back in part leave it out. '' where there is none."""
@@ -101,20 +164,22 @@ def _evidence_block(d: dict) -> str:
     for a in adj_by_line.get("claim", []):
         out.append(f"    claim-level CAS {a['group_code']}-{a['reason_code']} {money(a['amount_cents'])}: {CARC.get(a['reason_code'], '')}")
     ev = f.get("evidence") or {}
-    if ev.get("basis"):
-        out.append(f"  Expected amount basis: {ev['basis']}")
+    if own_payments(ev):
+        out.append(f"  Expected amount basis: {usual_words(ev)}" + (", at half as a later procedure of the day" if "counted at half" in str(ev["basis"]) else ""))
     if ev.get("taken_part"):
         # a payment taken back in part: what the line allowed says nothing of what it has left
         out.append(f"  Usual allowed: {money(ev.get('usual_cents'))}   Left after {money(ev.get('taken_cents'))} was taken back on {ev.get('taken_on')}: "
                    f"{money(ev.get('left_cents'))}{_taken_besides(ev)}   Shortfall: {money(f.get('shortfall_cents'))}")
     elif f.get("expected_cents"):
-        out.append(f"  Expected allowed: {money(f['expected_cents'])}   Actual allowed: {money(f.get('allowed_cents'))}   Shortfall: {money(f.get('shortfall_cents'))}")
+        out.append(f"  Expected allowed: {money(f['expected_cents'])}   Actual allowed: {money(f.get('allowed_cents'))}   Shortfall: {money(f.get('shortfall_cents'))}"
+                   + (" for the day, with the reduction on the lower-valued procedure" if ev.get("back_cents") else ""))
     ema = d.get("ema") or []
     billed = [e for e in ema if e.get("family") == "charge_lines" and e.get("activity_type") == "Charge"]
     if billed:
+        # (what was billed, never the status it has there: "Resolved/Paid" beside a letter that says the plan did not pay)
         out.append("  Practice management system (ModMed EMA) billed lines for this claim:")
         for e in billed[:12]:
-            out.append(f"    {e.get('service_date')} {e.get('cpt')}{'-' + e['modifiers'].strip('[]').replace(chr(34), '') if e.get('modifiers') else ''} units {e.get('units')} charge {money(e.get('charges_cents'))} status {e.get('claim_status') or ''}")
+            out.append(f"    {e.get('service_date')} {e.get('cpt')}{'-' + e['modifiers'].strip('[]').replace(chr(34), '') if e.get('modifiers') else ''} units {e.get('units')} charge {money(e.get('charges_cents'))}")
     return "\n".join(out)
 
 
@@ -421,12 +486,12 @@ def _step(f: dict) -> str | None:
     return None
 
 
-def _process(f: dict) -> str:
+def _process(f: dict, own: dict | None = None) -> str:
     """Name the payer's own first-level process so the request lands in the right queue, and the longer window it goes under where a
     person checked that one covers it (states.longer_worked), or the payer would file it as late."""
     from .states import longer_worked
     longer = longer_worked(f)
-    return " ".join(x for x in (_first_level(f), (longer or {}).get("letter")) if x)
+    return " ".join(x for x in ((own or {}).get("process") or _first_level(f), (longer or {}).get("letter")) if x)
 
 
 def _first_level(f: dict) -> str:
@@ -476,10 +541,16 @@ def _medicare_subject(f: dict, subject: str) -> str:
     return subject
 
 
-def _header(d: dict, subject: str, show_phi: bool = False) -> str:
-    f = d["finding"]
-    remit = d.get("remit") or {}
-    claim = d.get("claim") or {}
+def _header(d: dict, subject: str, show_phi: bool = False, own: dict | None = None) -> str:
+    """The letter's head. Of a letter that asks for several services of other days (own's rows: a course of treatment), the claims and the days are
+    the list's; of one that works the payer's newest answer, the remittance is that answer's; the clinician is the claim's (answer_letters.facts)."""
+    f = d.get("answer") or d["finding"]
+    late = d.get("latest") or {}
+    remit = dict(d.get("remit") or {}, **{k: late[k] for k in ("trace_number", "payment_date") if late.get(k)})
+    claim = dict(d.get("claim") or {}, **{k: late[k] for k in ("payer_claim_control_number",) if late.get(k)})
+    who = d.get("clinician") or {"npi": f.get("rendering_provider_npi"), "name": f.get("rendering_provider_name")}
+    days = sorted({x["svc"] for x in (own or {}).get("rows") or [] if x.get("svc")})
+    more = " and those listed below" if len(days) > 1 else ""
     patient = "[patient name]    Member ID: [member ID]"
     if show_phi and (claim.get("patient_last") or claim.get("patient_id")):
         # only a number the payer labelled a member number: a Social Security number or tax ID is left for the biller to replace
@@ -488,29 +559,31 @@ def _header(d: dict, subject: str, show_phi: bool = False) -> str:
     return "\n".join([
         f"{practice_today()}",          # the practice's date: a letter written at 8 PM Eastern carries that day's
         "",
-        f"To: {remit.get('payer_name') or f.get('payer_name')}, {_desk(f)}",
+        f"To: {remit.get('payer_name') or f.get('payer_name')}, {(own or {}).get('desk') or _desk(f)}",
         f"From: {PRACTICE['name']}, {PRACTICE['address']}, TIN {PRACTICE['tin']}, Group NPI {PRACTICE['npi']}",
         f"Re: {subject}",
         f"Patient: {patient}",
-        f"Patient account (claim) number: {f.get('patient_control_number') or '[claim number]'}    Payer claim number: {claim.get('payer_claim_control_number') or '[payer claim number]'}",
-        f"Date of service: {f.get('service_date') or '[date of service]'}    Rendering provider: {f.get('rendering_provider_name') or ''} NPI {f.get('rendering_provider_npi') or '[NPI]'}",
-        f"Remittance: trace number {remit.get('trace_number') or '[check or EFT number]'}, dated {remit.get('payment_date') or f.get('payment_date') or '[date]'}",
+        f"Patient account (claim) number: {f.get('patient_control_number') or '[claim number]'}{more}    Payer claim number: "
+        f"{claim.get('payer_claim_control_number') or '[payer claim number]'}{more}",
+        (f"Dates of service: {days[0]} to {days[-1]}, each listed below" if more else f"Date of service: {f.get('service_date') or '[date of service]'}")
+        + f"    Rendering provider: {who.get('name') or '[clinician]'} NPI {who.get('npi') or '[NPI]'}",
+        f"Remittance: trace number {remit.get('trace_number') or '[check or EFT number]'}, dated {remit.get('payment_date') or f.get('payment_date') or '[date]'}{more}",
         "",
-        _process(f),
+        _process(f, own),
         "",
         "",
     ])
 
 
-def _closing(d: dict, ask: str) -> str:
+def _closing(d: dict, ask: str, own: dict | None = None) -> str:
     from .states import longer_worked
-    f = d["finding"]
+    f = d.get("answer") or d["finding"]
     kind, sig = f.get("payer_kind"), f.get("signal") or ""
     legal: list[str] = []
     if kind in ("commercial", "supplement", "other"):
         if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", part_cut.SIGNAL):
             legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_708"])
-        if sig == "TAKEBACK":
+        if sig == "TAKEBACK" or (own or {}).get("taken_back"):
             legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_714"])
         legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_702"] + " " + LEGAL["KRS_730"]
                      + " We request interest on the amount paid on reprocessing.")
@@ -695,7 +768,7 @@ def late_dispute(f: dict) -> bool:
 
 def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = None) -> dict[str, Any]:
     """`clinical` is the list of paragraphs written from the reviewed note; without it the letter carries prompts in brackets."""
-    f = d["finding"]
+    f = d.get("answer") or d["finding"]        # (under the payer's newest answer, where the item's page works that one: answer_letters.facts)
     sig = f["signal"]
     if sig == "FEE_SKIM":
         # a payer's fees are one request about its payments, never a claim appeal: the summary of all its fee months when
@@ -714,12 +787,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     attachments = ["Copy of this letter", "Copy of the 835 remittance page for this claim (or the payer EOB)", "Copy of the submitted claim (CMS-1500 image or 837 print)"]
     corrected_claim = None
 
-    # a visit refused as part of a surgery's payment, where the day calls for more than one modifier or for one left off
-    from . import surgery_days
-    around = surgery_days.letter(f, clinical, money(f.get("expected_cents")))
-    if around:
-        subject, body, ask = around["subject"], around["body"], around["ask"]
-        attachments += around["attachments"]
+    # a visit refused as part of a surgery's payment, where the day calls for more than one modifier or for one left off; then the letter of
+    # the answer's own kind, from the facts the item's page reads: one letter for a course, the record asked for, a payment taken back, ...
+    from . import answer_letters, surgery_days
+    around = surgery_days.letter(f, clinical, _allowed(f))
+    own = None if around else answer_letters.letter(d, clinical)
+    if around or own:
+        subject, body, ask = (around or own)["subject"], (around or own)["body"], (around or own)["ask"]
+        attachments += (around or own)["attachments"]
     elif sig in DOWNCODE_LETTER_SIGNALS:
         billed = orig or code
         kept_code = sig in ("DOWNCODE_LEVEL_REDUCED", "DOWNCODE_RATE", "DOWNCODE_LEVEL_DENIED") or not orig
@@ -756,6 +831,10 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                   "from the medical record, and the record was not requested." if anthem else
                   "The claim was adjudicated at a lower level without a request for records and without a stated clinical basis. A level reduction made "
                   "from claim data alone is not a determination of the service that was documented and rendered.")
+        denied = sig == "DOWNCODE_LEVEL_DENIED"         # (refused outright: no lower level was paid, and there is no difference to ask for)
+        if denied and not anthem:
+            method = ("The visit was denied without a request for records and without a stated clinical basis. A denial made from claim data alone is not a "
+                      "determination of the service that was documented and rendered.")
         body = "\n".join([
             what,
             "",
@@ -766,9 +845,12 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "",
             method,
             "",
-            "We ask that the claim be reprocessed at the level billed, and that we be given the written rationale and the edit or policy relied on if the reduction is upheld.",
+            f"We ask that the claim be reprocessed at the level billed, and that we be given the written rationale and the edit or policy relied on if the {'denial' if denied else 'reduction'} is upheld.",
         ])
-        ask = f"Requested action: reprocess CPT {billed} as billed and pay the difference of {money(f.get('shortfall_cents'))} (expected allowed {money(f.get('expected_cents'))} versus {money(f.get('allowed_cents'))} allowed)."
+        ask = f"Requested action: reprocess CPT {billed} as billed and pay {_allowed(f)}." if denied and not f.get("allowed_cents") else (
+               f"Requested action: reprocess CPT {billed} as billed and pay the difference of {money(f.get('shortfall_cents'))} (expected allowed "
+               f"{money(f.get('expected_cents'))} versus {money(f.get('allowed_cents'))} allowed)." if f.get("expected_cents") else
+               f"Requested action: reprocess CPT {billed} as billed and pay the plan's allowed amount for it.")
         kinds = _cost_share_words(ev0)
         if kinds:
             # a visit allowed at a lower level's rate with all of it on the member's cost share (build 1: the check of 5 Dec,
@@ -789,13 +871,12 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         why, how, enclosed = followup.dispute(f)
         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
         billed = f"{code}-{mods}" if mods else code
-        subject = f"Claim payment dispute: {billed} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
+        subject = f"Claim payment dispute: {billed} denied ({f.get('carc')} {_why(f)})".replace(" )", ")")
         body = "\n".join([
-            f"CPT {billed} on the date of service above was denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
-            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".", "", why,
+            f"CPT {billed} on the date of service above was denied with {_said(f)}.", "", why,
             *(["", "The attached note documents it:", "", *("  " + p for p in clinical)] if clinical else []), "",
             f"We ask that CPT {code} be reprocessed {how} and paid."])
-        ask = f"Requested action: reprocess CPT {code} {how} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        ask = f"Requested action: reprocess CPT {code} {how} and pay {_allowed(f)}."
         attachments += enclosed
     elif late_dispute(f) and named_change(f):
         # a corrected claim's denial past the payer's corrected-claim limit whose line went out wrong in a way its own facts
@@ -803,10 +884,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         chg = named_change(f)
         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
         billed = f"{code}-{mods}" if code and mods else code
-        subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
-        said = (f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with reason code {f.get('carc')}: "
-                f"{CARC.get(f.get('carc') or '', '')}" + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}"
-                                                           if f.get("rarc") else "") + ".")
+        subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {_why(f)})".replace(" )", ")")
+        said = f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with {_said(f)}."
         note = ("\n\n" + "\n".join("  " + p for p in clinical)) if clinical else ""
         if chg.get("supply"):
             # what a missing-information remark says the claim went out without: the dispute supplies it
@@ -824,7 +903,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                               f"We ask that CPT {code} be reprocessed {want} and paid."])
             named = {"diagnosis": "with the diagnosis named above listed first", "taxonomy": "with the taxonomy named above",
                      "referrer": "with the referring or ordering provider named above"}[chg["supply"]]
-            ask = f"Requested action: reprocess CPT {code} {named} and pay the allowed amount of {money(f.get('expected_cents'))}."
+            ask = f"Requested action: reprocess CPT {code} {named} and pay {_allowed(f)}."
             attachments += encl
         elif chg.get("add") == "24":
             # a post-op visit billed with no modifier (stakes.postop_of): 24, and only for a problem unrelated to that surgery
@@ -835,7 +914,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                    + (":" + note if note else ": [describe the unrelated problem evaluated and managed]."))
             body = "\n".join([said, "", why, "", "Modifier 24, an unrelated evaluation during a postoperative period, applies to it and "
                               "was left off the claim.", "", f"We ask that CPT {code} be reprocessed with modifier 24 and paid."])
-            ask = f"Requested action: reprocess CPT {code} with modifier 24 and pay the allowed amount of {money(f.get('expected_cents'))}."
+            ask = f"Requested action: reprocess CPT {code} with modifier 24 and pay {_allowed(f)}."
             attachments += ["Complete progress note for the date of service, signed"]
         elif chg.get("add") == "25" and not chg.get("replaces"):
             # a visit billed with no modifier beside a same-day procedure: 25, left off the claim
@@ -845,7 +924,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                                                                                       "evaluated and managed]."))
             body = "\n".join([said, "", why, "", "Modifier 25 says so, and it was left off the claim.", "",
                               f"We ask that CPT {code} be reprocessed with modifier 25 and paid."])
-            ask = f"Requested action: reprocess CPT {code} with modifier 25 and pay the allowed amount of {money(f.get('expected_cents'))}."
+            ask = f"Requested action: reprocess CPT {code} with modifier 25 and pay {_allowed(f)}."
             attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
         elif chg["add"] == "79":
             why = (f"CPT {code} was unrelated to the earlier surgery whose global period the date of service falls in, as the attached "
@@ -854,7 +933,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             body = "\n".join([said, "", why, "", f"CPT {chg['twin']}-79 on the same claim, for the same date of service, says the same, and "
                               f"the plan paid it. Modifier 79 was left off CPT {code}.", "",
                               f"We ask that CPT {code} be reprocessed with modifier 79 and paid."])
-            ask = f"Requested action: reprocess CPT {code} with modifier 79 and pay the allowed amount of {money(f.get('expected_cents'))}."
+            ask = f"Requested action: reprocess CPT {code} with modifier 79 and pay {_allowed(f)}."
             attachments += ["Operative note for the date of service, signed"]
         else:
             same_day = ", ".join(chg.get("same") or []) or "the same-day procedure"
@@ -864,21 +943,19 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             body = "\n".join([said, "", why, "", "Those procedures have a 0- or 10-day global period, so the visit takes modifier 25. "
                               "Modifier 57, which the claim carried, applies to the decision for a major surgery only.", "",
                               f"We ask that CPT {code} be reprocessed with modifier 25 in place of 57 and paid."])
-            ask = (f"Requested action: reprocess CPT {code} with modifier 25 in place of 57 and pay the allowed amount of "
-                   f"{money(f.get('expected_cents'))}.")
+            ask = f"Requested action: reprocess CPT {code} with modifier 25 in place of 57 and pay {_allowed(f)}."
             attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
-    elif late_dispute(f) or as_billed(f):
+    elif late_dispute(f) or as_billed(f) or sig == "DENIED_MISSING_MODIFIER" and _marks(f):
         # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
         # (states' open_late or a person's Started, late window 'appeal': late_dispute), or a modifier denial the payer paid as billed on its other lines
-        # (states.paid_as_billed): a dispute of the answer as billed, never the corrected claim
+        # (states.paid_as_billed), or one refused for a missing modifier with one on it, sent again as it was: a dispute of the answer as billed
         pab = as_billed(f)
         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
         billed = f"{code}-{mods}" if code and mods else code
-        subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
+        subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {_why(f)})".replace(" )", ")")
         body = "\n".join([
-            f"{'CPT ' + billed if billed else 'The claim'} on the date of service above was denied with reason code {f.get('carc')}: "
-            f"{CARC.get(f.get('carc') or '', '')}" + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}"
-                                                       if f.get("rarc") else "") + ".",
+            f"{'CPT ' + billed if billed else 'The claim'} on the date of service above was denied with {_said(f)}."
+            + (f" The line went out with modifier {' and '.join(_marks(f))}, as the copy of the claim shows." if sig == "DENIED_MISSING_MODIFIER" and _marks(f) else ""),
             "",
             ("The claim was billed correctly, as the attached record documents:\n\n" + "\n".join("  " + p for p in clinical)) if clinical else
             "The claim was billed correctly, as the attached record documents: [describe what the note shows that supports the code and "
@@ -890,8 +967,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "",
             "We ask that the line be reprocessed as billed and paid.",
         ])
-        ask = (f"Requested action: reprocess {'CPT ' + billed if billed else 'the claim'} as billed and pay the allowed amount of "
-               f"{money(f.get('expected_cents'))}.")
+        ask = f"Requested action: reprocess {'CPT ' + billed if billed else 'the claim'} as billed and pay {_allowed(f)}."
         attachments += ["Complete progress or procedure note for the date of service, signed"]
     elif sig == "CODE_CHANGED":
         subject = f"Request for reconsideration: procedure code changed by the payer from {orig} to {code}"
@@ -911,7 +987,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         mod = {"EM_BUNDLED_MOD25": "25", "EM_BUNDLED_MOD24": "24", "EM_BUNDLED_NO_MODIFIER": ""}.get(sig, "57")
         marks = [m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip()]
         visit = f"{code}-{','.join(marks)}" if marks else f"{code}-{mod}" if mod else code      # (every modifier it was billed with)
-        same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
+        same_day = _same_day(f)
         subject = f"Request for reconsideration: evaluation and management service {visit} denied as included in a procedure ({f.get('carc')})"
         around = followup.visit_letter(f)       # the patient's surgeries on other bills, and the modifier each asks for
         if mod == "57" and followup.visit_of(f).get("major"):
@@ -941,24 +1017,26 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             (f"The office visit {visit} on the date of service above was denied for its modifier, " if str(f.get("carc")) in ("4", "16") else
              f"The office visit {visit} on the date of service above was denied as part of {surgery_package.surgery_words(f)}, "
              if surgery_package.asks(f) else
-             f"The office visit {visit} on the date of service above was denied as included in another service on the same day ({same_day or 'see remittance'}), ")
-            + f"reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}.",
+             # (24 answers a surgery done before: "on the same day" only where the day has another service)
+             f"The office visit {visit} on the date of service above was denied as included in another service"
+             + (f" on the same day{f' ({same_day})' if same_day else ''}, " if same_day or argued != ["24"] else ", "))
+            + f"{_said(f)}.",
             "",
             rationale,
             *([around] if around else []),
             "",
             "The attached documentation supports a separately payable service. We ask that the line be reprocessed and paid.",
         ])
-        ask = f"Requested action: reprocess line {visit}{surgery_package.how(f)} and pay the allowed amount of {money(f.get('expected_cents'))}."
-        attachments += ["Complete progress note for the date of service showing the separate E/M work", "Procedure note for the same-day procedure"]
+        ask = f"Requested action: reprocess line {visit}{surgery_package.how(f)} and pay {_allowed(f)}."
+        papers = {"25": "Procedure note for the same-day procedure", "57": "Operative note of the surgery decided on", "24": "Operative note of the earlier surgery"}
+        attachments += ["Complete progress note for the date of service showing the separate E/M work",
+                        *([papers[m] for m in ("25", "57", "24") if m in argued] or [papers["25"]])]
     elif sig == "PROCEDURE_BUNDLED" and (f.get("evidence") or {}).get("strap_with"):
         # a strap denied CO-96 with N180 beside a surgery the plan paid that day (detect.strap_with): the plan's coding rule
         surgery = f["evidence"]["strap_with"]
-        subject = f"Request for reconsideration: {code} denied beside {surgery} ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})"
+        subject = f"Request for reconsideration: {code} denied beside {surgery} ({f.get('carc')} {_why(f)})"
         body = "\n".join([
-            f"CPT {code} on the date of service above was denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
-            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "")
-            + f", beside CPT {surgery} on the same claim, which the plan paid.",
+            f"CPT {code} on the date of service above, beside CPT {surgery} on the same claim, which the plan paid, was denied with {_said(f)}.",
             "",
             "The denial applies the plan's coding rule for a strap applied with a surgery, not a benefit the plan excludes. The strapping "
             f"was a service separate from {surgery}, as the attached operative note documents: "
@@ -966,7 +1044,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "",
             "We ask that the line be reprocessed and paid.",
         ])
-        ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        ask = f"Requested action: reprocess CPT {code} and pay {_allowed(f)}."
         attachments += ["Operative note for the date of service"]
     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
         # CO-97 with N525, or with M144 after an earlier surgery on file (global_period_remarks): the payer put the line inside
@@ -1019,30 +1097,30 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             mod = f"{rule79} applies to it and was left off the claim."
             want, act = f"We ask that CPT {code} be reprocessed with modifier 79 and paid.", f"reprocess CPT {code} with modifier 79"
         body = "\n".join([
-            f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with reason code {f.get('carc')}: "
-            f"{CARC.get(f.get('carc') or '', '')}"
-            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".",
+            f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with {_said(f)}.",
             "", where, "", why, "", mod, "", want,
         ])
-        ask = f"Requested action: {act} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        ask = f"Requested action: {act} and pay {_allowed(f)}."
         attachments += ["Operative note for the date of service, signed"]
     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
-        same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
+        same_day = _same_day(f)
         subject = f"Request for reconsideration: {code} denied as included in another service ({f.get('carc')})"
         body = "\n".join([
-            f"CPT {code} on the date of service above was denied as included in another service ({same_day or 'see remittance'}), reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}.",
+            f"CPT {code} on the date of service above was denied as included in another service{f' ({same_day})' if same_day else ''}, {_said(f)}.",
             "",
             ("This code is an add-on code reported in addition to its primary procedure; add-on codes are not subject to multiple procedure reduction and are payable with the primary service (CPT Appendix D; CMS MPFS status indicator). " if sig == "ADDON_BUNDLED" else
-             "There is no National Correct Coding Initiative procedure-to-procedure edit that bundles this service into the other services on this claim, or the edit allows a modifier and the services were distinct (separate lesion, separate site, or separate session) as documented. Mohs micrographic surgery stages (17311 to 17315) and reconstructive repairs or flaps performed by the same surgeon are separately reportable under CPT and NCCI guidance. "),
+             "There is no National Correct Coding Initiative procedure-to-procedure edit that bundles this service into the other services on this claim, or the edit allows a modifier and the services were distinct (separate lesion, separate site, or separate session) as documented. "
+             + ("Mohs micrographic surgery stages (17311 to 17315) and reconstructive repairs or flaps performed by the same surgeon are separately reportable under CPT and NCCI guidance. "
+                if re.search(r"\b1731[1-5]\b", f"{code} {same_day}") else "")),
             ("The procedure note, attached, documents the following:\n\n" + "\n".join("  " + p for p in clinical)) if clinical else
             "[Describe the lesion(s), site(s), stage(s) and the distinct work performed.]",
             "",
             "We ask that the line be reprocessed and paid.",
         ])
-        ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        ask = f"Requested action: reprocess CPT {code} and pay {_allowed(f)}."
         attachments += ["Operative or procedure note(s) for the date of service", "Pathology report(s) if applicable", "NCCI PTP edit table excerpt for the code pair (showing no edit, or modifier indicator 1)"]
     elif sig in ("DENIED_MEDICAL_NECESSITY", "DENIED_LEVEL_OF_SERVICE", "DENIED_FREQUENCY", "DENIED_AUTH", "DENIED_PROVIDER", "DENIED_ENROLLMENT", "DENIED_NONCOVERED", "DENIED_OTHER", "CLAIM_DENIED_UNPAID", "DENIED_DUPLICATE_UNPAID", "DENIED_TIMELY_FILING", "DENIED_MISSING_PRIMARY"):
-        subject = f"Request for reconsideration of denial: {code or 'claim'} ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})"
+        subject = f"Request for reconsideration of denial: {code or 'claim'} ({f.get('carc')} {_why(f)})"
         reasons = {
             "DENIED_MEDICAL_NECESSITY": "The service was medically necessary and is covered under the applicable coverage policy. The attached records document the diagnosis, the indication, the treatment plan and the clinical findings that support the service: [summarize].",
             "DENIED_LEVEL_OF_SERVICE": "The plan states that the information submitted does not support the service as billed. The attached records document the lesion, the site, the indication and each stage or component of the procedure performed: [summarize].",
@@ -1069,14 +1147,13 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             reasons[sig] = twin_lines.letter(f)
         reason = policy or reasons.get(sig, reasons["DENIED_OTHER"])
         body = "\n".join([
-            f"The service(s) on the date of service above were denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
-            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".",
+            f"{answer_letters.services(d)} on the date of service above {'were' if answer_letters.several(d) else 'was'} denied with {_said(f)}.",
             "",
             _with_records(reason, clinical) if clinical and (sig in RECORD_REASONS or policy) else reason,
             "",
             "We ask that the claim be reprocessed and paid.",
         ])
-        ask = f"Requested action: reprocess and pay the expected allowed amount of {money(f.get('expected_cents'))}."
+        ask = f"Requested action: reprocess and pay {_allowed(f, 'expected allowed amount')}."
         attachments += ["Complete medical record for the date of service", "Any applicable coverage policy or LCD with the relevant criteria highlighted"]
         if sig == "DENIED_AUTH":
             attachments.append("Authorization confirmation or portal screenshot, if any")
@@ -1109,12 +1186,16 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                 why += "An add-on code is priced in full beside its primary procedure, not reduced as a later procedure. "
         else:
             why = "No multiple-procedure reduction, modifier, or other adjustment reason reported on the remittance explains the lower allowed amount. "
+        # a later procedure of the day is due its share of the usual amount, and the letter called that share the usual amount
+        share = float(ev.get("policy_pct") or 0) if sig == "MPPR_EXCESS" and ev.get("rank") is not None else 0
+        full = int(round(int(f.get("expected_cents") or 0) / share)) if 0 < share < 1 else 0
         named = plan_price.why_short(ev, money, str, letter=True)
+        order = None if units or named else answer_letters.day_order(d, kinds)
         why = f"{named} " + (why if ev.get("facility_price") and sig == "MPPR_EXCESS" else "") if named else why
         allowed_at = f"CPT {code} on the date of service above was allowed at {money(f.get('allowed_cents'))}."
         # (a price the plan itself pays, read on its own payments, is never called its usual amount: plan_price.lower)
-        own = isinstance(ev.get("plan_price_cents"), int)
-        amount = "the plan's own price" if own else "the plan's usual amount"
+        priced = isinstance(ev.get("plan_price_cents"), int)
+        amount = "the plan's own price" if priced else "the plan's usual amount"
         if units:
             n, k, limit = units["billed"], units["allowed"], units.get("limit")
             allowed_at = (f"CPT {code} on the date of service above was billed for {n} units and allowed at {money(f.get('allowed_cents'))}"
@@ -1122,22 +1203,26 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                              f", {amount} for {k} unit{'' if k == 1 else 's'}." if k is not None else ".")
                           + (f" Another payment covered part of the rest: {money(units['rest'])} is still due." if units["rest"] else ""))
         body = "\n".join([
-            f"{allowed_at} " + ("The plan's own price for this code, as its other payments show, is " if own else
+            f"{allowed_at} As a later procedure of the day the line is due {'half' if share == 0.5 else f'{share:.0%}'} of the plan's usual {money(full)} for this "
+            f"code, {usual_words(ev)}: {money(f.get('expected_cents'))}." if full else
+            f"{allowed_at} " + ("The plan's own price for this code, as its other payments show, is " if priced else
                                 "The plan's usual allowed amount for this code and provider type is ")
             + (f"{money(units['price'])} a unit, " if units else "")
             + f"{money(f.get('expected_cents'))}"
             + (f" for the {limit} units the plan allows in a day" if units and limit else f" for the {units['billed']} units" if units else "")
-            + ("." if own else f" ({ev.get('basis', '')})."),
+            + ("." if priced else f", {usual_words(ev)}."),
             "",
-            why,
+            order[0] if order else why,
+            *([] if order else [
             f"Please allow {'those units' if limit else 'every unit billed'} at that amount{'' if kinds else ' and pay the difference'}"
             + ("." if limit else ", or send the plan's written limit on units for this code.")
             if units and units["allowed"] is not None else
             ("Please reconcile the allowed amount to the fee schedule in effect on the date of service and reprocess the line at that amount, "
              "or provide the fee schedule amount and the basis for the reduction." if kinds else
              "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction."),
+            ]),
         ])
-        ask = f"Requested action: pay the difference of {money(f.get('shortfall_cents'))}."
+        ask = order[1] if order else f"Requested action: pay the difference of {money(f.get('shortfall_cents'))}."
         if kinds:
             body += (f"\n\nThe whole allowed amount was applied to the member's {kinds}. Please recalculate the member's cost share and "
                      "the plan's payment on the corrected allowed amount.")
@@ -1157,7 +1242,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             f"payment as recovery of an alleged overpayment (provider-level adjustment {ev0.get('reason_code') or 'WO'}, reference {ref}).",
             "",
             f"That leaves {money(ev0.get('left_cents'))} allowed for the service{_taken_besides(ev0)}. The plan's usual allowed amount for this code and provider type is "
-            f"{money(ev0.get('usual_cents'))} ({ev0.get('basis', '')}), so {asked} is missing."
+            f"{money(ev0.get('usual_cents'))}, {usual_words(ev0)}, so {asked} is missing."
             + (" The reference names the claim and not the service: please tell us which service was reduced." if ev0.get("claim_services") else ""),
             "",
             "We have no record of a written notice that identifies the covered person, the date of service, the claim reference and the basis for the "
@@ -1203,8 +1288,9 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         body = "[State the basis for reconsideration.]"
         ask = f"Requested action: reprocess and pay {money(f.get('shortfall_cents'))}."
 
-    # correctable errors come with instructions instead of an appeal, while the payer still takes a correction
-    if f.get("actionable") == "correct_and_resubmit" and not late_dispute(f):
+    # correctable errors come with instructions instead of an appeal, while the payer still takes a correction. Not where the letter is the answer to
+    # what the payer asked for (its page says that no corrected claim goes: the record, the other insurer's answer), as 17 packets said beside it
+    if f.get("actionable") == "correct_and_resubmit" and not late_dispute(f) and not own:
         fixes = {
             "EM_BUNDLED_NO_MODIFIER": f"Append modifier 25 to {code} (if the E/M was significant and separately identifiable from the same-day procedure) and submit a corrected claim (frequency code 7, original payer claim number in the reference field).",
             "EM_BUNDLED_MOD57_MINOR": f"Replace modifier 57 with modifier 25 on {code}: the same-day procedure has a 0- or 10-day global period, so modifier 57 does not apply. Submit a corrected claim (frequency code 7).",
@@ -1288,8 +1374,14 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
 
         if waits:
             corrected_claim = f"{corrected_claim} {waits}"
+        if answer_steps.sent_with_it_before(f, d.get("fx")):
+            # (the claim that carried the modifier is the argument; another correction is right only where the note asks for one: the page's order)
+            corrected_claim = f"Only where the note calls for another modifier: {answer_steps._low(corrected_claim)}"
+    more, papers = answer_letters.beside(d, body)
+    # (the facts the item's page reads could not be read just now: a letter that may say less than the page never goes out by itself)
+    body, attachments = "\n\n".join([*([UNREAD] if d.get("facts_failed") else []), body, *more]), attachments + papers
     subject = _medicare_subject(f, subject)
-    letter = _header(d, subject, show_phi) + body + _closing(d, ask)
+    letter = _header(d, subject, show_phi, own) + body + _closing(d, ask, own)
     rule = appeal_rule(f.get("payer_group"), f.get("payer_kind"), f.get("plan"))
     from .states import longer_worked
     longer = longer_worked(f) or {}         # past the item's own window: the day and the name of the one it goes under
@@ -1305,7 +1397,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     attachments += [a for a in rarely_paid.enclosures(f, d.get("lines"), rules_at_hand) if a not in attachments]
     return {
         "finding_id": f.get("finding_id"), "signal": sig, "subject": subject, "letter": letter,
-        "deadline_basis": longer.get("name") or f.get("deadline_basis") or rule["label"], "process": _process(f),
+        "deadline_basis": longer.get("name") or f.get("deadline_basis") or rule["label"], "process": _process(f, own),
         "corrected_claim_instructions": corrected_claim,
         "attachments": attachments, "checklist": checklist,
         "evidence": _evidence_block(d),

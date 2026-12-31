@@ -36,7 +36,7 @@ from typing import Any
 
 from . import part_cut
 from .appeals import DOWNCODE_LETTER_SIGNALS, HELD_WORDS, PRACTICE, build_packet, global_modifier, global_period_remarks, money
-from .codes import EM_CODES
+from .codes import CARC, EM_CODES
 
 MODEL = os.environ.get("REMITWATCH_NOTE_MODEL", "claude-opus-5-5")
 MAX_NOTE_CHARS = 60000
@@ -282,8 +282,10 @@ SCHEMA = {
 
 
 def dispute_context(detail: dict) -> dict:
-    """The non-identifying facts of the dispute that the reviewer needs."""
-    f = detail["finding"]
+    """The non-identifying facts of the dispute that the reviewer needs. Where the page works a newer answer of the payer than the item's own, the note
+    has to meet that one, as its letter does (answer_letters.facts)."""
+    newest = detail.get("answer")
+    f = newest or detail["finding"]
     ev = f.get("evidence") or {}
     code = f.get("procedure_code")
     billed = f.get("billed_code") or f.get("original_procedure_code") or ev.get("billed_code") or ev.get("charge_implies") or code
@@ -336,7 +338,8 @@ def dispute_context(detail: dict) -> dict:
                  f"{', '.join(ev.get('same_day_codes') or []) or 'on the claim'}.")
         mode = "modifier_25"
     else:
-        issue = f"The payer denied or reduced {code or 'the claim'}: {f.get('title')}."
+        issue = (f"The payer's newest answer denies {code or 'the claim'}." if newest else
+                 f"The payer denied or reduced {code or 'the claim'}: {f.get('title')}.")
         mode = "em_level" if code in EM_CODES else "procedure"
     lines = []
     for ln in (detail.get("lines") or [])[:20]:
@@ -347,7 +350,7 @@ def dispute_context(detail: dict) -> dict:
     from . import rarely_paid
     rules = rarely_paid.review_input(f, detail.get("lines"), detail.get("payer_rules") if isinstance(detail.get("payer_rules"), list) else None)
     return {"mode": mode, "issue": issue, "billed_code": billed, "paid_code": code, "payer": f.get("payer_group") or f.get("payer_name"),
-            "payer_reason": " ".join(x for x in [f.get("carc"), f.get("carc_text"), f.get("rarc"), f.get("rarc_text")] if x),
+            "payer_reason": " ".join(x for x in [f.get("carc"), f.get("carc_text") or CARC.get(str(f.get("carc") or "")), f.get("rarc"), f.get("rarc_text")] if x),
             "claim_lines": lines, "payer_rules": rules}
 
 

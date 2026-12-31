@@ -1011,7 +1011,7 @@ def test_the_letter_asks_for_the_units_left_out(w):
     w.run(today=TODAY)
     said = letter(w.one(SHORT))
     for words in ("CPT 17003 on the date of service above was billed for 12 units and allowed at $50.00, the plan's usual amount for 10 units.",
-                  "is $5.00 a unit, $60.00 for the 12 units (Anthem / BCBS usual 2026 rate for 17003",
+                  "is $5.00 a unit, $60.00 for the 12 units, as ", " of its other payments to this practice in 2026 show.",
                   "Please allow every unit billed at that amount and pay the difference, or send the plan's written limit on units for this code.",
                   "Requested action: pay the difference of $10.00."):
         assert words in said, (words, said)
@@ -1035,7 +1035,7 @@ def test_the_letter_for_an_amount_that_is_no_number_of_units(w):
     w.run(today=TODAY)
     said = letter(w.one(SHORT))
     for words in ("was billed for 4 units and allowed at $12.00. The plan's usual allowed amount for this code and provider type is $5.00 a unit, "
-                  "$20.00 for the 4 units (", "No multiple-procedure reduction, modifier, or other adjustment reason",
+                  "$20.00 for the 4 units, as ", "No multiple-procedure reduction, modifier, or other adjustment reason",
                   "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference"):
         assert words in said, (words, said)
 

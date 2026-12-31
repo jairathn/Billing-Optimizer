@@ -295,6 +295,9 @@ def keep(det: Any) -> int:
 NEAR_DAYS, COURSE_DAYS = 30, 90         # a payment this near was for the same course; a refusal this near goes in the same letter
 LIGHT = re.compile(r"^(9691[0-3]|9692[0-2]|9656[78])$")
 ONE_TOO_MANY = frozenset({"151", "119", "222"})
+# the most sessions of one course a page counts and its letter lists. It was twelve beside the item's own, and 44 of 108 pages said 13 where the
+# remittances held 14 to 17 (the reading of the letters, 31 Dec 2026): a course of radiation runs to 25 or 30 days
+COURSE_LINES = 60
 
 
 def course(code: Any) -> str | None:
@@ -316,9 +319,11 @@ def _wants_days(f: dict) -> bool:
 
 
 def gather_days(conn: Any, items: list[dict]) -> dict[str, dict]:
-    """{finding id: {'paid': [[day, modifiers, paid on]], 'refused': [[day, code]], 'kx': [[day, code]]}}: what the payer that
-    refused the line did with the same code on the same patient's other days (paid, nearest first), the other lines of the course
-    it refused for the same reason and has not paid since, and those that went out with KX."""
+    """{finding id: {'paid': [[day, modifiers, paid on]], 'refused': [[day, code]], 'lines': [line key], 'kx': [[day, code]]}}: what
+    the payer that refused the line did with the same code on the same patient's other days (paid, nearest first), the other lines
+    of the course it refused for the same reason and has not paid since (each with its newest refused line, which the letter names),
+    and those that went out with KX. A code the owner set aside (actions.owner_codes) is no line to ask for."""
+    from .actions import owner_codes
     from .settled import same_company
     todo = [f for f in items if f.get("claim_key") and _wants_days(f)]
     if not todo or not all(S._table(conn, t) for t in ("claims", "lines", "transactions", "adjustments")) or not (
@@ -345,7 +350,7 @@ def gather_days(conn: Any, items: list[dict]) -> dict[str, dict]:
     for lk, carc in conn.execute("SELECT a.line_key, a.reason_code FROM temp.od_lk z JOIN adjustments a ON a.line_key = z.k").fetchall():
         why.setdefault(lk, set()).add(str(carc or ""))
     S._drop(conn, "od_lk")
-    out = {}
+    out, aside = {}, owner_codes(conn)
     for f in todo:
         code, svc, carc, of = A._code(f), str(f["service_date"])[:10], A._carc(f), course(A._code(f))
         paid, refused, kx = [], [], []
@@ -357,14 +362,20 @@ def gather_days(conn: Any, items: list[dict]) -> dict[str, dict]:
             last = max(xs, key=lambda x: (x[0], x[1]))
             if c == code and far <= NEAR_DAYS and sum(x[5] for x in xs) > 0:
                 paid.append((far, [d, sorted(mods), max(x[0] for x in xs if x[5] > 0)]))
-            if of and course(c) == of and last[1] and sum(x[5] for x in xs) <= 0 and last[6] <= 0 and carc in why.get(last[2], ()):
-                refused.append([d, c])
+            if of and course(c) == of and c not in aside and last[1] and sum(x[5] for x in xs) <= 0 and last[6] <= 0 and carc in why.get(last[2], ()):
+                refused.append((d, c, last[2]))
             if of == "radiation" and course(c) == of and "KX" in mods:
                 kx.append((far, [d, c]))
-        got = {"paid": [x for _n, x in sorted(paid)[:3]], "refused": sorted(refused)[:12], "kx": [x for _n, x in sorted(kx)[:2]]}
+        got = {"paid": [x for _n, x in sorted(paid)[:3]], **course_lines(refused), "kx": [x for _n, x in sorted(kx)[:2]]}
         if any(got.values()):
             out[f["finding_id"]] = got
     return out
+
+
+def course_lines(refused: list[tuple]) -> dict:
+    """The refused sessions of a course as a run keeps them: 'refused' ([[day, code]], in order) and beside it 'lines', the line key of each."""
+    rows = sorted(refused)[:COURSE_LINES]
+    return {"refused": [[d, c] for d, c, _k in rows], "lines": [k for _d, _c, k in rows]}
 
 
 def days(conn: Any, f: dict, fx: dict | None) -> dict:
@@ -469,6 +480,13 @@ def _at(x: dict, f: dict) -> str:
     if x["here"]:
         return f"{x['code']} (on this bill)"
     return f"{x['code']} (on the day's other bill{', ' + x['bill'] if x.get('bill') else ''})"
+
+
+def for_payer(text: str) -> str:
+    """A page's words as a letter says them: which of the practice's bills holds a procedure is a note for the biller, and the payer knows the other
+    one as a claim (the reading of 31 Dec 2026)."""
+    text = text.replace(" (on this bill)", "")
+    return re.sub(r" \(on the day's other bill(?:, ([^)]*))?\)", lambda m: f" (on our claim {m.group(1)})" if m.group(1) else "", text)
 
 
 def _names(xs: list[dict], f: dict) -> str:
@@ -674,19 +692,24 @@ def letter(f: dict, clinical: list[str] | None, amount: str) -> dict | None:
     code, r = A._code(f), sorted(A.remarks(f) & (BUNDLE_REMARKS | {"N130"}))
     rule = {"24": "a surgery's payment does not cover care for another problem", "25": "NCCI Policy Manual, chapter I",
             "57": "CMS Claims Processing Manual, chapter 12, section 40.2"}
-    body = [f"The visit, CPT {code}, on the date of service above was denied as part of a procedure's payment (reason code {f.get('carc')}"
-            + (f", remark {' and '.join(r)}" if r else "") + "). It was not part of one:", ""]
+    said = f"reason code {f.get('carc')}" + (f", remark{'s' if len(r) > 1 else ''} {' and '.join(r)}" if r else "")
+    # (A1 or 96 with N130 names no reason but the plan's own rules: the plan did not say that it counted the visit in)
+    rules = A._carc(f) in RULES_CARCS and not A.remarks(f) & BUNDLE_REMARKS
+    body = [f"The visit, CPT {code}, on the date of service above was denied " + (
+        f"with {said}, which names no reason but the plan's own rules. If the plan counted the visit as part of a procedure's payment, it was not part of one:" if rules else
+        f"as part of a procedure's payment ({said}). It was not part of one:"), ""]
     for x in want:
-        body.append(f"  Modifier {x['mod']}, for {x['for']}: the note shows {x['shows']} ({rule[x['mod']]}).".replace(" (on this bill)", ""))
+        body.append(f"  Modifier {x['mod']}, for {x['for']}: the note shows {x['shows']} ({rule[x['mod']]}).")
     if lack and ar["mods"] is not None:
         body += ["", f"The claim went out with {_mods_said(ar['mods'])}; {_and(x['mod'] for x in lack)} {'was' if len(lack) == 1 else 'were'} left off."
                  + (" No surgery with a 90-day period was done that day or the next, so 57 is not the visit's modifier." if _wrong_57(ar, want) else "")]
     body += ["", "The attached note documents the following:" if clinical else "", *("  " + p for p in clinical or []),
              *([] if clinical else ["[For each modifier above, quote what the note of the visit records.]"]), "",
              f"We ask that CPT {code} be reprocessed with {_for_each(want)}{', in place of 57' if _wrong_57(ar, want) else ''}, and paid."]
-    return {"subject": f"Request for reconsideration: visit {code} denied as part of a procedure's payment ({f.get('carc')})",
-            "body": "\n".join(x for i, x in enumerate(body) if x or i and body[i - 1]),
-            "ask": f"Requested action: reprocess CPT {code} with modifiers {' and '.join(x['mod'] for x in want)} and pay the allowed amount of {amount}."
+    named = "" if rules else " as part of a procedure's payment"
+    return {"subject": f"Request for reconsideration: visit {code} denied{named} ({f.get('carc')})",
+            "body": for_payer("\n".join(x for i, x in enumerate(body) if x or i and body[i - 1])),
+            "ask": f"Requested action: reprocess CPT {code} with modifiers {' and '.join(x['mod'] for x in want)} and pay {amount}."
             .replace("modifiers " + want[0]["mod"] + " and pay", "modifier " + want[0]["mod"] + " and pay"),
             "attachments": ["Complete progress note for the date of service, signed", "Operative or procedure note for each procedure named"]}
 

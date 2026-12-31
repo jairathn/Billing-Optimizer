@@ -208,6 +208,7 @@ remitwatch/
   part_cut.py     a paid line with a part cut as "bundled" with another service: what the cut is worth, which service it was bundled with, the
                   modifier that was missing, and every word a biller reads about it
   answer_steps.py the step a payer's own answer asks for, in plain words (a coverage policy, the wrong payer, a claim Medicare returned, a document, a modifier, a payment taken back), with its own last day; story.py, appeals.py, the states' reasons and the stored titles read it
+  answer_letters.py the letter that goes with that step: one for every session of a course, the record a remark asks for, a payment taken back, from the facts the item's page reads;
   surgery_days.py the surgeries around a visit or a procedure refused as part of a surgery's payment (the same day on this bill or another, or an earlier one whose follow-up period the day falls in), which modifiers they call for (24, 25, 57, 79, 58) and which the claim did not carry
   ema_only.py     a refusal only EMA holds (no remittance on file): the reason and remarks EMA and the weekly exports have for it, and the step a remittance's refusal for that reason takes
   patient_days.py  what else was done for a patient around a service a payer refused: every procedure on every bill on file, answered

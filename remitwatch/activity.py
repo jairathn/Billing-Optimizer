@@ -307,6 +307,52 @@ def identify_people(conn: sqlite3.Connection) -> tuple[dict[str, dict], set[str]
     return people, groups
 
 
+def clinician_sent(conn: sqlite3.Connection, f: dict, ctx: dict | None = None) -> dict | None:
+    """Whom the practice's own claim names for an item's service, where the payer's remittance names nobody or gives the practice's own number
+    (Kentucky Medicaid's always do): {'npi', 'name'}; both empty where the claim names nobody either, so that the practice's number is never
+    written as a clinician's. None where the remittance names a person, or the same number. On 31 Dec 2026 266 of the billers' rows and 31 of the
+    owner's had no clinician or the wrong one. ctx: a dict that lives as long as the caller's work, to look the people up once."""
+    held, pcn = str(f.get("rendering_provider_npi") or "").strip(), f.get("patient_control_number")
+    # (a remittance that gives an organization's name names no clinician, on the dashboard's copy too, which holds no claim files)
+    org = is_org(str(f.get("rendering_provider_name") or ""))
+    nobody = {"npi": "", "name": ""}
+    have = {t: {r[1] for r in conn.execute(f"PRAGMA table_info({t})")} for t in ("claims_837", "lines_837", "claims", "providers")}
+    if not pcn or not {"rendering_npi", "patient_control_number"} <= have["claims_837"]:
+        return nobody if org else None
+    line = "rendering_npi" in have["lines_837"]
+    # (the claim's latest send, a replacement before an original and never a void; the line's own clinician before the claim's: as detection
+    # reads it, Detector.clinicians_sent)
+    got = conn.execute(f"""SELECT {'COALESCE(l.rendering_npi, c.rendering_npi)' if line else 'c.rendering_npi'} FROM claims_837 c
+                           {'LEFT JOIN lines_837 l ON l.claim_837_key = c.claim_837_key AND l.procedure_code = ? AND l.service_date = ? AND l.rendering_npi IS NOT NULL'
+                            if line else ''}
+                           WHERE c.patient_control_number = ? AND TRIM(COALESCE(c.frequency_code, '')) <> '8'
+                           ORDER BY TRIM(COALESCE(c.frequency_code, '')) = '7' DESC, c.bht_created DESC, c.claim_837_key DESC LIMIT 1""",
+                       (*((f.get("procedure_code"), str(f.get("service_date") or "")[:10]) if line else ()), pcn)).fetchone()
+    npi = str((got or [None])[0] or "").strip()
+    if npi == held and not org or not npi and not held and not org:
+        return None
+    if ctx is None or "people" not in ctx:
+        found = identify_people(conn) if "rendering_provider_npi" in have["claims"] else ({}, set())
+        if ctx is not None:
+            ctx["people"] = found
+    people, groups = found if ctx is None else ctx["people"]
+    if held and held not in groups and not org:
+        return None                 # the remittance names a person: the payer's own record of who did it stands
+    if not npi or npi in groups:
+        return nobody if held or org else None
+    name = str((people.get(npi) or {}).get("name") or "")
+    if (not name or name.startswith("NPI ")) and "name" in have["providers"]:
+        r = conn.execute("SELECT name FROM providers WHERE npi = ?", (npi,)).fetchone()
+        name = str((r or [None])[0] or "")
+    return {"npi": npi, "name": "" if name.startswith("NPI ") else name}
+
+
+def with_clinician(conn: sqlite3.Connection, f: dict, ctx: dict | None = None) -> dict:
+    """The item with the clinician of the claim as sent, where its remittance names nobody or the practice (clinician_sent)."""
+    who = clinician_sent(conn, f, ctx)
+    return dict(f, rendering_provider_npi=who["npi"] or None, rendering_provider_name=who["name"] or None) if who else f
+
+
 def match_person(people: dict[str, dict], words: tuple[str, ...], initials: tuple[str, ...] = ()) -> str | None:
     """The one person a written name can only mean, or None. A surname alone is accepted; a surname next to a different
     first name is not."""
