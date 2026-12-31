@@ -37,6 +37,12 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
 **Start here.** Rules 2.28 are on main (9159674a; /api/health says which commit the server runs). The block below ("rules 2.27") still says where the billers' list stands and what comes next, in that order:
 2.28 changed no row of it. **The billers have not started, and must not until newer reports are read.**
 
+**The rules are frozen at 2.28.** The owner, 31 Dec: "the principle is the site should be self sufficient. If it changes every time you run on it, doesn't that kind of defeat the purpose?" The rules had
+changed nine times since Monday on the same files. So no rule changes until the staff's new files have gone through 2.28 as it is: they are the first files these rules have never seen, and that run is
+the test. Check its answers by hand against the raw remittances (every new or changed row, and a random sample of at least 59 refused or short-paid services that are on no list), fix nothing meanwhile, and
+give the owner two figures: the share of the list that is right and the share of the recoverable money it found. The goal is 95 and 95. Small mistakes already known stay in and count against it. A mistake
+that would waste the billers' time or lose money is told to the owner, never changed quietly. If the test fails, fix, and test again on other new files, never on the same ones.
+
 **Rules 2.28: what they changed.** Only the owner's question on a drug billed at a token charge, a cent a unit or a dollar for the line (`remitwatch/token_drug.py`).
 - **A dose is measured by the paid doses of its own quarter.** It was the middle of every paid dose since 2024, so the price named to bill was about a tenth too high, and it had already gone into an email to
   the staff before it was corrected. Medicare sets a drug's price anew each quarter, and the practice's own price follows.
