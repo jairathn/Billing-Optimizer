@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 31 Dec 2026, 11:30 UTC (the "Now" block: rules 2.27 are live; the staff's files are awaited).
+Last updated: 31 Dec 2026, 15:55 UTC (the "Now" block: rules 2.28 are live; the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,9 +32,25 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (31 Dec 2026, 11:30 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.27 live, the staff's files awaited
+### Now (31 Dec 2026, 15:55 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.28 live, the staff's files awaited
 
-**Start here.** Rules 2.27 are on main (b2cd0529; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
+**Start here.** Rules 2.28 are on main (9159674a; /api/health says which commit the server runs). The block below ("rules 2.27") still says where the billers' list stands and what comes next, in that order:
+2.28 changed no row of it. **The billers have not started, and must not until newer reports are read.**
+
+**Rules 2.28: what they changed.** Only the owner's question on a drug billed at a token charge, a cent a unit or a dollar for the line (`remitwatch/token_drug.py`).
+- **A dose is measured by the paid doses of its own quarter.** It was the middle of every paid dose since 2024, so the price named to bill was about a tenth too high, and it had already gone into an email to
+  the staff before it was corrected. Medicare sets a drug's price anew each quarter, and the practice's own price follows.
+- **Two questions instead of one.** Patients who had the drug at its price within a year of the dose: a slip is likely, and the dollars count. Patients who did not: probably a drug the practice never
+  bought, so no dollars count until somebody says that it did. On the data on file one dose of fifteen is of the first kind.
+- **An amount nobody knows says so** (`story.next_step`): 32 open items, 23 of them the owner's, showed $0.00 in their panel and in Ask. A zero the step works out stays a zero.
+- The lessons. Before staff are told what to put on a claim, look up the practice's own price for that quarter. Money that hangs on "if the practice bought it" is no money. Before "always" or "never" is said
+  of a patient, join their claims by member number and by the keyed person, and read both code columns: one insurer names a drug by its package number in `procedure_code` and keeps the J-code in
+  `original_procedure_code`.
+- To compare two rehearsals, run both for the same day: a week's or a year's end moves items by itself.
+
+### Before (31 Dec 2026, 11:30 UTC): rules 2.27, and where the billers' list stands
+
+Rules 2.27 went to main as 4d17688f, with a small print fix as b2cd0529. **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
 Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every claim on the list has to
 be checked by hand. All 2,125 rows ($207,874.05) that these rules list on those files have been read on their own pages, and every pairing of a page's wording with a letter's or a card's (226 kinds of letter). It is one reader's word: no
 biller has checked it.
