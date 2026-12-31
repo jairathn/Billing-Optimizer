@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 31 Dec 2026, 06:15 UTC (the "Now" block: rules 2.26 are live; the staff's files are awaited).
+Last updated: 31 Dec 2026, 11:30 UTC (the "Now" block: rules 2.27 are live; the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,34 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (31 Dec 2026, 06:15 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.26 live, the staff's files awaited
+### Now (31 Dec 2026, 11:30 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.27 live, the staff's files awaited
+
+**Start here.** Rules 2.27 are on main (b2cd0529; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
+Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every claim on the list has to
+be checked by hand. All 2,125 rows ($207,874.05) that these rules list on those files have been read on their own pages, and every pairing of a page's wording with a letter's or a card's (226 kinds of letter). It is one reader's word: no
+biller has checked it.
+
+**The next steps, in this order.** (1) When the staff's files arrive in Dropbox (the block "rules 2.24 are live" says which), check first whether Production came by service date (only that shows work already
+done on older claims) and compare the two reports' days. Load them into a private copy, run, read every new or changed row with its letter and its card, and name a first small batch. (2) Leave out of that
+batch what only the visit note decides, claims nobody answered with no trace in EMA, and charges with no claim until a newer A/R is read. (3) What is known and left: the same insurer's second plan that
+never answered (63 services), Kentucky Medicaid's price of an add-on code, read a little low where only its answers as second payer show it, and a staff write-off beside another payer's money, sized at the
+whole claim.
+
+**Rules 2.27: what they changed.** "Every row read" had meant the rows' pages only. The letters the app writes from them had not been read, and about 365 of 935 did not say what their page says.
+- **A letter is written from its page's facts** (`answer_letters`, through the one door `api._with_payer_rules`): the course of treatment with every session, the payment taken back, the papers asked for, the
+  proof of filing, the units, the place, the drug nobody named. The words for a surgery's visits stay in `surgery_days`, the signals' own in `appeals`.
+- **What goes to a plan holds nothing of ours**: the page "Remittance evidence" went out with our own price workings and EMA's status on about half the letters (`appeals.own_payments`, `usual_words`).
+- **Its long lines wrap on paper** (`notes.render_pdf`, the second small release of the same morning): about 570 letters had a line that ran off the page. Look at a printed letter after any
+  change to one; no test had measured the paper.
+- **The clinician is the one of the claim as sent** (`activity.clinician_sent`) where the remittance names nobody or the practice. Kentucky Medicaid's always give the practice's number: it has paid only two of
+  the practice's clinicians and refuses the others over enrollment, so the 23 rows on the owner's list need six clinicians enrolled, not one fix for all (the block below had that wrong).
+- **A day's dearest surgery cut like a later one** (58 letters): the letter argues the day's order, as the page does (`answer_letters.day_order`, from `states.short_check`).
+- **A payment on another day is an argument only where the days are alike** (`story._a_day_like_it`): six pages, read and marked right before, said "with nothing different" where the days differed.
+- **The card that says where to send it follows the page's own step** (`answer_steps.asks_for`, `routes._as_the_page`): 325 cards changed.
+- The lesson: when something is called "read", name every part a biller sees or sends (list line, page, letter, evidence page, card), read what leaves the house first,
+  and look at the raw rows of both days before you believe a page that compares two.
+
+### Before that (31 Dec 2026, 06:15 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.26 live, the staff's files awaited
 
 **Start here.** Rules 2.26 are on main (71d245ff; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
 Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every claim on the list has to
