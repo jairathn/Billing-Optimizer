@@ -8,13 +8,14 @@ had no ground at all. Each kind of answer below is an invented item, told on the
 """
 from __future__ import annotations
 
+import io
 import json
 import re
 import sqlite3
 
 import pytest
 
-from remitwatch import answer_letters, answer_steps, appeals, fax, states, x12_837
+from remitwatch import answer_letters, answer_steps, appeals, fax, notes, states, x12_837
 from remitwatch.archive_rules import ANY_PAYER
 from tests import ema_fixtures as F
 from tests.test_guard_a import send_837
@@ -1235,6 +1236,13 @@ BACK = {"same_day": [{"code": "14040", "claim": F.claim_id(2), "setting": "facil
         "net_cents": 4700, "back_cents": 24500}
 
 
+def test_a_procedure_of_the_same_claim_is_not_said_to_be_on_another(store, tmp_path):
+    halved(store, ev={"same_day": [{"code": "13121", "claim": F.claim_id(1), "setting": "facility", "allowed_cents": 14200, "rate_cents": 28500, "share": 0.5, "due_cents": 14250}]})
+    text = letter(store, tmp_path)
+    assert "beside CPT 13121 (allowed at $142.00)" in text, text
+    never(text, "on our claim")
+
+
 def test_a_cheaper_procedure_paid_in_full_is_counted_against_what_is_owed(store, tmp_path):
     """The letter named two prices $292.00 apart and asked for $47.00, without a word on why."""
     halved(store, [("17311", 584.0, 292.0)], short=4700, ev=BACK, other_claim=[("14040", 490)])
@@ -1482,3 +1490,30 @@ def test_a_drug_goes_by_its_code_never_by_the_number_on_its_package(store, ledge
     action, text = step(store, ledger, tmp_path, host)[0], letter(store, tmp_path, host)
     assert "with 96372 and J2327 given or done the same day" in action and "00011122233" not in action, action
     assert "96372 and J2327, given or done the same day, are questions apart from the visit" in text and "00011122233" not in text, text
+
+
+# ---- on paper ----------------------------------------------------------------------------------------------------------------------------------------
+
+def printed(p: dict) -> list[str]:
+    """The words of each page of the PDF that goes to the plan."""
+    from pypdf import PdfReader
+    return [x.extract_text() for x in PdfReader(io.BytesIO(notes.render_pdf(p))).pages]
+
+
+def test_no_line_of_the_evidence_page_runs_off_the_paper(store, tmp_path):
+    """The lines were printed as they are: on 563 of 935 letters one ended at the paper's edge, in the middle of the reason or the price (31 Dec 2026)."""
+    halved(store, [("17311", 584.0, 292.0)], short=4700, ev=BACK, other_claim=[("14040", 490)])
+    p = packet(store, tmp_path)
+    assert max(len(x) for x in p["evidence"].split("\n")) > 123, p["evidence"]            # (more characters than the paper is wide)
+    page = next(x for x in printed(p) if x.startswith("Remittance evidence"))
+    block = page.split("Enclosures")[0].replace("Remittance evidence", "", 1)
+    assert max(len(x) for x in block.split("\n")) <= 97, block
+    assert block.split() == p["evidence"].split(), block                                   # (every word of it, in its order)
+
+
+def test_a_line_that_goes_on_is_set_in_below_its_start():
+    text = "HEAD\n         RARC M97: " + "not paid to the practitioner " * 6 + "\n  Payer: X   Payer ID: 1"
+    got = notes._wrap(text, 60, hang=4).split("\n")
+    assert got[0] == "HEAD" and got[1].startswith("         RARC M97: not") and got[-1] == "  Payer: X   Payer ID: 1", got
+    assert len(got) == 6 and all(x.startswith(" " * 13) and x[13] != " " and len(x) <= 60 for x in got[2:-1]), got
+    assert notes._wrap("  a note " + "word " * 30, 60).split("\n")[1].startswith("word"), "a visit note stays as it was"

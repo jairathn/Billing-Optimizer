@@ -683,7 +683,9 @@ def render_pdf(packet: dict, note_text: str | None = None, note_pdf: bytes | Non
         for line in facts:
             if line:
                 story.append(Paragraph(escape(line), body))
-    story += [PageBreak(), Paragraph("Remittance evidence", h), Preformatted(packet.get("evidence") or "", mono), Spacer(1, 10),
+    # (preformatted lines do not wrap by themselves: one longer than the paper is wide ended at its edge, in the middle of a reason or a price)
+    fits = int((doc.width - 12 - mono.leftIndent) / (0.6 * mono.fontSize))            # (Courier: a character is 0.6 of its size; 6 points of padding a side)
+    story += [PageBreak(), Paragraph("Remittance evidence", h), Preformatted(_wrap(packet.get("evidence") or "", fits, hang=4), mono), Spacer(1, 10),
               Paragraph("Enclosures", h)]
     for att in packet.get("attachments") or []:
         story.append(Paragraph("&bull; " + escape(att), small))
@@ -706,11 +708,13 @@ def render_pdf(packet: dict, note_text: str | None = None, note_pdf: bytes | Non
     return out
 
 
-def _wrap(text: str, width: int) -> str:
+def _wrap(text: str, width: int, hang: int = 0) -> str:
+    """Lines of at most `width` characters; with `hang`, what goes on is set in that much below the start of its line."""
     import textwrap
     lines: list[str] = []
     for ln in text.replace("\r", "").split("\n"):
-        lines += textwrap.wrap(ln, width, replace_whitespace=False) or [""]
+        rest = " " * (len(ln) - len(ln.lstrip()) + hang) if hang else ""
+        lines += textwrap.wrap(ln, width, replace_whitespace=False, subsequent_indent=rest) or [""]
     return "\n".join(lines[:1500])
 
 
