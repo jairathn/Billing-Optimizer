@@ -44,7 +44,7 @@ UNANSWERED = "unanswered_in_filing_limit"
 
 def lines(c, category: str | None = None) -> list[tuple]:
     """Every line of the audit's newest run (of one category): (its list, its key, its cents, the item that holds it)."""
-    return sorted((lst, x["key"], x["cents"], x["finding_id"]) for lst in ("gap", "listed", "held", "past_window")
+    return sorted((lst, x["key"], x["cents"], x["finding_id"]) for lst in ("gap", "listed", "held", "unseen", "past_window")
                   for x in gaps(c, lst=lst) if category in (None, x["category"]))
 
 
@@ -468,7 +468,7 @@ def test_the_audit_waits_for_a_line_left_out_as_the_lists_do(tmp_path, store, mo
     """The whole path. Blue Cross answered claim 440's visit and not its 17110: by its remittance of April 20, or by EMA's
     posting of March 31. While detection waits for the rest, the audit counts the $100 as not yet due. Once it is listed, the
     audit says listed. Where Blue Cross's remittances stop before the 60 days are over, the claim file's line is on no list, and
-    the audit names it as one the feeds cannot check yet."""
+    the audit names it as one nothing on file can judge yet."""
     s, lg = left_out._world(tmp_path, store, monkeypatch)
     left_out._rates(s, {"17110": (130, 100)})
     left_out._visit(s, lg, tmp_path, way, 440, reach=reach)
@@ -479,9 +479,10 @@ def test_the_audit_waits_for_a_line_left_out_as_the_lists_do(tmp_path, store, mo
     items = [f["finding_id"] for f in left_out._items(s, 440)]      # (never answered, or left unpaid where EMA alone shows the answer)
     a = audit(s.conn, day)
     row, key = a["rows"]["never_answered"], f"{F.bill_id(440)}|{SVC}|17110"
-    got = (lines(s.conn, UNANSWERED), row["waiting_n"], row["waiting_cents"], [h["held_as"] for h in a["gaps_by_holding"]])
+    got = (lines(s.conn, UNANSWERED), row["waiting_n"], row["waiting_cents"], [h["held_as"] for h in a["unseen_by_holding"]])
     lg.close()
     s.close()
+    assert a["gaps_by_holding"] == []
     assert len(items) == (1 if where == "listed" else 0)
     assert got == {"waiting": ([], 1, 10000, []), "listed": ([("listed", key, 10000, *items)], 0, 0, []),
-                   "feed_behind": ([("gap", key, 10000, None)], 0, 0, ["feed_behind"])}[where], got
+                   "feed_behind": ([("unseen", key, 10000, None)], 0, 0, ["feed_behind"])}[where], got

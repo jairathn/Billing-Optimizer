@@ -210,6 +210,10 @@ record (meta feed:waiting_837). Off the list because the line is worked or answe
 answers the same service of the patient there, or EMA shows it paid there), and `837_left_out_under_newer_bill` (the
 practice billed the visit again, and the newer claim is the one to work). Off the list because EMA's weekly exports show the
 line paid, left to the patient, or its charge voided: `left_out_in_exports`, with the dollars billed beside it (`_cents`).
+
+**A claim nobody answered says "EMA has no claim for it now", or names another insurer.** EMA's A/R is newer than the claim and lists its
+charge with no claim created (docs/OPERATIONS.md, "A charge with no claim in EMA"). Meta ema:wiring counts them in
+`837_no_claim_in_ema`. If EMA does have a claim for it, the A/R on file is older than that claim: load a new one.
 A line they show denied stays listed: that denial's remittance is not on file, so no other item has it. Counted and
 never listed, each with the dollars billed beside it (`_cents`): `left_out_undated` (the remittance names the code over
 several days and gives no day),
@@ -488,7 +492,11 @@ patient's group that only asks for something counted as the practice's to work (
 patient has to tell their plan); a second payer's answer counted only for the share the first payer had left by then; a
 patient's two plans with one insurer read as two payers; a whole charge printed as allowed on a line that paid nothing
 read as no price; and a claim Medicare returned, or refused for coming on paper, dated by the new claim that mends it (version
-12). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next
+12); an unanswered claim waited for by the payer its claim file went to; a line nothing on file can judge yet counted apart,
+until newer files come; a visit its own claim says belongs to a surgery's care read as paid with the surgery (aftercare, a
+dressing, the decision to do a small procedure), whichever insurer refused it last and whether or not EMA wrote it off; and a
+payment taken back that the patient owes or has paid, or that its payer answered again at another price, counted as no money
+to get back (version 13: these take lines away from the gaps rather than adding any). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next
 week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
@@ -611,7 +619,8 @@ it can disagree with the lists: that is what it is for. Open the kind's "No item
 holds it (no item, or the item it closed or let expire by itself, which opens). A line no item works that should not
 count is a rule to fix in remitwatch/selfcheck.py (`_cov_*`), test first with invented data on the three store kinds
 (tests/test_money_table.py, tests/test_audit_money_rules.py); one the lists should hold is a detection rule to fix. A kind whose feed is behind shows its
-blind dollars in "Cannot check": bring the feed up to date before reading its share.
+blind dollars in "Cannot check", with the lines the check found and cannot judge until newer files come: bring the feed up to
+date, and the next audit judges them.
 
 ## 4. Reproduce on a copy
 

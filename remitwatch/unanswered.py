@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
+import sqlite3
+from collections import Counter, defaultdict
 from typing import Any, Mapping
 
 from . import codes
@@ -109,6 +110,32 @@ def sent_to(payer_id: str | None, payer_name: str | None, id_votes: Mapping[str,
             mine = payer_company(named[0])
             return next((g for g, _n in votes.most_common() if g[1] == named[1] and payer_company(g[0]) == mine), named)
     return first_by_its_claim(top or own or ("Unknown", "other"), place)
+
+
+def answered_as(conn: sqlite3.Connection) -> tuple[dict[str, Counter], dict[tuple, Counter]]:
+    """Who each payer id of the claim files is, by the remittances' votes: ({payer id: {(payer group, kind): how many of the claims
+    sent under it that group answered as their first payer}}, the same for each payer name written under the id: {name_key:
+    answers}). One id serves several plans of a company, and the name the practice sends a plan under says which (sent_to)."""
+    from .detect import PRIMARY_STATUSES
+    by_id: dict[str, Counter] = defaultdict(Counter)
+    by_name: dict[tuple, Counter] = defaultdict(Counter)
+    for pid, sent_as, pname, cfi, n in conn.execute(
+            f"""SELECT c8.payer_id, c8.payer_name, t.payer_name, cl.claim_filing_indicator, COUNT(*) FROM claims_837 c8
+                JOIN claims cl ON cl.patient_control_number = c8.patient_control_number
+                JOIN transactions t ON t.transaction_key = cl.transaction_key
+                WHERE COALESCE(t.superseded,0)=0 AND cl.claim_status_code IN ({','.join("'" + s + "'" for s in PRIMARY_STATUSES)})
+                GROUP BY 1, 2, 3, 4"""):
+        by = codes.payer_group_kind(pname, cfi)
+        by_id[pid][by] += n
+        by_name[name_key(pid, sent_as)][by] += n
+    return by_id, by_name
+
+
+def known_group(group: tuple[str, str], seen: Any) -> tuple[str, str]:
+    """The payer group and kind the remittances know a payer by: a plan's own name can fall in a group no remittance is in (`seen`:
+    the groups on file), while the same plan's remittances sit in its twin (codes.GROUP_TWINS)."""
+    twin = codes.GROUP_TWINS.get(group[0])
+    return (twin, group[1]) if twin and twin in seen and group[0] not in seen else group
 
 
 def first_by_its_claim(group: tuple[str, str], place: str | None) -> tuple[str, str]:
@@ -328,17 +355,152 @@ def answered_in_ema(f: dict) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------------------------------------ a charge with no claim in EMA
+def _one_name(a: Any, b: Any) -> bool:
+    """Two spellings of one payer's name: 'MEDI-SHARE' and 'Medi Share', 'TALL ELM' and 'Tall Elm Administrators'."""
+    x, y = (re.sub(r"[^a-z0-9]", "", str(n or "").lower()) for n in (a, b))
+    return bool(x) and bool(y) and (x.startswith(y) or y.startswith(x))
+
+
+def moved(det: Any, cds: list[dict]) -> dict[str, dict]:
+    """Where EMA holds the charge of a claim no payer answered, once it has no claim for it any more: its A/R, made after the claim went
+    out, lists every service of the claim for insurance, under one first payer, with a balance and no claim created, and no claim file has
+    sent that patient's services since. The money is then waiting for a claim, not for an answer, and often under another insurer than the
+    one the claim went to: eight pages told the biller to chase that one, and four more claims were on no list (31 Dec 2026).
+    {claim id: {'payer': as EMA names it, 'group', 'kind', 'other': whether it is another insurer, 'as_of', 'cents', 'note': whether the charge
+    has a billing note}}. Only a claim sent to its first payer, and answered on none of its services (NA1 words those); the patient is
+    matched by the claim file's keyed name."""
+    from .x12_837 import later_payers_send
+    c = det.conn
+    if not cds or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ema_ar'").fetchone():
+        return {}
+    info = det._837_send_info([cd["s837"][7] for cd in cds if cd.get("s837") is not None and cd["s837"][7]])
+    want: dict[str, tuple] = {}
+    for cd in cds:
+        r8 = cd.get("s837")
+        got = (info.get(r8[7]) or {}) if r8 is not None and r8[7] else {}
+        lines = {(str(x[1])[:10], x[0]) for x in cd["items"] if x[0] and x[1]}
+        if cd.get("left_out") or got.get("patient_key") is None or later_payers_send(got.get("payer_resp"), got) or not lines or not cd.get("sent"):
+            continue
+        want[cd["pcn"]] = (int(got["patient_key"]), lines, str(cd["sent"])[:10], cd["group"], str(r8[5] or ""))
+    if not want:
+        return {}
+    c.execute("DROP TABLE IF EXISTS temp.d_moved")
+    c.execute("CREATE TEMP TABLE d_moved (nk INTEGER, svc TEXT)")
+    c.executemany("INSERT INTO temp.d_moved VALUES (?, ?)", sorted({(nk, d) for nk, lines, *_x in want.values() for d, _code in lines}))
+    held: dict[tuple, list] = defaultdict(list)
+    for nk, svc, cpt, *row in c.execute(
+            """SELECT a.name_key, a.svc, a.cpt, a.claim_id, a.link, a.coverage, a.primary_payer, a.payer_group, a.payer_kind,
+                      SUBSTR(a.as_of, 1, 10), COALESCE(a.exposure_cents, a.balance_cents, 0), a.has_note
+               FROM temp.d_moved m JOIN ema_ar a ON a.name_key = m.nk AND a.svc = m.svc
+               WHERE LOWER(COALESCE(a.party, '')) LIKE 'insur%'"""):
+        held[(nk, svc, cpt)].append(row)
+    since: dict[tuple, str] = {}            # the newest day a claim file sent the patient's service, to any payer
+    for nk, svc, cpt, day_ in c.execute(
+            """SELECT c8.patient_key, SUBSTR(l.service_date, 1, 10), l.procedure_code, MAX(c8.bht_created) FROM claims_837 c8
+               JOIN lines_837 l ON l.claim_837_key = c8.claim_837_key
+               WHERE c8.patient_key IN (SELECT nk FROM temp.d_moved) GROUP BY 1, 2, 3"""):
+        since[(nk, svc, cpt)] = str(day_ or "")[:10]
+    c.execute("DROP TABLE IF EXISTS temp.d_moved")
+    out: dict[str, dict] = {}
+    for pcn, (nk, lines, sent, group, name) in want.items():
+        rows = [held.get((nk, d, code)) or [] for d, code in lines]
+        every = [r for rs in rows for r in rs]
+        if not all(rows) or any(cid or link is not None or not str(cov or "").lower().startswith("prim") or cents <= 0 or day_ <= sent
+                                for cid, link, cov, _p, _g, _k, day_, cents, _n in every):
+            continue
+        as_of, payers = min(r[6] for r in every), {(r[3], r[4], r[5]) for r in every}
+        if len(payers) != 1 or any(since.get((nk, d, code), "") > as_of for d, code in lines):
+            continue
+        payer, grp, kind = payers.pop()
+        if not payer or not grp or grp in ("Unknown", "Patient", "Self Pay") or codes.SELF_PAY.search(str(payer)):
+            continue
+        one = codes.shared_group(grp) or codes.shared_group(group[0])
+        out[pcn] = {"payer": payer, "group": grp, "kind": kind, "as_of": as_of, "cents": sum(int(r[7]) for r in every),
+                    "other": not _one_name(payer, name) if one else other_payer(group, (grp, kind)), "note": any(r[8] for r in every)}
+    return out
+
+
+def now_under(to: dict) -> str:
+    """How the payer EMA holds the charge under (moved) is called."""
+    return codes.payer_words(to.get("group"), to.get("payer"))
+
+
+def in_ema_now(f: dict) -> dict | None:
+    """Where EMA holds the charge of this never-answered claim with no claim created (moved), and how that payer is called ('who'); None for
+    any other item."""
+    got = _ev(f).get("ema_moved")
+    if f.get("signal") != "NO_ANSWER" or not isinstance(got, dict) or not got.get("payer"):
+        return None
+    return dict(got, who=now_under(got))
+
+
+def moved_day(f: dict) -> dict | None:
+    """The last day the insurer EMA now holds the charge under takes a first claim for it ({'date', 'basis', 'plan', 'group', 'kind'}), by the
+    filing table's rule of its own; None where it is the insurer the claim went to, or the table only guesses."""
+    to = in_ema_now(f)
+    if not to or not to.get("other"):
+        return None
+    rule = codes.own_filing_rule(to["group"], to["kind"])
+    end = codes.window_end(str(f.get("service_date") or "")[:10], rule) if rule else None
+    return {"date": end, "basis": rule["label"], "plan": to["who"], "group": to["group"], "kind": to["kind"]} if end else None
+
+
+def moved_title(to: dict) -> str:
+    """What the title adds for a charge EMA has no claim for (moved)."""
+    return f", and EMA now lists it under {now_under(to)} with no claim" if to.get("other") else ", and EMA has no claim for it now"
+
+
+def moved_hint(to: dict) -> str:
+    """What EMA's A/R holds for a charge it has no claim for (moved)."""
+    return f"EMA's A/R of {to['as_of']} holds this charge open for insurance (${to['cents'] / 100:,.2f}) under {now_under(to)}, with no claim created"
+
+
+def _nothing_back(f: dict) -> str:
+    return f"nothing came back from {_payer(f)} on the claim sent {_day(_ev(f).get('sent'))}"
+
+
+def _no_claim(f: dict, to: dict, filing: str | None, today: str) -> tuple[str, list[str]]:
+    """What to do about a charge EMA holds with no claim created (moved), and the steps under it."""
+    from .story import PROOF_SENT
+    ev, grp, who_ = _ev(f), _payer(f), to["who"]
+    note = ["Read the billing note on this charge in EMA: it can say why the claim was taken off."] if to.get("note") else []
+    keep = "Keep the clearinghouse's acceptance report of the new claim as proof of timely filing."
+    if not to.get("other"):
+        return (f"Look this claim up on {_poss(grp)} portal, then create it again in EMA and send it: EMA's A/R of {_day(to['as_of'])} holds the charge "
+                f"with no claim, and {_nothing_back(f)}." + _reach_by(ev, filing, today, proof=True),
+                [*note, "Paid or denied there: get that remittance, post it, and work what it says.",
+                 "Not on file there: create the claim in EMA (frequency 1) and send it.", keep])
+    end = moved_day(f)
+    if end is None:
+        by = f" {_poss(who_)} own limit for a first claim is not on file here: ask for it with the coverage."
+    elif end["date"] >= today:
+        by = f" It must reach {who_} by {_day(end['date'])}, its first-filing limit."
+    elif end["kind"] == "medicare":
+        by = f" {who_} takes no first claim after a year, and that ended on {_day(end['date'])}: let it go unless {grp} covered that day."
+    else:
+        by = (f" {_poss(who_)} first-filing limit passed on {_day(end['date'])}: send it with proof that it first went out on time, to {grp} "
+              f"({PROOF_SENT}).")
+    return (f"Check which plan covered the patient on {_day(f.get('service_date'))}, then create the claim for {who_} in EMA: its A/R of {_day(to['as_of'])} lists this charge "
+            f"under {who_} with no claim, and {_nothing_back(f)}.{by}",
+            [*note, f"{who_} covered that day: create the claim in EMA (frequency 1) with the patient's member ID there, and send it.",
+             f"The first claim was right after all: put the charge back under {grp} in EMA, and ask {grp} about that claim.", keep])
+
+
 NOT_COVERED = ("26", "27", "31", "177", "200")          # the reasons that say the plan did not cover the patient that day
 
 
-def ask_first(f: dict) -> tuple[str, list[str]] | None:
+def ask_first(f: dict, filing: str | None, today: str) -> tuple[str, list[str]] | None:
     """What to do before a claim no payer answered is chased or sent again, with the steps under it, where its own evidence says
-    the payer's silence is not the whole story (the hand read of 24 Dec 2026): another payer answered it with $0 and no reason;
-    its own payer refused the bill's earlier send because the patient was not covered that day; or the payer's remittances of
-    those weeks look missing here. None for any other claim."""
+    the payer's silence is not the whole story (the hand read of 24 Dec 2026): EMA has no claim for the charge any more; another payer
+    answered it with $0 and no reason; its own payer refused the bill's earlier send because the patient was not covered that day; or the
+    payer's remittances of those weeks look missing here. None for any other claim."""
     ev, grp = _ev(f), _payer(f)
     if f.get("signal") != "NO_ANSWER" or ev.get("answered_in_part"):
         return None
+    to = in_ema_now(f)
+    if to:
+        return _no_claim(f, to, filing, today)
     two = ev.get("secondary_answer")
     if isinstance(two, dict) and two.get("no_reason") and two.get("payer"):
         who_ = two["payer"]
@@ -373,9 +535,11 @@ def usual_limit(f: dict, said: str | None) -> str | None:
     kind of payer or a plan's own that could not be checked (29 Dec 2026: 137 pages called it "its first-filing limit" and no more)."""
     if not said or "first-filing limit" not in said or "limit is not confirmed for" in said:
         return said
-    if codes.filing_rule(f.get("payer_group"), f.get("payer_kind"), **codes.rule_facts(f)).get("verified"):
+    end = moved_day(f)
+    rule = (codes.filing_rule(end["group"], end["kind"]) if end else codes.filing_rule(f.get("payer_group"), f.get("payer_kind"), **codes.rule_facts(f)))
+    if rule.get("verified"):
         return said
-    return f"{said} (That limit is not confirmed for {_payer(f)}: check it with them.)"
+    return f"{said} (That limit is not confirmed for {end['plan'] if end else _payer(f)}: check it with them.)"
 
 
 def says(f: dict, filing: str | None, today: str) -> str | None:
@@ -427,7 +591,7 @@ def _says(f: dict, filing: str | None, today: str) -> str | None:
                 + _reach_by(ev, filing, today, proof=went))
     if f.get("signal") != "NO_ANSWER":
         return None
-    first_ask = ask_first(f)
+    first_ask = ask_first(f, filing, today)
     if first_ask:
         return first_ask[0]
     seen = answered_in_ema(f)
@@ -499,8 +663,9 @@ def steps(f: dict, filing: str | None, today: str, facts: str | None = None) -> 
         return (["The claim's history in EMA, or the clearinghouse's report, names the field to fix."] + line + [
             "If EMA's history shows it was sent again and accepted since, it is only waiting for its answer: leave it.",
             "Keep the clearinghouse's acceptance report of the new send as proof of timely filing."])
-    if ask_first(f):
-        return line + ask_first(f)[1]
+    first_ask = ask_first(f, filing, today)
+    if first_ask:
+        return line + first_ask[1]
     if answered_in_ema(f):
         return (["In EMA, the claim's payments and its history name the check, or the day it was answered. Look for a scanned EOB there too."]
                 + line + ["It put the amount on the patient: bill the patient, and the claim is done. It denied it: work the denial it names. "
@@ -525,8 +690,8 @@ def own_work(f: dict, filing: str | None, today: str) -> str | None:
 
 
 def who(f: dict) -> str:
-    """Who does it: a claim to release or to fix is the biller's; a payer to ask is the A/R follow-up's."""
-    return "Biller" if batch_of(f) or held_word(f) else "A/R follow-up biller"
+    """Who does it: a claim to release, to fix or to create is the biller's; a payer to ask is the A/R follow-up's."""
+    return "Biller" if batch_of(f) or held_word(f) or in_ema_now(f) else "A/R follow-up biller"
 
 
 def last_word_title(word: str, on: str, grp: str, label: str) -> str:
@@ -553,23 +718,27 @@ def last_word_hint(word: str, on: str, grp: str, sent: str | None = None) -> str
 
 
 def head(f: dict) -> str | None:
-    """The first words of the state's reason for a claim that never reached its payer; None for any other claim."""
+    """The first words of the state's reason for a claim that never reached its payer, or that EMA no longer holds; None for any other
+    claim."""
     batch = batch_of(f)
     if batch:
         return f"In EMA's {batch} batch, never sent to {_payer(f)}"
     word = held_word(f)
     if word:
         return ("Invalid in EMA, never sent" if word == "Invalid" else "Rejected before it reached the payer")
-    return None
+    to = in_ema_now(f)
+    return (f"No claim in EMA for this charge{f', now under ' + to['who'] if to.get('other') else ''}") if to else None
 
 
 def verdict(f: dict) -> str | None:
-    """The verdict of a claim listed as never answered that never reached its payer: the payer has nothing to answer, so its
-    usual time to answer says nothing. None for any other claim."""
-    said = head(f)
+    """The verdict of a claim listed as never answered that never reached its payer, or that EMA no longer holds: there is nothing to
+    answer, so the payer's usual time to answer says nothing. None for any other claim."""
+    said, to = head(f), in_ema_now(f)
     if f.get("signal") != "NO_ANSWER" or not said:
         return None
     ev = _ev(f)
+    if to:
+        return f"{said} (its A/R of {_day(to['as_of'])}), and {_nothing_back(f)}"
     on = f" (EMA's last word on it, {_day(ev['status_as_of'])})" if ev.get("status_as_of") else ""
     return f"Not at the payer: {said[:1].lower() + said[1:] if said.startswith('In ') else said}{on}, and nothing since shows it sent"
 

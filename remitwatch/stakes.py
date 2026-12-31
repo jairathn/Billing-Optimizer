@@ -513,11 +513,12 @@ def _preop_people(det: Any) -> dict[str, list]:
 
 
 def preop_of(det: Any, l: dict, people: list | None = None) -> dict | None:
-    """A visit billed with modifier 57 and denied as bundled beside a 90-day surgery, when the same clinician had already
-    biopsied the patient, done Mohs surgery on them or another 90-day surgery, on an earlier day of the PREOP_DAYS before
-    it (on any payer's answer, paid or not, never a reversal: it shows the service was done). The decision for surgery
-    was then made before this day, so the visit is the surgery's pre-op care inside its global package, and 57 does not
-    apply (the judges' read of 11 Dec 2026: a Mohs series planned at a biopsy visit six weeks before). Only the same
+    """What may have planned a 90-day surgery before the visit of its day: the same clinician had already biopsied the patient, done
+    Mohs surgery on them or another 90-day surgery, on an earlier day of the PREOP_DAYS before it (on any payer's answer, paid
+    or not, never a reversal: it shows the service was done; the judges' read of 11 Dec 2026: a Mohs series planned at a biopsy
+    visit six weeks before). It closes nothing: a biopsy visit often ends before the report is back, and insurers paid 176 of the
+    243 such visits they answered again since 2024 (30 Dec 2026). The item names it, and the note says when the surgery was
+    decided. Only the same
     clinician counts: another clinician's biopsy, with the surgeon's first visit on the day of surgery, leaves that visit
     the decision. Only the same series counts (the review of 11 Dec 2026, F3): a Mohs session or surgery plans this one only
     on or after a biopsy by the same clinician in the window (one with none before it may be another lesion's), and
@@ -586,29 +587,23 @@ def preop_of(det: Any, l: dict, people: list | None = None) -> dict | None:
     return {"date": last, "kind": kind, "codes": sorted({g[1] for g in got}), "line": got[0][2], "days_before": _days(last, dos)}
 
 
-def stage_words(pre: dict) -> str:
-    """Why no biopsy was needed to call the surgery planned (preop_of): the practice's own 58, or a graft for the Mohs wound."""
-    if pre.get("closes"):
-        return ": the graft closes the wound of it, and nothing was cut out that day"
-    return ": this surgery was billed with 58, a planned stage of it" if pre.get("staged") else ""
+def preop_words(pre: dict) -> str:
+    """'the same clinician's biopsy of Mar 2, 2026 (11102)' (preop_of)."""
+    what = {"biopsy": "biopsy", "mohs": "Mohs surgery", "surgery": "surgery"}.get(pre.get("kind") or "", "procedure")
+    return f"the same clinician's {what} of {_day(pre.get('date'))} ({', '.join(pre.get('codes') or [])})"
+
+
+def decided_before(f: dict) -> str:
+    """What may have made the decision for the surgery before this visit: the same clinician's biopsy or surgery the run found on file, by its
+    day and code, else any biopsy visit."""
+    from .states import _ev
+    pre = _ev(f).get("preop")
+    return preop_words(pre) if isinstance(pre, dict) and pre.get("codes") else "a biopsy visit before it"
 
 
 def preop_title(code: str, pre: dict) -> str:
-    what = {"biopsy": "biopsy", "mohs": "Mohs surgery", "surgery": "surgery"}.get(pre.get("kind") or "", "procedure")
-    return (f"{code}-57 on a surgery the same clinician planned at the {what} of {_day(pre.get('date'))} "
-            f"({', '.join(pre.get('codes') or [])}): pre-op care inside the global package, not a decision for surgery")
-
-
-def preop_step(f: dict) -> str | None:
-    """The words for a visit with 57 the same clinician's earlier biopsy or surgery planned (preop_of)."""
-    pre = _ev(f).get("preop")
-    if not isinstance(pre, dict):
-        return None
-    code = f.get("procedure_code") or "the visit"
-    what = {"biopsy": "biopsy", "mohs": "Mohs surgery", "surgery": "surgery"}.get(pre.get("kind") or "", "procedure")
-    return (f"The same clinician's {what} of {_day(pre.get('date'))} ({', '.join(pre.get('codes') or [])}, "
-            f"{pre.get('days_before')} days before) planned this surgery, so {code} with 57 is pre-op care inside its global package: "
-            "the payer owes nothing for it")
+    """The title of a visit with 57 beside a 90-day surgery, where that clinician may have planned it before: 57 is then for the note to show."""
+    return f"{code}-57 refused as part of a 90-day surgery: {preop_words(pre)} came first, so the note has to show this visit decided the surgery"
 
 
 def postop_title(code: str, post: dict) -> str:
@@ -1030,11 +1025,16 @@ def paper_wait(det: Any, pcn: str, group: str | None, sent: str | None, first_da
 
 def _no835_lags(det: Any) -> dict[str, int]:
     got = det.__dict__.get("_jlm_no835")
-    if got is not None:
-        return got
+    if got is None:
+        got = det.__dict__["_jlm_no835"] = no835_lags(det.conn)
+    return got
+
+
+def no835_lags(c: sqlite3.Connection) -> dict[str, int]:
+    """{payer group: how many days after the visit its payments are posted in EMA (95th percentile)}, for the payers whose payments reach
+    EMA with no 835 (on NO835_MIN_LINES lines or more, and NO835_SHARE of the lines they paid): what answer_wait waits for, and the
+    weekly self-audit with it (selfcheck._cov_unanswered)."""
     out: dict[str, int] = {}
-    det.__dict__["_jlm_no835"] = out
-    c = det.conn
     if not _table(c, "ema_lines") or not {"ins_paid_no835", "first_ins_paid", "svc", "payer_group"} <= _cols(c, "ema_lines"):
         return out
     paid = {g: int(n or 0) for g, n in c.execute("""SELECT payer_group, COUNT(*) FROM ema_lines WHERE COALESCE(ins_paid, 0) > 0

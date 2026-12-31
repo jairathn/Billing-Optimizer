@@ -909,7 +909,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         attachments += ["Procedure or operative note for the date of service", "Pathology report if applicable"]
     elif sig in ("EM_BUNDLED_MOD25", "EM_BUNDLED_MOD57_MAJOR", "EM_BUNDLED_MOD24") or surgery_package.asks(f):
         mod = {"EM_BUNDLED_MOD25": "25", "EM_BUNDLED_MOD24": "24", "EM_BUNDLED_NO_MODIFIER": ""}.get(sig, "57")
-        visit = f"{code}-{mod}" if mod else code
+        marks = [m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip()]
+        visit = f"{code}-{','.join(marks)}" if marks else f"{code}-{mod}" if mod else code      # (every modifier it was billed with)
         same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
         subject = f"Request for reconsideration: evaluation and management service {visit} denied as included in a procedure ({f.get('carc')})"
         around = followup.visit_letter(f)       # the patient's surgeries on other bills, and the modifier each asks for

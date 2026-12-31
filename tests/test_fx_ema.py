@@ -120,17 +120,23 @@ def test_a_bare_zero_row_leaves_its_charge_in_the_blind_dollars(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_self_audit_counts_a_line_answered_only_by_a_bare_zero_row_as_unanswered(tmp_path, kind):
+@pytest.mark.parametrize("reach", [True, False], ids=["the reports run past its due day", "they end before it"])
+def test_the_self_audit_counts_a_line_answered_only_by_a_bare_zero_row_as_unanswered(tmp_path, kind, reach):
     """The weekly self-audit's coverage rule for unanswered claims (answer key R7): 201's only insurance row is a bare $0
     row, and no item lists it, so it is a gap (unanswered, inside the first-filing limit); 202 (a $0 answer with its proof)
-    and 203 (paid) are not. Before: the bare row counted as an answer and the claim was in no list at all."""
+    and 203 (paid) are not. Before: the bare row counted as an answer and the claim was in no list at all. Where EMA's reports
+    end before its answer was due, nothing on file can say that none came: it is counted apart, with its dollars."""
     s, lg = _world(tmp_path, kind)
     rows = _bare_rows(200, D(2026, 4, 6), D(2026, 4, 7), D(2026, 4, 20))
+    if reach:
+        rows.append(charge(F.link_no(299), cpt="99212", amount=60, patient=_name(299), svc=D(2026, 6, 4), posted=D(2026, 6, 5), status="Payment Pending"))
     denial_world(s, lg, tmp_path, rows)
     lg.close()
     gaps = _audit_gaps(s, "2026-06-10")
     unanswered = [g["key"] for g in gaps if g["category"] == "unanswered_in_filing_limit" and g["key"].endswith("|2026-04-06|99214")]
-    assert len(unanswered) == 1 and unanswered[0].startswith(f"link:{F.link_no(201)}|"), gaps
+    apart = [r[0] for r in s.conn.execute("SELECT key FROM selfcheck_audit_items WHERE list='unseen'") if r[0].endswith("|2026-04-06|99214")]
+    assert [len(unanswered), len(apart)] == [reach, not reach], (gaps, apart)
+    assert (unanswered + apart)[0].startswith(f"link:{F.link_no(201)}|"), (gaps, apart)
 
 
 @pytest.mark.parametrize("kind", KINDS)

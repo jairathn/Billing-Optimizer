@@ -33,7 +33,7 @@ from tests.test_audit_gaps_with_no_item import (FIRST, NEXT, ON_PATIENT, SECOND,
 from tests.test_audit_money_rules import TODAY, _env, _sent_837, audit, gaps, kind, usual  # noqa: E402,F401  (fixtures)
 from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
 
-LISTS = ("gap", "listed", "held", "past_window")
+LISTS = ("gap", "listed", "held", "unseen", "past_window")
 
 
 def where(kind, n: int, today: str = TODAY) -> list[tuple]:

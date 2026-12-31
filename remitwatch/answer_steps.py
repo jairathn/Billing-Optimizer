@@ -41,6 +41,7 @@ from typing import Any
 from . import states as S
 from .codes import INJURY_CARCS, NEW_CLAIM_ONLY, PAPER_CARCS, WAITS_FOR_PATIENT, whose
 from .states import day, usd
+from .x12_837 import dotted, sent_diagnoses
 
 # --------------------------------------------------------------------------------------------------------- small helpers
 # a refusal of a service: the signals whose step this module may write. A missing authorization or referral, an enrollment
@@ -1385,11 +1386,11 @@ def left_off_59(f: dict, fx: dict | None) -> dict | None:
 
 def led_elsewhere(f: dict) -> bool:
     """The item's own evidence answers its refusal more exactly than the reason and the day's codes can: the diagnoses billed on
-    the visit (surgery_package), a surgery planned before it or a paid line of its claim that carries the modifier (followup), a
-    line refused as a copy of its twin (twin_lines), a new-patient code (new_patient). Those words stand wherever the item is
-    shown: the list, the drawer, the packet and the letter."""
+    the visit (surgery_package), a paid line of its claim that carries the modifier (followup), a line refused as a copy of its
+    twin (twin_lines), a new-patient code (new_patient). Those words stand wherever the item is shown: the list, the drawer, the
+    packet and the letter."""
     from . import followup, new_patient, surgery_package, twin_lines
-    return bool(surgery_package.leads(f) or followup.planned(f) or followup.sister(f) or twin_lines.of(f) or new_patient.of(f))
+    return bool(surgery_package.leads(f) or followup.sister(f) or twin_lines.of(f) or new_patient.of(f))
 
 
 def taken_as_routine(f: dict) -> bool:
@@ -1409,7 +1410,7 @@ def problem_behind(dx: list[str] | None) -> tuple[str, str] | None:
 
 def routine_to_check(fx: dict, carc: str | None = None) -> dict | None:
     """A problem visit refused as a routine exam (reason 49; `carc`: the reason of the answer a bill to the patient is from) whose diagnoses
-    are looked at before anybody bills the patient: {"order": problem_behind's pair, or None where no export holds the diagnoses}. None for
+    are looked at before anybody bills the patient: {"order": problem_behind's pair, or None where the diagnoses are not on file}. None for
     any other item, and where the next payer put the visit on the patient too and nothing on file shows the order was wrong: two payers read
     it the same way, and the patient owes it. An insurer that pays second follows the first one's answer, so where the claim's own diagnoses
     do show it, what that insurer said changes nothing (29 Dec 2026: two visits for a skin cancer, billed to the patient)."""
@@ -1699,17 +1700,19 @@ def letter_reason(f: dict) -> str | None:
 
 
 def billed_diagnoses(conn: Any, f: dict) -> list[str]:
-    """The diagnosis codes EMA's charge lines hold for the item's code and day, in their order: what the claim sent. [] where no weekly
-    export covers the visit (the step then names none)."""
+    """The diagnosis codes billed on the item's code and day, in their order: what EMA's charge lines hold, else what the practice's own
+    claim was sent with (x12_837.sent_diagnoses: every claim says, and the weekly exports reach a few months back). [] where neither is on
+    file (the step then names none)."""
     b, svc, code = S.bill_of(f.get("patient_control_number")), str(f.get("service_date") or "")[:10], _code(f)
-    if not b or not code or not S._table(conn, "ema_rows") or not {"claim_id", "service_date", "cpt", "icd10", "family"} <= S._cols(conn, "ema_rows"):
-        return []
     out: list[str] = []
-    for cid, on, cpt, said in conn.execute("SELECT claim_id, service_date, cpt, icd10 FROM ema_rows WHERE claim_id >= ? AND claim_id < ? AND "
-                                           "family = 'charge_lines' AND icd10 IS NOT NULL ORDER BY row_index", (b, b + "~")).fetchall():
-        if S.bill_of(cid) == b and str(on or "")[:10] == svc and str(cpt or "").split(" ")[0].upper() == code:
-            out += [c for c in re.findall(r"\b[A-Z]\d[0-9A-Z](?:\.[0-9A-Z]{1,4})?\b", str(said).upper()) if c not in out]
-    return out
+    if not b or not code:
+        return out
+    if S._table(conn, "ema_rows") and {"claim_id", "service_date", "cpt", "icd10", "family"} <= S._cols(conn, "ema_rows"):
+        for cid, on, cpt, said in conn.execute("SELECT claim_id, service_date, cpt, icd10 FROM ema_rows WHERE claim_id >= ? AND claim_id < ? AND "
+                                               "family = 'charge_lines' AND icd10 IS NOT NULL ORDER BY row_index", (b, b + "~")).fetchall():
+            if S.bill_of(cid) == b and str(on or "")[:10] == svc and str(cpt or "").split(" ")[0].upper() == code:
+                out += [c for c in re.findall(r"\b[A-Z]\d[0-9A-Z](?:\.[0-9A-Z]{1,4})?\b", str(said).upper()) if c not in out]
+    return out or [dotted(c) for c in sent_diagnoses(conn, [b]).get((b, svc, code), ())]
 
 
 def _listed(names: list[str]) -> str:
@@ -1718,7 +1721,7 @@ def _listed(names: list[str]) -> str:
 
 
 def _went_with(fx: dict | None) -> str:
-    """'D22.5 and L82.1': the diagnoses the claim sent for this line, where an export holds them."""
+    """'D22.5 and L82.1': the diagnoses the claim sent for this line, where they are on file."""
     return _listed(list((fx or {}).get("dx") or []))
 
 
@@ -3341,6 +3344,11 @@ def send_by(f: dict, fx: dict, today: str) -> dict | None:
     The item is dated by it wherever it shows (states.decide): the appeal of the payer that said the claim is not its own never closes a
     claim whose plan is known. Three claims EMA had already moved to another plan, worth about $500, stood closed as "the last window
     closed" while that plan still took them (29 Dec 2026)."""
+    if f.get("signal") == "NO_ANSWER":
+        # (never answered, and EMA now holds its charge under another insurer with no claim created: that one's own limit counts)
+        from . import unanswered
+        end = unanswered.moved_day(f)
+        return {"date": end["date"], "basis": end["basis"], "own": True, "plan": end["plan"], "over": end["date"] < S._today(today)} if end else None
     if f.get("category") not in ("denial", "bundling") or f.get("signal") in S.EMA_ONLY or kind(f, fx) not in ELSEWHERE:
         return None
     step = own(f, fx, today) or {}

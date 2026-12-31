@@ -288,45 +288,29 @@ def biopsy(w: World, plan: str, dos: str, npi: str = NPI) -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("own_claim", [True, False], ids=["flap on the visit's claim", "flap the next day"])
-def test_a_visit_whose_surgery_was_planned_at_the_clinicians_biopsy_is_in_that_surgerys_payment(tmp_path, kind, own_claim):
-    """The same clinician took the biopsy 20 days before the flap: the decision was made then, so the visit beside the flap is its
-    pre-op care. 57 is not asked for, and the appeal goes only where the note shows a separate problem."""
+@pytest.mark.parametrize("case", ["no biopsy on file", "their own biopsy", "another clinician's biopsy", "a biopsy 61 days before"])
+def test_a_visit_on_the_day_of_a_flap_asks_for_57_and_whether_it_was_planned_before(tmp_path, kind, own_claim, case):
+    """The visit may be the decision for the flap, which is modifier 57, never 25 alone. A biopsy proves no decision, the
+    clinician's own no more than a colleague's: the biller is asked whether the surgery was planned that day (their own biopsy
+    closed the visit until 30 Dec 2026, when the count showed insurers paying such visits). One over 60 days before is not
+    asked about."""
     w = world(tmp_path, kind, "medicare", "99213", "14040")
-    biopsy(w, "medicare", "20260312")
+    if case != "no biopsy on file":
+        biopsy(w, "medicare", "20260130" if "61 days" in case else "20260312", "1999999995" if "another" in case else NPI)
     lines = [line("99213", "25", "CO*97")] + ([line("14040")] if own_claim else [])
     w.remit([answer("medicare", CLAIM, *lines)], "20260421", **KY)
     if not own_claim:
         w.remit([answer("medicare", OTHER, line("14040", dos=NEXT), dos=NEXT)], "20260423", **KY)
     run(w)
     r = item(w, "99213")
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "open", 9000), (r["state_rule"], r["state_basis"])
+    asked = case in ("their own biopsy", "another clinician's biopsy")
     said, _nxt = step(w, r)
     for text in (said, appeals.next_step(dict(r))):
-        assert "biopsy of Mar 12, 2026 (11102, 20 days before) had planned" in text and "14040" in text, text
-        assert "pre-op care" in text and "et it go" in text and "57" not in text, text
-    letter = packet(r)["letter"]
-    assert "57" not in letter, letter
-    w.store.close()
-
-
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("case", ["no biopsy on file", "another clinician's biopsy", "a biopsy 61 days before"])
-def test_a_visit_on_the_day_of_a_flap_nobody_planned_before_asks_for_57(tmp_path, kind, case):
-    """Nothing on file says the surgery was decided earlier: the visit may be the decision, which is modifier 57, never 25 alone."""
-    w = world(tmp_path, kind, "medicare", "99213", "14040")
-    if case == "another clinician's biopsy":
-        biopsy(w, "medicare", "20260312", "1999999995")
-    elif case == "a biopsy 61 days before":
-        biopsy(w, "medicare", "20260130")
-    w.remit([answer("medicare", CLAIM, line("99213", "25", "CO*97"), line("14040"))], "20260421", **KY)
-    run(w)
-    r = item(w, "99213")
-    said, _nxt = step(w, r)
-    for text in (said, appeals.next_step(dict(r))):
-        assert "for a reopening to add 57 to 99213" in text and "the decision for 14040 (on this bill) was made at this visit" in text, text
+        where = "(on this bill)" if own_claim else "of the next day"
+        assert "for a reopening to add 57 to 99213" in text and f"the decision for 14040 {where} was made at this visit" in text, text
         assert "pre-op care" not in text and "25 in place" not in text, text
-        # a colleague's biopsy decides nothing by itself; the biller is asked whether the surgery was planned that day (the read of
-        # 24 Dec 2026). One over 60 days before is not asked about.
-        assert ("not already on Mar 12, 2026" in text) == (case == "another clinician's biopsy"), text
+        assert ("not already on Mar 12, 2026" in text) == asked and "Jan 30, 2026" not in text, text
     w.store.close()
 
 

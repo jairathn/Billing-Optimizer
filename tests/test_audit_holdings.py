@@ -105,7 +105,7 @@ def test_a_whole_claim_item_in_waiting_holds_the_write_off_too(kind):
     assert (d["listed_n"], d["gap_n"]) == (1, 0), _lines(kind.conn)
 
 
-@pytest.mark.parametrize("state", ["done", "expired", "cant_check"])
+@pytest.mark.parametrize("state", ["done", "expired"])
 def test_a_whole_claim_item_remitwatch_set_aside_leaves_the_write_off_a_gap_naming_it(kind, state):
     """The item set aside by RemitWatch's own rules holds nothing: the line stays a gap, and the gap names that item."""
     c = kind.conn
@@ -114,7 +114,24 @@ def test_a_whole_claim_item_remitwatch_set_aside_leaves_the_write_off_a_gap_nami
     kind.reopen()
     a = audit(kind.conn)
     assert _lines(kind.conn)["gap"] == [(f"{BILL}|{SVC}|99213", "auto_written_off_appealable", 9000, "F-cdu-501")]
-    assert a["gaps_by_holding"] == [{"held_as": state, "n": 1, "cents": 9000}]
+    assert a["gaps_by_holding"] == [{"held_as": state, "n": 1, "cents": 9000}] and a["unseen_by_holding"] == []
+
+
+def test_a_write_off_whose_item_says_it_cannot_be_checked_is_neither_listed_nor_a_gap(kind):
+    """The item says that nothing on file can check the claim: the line is counted apart with its dollars and names that item, in
+    neither side of the share and in no gap."""
+    c = kind.conn
+    _written_off_and_denied(c)
+    _whole_item(c, work_state="cant_check")
+    kind.reopen()
+    a = audit(kind.conn)
+    assert _lines(kind.conn)["gap"] == [] and a["gaps_by_holding"] == []
+    assert [(x["key"], x["category"], x["cents"], x["finding_id"]) for x in sc.audit_lists(kind.conn, "unseen")] == [
+        (f"{BILL}|{SVC}|99213", "auto_written_off_appealable", 9000, "F-cdu-501")]
+    assert a["unseen_by_holding"] == [{"held_as": "cant_check", "n": 1, "cents": 9000}]
+    r = a["rows"]["denials"]
+    assert (r["listed_n"], r["gap_n"], r["held_n"], r["unseen_n"], r["unseen_cents"]) == (0, 0, 0, 1, 9000)
+    assert (a["totals"]["on_table_n"], a["totals"]["unseen_n"], a["coverage"]["share"]) == (0, 1, None)
 
 
 def test_a_write_off_with_no_item_at_all_is_still_a_gap(kind):

@@ -150,11 +150,12 @@ def _share(fx: dict, res: dict) -> dict | None:
 
 
 def _claim(fx: dict, res: dict) -> dict | None:
-    """The day the payer's answer was due on a claim no payer answered. None where EMA itself says it was answered or refused."""
+    """The day the payer's answer was due on a claim no payer answered. None where EMA itself says it was answered or refused, or holds its
+    charge with no claim: that waits for a claim, not for an answer."""
     from . import states as S
     from .detect import NO_ANSWER_DAYS
     f = fx["item"]
-    if res.get("rule") not in _CLAIM_RULES or unanswered.held_word(f) or unanswered.answered_in_ema(f):
+    if res.get("rule") not in _CLAIM_RULES or unanswered.held_word(f) or unanswered.answered_in_ema(f) or unanswered.in_ema_now(f):
         return None
     ev, svc = S._ev(f), str(f.get("service_date") or "")[:10]
     sent = str(ev.get("sent") or "")[:10]

@@ -135,10 +135,11 @@ def tell(w, other, story: dict) -> None:
 
 
 def both_ways(folder, number: int, kind: str = "compact") -> dict[str, list]:
-    """The items of either telling. Three things may differ: a second plan nobody asked is only counted where it is the insurer's own, a credit joins both
-    plans of one insurer, and the rows of one day are numbered by payer."""
+    """The items of either telling. Four things may differ: a second plan nobody asked is only counted where it is the insurer's own, a credit joins both
+    plans of one insurer, the rows of one day are numbered by payer, and a page names the insurer of the visit's other item only where it is another one."""
     story = story_of(number)
-    return {k: [tuple(re.sub(r"\brows? \d+|\bdue \w{3} \d+, 20\d\d", "row", x) if isinstance(x, str) else x for x in it) for it in _told(w, words=story["words"])
+    return {k: [tuple(re.sub(r"\brows? \d+|\bdue \w{3} \d+, 20\d\d", "row", x).replace(" for OTHER (", " (") if isinstance(x, str) else x for x in it)
+                for it in _told(w, words=story["words"])
                 if it[0] not in ("SECONDARY_NOT_BILLED", "CREDIT_BALANCE")]
             for k, w in _twice(folder, "file" if story["ema"] else kind, lambda w, other: tell(w, other, story)).items()}
 

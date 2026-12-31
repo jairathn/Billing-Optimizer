@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import codes, followup, new_patient, runlog, twin_lines
+from . import codes, followup, new_patient, runlog, twin_lines, x12_837
 
 TABLE_PATH = Path(__file__).with_name("payer_routes.json")
 FALLBACK = "No checked route for this payer yet. Use its provider portal, then note what worked."
@@ -682,7 +682,7 @@ HINTS = {
     "rendering_npi": "the rendering clinician's NPI", "rendering_name": "the rendering clinician's name",
     "state_of_service": "the state where the service was given", "contact_name": "your name", "signature": "your signature",
     "late_reason": "why the request is late, if it is", "refund_reason": "why the money is owed back", "reason": "why the decision is wrong",
-    "diagnosis": "the diagnosis codes (from EMA; remittances do not carry them)", "group_number": "the plan's group number (from the card)",
+    "diagnosis": "the diagnosis codes (from EMA or the claim as sent; remittances do not carry them)", "group_number": "the plan's group number (from the card)",
     "refund_amount": "the amount you are returning", "earlier_reference": "the reference number of your earlier request",
     "sent_date": "the date the claim was first sent (EMA or the clearinghouse report)",
     # the fields the store can fill since the review (routes-r2-1 to r2-15) and what the others ask for
@@ -832,8 +832,8 @@ def _ema_person(conn: sqlite3.Connection, claim_id: str | None) -> dict:
 
 
 def _ema_facts(conn: sqlite3.Connection, claim_id: str | None, code: str | None) -> dict[str, str]:
-    """What EMA's rows hold on the claim's line that no remittance carries: its diagnosis codes, the authorization number
-    and the plan's group number (no patient identifier). {} where the copy has none."""
+    """What EMA's rows hold on the claim's line that no remittance carries: its diagnosis codes (where EMA's exports do not reach it, the
+    ones the claim was sent with), the authorization number and the plan's group number (no patient identifier). {} where the copy has none."""
     if not claim_id or conn is None:
         return {}
     try:
@@ -848,6 +848,11 @@ def _ema_facts(conn: sqlite3.Connection, claim_id: str | None, code: str | None)
         for x in re.split(r"[,;\s]+", str(r[0] or "")):
             if x and x not in dx:
                 dx.append(x)
+    if not dx:
+        from .states import bill_of
+        sent = x12_837.sent_diagnoses(conn, [bill_of(claim_id) or ""])
+        own = {k: got for k, got in sent.items() if not code or k[2] == str(code)} or sent
+        dx = list(dict.fromkeys(x12_837.dotted(c) for got in own.values() for c in got))
     first = lambda i: next((str(r[i]).strip() for r in mine if str(r[i] or "").strip()), "")      # noqa: E731
     return {"diagnosis": ", ".join(dx[:12]), "authorization": first(1), "group_number": first(2)}
 

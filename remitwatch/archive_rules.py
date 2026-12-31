@@ -1493,33 +1493,34 @@ def _denied_units(a: Ans, prim: Sequence[Ans]) -> float:
     return m.billed_units if m is not None else a.billed_units
 
 
-def _medicaid_owes(f: Mapping, kind: Any, paid_first: Mapping[tuple, int]) -> int | None:
-    """What a Medicaid plan that denied a whole claim after another payer paid it owes by its own rate: for each service,
-    its expected amount by Medicaid's own rate less what the first payer paid for it, never below $0 (Medicaid pays the
-    lesser of the share the first payer left and that), added over the claim's services. `paid_first`: (code, date) ->
-    the first payer's standing payment. None where the payer is not Medicaid, or a service of the claim has no amount by
-    the payer's own rate (an estimate caps nothing: run_claim_rules' rate_expected). Fix wave F2: the share named by a
-    second payer's claim-level denial was more than Medicaid's own rate."""
-    per = _ev(f).get("rate_expected")
-    if kind != "medicaid" or not isinstance(per, dict) or not per:
+def _medicaid_owes(f: Mapping, paid_first: Mapping[tuple, int], share: Mapping[tuple, int]) -> tuple[int, bool] | None:
+    """What a Medicaid plan that denied a whole claim after another payer answered it owes by its own prices: for each service, its price
+    less what the first payer paid for it, at most the share that payer left on it and never below $0, added over the claim's services
+    (Medicaid pays the lesser of the two). `paid_first` and `share`: (code, date) -> the first payer's standing payment, and what it put on
+    the patient's deductible, coinsurance or copay. (cents, whether every price in it is Medicaid's own rate), or None where the payer is
+    no Medicaid plan (detection keeps the prices of the claim's services, 'each_worth', for one alone). A service
+    with no price counts at its whole share: what is owed of it is not known, and never more. Fix wave F2: the share named by a second
+    payer's claim-level denial was more than Medicaid's own rate. 31 Dec 2026: one service of which Medicaid's payments showed no sure rate
+    left the row at everything the first payer had put on the patient, about three times what Medicaid pays."""
+    prices, own = _ev(f).get("each_worth"), _ev(f).get("rate_expected") or {}
+    if not isinstance(prices, dict):
         return None
-    out, priced = 0, set()
-    for key, exp in per.items():
-        code, _sp, dos = str(key).partition(" ")
-        if not isinstance(exp, int):
-            return None
-        priced.add((code, dos or None))
-        out += max(0, exp - int(paid_first.get((code, dos or None), 0)))
-    return out if set(paid_first) <= priced else None
+    out, sure = 0, True
+    for (code, dos), room in share.items():
+        name = f"{code} {dos or ''}".strip()
+        price = prices.get(name)
+        sure = sure and (name in own or not room)
+        out += room if price is None else max(0, min(price - paid_first.get((code, dos), 0), room))
+    return out, sure
 
 
-def _owes_words(who: str, owes: int, share: int) -> str:
+def _owes_words(who: str, owes: int, share: int, sure: bool = True) -> str:
     """Why a Medicaid plan answering second owes less than the share the first payer left (_medicaid_owes)."""
     if not owes:
         return (f" {who} pays a service it answers second only up to its own rate less what the first payer paid, and that leaves "
                 f"nothing of the {_usd(share)} share: it is written off (a Medicaid member is never billed)")
-    return (f" {who} pays a service it answers second only up to its own rate less what the first payer paid: it owes {_usd(owes)} "
-            f"of the {_usd(share)} share, and the rest is written off (a Medicaid member is never billed)")
+    return (f" {who} pays a service it answers second only up to its own rate less what the first payer paid: it owes {'' if sure else 'about '}"
+            f"{_usd(owes)} of the {_usd(share)} share, and the rest is written off (a Medicaid member is never billed)")
 
 
 def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: Archive | None = None,
@@ -1728,11 +1729,13 @@ def _claim_after_primary(items: list, arch: Archive) -> list[dict]:
         left = max(0, share - settled)
         if refused:
             left = min(left, int(refused.get("left_cents") or 0))
-        # a Medicaid plan owes the share only up to its own rate less the first payer's payment (fix wave F2)
+        # a Medicaid plan owes the share only up to its own rate less the first payer's payment, service by service (fix wave F2)
         first_paid: dict[tuple, int] = defaultdict(int)
+        first_left: dict[tuple, int] = defaultdict(int)
         for x in mine:
             first_paid[(x.billed_code, x.dos)] += max(x.standing, 0)
-        owes = _medicaid_owes(f, cl.kind, first_paid)
+            first_left[(x.billed_code, x.dos)] += x.pr_cents(COST_SHARE_CARCS)
+        owes, sure = _medicaid_owes(f, first_paid, first_left) or (None, True)
         owed_by_it = False              # the share is the denying payer's to pay (sent to it again as secondary)
         who = cl.payer_name or "the payer"
         rs = _claim_reasons(cl)
@@ -1776,9 +1779,9 @@ def _claim_after_primary(items: list, arch: Archive) -> list[dict]:
             owed_by_it = True
         else:
             hint += f": this claim denial by {who} is another payer's answer, not a denial to appeal. Nothing is left to collect from a payer."
-        if owed_by_it and owes is not None and owes < left:
+        if owed_by_it and owes is not None and owes < left and (owes or sure):      # (a price not sure of closes nothing)
             size, state = owes, ("work_now" if owes else "done")
-            hint = hint.rstrip(". ") + "." + _owes_words(who, owes, left) + "."
+            hint = hint.rstrip(". ") + "." + _owes_words(who, owes, left, sure) + "."
         proof = [_proof(x, "payment" if paid else _kind(x), True) for x in firsts] + [_proof(x, _kind(x), False) for x in later]
         proof += [_proof(cl.lines[0], _kind(cl.lines[0]), False)] if cl.lines else []
         out.append(_reclass(R_OTHER_PAYER, f, "other_payer_paid", "Paid by another payer first" if paid else

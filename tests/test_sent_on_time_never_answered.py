@@ -38,7 +38,7 @@ from tests.test_audit_unanswered_more import where  # noqa: E402
 from tests.test_gap_unseen import clm837_second  # noqa: E402
 from tests.test_longer_window import analysed  # noqa: E402
 from tests.test_scoreboard_year import store  # noqa: E402,F401  (a fixture: the file store and the compact image)
-from tests.test_selfcheck import ema_line  # noqa: E402
+from tests.test_selfcheck import ema_line, remit  # noqa: E402
 
 KINDS = ["file", "compact"]
 CLAIM = "CB0000S11C017"
@@ -218,10 +218,11 @@ def test_the_audits_call_ends_with_the_item_only_where_a_send_is_on_file():
 
 def test_the_audit_keeps_a_line_sent_on_time_while_its_item_is_worked(kind):
     """Two Indiana Medicaid visits of March 2, 2026 no payer answered. Bill 741 went out March 5 by its claim file; bill 742
-    EMA alone knows, by a charge posted on time. On December 24 the first is still money to ask for, until May 1, 2027, and
-    the second is past its window since October 28."""
+    EMA alone knows, by a charge posted on time. The payer's remittances reach December 20. On December 24 the first is still
+    money to ask for, until May 1, 2027, and the second is past its window since October 28."""
     c = kind.conn
     usual(c, "99213", payer="INDIANA MEDICAID", payer_id="IMC01", start=5400)
+    remit(c, "2026-12-20", "ZZ00T0790C001", [("99213", 150, 54, [("CO", "45", 96)], "2026-12-01")], payer="INDIANA MEDICAID", payer_id="IMC01")
     for n in (741, 742):
         ema_line(c, n, svc="2026-03-02", cpt="99213", bill=f"ZZ00T{n:04d}", first_charge_posted="2026-03-04", payer_group="Medicaid IN",
                  payer_kind="medicaid", primary_payer="INDIANA MEDICAID", as_of="2026-12-23")

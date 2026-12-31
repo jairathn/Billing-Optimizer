@@ -310,7 +310,7 @@ def world_lines(store, today: str, code: str, categories=(CAT, "denial_in_window
     sc.self_audit(store.conn, today=today, force=True, why=f"world-{today}")
     return {lst: sorted((x["key"], x["category"], x["cents"]) for x in sc.audit_lists(store.conn, lst, limit=10_000)
                         if x["category"] in categories and x["key"].endswith("|" + code))
-            for lst in ("gap", "listed", "held", "past_window")}
+            for lst in ("gap", "listed", "held", "unseen", "past_window")}
 
 
 def test_the_owners_accept_of_a_payer_policy_holds_the_line_its_run_took_off_the_list(kstore, ledger, tmp_path):
@@ -539,8 +539,8 @@ def test_a_medicaid_second_payers_denial_with_no_medicaid_rate_on_file_is_counte
     kind.reopen()
     a = audit(kind.conn, TODAY)
     mine = {lst: [(x["key"], x["cents"], x["sized"], x["charge_cents"], x["finding_id"]) for x in gaps(kind.conn, lst=lst)
-                  if x["category"] == CAT] for lst in ("gap", "listed", "held", "past_window")}
-    assert mine == {"gap": [], "listed": [("ZZ00T0812|2026-03-02|99212", 0, 0, 9000, f"{812:024d}")], "held": [],
+                  if x["category"] == CAT] for lst in ("gap", "listed", "held", "unseen", "past_window")}
+    assert mine == {"gap": [], "listed": [("ZZ00T0812|2026-03-02|99212", 0, 0, 9000, f"{812:024d}")], "held": [], "unseen": [],
                     "past_window": [("ZZ00T0813|2025-03-03|99212", 0, 0, 9000, None)]}
     p = a["past_window"]["denials"]
     assert (p["n"], p["unsized_n"], p["unsized_charge_cents"]) == (1, 1, 9000)

@@ -502,9 +502,13 @@ def test_the_letter_of_one_modifier_on_the_claim_stays_its_signals_own(store):
 
 
 # ------------------------------------------------------------------ a visit the surgery's payment holds, beside a note nobody has read
-PLANNED = {"preop": {"date": dd(-21), "kind": "biopsy", "codes": ["11102"], "days_before": 21}}
-OWN = {"package": {"why": "after", "own": True, "visit": ["C44.311"], "other": [], "before": None, "needs": [],
-                           "of": [{"code": "14060", "date": dd(-6), "global_days": 90, "claim": None, "dx": ["C44.311"]}]}}
+CARE = {"package": {"why": "after", "own": True, "closes": "care", "visit": ["Z48.817"], "other": [], "before": None, "needs": ["24"],
+                    "of": [{"code": "14060", "date": dd(-6), "global_days": 90, "claim": None, "dx": ["C44.311"]}]}}
+DECIDED = {"package": {"why": "same_day", "own": True, "closes": "decision", "visit": ["B07.9"], "other": [], "before": None, "needs": ["25"],
+                       "of": [{"code": "17110", "date": dd(0), "global_days": 10, "claim": None, "dx": ["B07.9"]}]}}
+# what the claim's own words leave to the note: nothing here closes the visit
+ASKED = {"the surgery's cancer alone": {"package": dict(CARE["package"], closes="", visit=["C44.311"])},
+         "a biopsy came first": {"preop": {"date": dd(-21), "kind": "biopsy", "codes": ["11102"], "days_before": 21}}}
 
 
 def _noted(store, ledger, tmp_path, *, note=None, follow=None) -> None:
@@ -514,16 +518,16 @@ def _noted(store, ledger, tmp_path, *, note=None, follow=None) -> None:
 
 
 @pytest.mark.parametrize("host", HOSTS)
-@pytest.mark.parametrize("evidence,rule", [(PLANNED, "preop_visit"), (OWN, "surgery_package")], ids=["planned at a biopsy", "its follow-up care"])
+@pytest.mark.parametrize("evidence", [CARE, DECIDED], ids=["its follow-up care", "the decision for a small procedure"])
 @pytest.mark.parametrize("note,follow", [("see scanned letter", None), (None, dt.date(2026, 4, 29)), ("see scanned letter", dt.date(2026, 4, 29))],
                          ids=["an unread note", "a follow-up day that passed", "both"])
-def test_a_visit_the_surgerys_payment_holds_is_closed_beside_an_unread_note(store, ledger, tmp_path, host, evidence, rule, note, follow):
+def test_a_visit_the_surgerys_payment_holds_is_closed_beside_an_unread_note(store, ledger, tmp_path, host, evidence, note, follow):
     """Nothing is owed for it whatever the note says, and nothing went out for a passed follow-up day to be about (the hand read of 24 Dec
     2026: four such visits stood on the list as "read the note first"). The note stays beside the proof."""
     refused(store, mods="57", beside=("14060",), evidence=evidence)
     _noted(store, ledger, tmp_path, note=note, follow=follow)
     out, all_ = step(store, ledger, tmp_path, host)
-    assert (out["state"]["work_state"], out["state"]["rule"]) == ("done", rule), out["state"]
+    assert (out["state"]["work_state"], out["state"]["rule"]) == ("done", "surgery_package"), out["state"]
     f = dict(zip([c[1] for c in store.conn.execute("PRAGMA table_info(findings)")], store.conn.execute("SELECT * FROM findings").fetchone()))
     st = states.state_of(store.conn, f, today=dd(60))
     kinds = {e["kind"] for e in st["evidence"]}
@@ -532,7 +536,19 @@ def test_a_visit_the_surgerys_payment_holds_is_closed_beside_an_unread_note(stor
 
 
 @pytest.mark.parametrize("host", HOSTS)
-@pytest.mark.parametrize("evidence", [PLANNED, OWN], ids=["planned at a biopsy", "its follow-up care"])
+@pytest.mark.parametrize("evidence", list(ASKED.values()), ids=list(ASKED))
+@pytest.mark.parametrize("note,follow,rule", [(None, None, "open"), ("see scanned letter", None, "note_unread")], ids=["no note", "an unread note"])
+def test_a_visit_only_the_note_can_give_to_the_surgery_stays_on_the_list(store, ledger, tmp_path, host, evidence, note, follow, rule):
+    """The claim names only what the surgery treated, or a biopsy came first: neither says the payer owes nothing (30 Dec 2026)."""
+    refused(store, mods="57", beside=("14060",), evidence=evidence)
+    _noted(store, ledger, tmp_path, note=note, follow=follow)
+    out, all_ = step(store, ledger, tmp_path, host)
+    assert (out["state"]["work_state"], out["state"]["rule"]) == ("work_now", rule), out["state"]
+    assert "nothing is owed" not in str(out["state"]).lower() and "press Started" not in str(out["state"]), out["state"]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("evidence", [CARE, DECIDED], ids=["its follow-up care", "the decision for a small procedure"])
 @pytest.mark.parametrize("why", ["a follow-up day still ahead", "a person put it back"])
 def test_a_person_at_work_on_it_keeps_it_open(store, ledger, tmp_path, host, evidence, why):
     """A follow-up day a person set in EMA is waited for; and one a person put back to To do has its note read first."""

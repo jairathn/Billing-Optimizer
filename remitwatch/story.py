@@ -297,11 +297,16 @@ def _rows_paid_elsewhere(conn: sqlite3.Connection, fx: dict) -> list[dict]:
     return out
 
 
+def _billed_for(dx: list[str]) -> str:
+    """' for L57.0 and D22.5': the diagnoses a line of a claim sent points at ('' for none on file)."""
+    return f" for {answer_steps._listed(dx)}" if dx else ""
+
+
 def _rows_837(conn: sqlite3.Connection, fx: dict) -> tuple[list[dict], list[str]]:
     """Each send of the item's bill in the 837 claim files (every submission, every payer: what the practice sent, and
     when): the day it went out, the claim id, the payer and its place on the claim (SBR01; the payer before it and what it
     left the patient, where the 837 says), an original, a replacement or a void, and the item's own services billed on it
-    with their charges. On the dashboard's copy, which keeps no 837 file, the send the item's evidence names (sent_837),
+    with their charges and the diagnoses each was billed for. On the dashboard's copy, which keeps no 837 file, the send the item's evidence names (sent_837),
     with a note. ([rows], [notes])."""
     f = fx["item"]
     b = S.bill_of(f.get("patient_control_number"))
@@ -317,18 +322,22 @@ def _rows_837(conn: sqlite3.Connection, fx: dict) -> tuple[list[dict], list[str]
                                  ORDER BY bht_created, patient_control_number, claim_837_key""", (b, b + "~")).fetchall()
         lines: dict[str, list] = {}
         if S._table(conn, "lines_837"):
-            for key, code, dos, mods, chg, units in conn.execute(
-                    """SELECT claim_837_key, procedure_code, service_date, modifiers, charge_cents, units FROM lines_837
+            points = "diagnosis_pointers" if "diagnosis_pointers" in S._cols(conn, "lines_837") else "NULL"
+            for key, code, dos, mods, chg, units, places in conn.execute(
+                    f"""SELECT claim_837_key, procedure_code, service_date, modifiers, charge_cents, units, {points} FROM lines_837
                        WHERE patient_control_number >= ? AND patient_control_number < ? ORDER BY claim_837_key, line_seq""", (b, b + "~")):
-                lines.setdefault(key, []).append((code, str(dos or "")[:10], mods, chg, units))
-        from .x12_837 import later_payers_send
+                lines.setdefault(key, []).append((code, str(dos or "")[:10], mods, chg, units, places))
+        listed = (dict(conn.execute("SELECT claim_837_key, diagnoses FROM claims_837 WHERE patient_control_number >= ? AND "
+                                    "patient_control_number < ? AND diagnoses IS NOT NULL", (b, b + "~")).fetchall())
+                  if "diagnoses" in cols else {})
+        from .x12_837 import dotted, later_payers_send, line_diagnoses
         for key, cid, bht, freq, payer, total, resp, other, other_paid, left, pr, version in sends:
             if S.bill_of(cid) != b:
                 continue
             own = [x for x in lines.get(key, []) if (x[1], x[0]) in keys] if keys else lines.get(key, [])
             rest = len(lines.get(key, [])) - len(own)
-            billed = "; ".join(f"{_line_label(c, d, m)} billed {usd(chg)}" + (f" ({u:g} units)" if u and u != 1 else "")
-                               for c, d, m, chg, u in own)
+            billed = "; ".join(f"{_line_label(c, d, m)} billed {usd(chg)}" + (f" ({u:g} units)" if u and u != 1 else "") + _billed_for(
+                [dotted(x) for x in line_diagnoses(listed.get(key), places)]) for c, d, m, chg, u, places in own)
             what = _FREQ_WORDS.get(freq, "a claim")
             place = _PLACE_WORDS.get(str(resp or "").upper())
             bits = [f"Sent electronically to {payer or 'the payer'} as claim {cid}, {what}" + (f", as its {place} payer" if place and place != "primary" else "")]
@@ -1192,7 +1201,7 @@ def _more(conn: sqlite3.Connection, f: dict, fx: dict) -> dict:
     fx["days"] = surgery_days.days(conn, f, fx)          # ... and the same treatment on the patient's other days
     fx["sisters"] = answer_steps.sister_days(conn, [surgery_days.as_line(f, fx)]).get(f["finding_id"])     # ... by EMA's person, where the payer names no member number
     fx["whole"] = answer_steps.whole_taken_back(conn, [surgery_days.as_line(f, fx)]).get(f["finding_id"])      # the full code it was counted in, taken back
-    fx["dx"] = answer_steps.billed_diagnoses(conn, f)     # the diagnoses the claim sent for this line, where a weekly export holds them
+    fx["dx"] = answer_steps.billed_diagnoses(conn, f)     # the diagnoses the claim sent for this line
     if str(f.get("carc") or "") == "186":
         fx["place"] = ema_only.place_of(conn, f.get("claim_key"))       # where the service was done: what this answer is about
     fx["around"] = surgery_days.facts(conn, f, fx)      # the surgeries of the day and of an earlier follow-up period, where the refusal is about them
@@ -1472,7 +1481,7 @@ def _state_of(conn: sqlite3.Connection, fx: dict, today: str | None) -> dict:
         # a person Started or Sent it since the analysis filed it as expired, under the payer's longer window (states.
         # took_longer): the item is that window's work at once, and its step says which one and by when
         return dict(live, by_person=True)
-    if (stored["work_state"] == "done" and f.get("state_rule") in (S.PREOP_RULE, surgery_package.RULE) and f.get("status") == "in_progress"
+    if (stored["work_state"] == "done" and f.get("state_rule") == surgery_package.RULE and f.get("status") == "in_progress"
             and live.get("work_state") == "work_now" and str(f.get("status_changed_at") or "") >= str(f.get("last_seen") or "~")):
         # a person's Started since the analysis closed it as a surgery's own visit: its words say "press Started: it goes back
         # on the list", so the drawer has the work at once, and the next analysis stores it
@@ -2715,8 +2724,10 @@ def _siblings(conn: sqlite3.Connection, f: dict) -> list[dict]:
         if S.bill_of(x["patient_control_number"]) == b:
             # (no payer's day runs on what the patient owes, nor on what already waits for the payer's answer: nobody works that again)
             theirs, waits = x.get("state_rule") in S.BILL_PATIENT_RULES, x.get("work_state") == "waiting"
+            other = x["payer_group"] not in (None, "", "Patient", f.get("payer_group")) and f.get("payer_group") and S.payer_words(x) != S.payer_words(f)
             out.append({"finding_id": x["finding_id"], "signal": x["signal"], "code": x["procedure_code"], "carc": x["carc"], "cents": x["shortfall_cents"],
                         "problem": _problem(x), "deadline": None if theirs or waits else x["appeal_deadline"],
+                        **({"payer": S.payer_words(x)} if other and not theirs else {}),
                         **({"bill": True} if theirs else {}), **({"waits": True} if waits else {})})
     return sorted(out, key=lambda d: (d.get("deadline") or "9999", d["finding_id"]))[:8]
 
@@ -2726,14 +2737,14 @@ def _sibling_words(sib: list[dict]) -> str:
     $270.00, due Jun 1, 2026)'."""
     by: dict[tuple, list] = {}
     for s_ in sib:
-        by.setdefault((s_["code"] or "the claim", s_["problem"], bool(s_.get("bill")), bool(s_.get("waits"))), []).append(s_)
+        by.setdefault((s_["code"] or "the claim", s_["problem"], bool(s_.get("bill")), bool(s_.get("waits")), s_.get("payer")), []).append(s_)
     out = []
-    for (code, problem, theirs, waits), group in by.items():
+    for (code, problem, theirs, waits, payer), group in by.items():
         label = "to bill to the patient" if theirs else problem
         label = label if label.startswith("Medicare") else label[:1].lower() + label[1:]
         cents = sum(g["cents"] or 0 for g in group)
         due = min((g["deadline"] for g in group if g.get("deadline")), default=None)
-        out.append(f"{code}" + (f" x{len(group)}" if len(group) > 1 else "") + f" ({label}, {usd(cents)}"
+        out.append(f"{code}" + (f" x{len(group)}" if len(group) > 1 else "") + (f" for {payer}" if payer and not label.startswith("Medicare") else "") + f" ({label}, {usd(cents)}"
                    + (f", due {day(due)}" if due else ", already waiting for the payer's answer" if waits else "") + ")")
     return "; ".join(out)
 
@@ -2894,10 +2905,11 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
     if around:
         # the modifiers the patient's other surgeries ask for (followup), or the one a paid line of the claim carries
         pccn_ = _payer_claim_number(fx) if tail else None
+        let = surgery_package.let_go(f) or (("if the note shows none of these, let it go" if followup.visit_of(f).get("lacks") else "") if
+                                            followup.visit_of(f) else "if it was part of that surgery's own care, let it go")
         return around + ((f"; resubmit as a corrected claim, frequency 7, with the original claim number {pccn_}" if pccn_ else
                           "; resubmit as a corrected claim, frequency 7, with the payer's original claim number") if tail else "") + (
-            ("; if the note shows none of these, let it go" if followup.visit_of(f).get("lacks") else "") if followup.visit_of(f) else
-            "; if it was part of that surgery's own care, let it go")
+            f"; {let}" if let else "")
     code = f.get("procedure_code") or "the line"
     sig = f.get("signal") or ""
     rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
@@ -2913,6 +2925,9 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
         for cut in (tail_, "; repeat every other line unchanged", "; repeat every line unchanged"):
             full = full.replace(cut, "")
         return full
+    named = surgery_package.late_change(f)
+    if named:
+        return f"Read the visit note of {day(f.get('service_date'))}. {named}{tail_}; if not, a corrected claim changes nothing: let it go"
     same = _same_day(None, f)
     minor = bool(same) and all((_global_days(c) or 0) in (0, 10) for c in same)
     if sig == "EM_BUNDLED_NO_MODIFIER":
@@ -3193,7 +3208,7 @@ _NOTE_SHOWS = [(re.compile(words + "$", re.S), read, shows, mods, other) for wor
      "It shows only that surgery's own care (a wound check or suture removal, billed as 99024)"),
     (r"Modifier 57: (the decision for the 90-day procedure .+? was made at this visit), so the visit is not in the global package (\(.+\))", _VISIT,
      r"It shows that \1 \2", "57", "A visit before it made the decision"),
-    (r"\S+ was billed with modifier ([0-9, and]+), so ask .+? to pay it as billed: it evaluated (.+?), (a problem .+? did not treat) \(.+\)", _VISIT,
+    (r"\S+ was billed with modifiers? ([0-9, and]+), so ask .+? to pay it as billed: it evaluated (.+?), (a problem .+? did not treat) \(.+\)", _VISIT,
      r"It shows \2 evaluated and managed that day, \3", r"\1", "It does not"),
     (r"(\S+) is separately reportable: (a distinct lesion, site or session), as documented", _PROCEDURE, r"It shows \2 for \1", "",
      "It shows the same lesion, site and session"),
@@ -3201,9 +3216,10 @@ _NOTE_SHOWS = [(re.compile(words + "$", re.S), read, shows, mods, other) for wor
      "It was part of that surgery's own care"),
     (r"(\S+) is separately reportable: it is the reading of a specimen of its own, as the pathology report shows", _REPORT,
      r"It names a specimen of its own for \1", "", "It names one specimen for both"),
+    (r"only if the note shows (.+?) \(modifiers? ([0-9, and]+)\), or (a separate problem) instead \((?:as billed|(modifier 25.*?))\): .+", _VISIT,
+     r"It shows \1", r"\2", lambda m: f"It shows {m[3]} instead: " + (f"ask for {m[4]}" if m[4] else "the same, as billed") + ". It shows neither"),
+    (r"only if the note shows (.+?) \(modifiers? ([0-9, and]+)\): .+", _VISIT, r"It shows \1", r"\2", "It does not"),
     (r"only if the note shows (.+?): (every diagnosis billed on .+)", _VISIT, r"It shows \1", "", r"It shows none (\2)"),
-    (r"only if the note shows (a problem separate from the planned surgery, evaluated and managed that day) \(modifier 25\): (.+)", _VISIT, r"It shows \1", "25",
-     r"It shows none (\2)"),
 )]
 
 
@@ -3212,7 +3228,7 @@ def _note_shows(sentence: str) -> dict | None:
     for words, read, shows, mods, other in _NOTE_SHOWS:
         m = words.match(sentence.strip().rstrip("."))
         if m:
-            return {"read": read, "shows": m.expand(shows), "mods": m.expand(mods), "other": m.expand(other)}
+            return {"read": read, "shows": m.expand(shows), "mods": m.expand(mods), "other": other(m) if callable(other) else m.expand(other)}
     return None
 
 
@@ -3224,7 +3240,7 @@ def _note_first(f: dict, sentence: str, ask: str) -> str | None:
     if not got:
         return None
     of_day = "" if got["read"] == _REPORT else f" of {day(f.get('service_date'))}"
-    return (f"{got['read']}{of_day} first. {got['shows']}: {ask}" + (f" for modifier {got['mods']}" if got["mods"] else "")
+    return (f"{got['read']}{of_day} first. {got['shows']}: {ask}" + (f" for {followup._mods(got['mods'].split(' and '))}" if got["mods"] else "")
             + f". {got['other']}: let it go with that reason.")
 
 
@@ -3344,9 +3360,10 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                 f"Modifier 25: {code} was a separate problem evaluated and managed beyond the pre-procedure work of {same or 'the same-day procedure'} "
                 "(NCCI Policy Manual, chapter I). If the note shows no problem of its own, let it go.")
     if sig == "EM_BUNDLED_MOD57_MAJOR":
+        from . import stakes
         return ([note + " showing the decision for surgery was made at this visit", "the operative note"],
                 f"Modifier 57: the decision for the 90-day procedure ({same or 'the same-day surgery'}) was made at this visit, so the visit is not in "
-                "the global package (CMS Claims Processing Manual ch. 12 sec. 40.2). If a biopsy visit before it made the decision, let it go.")
+                f"the global package (CMS Claims Processing Manual ch. 12 sec. 40.2). If {stakes.decided_before(f)} made the decision, let it go.")
     if sig == "EM_BUNDLED_MOD24":
         return ([note + " showing a problem unrelated to the earlier surgery"],
                 "Modifier 24: the visit treated a problem unrelated to the surgery whose post-op period it falls in; a wound check or suture "
@@ -3465,6 +3482,8 @@ def _unposted(fx: dict) -> dict | None:
     x = max(own, key=lambda r: r["date"] or "")
     if (fx.get("outcome") or {}).get("anchor_basis") == "own_reasons" and x["line_key"] == fx["item"].get("line_key"):
         return None             # EMA holds all of its reductions, on a posting with no check number (ema_checks._posted_unnumbered)
+    if (fx.get("outcome") or {}).get("outcome") == "auto_written_off" and not x["paid"]:
+        return None             # EMA's posting rule wrote the refusal off as it posted it, with no row of a payment of $0 beside it
     if str(x.get("method") or "").upper() == "NON" and (x["paid"] or 0) > 0:
         return None             # an informational notice of a payment that comes on another remittance
     traces = {p.get("trace_key") for p in fx["ema"]["pays"] if p.get("trace_key")}
@@ -3584,8 +3603,6 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
                           "taken once)",
               S.MEDICAID_REFERRAL_SIZE: "what the plan pays for the service once the referral is on the claim, read from its own "
                                         "lines for the code: a Medicaid member is never billed for the charge it put on them",
-              S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
-                            "separate new problem, on a corrected claim with 25)",
               # (the patient's payments alone may be under the charge: what was taken off their balance can make the credit,
               # the second review of 11 Dec 2026, R2-4)
               S.PATIENT_PAID_SIZE: "what EMA shows the patient paid for the service, theirs to get back unless they had agreed to pay for it",
@@ -3684,9 +3701,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                     # decision 2's follow-up: the next payer's contract put it on the practice; nothing to bill or recover
                     steps.append("Nothing to bill: press Done to close it yourself (it counts as done, with nothing recovered).")
                     buttons.append("mark_done")
-                elif rule in (surgery_package.RULE, S.PREOP_RULE):
-                    # the read of 24 Dec 2026: the visit's diagnoses are the surgery's own (surgery_package), or the same clinician had
-                    # planned the surgery before it (stakes.preop_of)
+                elif rule == surgery_package.RULE:
+                    # the claim's own word makes the visit the surgery's (surgery_package._closes)
                     steps.append(surgery_package.done_step(f))
                     buttons.append("mark_done")
                 elif rule == "included_in_global":
@@ -4184,8 +4200,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                     steps.append(f"What the new claim fixes: {change[:1].lower() + change[1:] if change[1:2].islower() else change}.")
                 steps.append("Send it from EMA through the clearinghouse as a new claim and keep the acceptance report (proof of timely filing).")
             elif mroute == "reopening":
-                steps.append(f"Ask for the reopening on {_mac_portal(f)} or by phone; write its reference number in Mark sent.")
                 redet = next((c["date"] for c in clocks if c["process"] == "appeal" and c["date"] and c["date"] >= t), None)
+                # (a reopening does not stop the appeal's clock, and Medicare's refusal to reopen cannot be appealed: both days are said, as
+                # everywhere else a reopening is asked for. 31 Dec 2026: these steps gave neither)
+                steps.append(f"Ask for the reopening on {_mac_portal(f)} or by phone; write its reference number in Mark sent."
+                             + (answer_steps.correction(f, fx, t).get("hurry") or ""))
                 if g79 and redet:
                     steps.append(f"If {grp} refuses the reopening, file a redetermination by {day(redet)} with the operative note showing "
                                  f"{f.get('procedure_code') or 'the line'} was unrelated to the earlier surgery; Medicare takes no faxed "
@@ -7025,7 +7044,7 @@ def _request_again(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today:
     shows = _note_shows(first)
     if shows:
         paper, does = shows["read"].split(" the ", 1)[1], shows["shows"].split(" ", 1)[1]        # ("the visit note", "shows a problem of its own ...")
-        return (f"{said}, only if the {paper} {does}" + (f", for modifier {shows['mods']}" if shows["mods"] else "")
+        return (f"{said}, only if the {paper} {does}" + (f", for {followup._mods(shows['mods'].split(' and '))}" if shows["mods"] else "")
                 + f". {shows['other']}: let it go with that reason."), steps
     return f"{said}: {first}.", steps
 
@@ -7298,18 +7317,6 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
                  "Then mark this item Done. Do not ask the payer for this claim: a payment from it now would be owed back to the "
                  "patient too."],
                 "Patient accounts", ["open_in_ema", "copy_instructions", "log_outcome", "mark_done"])
-    if rule == S.PREOP_RULE:
-        # a visit with 57 on a surgery the same clinician planned before (stakes.preop_of): the note decides, nothing else
-        from . import stakes
-        code = f.get("procedure_code") or "the visit"
-        by = f" by {day(deadline)}" if deadline else ""
-        return (f"Check the note first: {stakes.preop_step(f)}.",
-                [f"Read the visit note of {day(f.get('service_date'))}: does it show a problem separate from the planned surgery (a new "
-                 "lesion or complaint, evaluated and managed that day)?",
-                 "No: the visit was the surgery's pre-op care. Let go with the reason \"pre-op visit inside the global period\".",
-                 f"Yes, and it led to the decision for another major surgery that day: appeal with the note, as 57 says{by}.",
-                 f"Yes, with no surgery decided for it: modifier 25 fits, not 57. Send a corrected claim with {code}-25 and the note{by}."],
-                "Coder, then the biller", ["open_in_ema", "copy_instructions", "log_outcome", "let_go"])
     if rule == "settled_in_ema" and (st.get("settled") or {}).get("kind") == "reversed_share":
         se = st.get("settled") or {}
         return (f"Check first: EMA shows {usd(se.get('ins'))} from an insurer on this line, {usd(se.get('pat'))} from the patient and "

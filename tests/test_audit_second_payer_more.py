@@ -100,11 +100,12 @@ def ema(c, n: int, *, second: str | None = CIGNA, ins_paid: int = 9000, balance:
 
 def lines(c, today: str = TODAY) -> dict:
     """The self-audit on `today`, and its lines of the two next-payer kinds in each list: {list: [(key, category,
-    reason, cents, deadline)]}."""
+    reason, cents, deadline)]} (what nothing on file can judge yet only where there is any: 'unseen')."""
     sc.self_audit(c, today=today, force=True)
-    return {lst: sorted((x["key"], x["category"], x["reason"], int(x["cents"]), x["deadline"])
-                        for x in sc.audit_lists(c, lst, limit=10_000) if x["category"] in NEXT)
-            for lst in ("gap", "listed", "held", "past_window")}
+    got = {lst: sorted((x["key"], x["category"], x["reason"], int(x["cents"]), x["deadline"])
+                       for x in sc.audit_lists(c, lst, limit=10_000) if x["category"] in NEXT)
+           for lst in ("gap", "listed", "held", "unseen", "past_window")}
+    return {lst: v for lst, v in got.items() if v or lst != "unseen"}
 
 
 def cents_of(got: dict) -> list[int]:
@@ -762,7 +763,7 @@ class W:
         self.reopen()
         summ = sc.self_audit(self.conn, today=today, force=True)
         out = {}
-        for lst in ("gap", "listed", "held", "past_window"):
+        for lst in ("gap", "listed", "held", "unseen", "past_window"):
             got = []
             for x in sc.audit_lists(self.conn, lst, limit=10_000):
                 if x["category"] not in NEXT:
@@ -773,12 +774,13 @@ class W:
                                           (x["finding_id"],)).fetchone()
                     how = tuple(r) if r else "gone"
                 got.append((x["key"].split("|", 1)[1], x["category"], x["reason"], int(x["cents"]), how))
-            out[lst] = sorted(got)
+            if got or lst != "unseen":          # (what nothing on file can judge yet: only where there is any)
+                out[lst] = sorted(got)
         return out, summ
 
     def deadlines(self):
         """The audit's day for each next-payer line it counts, in whichever list."""
-        return sorted(x["deadline"] for lst in ("gap", "listed", "held", "past_window")
+        return sorted(x["deadline"] for lst in ("gap", "listed", "held", "unseen", "past_window")
                       for x in sc.audit_lists(self.conn, lst, limit=10_000) if x["category"] in NEXT)
 
     def close(self):
@@ -1826,7 +1828,7 @@ def test_other2_the_second_payers_own_denial_holds_its_line(w, says):
     assert other_items(w) == [("DENIED_OTHER", "work_now", "open", "Cigna")], other_items(w)
     (item,) = w.items("signal = 'DENIED_OTHER'")
     got, summ = w.audit("2026-05-20")
-    every = [(lst, x["category"], int(x["cents"]), x["finding_id"]) for lst in ("gap", "listed", "held", "past_window")
+    every = [(lst, x["category"], int(x["cents"]), x["finding_id"]) for lst in ("gap", "listed", "held", "unseen", "past_window")
              for x in sc.audit_lists(w.conn, lst, limit=10_000) if x["key"].endswith("|99213")]
     assert got == EMPTY, got
     assert every == [("listed", "second_payer_denied", 3000, item["finding_id"])] and zero_figures(summ) == {}, every
@@ -2348,7 +2350,7 @@ def denied(c, summ: dict) -> tuple[list, dict]:
     rate on file (medicaid_second, with its charge): {name: (lines, cents)}."""
     d = summ["rows"]["denials"]
     apart = {"to_patient": "to_patient_cents", "withdrawn": "withdrawn_cents", "medicaid_second": "medicaid_second_charge_cents"}
-    return ([(lst, int(x["cents"]), x["finding_id"]) for lst in ("gap", "listed", "held", "past_window")
+    return ([(lst, int(x["cents"]), x["finding_id"]) for lst in ("gap", "listed", "held", "unseen", "past_window")
              for x in sc.audit_lists(c, lst, limit=10_000) if x["category"] == "second_payer_denied"],
             {k: (d[f"{k}_n"], d[cents]) for k, cents in apart.items() if d.get(f"{k}_n")})
 
@@ -2515,7 +2517,7 @@ def test_SB2_the_second_payers_zero_answer_end_to_end(w, status, adjs, says):
     assert got == EMPTY, got
     assert denied(w.conn, summ) == ([], {"to_patient": (1, 3000)} if of_the_denials else {}), denied(w.conn, summ)
     assert zero_figures(summ) == ({} if of_the_denials else {"second_payer": (1, 3000)}), zero_figures(summ)
-    every = [(lst, x["category"]) for lst in ("gap", "listed", "held", "past_window")
+    every = [(lst, x["category"]) for lst in ("gap", "listed", "held", "unseen", "past_window")
              for x in sc.audit_lists(w.conn, lst, limit=10_000) if x["key"].endswith("|99213")]
     assert every == [], every
 
@@ -2646,7 +2648,7 @@ def test_N3_on_a_claim_ema_has_open_a_denied_share_is_past_its_window_only_when_
     kind.reopen()
     assert lines(kind.conn, today) == EMPTY
     summ = sc.self_audit(kind.conn, today=today, force=True)
-    got = [(lst, x["deadline"], x["payer_group"], int(x["cents"]), x["finding_id"]) for lst in ("gap", "listed", "held", "past_window")
+    got = [(lst, x["deadline"], x["payer_group"], int(x["cents"]), x["finding_id"]) for lst in ("gap", "listed", "held", "unseen", "past_window")
            for x in sc.audit_lists(kind.conn, lst, limit=10_000) if x["key"] == K8 and x["category"] == "second_payer_denied"]
     assert got == [want + (3000, None)], got
     assert zero_figures(summ) == {} and denied(kind.conn, summ)[1] == {}, (zero_figures(summ), denied(kind.conn, summ))
@@ -2961,10 +2963,12 @@ def blind_figures(summ: dict) -> dict:
 
 
 def audit_of(c, today: str = TODAY) -> tuple[dict, dict]:
-    """The self-audit's next-payer lines in each list ({list: [(key, category, cents)]}) and its summary."""
+    """The self-audit's next-payer lines in each list ({list: [(key, category, cents)]}, 'unseen' only where there is any) and its
+    summary."""
     summ = sc.self_audit(c, today=today, force=True)
-    return ({lst: sorted((x["key"], x["category"], int(x["cents"])) for x in sc.audit_lists(c, lst, limit=10_000)
-                         if x["category"] in NEXT) for lst in ("gap", "listed", "held", "past_window")}, summ)
+    got = {lst: sorted((x["key"], x["category"], int(x["cents"])) for x in sc.audit_lists(c, lst, limit=10_000)
+                       if x["category"] in NEXT) for lst in ("gap", "listed", "held", "unseen", "past_window")}
+    return {lst: v for lst, v in got.items() if v or lst != "unseen"}, summ
 
 
 @pytest.mark.parametrize("errors,blind", [

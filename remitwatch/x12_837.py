@@ -47,13 +47,18 @@ can be the patient's: only its state is kept there. A line's own facility or cli
 Read since READ_VERSION 7, per claim: the referral number (REF*9F, of the claim or of a line; the authorization number,
 REF*G1, has always been kept in prior_auth). A claim sent again after a referral denial carries it once the referral was
 got; read before version 7, a claim's referral number is unknown, not absent.
+
+Read since READ_VERSION 8, per claim: its diagnoses (HI, qualifiers ABK and ABF: the ICD-10 codes), in the order the claim
+lists them, which is what each line's pointers (SV1-07) count by. Every claim carries them; until version 8 only the
+pointers were kept, and a rule that asks what a visit was for had only EMA's weekly export, which reaches a few months
+back. Read before version 8, a claim's diagnoses are unknown, not absent.
 """
 from __future__ import annotations
 
 import hashlib
 import os
 import sqlite3
-from typing import Any
+from typing import Any, Iterable
 
 from .x12_835 import Seg, cents, iso_date, iter_segments, sniff_delims, split_envelopes, to_float
 
@@ -62,11 +67,14 @@ from .x12_835 import Seg, cents, iso_date, iter_segments, sniff_delims, split_en
 # patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4), with the patient's name (5), and since
 # the plan's group, the office and the rendering clinician's taxonomy are read (6: the insurer map, built as a version 5 of
 # its own beside the names; a store read under either 5 is read again once, and then holds both), and since the referral
-# number is read (7: REF*9F, which a claim sent again after a referral denial carries when the referral was got)
-READ_VERSION = 7
+# number is read (7: REF*9F, which a claim sent again after a referral denial carries when the referral was got), and
+# since the claim's diagnoses are read (8: HI)
+READ_VERSION = 8
 # the version since which a claim's referral number (REF*9F) is on file: a claim read before it may have carried one
 # (states.resend_unchanged reads a referral denial's resend only from it on)
 REFERRAL_SINCE = 7
+# the version since which a claim's diagnoses are on file: none on a claim read before it says nothing of what it was sent with
+DIAGNOSES_SINCE = 8
 
 DDL = """
 CREATE TABLE IF NOT EXISTS claims_837 (
@@ -99,6 +107,8 @@ EXTRA_CLAIM_COLS = {
     # READ_VERSION 7: the referral number (REF*9F of the claim, or of a line), as the authorization number (REF*G1) is kept in
     # prior_auth. Never on the dashboard's copy (cloud.CLAIMS_837_COLUMNS), as prior_auth is not
     "referral": "TEXT",
+    # READ_VERSION 8: the diagnoses, 'C44311,L570' (no dots; an empty place kept empty, so the lines' pointers still count right)
+    "diagnoses": "TEXT",
 }
 # what the reader before READ_VERSION 2 could take from another payer's loop (2330A NM1*IL, 2330B NM1*PR, 2330D NM1*82):
 # reading a file again rewrites them from the fresh read (reread_837_bytes)
@@ -138,6 +148,11 @@ def _zip5(v: str | None) -> str | None:
     ZIP name a block, more than an office needs."""
     digits = "".join(ch for ch in (v or "") if ch in "0123456789")
     return digits[:5] if len(digits) >= 5 else None
+
+
+def _icd(v: str | None) -> str:
+    """A diagnosis code as the store keeps it: letters and digits alone, 'C44311'."""
+    return "".join(ch for ch in (v or "").upper() if ch.isascii() and ch.isalnum())
 
 
 def _taxonomy(v: str | None) -> str | None:
@@ -371,7 +386,7 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     "first_key": fk, "patient_last": who.get("last"), "patient_first": who.get("first"),
                     "patient_middle": who.get("middle"), "sbr_group_number": sub["group"], "sbr_group_name": sub["group_name"],
                     "billing_state": billing_state, "billing_zip5": billing_zip5, "facility_npi": None, "facility_name": None,
-                    "facility_state": None, "facility_zip5": None, "rendering_taxonomy": None,
+                    "facility_state": None, "facility_zip5": None, "rendering_taxonomy": None, "diagnoses": None,
                 }
             elif sid == "N4":
                 if owner == "billing":
@@ -385,6 +400,12 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
             elif sid == "PRV":
                 if owner == "rendering" and seg.get(1) == "PE" and line is None:
                     claim["rendering_taxonomy"] = _taxonomy(seg.get(3))
+            elif sid == "HI":
+                # 2300: the diagnoses (ABK the first, ABF the others); the segment also gives anesthesia procedures and condition codes
+                parts = [seg.comp(i, d) for i in range(1, len(seg.el))]
+                codes = [_icd(p[1] if len(p) > 1 else "") for p in parts if p and p[0] in ("ABK", "ABF")]
+                if any(codes):
+                    claim["diagnoses"] = ",".join(([claim["diagnoses"]] if claim["diagnoses"] else []) + codes)
             elif sid == "CAS":
                 pr = _cas_pr(seg)
                 if where == "other" and others:
@@ -476,6 +497,50 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
             # professional claims carry the date of service on each line (2400 DTP*472), not on the claim
             c["service_date"] = l["service_date"]
     return {"claims": claims, "lines": lines, "sha256": sha}
+
+
+def dotted(code: str) -> str:
+    """'C44311' as people read it: 'C44.311'."""
+    return code[:3] + ("." + code[3:] if len(code) > 3 else "")
+
+
+def line_diagnoses(diagnoses: str | None, pointers: str | None) -> list[str]:
+    """The diagnoses a line points at (SV1-07: places in the claim's own list), in the line's order: the first is what it was billed for
+    first. [] where the claim has none on file, or the line points at none of them."""
+    listed, out = str(diagnoses or "").split(","), []
+    for p in str(pointers or "").split(","):
+        p = p.strip()
+        code = listed[int(p) - 1] if p.isascii() and p.isdigit() and 0 < int(p) <= len(listed) else ""
+        if code and code not in out:
+            out.append(code)
+    return out
+
+
+def sent_diagnoses(conn: sqlite3.Connection, bills: Iterable[str]) -> dict[tuple[str, str, str], list[str]]:
+    """{(bill, date of service, code): the diagnoses the practice billed the charge for}, of these bills (detect.bill_of), from the newest
+    claim sent that bills the charge and is no void. A charge whose claim was read before DIAGNOSES_SINCE is left out: unknown."""
+    from .detect import bill_of
+    have = {r[1] for r in conn.execute("PRAGMA table_info(claims_837)")}
+    if "diagnoses" not in have or "diagnosis_pointers" not in {r[1] for r in conn.execute("PRAGMA table_info(lines_837)")}:
+        return {}
+    out: dict[tuple[str, str, str], list[str]] = {}
+    for bill in sorted({b for b in bills if b}):
+        of: dict[tuple, str] = {}
+        for pcn, day, code, points, listed, key in conn.execute(
+                """SELECT l.patient_control_number, l.service_date, l.procedure_code, l.diagnosis_pointers,
+                          c.diagnoses, c.claim_837_key
+                   FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key
+                   WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND l.procedure_code IS NOT NULL
+                         AND c.diagnoses IS NOT NULL AND TRIM(COALESCE(c.frequency_code, '')) <> '8'
+                   ORDER BY COALESCE(c.bht_created, ''), c.claim_837_key, l.line_seq""", (bill, bill + "~")):
+            got = line_diagnoses(listed, points)
+            if bill_of(pcn) != bill or not got:
+                continue
+            k = (bill, str(day or "")[:10], code)
+            if of.get(k) != key:            # (a claim sent later says what the charge is billed for now)
+                of[k], out[k] = key, []
+            out[k] += [x for x in got if x not in out[k]]
+    return out
 
 
 def _salt(conn: sqlite3.Connection) -> bytes:

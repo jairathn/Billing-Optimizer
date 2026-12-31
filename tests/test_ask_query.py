@@ -876,7 +876,9 @@ def test_every_name_the_schemas_words_give_can_be_read(every_table, tmp_path):
     query. Each name with an underscore is a column of that table, another table, or one of the values listed here."""
     from remitwatch import ask_query, cloud
     values = {"findings": {"work_now", "cant_check", "ask_second"}, "imap_cells": {"pa_np"}, "selfcheck_audits": {"json_extract"},
-              "every_dollar_lines": {"no_answer"}}
+              "every_dollar_lines": {"no_answer"}, "selfcheck_audit_items": {"past_window"}}
+    from remitwatch import selfcheck
+    assert "past_window" in selfcheck.AUDIT_LISTS
     served, have = str(tmp_path / "served.sqlite"), {}
     cloud.empty_serving(served)
     for path in (every_table, served):          # (between them, every table there is)

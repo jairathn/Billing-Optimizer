@@ -602,8 +602,11 @@ def _audit(panel: dict, brief: bool = False) -> dict:
                  "coverage": {"share": _num(cov.get("share")), "lines_needing_work": _num(cov.get("lines")), "listed": _num(cov.get("listed")),
                               "held_by_a_reason": _num(cov.get("held_by_reason")), "missed": _num(cov.get("missed")),
                               "missed_dollars": _dollars(cov.get("missed_cents")),
+                              # (an audit from before it was told apart counted such lines as missed: no figure, never 0)
+                              "cannot_be_judged_yet": _num(cov.get("unseen")), "cannot_be_judged_yet_dollars": None if cov.get("unseen_cents") is None else _dollars(cov["unseen_cents"]),
                               "words": "Of the lines with money to recover that need work (and have no reason to be left), the share an "
-                                       "item lists in Work now or Waiting or a person's decision covers"},
+                                       "item lists in Work now or Waiting or a person's decision covers. Lines that cannot be judged "
+                                       "until newer files come are in neither part of it"},
                  "precision": {"share": _num(prec.get("share")), "work_now_items": _num(prec.get("work_now")),
                                "look_settled": _num(prec.get("possible_waste")), "look_settled_dollars": _dollars(prec.get("possible_waste_cents")),
                                "words": "Of the items in Work now, the share the audit found no sign of being paid or settled"},

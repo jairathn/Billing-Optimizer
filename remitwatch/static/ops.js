@@ -80,6 +80,13 @@ function opBesideLine(au){
   const words = esc(parts.join(' and '));
   return `<div class="small">Beside it, with no item: ${au.gaps_n ? words : `<button class="linkish" data-op-audit="gap">${words}</button>`}. Never in the money on the table.</div>`;
 }
+// the lines nothing on file can judge yet (an answer due after the newest files end, or an item that says it can't be checked): never
+// among the lines with no item, and never silent
+function opUnseenLine(au){
+  const t = au.totals || {}, n = t.unseen_n || 0;
+  if(!n) return '';
+  return `<div class="small"><button class="linkish" data-op-audit="unseen">${esc(`Cannot be judged until newer files come: ${opFig(t.unseen_cents, n, t.unseen_unsized_n, t.unseen_unsized_charge_cents)}`)}</button></div>`;
+}
 // the lines past their window by RemitWatch's own window rules: counted, never dropped; the last 90 days' open as a list
 function opPastLine(au){
   const pw = (au.totals || {}).past_window || {};
@@ -162,9 +169,9 @@ function opSelfcheckHtml(s){
       <button class="btn" data-op-accept="${esc(acceptable.join(','))}" data-op-run="${esc(last.run_id)}">Accept what run ${esc(last.run_id)} found</button>
       <div class="small" data-op-owner></div></div>` : '';
   const audit = au.today ? `<div class="check"><div><b>The weekly self-audit</b> <span class="small muted">of ${esc(au.today)}</span>
-      <div class="small">${au.gaps_n ? `<button class="linkish" data-op-audit="gap">${esc(opGapWords(au))}</button>` : 'Every line with money to recover has an item.'}
+      <div class="small">${au.gaps_n ? `<button class="linkish" data-op-audit="gap">${esc(opGapWords(au))}</button>` : `Every line with money to recover ${(au.totals || {}).unseen_n ? 'that can be judged now ' : ''}has an item.`}
       ${au.wasted_n ? ` · <button class="linkish" data-op-audit="wasted">${esc(opPl(au.wasted_n, 'item'))} on Work now that look settled</button>` : ''}</div>
-      ${opBesideLine(au)}${opTableLine(au, s)}${opPastLine(au)}
+      ${opBesideLine(au)}${opTableLine(au, s)}${opUnseenLine(au)}${opPastLine(au)}
       <div class="op-list" data-op-list="audit"></div></div></div>` : `<div class="small muted">${esc(`The weekly self-audit has not run yet: it runs once a week${s.audit_when ? ' ' + s.audit_when : ''}.`)}</div>`;
   return `<div class="panel" id="opRunning"><div class="panel-head"><h2>Running on its own</h2>
       <span class="small muted">After every run RemitWatch checks its own work: nothing closed without proof, nothing dropped without a reason, every dollar accounted for.</span></div>
@@ -215,7 +222,7 @@ function opStoreHtml(a){
   </div>`;
 }
 
-function opItemsHtml(items, label){
+function opItemsHtml(items, label, noItem){
   if(!items || !items.length) return '<div class="small muted">Nothing to list.</div>';
   return `<div class="small muted">${esc(label)}</div>` + items.slice(0, 200).map(x => {
     const fid = x.finding_id || (/^[0-9a-f]{24}$/.test(String(x.key || '')) ? x.key : null);
@@ -223,7 +230,7 @@ function opItemsHtml(items, label){
     const cents = x.sized === 0 || x.sized === false ? esc(`no usual payment on file (${money(x.charge_cents)} charged)`)
       : x.cents != null ? money(x.cents) : (x.shortfall_cents != null ? money(x.shortfall_cents) : '');
     const what = x.category ? esc(OP_CATEGORY[x.category] || String(x.category).replace(/_/g, ' ')) : (x.accepted ? 'accepted' : '');
-    const why = x.reason ? opReasonWords(x.reason) : 'a line with no item';
+    const why = noItem || (x.reason ? opReasonWords(x.reason) : 'a line with no item');
     return `<div class="small">${fid ? `<button class="linkish" data-op-open="${esc(fid)}">Open the item</button>` : esc(why)} ${cents} ${what}</div>`;
   }).join('') + (items.length > 200 ? `<div class="small muted">and ${esc(opPl(items.length - 200, 'more'))}</div>` : '');
 }
@@ -242,9 +249,10 @@ function opBind(el, p){
     if(!box) return;
     box.innerHTML = '<div class="small muted">loading…</div>';
     const label = which === 'gap' ? 'Lines with no item working them (money to recover, and beside it credits and payment fees):'
+      : which === 'unseen' ? 'Lines nothing on file can judge until newer files come: their answers were due after the newest files end, or their items say they cannot be checked.'
       : which === 'past_window' ? 'Lines past their window by RemitWatch\'s window rules, closed in the last 90 days: never on the table. A window that is too short shows here.'
       : 'Items on Work now that look settled already: check them before working them.';
-    try { const r = await api('/api/ops/selfcheck/audit/' + which); box.innerHTML = opItemsHtml(r.items, label); opBindOpen(box); }
+    try { const r = await api('/api/ops/selfcheck/audit/' + which); box.innerHTML = opItemsHtml(r.items, label, which === 'unseen' ? 'an answer due after the newest files end' : ''); opBindOpen(box); }
     catch(e){ box.innerHTML = `<div class="small sev-high">The list did not come back (${esc(e.message || 'no answer')}).</div>`; }
   }));
   // money on the table: Results' panel shows it by kind (results.js rsTableHtml)

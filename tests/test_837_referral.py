@@ -1,4 +1,4 @@
-"""The 837 at READ_VERSION 7: each claim's referral number (REF*9F, of the claim or of a line) is kept, as its authorization
+"""The 837 since READ_VERSION 7: each claim's referral number (REF*9F, of the claim or of a line) is kept, as its authorization
 number (REF*G1) always was (prior_auth).
 
 The review of 11 Dec 2026 (M2): the rule for a claim sent again unchanged after a referral denial
@@ -39,8 +39,8 @@ def _file(*claims: str, n: int = 1) -> bytes:
     return file837(billing() + subscriber(2) + "".join(claims), n=n)
 
 
-def test_the_reader_is_version_7_and_keeps_the_referral_column_on_every_store():
-    assert x12_837.READ_VERSION == 7 and x12_837.REFERRAL_SINCE == 7
+def test_the_reader_keeps_the_referral_column_on_every_store_since_version_7():
+    assert x12_837.READ_VERSION >= x12_837.REFERRAL_SINCE == 7
     assert x12_837.EXTRA_CLAIM_COLS.get("referral") == "TEXT" and "referral" in x12_837.CLAIM_COLS
     conn = Store(":memory:").conn
     conn.executescript(x12_837.DDL)                     # a store made before version 7 gains the column
@@ -54,13 +54,14 @@ def test_a_referral_number_on_the_claim_or_on_a_line_is_kept_beside_the_authoriz
     assert (got["CB0000R01C017"]["referral"], got["CB0000R01C017"]["prior_auth"]) == (REFERRAL, AUTH)
     assert (got["CB0000R02C017"]["referral"], got["CB0000R02C017"]["prior_auth"]) == (REFERRAL, None)
     assert (got["CB0000R03C017"]["referral"], got["CB0000R03C017"]["prior_auth"]) == (None, None)
-    assert {c["read_version"] for c in got.values()} == {7}
+    assert {c["read_version"] for c in got.values()} == {x12_837.READ_VERSION}
 
 
 @pytest.mark.parametrize("kind", ["file", "compact"])
 def test_the_store_keeps_it_and_a_claim_read_before_version_7_gets_it_when_read_again(tmp_path, kind):
     """Ingested on the server's file store and the compact image the serverless cycle works on; a claim as the reader of
     version 6 left it (no referral read) gets its referral number and the new version when its file is read again."""
+    now = x12_837.READ_VERSION
     s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
     try:
         data = _file(_claim("CB0000R01C017", claim_ref=REFERRAL), _claim("CB0000R03C017"))
@@ -68,13 +69,13 @@ def test_the_store_keeps_it_and_a_claim_read_before_version_7_gets_it_when_read_
         path.write_bytes(data)
         assert x12_837.ingest_837_file(s, str(path))["claims"] == 2
         rows = {r[0]: (r[1], r[2]) for r in s.conn.execute("SELECT patient_control_number, referral, read_version FROM claims_837")}
-        assert rows == {"CB0000R01C017": (REFERRAL, 7), "CB0000R03C017": (None, 7)}, rows
+        assert rows == {"CB0000R01C017": (REFERRAL, now), "CB0000R03C017": (None, now)}, rows
         s.conn.execute("UPDATE claims_837 SET referral=NULL, read_version=6")
         s.conn.commit()
         assert x12_837.files_to_reread(s.conn), "a claim read before version 7 is listed to be read again"
         x12_837.reread_837_bytes(s.conn, data)
         rows = {r[0]: (r[1], r[2]) for r in s.conn.execute("SELECT patient_control_number, referral, read_version FROM claims_837")}
-        assert rows == {"CB0000R01C017": (REFERRAL, 7), "CB0000R03C017": (None, 7)}, rows
+        assert rows == {"CB0000R01C017": (REFERRAL, now), "CB0000R03C017": (None, now)}, rows
         assert not x12_837.files_to_reread(s.conn)
     finally:
         s.close()

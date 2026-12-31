@@ -144,7 +144,7 @@ def named(c, a: dict) -> list[tuple]:
     its cents), and each figure a row counts apart (selfcheck.NOTE_FIGURES), (the row, the figure, how many, their cents or,
     with none, their charge). Left out: the payments too recent or too old to check (they name no share), and the two parts
     of the next payers' $0 answers (the whole is there)."""
-    out = [(lst, x["category"], x["cents"]) for lst in ("gap", "listed", "held", "past_window") for x in gaps(c, lst=lst)]
+    out = [(lst, x["category"], x["cents"]) for lst in ("gap", "listed", "held", "unseen", "past_window") for x in gaps(c, lst=lst)]
     for row, r in a["rows"].items():
         for f in (x[:-2] for x in sc.NOTE_FIGURES if x.endswith("_n")):
             if r.get(f"{f}_n") and f not in ("unchecked", "second_zero_held", "second_zero_past"):
@@ -1068,7 +1068,7 @@ def test_the_copy_carries_the_new_kinds_and_columns_and_an_older_copy_still_read
     copy = sqlite3.connect(path)
     try:
         assert sc.money_table(copy, TODAY) == sc.money_table(c, TODAY)
-        for lst in ("gap", "listed", "held", "past_window"):
+        for lst in ("gap", "listed", "held", "unseen", "past_window"):
             assert sc.audit_lists(copy, lst) == sc.audit_lists(c, lst), lst
         assert {g["category"] for g in sc.audit_lists(copy, "gap")} == {"credit_owed_back", "denial_in_window"}
         assert [(g["sized"], g["charge_cents"]) for g in sc.audit_lists(copy, "gap", row="denials")] == [(0, 20000)]

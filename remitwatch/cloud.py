@@ -57,7 +57,7 @@ LOCK = "lock.json"
 CURSOR = "cursor.json"
 SERVING_MARK = "serving.json"       # which version of the store the dashboard's copy was built from, and by which build
 RESULTS_MIN_LEFT_S = 45             # the Results figures are worked out by a run with at least this much time left
-SERVING_BUILD = "23"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
+SERVING_BUILD = "24"                # bump when SERVING_TABLES changes: a copy made by another build is made again (7: the
                                     # release's heirs, or push 2's EMA reports; 8: what the A/R's billing notes say, and the
                                     # 835 claims of whole bills; 9: both together; 10: the runs' logs, the decision log, the
                                     # self-check's lists and the archive's index; 11: what the payers' recoupments took from
@@ -79,7 +79,9 @@ SERVING_BUILD = "23"                # bump when SERVING_TABLES changes: a copy m
                                     # name it), and how each clinician was typed, provider_tiers.source: a copy built
                                     # before holds neither; 22: the longer window that may still cover an expired item,
                                     # findings.longer_until and longer_kind: codes.LONGER_WINDOWS;
-                                    # 23: the first line of each open item's page, findings.page_step: detect._page_steps)
+                                    # 23: the first line of each open item's page, findings.page_step: detect._page_steps;
+                                    # 24: the diagnoses the sends were billed for, claims_837.diagnoses with
+                                    # lines_837.diagnosis_pointers: x12_837.sent_diagnoses)
 MARKS = "notified.json"             # which alerts have been mailed, and when the last report went out
 PRESS = "press.json"                # the owner's decision 1: when someone last pressed "Run the analysis now" (and who, as a
                                     # fingerprint), so a second press before the run has taken its lock starts nothing
@@ -1676,15 +1678,15 @@ def _bills_837() -> str:
 
 
 BILLS_837 = _bills_837()
-# what the pages read of a send (story's 837 rows, states' resends, and who a claim no payer answered is about: the
-# patient's name and the member id it was billed under, shown where the site shows names): no keyed hash of a patient
-# (patient_key, person_key, first_key), no file it came from, no claim reference the pages do not show
+# what the pages read of a send (story's 837 rows with the diagnoses each line was billed for, states' resends, and who a
+# claim no payer answered is about: the patient's name and the member id it was billed under, shown where the site shows
+# names): no keyed hash of a patient (patient_key, person_key, first_key), no file it came from, no claim reference the pages do not show
 CLAIMS_837_COLUMNS = ("claim_837_key,bht_created,patient_control_number,total_charge_cents,frequency_code,place_of_service,"
                       "payer_name,payer_id,service_date,line_count,payer_resp,filing_indicator,other_payer_name,other_payer_id,"
                       "other_payer_resp,other_paid_cents,other_left_cents,other_pr_cents,read_version,patient_last,patient_first,"
-                      "patient_middle,subscriber_id")
+                      "patient_middle,subscriber_id,diagnoses")
 LINES_837_COLUMNS = ("line_837_key,claim_837_key,patient_control_number,line_seq,procedure_code,modifiers,charge_cents,units,"
-                     "service_date")
+                     "service_date,diagnosis_pointers")
 SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
     # table, column whitelist (None = every shared column), filter
     ("findings", None, None), ("payer_rates", None, None), ("fee_table", None, None), ("provider_tiers", None, None),

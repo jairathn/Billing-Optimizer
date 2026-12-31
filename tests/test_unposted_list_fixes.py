@@ -1854,6 +1854,35 @@ def test_a_persons_started_on_the_check_keeps_the_check_and_its_words(world, tmp
 
 
 @pytest.mark.parametrize("case", ["backed_out", "voided"])
+def test_a_persons_started_on_the_check_keeps_its_words_whole(world, tmp_path, case):
+    """The review of 14 Dec 2026 (N2). The Started went on top of the check's words, which can fill most of the 300 characters an
+    item's state keeps, and the whole was cut at 300: the list's hover and the stored state lost the end of the step. The Started is
+    named on top in as few words as leave the check's own words whole: the person and the day, else the person, else the word
+    alone (a long invented name). The drawer has the person and the day in the item's history either way."""
+    from remitwatch import actions
+    store, lg = world
+    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
+    rule, today = ("post_backed_out", "2026-11-10") if case == "backed_out" else ("post_charge_voided", "2026-06-05")
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today=today)
+    (f,) = listed(store, tk)
+    words, fid = f["state_basis"].rstrip(" ."), f["finding_id"]
+    assert f["state_rule"] == rule and 100 < len(words) <= 300, (f["state_rule"], len(words), words)
+    room = 300 - len(words) - len(". ")
+    on = f" on {dt.date.fromisoformat(today):%b} {int(today[8:])}, {today[:4]}"
+    fits_all, fits_who = ("B" * (room - len("Started by ") - k) for k in (len(on), 0))
+    for who, lead in ((fits_all, f"Started by {fits_all}{on}"), (fits_all + "B", f"Started by {fits_all}B"), (fits_who, f"Started by {fits_who}"),
+                      (fits_who + "B", "Started")):
+        assert actions.apply_status(store.conn, fid, "open", "", None, who, at=f"{today}T14:00:00+00:00")
+        assert actions.apply_status(store.conn, fid, "in_progress", "checking it", None, who, at=f"{today}T15:00:00+00:00")
+        store.conn.commit()
+        run(store, today=today)
+        (f,) = listed(store, tk)
+        assert (f["status"], f["state_rule"]) == ("in_progress", rule), said(store, tk)
+        assert f["state_basis"].rstrip(".") == f"{lead}. {words}" and len(f["state_basis"]) <= 300, (len(f["state_basis"]), f["state_basis"])
+
+
+@pytest.mark.parametrize("case", ["backed_out", "voided"])
 def test_a_persons_started_after_their_sent_on_the_check_works_their_own_line(world, tmp_path, case):
     """The review of 14 Dec 2026 (N1). A person marked the check Sent (the next run waits on it, at the payment's dollars),
     then pressed Started the next day. The next run threw the Sent away: the check again, as if nobody had acted. A

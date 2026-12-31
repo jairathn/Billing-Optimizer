@@ -86,8 +86,9 @@ TABLES = {
                   "write-offs (server only; empty where the Production report is not read).",
     "ema_note_readings": "What each A/R billing note was read as (fixed facts; the note's text is not kept).",
     "claims_837": "Claims the practice sent (837): send date, payer, billing and rendering clinician, place of service, "
-                  "service facility (the office).",
-    "lines_837": "The lines of the claims sent: code, modifiers, units, charge, date of service.",
+                  "service facility (the office), diagnoses (the claim's ICD-10 codes in its order, no dots: 'C44311,L570').",
+    "lines_837": "The lines of the claims sent: code, modifiers, units, charge, date of service, diagnosis_pointers (which of "
+                 "the claim's diagnoses the line was billed for: '2,1' is its second, then its first).",
     "exposure": "Lines billed by payer, clinician, code and period (the denominators of the per-100 rates).",
     "exposure_daily": "Lines billed per day.",
     "fee_table": "The practice's own fee (charge) per code.",
@@ -163,7 +164,8 @@ TABLES = {
     "results_snapshots": "The Results tab's figures as of each run.",
     "selfcheck_audits": "Each weekly self-audit: at, today, why, summary (JSON; two whose json_extract(summary, '$.audit_version') "
                        "differ are not counted by the same rules).",
-    "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
+    "selfcheck_audit_items": "The self-audit's lines by list (key, category, payer_group, month, cents): gap (no item), listed, held (decided), "
+                             "unseen (cannot be judged until newer files come), past_window, wasted.",
     "selfcheck_money": "The money checks' results.",
     "every_dollar_lines": "Results' panel 'Every dollar on your remittances': each service nobody is working, as of the last check (server "
                           "only). part (what happened to it: refused, short, no_answer and so on), payer_group, reason (the payer's code, or "

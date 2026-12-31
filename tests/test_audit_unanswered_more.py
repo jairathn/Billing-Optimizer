@@ -55,8 +55,8 @@ def open_line(c, n: int, svc: str, charged: str, payer: dict, *, cpt: str = "992
 
 
 def where(c, key: str) -> tuple | None:
-    """The newest audit's list that holds a line (gap, listed, held or past_window), with its last day and its dollars."""
-    for lst in ("gap", "listed", "held", "past_window"):
+    """The newest audit's list that holds a line (gap, listed, held, unseen or past_window), with its last day and its dollars."""
+    for lst in ("gap", "listed", "held", "unseen", "past_window"):
         for g in gaps(c, lst=lst):
             if g["key"] == key:
                 return lst, g["deadline"], g["cents"]
@@ -522,6 +522,11 @@ def holding(a: dict) -> dict:
     return {h["held_as"]: (h["n"], h["cents"]) for h in a["gaps_by_holding"]}
 
 
+def unseen(a: dict) -> dict:
+    """What nothing on file can judge yet, by how RemitWatch holds it: beside the gaps, never in them."""
+    return {h["held_as"]: (h["n"], h["cents"]) for h in a["unseen_by_holding"]}
+
+
 def test_NA3_a_claim_sent_again_waits_for_the_answer_to_its_newest_send(kind):
     """Claim ZZ00T0801C001 went to Blue Cross on Jan 8, 2026 and was never answered; its replacement C002 went out on May 28.
     Detection waits for C002's answer until Jun 27 (the newest send + 30 days): on Jun 10 the line is counted apart as not
@@ -589,12 +594,12 @@ def test_NA3_guard_a_resend_whose_answer_is_overdue_is_a_gap_and_a_listed_one_st
     assert a["rows"]["never_answered"]["waiting_n"] == 0
 
 
-def test_NA3_a_claim_due_after_productions_last_day_is_a_gap_that_cannot_be_checked(kind):
+def test_NA3_a_claim_due_after_productions_last_day_cannot_be_judged_yet(kind):
     """EMA alone knows the claim (no 837): charged Apr 20, 2026, its answer is due Jun 4 (G8's 45 days), and EMA's
-    Production report reaches only Jun 1. On Jun 10 the line stays a gap with its dollars, named as one the feeds cannot
-    check yet (blindness is loud: never dropped, never waiting forever on a stalled feed). A claim charged Apr 1 (due May
-    16) is a plain gap: Production shows no answer through Jun 1. A claim sent on Mar 2 (due Apr 1) whose payer's 835s on
-    file stop on Feb 5 cannot be checked either."""
+    Production report reaches only Jun 1. On Jun 10 nothing on file can say whether it was answered: no gap of the lists, and
+    never dropped or waiting forever on a stalled feed, but a line of its own list with its dollars (blindness is loud). A claim
+    charged Apr 1 (due May 16) is a plain gap: Production shows no answer through Jun 1. A claim sent on Mar 2 (due Apr 1) whose
+    payer's 835s on file stop on Feb 5 cannot be judged either."""
     c = kind.conn
     behind = open_line(c, 805, "2026-04-17", "2026-04-20", BCT)
     plain = open_line(c, 806, "2026-03-30", "2026-04-01", BCT, start=5030)
@@ -603,28 +608,36 @@ def test_NA3_a_claim_due_after_productions_last_day_is_a_gap_that_cannot_be_chec
     production(c, "2026-06-01")
     kind.reopen()
     a = audit(kind.conn, "2026-06-10")
-    assert [where(kind.conn, k)[0] for k in (behind, plain, stopped)] == ["gap"] * 3
-    assert holding(a) == {"feed_behind": (2, 18000), "no_item": (1, 9000)}
+    assert [where(kind.conn, k)[0] for k in (behind, plain, stopped)] == ["unseen", "gap", "unseen"]
+    assert holding(a) == {"no_item": (1, 9000)} and unseen(a) == {"feed_behind": (2, 18000)}
+    r = a["rows"]["never_answered"]
+    assert (r["gap_n"], r["gap_cents"], r["unseen_n"], r["unseen_cents"], r["waiting_n"]) == (1, 9000, 2, 18000, 0)
+    # neither side of the share, nor the money on the table
+    assert (a["gaps_n"], a["gaps_cents"], a["unseen_n"], a["unseen_cents"]) == (1, 9000, 2, 18000)
+    assert (a["coverage"]["missed"], a["coverage"]["unseen"], a["coverage"]["unseen_cents"]) == (1, 2, 18000)
+    assert (a["totals"]["gap_n"], a["totals"]["unseen_n"], a["totals"]["unseen_cents"]) == (1, 2, 18000)
 
 
-def test_NA3_a_bill_sent_with_no_answers_on_file_at_all_is_a_gap_that_cannot_be_checked(kind):
+def test_NA3_a_bill_sent_with_no_answers_on_file_at_all_cannot_be_judged_yet(kind):
     """No remittance is on file at all and no Production report: nothing can show the payer's answer. A claim sent on Mar 2,
-    2026 (due Apr 1) is a gap on Jun 10 with its charge (no usual payment sizes it), named as one the feeds cannot check yet,
-    never waiting and never dropped."""
+    2026 (due Apr 1) is on Jun 10 one nothing on file can judge, with its charge (no usual payment sizes it): never waiting, never
+    dropped, never a gap."""
     c = kind.conn
     ema_line(c, 820, svc="2026-01-05", cpt="99213", bill="ZZ00T0820", first_charge_posted="2026-01-06", **BCT)
     sent(c, "ZZ00T0820C001", "2026-03-02", payer="BLUE CROSS TEST")
     kind.reopen()
     a = audit(kind.conn, "2026-06-10")
-    assert where(kind.conn, "ZZ00T0820|2026-01-05|99213") == ("gap", "2028-04-05", 0)
-    assert holding(a) == {"feed_behind": (1, 0)}
-    assert a["rows"]["never_answered"]["waiting_n"] == 0
+    assert where(kind.conn, "ZZ00T0820|2026-01-05|99213") == ("unseen", "2028-04-05", 0)
+    assert holding(a) == {} and unseen(a) == {"feed_behind": (1, 0)}
+    r = a["rows"]["never_answered"]
+    assert (r["waiting_n"], r["gap_n"], r["unseen_n"], r["unseen_unsized_n"], r["unseen_unsized_charge_cents"]) == (0, 0, 1, 1, 15000)
+    assert (r["unsized_n"], r["unsized_charge_cents"]) == (0, 0)       # (the money on the table's own unsized lines)
 
 
 def test_NA3_a_line_past_the_feeds_last_day_keeps_the_holding_of_the_item_remitwatch_set_aside(kind):
-    """Due Jun 4 by G8's clock while Production reaches Jun 1, the line is a gap the feeds cannot check; but where RemitWatch's
-    own item for it is set aside (can't be checked) or expired, the gap is named by that item, with its id, as every other
-    gap is: only a line no item works is named by the feeds."""
+    """Due Jun 4 by G8's clock while Production reaches Jun 1, the feeds cannot judge the line. Where RemitWatch's own item for it
+    says it can't be checked, it is named by that item, with its id. Where the item expired, RemitWatch decided on it: that is a gap,
+    whatever the feeds show, named by its item as every other gap is. Only a line no item works is named by the feeds."""
     c = kind.conn
     aside = open_line(c, 821, "2026-04-17", "2026-04-20", BCT)
     gone = open_line(c, 822, "2026-04-17", "2026-04-20", BCT, start=5600)
@@ -637,9 +650,9 @@ def test_NA3_a_line_past_the_feeds_last_day_keeps_the_holding_of_the_item_remitw
     production(c, "2026-06-01")
     kind.reopen()
     a = audit(kind.conn, "2026-06-10")
-    assert [where(kind.conn, k)[0] for k in (aside, gone)] == ["gap", "gap"]
-    assert holding(a) == {"cant_check": (1, 9000), "expired": (1, 9000)}
-    got = {g["key"]: g["finding_id"] for g in gaps(kind.conn, "never_answered")}
+    assert [where(kind.conn, k)[0] for k in (aside, gone)] == ["unseen", "gap"]
+    assert holding(a) == {"expired": (1, 9000)} and unseen(a) == {"cant_check": (1, 9000)}
+    got = {g["key"]: g["finding_id"] for lst in ("gap", "unseen") for g in gaps(kind.conn, "never_answered", lst)}
     assert (got[aside], got[gone]) == ("F-na3-aside", "F-na3-gone")
 
 
@@ -801,7 +814,7 @@ def test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap(
         c.execute("""INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, procedure_code, modifiers,
                      charge_cents, service_date) VALUES (?,?,?,?,?,?,?)""",
                   (f"L-{link}", f"K-{link}", f"ZZ00T{link:04d}C001", "88305", mod, 15000, "2026-03-02"))
-    c.commit()
+    newer_835(c)            # (the part's claim file was sent in March: Blue Cross's remittances reach the day its answer was due)
     kind.reopen()
     a = audit(kind.conn, "2026-06-10")
     gap = {g["key"] for g in gaps(kind.conn, "never_answered")}
@@ -1065,7 +1078,7 @@ def period_remit(c, n: int, svc: str, *, end: str | None = None, statement: tupl
 
 def kinds_of(c, key: str) -> set:
     """The categories of the newest audit's lines on a key, in any list."""
-    return {g["category"] for lst in ("gap", "listed", "held", "past_window") for g in gaps(c, lst=lst) if g["key"] == key}
+    return {g["category"] for lst in ("gap", "listed", "held", "unseen", "past_window") for g in gaps(c, lst=lst) if g["key"] == key}
 
 
 def test_NA10_an_835_line_dated_by_its_service_period_answers_its_ema_line(kind):
@@ -1723,17 +1736,17 @@ def test_side_by_side_NA3_a_claim_first_sent_past_its_limit_is_past_its_window(w
     assert (ln["list"], ln["deadline"]) == ("past_window", "2026-04-05") and o["row"]["gap_n"] == 0
 
 
-def test_side_by_side_NA3_a_claim_due_after_productions_last_day_is_a_gap_detection_cannot_check_yet(w):
+def test_side_by_side_NA3_a_claim_due_after_productions_last_day_is_one_neither_side_can_judge_yet(w):
     """Blue Cross EMA claim 324 charged Apr 20, 2026: G8's answer is due Jun 4, and Production reaches Jun 1, so detection
-    lists nothing yet. On Jun 10 the audit counts it a gap the feeds cannot check, with its dollars. Once Production reaches
+    lists nothing yet. On Jun 10 the audit counts it, with its dollars, as one nothing on file can judge. Once Production reaches
     Jun 25, G8 lists it and the audit's line is listed."""
     usual_835(w.s, "99213", 80, 150, base=880)
     rows, ar = one_claim(324, D(2026, 4, 17), D(2026, 4, 20))
     w.load(rows + other_activity(D(2026, 6, 1), base=970), ar)
     w.run("2026-06-10")
     o = observe(w, "2026-06-10")
-    assert claim_items(o) == [] and line(o, "ZZ00T0324|2026-04-17|99213")["list"] == "gap"
-    assert o["holding"] == {"feed_behind": (1, 8000)}
+    assert claim_items(o) == [] and line(o, "ZZ00T0324|2026-04-17|99213")["list"] == "unseen"
+    assert o["holding"] == {} and (o["row"]["unseen_n"], o["row"]["unseen_cents"]) == (1, 8000)
     w.load(other_activity(D(2026, 6, 25), base=975, svc=D(2026, 5, 11)), None)
     w.run("2026-06-30")
     o = observe(w, "2026-06-30")

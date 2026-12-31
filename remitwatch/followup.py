@@ -36,13 +36,18 @@ def _and(words: list[str]) -> str:
     return " and ".join([", ".join(words[:-1]), words[-1]]) if len(words) > 1 else "".join(words)
 
 
+def _mods(marks: Any) -> str:
+    """'modifier 25', 'modifiers 24 and 57'."""
+    marks = list(marks)
+    return f"modifier{'s' if len(marks) > 1 else ''} {_and(marks)}"
+
+
 # --------------------------------------------------------------------------------------------------------- a refused visit
 def visit(det: Any, l: Mapping, mods: Any, own: bool = False) -> dict | None:
     """The surgeries around a refused visit, on every bill of the patient, answered or only sent: {'major': [its 90-day procedures
     of that day or the next: {'code', 'date', 'next_day', 'claim', 'own' (on the visit's claim), 'sent'}], 'minor': [the day's codes
     with a 0- or 10-day period], 'earlier': the surgery whose follow-up period covers the day (patient_days.surgery_before),
-    'planned': the day the same clinician had planned that surgery at (planned_before), 'lacks': the modifiers of 24, 25 and 57
-    these ask for and the visit does not carry}. None where the claim alone says it all: no earlier surgery, and no 90-day one but
+    'lacks': the modifiers of 24, 25 and 57 these ask for and the visit does not carry}. None where the claim alone says it all: no earlier surgery, and no 90-day one but
     on the claim itself of a visit billed with 57 (with `own`, that one counts: a refusal of the modifier 57 itself is answered by
     it)."""
     days = patient_days.procedures(det, l, 0, 1)
@@ -52,22 +57,10 @@ def visit(det: Any, l: Mapping, mods: Any, own: bool = False) -> dict | None:
     earlier = patient_days.surgery_before(det, l)
     if not earlier and not any(own or "57" not in set(mods or ()) or not x["own"] or x["next_day"] for x in major):
         return None
-    planned = planned_before(det, l) if major and "57" not in set(mods or ()) else None
     # the visit's own claim first: a payer reads the claim before the patient's other bills
     major.sort(key=lambda x: (x["next_day"], not x["own"], x["code"]))
-    needs = (["24"] if earlier else []) + (["25"] if minor or planned else []) + (["57"] if major and not planned else [])
-    return {"major": major[:3], "minor": minor[:6], "earlier": earlier, "lacks": [m for m in needs if m not in set(mods or ())],
-            **({"planned": planned} if planned else {})}
-
-
-def planned_before(det: Any, l: Mapping) -> dict | None:
-    """The day the same clinician had already decided the 90-day surgery at, for a visit billed without 57 (stakes.preop_of: their
-    biopsy of the patient in the 60 days before, or their Mohs session or surgery after it): the visit is then the surgery's own
-    pre-op care, and 57 is not its modifier. None where nothing on file says so."""
-    from . import stakes
-    return stakes.preop_of(det, dict(l), [
-        {"procedure_code": x["code"], "service_date": x["date"], "claim_status_code": "1", "rendering_provider_npi": x["npi"],
-         "line_key": x["line_key"], "modifiers_list": sorted(x["mods"] or ())} for x in patient_days.of(det).rows(l.get("claim_key"))])
+    needs = (["24"] if earlier else []) + (["25"] if minor else []) + (["57"] if major else [])
+    return {"major": major[:3], "minor": minor[:6], "earlier": earlier, "lacks": [m for m in needs if m not in set(mods or ())]}
 
 
 def postop(l: Mapping, rec: Mapping | None) -> dict | None:
@@ -133,29 +126,9 @@ def _adds(rec: Mapping) -> list[tuple[str, str]]:
             out.append((m, f"57 for {_major_words(rec)}, if the note shows this visit made the decision for it"))
         elif m == "24":
             out.append((m, f"24 for {surgery_words(rec['earlier'])}, if the note shows a problem unrelated to it"))
-        elif rec.get("minor"):
-            out.append((m, f"25 for the same-day {_and(list(rec['minor']))}, if the note shows a separate evaluation"))
         else:
-            out.append((m, "25 for a problem separate from the planned surgery, if the note shows one"))
+            out.append((m, f"25 for the same-day {_and(list(rec['minor']))}, if the note shows a separate evaluation"))
     return out
-
-
-def planned(f: Mapping | None) -> dict:
-    """The day the same clinician had already decided a refused visit's 90-day surgery at (planned_before); {} for any other item."""
-    got = visit_of(f).get("planned")
-    return got if isinstance(got, dict) else {}
-
-
-def planned_words(f: Mapping) -> str:
-    """'the same clinician's biopsy of Mar 12, 2026 (11102, 20 days before) had planned the 90-day 14040 of that day, so the visit is
-    that surgery's own pre-op care, in its payment' ('' for any other item)."""
-    from .states import day
-    pre = planned(f)
-    if not pre:
-        return ""
-    what = {"mohs": "Mohs surgery", "surgery": "surgery"}.get(pre.get("kind") or "", "biopsy")
-    return (f"the same clinician's {what} of {day(pre.get('date'))} ({', '.join(pre.get('codes') or [])}, {pre.get('days_before')} days "
-            f"before) had planned {_major_words(visit_of(f))}, so the visit is that surgery's own pre-op care, in its payment")
 
 
 def visit_fix(f: Mapping) -> str:
@@ -172,14 +145,11 @@ def visit_fix(f: Mapping) -> str:
         return (f"Keep modifier 57 on {code}: it is right for {_major_words(rec)}. Correct what else the remark names"
                 if right_57(rec, marks) else "")
     keep = f", and keep {_and(marks)}" if marks else ""
-    if planned(f):
-        return (f"Only if the note shows a problem separate from the planned surgery, add modifier {_and(rec['lacks'])} to {code}{keep}: "
-                + planned_words(f))
     if right_57(rec, marks):
         # 57 stands for the surgery the claim does not show: what the claim lacks goes beside it, never in its place
-        return (f"Add modifier {_and(rec['lacks'])} beside 57 on {code}, and keep 57: it is right for {_major_words(rec)}. Add "
+        return (f"Add {_mods(rec['lacks'])} beside 57 on {code}, and keep 57: it is right for {_major_words(rec)}. Add "
                 + _and([w for _m, w in _adds(rec)]))
-    return f"Add modifier {_and(rec['lacks'])} to {code}{keep}: " + _and([w for _m, w in _adds(rec)])
+    return f"Add {_mods(rec['lacks'])} to {code}{keep}: " + _and([w for _m, w in _adds(rec)])
 
 
 def visit_lines(f: Mapping) -> list[str]:
@@ -190,12 +160,9 @@ def visit_lines(f: Mapping) -> list[str]:
     if not rec:
         return []
     out = []
-    if planned(f):
-        said = planned_words(f)
-        return [f"Read the note first: {said}. Let it go unless the note shows a problem separate from the planned surgery that day."]
     if rec.get("lacks"):
         fix = "A reopening" if f.get("payer_kind") == "medicare" else "A corrected claim"
-        out.append(f"The visit lacks modifier {_and(rec['lacks'])}: " + _and([w for _m, w in _adds(rec)]) + f". {fix} can add "
+        out.append(f"The visit lacks {_mods(rec['lacks'])}: " + _and([w for _m, w in _adds(rec)]) + f". {fix} can add "
                    f"{'it' if len(rec['lacks']) == 1 else 'them'}; the note has to show the same.")
     if rec.get("earlier") and "24" in _marks(f):
         out.append(f"The earlier surgery on file is {surgery_words(rec['earlier'])}: the note has to show a problem unrelated to it.")
@@ -204,7 +171,7 @@ def visit_lines(f: Mapping) -> list[str]:
 
 def appeal_lines(f: Mapping) -> list[str]:
     """visit_lines as an appeal's own steps: [] where its argument already says them (visit_argument)."""
-    return [] if planned(f) or right_57(visit_of(f), _marks(f)) else visit_lines(f)
+    return [] if right_57(visit_of(f), _marks(f)) else visit_lines(f)
 
 
 def visit_argument(f: Mapping) -> tuple[list[str], str] | None:
@@ -214,11 +181,8 @@ def visit_argument(f: Mapping) -> tuple[list[str], str] | None:
         return surgery_package.argument(f)
     rec = visit_of(f)
     marks = _marks(f)
+    from . import stakes
     from .states import day
-    if planned(f):
-        return ([f"the visit note of {day(f.get('service_date'))} showing a problem separate from the planned surgery"],
-                f"only if the note shows a problem separate from the planned surgery, evaluated and managed that day (modifier 25): "
-                f"{planned_words(f)}. If it shows none, let it go: the payer owes nothing for the visit.")
     if not right_57(rec, marks):
         return None
     grp, code = item_payer(f), f.get("procedure_code") or "the visit"
@@ -227,7 +191,7 @@ def visit_argument(f: Mapping) -> tuple[list[str], str] | None:
     lacks = [m for m in rec["lacks"] if m != "57"]
     if f.get("actionable") == "correct_and_resubmit":
         # past the corrected-claim limit: the dispute asks for the change the corrected claim would have made
-        return ([note], f"ask {grp} to reprocess {code} with modifier {_and(lacks)} added beside 57: 57 is right for {_major_words(rec)}"
+        return ([note], f"ask {grp} to reprocess {code} with {_mods(lacks)} added beside 57: 57 is right for {_major_words(rec)}"
                         + (f", and the visit lacks {_and([w for m, w in _adds(rec) if m != '57'])}" if lacks else "")
                         + f". If the note shows no decision for surgery at this visit, or {grp} takes no change past its corrected-claim "
                           "limit, let it go.")
@@ -235,7 +199,7 @@ def visit_argument(f: Mapping) -> tuple[list[str], str] | None:
             f"modifier 57 is right on {billed}: the decision for {_major_words(rec)} was made at this visit, so the visit is not in that "
             "surgery's global package (CMS Claims Processing Manual ch. 12 sec. 40.2). Do not take 57 off."
             + (f" The visit lacks {_and([w for m, w in _adds(rec) if m != '57'])}." if lacks else "")
-            + " If a biopsy visit before it made the decision, let it go.")
+            + f" If {stakes.decided_before(dict(f))} made the decision, let it go.")
 
 
 def _late_lead(late: str | None, note: str) -> str:
@@ -266,12 +230,6 @@ def visit_next(f: Mapping, late: str | None = None) -> str | None:
     rec = visit_of(f)
     if not rec:
         return None
-    if planned(f):
-        change = "25" in rec["lacks"] and f.get("actionable") == "correct_and_resubmit"
-        way = ("dispute the answer with the note and ask for modifier 25: the payer's limit for a corrected claim has passed" if change and
-               late == "appeal" else f"add 25 ({_way(f, late, 'visit note')[:-1]})" if change else "appeal with the note")
-        return (f"Read the note first: {planned_words(f)}. Let it go unless the note shows a problem separate from the planned surgery; "
-                f"then {way}.")
     fix = visit_fix(f)
     if fix:
         let = f"Let it go if the note shows {'neither' if len(rec['lacks']) > 1 else 'none'}." if rec["lacks"] else ""
@@ -292,7 +250,7 @@ def visit_letter(f: Mapping) -> str:
     if not rec:
         return ""
     said = []
-    if rec.get("major") and not rec.get("planned"):
+    if rec.get("major"):
         x = rec["major"][0]
         said.append(f"CPT {x['code']}, a procedure with a 90-day global period, was done on {x['date']}. The decision for it was made at this "
                     "visit, which modifier 57 says: the visit is outside that surgery's global package (CMS Claims Processing Manual, "
@@ -306,7 +264,7 @@ def visit_letter(f: Mapping) -> str:
         said.append(f"It was also a significant, separately identifiable evaluation beyond the same-day CPT {_and(list(rec['minor']))}, which "
                     "modifier 25 says.")
     if said and lacks:
-        said.append(f"The claim went out without modifier {_and(list(lacks))}: we ask that the visit be reprocessed with it.")
+        said.append(f"The claim went out without {_mods(lacks)}: we ask that the visit be reprocessed with {'them' if len(lacks) > 1 else 'it'}.")
     return " ".join(said)
 
 
@@ -326,7 +284,7 @@ def dispute(f: Mapping) -> tuple[str, str, list[str]] | None:
     if not visit_fix(f) or not rec.get("lacks"):
         return None
     marks = _marks(f)
-    return (visit_letter(f), f"with modifier {_and(list(rec['lacks']))} added" + (f" beside {_and(marks)}" if marks else ""),
+    return (visit_letter(f), f"with {_mods(rec['lacks'])} added" + (f" beside {_and(marks)}" if marks else ""),
             ["Complete progress note for the date of service, signed"])
 
 
@@ -372,9 +330,10 @@ def sister_next(f: Mapping, late: str | None = None) -> str | None:
 
 def next_step(f: Mapping, late: str | None = None) -> str | None:
     """The Worklist's "What to do" where the patient's other surgeries decide it; None leaves the item's own words. `late`: the later
-    window the item is open under. Past the window to appeal only a corrected claim can go, which keeps its own words."""
+    window the item is open under. Past the window to appeal only a corrected claim can go, which keeps its own words but where the
+    diagnoses billed say what it can still change (surgery_package.late_change)."""
     if late == "corrected":
-        return None
+        return surgery_package.next_step(f, late)
     return sister_next(f, late) or visit_next(f, late)
 
 

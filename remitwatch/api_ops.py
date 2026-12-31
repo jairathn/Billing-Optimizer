@@ -215,10 +215,11 @@ def ops_offenders(check: str = Path(..., pattern=r"^[a-z_0-9]{2,40}$"), _: str =
 
 
 @router.get("/api/ops/selfcheck/audit/{list_name}")
-def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted|listed|held|past_window)$"),
+def ops_audit_list(list_name: str = Path(..., pattern=r"^(gap|wasted|listed|held|unseen|past_window)$"),
                    row: Optional[str] = Query(None, pattern=r"^[a-z_]{2,30}$"), _: str = Depends(_user)):
     """The newest self-audit's list (largest first, 500 at most): its gaps, its possibly wasted work, the money on the
-    table the lists hold (listed) or a person decided (held), or the lines past their window by RemitWatch's window rules
+    table the lists hold (listed) or a person decided (held), the lines nothing on file can judge yet (unseen), or the lines past
+    their window by RemitWatch's window rules
     that closed in the last 90 days (past_window); ?row= one kind of money only (selfcheck.CATEGORY_ROWS)."""
     from . import selfcheck
     if row is not None and row not in selfcheck.ROWS:

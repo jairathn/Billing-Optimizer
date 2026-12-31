@@ -779,6 +779,24 @@ def test_a_payers_answer_ema_never_posted_is_the_first_step(store, ledger, tmp_p
     assert "mark_posted" in n["buttons"]
 
 
+@pytest.mark.parametrize("paid", [0, 40])
+def test_a_refusal_emas_posting_rule_wrote_off_is_posted_already(store, ledger, tmp_path, paid):
+    """A page said EMA's posting rule wrote the denial off the day the payer's remittance was posted, and its first step was to post that
+    remittance: EMA held the refusal, with no row of a $0 payment beside it (31 Dec 2026). The same refusal went off that day for many patients.
+    Money the remittance brought ($40.00 here) and EMA does not hold still has to be posted."""
+    from remitwatch import settled
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, paid, [("CO", "50", 150 - paid)])]}])
+    item(store, signal="DENIED_MEDICAL_NECESSITY", carc="50", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    others = [r for i in range(1, settled.BATCH_PATIENTS + 1) for r in (
+        charge(F.link_no(10 + i), patient=i % 4, svc=D(2026, 3, 2 + i % 20), dob=D(1950, 1, i + 1)),
+        adj(F.link_no(10 + i), "CO-50", 150, patient=i % 4, svc=D(2026, 3, 2 + i % 20), dob=D(1950, 1, i + 1)))]
+    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Resolved/Other"), adj(F.link_no(1), "CO-50", 150 - paid, status="Resolved/Other"), later(), *others])
+    n = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    assert "EMA's posting rule wrote off the denial" in n["verdict"]["sentence"], n["verdict"]
+    posts = [s_ for s_ in n["next_step"]["steps"] if s_.startswith("First post")]
+    assert len(posts) == bool(paid) and ("mark_posted" in n["next_step"]["buttons"]) == bool(paid), n["next_step"]
+
+
 def test_a_takeback_naming_the_claim_that_ema_never_booked_is_a_step(store, ledger, tmp_path):
     tk = denied(store)
     remit(store, trace="PLB01", paid_on="2026-04-15", claims=[{"pcn": F.claim_id(9), "lines": [ln("99212", 90, 40)]}],
@@ -1676,6 +1694,22 @@ def test_the_visits_other_services_are_named_by_the_payers_own_answer(store, car
     assert f'the same service is also listed as "{words[:1].upper()}{words[1:]}"' in twice, twice
 
 
+def test_another_insurers_item_of_the_visit_names_that_insurer(store):
+    """A visit's page said "Also open on this visit: 14041 (never reached the payer ...)" of a surgery its own insurer had paid: it was the
+    claim to the patient's second insurer (31 Dec 2026). An item of the page's own insurer names nobody, nor does the patient's own
+    credit, which is filed under "Patient"."""
+    tk = denied(store, reason=("CO", "50"))
+    item(store, finding_id="F2", signal="DENIED_MEDICAL_NECESSITY", carc="50", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    item(store, finding_id="F3", signal="REJECTED_PRE_PAYER", category="denial", carc=None, procedure_code="17003", billed_code="17003", line_key=None,
+         payer_group="Testcare Health", payer_name="Testcare Health")
+    item(store, finding_id="F4", signal="REJECTED_PRE_PAYER", category="denial", carc=None, procedure_code="17000", billed_code="17000", line_key=None)
+    item(store, finding_id="F5", signal="CREDIT_BALANCE", category="refund", carc=None, procedure_code="11102", billed_code="11102", line_key=None,
+         payer_group="Patient", payer_name="the patient")
+    said = next(x for x in story.next_step(store.conn, "F2", today=TODAY)["steps"] if "on this visit" in x)
+    assert "17003 for Testcare Health (never reached the payer" in said and "17000 (never reached the payer" in said, said
+    assert "11102 (paid more than was owed" in said, said
+
+
 def test_a_line_of_the_visit_that_waits_for_its_answer_is_not_open_work(store):
     """A page said "Also open on this visit: 99213 (..., due ...). Work them together" of a visit whose review was already asked for, which
     would have had a biller ask twice (29 Dec 2026)."""
@@ -1932,9 +1966,23 @@ def test_what_the_note_has_to_show_is_a_condition_never_a_fact(store, signal, mo
      "treated",
      "Have a coder read the visit note of Mar 2, 2026 first. It shows a separate problem evaluated and managed that day: appeal to Cigna. It shows none (every "
      "diagnosis billed on 99213 (C44.729) is what the 90-day 15220 of that day treated): let it go with that reason."),
-    ("only if the note shows a problem separate from the planned surgery, evaluated and managed that day (modifier 25): the 17311 was planned on Feb 24, 2026",
-     "Have a coder read the visit note of Mar 2, 2026 first. It shows a problem separate from the planned surgery, evaluated and managed that day: appeal to "
-     "Cigna for modifier 25. It shows none (the 17311 was planned on Feb 24, 2026): let it go with that reason."),
+    # a claim that names only what the surgery treated (surgery_package.argument)
+    ("only if the note shows a problem or spot that surgery did not treat (modifier 24): it falls in the 90-day follow-up period of the 14060 of Feb 24, 2026, "
+     "and the claim names only what that surgery treated (C44.311). If not, let it go: follow-up care is in that surgery's payment",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows a problem or spot that surgery did not treat: appeal to Cigna for modifier 24. It does "
+     "not: let it go with that reason."),
+    ("only if the note shows a problem or spot those surgeries did not treat (modifiers 24 and 25): it falls in the 90-day follow-up period of the 14060 of "
+     "Feb 24, 2026, and the claim names only what that surgery and the 17000 of that day treated (C44.311 and L57.0). If not, let it go",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows a problem or spot those surgeries did not treat: appeal to Cigna for modifiers 24 and "
+     "25. It does not: let it go with that reason."),
+    ("only if the note shows that the surgery was decided at this visit (modifier 57), or a separate problem instead (modifier 25 in place of 57): the claim "
+     "names only what the 90-day 14060 of that day treated (C44.311). If neither, let it go",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows that the surgery was decided at this visit: appeal to Cigna for modifier 57. It shows a "
+     "separate problem instead: ask for modifier 25 in place of 57. It shows neither: let it go with that reason."),
+    ("only if the note shows that the surgery was decided at this visit (modifiers 24 and 57), or a separate problem instead (as billed): the claim names only "
+     "what the 90-day 14060 of that day treated (C44.311). If neither, let it go",
+     "Have a coder read the visit note of Mar 2, 2026 first. It shows that the surgery was decided at this visit: appeal to Cigna for modifiers 24 and 57. It "
+     "shows a separate problem instead: the same, as billed. It shows neither: let it go with that reason."),
     # an argument that already asks for a look first, or that rests on a remittance, keeps its own words
     ("only if the note shows a problem unrelated to the 14060 of Feb 24, 2026, ask Cigna to reprocess 99212 with modifier 24 added", None),
     ("the claim was on time: the claim files show it first sent on Mar 4, 2026", None),

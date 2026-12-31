@@ -1203,7 +1203,7 @@ def test_the_dashboards_copy_carries_no_keyed_patient_or_file_of_an_837_and_only
     c = sqlite3.connect(copy)
     for table, banned in (("claims_837", {"patient_key", "person_key", "first_key", "file_sha256", "source_name",
                                           "original_reference_number", "prior_auth", "relationship", "st_control"}),
-                          ("lines_837", {"diagnosis_pointers", "line_control_number"})):
+                          ("lines_837", {"line_control_number", "rendering_npi"})):
         filled = {col for col in [r[1] for r in c.execute(f"PRAGMA table_info({table})")]
                   if c.execute(f"SELECT COUNT(*) FROM {table} WHERE {col} IS NOT NULL").fetchone()[0]}
         assert not filled & banned, (table, filled & banned)
