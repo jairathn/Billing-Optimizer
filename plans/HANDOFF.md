@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 31 Dec 2026, 15:55 UTC (the "Now" block: rules 2.28 are live; the staff's files are awaited).
+Last updated: 31 Dec 2026, 23:00 UTC (the "Now" block: rules 2.28 are live and frozen, the test on new files is written down, the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -42,6 +42,26 @@ changed nine times since Monday on the same files. So no rule changes until the 
 the test. Check its answers by hand against the raw remittances (every new or changed row, and a random sample of at least 59 refused or short-paid services that are on no list), fix nothing meanwhile, and
 give the owner two figures: the share of the list that is right and the share of the recoverable money it found. The goal is 95 and 95. Small mistakes already known stay in and count against it. A mistake
 that would waste the billers' time or lose money is told to the owner, never changed quietly. If the test fails, fix, and test again on other new files, never on the same ones.
+
+**The test is written down** in `plans/tools/fairtest/README.md`, before any of those files came: what counts as right, what counts as found, the seed, and the script that picks from the raw rows what is
+read by hand. Do not change it once the files are here.
+
+**A practice run on the files on hand (31 Dec). It does not count, because the rules were tuned on those files.** 1,776 services could still bring money by the raw rows alone. The site shows 896 of them
+($55,087). Of the 415 it does not show ($21,564 at most, G2211 apart), the 20 dearest and 60 random ones were read, and every one of the kinds B, C, F and H. About 91% of the services and 95% of the dollars
+were found. Nearly every miss is the first mistake below. All of these are left in on purpose, and they count against the site:
+1. **It gives up too early on the part a second insurer owes.** `detect.run_secondary_not_billed` drops a share 30 days after the second insurer's filing limit (`snb_past_limit`), and where that limit is only
+   assumed it is 90 days counted from the visit (the owner's decision C22). 233 shares on 129 claims, $8,164: on 81 of them ($5,277) the second insurer already had the claim and never answered, and 48
+   ($2,887) were never sent. About $2,250 of it is from the last year. The insurers do not hold to that limit: Anthem and Humana paid 39 of the 57 second claims sent 91 to 180 days after the visit and
+   refused 7 as late. Some of these balances may sit with the patient by now: only a full A/R report shows it. The change to propose to the owner after the test: count from the first insurer's answer, and
+   treat a claim the second insurer already had as one to follow up, never as one filed too late.
+2. **Once staff cancel a claim, the site stops watching it.** A takeback on a service the practice voided is taken as the answer to the void (`_voided_services`), and a part billed again is closed as
+   answered by the whole service (`global_answered`) or as voided. Nine pathology claims of July and August ($1,048.89) were paid whole, cancelled and billed again in two parts. Humana refused the parts while
+   the first claim was on file, took the first payment back in September at payment level, and by 10 December nobody had billed them again. Humana paid all 27 such parts it answered since October. The rule to
+   write: a takeback on a cancelled claim is settled only when another claim for the same person, day and service was paid or is waiting.
+3. Two of the owner's rows compare Anthem's commercial price with Medicare Advantage claims, which its remittances give the same plan type: d969d58f ($395.04) and c7a14d43 ($220.70).
+4. The claim files of 2 October, 9 November and 18 November are missing (most of 1 October too): 77 claims of those days ($37,578 charged) have no answer on file, and about 44 of their services the site
+   does not name anywhere. It should say that the day's file is missing.
+5. Look once at 3e168b9c and 9f9967a7 before staff see them: the insurer paid the parts and never took the first payment back.
 
 **Rules 2.28: what they changed.** Only the owner's question on a drug billed at a token charge, a cent a unit or a dollar for the line (`remitwatch/token_drug.py`).
 - **A dose is measured by the paid doses of its own quarter.** It was the middle of every paid dose since 2024, so the price named to bill was about a tenth too high, and it had already gone into an email to

@@ -53,3 +53,5 @@ Run anything that opens real data with `python3 -I`, in a private folder, and pr
   differ (exit code 1 where no reason of the design explains it). `RW_TREE=<checkout>` names the code that built the map. Its tests lie beside
   it: `RW_TREE=<checkout> python3 -m pytest -q plans/tools/insurer_map/test_check_insurer_map.py`. Patient data stays in the copy: it prints
   ids, codes, counts and dollars only.
+- `fairtest/`: the test on files the rules have never seen: what counts as right and as found, the seed, and the script that picks what is read by hand (its README, fixed on 31 Dec 2026 before the files
+  came). Opens a private copy: patient data.
