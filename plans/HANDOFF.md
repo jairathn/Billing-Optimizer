@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 30 Dec 2026, 21:45 UTC (the "Now" block: rules 2.25 are live; the staff's files are awaited).
+Last updated: 31 Dec 2026, 06:15 UTC (the "Now" block: rules 2.26 are live; the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,7 +32,32 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (30 Dec 2026, 21:45 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.25 live, the staff's files awaited
+### Now (31 Dec 2026, 06:15 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.26 live, the staff's files awaited
+
+**Start here.** Rules 2.26 are on main (71d245ff; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
+Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every claim on the list has to
+be checked by hand. All 2,125 rows ($207,874.05) that these rules list on those files have been read on their own pages. It is one reader's word: no biller has checked it.
+
+**The next steps, in this order.** (1) When the staff's files arrive in Dropbox (the block "rules 2.24 are live" says which), check first whether Production came by service date (only that shows work already
+done on older claims) and compare the two reports' days. Load them into a private copy, run, read every new or changed row, and name a first small batch. (2) Leave out of that batch what only the visit
+note decides, claims nobody answered with no trace in EMA, and charges with no claim until a newer A/R is read. (3) What is known and left: the same insurer's second plan that never answered (63 services),
+Kentucky Medicaid's price of an add-on code, read a little low where only its answers as second payer show it, and a staff write-off beside another payer's money, sized at the whole claim.
+
+**Rules 2.26: what they changed.**
+- **A visit refused as part of a surgery is closed only on its own claim's word** (`surgery_package`): aftercare, 57 for a small procedure, a dressing. Before, about 90 such visits were closed because the
+  claim named only what the surgery treated, or because a biopsy came first. The archive says otherwise: insurers later paid 277 of 709 visits they had refused this way since 2024, and nobody had ever
+  asked about 133 of the 151 that were closed. The lesson for the next rule that closes money: measure first what the payers did with the same pattern. The diagnoses come from the claim files
+  (`x12_837.sent_diagnoses`, read version 8: the server reads its claim files again once), and no page asks for a modifier the insurer has had (`went_out`).
+- **A charge that EMA's newer A/R holds with no claim created** waits for a claim, not for an answer (`unanswered.moved`): the row names the insurer EMA has on it now, with that one's price and last day.
+- **Medicaid weighs the first insurer's money service by service** (`archive_rules._medicaid_owes`, `states._left_by_first`): a deductible is still owed beside a procedure that was paid in full. Since
+  October 2025 Kentucky Medicaid has refused nearly everything one clinician bills, over enrollment: 23 rows on the owner's list, one fix for all of them.
+- **The weekly self-check waits as the lists do** and counts apart what no file can judge yet (`unseen`, audit version 13). It reads 97.7% of the services and 98.1% of the dollars on the lists (76%
+  before). What it still names (69 services, $3,018) was read by hand, and none of it is work for a biller; two
+  small shapes are left as they are (a patient who paid an unanswered service at the usual price, and a refusal EMA posted under another reason than the remittance's).
+- **How it was checked.** The suite passed in the four environments on GitHub (20 parts), with the 22 browser files and the 15 page checks. The live store's copy, upgraded and with its claim files read again,
+  came out item for item like a fresh run. A rehearsed week of work left the list as it should. Every condition of the new rules was broken on purpose and seen by a test, and every changed row was read.
+
+### Before that (30 Dec 2026, 21:45 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.25 live, the staff's files awaited
 
 **Start here.** Rules 2.25 are on main (8a6c3e49; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read**: on the private copy EMA's
 Production and A/R end on 20 November and the remittances on 9 December. The owner said on 28 December: if the billers' time is wasted once more, the project is over, and every claim on the list has to
