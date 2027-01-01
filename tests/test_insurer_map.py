@@ -864,8 +864,8 @@ def test_the_surgery_centers_own_fee_is_a_row_of_its_own_and_in_no_price_list(w)
 
 def test_units_of_a_dose_a_visit_and_a_misread_count(w):
     """A drug of 4 doses and a skin substitute of 16 count as many units and have no price for one, and so does a drug of 40 whose insurer
-    sends the modifier in the code's own field; a drug of one dose is a price like any other; 999 units of a visit are a misread count, and
-    count once, as two and a half biopsies do."""
+    prints the modifier in the code's own field, which is the same drug (x12_835.split_code); a drug of one dose is a price like any other;
+    999 units of a visit are a misread count, and count once, as two and a half biopsies do."""
     lines = [("J3301", "40.00", "8.00", "4"), ("Q4186", "3000.00", "1600.00", "16"), ("J3301", "10.00", "2.00", "1"), ("99213", "160.00", "72.00", "999"),
              ("17003", "60.00", "21.00", "3"), ("11102", "150.00", "90.00", "2.5"), ("J3301 JZ", "400.00", "80.00", "40")]
     w.remit([claim(100 + k, "".join(sv(code, charge, allowed, allowed, units, f"CAS*CO*45*{float(charge) - float(allowed):.2f}~")
@@ -874,11 +874,11 @@ def test_units_of_a_dose_a_visit_and_a_misread_count(w):
     row = plan(w, "Anthem commercial PPO")
     assert uses(w, row["plan_id"]) == {"special": 60, "full": 24}
     assert {r["code"]: (r["year_units"], r["group_name"], r["clinician"]) for r in cells(w, "Anthem commercial PPO")} == {
-        "J3301": (12 * 5, "drugs", "any"), "J3301 JZ": (12 * 40, "drugs", "any"), "Q4186": (12 * 16, "skin", "any"), "99213": (12, "services", "unnamed"),
+        "J3301": (12 * 45, "drugs", "any"), "Q4186": (12 * 16, "skin", "any"), "99213": (12, "services", "unnamed"),
         "17003": (36, "services", "physician"), "11102": (12, "services", "unnamed")}
     amounts = {(code, per, priced) for code, per, priced in w.store.conn.execute(
         "SELECT c.code, l.per_cents, l.priced FROM imap_lines l JOIN imap_cells c ON c.cell_id = l.cell_id WHERE c.plan_id = ?", (row["plan_id"],))}
-    assert amounts == {("J3301", 200, 0), ("J3301", 200, 1), ("J3301 JZ", 200, 0), ("Q4186", 10000, 0), ("99213", 7200, 0), ("17003", 700, 1), ("11102", 9000, 0)}
+    assert amounts == {("J3301", 200, 0), ("J3301", 200, 1), ("Q4186", 10000, 0), ("99213", 7200, 0), ("17003", 700, 1), ("11102", 9000, 0)}
 
 
 # ============================================================================================ money answered more than once

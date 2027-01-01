@@ -1573,3 +1573,49 @@ def test_the_copys_bill_expression_agrees_with_bill_of_claim(claim):
     c = sqlite3.connect(":memory:")
     got = c.execute(f"SELECT x, {er.bill_sql('x')} FROM (SELECT ? AS x)", (claim,)).fetchone()
     assert er.bill_of_claim(claim) in got
+
+
+# ================================================================================================ the day of an answer only EMA's posting shows
+@pytest.mark.parametrize("posted, lag, visit, day", [
+    ("2026-04-10", 8, "2026-03-02", "2026-04-02"),          # the usual delay before the posting
+    ("2026-04-10", 83, "2026-03-02", "2026-03-02"),         # longer than the visit is old: no answer came before the visit
+    ("2026-04-10", 39, "2026-03-02", "2026-03-02"), ("2026-04-10", 38, "2026-03-02", "2026-03-03"),
+    ("2026-04-10", 83, "2026-04-10", "2026-04-10"),         # the day of the posting itself
+    ("2026-04-10", 83, "2026-05-01", "2026-01-17"),         # (a visit after its answer is a slip: it dates nothing)
+    ("2026-04-10", 83, None, "2026-01-17"), ("2026-04-10", 0, "2026-03-02", "2026-04-10"), (None, 8, "2026-03-02", None)])
+def test_no_answer_is_dated_before_the_visit_it_answers(posted, lag, visit, day):
+    assert ec.answered_about(posted, lag, visit) == day
+
+
+def test_a_refusal_posted_soon_after_the_visit_is_dated_by_the_visit(store, ledger, tmp_path, monkeypatch):
+    """This payer's postings have come up to 83 days late. Its refusal posted 39 days after the visit was dated 44 days before that visit, and its
+    window ended that much too early."""
+    denial_world(store, ledger, tmp_path, c5_rows())
+    real = ec._lag
+    monkeypatch.setattr(ec, "_lag", lambda lags, group, which="p95": 83 if which == "p95" else real(lags, group, which))
+    it = c5(store, rate=lambda g, c, y: 7000)[0]
+    assert it["appeal_deadline"] == "2026-08-29"            # 180 days from the visit of Mar 2, never from Jan 17
+    assert "Counted from the visit (2026-03-02)" in it["deadline_basis"] and "less its usual delay" not in it["deadline_basis"]
+
+
+def test_money_written_off_on_a_refusal_is_counted_from_the_visit_at_the_earliest():
+    """Rule 2 of the owner counts what is written off with what can still be recovered: the guessed day of the answer is never before the visit."""
+    lags = {"p95": {BCBS: 83}}
+    first, visit = "2026-04-10", "2026-03-02"
+    last = ec.window_end(visit, ec.appeal_rule(BCBS, "commercial"))
+    assert ec._still_recoverable(BCBS, "commercial", first, visit, lags, last)
+    assert not ec._still_recoverable(BCBS, "commercial", first, visit, lags, ec._add(last, 1))
+
+
+@pytest.mark.parametrize("name, group", [
+    ("UNITED HEALTHCARE MEDICAID", "UnitedHealthcare Medicaid"), ("Unitedhealthcare  Medicaid Community Plan", "UnitedHealthcare Medicaid"),
+    ("UHC MEDICAID KY", "UnitedHealthcare Medicaid"), ("Humana Medicaid of Kentucky", "Humana Medicaid"), ("AETNA MEDICAID", "Aetna Medicaid")])
+def test_one_plans_limits_are_the_same_whichever_file_names_it(name, group):
+    """EMA's name of a company's Medicaid plan says only Medicaid to the payer name rules, and the plan's own remittances give it the company's
+    group: the same refusal had a year on one page and 90 days on the next."""
+    from remitwatch import codes
+    assert codes.normalize_payer(name) == ("Medicaid (other)", "medicaid")
+    for rule in (codes.appeal_rule, codes.filing_rule, codes.corrected_rule):
+        assert rule("Medicaid (other)", "medicaid", payer_name=name) == rule(group, "medicaid", payer_name=name)
+    other = codes.appeal_rule("Medicaid (other)", "medicaid", payer_name="ROSEWATER MEDICAID")
+    assert other == codes.appeal_rule("Medicaid (other)", "medicaid") and not other["verified"]

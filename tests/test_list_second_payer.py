@@ -563,9 +563,10 @@ def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_
 
 
 def test_s1_a_share_past_its_safe_date_goes_again_with_the_proof_of_its_first_send(world, tmp_path):
-    """Nobody confirms how some second payers count a claim they get second: the safe date runs from the date of service, and the claim closes
-    only on the later day counted from the first payer's remittance. Between the two, sent again as it was, it looks late: the step has the proof
-    of its first send go with it (30 Dec 2026: seven such shares, about $120)."""
+    """Nobody confirms how some second payers count a claim they get second: the safe date runs from the date of service. Past it, sent again as
+    it was, the claim looks late: the step has the proof of its first send go with it (30 Dec 2026: seven such shares, about $120). The payer had
+    it in time and never answered, so it stays open as long as any claim no payer answered: a year from the visit and the time to dispute
+    (remitwatch.usual_limit, 1 Jan 2027; before, it closed on the later day counted from the first payer's remittance, March 18)."""
     store, lg = world
     reads: list = []
     cid = s1_world(store, lg, tmp_path, reads=reads, answer="contractual")
@@ -574,12 +575,12 @@ def test_s1_a_share_past_its_safe_date_goes_again_with_the_proof_of_its_first_se
     plain = "Not on file: send it again to Testshare Health Plan now, with the first payer's remittance attached."
     late = ("Not on file: send it again to Testshare Health Plan now, with the first payer's remittance and proof that it was first sent on Mar 23, 2026 "
             "(the clearinghouse acceptance report or EMA's submission date): the filing limit passed on Mar 2, 2027.")
-    for day, said in ((due, plain), ("2027-03-02", plain), ("2027-03-03", late), ("2027-03-18", late)):
+    for day, said in ((due, plain), ("2027-03-02", plain), ("2027-03-03", late), ("2027-03-19", late), ("2027-08-29", late)):
         run(store, day)
         r = s1_item(store, cid)
         assert (r["work_state"], r["state_rule"], r["appeal_deadline"]) == ("work_now", "follow_up_due", "2027-03-02"), (day, brief([r]))
         assert said in drawer(store, r, day)["next_step"]["steps"], (day, drawer(store, r, day)["next_step"]["steps"])
-    run(store, "2027-03-19")
+    run(store, "2027-08-30")
     assert s1_item(store, cid)["work_state"] == "expired"
 
 

@@ -273,6 +273,7 @@ function twHeadHtml(b, hidden){
 // payer's own limit once our target passed, then a later window still open; null when every window has closed
 function twLastDay(r){
   const today = siteDay(), own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+  if(pastUsual(r)) return null;          // (no day is known past a limit nobody confirmed)
   if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)) return r.closes_on || r.late_until;
   if(!own) return null;
   if(own >= today) return own;
@@ -777,8 +778,9 @@ function whatToDoHtml(f, letter){
   // the item (f.longer, states.longer_mark), which a person checks first
   // an item that is Expired while a day of its own is still ahead (filed too late: desk.js lostWhy) says why, and no day
   const lost = !waiting && typeof lostWhy === 'function' ? lostWhy(f) : '', lw = f.longer, shut = !waiting && !lw && (!!lost || !!due && due < today);
+  const now = !open.length && typeof pastUsual === 'function' && pastUsual(f);       // (open only past a limit nobody confirmed: no day is known)
   // an item already sent, paid or let go: its filing date is history, not an alarm
-  const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
+  const head = now && !waiting ? `<span class="due-soon">${esc(NOW_VERB[f.late_kind] || 'Act now')}, ${PAST_USUAL}</span>` : waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`
     : lost ? `<span class="muted">Window closed: ${esc(lost)}</span>` : lw ? `<span class="muted">Window closed ${longDate(due)}</span>` : `<span class="${c.cls}">${due ? `File by ${longDate(due)} (${esc(c.text)})${est?', estimated rule':''}${open.length>1?`; its last claim by ${longDate(open[open.length-1])}`:''}${late && due >= today ? `; its own deadline passed on ${longDate(own)}` : ''}` : 'No filing date'}</span>`;
   return `<div class="todo-box"><div class="todo-top">${kindBadge(b, kk)}${head}
       ${i>=0 ? `<span class="muted small">Item ${i+1} of ${Number(Math.max(state.wlTotal||0, ids.length)).toLocaleString()}</span>` : ''}</div>

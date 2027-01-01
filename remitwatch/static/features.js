@@ -684,7 +684,8 @@ function xpBoxHtml(f, x, r){
   const legal = st.legal_deadline || f.legal_deadline;
   const fu = follow ? panelDue(f, x) : null;
   const due = fu ? `Follow up <b>${esc(longDate(follow))}</b> <span class="${fu.now ? 'due-now' : ''}">(${esc(fu.words)})</span>`
-    : nx.deadline ? `By <b${nx.basis ? ` title="${esc(nx.basis)}"` : ''}>${esc(longDate(nx.deadline))}</b> <span class="${closesText(nx.deadline).cls}">(${esc(closesText(nx.deadline).text)})</span>${legal && legal > nx.deadline ? ` · Payer's limit: <b>${esc(longDate(legal))}</b>` : ''}` : '';
+    : nx.deadline ? `By <b${nx.basis ? ` title="${esc(nx.basis)}"` : ''}>${esc(longDate(nx.deadline))}</b> <span class="${closesText(nx.deadline).cls}">(${esc(closesText(nx.deadline).text)})</span>${legal && legal > nx.deadline ? ` · Payer's limit: <b>${esc(longDate(legal))}</b>` : ''}`
+    : ws === 'work_now' && typeof pastUsual === 'function' && pastUsual(f) ? `<b>${esc(NOW_VERB[f.late_kind] || 'Act now')}</b> <span class="due-soon">(${PAST_USUAL})</span>` : '';
   const rec = nx.recovery || {};
   const worth = nx.expected_cents ? `At stake <b>${money2(nx.expected_cents)}</b>${nx.ranked_cents != null ? ` · ranked by about <b>${money2(nx.ranked_cents)}</b> expected back` : ''}` : '';
   const hasPacket = (r.packets || []).length > 0;
@@ -1314,6 +1315,7 @@ function panelDue(f, x){
     return {label: 'Follow up', day: follow, words, now: n != null && n <= 0};
   }
   if(['done', 'accepted'].includes(ws)) return {label: 'Due', day: null, words: 'Nothing due', now: false};
+  if(!nx.deadline && typeof pastUsual === 'function' && pastUsual(f)) return {label: 'Due', day: null, words: `Now: it is ${PAST_USUAL}`, now: true};
   const day = nx.deadline || f.next_deadline || f.appeal_deadline;
   if(!day) return {label: 'Due', day: null, words: 'No date', now: false};
   // an expired item: the day its last window closed, as its row says (rowDay), never our own earlier target. A longer window of the

@@ -104,6 +104,22 @@ def test_a_short_payment_says_it_the_same_way(store):
                     "unlikely to change the amount."), said
 
 
+@pytest.mark.parametrize("group, name, paid, said", [
+    ("Self-funded plan TPAs", "TESTPLAN ADMINISTRATORS", 5,
+     "Payers of its kind later paid 5 of 10 earlier items like this (11102 with 96): ask TESTPLAN ADMINISTRATORS to reprocess this one the same way, and list the "
+     "others still open with it in the same request."),
+    ("Self-funded plan TPAs", "TESTPLAN ADMINISTRATORS", 0,
+     "Payers of its kind were asked again about 10 earlier items like this (11102 with 96) and have paid none: unless this one differs, the money is unlikely to come"),
+    ("Cigna", "CIGNA TEST", 5,
+     "Cigna later paid 5 of 10 earlier items like this (11102 with 96): ask it to reprocess this one the same way, and list the others still open in the same request."),
+], ids=["many companies, half of them paid", "many companies, none paid", "one company"])
+def test_the_record_of_many_companies_is_never_told_as_one_companys(group, name, paid, said):
+    """Eight earlier items of a group of plan administrators, four of them paid: the page said this very company had paid them."""
+    f = {"payer_group": group, "payer_name": name, "payer_kind": "commercial", "category": "denial", "procedure_code": "11102", "carc": "96"}
+    got = story._recovery_step(f, {"n": 10, "paid": paid, "rate": paid / 10, "asked": 10, "agreed": paid})
+    assert got.startswith(said), got
+
+
 @pytest.mark.parametrize("note, patient", [
     ("Billed the patient", True), ("Billed the patient: statement of Nov 20", True), ("Billed the patient's share", True), ("Billed the patients", True),
     ("Billed the patient's Medicare Advantage plan", False), ("Billed the patients secondary insurance", False),

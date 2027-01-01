@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import actions, ema_checks as ec, ema_reports as er, states, story  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_837_sends import clm837, send  # noqa: E402
 from tests.test_detect_unanswered_more import BCP, D, KINDS, _name, _world, activity, chases, run  # noqa: E402
 from tests.test_ema_wiring import adj, charge, load, pay, remit  # noqa: E402
@@ -522,9 +523,10 @@ def test_a_call_that_finds_the_claim_at_its_payer_holds_it_past_the_filing_limit
 
 
 @pytest.mark.parametrize("known,state", [("first_seen", "work_now"), ("first_report", "expired")])
-def test_a_claim_its_payer_has_is_never_lost_to_a_filing_limit(w, known, state):
+def test_a_claim_its_payer_has_is_never_lost_to_a_filing_limit(w, known, state, monkeypatch):
     """The same call, and no day of its own for the claim's first send: only the filing limit, long gone. The plan has the claim, so nothing is
     lost, where a call nobody can date says no such thing."""
+    every_limit_confirmed(monkeypatch)
     fid = _never_answered(w)["finding_id"]
     w.production(None, D(2026, 6, 21), ar=w.ar("Payment Pending", D(2026, 6, 22), action="Claim In Process"))
     w.production(None, D(2026, 9, 20), ar=w.ar("Payment Pending", D(2026, 9, 21), action="Claim In Process"))

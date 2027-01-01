@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import detect, states  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_a_rejected_claim_sent_again_in_ema import (  # noqa: E402,F401
     CID, FAR, J1, J8, J15, J22, LK, N, NEAR, OTHER, _B, _claim_file, _export, _is, _remits_to, w)
 from tests.test_detect_unanswered_more import D, _name, activity  # noqa: E402
@@ -318,9 +319,10 @@ def test_such_a_claim_is_waited_for_then_asked_about_and_never_closed_as_lost(w,
 
 
 @pytest.mark.parametrize("how", ["ar", "production", "claim file"])
-def test_a_claim_still_rejected_after_its_limit_is_waited_for_and_then_ends_again(w, how):  # noqa: F811
+def test_a_claim_still_rejected_after_its_limit_is_waited_for_and_then_ends_again(w, how, monkeypatch):  # noqa: F811
     """EMA still called it Rejected on July 7, two days after the plan's limit, so no send had reached the plan in time. It goes out all the same:
     the item waits for what the plan says of it, and with no word by then it is closed as before, never asked for with a proof nobody has."""
+    every_limit_confirmed(monkeypatch)
     report = "production" if how == "production" else "ar"
     w.of(NEAR).listed("Rejected")
     w.next(report, "Rejected", D(2026, 7, 7))

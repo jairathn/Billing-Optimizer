@@ -236,7 +236,8 @@ def test_a_repricing_request_the_map_moves_to_the_medicare_advantage_base_is_lis
     """A plan whose contract class names Medicare Advantage, filed 12 under the payer's commercial name: its 2025 and 2026
     schedules, and 6 January 2026 visits paid on the 2025 one. The release asked for their repricing in the payer's
     commercial base; the map asks in the Medicare Advantage base: one request lists the 6 claims, the release's leaving as
-    replaced by it."""
+    replaced by it. Both runs fall inside the plan's own 120 days for a dispute (the plan is read as the Medicare Advantage plan
+    it is, store.own_plans)."""
     w = world(tmp_path, kind)
     kw = dict(payer="ANTHEM", payer_id="ANTTEST")
     w.remit(many(100, 25, "99213", "156.66", "76.64", cls=MA_PLAN, dos="20250610")
@@ -244,7 +245,7 @@ def test_a_repricing_request_the_map_moves_to_the_medicare_advantage_base_is_lis
     w.remit(many(200, 25, "99213", "156.66", "82.36", cls=MA_PLAN, dos="20260105")
             + many(230, 25, "99214", "223.65", "117.58", cls=MA_PLAN, dos="20260105"), "20260310", **kw)
     w.remit(many(900, 6, "99213", "156.66", "76.64", cls=MA_PLAN, dos="20260112"), "20260215", **kw)
-    w.run(today="2026-06-15")
+    w.run(today="2026-06-01")
     [r] = _requests(w)
     assert r["ev"]["key_parts"] == ["Anthem / BCBS Medicare Advantage", "2026"] and r["shortfall_cents"] == 6 * (8236 - 7664)
     old = _fid("OLD_FEE_SCHEDULE", "Anthem / BCBS", "2026")
@@ -256,7 +257,7 @@ def test_a_repricing_request_the_map_moves_to_the_medicare_advantage_base_is_lis
     c.commit()
     if new_835:
         _next_days_835(w)
-    det = w.run(today="2026-06-16")
+    det = w.run(today="2026-06-02")
     got = [(x["finding_id"], x["ev"]["key_parts"][0], x["shortfall_cents"]) for x in _requests(w)]
     claims = [y[0] for x in _requests(w) for y in x["ev"].get("claims") or []]
     assert len(claims) == len(set(claims)) == 6, (got, det.selfcheck["kept"])

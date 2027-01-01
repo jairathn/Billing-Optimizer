@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch.detect import Detector  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_837_sends import ANTHEM, HUMANA, KINDS, V, _chased, _remits, _store, _visits, answer, member_of, send  # noqa: E402
 from tests.test_features import NPI, svc  # noqa: E402
 
@@ -1148,13 +1149,14 @@ def test_an_exports_item_left_with_nothing_to_list_after_it_yields_a_service_is_
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_claim_first_sent_to_another_payer_has_no_timely_filing_with_the_payer_it_reached_late(tmp_path, kind):
+def test_a_claim_first_sent_to_another_payer_has_no_timely_filing_with_the_payer_it_reached_late(tmp_path, kind, monkeypatch):
     """(fx-837-r1-2, the payer of the first send.) One patient's 99214 of March 2, 2026 went to Humana as claim CB0000K31C017
     on March 5; Humana never answered. The practice sent the same claim id to Anthem September 25, past Anthem's 90-day
     first-filing limit (May 31); no answer either. A claim id may go to more than one payer (the primary, then the
     secondary or the right payer, under one claim id: 471 claim ids on the world copy), and the March send reached Humana:
     it is no proof of timely filing with Anthem. The item is dated by Anthem's first-filing limit, and its basis names no
     March send. (Control: the same claim id sent to Anthem both times keeps its timely filing, the test above.)"""
+    every_limit_confirmed(monkeypatch)
     s = _store(tmp_path, kind)
     send(s, tmp_path, [clm837("CB0000K31C017", V_MARCH, payer=HUMANA)], "20260305")
     send(s, tmp_path, [clm837("CB0000K31C017", V_MARCH)], "20260925")
@@ -1169,11 +1171,12 @@ def test_a_claim_first_sent_to_another_payer_has_no_timely_filing_with_the_payer
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_an_older_bill_sent_to_another_payer_is_no_proof_of_timely_filing_for_the_newer_bill(tmp_path, kind):
+def test_an_older_bill_sent_to_another_payer_is_no_proof_of_timely_filing_for_the_newer_bill(tmp_path, kind, monkeypatch):
     """(fx-837-r1-2, the payer of the older bill.) One patient's 99214 of March 2, 2026 went to Humana on bill CB0000K41 on
     March 5; Humana never answered. The practice made the bill again as CB0000K42 and sent it to Anthem September 25, past
     Anthem's 90-day first-filing limit; no answer either. One visit, one item (K42's), and the March send reached Humana,
     not Anthem: K42 is dated by Anthem's limit, and its hint still names K41 and the payer it went to."""
+    every_limit_confirmed(monkeypatch)
     s = _store(tmp_path, kind)
     who = ("SAMPLE", "PAT", "19600101")
     send(s, tmp_path, [clm837("CB0000K41C017", V_MARCH, payer=HUMANA, member="WHUMA00041", subscriber=who)], "20260305")

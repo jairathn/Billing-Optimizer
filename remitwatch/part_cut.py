@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from .codes import item_payer
 
@@ -45,6 +45,48 @@ def amount(adj: Iterable) -> tuple[int, str] | None:
             by[reason] += cents or 0
     total = sum(by.values())
     return (total, max(sorted(by), key=lambda r: by[r])) if total > 0 else None
+
+
+# what a cut beside a payment may say without refusing a part of the service: the price (one for a specialty included), the law's own cuts, the
+# patient's share, another insurer's money, a copy; a lower level of the visit has a rule of its own (DOWNCODE_LEVEL_REDUCED)
+NOT_REFUSED = frozenset({"45", "42", "59", "131", "94", "B6", "A2", "P1", "W1", "P12", "P24", "172", "147", "253", "144", "237", "1", "2", "3", "66", "187",
+                         "209", "23", "22", "24", "100", "18", "B13", "150", "186", *CARCS})
+
+
+SAID_WHY = "payer_says_why"     # the evidence key of a short payment whose whole difference the payer gave a reason of its own for
+LATE_AUTHORIZATION = "210"
+
+
+def said_why(adj: Iterable, short: int) -> dict | None:
+    """{'group', 'reason', 'cents'} a payer gives itself for paying `short` cents less than it usually does: a reason of no price and no bundling,
+    whose amount is the whole of the difference (a 30 percent penalty for a late authorization, CO-210: 1 Jan 2027). Such lines are refusals to
+    answer, never a second price."""
+    by: dict[tuple, int] = defaultdict(int)
+    for group, reason, cents in adj or ():
+        if group in ("CO", "PI", "OA") and reason not in NOT_REFUSED:
+            by[(group, reason)] += cents or 0
+    return next(({"group": g, "reason": r, "cents": a} for (g, r), a in sorted(by.items()) if a > 0 and abs(a - short) <= SAME_CENTS), None)
+
+
+def said_words(said: Mapping) -> str:
+    """The reason in a person's words: 'CO-210, prior authorization not received in time'."""
+    from .codes import CARC
+    text = ("prior authorization not received in time" if said["reason"] == LATE_AUTHORIZATION else
+            CARC.get(said["reason"], "").partition(" (see ")[0])
+    return f"{said['group']}-{said['reason']}" + (f", {text[:1].lower()}{text[1:]}" if text else "")
+
+
+def said_step(said: Mapping, code: Any, who: str, usd: Callable[[Any], str]) -> tuple[str, list[str]]:
+    """What to do about a cut the payer gives its own reason for: (the action, its steps)."""
+    cut, why = usd(said["cents"]), said_words(said)
+    if said["reason"] == LATE_AUTHORIZATION:
+        return (f"Look up when the authorization for {code} was asked for. In time: send {who} the proof and ask it to pay the {cut} it took off ({why}). "
+                "Late: let it go with that reason.",
+                ["The proof is the day and number of the request: a fax confirmation, or the portal's page.",
+                 "One request can list every claim it took this off of."])
+    return (f"Ask {who} why it took {cut} off {code} ({why}). Send what it asks for, and ask it to pay the {cut}.",
+            ["Look at the claim as sent first: if something is missing or wrong on it, send a corrected claim instead.",
+             "One request can list every claim it took this off of."])
 
 
 def kind(code: Any) -> str:

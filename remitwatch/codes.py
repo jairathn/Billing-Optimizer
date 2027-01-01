@@ -731,11 +731,21 @@ VA_PAYER_IDS = frozenset({"VACCN", "TWVACCN"})
 VA_GROUP = ("VA Community Care", "va")
 
 
+# A company's Medicaid plan under a name the payer name rules place only as "a Medicaid plan" (EMA's '<company> Medicaid <program>'): the group its
+# remittances give it (payer_group_kind, filed MC), so one plan has one limit whichever file names it. Only the companies the tables below hold
+# limits of: Anthem's and WellCare's plans keep their own group by their names already
+_COMPANY_MEDICAID = ((re.compile(r"^(?:UNITED ?HEALTH ?CARE|UHC)\b"), "UnitedHealthcare Medicaid"), (re.compile(r"^HUMANA\b"), "Humana Medicaid"),
+                     (re.compile(r"^AETNA\b"), "Aetna Medicaid"))
+
+
 def _by_payer_id(grp: str, kind: str, f: dict) -> tuple[str, str]:
-    """The group and kind a window is looked up by: the VA's network where the claim carries its payer id, else the ones
-    given."""
+    """The group and kind a window is looked up by: the VA's network where the claim carries its payer id, the company's own Medicaid plan where
+    only the plan's name tells it from the other Medicaid plans, else the ones given."""
     if str(f.get("payer_id") or "").strip().upper() in VA_PAYER_IDS:
         return VA_GROUP
+    if grp == "Medicaid (other)":
+        name = " ".join(str(f.get("payer_name") or "").upper().split())
+        return next((g for company, g in _COMPANY_MEDICAID if company.search(name)), grp), kind
     return grp, kind
 
 
@@ -1246,13 +1256,18 @@ APPEAL_RULES: list[dict] = [
      "source": "907 KAR 1:671 Sections 8(1) and 9(4) (certified effective September 24, 2026); 907 KAR 1:673 Section 2(1)(b)"},
     # Aetna's dispute page covers its commercial and Medicare plans only; its Medicaid plans (Aetna Better Health) and the
     # supplement group are not on it (deadlines review r1-6)
-    {"match": r"^Aetna", "kinds": {"commercial", "medicare_advantage"}, "days": 180, "verified": True, "second_days": 60,
+    {"match": r"^Aetna", "kinds": {"commercial"}, "days": 180, "verified": True, "second_days": 60,
      "label": "Aetna: 'File your reconsideration within 180 calendar days of the initial claim decision'; an appeal within 60 days of the "
               "reconsideration decision. For a fully insured plan Aetna allows 2 years in Kentucky (participating providers) and Indiana; "
               "the remittance does not say whether the plan is fully insured, so the shorter window is used",
      "source": "Aetna, Health care professionals: Disputes and appeals overview; Dispute & appeal process: state exceptions to filing "
                "standard (read 2026-11-26)",
      "longer": ("aetna_insured",)},
+    # the same 180 days, without the two years a state's insurance law gives an employer's insured plan: Medicare's rules run this one
+    {"match": r"^Aetna", "kinds": {"medicare_advantage"}, "days": 180, "verified": True, "second_days": 60,
+     "label": "Aetna Medicare Advantage: 'File your reconsideration within 180 calendar days of the initial claim decision'; an appeal within "
+              "60 days of the reconsideration decision",
+     "source": "Aetna, Health care professionals: Disputes and appeals overview, for its commercial and Medicare plans (read 2026-11-26)"},
     {"match": r"^Aetna", "kinds": {"medicaid"}, "days": 90, "verified": False, "legal": {"days": 180},
      "label": "Aetna Medicaid (Aetna Better Health): the remittance does not say the plan's state and the plan's own window is not checked; "
               "90 days, the Medicaid default, is the safe date, and Aetna's 180 days for its other plans the last day used",
@@ -1422,10 +1437,12 @@ AGREEMENT_FILING_NOTE = (" For a corrected claim the filing limit in the partici
 # What a Medicare Part B reopening can fix: a clerical error, such as a wrong or missing modifier or code. Information or
 # records the claim lacked go in a redetermination, because a reopening takes no documents.
 # A line cut in part as bundled (part_cut) is one where a modifier was missing from its pair (states.medicare_reopening asks it), and
-# a drug billed at a token charge (token_drug) one with a wrong billed amount, which Medicare's contractors correct by a reopening
+# a drug billed at a token charge (token_drug) one with a wrong billed amount, which Medicare's contractors correct by a reopening.
+# A refusal as a duplicate is a clerical error by the regulation's own list (42 CFR 405.980(a)(3)(iii)): of 186 second lesions Medicare had refused
+# as the first one's copy, it paid 132 later, nearly all with no new claim, 17 of them more than 120 days after the refusal (1 Jan 2027)
 MEDICARE_CLERICAL_SIGNALS = {"EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "BUNDLED_IN_PART",
-                             "DRUG_TOKEN_CHARGE"}
-MEDICARE_CLERICAL_CARCS = {"4", "5", "6", "11", "146", "181", "182", "199"}         # a whole claim denied for its codes or modifiers
+                             "DRUG_TOKEN_CHARGE", "DENIED_DUPLICATE_UNPAID"}
+MEDICARE_CLERICAL_CARCS = {"4", "5", "6", "11", "146", "181", "182", "199"} | {"18", "B13"}         # a whole claim denied for its codes or modifiers, or as a copy
 
 
 # the plan asked the patient for something and has no answer yet: it pays or refuses once it has one, so nobody is billed first, and nothing on the
@@ -1635,6 +1652,36 @@ def legal_deadline(start: str | None, rule: dict | None) -> str | None:
     if spec.get("next_workday"):
         out = next_workday(out)
     return out.isoformat()
+
+
+# --------------------------------------------------------------------------- a limit nobody confirmed
+# Where no source confirms a payer's limit ('verified' false), the day the rules show is a guess by the kind of payer: the day to act by.
+# It orders the list and warns; it never closes an item by itself before a year has gone by since the day it counts from, the longest limit
+# in common use. Measured on 1 Jan 2027, where the site was run again for days long past: it had given up a second payer's share by such a
+# guess (90 days from the visit) on services the payer paid two weeks later, and over three years insurers paid about a third of the second
+# claims that reached them 91 days to a year after the visit, and next to none of the later ones. A second payer's year runs from the first
+# payer's answer, for nobody could bill it before: of the 31 shares left more than a year after the visit and answered, 24 were paid and one
+# was called too late
+UNCONFIRMED_SPAN = {"days": 365, "months": 12}
+UNCONFIRMED_WHAT = "the longest limit in common use"
+
+
+def unconfirmed_until(start: str | None, rule: dict | None, since: str | None = None) -> str | None:
+    """The day an item dated by a limit nobody confirmed stays open until: a year from `start`, the day that limit counts from, or from `since`
+    where that is later (the day the first payer left a second payer its share). None where a source confirms the rule, where the rule's own
+    last day is no sooner, and without a day it can read. For the windows of several denial reasons together (_together): the latest of
+    theirs."""
+    d = _day(start)
+    if d is None or not rule:
+        return None
+    if rule.get("members"):
+        return max((x for x in (unconfirmed_until(start, m, since) for m in rule["members"]) if x), default=None)
+    rule = _variant(d.isoformat(), rule)
+    if rule.get("verified") or rule.get("no_appeal"):
+        return None
+    late = _day(since)
+    year, own = window_end(max(d, late or d).isoformat(), UNCONFIRMED_SPAN), max((x for x in (window_end(start, rule), legal_deadline(start, rule)) if x), default="")
+    return year if year and year > own else None
 
 
 # --------------------------------------------------------------------------- first filing

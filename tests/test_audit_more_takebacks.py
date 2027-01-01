@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import selfcheck as sc  # noqa: E402
 from remitwatch.detect import Detector  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.review3.r3helpers import NPI, WHO, sv, visit_denied_line, visit_paid, visit_reversed  # noqa: E402
 from tests.test_audit_money_rules import OTHER, _env, audit, gaps, kind, plus, tk_of, usual  # noqa: E402,F401  (fixtures by name)
 from tests.test_features import clean_visits  # noqa: E402
@@ -1630,7 +1631,7 @@ MA_END, CI_END = "2026-07-05", "2026-10-28"     # Testcare's windows from May 1:
     (None, None, False, ("gap", CI_END)),           # no payment on file to take: the reversal's own, none named
     ("16", None, False, ("gap", CI_END)),           # the payment is another bill's: nothing on this one taken, its own
 ])
-def test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took(kind, pay_cfi, rev_cfi, on_file, want):
+def test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took(kind, pay_cfi, rev_cfi, on_file, want, monkeypatch):
     """The third review of takebacks-2, the window. Testcare paid ZZ00T0411C001's 99213 $90 on Mar 10 and reversed it on May
     1. Detection's TAKEBACK sits on the paying line, and the states date it by that line's plan: a payment by Testcare's
     Medicare Advantage plan (CLP06 16) taken back is worked inside that plan's window, whatever filing indicator the
@@ -1638,6 +1639,7 @@ def test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took(kind
     the commercial plan's. A payment that names none is dated as it was filed, by Testcare's own window, as detection's
     item on it is in Work now (the fourth review); the reversal's own dates it only when it took no payment on file (the
     payment's 835 missing)."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     remit(c, PAID_ON, "ZZ00T0411C001" if on_file else "ZZ00T0412C001", [line(c)], cfi=pay_cfi)
     remit(c, TAKEN_ON, "ZZ00T0411C001", [back(c)], status="22", cfi=rev_cfi)
@@ -1662,11 +1664,12 @@ def test_a_takeback_is_dated_by_the_payment_the_newest_takeback_took(kind):
     assert dated_rows(kind.conn, "ZZ00T0413") == [("gap", "ZZ00T0413|2026-03-02|99213", 9000, CI_END)]
 
 
-def test_a_takeback_is_dated_by_a_payment_it_took_money_from(kind):
+def test_a_takeback_is_dated_by_a_payment_it_took_money_from(kind, monkeypatch):
     """The window, the payment the newest takeback took money from. Testcare paid $90 under its Medicare Advantage plan
     (CLP06 16) on Mar 10 and again under its commercial plan (CI) on Apr 5; it took the commercial payment back on Apr 10
     (CI) and the plan's on May 1 with no filing indicator. The newest payment was all taken back already: the May 1
     takeback took the plan's payment, and the line is dated by the plan's window, closed on Aug 1."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     remit(c, PAID_ON, "ZZ00T0415C001", [line(c)], cfi="16")
     remit(c, "2026-04-05", "ZZ00T0415C001", [line(c)], cfi="CI")
@@ -1691,10 +1694,11 @@ def test_a_takeback_of_two_payments_is_dated_by_the_newest_it_took(kind):
     assert dated_rows(kind.conn, "ZZ00T0416") == [("gap", "ZZ00T0416|2026-03-02|99213", 9000, CI_END)]
 
 
-def test_a_takeback_with_no_filing_indicator_across_a_year_end_is_dated_by_the_plan_that_paid(kind):
+def test_a_takeback_with_no_filing_indicator_across_a_year_end_is_dated_by_the_plan_that_paid(kind, monkeypatch):
     """The window across a year end: Testcare's Medicare Advantage plan (CLP06 16) paid a Dec 15, 2025 visit on Dec 20 and
     reversed it on Dec 31 with no filing indicator. The plan's window from Dec 31 closed in early 2026: on Jun 1, 2026 the
     $90 is past its window, never inside the commercial plan's 180 days (to Jun 29)."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     remit(c, "2025-12-20", "ZZ00T0414C001", [line(c, day="2025-12-15")], cfi="16")
     remit(c, "2025-12-31", "ZZ00T0414C001", [back(c, day="2025-12-15")], status="22", cfi=None)
@@ -2496,10 +2500,11 @@ def test_a_takeback_answered_again_with_a_denial_is_held_by_the_denials_item(kin
     assert got == [("denial_in_window", 9000)]
 
 
-def test_a_takeback_answered_again_with_a_denial_takes_the_denials_window(kind):
+def test_a_takeback_answered_again_with_a_denial_takes_the_denials_window(kind, monkeypatch):
     """TB10's window: Testcare paid on Jan 10, 2025, denied the service again on Nov 21, 2025 and took the payment back on
     Dec 1, 2025. On May 25, 2026 the denial's window, from Nov 21, has closed while the takeback's, from Dec 1, has not:
     the line is the denial's, past its window (as the denial's item expires), never a takeback still inside one."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     _redenied(c, "co50_before", svc="2025-01-06", paid_on="2025-01-10", taken_on="2025-12-01")
     kind.reopen()
@@ -2510,10 +2515,11 @@ def test_a_takeback_answered_again_with_a_denial_takes_the_denials_window(kind):
 
 
 @pytest.mark.parametrize("on,to_patient", [("2026-05-25", 9000), ("2026-07-01", 0)])
-def test_a_takeback_answered_again_onto_the_patient_is_counted_apart_inside_its_window(kind, on, to_patient):
+def test_a_takeback_answered_again_onto_the_patient_is_counted_apart_inside_its_window(kind, on, to_patient, monkeypatch):
     """TB10's patient part inside the takeback's window only: Testcare paid on Jan 10, 2025 and on Dec 1, 2025 took it back
     and answered it again with PR-204. Counted apart as the patient's while the window from Dec 1 is open (May 25, 2026),
     never once it has closed (Jul 1, 2026), as the share a new answer moved is."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     _redenied(c, "pr204", svc="2025-01-06", paid_on="2025-01-10", taken_on="2025-12-01")
     kind.reopen()

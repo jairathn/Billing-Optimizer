@@ -156,9 +156,19 @@ TWO = [pay_line("P1", 9800), pay_line("P2", 4900, procedure_code="99213")]
     ("an answer that says nothing of a payment before", 4300, {"later": [later_answer(line_key="N2")]}, []),
     ("a payment's own amount is not read here", 9800, {"later": [later_answer(line_key="N2")]}, []),
     ("the cut kept comes before a later answer", 5100, {"kept": {"P2": 200}, "left": {"P1": 10600, "P2": 4900}, "later": [later_answer()]}, ["P2"]),
-    ("not by exactly that", 4200, {"later": [later_answer()]}, [])])
+    ("not by exactly that", 4200, {"later": [later_answer()]}, []),
+    ("a cent short of the payment: its pieces, each rounded", 9799, {}, ["P1"]),
+    ("two cents over it", 9802, {}, ["P1"]),
+    ("three cents short", 9797, {}, []),
+    ("a cent short of what was allowed", 9999, {"kept": {"P1": 200}}, ["P1"]),
+    ("a cent short of a payment part of which is gone", 5799, {"left": {"P1": 5800, "P2": 4900}}, []),
+    ("a cent from two payments", 4899, {"kept": {"P3": 100}}, []),
+    ("what was allowed, to the cent, comes before a payment a cent away", 9800, {"kept": {"P2": 200}, "left": {"P1": 9801, "P2": 9600}, "paid": {"P1": 9801, "P2": 9600}}, ["P2"]),
+    ("a dollar or less", 99, {"left": {"P1": 100, "P2": 4900}, "paid": {"P1": 100}}, [])])
 def test_the_service_an_amount_names(name, cents, kw, want):
     paid = [*TWO, pay_line("P3", 4900, procedure_code="17110")] if "P3" in (kw.get("kept") or {}) else TWO
+    now = kw.pop("paid", {}) if "paid" in kw else {}
+    paid = [dict(x, paid_cents=now.get(x["line_key"], x["paid_cents"])) for x in paid]
     assert told(cents, paid, **kw) == want, name
 
 

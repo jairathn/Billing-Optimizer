@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import selfcheck as sc, states, story  # noqa: E402
 from remitwatch.mpfs import medicare_amount  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_audit_money_rules import OTHER, SP_PAID, SP_SVC, _paid_line, _short_gaps, kind  # noqa: E402,F401
 from tests.test_audit_more_short_payments import (EXC_RATE, LES, LES_CHARGE, _day, _first, _key, _rate as _payer_rate, _rates,  # noqa: E402
                                                   _second, _short, _visit)
@@ -397,6 +398,42 @@ def test_a_plan_that_pays_each_office_its_own_states_medicare_fee(tmp_path, stor
     assert _counted(det, "paid_medicare_fee") == ((0, 0) if listed else (1, 406)), dict(det.ema_counts)
 
 
+# case: (what the plan allowed for the biopsy, for the lesion beside it, and for the visit, each as a share of Medicare's fee; short by, in cents, None where the
+# price is the plan's own). The company's other plans allow the visit $94.00 and Medicare's fee is $89.52
+WHOLE_CLAIM = {
+    "every line at the fee": ((1, 0.5, 1), None),
+    "every line at a PA's share of it": ((0.85, 0.425, 0.85), None),
+    "the visit below the fee": ((1, 0.5, 0.9), 1343),
+    "another line above it": ((1, 0.55, 1), 448),
+    "one other line only": ((1, None, 1), 448),
+}
+
+
+@pytest.mark.parametrize("store_kind", ["file", "compact"])
+@pytest.mark.parametrize("case", sorted(WHOLE_CLAIM))
+def test_a_plan_that_priced_the_whole_claim_by_medicares_fees_paid_it_right(tmp_path, store_kind, case):
+    """Another state's Blue Cross plan comes through the local one under its name and its kind, and can pay Medicare's fees. One claim says so: every service of it
+    with a published fee was allowed that fee to the cent. The visit is no short payment at the local plan's usual price (1 Jan 2027: $11.04 was asked back of a
+    surgery priced so). One line that disagrees, or a claim with too few lines to say it, and the visit is listed."""
+    (biopsy, lesion, seen), short = WHOLE_CLAIM[case]
+    w = World(tmp_path, store_kind)
+    for k, day_ in enumerate(("20260310", "20260410")):         # (the company's usual prices, on both sides of the visit)
+        w.remit([x for i, (code, billed, usual) in enumerate((("99213", "156.00", "94.00"), ("11102", "200.00", "150.00"), ("17000", "120.00", "75.00")))
+                 for x in many(1000 + 100 * i + 50 * k, 20, code, billed, usual, dos=day_)], "20260420")
+
+    def line(code, billed, share, mods=""):
+        allowed = _fee("2026", code, share=share)
+        return sv(code, billed, allowed, allowed, "1", f"CAS*CO*45*{float(billed) - float(allowed):.2f}~", "20260401", mods), float(allowed)
+    lines = [line("99213", "156.00", seen, "25"), line("11102", "200.00", biopsy)] + ([line("17000", "120.00", lesion, "59")] if lesion else [])
+    w.remit([claim(1, "".join(x for x, _a in lines), "476.00" if lesion else "356.00", f"{sum(a for _x, a in lines):.2f}")], "20260421")
+    det = w.run(TODAY)
+    visits = [(r["patient_control_number"], r["shortfall_cents"]) for r in w.rows(RATE_ITEMS) if r["procedure_code"] == "99213"]
+    assert visits == ([("CB0000001C017", short)] if short else []), dict(det.ema_counts)
+    assert (_counted(det, "paid_medicare_fee")[0] > 0) is (short is None), dict(det.ema_counts)
+    sc.self_audit(w.store.conn, today=TODAY, force=True)
+    assert not [x for x in sc.audit_lists(w.store.conn, "gap", limit=10_000) if x["source"] == "short_payments" and "99213" in str(x)]
+
+
 # ==================================================================================== the lists: paid elsewhere, or not
 def _rate(w, code="99213", amount=150, allowed=94.0, n=30, start=400, payer=BCBS, days=(("2026-02-10", "2026-02-20"),
                                                                                         ("2026-03-20", "2026-03-27"))) -> None:
@@ -736,10 +773,11 @@ def test_the_rest_is_asked_for_in_the_newest_answers_window(w, shape):
     assert row["appeal_deadline"] > TODAY, row["appeal_deadline"]
 
 
-def test_an_item_never_closes_on_an_answer_that_has_none(w):
+def test_an_item_never_closes_on_an_answer_that_has_none(w, monkeypatch):
     """Cigna paid a visit $40.00 short in June 2025 and $10.00 more that July, and the July answer reached the software in May
     2026, past its own time to appeal: it makes no item. The first answer's item keeps the $30.00 as lost to the deadline; it is
     never "done" on the word of an item nobody can find."""
+    every_limit_confirmed(monkeypatch)
     _rate(w, payer=CIGNA, days=(("2025-05-20", "2025-06-10"), ("2025-06-20", "2025-07-05")))
     svc = "2025-06-02"
     remit(w.s, trace=F.check_no(108), paid_on="2025-06-20", payer=CIGNA, claims=[_claim([(svc,) + _line(36, 54, 18)[1:]])])

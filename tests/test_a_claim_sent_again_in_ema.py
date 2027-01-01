@@ -112,7 +112,7 @@ def test_two_reports_of_one_day_show_no_change(store, ledger, tmp_path, monkeypa
     _refused(store)
     _report(store, ledger, tmp_path, was, 30, ar=was)
     for reader in (ema_reports, ema_ledger):
-        monkeypatch.setattr(reader, "_now", lambda: "2027-01-01T00:00:00+00:00")          # (of two files of one day the one received last stands)
+        monkeypatch.setattr(reader, "_now", lambda: "2099-01-01T00:00:00+00:00")          # (of two files of one day the one received last stands)
     if report == "production":
         _report(store, ledger, tmp_path, "Payment Pending", 30)
     else:

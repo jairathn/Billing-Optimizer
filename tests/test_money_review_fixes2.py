@@ -41,6 +41,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import selfcheck as sc  # noqa: E402
+from tests.limits import confirm_filing  # noqa: E402
 from tests.test_audit_money_rules import (AFTER, SVC2, _env, _written_off, audit, check, denial, ema_check, gaps,  # noqa: E402,F401
                                           kind, plb, tk_of)
 from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
@@ -51,6 +52,13 @@ NOTE_CENTS = ("unchecked_cents", "paid_twice_cents", "nolines_cents", "filed_lat
 # detection dates its item and the self-audit dates its line (SB1). On AFTER, the day after, a second payer's share of a
 # service on SVC2 is past its window: counted there once, never on the table.
 SECOND_LAST = "2026-11-18"
+
+
+@pytest.fixture(autouse=True)
+def _aetnas_ninety_days_are_its_own(monkeypatch):
+    """Aetna's 90 days for a claim it gets second end in these tests (SECOND_LAST): its manual says so here. A limit nobody confirmed
+    closes nothing (usual_limit), and has tests of its own."""
+    confirm_filing(monkeypatch, r"^Aetna$")
 
 
 # ------------------------------------------------------------------------------------------------------------ the world

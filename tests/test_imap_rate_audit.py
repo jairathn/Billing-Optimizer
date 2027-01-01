@@ -1,6 +1,6 @@
 """The insurer map's rate audit: every fee or fee policy RemitWatch reads is read in the line's rate base (its payer group
-with the line of business its contract class names), while each claim's windows stay its payer group's (the insurer
-map's open question 5).
+with the line of business its contract class names), while each claim's windows are its payer group's. A Medicare Advantage
+plan filed as a commercial one is in its own payer group since 1 Jan 2027 (store.own_plans).
 
 Each test builds a payer whose plan is filed under another claim filing indicator than its line of business, so the
 plan's rate base is not its payer group, and checks one reading: the windows of the claims of an item keyed by a rate
@@ -26,7 +26,8 @@ from tests.test_plan_rates import DR, _site_837, claim, many, pcn, types, visit 
 from tests.test_sizes_and_rates import DOC, World, sv  # noqa: E402
 
 ANTHEM = dict(payer="ANTHEM", payer_id="ANTTEST")
-MA_PPO = "TEST MEDICARE ADVANTAGE PPO"      # a Medicare Advantage plan's contract class, filed as a commercial PPO (12)
+MA_PPO = "TEST MEDICARE ADVANTAGE PPO"      # a Medicare Advantage plan's contract class, filed as a commercial PPO (12): that plan's in everything (store.own_plans)
+MCAID_PPO = "TEST CAPITATED MEDICAID"       # a Medicaid plan's, filed as a commercial PPO (12): its prices alone are the plan's
 
 
 @pytest.fixture(params=["file", "compact"])
@@ -36,23 +37,23 @@ def kind(request):
 
 # =============================================================================================== windows of a rate base
 def test_a_routine_amount_keyed_by_a_rate_base_dates_each_claim_by_its_payer_groups_window(tmp_path, kind):
-    """Anthem-like: 25 Medicare Advantage visits filed 16 pay 99214 $117.60; six visits of a Medicare Advantage PPO filed
-    as a commercial PPO (12) are paid $100.00. One routine-rate review, keyed by the plan's rate base (Anthem's Medicare
-    Advantage base). Its claims' payer group is Anthem's commercial group, whose window (the Claim Payment Dispute's two
-    years) is not the base's (180 days, the default for the payer kind): each claim's due date and last day, and the
+    """Anthem-like: 25 Medicaid visits filed MC pay 99214 $117.60; six visits of a Medicaid plan filed
+    as a commercial PPO (12) are paid $100.00. One routine-rate review, keyed by the plan's rate base (Anthem's Medicaid
+    base). Its claims' payer group is Anthem's commercial group, whose window (the Claim Payment Dispute's two
+    years) is not the base's: each claim's due date and last day, and the
     item's, are the payer group's, as a one-off item of the same claim is dated."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
-    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 6, "99214", "223.65", "100.00", cfi="12", cls=MA_PPO),
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="MC") + many(200, 6, "99214", "223.65", "100.00", cfi="12", cls=MCAID_PPO),
             "20260601", **ANTHEM)
     w.run(today="2026-06-15")
     item = w.one("signal='SECOND_RATE'")
-    base, _bkind = codes.payer_group_kind("ANTHEM", "16")
+    base, _bkind = codes.payer_group_kind("ANTHEM", "MC")
     grp, gkind = codes.payer_group_kind("ANTHEM", "12")
     assert item["ev"]["key_parts"][1] == base and item["payer_group"] == grp, (item["ev"]["key_parts"], item["payer_group"])
     facts = dict(payer_name="ANTHEM", payer_id="ANTTEST", cfi="12", carc="45", paid=True, code="99214")
-    mine = codes.appeal_rule(grp, gkind, MA_PPO, **facts)
-    theirs = codes.appeal_rule(base, gkind, MA_PPO, **facts)
+    mine = codes.appeal_rule(grp, gkind, MCAID_PPO, **facts)
+    theirs = codes.appeal_rule(base, gkind, MCAID_PPO, **facts)
     due, last = codes.window_end("2026-06-01", mine), codes.legal_deadline("2026-06-01", mine)
     # the test has teeth: the base's rule gives another date
     assert codes.window_end("2026-06-01", theirs) != due
@@ -88,13 +89,13 @@ def test_a_plans_line_is_judged_by_its_own_rate_bases_product_not_another_bases_
 def test_the_pa_np_rule_a_line_its_837_names_an_np_is_held_to_is_its_rate_bases(tmp_path, kind):
     """A visit whose remittance names no clinician and whose 837 names a PA or NP is no underpayment when it was paid the
     payer's PA/NP rate (_paid_np_rate_by_837). That rule is its rate base's: a payer group's rule for its commercial lines is
-    another base's and never decides a Medicare Advantage plan's visit filed as a commercial PPO. (The rule learned from the
+    another base's and never decides a Medicaid plan's visit filed as a commercial PPO. (The rule learned from the
     remittances is 'in full' or '85 percent' today, and 85 percent is always accepted, so no verdict moves yet; the test sets a
     rule by hand to pin which base is read.)"""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
-    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
-            + [visit(800, "99214", "223.65", "82.32", cfi="12", cls=MA_PPO)], "20260420", **ANTHEM)
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="MC") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
+            + [visit(800, "99214", "223.65", "82.32", cfi="12", cls=MCAID_PPO)], "20260420", **ANTHEM)
     det = w.run(today="2026-06-15")
     line = next(x for x in det.lines if x.get("patient_control_number") == pcn(800))
     base, grp = line.get("rate_base"), line.get("payer_group")
@@ -187,8 +188,8 @@ def _commercial_shares(w: World) -> None:
 
 def test_a_denied_second_procedure_of_a_plan_with_no_share_of_its_own_is_sized_by_its_payer_groups_share_and_says_so(
         tmp_path, kind):
-    """A Medicare Advantage PPO filed as a commercial PPO (12) denies the biopsy beside a Mohs it paid. Its rate base (the
-    plan's Medicare Advantage lines) has paid no second procedure, so it has no share of its own to learn. The biopsy is
+    """A Medicaid plan filed as a commercial PPO (12) denies the biopsy beside a Mohs it paid. Its rate base (the
+    plan's Medicaid lines) has paid no second procedure, so it has no share of its own to learn. The biopsy is
     sized at its payer group's share (the commercial plans', in full: $150.00), as usual_rate sizes a line of a plan with
     no rate of its own by its payer's other plans, and the proof says whose share it is and why (it was sized at the usual
     half, $75.00, with no word of why). A biopsy of the same plan paid half its rate is not called short against that
@@ -196,10 +197,11 @@ def test_a_denied_second_procedure_of_a_plan_with_no_share_of_its_own_is_sized_b
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     _commercial_shares(w)
-    w.remit([_two_procedures(800, "0.00", cfi="12", cls=MA_PPO, cas="CAS*CO*236*200.00~"),
-             _two_procedures(801, "75.00", cfi="12", cls=MA_PPO)], "20260425", **ANTHEM)
+    w.remit(many(160, 25, "11104", "200.00", "150.00", cfi="MC"), "20260418", **ANTHEM)
+    w.remit([_two_procedures(800, "0.00", cfi="12", cls=MCAID_PPO, cas="CAS*CO*236*200.00~"),
+             _two_procedures(801, "75.00", cfi="12", cls=MCAID_PPO)], "20260425", **ANTHEM)
     det = w.run(today="2026-06-15")
-    base, _k = codes.payer_group_kind("ANTHEM", "16")
+    base, _k = codes.payer_group_kind("ANTHEM", "MC")
     grp, _k = codes.payer_group_kind("ANTHEM", "12")
     assert (base, 2) not in det.mppr and det.mppr[(grp, 2)]["pct"] == 1.0, det.mppr
     got = w.rows(f"patient_control_number='{pcn(800)}' AND procedure_code='11104'")
@@ -359,21 +361,21 @@ HALVED = ("58.80", "58.70", "58.90", "58.60", "58.75")        # each within a hu
 @pytest.mark.parametrize("n16", [2, 3])
 def test_a_plans_routine_half_rate_for_a_visit_with_25_is_one_owners_question_whatever_indicator_it_was_filed_under(
         tmp_path, kind, n16):
-    """Anthem-like: its Medicare Advantage plan pays 99214 $117.60 (25 visits filed 16) and halves a visit with 25 beside a
-    minor procedure on five of seven such visits: some filed 16, the rest filed as a commercial PPO (12) under the plan's
+    """Anthem-like: its Medicaid plan pays 99214 $117.60 (25 visits filed MC) and halves a visit with 25 beside a
+    minor procedure on five of seven such visits: some filed MC, the rest filed as a commercial PPO (12) under the plan's
     contract class, as are the two it paid in full. Its commercial plans pay $100.00 and pay six such visits in full. The
     plan's cut is its routine: one owner's question for the plan (its rate base), with all five visits and their dollars,
     weighed against the plan's own seven visits, never one-off appeals. Pooled by payer group, the visits filed 12 were
-    weighed against the commercial plans' visits paid in full (chance), and the plan's visits filed 16 alone were too few
+    weighed against the commercial plans' visits paid in full (chance), and the plan's visits filed MC alone were too few
     (two) or made a question without the others (three)."""
     w = World(tmp_path, kind)
-    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
-            + [_visit_25(300 + k, a, cfi="16") for k, a in enumerate(HALVED[:n16])]
-            + [_visit_25(310 + k, a, cfi="12", cls=MA_PPO) for k, a in enumerate(HALVED[n16:])]
+    w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="MC") + many(200, 25, "99214", "223.65", "100.00", cfi="12")
+            + [_visit_25(300 + k, a, cfi="MC") for k, a in enumerate(HALVED[:n16])]
+            + [_visit_25(310 + k, a, cfi="12", cls=MCAID_PPO) for k, a in enumerate(HALVED[n16:])]
             + [_visit_25(320 + k, "100.00", cfi="12") for k in range(6)]
-            + [_visit_25(330 + k, "117.60", cfi="12", cls=MA_PPO) for k in range(2)], "20260420", **ANTHEM)
+            + [_visit_25(330 + k, "117.60", cfi="12", cls=MCAID_PPO) for k in range(2)], "20260420", **ANTHEM)
     w.run(today="2026-06-15")
-    base, _bkind = codes.payer_group_kind("ANTHEM", "16")
+    base, _bkind = codes.payer_group_kind("ANTHEM", "MC")
     grp, _gkind = codes.payer_group_kind("ANTHEM", "12")
     item = w.one("signal='EM25_REDUCTION_POLICY'")
     gaps = [11760 - int(round(float(a) * 100)) for a in HALVED]
@@ -382,7 +384,7 @@ def test_a_plans_routine_half_rate_for_a_visit_with_25_is_one_owners_question_wh
     assert item["shortfall_cents"] == sum(gaps), (item["shortfall_cents"], sum(gaps))
     assert item["title"] == (f"{base} 2026: a visit with modifier 25 beside a minor procedure allowed at half the payer's own "
                              "rate on 5 of 7 such visits"), item["title"]
-    # its payer group is the one most of its claims carry (windows, routes and filters stay on the payer group: question 5)
+    # its payer group is the one most of its claims carry (a Medicaid plan filed as a PPO keeps its payer group's windows, routes and filters)
     assert item["payer_group"] == (base if n16 > 5 - n16 else grp), item["payer_group"]
     assert not w.rows("signal='UNDERPAID_VS_OWN_RATE' AND procedure_code='99214'"), \
         [(r["patient_control_number"], r["shortfall_cents"]) for r in w.rows("signal='UNDERPAID_VS_OWN_RATE'")]
@@ -485,8 +487,8 @@ def test_a_never_answered_visit_is_sized_at_the_rate_of_the_plan_its_837_bills(t
     from the payer's name (Anthem's commercial group: no answered claim of the member or of the payer id says otherwise).
     The 837's claim filing indicator says which plan it was billed to: filed 16, it is the Medicare Advantage plan's visit,
     worth that plan's $117.60 (it was sized at the commercial plans' $100.00 before); filed CI, the commercial plans'
-    $100.00, as before. Its payer group, and so its windows and routes, stay the payer group's (the insurer map's open
-    question 5)."""
+    $100.00, as before. Its payer group, and so its windows and routes, stay the payer group's: our own claims name their plan's kind by
+    this indicator so seldom that it says nothing of the plan where no remittance and no EMA charge names it."""
     from remitwatch import ema_reports as er
     from remitwatch.detect import Detector
     from remitwatch.store import Store

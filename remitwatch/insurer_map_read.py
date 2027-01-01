@@ -19,7 +19,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from functools import cached_property, wraps
 
-from . import actions, activity, appeals, detect, insurer_map as im, insurer_moves, insurer_names, mistakes, mpfs, runlog, runtime, states
+from . import actions, activity, appeals, detect, insurer_map as im, insurer_moves, insurer_names, mistakes, mpfs, runlog, runtime, states, usual_limit
 
 # a comparison: its kind, the percent of Medicare's fee, the plan compared with
 MEDICARE, OTHERS = ("medicare", 100, None), ("others", 100, None)
@@ -119,7 +119,7 @@ def _items(conn: sqlite3.Connection, today: str) -> list[dict]:
     item's status since that run started: then their report's, or what the status says."""
     out = _rows(conn, f"""SELECT i.plan_id, i.list_id, f.finding_id, f.title, f.procedure_code AS code,
                                  COALESCE(f.shortfall_cents, 0) AS cents, f.status, f.work_state, f.state_basis,
-                                 f.appeal_deadline, f.legal_deadline, f.closes_on,
+                                 f.appeal_deadline, f.legal_deadline, f.closes_on, f.late_until, f.late_kind,
                                  COALESCE(f.status_changed_at, '') > (SELECT MAX(started_at) FROM detection_runs) AS pressed,
                                  r.state AS said, r.follow_up_on, r.basis
                           FROM imap_items i JOIN findings f ON f.finding_id = i.finding_id
@@ -133,9 +133,11 @@ def _items(conn: sqlite3.Connection, today: str) -> list[dict]:
             f["state"], f["state_basis"] = f["said"] or by_status, f["basis"]
             if f["said"] == "waiting" and f["follow_up_on"] and f["follow_up_on"] <= today:
                 f["state"] = "work_now"
-        f["due"] = states.last_day(f["appeal_deadline"], f["legal_deadline"], today, f["closes_on"])
+        # (open only past a limit nobody confirmed: no day is known, so none is named, as on the Worklist)
+        f["past_usual"] = f["state"] == "work_now" and usual_limit.taken(f)
+        f["due"] = None if f["past_usual"] else states.last_day(f["appeal_deadline"], f["legal_deadline"], today, f["closes_on"])
         f["days_left"] = (date.fromisoformat(f["due"]) - date.fromisoformat(today)).days if f["due"] else None
-    return sorted(out, key=lambda f: (f["state"] != "work_now", -f["cents"], f["due"] or "9", f["finding_id"]))
+    return sorted(out, key=lambda f: (f["state"] != "work_now", -f["cents"], "0" if f["past_usual"] else f["due"] or "9", f["finding_id"]))
 
 
 def _item_rows(items: list[dict]) -> list[dict]:

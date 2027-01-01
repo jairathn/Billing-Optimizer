@@ -48,7 +48,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from . import refunds
+from . import refunds, usual_limit
 
 router = APIRouter()
 _security = HTTPBasic(auto_error=False)
@@ -562,12 +562,14 @@ def _days_left(deadline: Any) -> Optional[int]:
 
 # a later window's verb on the Worklist's Due cell (static/desk.js LATE_VERB; tests/test_chat.py keeps it equal to it)
 LATE_VERB = {"reopening": "Reopen by", "corrected": "Correct by", "appeal": "Dispute by", "first_filing": "File by"}
+NOW_VERB = {"reopening": "Reopen now", "corrected": "Correct now", "appeal": "Dispute now", "first_filing": "Send now"}      # (desk.js NOW_VERB)
 SKIN_RULE = "skin_substitute_policy"          # desk.js SKIN_RULE: let go by the owner's skin substitute policy
 DAYS_WORDS = ("days_left: to the day to act by (the item's own safe date; for a routine-rate review the first of its claims "
               "in range, for a question on a drug billed at a token charge the next of its claims to close); last_day_days: to the payer's own last day, which can still be ahead when the safe date has "
               "passed; due_days: the last day any of its windows stays open, the day the lists count it by; "
               "late_window_days: a later window an item past its own last day is still open under (late_window_kind "
-              "names it); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it; "
+              "names it; a late_window_kind with no days: past the usual limit, which nobody has confirmed for this payer, so it goes now and no "
+              "day is known); follow_up_in_days: a waiting item's follow-up day; due: the Due cell as the Worklist draws it; "
               "longer_window: an expired item a longer window of its payer's may still cover, with what to check first, how a "
               "biller can tell, and days_left to that window's last day")
 
@@ -597,6 +599,8 @@ def due_words(f: dict) -> Optional[str]:
             ", not pursued (the owner's skin substitute policy)"
     if _lost_ahead(f):
         return "Window closed: " + ("filed too late" if f.get("state_rule") == "filed_late" else "its last day has passed")     # (desk.js lostWhy)
+    if usual_limit.taken(f):
+        return ("Decide now" if f.get("state_rule") == "decided_no_appeal" else NOW_VERB.get(f["late_kind"]) or "Act now") + ": past the usual limit"
     if f.get("state_rule") == "open_late" and (f.get("late_until") or closes):
         last = closes or f.get("late_until")
         m = _days_left(last)
@@ -653,7 +657,7 @@ def day_fields(f: dict) -> dict:
     from .states import row_legal
     left = _days_left if not _lost_ahead(f) else (lambda _day: None)
     return {"days_left": left(f.get("next_deadline") or f.get("appeal_deadline")),
-            "last_day_days": left(row_legal(f)), "due_days": left(f.get("closes_on")),
+            "last_day_days": left(row_legal(f)), "due_days": None if usual_limit.taken(f) else left(f.get("closes_on")),
             "late_window_days": left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
             "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f), **longer_window(f)}
 

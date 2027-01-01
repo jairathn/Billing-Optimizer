@@ -1822,6 +1822,7 @@ ItemRow: as findings holds it now
   cents               cents
   due                 day?
   days_left           number?     from today, where the practice is
+  past_usual          flag        open only past a limit nobody has confirmed: no day of its own is known, and it is work for now
 CodeAnswer + Answer + Service: /api/insurers/code
   choices             [Choice]    how the practice bills the code, the most allowed first
   medicare            [StateFee]  Medicare's published fee in price_year for that place and type of clinician, in the states of

@@ -157,6 +157,23 @@ def test_what_a_second_payer_answered_is_what_it_paid(tmp_path, kind, second):
     s.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("code", [DRUG, f"{DRUG} JZ"])
+def test_a_supplement_that_answers_as_if_it_paid_first_is_still_the_second(tmp_path, kind, code):
+    """A Medicare supplement never pays first. One of them says "processed as primary" on every answer, with no word of Medicare's payment but the
+    part it does not cover (PI-96), and prints the modifier inside the code: the dose is Medicare's, and the supplement's money its second part."""
+    s = _store(tmp_path, kind)
+    answer(s, tmp_path, 1, PRICE, 960_000, "2026-08-24", left=240_000, dos="2026-08-04")
+    _remits(s, tmp_path, [clp(pcn(1), "W0000100", f"SVC*HC:{code}*{usd(PRICE)}*{usd(230_000)}**1~DTM*472*20260804~CAS*CO*45*{usd(PRICE - 1_200_000)}~"
+                              f"CAS*PI*96*{usd(960_000)}~CAS*PR*2*{usd(10_000)}~AMT*B6*{usd(1_200_000)}~", status="1", cfi="12", dos="20260804",
+                              charge=usd(PRICE), paid=usd(230_000))], "20260830", payer="TESTGAP SUPPLEMENT", payer_id="90211")
+    answer(s, tmp_path, 5, TOKEN, 80, "2026-09-28", dos="2026-09-10", member="W0000100")
+    f = of(run(s, today=TODAY))
+    e = ev(f)
+    assert f["payer_group"] == MEDICARE and (e["price_first_cents"], e["price_second_cents"], e["price_doses"]) == (960_000, 230_000, 1), e
+    s.close()
+
+
 def test_only_the_share_on_the_answer_that_paid_is_left():
     """The payer refused the claim first, with $2,000.00 on the patient's coinsurance, then paid it: what it left then counts, and never the reasons
     that are no share of the patient's (its write-down, a service it calls not covered)."""

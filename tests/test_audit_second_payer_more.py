@@ -402,44 +402,48 @@ def one(key: str, lst: str, cents: int, day: str, category: str = "secondary_not
 
 
 K8 = f"ZZ00T0008|{SVC}|99213"
+A_YEAR = "2027-04-01"                # a year from the day the first payer left the share: how long a limit nobody confirmed leaves it open (usual_limit)
 
 
 @pytest.mark.parametrize("ins_paid,balance", [(9000, 3000), (0, 12000)])
-@pytest.mark.parametrize("today,lst", [(TODAY, "gap"), ("2026-05-31", "gap"), ("2026-06-01", "past_window"),
-                                       ("2026-06-15", "past_window")])
-def test_SB1_a_second_payer_silent_on_how_it_counts_keeps_its_limit_from_the_date_of_service(kind, today, lst, ins_paid,
+@pytest.mark.parametrize("today,lst,day", [(TODAY, "gap", "2026-05-31"), ("2026-05-31", "gap", "2026-05-31"),
+                                           ("2026-06-01", "gap", A_YEAR), (A_YEAR, "gap", A_YEAR), ("2027-04-02", "past_window", A_YEAR)])
+def test_SB1_a_second_payer_silent_on_how_it_counts_keeps_its_limit_from_the_date_of_service(kind, today, lst, day, ins_paid,
                                                                                             balance):
     """C22 (stakes.second_limit, the owner's default of 2 Dec 2026): Cigna's 90 days, its rule silent on how it counts a
-    claim it gets second, end 90 days from the date of service (May 31), as detection dates its item. The later day
-    counted from the first payer's payment (posted in EMA on April 3, or on its 835 alone on April 1) is not confirmed:
-    past May 31 the line is counted past its window, never on the table."""
+    claim it gets second, end 90 days from the date of service (May 31), as detection dates its item, never on a later day
+    counted from the first payer's payment (posted in EMA on April 3, or on its 835 alone on April 1). Nobody has confirmed
+    those 90 days either, so they close nothing (usual_limit): past May 31 the line stays on the table until a year from the day
+    the first payer left the share, as its item stays in Work now, and is counted past its window after that day."""
     c = kind.conn
     first(c, 8)
     ema(c, 8, ins_paid=ins_paid, balance=balance)
     kind.reopen()
-    assert lines(kind.conn, today) == one(K8, lst, 3000, "2026-05-31")
+    assert lines(kind.conn, today) == one(K8, lst, 3000, day)
 
 
 def test_SB1_the_money_on_209_keeps_the_same_last_day(kind):
     """The money the first payer put on CO-209 for a next payer, EMA's balance written off: the second payer's same
-    limit dates it, May 31 from the date of service."""
+    limit dates it, May 31 from the date of service, and a year from the first payer's answer once that usual limit has passed."""
     c = kind.conn
     first(c, 8, adjs=[("CO", "45", 30), ("CO", "209", 30)])
     ema(c, 8, balance=0)
     kind.reopen()
-    for today, lst in ((TODAY, "gap"), ("2026-06-15", "past_window")):
-        assert lines(kind.conn, today) == one(K8, lst, 3000, "2026-05-31", reason="209_to_second_payer")
+    for today, lst, day in ((TODAY, "gap", "2026-05-31"), ("2026-06-15", "gap", A_YEAR), ("2027-04-15", "past_window", A_YEAR)):
+        assert lines(kind.conn, today) == one(K8, lst, 3000, day, reason="209_to_second_payer")
 
 
 def test_SB1_a_year_end_service(kind):
-    """A service on December 31: Cigna's 90 days end on March 31, whatever day EMA posted the first payer's payment."""
+    """A service on December 31: Cigna's usual 90 days end on March 31, whatever day EMA posted the first payer's payment, and the year
+    that leaves the share open past them runs from the day of that payment's remittance, January 30."""
     c = kind.conn
     first(c, 8, svc="2025-12-31", paid_on="2026-01-30")
     ema(c, 8, svc="2025-12-31", posted="2026-02-02")
     kind.reopen()
     key = "ZZ00T0008|2025-12-31|99213"
     assert lines(kind.conn, "2026-03-31") == one(key, "gap", 3000, "2026-03-31")
-    assert lines(kind.conn, "2026-04-01") == one(key, "past_window", 3000, "2026-03-31")
+    assert lines(kind.conn, "2026-04-01") == one(key, "gap", 3000, "2027-01-30")
+    assert lines(kind.conn, "2027-01-31") == one(key, "past_window", 3000, "2027-01-30")
 
 
 @pytest.mark.parametrize("today,lst", [("2026-06-15", "gap"), ("2026-09-28", "gap"), ("2026-09-29", "past_window")])
@@ -554,18 +558,21 @@ def test_SB1_where_no_835_answered_the_service_emas_posting_dates_it(kind):
     assert lines(kind.conn, "2026-06-15") == one(K8, "gap", 3000, "2026-10-17")
 
 
-@pytest.mark.parametrize("today,lst", [("2026-11-10", "gap"), ("2026-11-22", "past_window")])
-def test_OB1_a_supplements_year_on_a_crossover_counts_from_the_date_of_service(kind, today, lst):
+@pytest.mark.parametrize("today,lst,day", [("2026-11-10", "gap", "2026-11-10"), ("2026-11-22", "gap", "2027-05-09"),
+                                           ("2027-05-09", "gap", "2027-05-09"), ("2027-05-10", "past_window", "2027-05-09")])
+def test_OB1_a_supplements_year_on_a_crossover_counts_from_the_date_of_service(kind, today, lst, day):
     """Medicare crossed the claim over to a supplement carrier (12 months, its rule silent on how it counts a claim it
     gets second): its year ends on November 10, a year from the date of service, as detection dates its item, never a
-    year from the day EMA posted Medicare's payment (December 5)."""
+    year from the day EMA posted Medicare's payment (December 5). The carrier had the claim from Medicare long before that
+    and never answered: its answer can still be asked for, as for any claim nobody answered, until the days to dispute
+    one are over too (180 more: May 9), and the line is on the table until then."""
     c = kind.conn
     first(c, 10, payer="MEDICARE TEST REGION", payer_id="MR001", cfi="MB", status="19", paid=72,
           adjs=[("CO", "45", 60), ("PR", "2", 18)], svc="2025-11-10", paid_on="2025-12-01")
     ema(c, 10, second=SUP, group="Medicare (other)", kind_="medicare", primary="MEDICARE TEST REGION", ins_paid=7200,
         balance=1800, posted="2025-12-05", svc="2025-11-10")
     kind.reopen()
-    assert lines(kind.conn, today) == one("ZZ00T0010|2025-11-10|99213", lst, 1800, "2026-11-10", "open_balance_in_window",
+    assert lines(kind.conn, today) == one("ZZ00T0010|2025-11-10|99213", lst, 1800, day, "open_balance_in_window",
                                           "crossover_no_answer")
 
 
@@ -985,52 +992,58 @@ def test_SB15_on_a_crossover_self_pay_as_the_next_payer_is_no_open_balance(w):
 
 
 # ----------------------------------------------------------------------------- SB16, end to end
-def test_SB16_medicaid_by_the_owners_alias_and_neither_side_counts_it(w, monkeypatch):
-    """The owner's alias reads an invented plan as Kentucky Medicaid: detection counts the share as a Medicaid second
-    payer's and makes no item; the audit, reading the same alias, counts no line (before: a gap of $30 with no item)."""
+def medicaids_share(w, cents: int) -> bool:
+    """Whether the one item is a share beside the first payer's payment that a Medicaid plan may owe a part of: since rules 2.29 such a
+    share is read by the plan's own answers (remitwatch.medicaid_second), and a plan with none on file is asked. Until then none was."""
+    got = w.items("signal = 'SECONDARY_NOT_BILLED'")
+    evs = [json.loads(f["evidence"]) for f in got]
+    return ([(f["work_state"], f["shortfall_cents"]) for f in got] == [("work_now", cents)]
+            and [(e["second_payer_kind"], e.get("medicaid_less_paid")) for e in evs] == [("medicaid", True)])
+
+
+def test_SB16_medicaid_by_the_owners_alias_and_the_audit_has_no_line_for_it(w, monkeypatch):
+    """The owner's alias reads an invented plan as Kentucky Medicaid: detection holds the share as a Medicaid second
+    payer's; the audit, reading the same alias, counts no line (before: a gap of $30 with no item)."""
     monkeypatch.setenv("REMITWATCH_EMA_PAYER_ALIASES", json.dumps(ALIAS))
     second = "INVENTED STATE PLAN"
     first_payer(w, 8)
     w.load(ema_claim(8, second=second) + [late(D(2026, 5, 8))], [ar(8, second=second)])
-    det = w.run(TODAY)
-    assert w.snb() == [] and other_items(w) == [], (w.snb(), other_items(w))
-    assert (det.ema_counts["snb_medicaid_second"], det.ema_counts["snb_medicaid_second_cents"]) == (1, 3000), wiring(w)
+    w.run(TODAY)
+    assert medicaids_share(w, 3000) and other_items(w) == [], (w.snb(), other_items(w))
     got, _ = w.audit(TODAY)
     assert got == EMPTY, got
 
 
 @pytest.mark.parametrize("second", ["PASSPORT HEALTH PLAN TEST", "AETNA BETTER HEALTH TEST PLAN", "PASSPORT BY TEST HEALTHCARE"])
-def test_SB16_a_medicaid_plan_named_by_its_brand_is_no_item_and_no_line(w, second):
+def test_SB16_a_medicaid_plan_named_by_its_brand_is_read_as_medicaid_by_both_sides(w, second):
     """Other finding 4: a Medicaid plan named by its brand, which the payer name rules read as a company's other plan.
-    Detection listed it as a second payer to bill (work on a plan that pays nothing after a first payer, and whose
-    member cannot be billed); now both sides read it as Medicaid: no item, counted with its dollars, and no line."""
+    Detection listed it as any second payer to bill; now both sides read it as Medicaid: an item that says what such a
+    plan pays and never sends anyone to its member, and no line of the audit."""
     first_payer(w, 8)
     w.load(ema_claim(8, second=second) + [late(D(2026, 5, 8))], [ar(8, second=second)])
-    det = w.run(TODAY)
-    assert w.snb() == [] and other_items(w) == [], (w.snb(), other_items(w))
-    assert (det.ema_counts["snb_medicaid_second"], det.ema_counts["snb_medicaid_second_cents"]) == (1, 3000), wiring(w)
+    w.run(TODAY)
+    assert medicaids_share(w, 3000) and other_items(w) == [], (w.snb(), other_items(w))
     got, _ = w.audit(TODAY)
     assert got == EMPTY, got
 
 
-def test_SB16_on_a_crossover_medicaid_by_the_owners_alias_is_no_open_balance(w, monkeypatch):
+def test_SB16_on_a_crossover_medicaid_by_the_owners_alias_is_no_line_of_the_audit(w, monkeypatch):
     """OB8's mirror: Medicare crossed the claim over with $18 coinsurance to a plan the owner's alias reads as Medicaid.
-    After the crossover's 45 days neither side counts it."""
+    After the crossover's 45 days detection holds it as Medicaid's, and the audit has no line for it."""
     monkeypatch.setenv("REMITWATCH_EMA_PAYER_ALIASES", json.dumps(ALIAS))
     second = "INVENTED STATE PLAN"
     medicare_crossed(w, 10, carrier=second)
     w.load(ema_medicare(10, second=second) + [late(D(2026, 5, 23))], [ar(10, second=second, current=18, primary=P["medicare"])])
-    det = w.run("2026-05-25")
-    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
-    assert det.ema_counts["snb_medicaid_second"] == 1, wiring(w)
+    w.run("2026-05-25")
+    assert medicaids_share(w, 1800) and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
     got, _ = w.audit("2026-05-25")
     assert got == EMPTY, got
 
 
-def test_SB16_a_crossover_to_a_medicaid_brand_the_remittance_alone_names_is_no_item(w):
+def test_SB16_a_crossover_to_a_medicaid_brand_the_remittance_alone_names_is_medicaids_too(w):
     """Medicare crossed the claim over to a Medicaid plan its 835 names by the brand (NM1*TT) and EMA's line is not on
-    the map (forced, as OB6): detection lists a claim the remittance alone names only for a carrier that is not Medicaid,
-    by the same test. The audit reads EMA's line, with the same plan on file: no line."""
+    the map (forced, as OB6): detection reads the carrier the remittance alone names by the same test. The audit reads
+    EMA's line, with the same plan on file: no line."""
     second = "PASSPORT HEALTH PLAN TEST"
     medicare_crossed(w, 10, carrier=second)
     w.load(ema_medicare(10, second=second) + [late(D(2026, 5, 23))], [ar(10, second=second, current=18, primary=P["medicare"])])
@@ -1039,8 +1052,8 @@ def test_SB16_a_crossover_to_a_medicaid_brand_the_remittance_alone_names_is_no_i
     w.conn.execute("DELETE FROM meta WHERE key = 'ema:map_dirty'")
     w.conn.commit()
     det = w.run("2026-05-25")
-    assert w.snb() == [] and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
-    assert det.ema_counts["snb_medicaid_second"] == 1 and det.ema_counts["snb_from_remittance_only"] == 0, wiring(w)
+    assert medicaids_share(w, 1800) and other_items(w, 10) == [], (w.snb(), other_items(w, 10))
+    assert det.ema_counts["snb_from_remittance_only"] == 1, wiring(w)
     got, _ = w.audit("2026-05-25")
     assert got == EMPTY, got
 
@@ -1048,16 +1061,17 @@ def test_SB16_a_crossover_to_a_medicaid_brand_the_remittance_alone_names_is_no_i
 @pytest.mark.parametrize("says", [True, False])
 def test_SB16_detection_and_the_audit_call_one_medicaid_test(w, monkeypatch, says):
     """Both sides read a second payer as Medicaid by ema_reports.medicaid_payer and by nothing else. Told every name is
-    Medicaid, neither lists Cigna's share; told none is, both list the share of a plan named Medicaid (neither side keeps
-    words of its own)."""
+    Medicaid, detection reads Cigna's share as a Medicaid plan's and the audit has no line for it; told none is, both list
+    the share of a plan named Medicaid as any second payer's (neither side keeps words of its own)."""
     monkeypatch.setattr(er, "medicaid_payer", lambda conn, name: says)
     second = CIGNA if says else "MEDICAID TEST STATE"
     first_payer(w, 8)
     w.load(ema_claim(8, second=second) + [late(D(2026, 5, 8))], [ar(8, second=second)])
     w.run(TODAY)
     got, _ = w.audit(TODAY)
+    assert medicaids_share(w, 3000) == says, w.snb()
     if says:
-        assert w.snb() == [] and got == EMPTY, (w.snb(), got)
+        assert got == EMPTY, got
     else:
         assert [(x[0], x[4]) for x in w.snb()] == [("work_now", 3000)], w.snb()
         assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed",
@@ -1083,10 +1097,12 @@ def gone_rule(w, fid: str) -> str | None:
 def test_SB16_an_item_listed_before_its_plan_was_read_as_medicaid_leaves_by_the_medicaid_rule(w, monkeypatch, how):
     """The share was listed while the rules read the second payer on file as a plan to bill. Then the owner's alias names
     the plan Kentucky Medicaid, or the one Medicaid test reads its brand (a release: the run before is told the brand is
-    no Medicaid plan, as detection read it before the one test). The next run raises no item and counts the share with
-    its dollars (snb_medicaid_second): the item leaves by that named rule, as a share past its limit leaves by
-    snb_past_limit, never as an item the self-check cannot explain (kept on the list with a note until a person accepts
-    the change)."""
+    no Medicaid plan, as detection read it before the one test). The plan has nothing left to pay (remitwatch.medicaid_second:
+    told so here), so the next run raises no item and counts the share with its dollars (snb_medicaid_pays_nothing): the item
+    leaves by that named rule, as a share past its limit leaves by snb_past_limit, never as an item the self-check cannot
+    explain (kept on the list with a note until a person accepts the change)."""
+    from remitwatch import medicaid_second
+    monkeypatch.setattr(medicaid_second, "left", lambda *_a, **_k: medicaid_second.Left("snb_medicaid_pays_nothing"))
     second = "INVENTED STATE PLAN" if how == "alias" else "PASSPORT HEALTH PLAN TEST"
     first_payer(w, 8)
     w.load(ema_claim(8, second=second) + [late(D(2026, 5, 8))], [ar(8, second=second)])
@@ -1100,11 +1116,11 @@ def test_SB16_an_item_listed_before_its_plan_was_read_as_medicaid_leaves_by_the_
         monkeypatch.setenv("REMITWATCH_EMA_PAYER_ALIASES", json.dumps(ALIAS))
     det = w.run("2026-05-11")
     assert w.snb() == [], w.snb()
-    assert (det.ema_counts["snb_medicaid_second"], det.ema_counts["snb_medicaid_second_cents"]) == (1, 3000), wiring(w)
-    assert det.retired.get(fid) == "snb_medicaid_second", det.retired
+    assert (det.ema_counts["snb_medicaid_pays_nothing"], det.ema_counts["snb_medicaid_pays_nothing_cents"]) == (1, 3000), wiring(w)
+    assert det.retired.get(fid) == "snb_medicaid_pays_nothing", det.retired
     van = check(w, "vanished")
-    assert van["status"] == "ok" and ((van.get("info") or {}).get("routes") or {}).get("retired:snb_medicaid_second") == 1, van
-    assert gone_rule(w, fid) == "detect:snb_medicaid_second"
+    assert van["status"] == "ok" and ((van.get("info") or {}).get("routes") or {}).get("retired:snb_medicaid_pays_nothing") == 1, van
+    assert gone_rule(w, fid) == "detect:snb_medicaid_pays_nothing"
     got, _ = w.audit("2026-05-11")
     assert got == EMPTY, got
 
@@ -1177,26 +1193,34 @@ LINE8 = ("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)
 
 
 def test_SB1_cignas_limit_from_the_date_of_service_on_both_sides(w):
-    """C22: Cigna's 90 days end on May 31, 90 days from the date of service, on both sides. In its window the line is
-    listed with detection's day; past it detection's item is expired and the audit counts the line past its window,
-    never a gap held as expired (it dated it from EMA's posting, July 2); once detection retires the item, a month past
-    the limit, the line stays past its window."""
-    control(w)
-    w.run(TODAY)
-    got, _ = w.audit(TODAY)
-    assert got == {**EMPTY, "listed": [LINE8 + (("work_now", "open", "SECONDARY_NOT_BILLED"),)]}, got
-    assert w.deadlines() == ["2026-05-31"]
-    w.load([late(D(2026, 6, 12))])
-    w.run("2026-06-15")
-    assert w.snb() == [("expired", "expired", "open", 0, 3000, "2026-05-31", None)], w.snb()
-    got, _ = w.audit("2026-06-15")
-    assert got == {**EMPTY, "past_window": [LINE8 + (("expired", "expired", "SECONDARY_NOT_BILLED"),)]}, got
-    assert w.deadlines() == ["2026-05-31"]
-    w.load([late(D(2026, 6, 28))])
-    det = w.run("2026-07-01")
+    """C22: Cigna's usual 90 days end on February 1, 90 days from the date of service, on both sides. In its window the line is
+    listed with detection's day. Past it the item stays in Work now, for nobody has confirmed that limit (usual_limit), and the
+    line stays listed with it. A year from the first payer's answer detection's item is expired and the audit counts the line past its window,
+    never a gap held as expired; once detection retires the item, a month later, the line stays past its window."""
+    svc, line = D(2025, 11, 3), ("2025-11-03|99213", "secondary_not_billed", "second_payer", 3000)
+    first_payer(w, 8, svc="2025-11-03", paid_on="2025-12-03")
+    w.load(ema_claim(8, svc=svc, posted=D(2025, 12, 5)) + [late(D(2026, 1, 9))], [ar(8, svc=svc, aging=D(2025, 12, 5))])
+    w.run("2026-01-12")
+    got, _ = w.audit("2026-01-12")
+    assert got == {**EMPTY, "listed": [line + (("work_now", "open", "SECONDARY_NOT_BILLED"),)]}, got
+    assert w.deadlines() == ["2026-02-01"]
+    w.load([late(D(2026, 2, 12))])
+    w.run("2026-02-15")
+    assert w.snb() == [("work_now", "past_usual_limit", "open", 0, 3000, "2026-02-01", None)], w.snb()
+    got, _ = w.audit("2026-02-15")
+    assert got == {**EMPTY, "listed": [line + (("work_now", "past_usual_limit", "SECONDARY_NOT_BILLED"),)]}, got
+    assert w.deadlines() == ["2026-12-03"]
+    w.load([late(D(2026, 12, 4))])
+    w.run("2026-12-07")
+    assert w.snb() == [("expired", "expired", "open", 0, 3000, "2026-02-01", None)], w.snb()
+    got, _ = w.audit("2026-12-07")
+    assert got == {**EMPTY, "past_window": [line + (("expired", "expired", "SECONDARY_NOT_BILLED"),)]}, got
+    assert w.deadlines() == ["2026-12-03"]
+    w.load([late(D(2026, 12, 31))])
+    det = w.run("2027-01-05")
     assert w.snb() == [] and (det.ema_counts["snb_past_limit"], det.ema_counts["snb_past_limit_cents"]) == (1, 3000)
-    got, _ = w.audit("2026-07-01")
-    assert got == {**EMPTY, "past_window": [LINE8 + ("no_item",)]}, got
+    got, _ = w.audit("2027-01-05")
+    assert got == {**EMPTY, "past_window": [line + ("no_item",)]}, got
 
 
 def test_SB1_a_payer_that_counts_from_the_remittance_on_both_sides(w):
@@ -1246,23 +1270,30 @@ def test_SB1_the_share_is_dated_by_the_remittance_that_left_it_on_both_sides(w):
 
 
 def test_OB1_a_supplements_year_from_the_date_of_service_on_both_sides(w):
-    """Medicare crossed the claim over to a supplement carrier: its year ends on November 10, a year from the date of
-    service, on both sides (the audit dated it a year from EMA's posting, December 5). Listed in its year, past its
-    window once detection's item is expired."""
-    medicare_crossed(w, 10, paid_on="2025-12-01", svc="2025-11-10")
-    w.load(ema_medicare(10, svc=D(2025, 11, 10), posted=D(2025, 12, 5)) + [late(D(2026, 11, 6))],
-           [ar(10, second=SUP, current=18, primary=P["medicare"], svc=D(2025, 11, 10), aging=D(2025, 12, 5))])
-    line = ("2025-11-10|99213", "open_balance_in_window", "crossover_no_answer", 1800)
-    w.run("2026-11-08")
-    got, _ = w.audit("2026-11-08")
+    """Medicare crossed the claim over to a supplement carrier: its year ends on June 2, a year from the date of service, on
+    both sides (the audit dated it a year from EMA's posting, July 3). The carrier had the claim and never answered, so past its
+    year the item stays in Work now and the line listed, until the days to dispute an answer are over too (180 more: November
+    29). Past its window once detection's item is expired."""
+    medicare_crossed(w, 10, paid_on="2025-07-01", svc="2025-06-02")
+    w.load(ema_medicare(10, svc=D(2025, 6, 2), posted=D(2025, 7, 3)) + [late(D(2026, 5, 29))],
+           [ar(10, second=SUP, current=18, primary=P["medicare"], svc=D(2025, 6, 2), aging=D(2025, 7, 3))])
+    line = ("2025-06-02|99213", "open_balance_in_window", "crossover_no_answer", 1800)
+    w.run("2026-05-31")
+    got, _ = w.audit("2026-05-31")
     assert got == {**EMPTY, "listed": [line + (("work_now", "open", "SECONDARY_NOT_BILLED"),)]}, got
-    assert w.deadlines() == ["2026-11-10"]
-    w.load([late(D(2026, 11, 20))])
-    w.run("2026-11-22")
-    assert w.snb() == [("expired", "expired", "open", 0, 1800, "2026-11-10", None)], w.snb()
-    got, _ = w.audit("2026-11-22")
+    assert w.deadlines() == ["2026-06-02"]
+    w.load([late(D(2026, 6, 12))])
+    w.run("2026-06-15")
+    assert w.snb() == [("work_now", "open_late", "open", 0, 1800, "2026-06-02", None)], w.snb()
+    got, _ = w.audit("2026-06-15")
+    assert got == {**EMPTY, "listed": [line + (("work_now", "open_late", "SECONDARY_NOT_BILLED"),)]}, got
+    assert w.deadlines() == ["2026-11-29"]
+    w.load([late(D(2026, 12, 8))])
+    w.run("2026-12-10")
+    assert w.snb() == [("expired", "expired", "open", 0, 1800, "2026-06-02", None)], w.snb()
+    got, _ = w.audit("2026-12-10")
     assert got == {**EMPTY, "past_window": [line + (("expired", "expired", "SECONDARY_NOT_BILLED"),)]}, got
-    assert w.deadlines() == ["2026-11-10"]
+    assert w.deadlines() == ["2026-11-29"]
 
 
 # ----------------------------------------------------------------------------- SB17 and OB7, end to end
@@ -1834,7 +1865,7 @@ def test_other2_the_second_payers_own_denial_holds_its_line(w, says):
     assert every == [("listed", "second_payer_denied", 3000, item["finding_id"])] and zero_figures(summ) == {}, every
 
 
-def past_held(c, today: str = "2026-06-15") -> list:
+def past_held(c, today: str = "2027-04-15") -> list:
     """The next payer's lines past their window with the item each names: (key, cents, the item or None)."""
     sc.self_audit(c, today=today, force=True)
     return sorted((x["key"], int(x["cents"]), x["finding_id"]) for x in sc.audit_lists(c, "past_window", limit=10_000)
@@ -1852,7 +1883,7 @@ def past_held(c, today: str = "2026-06-15") -> list:
     ([("DENIED_AUTH", "Testcare Health", "open", "work_now"), ("SECONDARY_NOT_BILLED", "Testcare Health", "open", "expired")], 1),
 ])
 def test_N6_a_line_past_its_window_names_only_an_item_that_works_the_next_payer(kind, items, want):
-    """The review's N6: Cigna's $30 is past its window (May 31), and the service has the first payer's own denial item. The
+    """The review's N6: Cigna's $30 is past its window (a year from the first payer's answer), and the service has the first payer's own denial item. The
     list of lines past their window named that denial as the item that holds Cigna's money, so a person who opened it found
     nothing about Cigna. It now names only an item that works the next payer, as the lines inside their window do, and no
     item where there is none."""
@@ -1879,14 +1910,14 @@ def test_N6_a_line_past_its_window_on_a_claim_entered_again_names_the_item_on_th
 
 
 def test_N6_the_first_payers_line_past_its_window_still_names_its_item(kind):
-    """The guard: a first payer's denial past its window names the first payer's item, as before."""
+    """The guard: a first payer's denial past its window (a year from its answer) names the first payer's item, as before."""
     c = kind.conn
     remit(c, "2025-09-20", "ZZ00T0008C001", [("99213", 150, 0, [("CO", "197", 150)], "2025-09-10")], status="1")
     item_on(c, 8, "a" * 24, "DENIED_AUTH", work_state="expired")
     c.execute("UPDATE findings SET service_date = '2025-09-10'")
     c.commit()
     kind.reopen()
-    sc.self_audit(kind.conn, today="2026-04-15", force=True)
+    sc.self_audit(kind.conn, today="2026-09-25", force=True)
     got = [(x["key"], x["category"], x["finding_id"]) for x in sc.audit_lists(kind.conn, "past_window", limit=10_000)]
     assert got == [("ZZ00T0008|2025-09-10|99213", "denial_in_window", "a" * 24)], got
 
@@ -2567,12 +2598,13 @@ IN_THE_DENIALS_ROW = {("cigna", False): ([], {"to_patient": (1, 3000)}), ("two_p
 
 @pytest.mark.parametrize("says", SAYS)
 @pytest.mark.parametrize("case,today,past", [
-    # Cigna's 180 days from its answer of April 15 end on October 12. Its limit for a claim it gets second ended on May 31: its
-    # answer shows it got the claim, so that day closes nothing
-    ("cigna", "2026-06-15", False), ("cigna", "2026-10-12", False), ("cigna", "2026-10-13", True),
-    # a second $0 answer on June 1: 180 days from it (November 28)
-    ("again", "2026-10-13", False), ("again", "2026-11-29", True),
-    # two payers answered (Cigna's window ends October 12, UnitedHealthcare's a year from its answer): one is still open
+    # Cigna's usual 180 days from its answer of April 15 end on October 12. Nobody has confirmed them, so the answer stays open until
+    # a year from it (usual_limit). Its limit for a claim it gets second ended on May 31: its answer shows it got the claim, so that
+    # day closes nothing
+    ("cigna", "2026-06-15", False), ("cigna", "2026-10-13", False), ("cigna", "2027-04-15", False), ("cigna", "2027-04-16", True),
+    # a second $0 answer on June 1: a year from it
+    ("again", "2027-04-16", False), ("again", "2027-06-02", True),
+    # two payers answered on that day (UnitedHealthcare's window is a year by its own rule)
     ("two_payers", "2026-10-13", False), ("two_payers", "2027-04-16", True),
     # a Medicaid plan's window is its state's: the claim's plan names Kentucky (125 days: August 18, never June 14)
     ("plan", "2026-06-15", False), ("plan", "2026-08-18", False), ("plan", "2026-08-19", True),
@@ -2585,7 +2617,7 @@ def test_N3_a_zero_answer_is_past_its_window_by_its_own_payers_days_to_appeal(ki
     While EMA holds the $30 open the denials row counts the ones it reads (IN_THE_DENIALS_ROW), and the note the rest, so no $30
     is ever in both or in neither: a denial that is the patient's to pay leaves that row when its window closes, and the
     note then has it as too late to appeal. One Cigna repeated on June 1 is dated there from its first denial (DN3) and here
-    from its last: until November 28 the note still asks to check it."""
+    from its last: until June 1 of the next year the note still asks to check it."""
     c = kind.conn
     first(c, 8)
     ema(c, 8, says=says)
@@ -2617,17 +2649,23 @@ def test_N3_a_zero_answer_is_past_its_window_by_its_own_payers_days_to_appeal(ki
 
 
 OPEN_CASES = [
-    # one payer: Cigna's 180 days from its denial of April 15
-    ("cigna", "2026-10-12", ("gap", "2026-10-12", "Cigna")), ("cigna", "2026-10-13", ("past_window", "2026-10-12", "Cigna")),
-    # two payers denied it the same day: UnitedHealthcare's year is still open once Cigna's window has closed
+    # one payer: Cigna's usual 180 days from its denial of April 15, and the year nobody's own limit ends (usual_limit)
+    ("cigna", "2026-10-12", ("gap", "2026-10-12", "Cigna")), ("cigna", "2026-10-13", ("gap", "2027-04-15", "Cigna")),
+    ("cigna", "2027-04-16", ("past_window", "2027-04-15", "Cigna")),
+    # two payers denied it the same day: UnitedHealthcare's confirmed year, and Cigna's by the same count
     ("two_payers", "2026-10-12", ("gap", "2026-10-12", "Cigna")),
-    ("two_payers", "2026-10-13", ("gap", "2027-04-15", "UnitedHealthcare")),
-    ("two_payers", "2027-04-16", ("past_window", "2027-04-15", "UnitedHealthcare")),
-    # Cigna denied it after UnitedHealthcare: the newest denial while its window lasts (October 28), then the older one's
+    ("two_payers", "2026-10-13", ("gap", "2027-04-15", "Cigna")),
+    ("two_payers", "2027-04-16", ("past_window", "2027-04-15", "Cigna")),
+    # Cigna denied it after UnitedHealthcare: the newest denial, then, past its usual 180 days (October 28), still that one for its year
     ("cigna_last", "2026-10-28", ("gap", "2026-10-28", "Cigna")),
-    ("cigna_last", "2026-10-29", ("gap", "2027-04-15", "UnitedHealthcare")),
+    ("cigna_last", "2026-10-29", ("gap", "2027-05-01", "Cigna")),
+    ("cigna_last", "2027-05-02", ("past_window", "2027-05-01", "Cigna")),
     # and the other way round: UnitedHealthcare's newest denial has the longer window all along
     ("united_last", "2026-10-13", ("gap", "2027-05-01", "UnitedHealthcare")),
+    # Aetna's 180 days are its own, confirmed: its denial after UnitedHealthcare's is the line until October 28, then the older one's
+    ("aetna_last", "2026-10-28", ("gap", "2026-10-28", "Aetna")),
+    ("aetna_last", "2026-10-29", ("gap", "2027-04-15", "UnitedHealthcare")),
+    ("aetna_last", "2027-04-16", ("past_window", "2027-04-15", "UnitedHealthcare")),
 ]
 
 
@@ -2642,7 +2680,8 @@ def test_N3_on_a_claim_ema_has_open_a_denied_share_is_past_its_window_only_when_
     first(c, 8)
     ema(c, 8)
     united = dict(payer="UNITEDHEALTHCARE TEST", payer_id="UH001", reason="16")
-    zero_answer(c, day="2026-05-01" if case == "cigna_last" else "2026-04-15", reason="16")
+    zero_answer(c, day="2026-05-01" if case in ("cigna_last", "aetna_last") else "2026-04-15", reason="16",
+                **(dict(payer="AETNA TEST", payer_id="60054") if case == "aetna_last" else {}))
     if case != "cigna":
         zero_answer(c, day="2026-05-01" if case == "united_last" else "2026-04-15", **united)
     kind.reopen()
@@ -2659,8 +2698,11 @@ def test_N3_on_a_claim_ema_has_open_a_denied_share_is_past_its_window_only_when_
     ("Cigna", "open", "2026-06-15", "listed"), ("UnitedHealthcare", "open", "2026-06-15", "listed"),
     # let go by a person: the newest denial's own decision holds it, an older one's decides nothing about the newer denial
     ("Cigna", "dismissed", "2026-06-15", "held"), ("UnitedHealthcare", "dismissed", "2026-06-15", "gap"),
-    # once Cigna's window has closed the line is UnitedHealthcare's, held as that denial is
-    ("UnitedHealthcare", "dismissed", "2026-10-29", "held"), ("Cigna", "dismissed", "2026-10-29", "gap"),
+    # nor past the newest one's usual 180 days, which nobody has confirmed (usual_limit)
+    ("Cigna", "dismissed", "2026-10-29", "held"), ("UnitedHealthcare", "dismissed", "2026-10-29", "gap"),
+    # once the newest denial's window has closed (Aetna's own 180 days) the line is UnitedHealthcare's, held as that denial is
+    ("Aetna", "dismissed", "2026-10-28", "held"), ("Aetna", "dismissed", "2026-10-29", "gap"),
+    ("UnitedHealthcare", "dismissed", "after Aetna", "held"),
 ])
 def test_N3_a_share_two_payers_denied_is_one_line_held_by_the_item_that_works_it(kind, group, status, today, want):
     """Two next payers denied the $30: it is one share, so one line. An item in Work now for either payer's denial works it
@@ -2668,8 +2710,10 @@ def test_N3_a_share_two_payers_denied_is_one_line_held_by_the_item_that_works_it
     c = kind.conn
     first(c, 8)
     ema(c, 8)
+    last = dict(payer="AETNA TEST", payer_id="60054") if group == "Aetna" or today == "after Aetna" else {}
+    today = "2026-10-29" if today == "after Aetna" else today
     zero_answer(c, payer="UNITEDHEALTHCARE TEST", payer_id="UH001", reason="16")
-    zero_answer(c, day="2026-05-01", reason="16")
+    zero_answer(c, day="2026-05-01", reason="16", **last)
     item_on(c, 8, F_ITEM, "DENIED_MISSING_INFO", group, status=status, work_state="done" if status == "dismissed" else "work_now")
     kind.reopen()
     summ = sc.self_audit(kind.conn, today=today, force=True)
@@ -2701,11 +2745,11 @@ def test_N3_the_denial_of_the_whole_claim_works_the_share_of_the_services_it_nam
 
 
 @pytest.mark.parametrize("says", SAYS)
-@pytest.mark.parametrize("today", ["2026-10-12", "2026-10-13"])
+@pytest.mark.parametrize("today", ["2026-10-13", "2027-04-15", "2027-04-16"])
 def test_N3_a_denial_on_a_claim_voided_since_is_counted_apart_once(kind, says, today):
     """The practice voided the claim it sent Cigna after Cigna denied the $30. While EMA holds it open the denials row counts
-    it apart as withdrawn while Cigna's window is open, and the note on $0 answers leaves it out (before: the same $30 in
-    both). Where that row does not count it, the note does."""
+    it apart as withdrawn while Cigna's window is open (a year from its denial: nobody has confirmed its own), and the note on
+    $0 answers leaves it out (before: the same $30 in both). Where that row does not count it, the note does."""
     c = kind.conn
     first(c, 8)
     ema(c, 8, says=says)
@@ -2713,7 +2757,7 @@ def test_N3_a_denial_on_a_claim_voided_since_is_counted_apart_once(kind, says, t
     send_837(c, "K208", "ZZ00T0008C001", "2026-04-20", "8", payer="CIGNA TEST", svc=SVC)
     kind.reopen()
     summ = sc.self_audit(kind.conn, today=today, force=True)
-    there = says != "closed" and today == "2026-10-12"
+    there = says != "closed" and today <= "2027-04-15"
     assert denied(kind.conn, summ) == ([], {"withdrawn": (1, 3000)} if there else {}), denied(kind.conn, summ)
     assert zero_figures(summ) == ({} if there else {"second_payer": (1, 3000)}), zero_figures(summ)
 
@@ -2758,7 +2802,8 @@ def test_N3_a_share_a_next_payer_denied_is_named_in_one_place_whatever_came_afte
       Cigna's CO-16, still open to appeal, stays the line;
     - EMA voided the claim and entered it again: the share is the new claim's, whose row names Cigna's $0 answer (before: the
       denials row counted it as withdrawn too, 'nothing to recover there').
-    After May 31, Cigna's last day for a claim never billed, that line is past its window, and still named once."""
+    Past May 31, Cigna's usual last day for a claim never billed, that line is still on the table (usual_limit). A year from the
+    visit it is past its window, and still named once."""
     c = kind.conn
     first(c, 8)
     if after == "entered_again":
@@ -2771,10 +2816,11 @@ def test_N3_a_share_a_next_payer_denied_is_named_in_one_place_whatever_came_afte
     if after == "first_payer_again":
         first(c, 8, paid_on="2026-04-25")
     kind.reopen()
-    for today in ("2026-05-26", "2026-07-20"):
+    a_year = "2027-04-25" if after == "first_payer_again" else A_YEAR           # (from the first payer's answer that left the share)
+    for today in ("2026-05-26", "2026-07-20", "2027-04-10"):
         got = named(kind.conn, sc.self_audit(kind.conn, today=today, force=True))
         its = want["closed" if says == "closed" else "open"]
-        past = its == NEVER_BILLED and today > "2026-05-31"
+        past = its == NEVER_BILLED and today > a_year
         assert got == [("past_window", *NEVER_BILLED[1:]) if past else its], (today, got)
 
 
@@ -2793,7 +2839,7 @@ def test_N3_a_denial_on_the_voided_claim_is_never_counted_apart_beside_the_new_c
     voided(c, 8, person=7)
     ema(c, 9, says=says, person=7, posted="2026-04-28")
     kind.reopen()
-    for today, lst in (("2026-05-26", "gap"), ("2026-07-20", "past_window")):
+    for today, lst in (("2026-05-26", "gap"), ("2026-07-20", "gap"), ("2027-05-15", "past_window")):
         got = named(kind.conn, sc.self_audit(kind.conn, today=today, force=True))
         assert got == [(lst, *NEVER_BILLED[1:])], (today, got)
 
@@ -2810,16 +2856,16 @@ def test_N3_the_note_names_each_part_of_the_zero_answers(kind):
               status="4")
     item_on(c, 8, "f" * 24, "DENIED_OTHER", "Cigna", status="dismissed", work_state="done")
     kind.reopen()
-    summ = sc.self_audit(kind.conn, today="2026-10-20", force=True)
+    summ = sc.self_audit(kind.conn, today="2027-04-20", force=True)         # a year from their answers ended on April 15
     assert zero_figures(summ) == {"second_payer": (3, 9000)}, zero_figures(summ)
     assert zero_held(summ) == {"second_payer": (1, 3000)} and zero_past(summ) == {"second_payer": (1, 3000)}, zero_past(summ)
-    words = row_words(kind.conn, "second_payer", "2026-10-20")
+    words = row_words(kind.conn, "second_payer", "2027-04-20")
     assert ("$90 on 3 lines the next payer answered with $0 (a denial, or the share put on its own deductible): answered, so not "
             "counted here. $30 of it on 1 line has an item or a person's decision. $30 of it on 1 line is past that payer's appeal "
             "window, with no item and no person's decision. Check the rest: a wrong denial is still money to appeal.") in words, words
-    summ = sc.self_audit(kind.conn, today="2027-01-20", force=True)         # bill 10's 180 days ended on January 16
+    summ = sc.self_audit(kind.conn, today="2027-07-25", force=True)         # bill 10's year ended on July 20
     assert zero_held(summ) == {"second_payer": (1, 3000)} and zero_past(summ) == {"second_payer": (2, 6000)}, zero_past(summ)
-    words = row_words(kind.conn, "second_payer", "2027-01-20")
+    words = row_words(kind.conn, "second_payer", "2027-07-25")
     assert "$60 of it on 2 lines is past that payer's appeal window, with no item and no person's decision." in words, words
     assert "Check" not in words, words
 
@@ -3715,7 +3761,7 @@ def test_G2_what_the_patient_paid_comes_off_the_share_on_the_claim_entered_again
     assert tie(w) == [(8, None, 0, 0), (9, "one", cents, left)], tie(w)
     got, _ = w.audit(TODAY)
     if not left:
-        assert w.snb() == [] and gone_rule(w, fid) == "detect:no_longer_raised", w.snb()       # as on a claim never voided
+        assert w.snb() == [] and gone_rule(w, fid) == "detect:snb_patient_paid", w.snb()       # as on a claim never voided
         assert got == EMPTY, got
         return
     f = item(w)

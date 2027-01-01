@@ -34,7 +34,9 @@ const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc
 let answers = {};
 const calls = [];
 const el = () => ({ innerHTML: '', hidden: false, isConnected: true, querySelectorAll: () => [], querySelector: () => null, clientWidth: 0 });
-const ctx = { console, state: {}, $: () => null, document: { querySelector: () => null, querySelectorAll: () => [] },
+// the day the scoreboard's last week runs: the page names the year of a day of another year, so on the real clock its words changed on January 1
+class Day extends Date { constructor(...a) { if (a.length) super(...a); else super('2026-11-25T12:00:00Z'); } static now() { return new Day().getTime(); } }
+const ctx = { console, Date: Day, state: {}, $: () => null, document: { querySelector: () => null, querySelectorAll: () => [] },
   api: async p => { calls.push(p); const k = p.split('?')[0]; if (!(k in answers)) throw Object.assign(new Error('Not Found'), { status: 404 }); return answers[k]; } };
 vm.createContext(ctx);
 vm.runInContext(helpers + read('results.js'), ctx);

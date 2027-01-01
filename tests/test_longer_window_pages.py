@@ -33,17 +33,19 @@ TODAY, CLOSED, UNTIL = "2026-11-24", "2026-09-06", "2028-03-10"
 AETNA_WORDS = ("Past the 180 days Aetna gives most plans. If this plan is fully insured, Aetna gives 2 years: until Mar 10, 2028. "
                "Check the plan first.")
 PAYER_FAX = "(800) 555-0142"
+ONE_WINDOW = "Anthem Medicare Advantage"
 MONEY_CATS = "denial,bundling,downcoding,underpayment"
 NOTE = "Two chronic problems, not at goal; dose changed."
 
 
 def build(d) -> str:
     """Old denials of four payers and one denial still inside its window, on one server store: Aetna's six are marked (one was started
-    before its window closed, one after it, by a person); Cigna has one window only; WellCare of Kentucky's reason is not known."""
+    before its window closed, one after it, by a person); Anthem's Medicare Advantage plans have one window only, a confirmed one (past a
+    limit nobody confirmed an item stays open: remitwatch.usual_limit); WellCare of Kentucky's reason is not known."""
     w = World(d, "file")
     old_denials(w, "50", "16", "50", "50")
     old_denials(w, "A1", payer="WELLCARE OF KENTUCKY", payer_id="14163", cfi="MC", first=150)
-    old_denials(w, "50", payer="CIGNA", payer_id="62308", first=250)
+    old_denials(w, "50", payer="ANTHEM BLUE CROSS MEDICARE ADVANTAGE", payer_id="00630", cfi="16", first=250)
     old_denials(w, "50", on="20261110", first=350)
     w.remit(clean(700, 8, "11102", "300.00", "120.00"), "20261120")
     w.run("2026-08-01")
@@ -217,10 +219,11 @@ def test_the_letter_of_a_marked_item_names_the_longer_window(site):
         assert "self-funded" not in letter["letter"] and "KRS 304.17A-702" in letter["letter"], which
     # an item with one window, and one still inside its own, say nothing of it
     for other in items(site):
-        if other["signal"].startswith("DENIED") and (other["payer_group"] == "Cigna" or other["payment_date"] == "2026-11-10"):
+        if other["signal"].startswith("DENIED") and (other["payer_group"] == ONE_WINDOW or other["payment_date"] == "2026-11-10"):
             letter = site.c.get(f"/api/appeal/{other['finding_id']}").json()
             assert "fully insured" not in letter["letter"] and letter["deadline"] == other["appeal_deadline"]
-            assert "If this plan is an employer self-funded plan" in letter["letter"]
+            # (a Medicare plan is never an employer's own)
+            assert ("If this plan is an employer self-funded plan" in letter["letter"]) is (other["payer_group"] == "Aetna")
 
 
 def test_a_marked_item_is_faxed_once_a_person_says_they_checked_the_plan(site):
@@ -359,8 +362,8 @@ def test_an_item_open_only_under_a_later_answers_window_can_be_sent(site):
     """The claim went again and the payer denied it again: the item is open by that answer's window (its row says so) and its fax was
     refused as closed, by the first answer's day. A day past that window it is closed, and a batch never takes it."""
     filled(site)
-    number(site, "Cigna")
-    fid = next(r["finding_id"] for r in items(site, payer="Cigna") if r["carc"] == "50")
+    number(site, ONE_WINDOW)
+    fid = next(r["finding_id"] for r in items(site, payer=ONE_WINDOW) if r["carc"] == "50")
     built = packet(site, fid)
     yes = {"note_checked": True, "packet_id": built["packet_id"]}
     later = {"work_state": "work_now", "state_rule": "open_late", "late_kind": "appeal"}
@@ -384,7 +387,7 @@ def test_a_payer_that_takes_no_fax_is_told_so_while_any_day_of_the_appeal_is_lef
     payer that files no fax."""
     filled(site)
     number(site)
-    fid = next(r["finding_id"] for r in items(site, payer="Cigna") if r["carc"] == "50")
+    fid = next(r["finding_id"] for r in items(site, payer=ONE_WINDOW) if r["carc"] == "50")
     built = packet(site, fid)
     yes = {"note_checked": True, "packet_id": built["packet_id"]}
     cgs = {"payer_group": "Medicare KY (CGS J15)", "work_state": "work_now", "state_rule": "untouched"}
@@ -464,7 +467,7 @@ def test_the_drawer_after_started_gives_the_appeal_under_the_longer_window_at_on
     later = panel(site, three["after"]["finding_id"])["explain"]["next_step"]
     assert (later["action"], later["deadline"], later["buttons"]) == (step["action"], step["deadline"], step["buttons"])
     # any other expired item a person starts keeps the state the analysis stored until the next one
-    other = next(r for r in items(site, state="expired") if not r["longer"] and r["payer_group"] == "Cigna")
+    other = next(r for r in items(site, state="expired") if not r["longer"] and r["payer_group"] == ONE_WINDOW)
     assert site.c.post(f"/api/findings/{other['finding_id']}/status", json={"status": "in_progress", "seen_status": "open"},
                        headers=XHR).status_code == 200
     ex = panel(site, other["finding_id"])["explain"]
@@ -592,7 +595,7 @@ def test_ask_counts_and_lists_the_marked_items_as_the_page_does(site):
     assert left["expired"]["longer_window"] == part and left["expired"]["items"] == len(items(site, state="expired")) > n
     assert asked(site, "group", by="service", list="all_listed")["expired"]["longer_window"] == part
     # and nothing of it where there is none
-    assert "longer_window" not in asked(site, "count", list="expired", payer="Cigna") | asked(site, "count", payer="Cigna")["expired"]
+    assert "longer_window" not in asked(site, "count", list="expired", payer=ONE_WINDOW) | asked(site, "count", payer=ONE_WINDOW)["expired"]
 
 
 def test_ask_says_of_a_marked_item_what_its_row_and_panel_say(site):
@@ -627,7 +630,7 @@ def test_a_file_ask_writes_names_the_longer_window_of_each_item(site):
     every = api_chat._full_list({"list": "expired"})
     assert sorted(r[at] for r in every["rows"] if r[at]) == sorted(marked.values()) and len(every["rows"]) > len(marked)
     # a list with none of them keeps its columns
-    assert api_chat._full_list({"list": "expired", "payer": "Cigna"})["columns"] == api_chat.LIST_COLUMNS == api_chat._full_list({})["columns"]
+    assert api_chat._full_list({"list": "expired", "payer": ONE_WINDOW})["columns"] == api_chat.LIST_COLUMNS == api_chat._full_list({})["columns"]
 
 
 def test_ask_is_told_to_read_the_longer_window_and_not_the_label(site):

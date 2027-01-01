@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import selfcheck as sc  # noqa: E402
 from remitwatch.detect import Detector  # noqa: E402
+from tests.limits import confirm_appeal  # noqa: E402
 from tests.test_audit_money_rules import (SVC, _env, _paid_then_taken, audit, denial, gaps, kind, usual)  # noqa: E402,F401
 from tests.test_selfcheck import TODAY, ema_line, remit  # noqa: E402
 
@@ -1454,9 +1455,10 @@ def test_a_line_denied_then_sent_again_and_denied_as_a_whole_claim_stays_in_work
     assert (r["gap_n"], r["gap_cents"], r["listed_n"]) == (0, 0, 1)
 
 
-def test_another_payers_whole_claim_denial_since_never_dates_a_lines_denial(kind):
+def test_another_payers_whole_claim_denial_since_never_dates_a_lines_denial(kind, monkeypatch):
     """The visit sent again went to OTHERPLAN HEALTH, which denied the whole claim on Oct 15: that answer is no answer of
-    TESTCARE HEALTH's, so TESTCARE's line item keeps its own window (Sep 16) and has expired."""
+    TESTCARE HEALTH's, so TESTCARE's line item keeps its own window (Sep 16, confirmed here) and has expired."""
+    confirm_appeal(monkeypatch, "Testcare Health")
     got = _line_resent(kind, again=OP)
     assert got[0] == ("C001", "99213", "DENIED_MISSING_INFO", "expired", "expired", None)
 
@@ -1504,9 +1506,12 @@ def test_the_same_payer_id_denying_the_resend_as_another_of_its_products_dates_t
 
 
 @pytest.mark.parametrize("form", ["whole_claim", "line"])
-def test_past_the_other_products_window_the_item_expires_and_the_audit_counts_it_past_its_window(kind, form):
+def test_past_the_other_products_window_the_item_expires_and_the_audit_counts_it_past_its_window(kind, form, monkeypatch):
     """Guard: the window that answer opened is that product's own (Dec 19), never the first product's 180 days from it (Apr
-    13, 2027). On Dec 21 the item has expired, and the audit counts the line past its window, never a gap."""
+    13, 2027). On Dec 21 the item has expired, and the audit counts the line past its window, never a gap. (Both products'
+    windows are confirmed here: a limit nobody confirmed closes nothing by itself.)"""
+    confirm_appeal(monkeypatch, "Testcare Health")
+    confirm_appeal(monkeypatch, "Testcare Health Medicare Advantage", 60, legal=65)
     got, wins, r = _resent_as(kind, form, today="2026-12-21")
     assert got == [("C001", "expired", "expired", None)], got
     assert wins == [("2026-12-19", "the payer's answer of Oct 15, 2026 to the claim sent again")]

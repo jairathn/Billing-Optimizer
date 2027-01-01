@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import actions, selfcheck, silence, story  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_837_sends import clm837, send  # noqa: E402
 from tests.test_audit_unanswered_more import usual_835  # noqa: E402
 from tests.test_detect_unanswered_more import BCP, D, KINDS, TC, _name, _world, activity, chases, run  # noqa: E402
@@ -314,6 +315,7 @@ def test_a_claim_sent_again_on_time_can_still_be_asked_about_after_the_filing_li
     """The payer paid $50.00 of the drug, and EMA calls the claim Rejected with $350.00 open. The first-filing limit of the visit of March
     24 is June 22. Sent on June 1, the claim is still asked about in August, with the proof it went out in time; sent on June 30, it went
     out too late."""
+    every_limit_confirmed(monkeypatch)
     s, lg = listed(tmp_path, kind, monkeypatch, only_the_drug, drug=50)
     sent_again(s, tmp_path, sent)
     remittances(s, "2026-08-05")

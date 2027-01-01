@@ -17,7 +17,7 @@ import re
 from datetime import date
 from typing import Any
 
-from . import followup, new_patient, part_cut, plan_price, returned, surgery_package, token_drug, twin_lines
+from . import fee_share, followup, new_patient, part_cut, plan_price, returned, surgery_package, token_drug, twin_lines
 from .codes import ADD_ON_CODES, CARC, LEGAL, RARC, appeal_rule, member_number
 
 def _fax_line(number: str | None) -> str:
@@ -106,6 +106,9 @@ def own_payments(ev: dict | None) -> bool:
 def usual_words(ev: dict | None) -> str:
     """Where the usual amount comes from, as a payer reads it: "as 48 of its other payments to this practice in 2026 show". The evidence keeps
     the analysis's own shorthand ("usual 2026 rate for 17000 (physician, n=48)"), which 81 letters repeated (the reading of 31 Dec 2026)."""
+    by_fee = fee_share.letter_words(ev or {}, money)
+    if by_fee:
+        return by_fee
     basis = str((ev or {}).get("basis") or "")
     pays, n, part = _PAYS.search(basis), re.search(r"\bn=(\d+)", basis), re.search(r"(\d+)% of (?:it|that)\b", basis)
     year = pays or _USUAL.search(basis)
@@ -581,7 +584,7 @@ def _closing(d: dict, ask: str, own: dict | None = None) -> str:
     kind, sig = f.get("payer_kind"), f.get("signal") or ""
     legal: list[str] = []
     if kind in ("commercial", "supplement", "other"):
-        if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", part_cut.SIGNAL):
+        if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", part_cut.SIGNAL) and part_cut.SAID_WHY not in (f.get("evidence") or ""):
             legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_708"])
         if sig == "TAKEBACK" or (own or {}).get("taken_back"):
             legal.append("To the extent this coverage is subject to Kentucky insurance law: " + LEGAL["KRS_714"])
@@ -1189,6 +1192,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         # a later procedure of the day is due its share of the usual amount, and the letter called that share the usual amount
         share = float(ev.get("policy_pct") or 0) if sig == "MPPR_EXCESS" and ev.get("rank") is not None else 0
         full = int(round(int(f.get("expected_cents") or 0) / share)) if 0 < share < 1 else 0
+        said = ev.get(part_cut.SAID_WHY)             # (a cut the payer gives its own reason for is no question of the price)
         named = plan_price.why_short(ev, money, str, letter=True)
         order = None if units or named else answer_letters.day_order(d, kinds)
         why = f"{named} " + (why if ev.get("facility_price") and sig == "MPPR_EXCESS" else "") if named else why
@@ -1217,6 +1221,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             f"Please allow {'those units' if limit else 'every unit billed'} at that amount{'' if kinds else ' and pay the difference'}"
             + ("." if limit else ", or send the plan's written limit on units for this code.")
             if units and units["allowed"] is not None else
+            "Please reverse that reduction and pay the difference, or send the policy it rests on and the dates you hold for the request."
+            if said else
             ("Please reconcile the allowed amount to the fee schedule in effect on the date of service and reprocess the line at that amount, "
              "or provide the fee schedule amount and the basis for the reduction." if kinds else
              "Please reconcile the allowed amount to the fee schedule in effect on the date of service and pay the difference, or provide the fee schedule amount and the basis for the reduction."),
@@ -1228,7 +1234,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                      "the plan's payment on the corrected allowed amount.")
             ask = (f"Requested action: reprocess at the expected allowed amount of {money(f.get('expected_cents'))}, with the member's "
                    "cost share and the plan's payment recalculated on it.")
-        attachments += ["Contract fee schedule excerpt for this code, if available"]
+        attachments += (["The proof of what the letter says: for an authorization, the request with its day and number"] if said else
+                        ["Contract fee schedule excerpt for this code, if available"])
         if units:
             attachments.append("The visit note, where the plan asks how many units were done")
     elif sig == "TAKEBACK" and ev0.get("taken_part"):

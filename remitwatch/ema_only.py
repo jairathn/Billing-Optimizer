@@ -431,6 +431,77 @@ def _priced_whole(f: dict, fx: dict | None, left: int) -> dict:
             "needs": [], "who": "Biller", "until": None, "packet": False}
 
 
+def unpaid_how(f: dict) -> str | None:
+    """How an answer EMA alone holds, with no reason beside it, left every line of the item unpaid (ema_checks._left_unpaid): 'taken_off' (the
+    whole charge as the contract's reduction, nothing allowed), 'taken_back' (paid, and the payment taken back), 'nothing' (it answered the
+    visit and paid nothing), else None."""
+    from .ema_checks import NOTHING_PAID, TAKEN_BACK, TAKEN_OFF
+    said = {str(x[3]) for x in S._ev(f).get("lines") or [] if isinstance(x, (list, tuple)) and len(x) > 3} if f.get("signal") == SIGNAL else set()
+    return {TAKEN_OFF: "taken_off", TAKEN_BACK: "taken_back", NOTHING_PAID: "nothing"}.get(said.pop()) if len(said) == 1 else None
+
+
+def taken_back(f: dict, fx: dict | None) -> dict | None:
+    """The payment EMA shows the payer took back: {'cents', 'on' (the day it was posted), 'back_on'}; None where EMA's postings don't show both."""
+    pays = [p for p in ((fx or {}).get("ema") or {}).get("pays") or [] if p.get("posted") and int(p.get("cents") or 0)]
+    came, back = [p for p in pays if p["cents"] > 0], [p for p in pays if p["cents"] < 0]
+    if not came or not back:
+        return None
+    return {"cents": sum(p["cents"] for p in came), "on": min(str(p["posted"])[:10] for p in came), "back_on": max(str(p["posted"])[:10] for p in back)}
+
+
+BASIS = {"taken_off": "EMA shows the whole charge taken off as the contract's reduction, no remittance on file",
+         "taken_back": "EMA shows it paid and then taken back, no remittance on file", "nothing": "Not paid in EMA, no remittance on file"}
+
+
+def verdict_words(f: dict, fx: dict | None) -> str | None:
+    """What EMA alone shows of such an answer, as the verdict's sentence; None for any other item, and for a plain $0 (story's own words)."""
+    how, payer, back = unpaid_how(f), A._payer(f), taken_back(f, fx)
+    if how == "taken_off":
+        charge = int(S._ev(f).get("charge_cents") or 0) or sum(int(x[2] or 0) for x in S._ev(f).get("lines") or [])
+        return f"Unpaid: {payer} took the whole charge ({usd(charge)}) off as the contract's reduction and allowed nothing, by EMA's posting"
+    if how == "taken_back":
+        return (f"Paid, then taken back: EMA shows {usd(back['cents'])} from {payer} on {day(back['on'])}, taken off again on {day(back['back_on'])}, "
+                "and nothing paid since" if back else f"Paid, then taken back: EMA shows {payer} paid it and took the payment back, and nothing paid since")
+    return None
+
+
+def _the_answer(f: dict) -> str:
+    return f"Download the EOB from {A._poss(A._payer(f))} portal for the check that carried the answer (EMA shows the posting day)."
+
+
+def _taken_off(f: dict, fx: dict | None, t: str) -> dict:
+    """The whole charge written down as the contract's reduction, nothing allowed (1 Jan 2027): the EOB often names a reason EMA does not
+    hold; where it names none, the payer has no price for the code, and is asked for one (answer_steps._unpriced)."""
+    payer, dis, guess = A._payer(f), A.dispute_day(f, fx, t), _likely(f, fx, t)
+    every = _and_all(list(dict.fromkeys(str(x[0]) for x in S._ev(f).get("lines") or [])) or [A._code(f)])
+    ask = ("file a redetermination" if A._medicare(f) else "send a payment reconsideration") + (f" by {day(dis)}" if dis else "")
+    usual = int(f.get("expected_cents") or 0) if any(str(b).startswith("the payer's usual rate") for b in S._ev(f).get("expected_basis") or []) else 0
+    return {"do": f"Get the EOB: EMA shows that {payer} took the whole charge of {every} off as the contract's reduction (CO-45), allowed nothing and gave "
+                  "no other reason.",
+            "line": "Get the EOB: EMA shows the payer took the whole charge off as the contract's reduction (CO-45) and allowed nothing.",
+            "steps": [_the_answer(f), *(guess[1] if guess else []),
+                      f"It gives {'another' if guess else 'a'} reason: work that one.",
+                      f"It shows CO-45 alone: {payer} has no price on file for {every}, for this clinician or this place. Ask it for the price of its fee schedule"
+                      + (f" (about {usd(usual)} by what it allows elsewhere)" if usual else "") + f". No price follows: {ask}.",
+                      "It shows a price or a payment: EMA's posting is wrong. Post what the EOB says.",
+                      "Do not bill the patient: the payer put the amount on the practice (CO)."],
+            "needs": [], "who": "Biller", "until": dis, "packet": False}
+
+
+def _took_back(f: dict, fx: dict | None, t: str) -> dict:
+    """Paid, taken back, and nothing since, by EMA's postings alone."""
+    payer, code, dis, back = A._payer(f), A._code(f), A.dispute_day(f, fx, t), taken_back(f, fx)
+    when = f": EMA shows {usd(back['cents'])} posted on {day(back['on'])} and taken off again on {day(back['back_on'])}, and nothing paid since" if back else ""
+    return {"do": f"Find out why {payer} took its payment of {code} back{when}.",
+            "line": "Find out why the payer took its payment back: EMA shows nothing paid since.",
+            "steps": [f"Download the EOB of the takeback from {A._poss(payer)} portal: it gives the reason.",
+                      f"{payer} paid it again on another check: post that payment, and the item closes.",
+                      "Another plan pays first, or the patient had no cover that day: find that plan and send it the claim.",
+                      "Any other reason: " + (f"send a corrected claim for something missing or wrong, or {_dispute(f, fx, t, 'with the note')}." if dis else
+                                              "work that reason.")],
+            "needs": [], "who": "Biller", "until": dis, "packet": False}
+
+
 def _no_reason(f: dict, fx: dict | None, t: str) -> dict:
     payer = A._payer(f)
     if f.get("signal") == WHOLE:
@@ -443,14 +514,20 @@ def _no_reason(f: dict, fx: dict | None, t: str) -> dict:
     priced = _priced(f)
     if priced and priced["whole"]:
         return _priced_whole(f, fx, priced["left"])
+    how = unpaid_how(f)
+    if how in ("taken_off", "taken_back"):
+        return (_taken_off if how == "taken_off" else _took_back)(f, fx, t)
     guess = _likely(f, fx, t)
     likely = f" The likely one: {payer} counted it in {guess[0]}." if guess else ""
-    return {"do": f"Get the EOB for the reason: EMA shows that {payer} refused {A._code(f)} and holds no reason code for it.{likely}",
-            "line": f"Get the EOB for the reason: EMA shows the refusal and holds no reason code for it.{likely}",
-            "steps": [f"Download the EOB from {A._poss(payer)} portal for the check that carried the refusal (EMA shows the posting day).",
+    said, short = ((f"{payer} paid nothing for {A._code(f)} and holds no reason for it", "the payer paid nothing for it and holds no reason") if how else
+                   (f"{payer} refused {A._code(f)} and holds no reason code for it", "the refusal and holds no reason code for it"))
+    return {"do": f"Get the EOB for the reason: EMA shows that {said}.{likely}",
+            "line": f"Get the EOB for the reason: EMA shows {short}.{likely}",
+            "steps": [_the_answer(f) if how else f"Download the EOB from {A._poss(payer)} portal for the check that carried the refusal (EMA shows the posting day).",
                       *(guess[1] if guess else []),
                       *([f"EMA shows {_and_all(priced['lines'])} with nothing paid on it: usually the patient's copay or deductible, which the same "
                          "EOB shows. Bill it then; it is no part of this refusal."] if priced else []),
+                      *(["Do not bill the patient: a Medicaid member owes nothing for it."] if how and f.get("payer_kind") == "medicaid" else []),
                       ("It gives another reason: a corrected claim for something missing or wrong, a dispute with the note for a decision, let it go "
                        "where the payer is right." if guess else
                        "Then work the reason and remark codes on it: a corrected claim for something missing or wrong, a dispute with the note for a "

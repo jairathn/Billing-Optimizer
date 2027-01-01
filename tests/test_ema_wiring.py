@@ -169,7 +169,7 @@ def one(store, where="1=1", *args):
 
 # ------------------------------------------------------------------------------------------------- the run itself
 def test_the_rules_version_the_hashed_files_and_the_new_columns():
-    assert DETECT_RULES == "2.28"           # a drug is measured by the paid doses of its own quarter, 31 Dec 2026 (2.12: push 2's EMA reports, which this file tests)
+    assert DETECT_RULES == "2.29"           # what a rerun of past days missed, 1 Jan 2027 (2.12: push 2's EMA reports, which this file tests)
     for name in ("ema_reports.py", "ema_ledger.py", "ema_checks.py", "states.py", "story.py", "archive_rules.py"):
         assert name in RULE_FILES
     for col in ("written_off_source", "written_off_kind", "written_off_when", "ema_link", "ema_status", "ema_status_src", "ema_as_of",
@@ -763,9 +763,10 @@ def test_a_second_payer_whose_only_answer_is_in_ema_was_billed(store, ledger, tm
     assert det.ema_counts["snb_second_answered_ema"] == 2
 
 
-def test_a_medicaid_second_payer_is_never_a_bill_it_item(store, ledger, tmp_path):
+def test_a_medicaid_second_payer_is_asked_only_for_what_its_own_price_leaves(store, ledger, tmp_path):
     """Medicaid as second payer pays the share only up to its own rate and the member cannot be billed (on real data it
-    paid on 98 of 895 secondary postings since 2025): not a 'bill it' item, counted instead."""
+    paid on 98 of 895 secondary postings since 2025). With no answer of any Medicaid plan on file the item says that less may
+    come, and never sends anyone to the patient (what its own answers show: tests/test_what_a_medicaid_second_still_owes.py)."""
     _primary_with_share(store, 8, "777000222")
     kw = dict(patient=2, secondary=MCD_T)
     rows = [charge(F.link_no(8), **kw), pay(F.link_no(8), "777000222", 90, posted=D(2026, 4, 3), **kw),
@@ -773,22 +774,25 @@ def test_a_medicaid_second_payer_is_never_a_bill_it_item(store, ledger, tmp_path
     ar = [F.ar_row(claim=F.claim_id(8), link=F.link_no(8), status="Payment Pending", current=30, aging=D(2026, 4, 3), svc=SVC,
                    patient=2, secondary=MCD_T)]
     denial_world(store, ledger, tmp_path, rows, ar_rows=ar)
-    det = run(store)
-    assert items(store, "signal='SECONDARY_NOT_BILLED'") == []
-    assert det.ema_counts["snb_medicaid_second"] == 1 and det.ema_counts["snb_medicaid_second_cents"] == 3000
+    run(store)
+    f = one(store, "signal='SECONDARY_NOT_BILLED'")
+    assert f["shortfall_cents"] == 3000 and json.loads(f["evidence"])["medicaid_less_paid"] is True, f
+    assert "up to its own price less what the first insurer paid" in f["title"] and "less may come" in f["title"], f["title"]
 
 
 def test_a_crossover_whose_ema_line_is_not_on_file_is_chased_from_the_remittance(store, ledger, tmp_path):
     """Medicare crossed the claim over to a Medigap carrier (claim status 19, the carrier named) and nothing came from it in
     45 days. EMA shows no line of the bill for it (Production holds none), so the remittance alone lists it, to chase
-    the carrier; a Medicaid carrier is never listed. (A crossover whose carrier answered in EMA: test_cycle_converges.)"""
+    the carrier; a Medicaid carrier is asked for what its own price leaves. (A crossover whose carrier answered in EMA: test_cycle_converges.)"""
     _primary_with_share(store, 10, "777000224", status="19", crossover="TEST MEDIGAP LIFE", payer="MEDICARE OF KENTUCKY TEST",
                         paid_on="2026-03-28")
     _primary_with_share(store, 11, "777000225", status="19", crossover="KENTUCKY MEDICAID TEST", payer="MEDICARE OF KENTUCKY TEST",
                         paid_on="2026-03-28")
     denial_world(store, ledger, tmp_path)
     run(store, today="2026-06-01")
-    f = one(store, "signal='SECONDARY_NOT_BILLED'")
+    mcd = one(store, "signal='SECONDARY_NOT_BILLED' AND patient_control_number = ?", F.claim_id(11))
+    assert json.loads(mcd["evidence"])["medicaid_less_paid"] is True and "less what the first insurer paid" in mcd["title"], mcd["title"]
+    f = one(store, "signal='SECONDARY_NOT_BILLED' AND finding_id <> ?", mcd["finding_id"])
     assert f["patient_control_number"] == F.claim_id(10) and f["shortfall_cents"] == 3000 and "crossed over" in f["title"]
     ev = json.loads(f["evidence"])
     assert ev["crossover"] is True and ev["ema_line_on_file"] is False and ev["second_payer_kind"] == "supplement"

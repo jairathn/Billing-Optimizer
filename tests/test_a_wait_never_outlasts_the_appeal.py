@@ -18,6 +18,7 @@ import pytest
 
 from remitwatch import actions, states, story
 from tests import ema_fixtures as F
+from tests.limits import every_limit_confirmed
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
 from tests.test_sent_again_without_a_fix import DAY, _send, dd
 from tests.test_states import D, charge, item, later, ledger, line_key, ln, load, pay, remit  # noqa: F401
@@ -27,6 +28,12 @@ CGS = {"payer_name": "KY MEDICARE TEST", "payer_group": "Medicare KY (CGS J15)",
 PLAN = {"payer_name": "BIGCO HEALTH", "payer_group": "Bigco Health", "payer_kind": "commercial"}
 APPEAL = "Medicare Part B: redetermination within 120 days of receipt of the remittance (42 CFR 405.942)"
 NEW_CLAIM = "Medicare Part B: a claim returned as unprocessable (MA130) is fixed by sending a new claim within 1 calendar year of the date of service"
+
+
+@pytest.fixture(autouse=True)
+def _each_limit_is_the_payers_own(monkeypatch):
+    """The plan's 180 days are its own here. What a limit nobody confirmed does: tests/test_a_limit_nobody_confirmed_closes_nothing.py."""
+    every_limit_confirmed(monkeypatch)
 
 
 def _world(s, ledger, tmp_path, *, payer: dict = CGS, again: int | None = 120, last: int = 145, basis: str = APPEAL, signal: str = "DENIED_MEDICAL_NECESSITY",

@@ -881,7 +881,7 @@ def an_np_paid_in_full_for_all_but_a_biopsy(w) -> None:
 
 
 def a_drug_sent_with_its_modifier(w) -> None:
-    """The insurer sends JZ (no drug was wasted) in the code's own field."""
+    """The insurer sends JZ (no drug was wasted) in the code's own field: the reader takes the two apart (x12_835.split_code), so the map has the drug's code."""
     beside(w, (made.PAID, *(made.claim(200 + k, made.sv("J3301 JZ", "10.00", "2.00", "2.00", "1", "CAS*CO*45*8.00~"), "10.00", "2.00") for k in range(12))))
 
 
@@ -1354,7 +1354,7 @@ LEARNED = [     # (the practice, what differs on its right map and why, the mist
          on_cell(ANTHEM, "price_from = 'plan', price_cents = 8800, price_year = '2025', price_share = 1", "11102"))]),
     (a_drug_sent_with_its_modifier, set(), [
         ("a drug sent with its modifier, among the services", "a code in the wrong group (services, drugs, skin substitutes, radiation)",
-         on_cell(ANTHEM, "group_name = 'services'", "J3301 JZ", "any"))]),
+         on_cell(ANTHEM, "group_name = 'services'", "J3301", "any"))]),
     # companies that share a payer group share no price
     ("companies_of_one_payer_group_have_no_price_list_together", {"contract questions of a payer with no price list on the map: they stay on the worklist"}, [
         ("another company's price", A_PRICE,

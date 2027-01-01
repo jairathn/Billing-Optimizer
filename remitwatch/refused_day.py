@@ -146,9 +146,11 @@ def day(det: Any, l: Mapping) -> list:
             and x["line_key"] not in copies and x.get("payer_group") == l.get("payer_group") and not det._gone(x)]
     pool.sort(key=lambda x: (0 if (x.get("allowed_cents") or 0) > 0 else 1, -int(_digits(_on(x)) or 0), x["line_key"]))
     # a refused procedure of the claim that the payer allowed since on the bill: as it stands now. The first such answer of
-    # this line's own code is this line's (what paid it since is no other procedure of its day)
+    # this line's own code is this line's (what paid it since is no other procedure of its day), unless the claim as sent holds another
+    # line of the code that this answer leaves out: then it is that lesion's, and this one comes after it at the same price
+    missing = idx["missing"].get(l["claim_key"], ())
     mine = next((x for x in pool if x.get("procedure_code") == l.get("procedure_code") and (x.get("allowed_cents") or 0) > 0), None)
-    if mine is not None:
+    if mine is not None and not any(m[0] == l.get("procedure_code") and m[4] == dos for m in missing):
         pool.remove(mine)
     for i, x in enumerate(rows):
         if x["claim_key"] == l["claim_key"] and not (x.get("allowed_cents") or 0):
@@ -160,7 +162,7 @@ def day(det: Any, l: Mapping) -> list:
     # the claim's own lines its answer does not hold: another answer of the bill to them, else the line as sent
     split = Counter(x.get("procedure_code") for x in rows if x["claim_key"] != l["claim_key"]
                     and x.get("patient_control_number") == l.get("patient_control_number"))
-    for i, (code, mods, units, _pos, at) in enumerate(idx["missing"].get(l["claim_key"], ())):
+    for i, (code, mods, units, _pos, at) in enumerate(missing):
         if at != dos:
             continue
         if split[code] > 0:
@@ -176,7 +178,7 @@ def day(det: Any, l: Mapping) -> list:
     billed = idx["billed"].get(l.get("line_key")) or ()
     if billed:
         mine = ({x.get("procedure_code") for x in idx["answers"].get((bill, dos), ())} | {l.get("procedure_code")}
-                | {m[0] for m in idx["missing"].get(l["claim_key"], ())})
+                | {m[0] for m in missing})
         again = _entered_again(mine, billed)
         rows += det._billed_lines(l, [b for b in billed if bill_of(b[0]) not in again], rows, det._ident_of(l["claim_key"]), _People(det))
     return rows

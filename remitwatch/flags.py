@@ -37,6 +37,7 @@ import math
 import re
 from typing import Any
 
+from .on_patient import REFERRALS
 from .states import BILL_PATIENT_RULES, BILLED_PATIENT, SKIN_OWE_RULES, SKIN_OWED_SIGNALS
 
 SKIN, R77600, RAD, BILL = "skin_sub", "radiation_77600", "radiation", "bill_patient"
@@ -146,7 +147,7 @@ def _derived(row: dict) -> list[str]:
         elif fam == "radiation":
             keys.append(R77600 if _line_code(row) == CODE_77600 else RAD)
     if ((row.get("state_rule") or "") in BILL_PATIENT_RULES and (row.get("payer_kind") or "") != "medicaid"
-            and str(row.get("carc") or "") != "288"):
+            and str(row.get("carc") or "") not in REFERRALS):
         keys.append(BILL)
     return keys
 
@@ -215,8 +216,9 @@ def _derived_sql(key: str, cols: set[str]) -> str:
     if key == RAD:
         return f"({fam} = 'radiation' AND NOT ({code}) AND NOT {owed})"
     rules = ",".join(f"'{r}'" for r in sorted(BILL_PATIENT_RULES))
+    referrals = ",".join(f"'{r}'" for r in sorted(REFERRALS))
     return (f"(COALESCE({_col(cols, 'state_rule')},'') IN ({rules}) AND COALESCE({_col(cols, 'payer_kind')},'') <> 'medicaid' "
-            f"AND COALESCE({_col(cols, 'carc')},'') <> '288')")
+            f"AND COALESCE({_col(cols, 'carc')},'') NOT IN ({referrals}))")
 
 
 def has_sql(key: str, cols: set[str], state_expr: str) -> str:

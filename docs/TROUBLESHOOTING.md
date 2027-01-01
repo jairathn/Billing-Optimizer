@@ -496,7 +496,13 @@ read as no price; and a claim Medicare returned, or refused for coming on paper,
 until newer files come; a visit its own claim says belongs to a surgery's care read as paid with the surgery (aftercare, a
 dressing, the decision to do a small procedure), whichever insurer refused it last and whether or not EMA wrote it off; and a
 payment taken back that the patient owes or has paid, or that its payer answered again at another price, counted as no money
-to get back (version 13: these take lines away from the gaps rather than adding any). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next
+to get back (version 13: these take lines away from the gaps rather than adding any); a limit nobody confirmed counted
+as open until a year after the payer's answer; a service under a claim the practice cancelled, or whose payment its
+payer kept back from a later check, counted as owed where nothing took its place; a second payer's $0 that went by the
+first payer's old remittance, or took the claim for a first payer's, counted as no answer to the share; a Medicare
+Advantage plan's payment EMA posted under its company's plain name counted as the first payer's own; and a share only
+a Medicaid plan that does not take the clinician could owe left out (version 14). Most were there before. Read the
+Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next
 week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 

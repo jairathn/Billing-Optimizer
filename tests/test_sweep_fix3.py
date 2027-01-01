@@ -474,14 +474,14 @@ def test_p3_an_earlier_answer_beats_the_new_answer_on_the_reversals_own_remittan
 
 @pytest.mark.parametrize("pair", ["states", "results"])
 def test_p3_control_another_claim_number_or_another_claim_id_never_pairs_across_groups(pair):
-    """Controls: under another payer claim number, or another claim id, a reversal of another group pairs as before (here
-    with the new answer of its own group): two payers reusing one number format are never paired by it."""
+    """Controls: under another payer claim number, or another claim id, a reversal of another group finds no answer: two payers reusing one
+    number format are never paired by it, and the new answer of its own group beside it is not the one it undoes (1 Jan 2027)."""
     from remitwatch import results
     for kw in ({"other_pccn": "PCNZ9"},):
         first, rev, new = p3_recs(**kw)
         recs = [first, rev, new]
         (states._pair_reversals(recs) if pair == "states" else results._pair_group({x["line_key"]: x for x in recs}))
-        assert first["reversed_by"] is None and rev["reverses"] == "B", (first["reversed_by"], rev["reverses"])
+        assert first["reversed_by"] is None and rev["reverses"] is None, (first["reversed_by"], rev["reverses"])
     first, rev, new = p3_recs()
     first["pcn"] = F.claim_id(7, sub=2)
     recs = [first, rev, new]
@@ -563,18 +563,27 @@ def test_p3_edges_the_same_day_and_two_reversals_of_one_claim_number(world, tmp_
     assert "$74.97" in r["state_basis"], r["state_basis"]
 
 
-@pytest.mark.parametrize("variant", ["b10_again", "other_number"])
-def test_p3_controls_a_new_bundling_denial_or_another_claim_number_stay_listed(world, tmp_path, variant):
-    """Controls: the new answer is PI-B10 again (the payer still says the visit is bundled: the patient's payment is for
-    the practice's denial); or the reversal names another payer claim number (no pairing across groups by it). Both stay
-    'appeal it, or refund the patient'."""
+def test_p3_control_a_new_bundling_denial_stays_listed(world, tmp_path):
+    """Control: the new answer is PI-B10 again (the payer still says the visit is bundled: the patient's payment is for the practice's denial). It
+    stays 'appeal it, or refund the patient'."""
     store, lg = world
-    cid = p3_world(store, lg, tmp_path, n=43, again="b10" if variant == "b10_again" else "pr",
-                   second_icn="PCNZ043" if variant == "other_number" else None)
+    cid = p3_world(store, lg, tmp_path, n=43, again="b10")
     run(store, TODAY_P3)
     # the new PI-B10 answer is an item of its own, the newest: the first answer's item waits under it (listed once)
     listed = [r for r in items(store, "EM_BUNDLED_MOD25") if r["patient_control_number"] == cid and r["work_state"] == "work_now"]
     assert [r["state_rule"] for r in listed] == ["patient_paid_co"], brief(items(store))
+
+
+def test_p3_the_payers_new_answer_under_another_claim_number_of_its_own_settles_it_too(world, tmp_path):
+    """The reversal and the new answer come under another of the payer's claim numbers. The new answer puts the whole $74.97 on the deductible and EMA
+    shows the patient paid it: done. (Until 1 Jan 2027 the reversal was read as undoing the new answer printed beside it, so the page still said to
+    appeal, or to refund a deductible the patient owed.)"""
+    store, lg = world
+    cid = p3_world(store, lg, tmp_path, n=43, second_icn="PCNZ043")
+    run(store, TODAY_P3)
+    r = p3_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("done", "moved_to_patient"), (r["state_rule"], r["state_basis"])
+    assert "$74.97" in r["state_basis"], r["state_basis"]
 
 
 # ================================================= D: a crossover payer's answer after Medicare's own final $0 denial

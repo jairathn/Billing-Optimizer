@@ -16,15 +16,16 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
 
 import pytest
 
-from remitwatch import actions
+from remitwatch import actions, detect, states, story
 from remitwatch import selfcheck as sc
 from tests import ema_fixtures as F
 from tests.test_837_sends import send
 from tests.test_deductible_with_a_second_insurer import whole_claim_answer
-from tests.test_detect_second_payer_more import MED835, NEXT, S, SUP, SVC, _env, ema_claim, ema_medicare, first_payer, late, w  # noqa: F401
+from tests.test_detect_second_payer_more import MED835, NEXT, S, SUP, SVC, _env, ema_claim, ema_medicare, first_payer, late, patient_paid, w  # noqa: F401
 from tests.test_ema_wiring import _remark, adj, charge, pay, remit
 from tests.test_fx_837 import clm837
 from tests.test_second_payer_read_by_hand import item, said, state
@@ -110,6 +111,75 @@ def test_a_zero_answer_to_the_refusal_is_no_answer_to_the_share_left_since(w, st
     agrees(w, 1800)
 
 
+@pytest.mark.parametrize("group,carc", [("CO", "129"), ("OA", "18"), ("CO", "18"), ("OA", "B13")])
+def test_a_copy_refused_since_is_no_answer_to_the_share_either(w, group, carc):
+    """Medicare pays at last, and the supplement takes the claim that says so for a copy. Its old $0 was to the refusal: the share is still unasked, and the
+    row was closed as answered (1 Jan 2027: one of six services of a visit, the other five paid)."""
+    medicare(w, "2026-03-20", REFUSED, status="19", crossover=SUP, k=1)
+    supplement(w, "2026-04-10", *NOTHING["OA-23"], k=1)
+    medicare(w, "2026-05-01", PAID)
+    supplement(w, "2026-05-20", (group, carc, 150), k=2)
+    w.load(in_ema())
+    w.run(TODAY)
+    got = w.items(OPEN)
+    assert [(f["carc"], f["work_state"], f["state_rule"], f["shortfall_cents"]) for f in got] == [(carc, "work_now", "open", 1800)], \
+        [(f["signal"], f["carc"], f["work_state"], f["state_rule"]) for f in w.items("1=1")]
+    was, w.conn.row_factory = w.conn.row_factory, sqlite3.Row
+    out = story.explain(w.conn, got[0]["finding_id"], today=TODAY)
+    w.conn.row_factory = was
+    step = out["next_step"]
+    assert step["action"].startswith(f"Ask {SUP} to process the claim again with {MED835}'s remittance of May 1, 2026"), step["action"]
+    assert f"{MED835} first refused this service on Mar 20, 2026, then paid $72.00 on May 1, 2026 and left $18.00" in got[0]["state_basis"], got[0]["state_basis"]
+    assert ("no duplicate" in step["action"]) is (carc != "129") and "Read the reason" not in step["action"], step["action"]
+
+
+@pytest.mark.parametrize("posted", ["the difference", "the whole new payment"])
+def test_a_first_payment_put_right_since_is_told_as_it_stands(w, posted):
+    """Medicare paid $70.00 and left $20.00, then put the claim right: that payment undone, $72.00 paid, $18.00 left. EMA holds the $70.00 and then the $2.00
+    between the two, and the page of the supplement's refusal said that Medicare "paid its $2.00 as first payer" (1 Jan 2027: two rows of one visit)."""
+    was = [(S, "99213", 150, 70, [("CO", "45", 60), ("PR", "2", 20)], {"allowed_cents": 9000})]
+    medicare(w, "2026-03-20", was, k=1)
+    medicare(w, "2026-05-01", back(was), status="22", k=2)
+    medicare(w, "2026-05-01", PAID)
+    supplement(w, "2026-05-20", ("OA", "250", 150), k=3)
+    def put(check, cents, on):
+        return pay(F.link_no(8), F.check_no(check), cents, cpt="99213", svc=SVC, posted=on, payer=P["medicare"], patient=2, secondary=SUP, primary=P["medicare"])
+    whole = posted != "the difference"
+    w.load(in_ema(put(209, 70, D(2026, 3, 25)), *([put(210, -70, D(2026, 5, 3))] if whole else []), paid=72 if whole else 2))
+    w.run(TODAY)
+    f, = w.items("COALESCE(stale, 0) = 0 AND carc = '250'")
+    was_, w.conn.row_factory = w.conn.row_factory, sqlite3.Row
+    said_ = story.explain(w.conn, f["finding_id"], today=TODAY)["verdict"]["sentence"]
+    w.conn.row_factory = was_
+    assert "paid its $72.00 as first payer, and this is the part it left" in said_ and "$2.00" not in said_, said_
+    assert ("paid $70.00 on" in said_ and "took it back" in said_) is whole, said_
+
+
+@pytest.mark.parametrize("case", ["two payments", "one payment", "another sum", "another service", "another payer"])
+def test_only_two_payments_that_make_up_the_standing_answer_are_told_as_one(case):
+    """What is left of one payment that was taken back in part is no second payment, nor are two sums that no answer on file explains."""
+    row = {"line_key": "L1", "claim_key": "C1", "status": "1", "date": "2026-05-01", "svc": S, "code": "99214" if case == "another service" else "99213", "ocode": None,
+           "paid": 7200 if case != "another sum" else 7100, "payer": "TESTCARE", "cfi": "CI", "adj": [], "cadj": [], "reversed_by": None}
+    fx = {"item": {"line_key": "L1", "service_date": S, "procedure_code": "99213"}, "r835": {"rows": [row]}}
+    group = states.row_group(row)[0]
+    gone = {"n": 0, "kind": "back", "cents": 7000, "group": group, "payer": group, "date": "2026-03-20", "back_on": "2026-05-01"}
+    left = {"n": 0 if case == "one payment" else 1, "kind": "first", "cents": 200, "group": group if case != "another payer" else "Cigna", "payer": group, "date": "2026-05-01"}
+    by = {"back": [dict(gone)], "first": [dict(left)]}
+    states._put_right(fx, by)
+    told = {k: [m["cents"] for m in v] for k, v in by.items()}
+    assert told == ({"back": [], "first": [7200]} if case == "two payments" else {"back": [7000], "first": [200]}), told
+
+
+def test_nothing_left_said_of_the_share_itself_still_closes_the_copy(w):
+    """The control: the supplement said nothing was left after Medicare had left the $18.00, and refuses only a second copy of that claim."""
+    medicare(w, "2026-04-01", PAID)
+    supplement(w, "2026-04-20", *NOTHING["OA-23"], k=1)
+    supplement(w, "2026-05-20", ("CO", "129", 150), k=2)
+    w.load(in_ema())
+    w.run(TODAY)
+    assert not [f for f in w.items("COALESCE(stale, 0) = 0 AND work_state = 'work_now' AND carc = '129'")], [(f["signal"], f["state_rule"]) for f in w.items("1=1")]
+
+
 @pytest.mark.parametrize("payer,named", [(SUP, False), ("ROCK VALLEY MEDICARE SUPPLEMENT", True)])
 def test_the_page_names_the_company_the_old_answer_came_from(w, payer, named):
     """EMA lists the supplement by one company's name, and its remittance carries another's: that one has the claim, so the page names it."""
@@ -144,11 +214,13 @@ def test_beside_a_claim_another_second_payer_refused_as_a_whole(w, status, other
 
 @pytest.mark.parametrize("on,paid", [("2026-05-20", 0), ("2026-05-20", 18), ("2026-05-01", 0)])
 def test_an_answer_since_the_payment_answers_it(w, on, paid):
-    """The supplement answered the refusal, and then the payment (Medicare sent the new answer on, or somebody billed it): nothing is open."""
+    """The supplement answered the refusal, and then the payment (Medicare sent the new answer on, or somebody billed it): nothing is open. Its answer
+    shows that it saw the share: $132 was settled before it, and its own contract takes off the rest. One that says that nothing was left
+    went by the refusal again (tests/test_an_answer_that_read_the_old_remittance.py)."""
     medicare(w, "2026-03-20", REFUSED, status="19", crossover=SUP, k=1)
     supplement(w, "2026-04-10", ("OA", "23", 150))
     medicare(w, "2026-05-01", PAID)
-    supplement(w, on, ("OA", "23", 150 - paid), paid=paid, k=2)
+    supplement(w, on, ("OA", "23", 132), *([] if paid else [("CO", "45", 18)]), paid=paid, k=2)
     w.load(in_ema(*([posting(D(2026, 5, 22), paid, k=2)] if paid else [])))
     w.run(TODAY)
     none(w)
@@ -601,3 +673,65 @@ def test_the_first_payers_own_payment_under_another_entry_of_emas_list_is_no_sec
     assert f is not None, w.wiring()
     assert (f["work_state"], f["shortfall_cents"]) == ("work_now", 1800) and f["title"].endswith("is on file and was never billed"), f["title"]
     agrees(w, 1800)
+
+
+# ============================================================ an item the release before made on the very same rows
+@pytest.mark.parametrize("how,why", [("its remittance", "835"), ("as if it paid first", "835"), ("its whole claim", "835"), ("its remittance and EMA", "835"),
+                                     ("EMA paid", "other_paid_ema"), ("EMA answered", "second_answered_ema"), ("the patient", "patient_paid")])
+def test_an_answered_share_an_older_rule_had_listed_leaves_by_name(w, how, why):
+    """A release reads the same rows better: the second payer, or the patient, had long paid the share its item asks for. The item leaves and says why. It
+    came back as one that left without a reason, a row for money that is paid (1 Jan 2027, found by the rerun of an earlier day)."""
+    medicare(w, "2026-05-01", PAID)
+    w.load(in_ema(ends=D(2026, 7, 7)))
+    w.run("2026-07-09")
+    f = one(w)
+    if "remittance" in how or how == "as if it paid first":
+        supplement(w, "2026-05-15", ("OA", "23", 132), paid=18, status="1" if "first" in how else "2")
+    elif how == "its whole claim":
+        whole_claim_answer(w, [("OA", "23", 132)], on="2026-05-15", status="2", paid=18, payer=SUP, trace=701)
+    w.load([patient_paid(8, 1800, posted=D(2026, 6, 1), secondary=SUP)] * (how == "the patient")
+           + [posting(D(2026, 5, 20), 18)] * (how in ("EMA paid", "its remittance and EMA"))
+           + [adj(F.link_no(8), "CO-27", 18, cpt="99213", svc=SVC, posted=D(2026, 5, 20), payer=SUP, patient=2, secondary=SUP, primary=P["medicare"])]
+           * (how == "EMA answered") + [late(D(2026, 7, 8))])
+    sc._save_facts(w.conn)              # (the release before had read these rows too, and listed the share all the same)
+    w.conn.commit()
+    det = w.run(TODAY)
+    assert not [x for x in w.items(OPEN) if x["signal"] == "SECONDARY_NOT_BILLED"], w.wiring()       # (a remittance EMA did not post is an item of its own)
+    name = "snb_" + {"835": "second_answered_835"}.get(why, why)
+    assert det.retired.get(f["finding_id"]) == name and w.wiring().get(name) == 1, (det.retired, w.wiring())
+    checks = json.loads(w.conn.execute("SELECT checks FROM selfcheck_runs ORDER BY at DESC, rowid DESC LIMIT 1").fetchone()[0])
+    assert checks["vanished"] == "ok" and w.conn.execute("SELECT COUNT(*) FROM selfcheck_offenders WHERE check_id IN ('vanished', 'left_record')").fetchone()[0] == 0
+
+
+# ============================================================ one insurer under two names of EMA's payer list
+@pytest.mark.parametrize("where", ["the claim", "a second claim"])
+@pytest.mark.parametrize("taken,left", [(18, 1800), (0, None)], ids=["taken back", "stands"])
+def test_a_payment_taken_back_under_the_insurers_other_name_is_gone(w, where, taken, left):
+    """Medicare put the visit's share on the patient, Humana paid it as second, and EMA posted that under its Medicare Advantage name. Medicare undid its
+    answer, Humana took the payment back, which EMA posted under Humana's plain name, and then Medicare paid after all and left a share again. The payment and its
+    takeback were added up apart, so the share read as paid (September 30, 2026, run again: $86.73 that Humana's like paid three months later)."""
+    second, as_ma = "HUMANA TEST", "HUMANA MEDICARE ADVANTAGE TEST"
+    medicare(w, "2026-03-20", PAID, k=1)
+    supplement(w, "2026-04-10", ("OA", "23", 132), paid=18, payer=second, k=1)
+    if taken:
+        medicare(w, "2026-04-20", back(PAID), status="22", k=2)
+        medicare(w, "2026-04-20", REFUSED, k=2)
+        second_835(w, 2, "2026-04-28", [(S, "99213", -150, -18, [("OA", "23", -132)])], status="22", payer=second)
+    medicare(w, "2026-05-01", PAID)
+    link = 8 if where == "the claim" else 9
+    kk = dict(cpt="99213", svc=SVC, patient=2, secondary=second, primary=P["medicare"])
+    w.load([*ema_medicare(8, second=second, posted=D(2026, 5, 3)), *([charge(F.link_no(9), **kk)] if link == 9 else []),
+            pay(F.link_no(link), F.check_no(701), 18, posted=D(2026, 4, 12), payer=as_ma, **kk),
+            *([pay(F.link_no(link), F.check_no(702), -taken, posted=D(2026, 4, 30), payer=second, **kk)] if taken else []), late(D(2026, 7, 8))])
+    w.run(TODAY)
+    got = [(f["work_state"], f["state_rule"], f["shortfall_cents"]) for f in w.items(OPEN) if f["signal"] == "SECONDARY_NOT_BILLED"]
+    assert got == ([("work_now", "second_needs_new_answer", left)] if left else []), (got, w.wiring())
+
+
+@pytest.mark.parametrize("paid,want", [
+    ({"Humana Medicare Advantage": 1800, "Humana": -1800}, {}), ({"Humana Medicare Advantage": 1800, "Humana": -500}, {"Humana Medicare Advantage": 1300}),
+    ({"Humana": 500, "Humana Medicare Advantage": 1800, "Aetna": -1800}, {"Humana": 500, "Humana Medicare Advantage": 1800}),
+    ({"Medicare Supplement carriers": 900, "Humana": -900}, {"Medicare Supplement carriers": 900}), ({None: 700, "Humana": -700}, {None: 700}), ({}, {})])
+def test_one_insurers_payments_and_takebacks_are_added_up_together(paid, want):
+    """By company: a takeback stands against that company's payment alone, whatever name EMA posted either under."""
+    assert {g: c for g, c in detect.one_insurers_net(paid).items() if c} == want

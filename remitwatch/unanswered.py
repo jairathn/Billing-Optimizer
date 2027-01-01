@@ -493,7 +493,7 @@ NOT_COVERED = ("26", "27", "31", "177", "200")          # the reasons that say t
 def ask_first(f: dict, filing: str | None, today: str) -> tuple[str, list[str]] | None:
     """What to do before a claim no payer answered is chased or sent again, with the steps under it, where its own evidence says
     the payer's silence is not the whole story (the hand read of 24 Dec 2026): EMA has no claim for the charge any more; another payer
-    answered it with $0 and no reason; its own payer refused the bill's earlier send because the patient was not covered that day; or the
+    answered it with $0 and no reason, or its own payer did; its own payer refused the bill's earlier send because the patient was not covered that day; or the
     payer's remittances of those weeks look missing here. None for any other claim."""
     ev, grp = _ev(f), _payer(f)
     if f.get("signal") != "NO_ANSWER" or ev.get("answered_in_part"):
@@ -503,12 +503,18 @@ def ask_first(f: dict, filing: str | None, today: str) -> tuple[str, list[str]] 
         return _no_claim(f, to, filing, today)
     two = ev.get("secondary_answer")
     if isinstance(two, dict) and two.get("no_reason") and two.get("payer"):
-        who_ = two["payer"]
+        who_ = two.get("name") or two["payer"]
         return (f"Call {who_} and ask how it decided this claim: it answered it on {_day(two.get('date'))} with $0 and no reason, and {grp}, "
                 "the payer it was sent to, has not answered.",
                 [f"It says {grp}, or another plan, is the one to pay: look the claim up on that plan's portal, and send it there if it is not on file.",
                  "It denied the claim: get the reason in writing, post it, and work that denial.",
                  "It put the amount on the patient: bill the patient, and the claim is done."])
+    quiet = ev.get("silent_answer")
+    if isinstance(quiet, dict):
+        return (f"Call {grp} and ask how it decided this claim: its remittance of {_day(quiet.get('on'))} lists it at $0 and gives no reason.",
+                ["It denied the claim: get the reason in writing, post it, and work that denial.",
+                 "It put the amount on the patient: bill the patient, and the claim is done.",
+                 "It decided nothing: send the claim again, and keep the clearinghouse's acceptance report as proof of timely filing."])
     no = ev.get("earlier_refusal")
     codes = [c for c in (no.get("codes") or []) if str(c).split("-")[-1] in NOT_COVERED] if isinstance(no, dict) else []
     if codes:

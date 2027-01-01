@@ -2196,11 +2196,13 @@ def findings(signal: Optional[str] = None, category: Optional[str] = None, payer
     _with_flags(data)                   # its red boxes, its one press and its chance in words (remitwatch.flags)
     _with_said(data)                    # what the refusal is, in its payer's own words (answer_steps)
     _with_longer(data)                  # expired, and a longer window of its payer's may still cover it (states.longer_mark)
-    from .insights import page_step
+    from .insights import first_by, page_step
     for r in data:
         # the first line of its own page where the run's words still hold (the row says it on hover, never another wording)
         r["page_step"] = page_step(r, r.get("work_state"), _day(0))
         r.pop("page_step_to", None)
+        if r.get("work_state") == "work_now" and (first := first_by(r["page_step"], file_by_day(r, _day(0)), _day(0))):
+            r["first_by"] = first
         if r.get("finding_id") in each and deadline in DEADLINE_RANGES:
             r["window_cents"], r["next_deadline"], r["window_lines"] = each[r["finding_id"]]
         elif r.get("signal") == token_drug.SIGNAL and r.get("finding_id") in each:
@@ -2346,6 +2348,7 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
     def day(x: Any) -> str | None:
         return str(x)[:10] if x else None
     from .states import SKIN_RULE, row_legal
+    from .usual_limit import ended_on, taken
     own_day, legal, closes, late = day(own) or day(r.get("appeal_deadline")), day(row_legal(r)), day(r.get("closes_on")), \
         day(r.get("late_until"))
     if r.get("state_rule") == "open_late" and (late or closes):
@@ -2359,6 +2362,9 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
     for d in (own_day, legal):
         if d and d >= today:
             return d
+    if taken(r):
+        # past a limit nobody confirmed: the day that limit ended, for no later one is known (the row says "Send now, past the usual limit")
+        return max(own_day, ended_on(r) or own_day)
     if closes and closes > own_day and closes >= today:
         return closes
     return max((d for d in (legal, closes) if d and d > own_day), default=own_day)
@@ -7160,7 +7166,8 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         # up to the corrected claim's (the release review, story_export-1); past it only a corrected claim can go. A corrected
         # claim's item keeping its payer's dispute window keeps it: what is faxed past its limit is that dispute
         own_limit = str(later.get("own_limit") or "")[:10]
-    late = str(f.get("late_until") or "")[:10] if f.get("late_kind") == "appeal" else ""
+    # (past a dispute limit nobody confirmed no day is stored: it goes while the item is open, until its closes_on)
+    late = str(f.get("late_until") or f.get("closes_on") or "")[:10] if f.get("late_kind") == "appeal" else ""
     last = max((d for d in ((f.get("appeal_deadline") or "")[:10], *(() if body.get("bulk") else (own_limit, late))) if d), default="")
     # a payer that files no faxed request at the first level (CGS): a person files it on the payer's portal or by mail. An
     # item whose window has closed is told that instead, below

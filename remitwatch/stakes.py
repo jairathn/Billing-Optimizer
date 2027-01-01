@@ -40,9 +40,9 @@ import re
 import sqlite3
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Container
 
-from . import silence
+from . import claim_numbers, silence
 from .codes import item_payer, whose
 
 # ------------------------------------------------------------------------------------------------ the owner's floor (C)
@@ -639,6 +639,55 @@ def em25_thin(det: Any, l: dict, r: dict) -> bool:
             and l["line_key"] not in det.worked_underpaid and _minor_procedure_beside(det, l))
 
 
+def halved_visits(det: Any) -> dict[str, tuple[int, int]]:
+    """The visits with 25 beside a minor procedure that a payer allowed at exactly half of another price it allowed for the same
+    code that year (same rate base, kind of clinician and kind of place), paid or left whole to the patient: {line key: (that
+    price, how many visits of the code it did not halve)}. Its cut is no price of its own (detect.build_baselines: no_price).
+    Where most of a code's visits are halved, half the price became the usual one: none of them was short of it, and a refused
+    one was sized at half (1 Jan 2027: one plan's new visits)."""
+    from .codes import EM_CODES
+    prices: dict[tuple, dict[int, int]] = defaultdict(lambda: defaultdict(int))
+    cut: list[tuple] = []
+    for l in det.lines:
+        if l.get("procedure_code") not in EM_CODES or l.get("claim_status_code") not in ("1", "19") or not l.get("allowed_cents") \
+                or l.get("original_procedure_code") or ((l.get("paid_cents") or 0) <= 0 and not det._left_as_priced(l)):
+            continue
+        key = (l.rate_base, l["year"], l["procedure_code"], l["provider_tier"], l["pos_class"])
+        prices[key][l["allowed_cents"]] += 1
+        if "25" in (l.get("modifiers_list") or []) and _minor_procedure_beside(det, l):
+            cut.append((key, l["allowed_cents"], l["line_key"]))
+    found: dict[tuple, list] = defaultdict(list)
+    for key, a, k in cut:
+        full = next((p for p in (2 * a, 2 * a - 1, 2 * a + 1) if p in prices[key]), None)
+        if full:
+            found[key].append((k, full))
+    return {k: (full, sum(prices[key].values()) - len(mine)) for key, mine in found.items() for k, full in mine}
+
+
+def _half_of(det: Any, l: dict) -> int | None:
+    """The payer's price a halved visit is exactly half of (halved_visits), where EM25_THIN_MIN_LINES visits of the code it did not
+    halve show what it pays; None otherwise."""
+    full, others = (det.__dict__.get("half_of") or {}).get(l["line_key"]) or (None, 0)
+    return full if others >= EM25_THIN_MIN_LINES else None
+
+
+def halved(det: Any, l: dict, allowed: int, rate: int | None, r: dict) -> bool:
+    """Whether the payer allowed half of its own price for the service: of a price it allowed that year for the same visit, of the
+    price the line is held to, or of the price it had the year before, where it still paid by its earlier fees (1 Jan 2027: two
+    January visits of one plan, halved like every other visit with 25 beside a procedure, stood on the billers' list as short
+    payments of their own)."""
+    return _half_of(det, l) is not None or bool(rate) and (
+        abs(allowed / rate - EM25_SHARE) <= EM25_TOLERANCE or det._old_schedule_of(l, 2 * allowed, r) is not None)
+
+
+def em25_no_usual_price(det: Any, l: dict, allowed: int) -> None:
+    """A halved visit of a code no price of which is the payer's usual one (its fee moved during the year, say): held for the
+    owner's question the payer's other codes raise (settle_em25), at the price it is half of; never a one-off."""
+    full = _half_of(det, l)
+    if full and l["line_key"] not in det.worked_underpaid:
+        det.__dict__.setdefault("_jlm_em25_thin", []).append((l, allowed, full, {}, ("no usual price",)))
+
+
 def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tuple, thin: bool = False) -> bool:
     """K14: an E/M with 25 beside a same-claim 0- or 10-day procedure allowed at half the payer's own rate: held until the
     payer's whole year is seen (settle_em25 decides between one owner's question and one-offs). A line on a rate fewer than
@@ -652,7 +701,7 @@ def em25_hold(det: Any, l: dict, allowed: int, rate: int, r: dict, one_off: tupl
         # a one-off a person already worked keeps its own item, never folded into the owner's question (detect's
         # worked_underpaid; _emit_underpaid keeps it): their decision is never overwritten by an automatic one
         return False
-    if abs(allowed / rate - EM25_SHARE) > EM25_TOLERANCE or not _minor_procedure_beside(det, l):
+    if not _minor_procedure_beside(det, l) or not halved(det, l, allowed, rate, r):
         return False
     det.__dict__.setdefault("_jlm_em25_thin" if thin else "_jlm_em25", []).append((l, allowed, rate, r, one_off))
     return True
@@ -669,12 +718,14 @@ def settle_em25(det: Any) -> None:
     A line on a rate fewer than 20 lines back (em25_thin: a new-patient visit, a PA's or NP's) joins the owner's question
     its payer's backed codes raise that year, at its own gap (the owner, 5 Dec 2026), whatever its code; with no such
     question it stays unlisted, as a thin rate calls no line short, and is counted (em25_thin_unlisted).
+    Once the question stands, a visit of any other code allowed at exactly half of a price the payer allowed for it that year
+    (halved_visits) joins it too: one the payer halves now and then, and one of a code with no usual price.
     The visits are pooled by their rate base (the insurer map: the payer group with the line of business its contract class
     names), as the rate they are halved from is read: a Medicare Advantage plan filed as a commercial PPO is weighed with
     the plan's own visits, never against the commercial plans' visits paid in full, and a thin rate's line joins the
     question of its own base. Where the base is the payer group (most lines), the item is the one it was: the same id,
-    words and dollars. Its payer group is the one most of its claims carry (Detector._payer_of: windows, routes and filters
-    stay on the payer group until the owner answers question 5)."""
+    words and dollars. Its payer group is the one most of its claims carry (Detector._payer_of), for its windows, routes and
+    filters."""
     held = det.__dict__.pop("_jlm_em25", None) or []
     thin = det.__dict__.pop("_jlm_em25_thin", None) or []
     thin_by: dict[tuple, list] = defaultdict(list)
@@ -699,12 +750,12 @@ def settle_em25(det: Any) -> None:
                 or ((l.get("paid_cents") or 0) <= 0 and l["line_key"] not in pt_lines) \
                 or l.get("claim_status_code") not in ("1", "19") or not _minor_procedure_beside(det, l):
             continue
-        rate, _b, _r = det.usual_rate(l, l["procedure_code"])
-        if not rate:
+        rate, _b, r = det.usual_rate(l, l["procedure_code"])
+        if not rate and not _half_of(det, l):
             continue
         key = (det._base(l), l.get("year"), l["procedure_code"])
         seen[key] += 1
-        if abs((l.get("allowed_cents") or 0) / rate - EM25_SHARE) <= EM25_TOLERANCE:
+        if halved(det, l, l.get("allowed_cents") or 0, rate, r or {}):
             cut[key] += 1
             if l["line_key"] in det.worked_underpaid:
                 apart[key] += 1
@@ -712,21 +763,26 @@ def settle_em25(det: Any) -> None:
     for h in held:
         by[(det._base(h[0]), h[0].get("year"))].append(h)
     for (grp, year), all_hs in sorted(by.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
-        hs, n, den, per = [], 0, 0, {}
+        hs, n, den, per, now_and_then = [], 0, 0, {}, []
         for code in sorted({h[0]["procedure_code"] for h in all_hs}):
             mine = [h for h in all_hs if h[0]["procedure_code"] == code]
             nc = max(cut.get((grp, year, code), 0), len(mine))
             dc = max(seen.get((grp, year, code), 0), nc)
             if nc < EM25_MIN_LINES or nc / dc < EM25_MIN_SHARE:
-                for l, allowed, _rate, r, one_off in mine:
-                    if one_off:                 # (none: the half is under a bundling reason, part_cut.hold: its own item follows)
-                        det._emit_underpaid(l, allowed, r, one_off)
+                now_and_then += mine
                 continue
             hs += mine
             n += nc
             den += dc
             per[code] = [nc, dc]
         tl = thin_by.pop((grp, year), [])
+        for h in now_and_then:
+            # the payer's cut, shown on another code: a visit it allowed at exactly half of its own price is that same cut, never
+            # one code's short payment beside the owner's question about it
+            if hs and _half_of(det, h[0]):
+                tl.append(h)
+            elif h[4]:                          # (none: the half is under a bundling reason, part_cut.hold: its own item follows)
+                det._emit_underpaid(h[0], h[1], h[3], h[4])
         if not hs:
             _thin_unlisted(det, tl)
             continue
@@ -1129,15 +1185,28 @@ def _bill_lines(conn: sqlite3.Connection, bill: str, cols: str) -> list:
                             ORDER BY c.patient_control_number, l.rowid""", (bill, bill + "~")).fetchall()
 
 
-def _standing(rows: list[dict]) -> list[dict]:
+def kept_back(conn: sqlite3.Connection) -> dict[str, str]:
+    """{835 line: the day it was taken} of the payments of which nothing stands any more: what an insurer kept back from a later check by an entry
+    that names the claim (detect._save_taken's ledger). Most insurers send no reversal beside such an entry, so the answer itself still reads as paid."""
+    from .states import _table as has
+    if not has(conn, "ledger_taken"):
+        return {}
+    return {r[0]: str(r[1] or "")[:10] for r in conn.execute(
+        "SELECT line_key, taken_on FROM ledger_taken WHERE COALESCE(taken_cents, 0) > 0 AND COALESCE(standing_cents, 0) <= 0")}
+
+
+def _standing(rows: list[dict], kept: Container[str] = ()) -> list[dict]:
     """The answers to one service on one bill that still stand: each reversal (claim status 22, or a negative charge or
     payment) takes back the answer it repeats below zero, the one of its charge, of the same payment first, the newest
     before it (one of its own day where none is older). Read by the pairs, never by what the amounts leave: many reversals
     name no allowed amount, or name what the payer had paid (a Medicare Advantage plan's is 2 percent under its answer's
     own, the sequestration), and 78 cents left of an answer taken back whole read as the service allowed. A reversal with
-    no answer of its charge on file takes nothing back. Rows: {charge, paid, allowed, date, status, ...}."""
+    no answer of its charge on file takes nothing back. An answer whose payment the payer kept back whole from a later check
+    (`kept`: kept_back) stands no more either. Rows: {charge, paid, allowed, date, status, line, ...}."""
     left, back = [], []
     for x in rows:
+        if x.get("line") in kept:
+            continue
         gone = str(x.get("status") or "") == "22" or (x.get("charge") or 0) < 0 or (x.get("paid") or 0) < 0
         (back if gone else left).append(x)
     for r in sorted(back, key=lambda x: str(x.get("date") or "")):
@@ -1150,9 +1219,9 @@ def _standing(rows: list[dict]) -> list[dict]:
     return left
 
 
-def _held(rows: list[dict]) -> tuple[int, int]:
+def _held(rows: list[dict], kept: Container[str] = ()) -> tuple[int, int]:
     """(paid, allowed) of the answers that still stand (_standing): both 0 where the service holds no money on that bill."""
-    left = _standing(rows)
+    left = _standing(rows, kept)
     return sum(max(0, x.get("paid") or 0) for x in left), sum(max(0, x.get("allowed") or 0) for x in left)
 
 
@@ -1242,7 +1311,8 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
         by[k].append({"paid": paid or 0, "allowed": allowed or 0, "units": float(units or 1), "date": paid_on, "payer": payer,
                       "claim": ck, "bill": _bill(pcn), "line": lk, "charge": charge or 0, "status": status})
         mine[(pid, k[1], k[2])].add(k[0])
-    by = {k: _standing(v) for k, v in by.items()}
+    kept = kept_back(conn)
+    by = {k: _standing(v, kept) for k, v in by.items()}
     from .detect import _no_charge
     for f in cand:
         w = want.get(f["finding_id"])
@@ -1332,7 +1402,7 @@ def _parts_billed_facts(conn: sqlite3.Connection, items: list[dict], out: dict) 
     person cannot be told for certain: the same subscriber id, and the same keyed name and birth date (else the same keyed
     name) on both 837s. A claim id of another bill that only begins with this one's (another patient's) is never read as
     this bill's."""
-    cand =[f for f in items if ((f.get("category") or "") in MONEY or (f.get("signal") or "") in CLAIM_ITEMS)
+    cand = [f for f in items if ((f.get("category") or "") in MONEY or (f.get("signal") or "") in (*CLAIM_ITEMS, "TAKEBACK"))
             and f.get("patient_control_number")]
     if not cand or not _table(conn, "lines_837") or not _table(conn, "claims_837") or not _table(conn, "lines"):
         return
@@ -1453,23 +1523,24 @@ def _member_ids(conn: sqlite3.Connection, bills: list, subs: set) -> set[str]:
 def _whole_unpaid(conn: sqlite3.Connection, code: str, dos: str, pids: set) -> bool:
     """True when no answer of the whole service (the code and date with neither 26 nor TC) holds money on any bill an
     answer under these member ids is on: of each such bill's answers (a claim's, with no bill), under any member id, none
-    that stands paid or allowed anything, a reversal cancelling the answer it takes back (_standing). Read as C18 reads
+    that stands paid or allowed anything, a reversal, or an entry that kept its payment back, cancelling it (_standing). Read as C18 reads
     them (_global_facts: a part is answered when the answers on another such bill hold money), so the two can never both
     close one service: any set C18 sums is a union of these bills."""
     on: dict[str, list] = defaultdict(list)
     mine: set[str] = set()
-    for pid, pcn, ck, mods, paid, allowed, d, charge, status, day in conn.execute(
+    for pid, pcn, ck, mods, paid, allowed, d, charge, status, day, lk in conn.execute(
             """SELECT TRIM(c.patient_id), l.patient_control_number, l.claim_key, l.modifiers, l.paid_cents, l.allowed_cents,
-                      COALESCE(l.service_date, c.statement_from), l.charge_cents, c.claim_status_code, t.payment_date
+                      COALESCE(l.service_date, c.statement_from), l.charge_cents, c.claim_status_code, t.payment_date, l.line_key
                FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
                WHERE l.procedure_code IN (?, ?) AND COALESCE(t.superseded, 0) = 0""", (code, code.lower())):
         if str(d or "")[:10] != dos or set(PARTS) & _mods(mods):
             continue
         k = _bill(pcn) or ck
-        on[k].append({"charge": charge, "paid": paid, "allowed": allowed, "date": day, "status": status})
+        on[k].append({"charge": charge, "paid": paid, "allowed": allowed, "date": day, "status": status, "line": lk})
         if pid in pids:
             mine.add(k)
-    return not any(any(_held(on[k])) for k in mine)
+    kept = kept_back(conn)
+    return not any(any(_held(on[k], kept)) for k in mine)
 
 
 def _part_followed(conn: sqlite3.Connection, code: str, dos: str, part: str, bills: list) -> dict | None:
@@ -1481,26 +1552,31 @@ def _part_followed(conn: sqlite3.Connection, code: str, dos: str, part: str, bil
     a denial whose item was closed, dismissed or is no longer found, an item of another code). A claim id of another bill
     that only begins with one of these (another patient's) is never read as one of them."""
     paid = allowed = 0
-    last = None
+    last, kept = None, kept_back(conn)
     for b in bills:
         rows = []
-        for pcn, pc, mods, pd, al, d, on, ch, st in _bill_lines(
+        for pcn, pc, mods, pd, al, d, on, ch, st, lk in _bill_lines(
                 conn, b, """l.patient_control_number, l.procedure_code, l.modifiers, l.paid_cents, l.allowed_cents,
-                            COALESCE(l.service_date, c.statement_from), t.payment_date, l.charge_cents, c.claim_status_code"""):
+                            COALESCE(l.service_date, c.statement_from), t.payment_date, l.charge_cents, c.claim_status_code, l.line_key"""):
             if _bill(pcn) == b and pc in (code, code.lower()) and str(d or "")[:10] == dos and _mods(mods) & set(PARTS) == {part}:
-                rows.append({"charge": ch, "paid": pd, "allowed": al, "date": on, "status": st})
-        for x in _standing(rows):
+                rows.append({"charge": ch, "paid": pd, "allowed": al, "date": on, "status": st, "line": lk})
+        for x in _standing(rows, kept):
             if (x["paid"] or 0) > 0 or (x["allowed"] or 0) > 0:
                 paid, allowed = paid + max(0, x["paid"] or 0), allowed + max(0, x["allowed"] or 0)
                 last = max(last or "", str(x["date"] or "")[:10]) or None
     if paid > 0 or allowed > 0:
         return {"how": "answer", "paid_cents": int(paid), "allowed_cents": int(allowed), "date": last}
+    posted = _priced_in_ema(conn, code, dos, bills)
+    if posted:
+        return posted
     other = set(PARTS) - {part}
+    held = ("""SELECT patient_control_number, procedure_code, modifiers, evidence, first_seen FROM temp.jl_run
+               WHERE patient_control_number >= ? AND patient_control_number < ? ORDER BY first_seen, finding_id""" if _run_held(conn) else
+            """SELECT patient_control_number, procedure_code, modifiers, evidence, first_seen FROM findings
+               WHERE patient_control_number >= ? AND patient_control_number < ? AND status IN ('open', 'in_progress', 'appealed')
+                 AND COALESCE(stale, 0) = 0 ORDER BY first_seen, finding_id""")
     for b in bills:
-        for pcn, pc, mods, ev, first in conn.execute(
-                """SELECT patient_control_number, procedure_code, modifiers, evidence, first_seen FROM findings
-                   WHERE patient_control_number >= ? AND patient_control_number < ? AND status IN ('open', 'in_progress', 'appealed')
-                     AND COALESCE(stale, 0) = 0 ORDER BY first_seen, finding_id""", (b, b + "~")):
+        for pcn, pc, mods, ev, first in conn.execute(held, (b, b + "~")):
             if _bill(pcn) != b or _mods(mods) & other:
                 continue
             if pc:
@@ -1516,6 +1592,44 @@ def _part_followed(conn: sqlite3.Connection, code: str, dos: str, part: str, bil
                 if not pairs and codes and code not in codes:
                     continue
             return {"how": "item", "date": str(first or "")[:10] or None}
+    return None
+
+
+def hold_run(conn: sqlite3.Connection, items: list[dict], today: str | None = None) -> None:
+    """The items a detection run holds while it decides their states, for _part_followed: one it raised this very run is in no table yet, and the
+    whole service its part replaced would have stayed listed until the next run (let_run_go drops them)."""
+    rows = []
+    for f in items:
+        if f.get("patient_control_number") and (f.get("status") or "open") in ("open", "in_progress", "appealed") and not f.get("stale"):
+            e = _ev(f)
+            rows.append((f["finding_id"], f["patient_control_number"], f.get("procedure_code"), f.get("modifiers"),
+                         json.dumps({k: e[k] for k in ("unpaid", "lines", "codes") if e.get(k)}), str(f.get("first_seen") or today or "")[:10] or None))
+    _temp(conn, "jl_run", ["finding_id TEXT", "patient_control_number TEXT", "procedure_code TEXT", "modifiers TEXT", "evidence TEXT", "first_seen TEXT"], rows)
+    conn.execute("CREATE INDEX temp.jl_run_pcn ON jl_run(patient_control_number)")
+
+
+def let_run_go(conn: sqlite3.Connection) -> None:
+    _drop(conn, "jl_run")
+
+
+def _run_held(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_temp_master WHERE name = 'jl_run'").fetchone() is not None
+
+
+def _priced_in_ema(conn: sqlite3.Connection, code: str, dos: str, bills: list) -> dict | None:
+    """The answer EMA holds to a service on one of these bills where no remittance reached RemitWatch: money paid, or a price under the charge
+    that the insurer put on the patient (EMA shows the whole charge as allowed where it holds no price). A part of a service answered on paper
+    was read as answered by nobody, so the whole service it replaced stayed on the list at its whole price (1 Jan 2027)."""
+    if not _table(conn, "ema_lines"):
+        return None
+    for b in bills:
+        for lk in sorted(claim_numbers.links_of(conn, b)):
+            r = conn.execute("""SELECT SUM(COALESCE(ins_paid, 0)), SUM(CASE WHEN COALESCE(allowed, 0) < COALESCE(charges, 0) THEN COALESCE(allowed, 0) ELSE 0 END),
+                                       MAX(last_ins_paid), MAX(last_posted)
+                                FROM ema_lines WHERE link = ? AND svc = ? AND cpt = ? AND COALESCE(status_class, '') <> 'void'""", (lk, dos, code)).fetchone()
+            if r and ((r[0] or 0) > 0 or (r[1] or 0) > 0):
+                return {"how": "answer", "paid_cents": max(0, int(r[0] or 0)), "allowed_cents": max(int(r[0] or 0), int(r[1] or 0)),
+                        "date": str(r[2] or r[3] or "")[:10] or None, "source": "ema"}
     return None
 
 
@@ -1990,7 +2104,7 @@ def _billed_in_parts(fx, j, today, put, res, past_all):
         fo = p.get("followed") or {}
         if fo.get("how") == "answer":
             return (f"; answered on {_day(fo.get('date'))}: {_usd(fo.get('allowed_cents'))} allowed, {_usd(fo.get('paid_cents'))} "
-                    "paid")
+                    "paid" + (" (EMA's posting, no remittance on file)" if fo.get("source") == "ema" else ""))
         return f"; its own item has been open since {_day(fo.get('date'))}" if fo.get("how") == "item" else ""
     rows = [{"source": "837", "kind": "rebill", "date": p["date"],
              "text": f"{s['code']}-{p['part']} ({p['units']:g} unit(s)) billed again on {_day(p['date'])} under claim {p['claim']} "
@@ -1999,6 +2113,12 @@ def _billed_in_parts(fx, j, today, put, res, past_all):
             for s in pb["services"] for p in s["parts"]]
     res["appeal_block"] = "decided"
     return put("done", "billed_in_parts", text, rows)
+
+
+def takeback_of_the_whole(fx: dict, res: dict, put) -> dict | None:
+    """A payment of a whole service taken back because the practice billed the service again as its two parts (_billed_in_parts): each part is
+    followed on its own claim, so nothing is asked of the takeback."""
+    return _billed_in_parts(fx, fx.get("jlm") or {}, None, put, res, False) if (fx["item"].get("signal") == "TAKEBACK") else None
 
 
 def global_part_words(gp: dict) -> str:

@@ -82,6 +82,11 @@ const SKIN_STATE = 'skin_policy', SKIN_RULE = 'skin_substitute_policy';
 const SKIN_TIP = "Not pursued: the owner's decision for skin substitutes (28 Nov 2026). Off Work now and Today's plan; only the owner can turn it off, on the Write-off policy page.";
 // an item open only under a later window (states.py open_late): the verb of that window's own last day in the Due column
 const LATE_VERB = {reopening: 'Reopen by', corrected: 'Correct by', appeal: 'Dispute by', first_filing: 'File by'};
+// open only past a usual limit, which nobody has confirmed for this payer (remitwatch.usual_limit): the kind of work is kept (late_kind)
+// and no day of it, for none is known. The row, the panel, the export and Ask say to do it now, and name no day
+const NOW_VERB = {reopening: 'Reopen now', corrected: 'Correct now', appeal: 'Dispute now', first_filing: 'Send now'};
+const PAST_USUAL = 'past the usual limit';
+function pastUsual(r){ return !!r.late_kind && !r.late_until; }
 // (the owner's skin substitute policy keeps its items apart: in their own list, never in "Accepted" or "Any state", api._skin_aside)
 const WL_STATES = [['todo','Work now and follow-ups due'],['work_now','Work now'],['followup_due','Follow-ups due'],['waiting','Waiting'],['done','Done'],
   ['accepted','Accepted'],['expired','Expired'],['cant_check','Can\'t be checked'],['skin_policy','Skin substitutes, not pursued'],['traced','Waiting: something happened on the claim'],['','Any state but skin substitutes']];
@@ -647,14 +652,17 @@ function dueOf(b, r){
   // (rowDay: our target while it is open), never the latest day still open, so an item Today counts as closing this week
   // says so (the review of 11 Dec 2026)
   const again = (b.work_again || {})[r.state_rule];
+  // the day its page's first step has to be done by, where that comes before the row's own last day (insights.first_by)
+  const first = r.first_by && daysUntil(r.first_by) >= 0 ? r.first_by : null;
   if(again){ const day = rowDay(r);
-    const when = !day ? '' : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
+    const when = first ? `first step by ${shortDay(first)}` : !day ? '' : pastUsual(r) ? PAST_USUAL : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
     return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: when, cls: 'due-now', closed: !!(day && day.closed),
             title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
     const d = open.length ? open[open.length - 1] : days[days.length - 1];
     return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
+  if(pastUsual(r)) return {l1: decide ? 'Decide now' : NOW_VERB[r.late_kind] || 'Act now', l2: PAST_USUAL, cls: 'due-soon', last: true, title: r.state_basis || ''};
   // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
   // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
   const late = title => {
@@ -666,8 +674,8 @@ function dueOf(b, r){
   if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)) return late(r.state_basis || `Past its own deadline; open until ${shortDay(r.closes_on || r.late_until)}`);
   if(!own) return {l1: 'No filing date', l2: '', cls: 'muted', title: 'No filing date: a person says what the item is'};
   const n = daysUntil(own), limit = legal && legal > own ? `; the payer's own limit is ${shortDay(legal)}` : '';
-  if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: left(n), cls: n < 7 ? 'due-now' : '',
-    title: `${verb} ${shortDay(own)}${est}${r.next_deadline && r.next_deadline !== r.appeal_deadline ? ' (the first of its claims)' : ''}${limit}`};
+  if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: first && first < own ? `first step by ${shortDay(first)}` : left(n), cls: (first ? daysUntil(first) : n) < 7 ? 'due-now' : '',
+    title: `${first && first < own ? `Its first step has to be done by ${shortDay(first)}. ` : ''}${verb} ${shortDay(own)}${est}${r.next_deadline && r.next_deadline !== r.appeal_deadline ? ' (the first of its claims)' : ''}${limit}`};
   if(legal && daysUntil(legal) >= 0){ const m = daysUntil(legal);
     return {l1: `${verb} ${shortDay(legal)}`, l2: (m === 0 ? 'last day' : `${m} day${m === 1 ? '' : 's'} left`) + ', last chance', cls: m < 7 ? 'due-now' : 'due-soon', last: true,
             title: `Last chance: our target ${shortDay(own)} passed; the payer's own limit is ${shortDay(legal)}${est}`}; }
@@ -857,7 +865,7 @@ async function contractsDetails(el, b){
 // service where that is the window still open. The two pages never name another day, or gray out what the other lists.
 function takebackDue(b, r){
   const d = dueOf(b, r);
-  return Object.assign({}, d, {l1: String(d.l1).replace(/^(Decide|Due) by /, 'Dispute by ').replace(/^Correct by /, 'Send a claim by ')});
+  return Object.assign({}, d, {l1: String(d.l1).replace(/^(Decide|Due) by /, 'Dispute by ').replace(/^Correct by /, 'Send a claim by ').replace(/^Correct now$/, 'Send a claim now')});
 }
 async function feesDesk(v){
   const run = state.run;

@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import selfcheck as sc  # noqa: E402
 from tests import test_audit_more_writeoffs as more_writeoffs  # noqa: E402
 from tests import test_detect_line_left_out as left_out  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
 from tests.test_audit_money_rules import _env, _paid_then_taken, audit, gaps, kind, plus, usual  # noqa: E402,F401  (kind, _env: fixtures)
 from tests.test_audit_more_writeoffs import _second_denied_and_written_off  # noqa: E402
@@ -211,9 +212,10 @@ def test_a_takeback_is_never_held_by_a_share_to_bill_or_a_credit(kind, signal, c
         ("ZZ00T0021|2026-03-02|99213", "taken_back_in_window", 9000, None)]
 
 
-def test_a_short_payment_past_its_window_never_names_the_item_about_other_money(kind):
+def test_a_short_payment_past_its_window_never_names_the_item_about_other_money(kind, monkeypatch):
     """The list of money past its window names the item that holds each line: the item that bills Cigna is none of the $10
     Testcare still owed when its window closed."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     _short_beside_a_share(c)
     add_item(c, "F-508", **NEVER_BILLED)

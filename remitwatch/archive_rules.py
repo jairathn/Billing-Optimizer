@@ -73,8 +73,8 @@ from functools import lru_cache
 from statistics import median
 from typing import Any, Callable, Container, Iterable, Mapping, Sequence
 
-from . import part_cut, runlog, twin_lines
-from .codes import DRUG_RE, INJURY_CARCS, PAPER_CARCS, SKIN_SUBSTITUTE_RE, answered_again_that_day, carc_text, code_category, component_of, is_unlisted, one_line, own_line_number, payer_group_kind, rarc_text, whose
+from . import cancelled as cancelled_claims, on_patient, part_cut, runlog, twin_lines
+from .codes import DRUG_RE, INJURY_CARCS, PAPER_CARCS, SKIN_SUBSTITUTE_RE, answered_again_that_day, carc_text, code_category, component_of, is_unlisted, one_line, names_medicaid_plan, own_line_number, payer_group_kind, rarc_text, whose
 
 CHUNK = 500
 PAYMENT_STATUSES = ("1", "2", "3", "19", "20", "21")
@@ -103,6 +103,7 @@ DISTINCT_MODS = frozenset({"59", "XS", "XE", "XU", "XP", "76", "77", "91", "RT",
                            "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "TA", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"})
 MIN_DRUG_LINES = 3              # paid lines of the payer's own a drug's expected amount needs
 NO_CODE = frozenset({"99024", "G2211"})                 # post-op visits and G2211 are not appealed (as detect.py)
+ROUNDING_CENTS = 100            # $1 or less is rounding, on no list (the owner's decision of 22 Dec 2026)
 
 R_PAID_BEFORE = "same_payer_paid_before"
 R_OTHER_PAYER = "other_payer_paid_first"
@@ -177,10 +178,11 @@ class Ans:
     what the claim paid, not the amount the line lists. `beside`: the keys of the lines that answer another lesion than the
     one an item's line is about (_line_items), which answers_of leaves out. `recouped`: what a recoupment on another check
     took back since of a payment that still stands in part (_recouped_in_part). `second_plan`: the patient's second plan with a company gave it,
-    whose first plan answered the visit too (detect._second_plan)."""
+    whose first plan answered the visit too (detect._second_plan). `others`: the keys of the answers of its claim's other lines, for a line
+    refused as their copy (twin_lines.others): _attribute reads none of them as this line's."""
     __slots__ = ("line_key", "claim_key", "txn", "pcn", "bill", "code", "orig", "mods", "charge", "paid", "allowed", "units",
                  "orig_units", "dos", "status", "payer", "payer_name", "group", "kind", "paid_on", "trace", "lcn", "adj", "rem",
-                 "standing", "claim", "restated", "beside", "recouped", "second_plan")
+                 "standing", "claim", "restated", "beside", "recouped", "second_plan", "others")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -687,9 +689,12 @@ def _same_payer_loose(a, b) -> bool:
 
 def _units_paid(events: Sequence[Ans]) -> float:
     """Units these standing payments pay: the primary payments' units (a secondary pays its share of the same units), or
-    the secondary payments' units when no primary payment stands (detect.units_paid's rule)."""
-    prim = [e for e in events if e.status in PRIMARY_STATUSES]
-    return sum(e.unit_count for e in (prim or events))
+    the secondary payments' units when no primary payment stands; of two payers those of the one that paid the most, never
+    the sum, whatever claim status each answered with (detect.units_paid's rule)."""
+    got: Counter = Counter()
+    for e in [e for e in events if e.status in PRIMARY_STATUSES] or events:
+        got[e.group if e.group and e.group not in MANY_PAYER_GROUPS else _name_key(e.payer_name) or e.payer, e.second_plan] += e.unit_count
+    return max(got.values(), default=0)
 
 
 def _billed_groups(rows: Sequence[Ans]) -> dict[tuple, list[Ans]]:
@@ -838,6 +843,8 @@ def _answer_sig(a: Ans) -> tuple:
 def _attribute(a: Ans, x: Ans, gm: tuple | None = None) -> str:
     """Which billed line of the item's submission x is about (_group_of): 'own' (the item's line), 'other' (another
     line) or '' (it cannot be told)."""
+    if a.others and x.line_key in a.others:
+        return "other"                  # (a refusal on a remittance of its own shows one line: the claim as sent says it is the second lesion's)
     gm = gm or _groups(a)
     k = _group_of(a, x, gm)
     if k is None:
@@ -1033,6 +1040,7 @@ def _line_items(items: Iterable[Mapping], arch: Archive, *, zero_paid: bool | No
         ev = _ev(f) if ev and (isinstance(ev, dict) or '"second_share"' in ev or '"token_dose_lines"' in ev) else {}
         share = ev.get("second_share")
         a.beside = frozenset(share.get("other_lines") or ()) if isinstance(share, dict) else frozenset(ev.get("token_dose_lines") or ()) or None
+        a.others = twin_lines.others(f) or None
         out.append((f, a))
     return out
 
@@ -1402,6 +1410,8 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
                 out.append(_reclass(R_PAID_BEFORE, f, "paid_before", "Already paid by this payer", hint, left,
                                     "work_now" if short else "done", proof, strength, **({"held_by": keep} if keep else {})))
             continue
+        if twin_lines.another_lines(f):
+            continue                    # (refused as the copy of its claim's other line: that payment is the other line's, and rule 3 counts the two)
         need = _units_billed(a, gm)
         # the item is the payer's own restatement of an earlier payment (a B13 piece)
         if own_piece:
@@ -2107,7 +2117,8 @@ def same_day_answers(conn: sqlite3.Connection, items: Iterable[Mapping], *, arch
        on the patient's deductible, coinsurance or copay with no denial reason: settled ('done', moved_to_patient).
     h) The practice voided the item's claim afterwards: the payer answered the void (frequency 8) of the item's own claim
        id, and nothing was answered on the bill since (_voided_after). The claim is withdrawn: nothing is left to work
-       ('done', voided; trace finding T-N5, whose answers to the void itself make no item)."""
+       ('done', voided; trace finding T-N5, whose answers to the void itself make no item). Not where EMA still charges the
+       service and nothing took the claim's place (remitwatch.cancelled): detection marks that one (_voided_denials)."""
     items = list(items)
     arch = archive or load_archive(conn, items, standing=standing)
     cancelled = arch.cancelled()
@@ -2118,7 +2129,7 @@ def same_day_answers(conn: sqlite3.Connection, items: Iterable[Mapping], *, arch
     out = []
     for f, a in _line_items(items, arch):
         void = _voided_after(a, arch)
-        if void is not None:
+        if void is not None and not cancelled_claims.unreplaced(conn, {a.line_key: (a.bill, a.billed_code, a.dos, component_of(a.mods), void.paid_on)}):
             who = void.payer_name or a.payer_name or "The payer"
             proof = [_void_proof(void), _proof(a, _kind(a), False)]
             hint = (f"The practice voided this claim: {who} answered its void of the claim (frequency 8) on {void.paid_on}, and nothing "
@@ -2737,7 +2748,9 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     the line among the code's lines that day) on several remittances fold into the payer's newest answer, whatever reason
     each gives: the newest answer is the one to work, and the older listings are listed in its evidence. A denial of a
     copy (its only reasons CO-18 or B13: a duplicate claim, or paid before) is never the answer to work while the payer's
-    own answer of the line is listed: it folds into the newest listing of that answer, earlier or later. A denial saying
+    own answer of the line is listed: it folds into the newest listing of that answer, earlier or later. (A second lesion refused as the
+    first one's copy, twin_lines, is an answer like any other: 1 Jan 2027, its item had gone into the payer's older "bill the other insurer",
+    settled since by the payment of the first lesion.) A denial saying
     the service is not this payer's to pay (CARC 109: send it to the correct payer or contractor) folds into the newest
     listing of the same line by a payer that answered it since. The lines of the newest remittance stay as they are (each
     is a unit of that answer). Nothing is hidden: the newest denial stays. A listing a person has worked (worked_ids: a
@@ -2762,7 +2775,8 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
     heads: dict[tuple, tuple[list, str]] = {}
     again: dict[int, tuple] = {}            # id(item) of a delivery again -> the first delivery it folds into
     for k, v in groups.items():
-        pool = [p for p in v if not _copy_denial(p[1])] or v
+        # (a line refused as the copy of another line of its own claim, a second lesion, is refused for that alone: no other answer stands behind it)
+        pool = [p for p in v if not _copy_denial(p[1]) or twin_lines.of(p[0])] or v
         newest = max((a.paid_on or "") for _f, a in pool)
         first: dict[tuple, tuple] = {}
         for p in sorted((p for p in pool if (p[1].paid_on or "") == newest),
@@ -2843,30 +2857,11 @@ def fold_repeat_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, a
 
 
 # ------------------------------------------------------------------------------- 8. PR-group denials and CO-147
-# reason -> (signal, severity, actionable, who should pay, what to fix). The patient-group reasons follow the owner's decision 2
-# of 2026-11-26: the payer put the service on the patient, so the patient is billed (Medicare's and Medicaid's alike: the
-# payer itself assigned the amount to the patient), and the fix names what else can still be done
-PR_REASONS: dict[str, tuple] = {
-    "288": ("DENIED_REFERRAL", "high", "correct_and_resubmit", "the patient, as the payer set it (no referral on file)",
-            "Bill the patient; or get a referral from the patient's primary care office (a retroactive one if the plan allows it) "
-            "and send a corrected claim with the referral number."),
-    "27": ("DENIED_COVERAGE_DATES", "high", "review", "the patient, as the payer set it (the coverage had ended)",
-           "Bill the patient, and ask for their current insurance: a plan that covered that day pays more than the patient does, "
-           "and the claim then goes to it within its filing window."),
-    "26": ("DENIED_COVERAGE_DATES", "high", "review", "the patient, as the payer set it (the coverage had not started)",
-           "Bill the patient, and ask for their current insurance: a plan that covered that day pays more than the patient does, "
-           "and the claim then goes to it within its filing window."),
-    "200": ("DENIED_COVERAGE_DATES", "high", "review", "the patient, as the payer set it (the coverage had lapsed)",
-            "Bill the patient, and ask for their current insurance: a plan that covered that day pays more than the patient does, "
-            "and the claim then goes to it within its filing window."),
-    "49": ("DENIED_PLAN_EXCLUSION", "low", "review", "the patient, as the payer set it (a routine service)",
-           "Bill the patient; if the visit treated a problem rather than a routine check, correct the diagnosis and send a corrected claim."),
-    "204": ("DENIED_PLAN_EXCLUSION", "low", "review", "the patient, as the payer set it (not covered by the plan)",
-            "Bill the patient; send a corrected claim only if a covered code or diagnosis applies."),
-    "147": ("DENIED_CONTRACT_RATE", "high", "review", "the payer, at the contracted rate, once the clinician is loaded on the agreement",
-            "Ask the payer to link the clinician to the practice's agreement (credentialing), then to reprocess the claim."),
-}
-PR_GROUP_CODES = frozenset({"288", "27", "26", "200", "49", "204"})
+# The patient-group reasons follow the owner's decision 2 of 2026-11-26: the payer put the service on the patient, so the patient is billed
+# (Medicare's and Medicaid's alike: the payer itself assigned the amount to the patient), and the fix names what else can still be done. What each
+# reason says, and which ones are no refusal or a fault of the claim, is remitwatch/on_patient.py's. CO-147 is no patient-group reason:
+CO_147 = ("DENIED_CONTRACT_RATE", "high", "the payer, at the contracted rate, once the clinician is loaded on the agreement",
+          "Ask the payer to link the clinician to the practice's agreement (credentialing), then to reprocess the claim.")
 
 
 def _pr_words(reason: str, kind: str | None) -> tuple[str, str]:
@@ -2874,8 +2869,8 @@ def _pr_words(reason: str, kind: str | None) -> tuple[str, str]:
     2, its follow-up, as the states, the drawer and the flags read it: the plan's payment is payment in full, and the
     referral is the practice's to fix): its referral answer names the plan, once the member's assigned primary care office's
     referral is on the claim, and never offers a bill (the judge's reads of 11 Dec 2026)."""
-    signal, _sev, _act_, who, fix = PR_REASONS[reason]
-    if kind == "medicaid" and reason == "288":
+    _signal, _sev, who, fix = CO_147 if reason == "147" else (None, None, on_patient.of(reason).who, on_patient.of(reason).fix)
+    if kind == "medicaid" and reason in on_patient.REFERRALS:
         who = "the plan, once a referral is on the claim (a Medicaid member is never billed for it)"
         fix = ("Get a referral from the member's assigned primary care office (a retroactive one if needed) and send a corrected "
                "claim with the referral number. Do not bill the member: a Medicaid plan's payment is payment in full.")
@@ -2898,18 +2893,22 @@ def patient_share_of(a: Ans, svc: Sequence[Ans]) -> tuple[int, int]:
     return share, paid
 
 
-COVERAGE_CODES = frozenset({"27", "26", "200"})        # coverage dates: the fix is to bill the plan that covered the day
+COVERAGE_CODES = on_patient.NOT_ITS_MEMBER        # no cover with this plan that day: the fix is to bill the plan that covered it
 
 
 def _pr_candidates(conn: sqlite3.Connection, listed: set) -> dict[str, tuple[str, str, int]]:
-    """{line_key: (group, reason, amount)} of the lines a payer answered with a patient-group reason that is not a cost
-    share (PR-288, PR-27, PR-26, PR-200, PR-49, PR-204) or with CO-147, that no item lists: one pass over the adjustments."""
+    """{line_key: (group, reason, amount)} of the lines a payer answered with a patient-group refusal (on_patient.kind: never the patient's own part
+    of a price, nor a fault of the claim, which detection lists as the same reason under CO) or with CO-147, that no item lists: one pass over
+    the adjustments."""
+    from .states import PATIENT_ASKS
+    none = sorted(on_patient.SHARES | on_patient.CLAIMS | PATIENT_ASKS)
     cand: dict[str, tuple[str, str, int]] = {}
     for lk, grp, reason, amt in conn.execute(
-            """SELECT a.line_key, a.group_code, a.reason_code, a.amount_cents FROM adjustments a
-               WHERE a.reason_code IN ('288','27','26','200','49','204','147') AND a.amount_cents > 0 AND a.line_key IS NOT NULL"""):
-        g, r = (grp or "").upper(), (reason or "").upper()
-        if lk in listed or (r in PR_GROUP_CODES and g != "PR"):
+            f"""SELECT a.line_key, a.group_code, a.reason_code, a.amount_cents FROM adjustments a
+                WHERE a.amount_cents > 0 AND a.line_key IS NOT NULL
+                  AND (a.reason_code = '147' OR a.group_code = 'PR' AND a.reason_code NOT IN ({','.join('?' * len(none))}))""", none):
+        g, r = (grp or "").upper(), (reason or "").strip().upper()
+        if lk in listed or not r:
             continue
         if lk not in cand or amt > cand[lk][2]:
             cand[lk] = (g, r, amt or 0)
@@ -2928,12 +2927,12 @@ def _rate_units(a: Ans) -> float:
 def _rate_for(rate: Callable | None, a: Ans, year: str, reason: str) -> tuple[int | None, str | None, float]:
     """(cents per unit, basis, units) to size a raised line: the Detector's own reading of the line where the rate carries
     one (rate.by_line: the line's payer group, provider tier, place of service, year, rank and units), else
-    rate(payer group, code, year) per unit for the units the line billed. Only a patient-group denial (PR_GROUP_CODES) is
+    rate(payer group, code, year) per unit for the units the line billed. Only a patient-group denial is
     read as the gate's `own_only` copy; a CO-147 line, often a paid line priced without the contract, is read as detection
     reads it (the merge review of 14 Dec 2026, L1)."""
     by_line = getattr(rate, "by_line", None) if rate else None
     if by_line is not None:
-        got = by_line(a.claim_key, a.line_key, a.code, own_only=reason in PR_GROUP_CODES)
+        got = by_line(a.claim_key, a.line_key, a.code, own_only=reason != "147")
         if got is not None:
             return got
     got = rate(a.group, a.code, year) if rate else None
@@ -2951,11 +2950,10 @@ def _raised_fid(signal: str, line_key: str) -> str:
 def pr_group_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: Archive | None = None,
                      standing: Mapping[str, int] | None = None, rate: Callable[..., Any] | None = None,
                      worked: set[str] | None = None, candidates: Mapping[str, tuple] | None = None) -> list[dict]:
-    """Lines whose payer answered with a patient-group reason that is not the patient's deductible, coinsurance or copay
-    (PR-288 referral absent, PR-27 coverage ended, PR-26 before coverage, PR-200 lapse, PR-49 routine service, PR-204 not
-    covered by the plan), or with CO-147 (the clinician's contracted rate is not on file), that no item lists. detect.py
+    """Lines whose payer answered with a patient-group refusal (on_patient.kind: not the patient's own part of a price, nor a fault of the claim), or
+    with CO-147 (the clinician's contracted rate is not on file), that no item lists. detect.py
     reads every PR amount as the patient's share, so such a line raises nothing (C14, C50). One raise_item per line: the
-    payer answered as primary, paid nothing (CO-147: or less than it allows), no item lists the line, the payer has not
+    payer answered as primary and no other insurer before it (_followed), paid nothing (CO-147: or less than it allows), no item lists the line, the payer has not
     reversed or answered the line again, no payer has paid the service since, and the payments that stand do not already
     pay every unit billed (another payer paid it as primary: the patient's share is rule 2's question). A coverage-date
     answer (PR-27, PR-26, PR-200) raises nothing once another payer has answered the service as primary since: the plan
@@ -2987,6 +2985,60 @@ def pr_group_denials(conn: sqlite3.Connection, items: Iterable[Mapping], *, arch
             arch.release()
 
 
+def _followed(a: Ans, svc: Sequence[Ans], cancelled: Container[str]) -> bool:
+    """Whether another insurer had answered the same service before this one, as the insurer that pays first, and its answer stands: that answer is the
+    one that is worked, or the one that left the patient their part, and this insurer only followed it, whatever claim status it printed (a supplement after
+    Medicare). What Medicare put on the practice is never the patient's by the supplement's word (1 Jan 2027). An earlier insurer that said the claim is
+    not its own (its cover had ended, another plan pays first) is no first insurer."""
+    kind = _claim_kind(a) or payer_group_kind(a.payer_name, None)[1]
+    for x in svc:
+        if x.line_key == a.line_key or x.line_key in cancelled or x.status not in PRIMARY_STATUSES or _void(x) or _same_payer_loose(x, a):
+            continue
+        if (x.paid or 0) > 0 and x.standing <= 0:
+            continue                        # its payment went back: nothing of that answer stands
+        if not (_before(x, a) or (x.paid_on or "") == (a.paid_on or "") and (kind in ("supplement", "medicaid") or _after_other_payer(a))):
+            continue
+        if not {r for _g, r, c in x.adj or [] if c} & WRONG_PAYER_CARCS and not set(x.rem or []) & WRONG_PAYER_RARCS:
+            return True
+    return False
+
+
+def _changed_its_mind(a: Ans, svc: Sequence[Ans], cancelled: Container[str]) -> bool:
+    """Whether this answer, given as the second payer, is from the insurer that had answered the service as the one that pays first and took that answer back
+    (reversed, or its payment gone), with nobody else before it. It is one plan that has changed its mind, and its refusal is what stands."""
+    firsts = [x for x in svc if x.line_key != a.line_key and x.status in PRIMARY_STATUSES and not _void(x)]
+    return a.status in SECONDARY_STATUSES and bool(firsts) and all(
+        _same_payer_loose(x, a) and not _after(x, a) and (x.line_key in cancelled or (x.paid or 0) > 0 and x.standing <= 0) for x in firsts)
+
+
+def _claim_units(a: Ans) -> float:
+    """The units this answer's own claim bills for the code and date, each billed line once: the claim as the payer answered it here (with the claims it
+    says it split it into, MA15), without the lines of its other answers to the same claim, a copy it refused on the same remittance included (a payer may
+    number the line anew each time it answers)."""
+    halves = a.claim.halves if "MA15" in (a.claim.rem or []) else ()
+    rows = [x for cl in [a.claim, *halves] for x in cl.lines if x.billed_code == a.billed_code and x.dos == a.dos and ((x.charge or 0) > 0 or x is a)]
+    return sum(max(x.billed_units for x in v) for v in _billed_groups(rows).values()) or a.billed_units
+
+
+def _less_the_other_lines(a: Ans, svc: Sequence[Ans], billed: float) -> list[Ans]:
+    """The answers of a service that can be about this line, where the claim bills the code on other lines too (`billed`: the units of them all): each
+    payer's payments pay those other lines first, oldest first, and only what it paid beyond them can be this line's. The first lesion's payment, or a
+    second payer's share of it, never answers the second one, which the payer put on the patient (1 Jan 2027)."""
+    others = billed - a.billed_units
+    if others <= 0:
+        return list(svc)
+    left: dict[tuple, float] = {}
+    out = []
+    for x in sorted(svc, key=lambda x: (x.paid_on or "", x.line_key or "")):
+        if x.line_key != a.line_key and x.standing > 0:
+            who = (x.group if x.group and x.group not in MANY_PAYER_GROUPS else _name_key(x.payer_name) or x.payer, x.second_plan)
+            if left.setdefault(who, others) > 0:
+                left[who] -= x.unit_count
+                continue
+        out.append(x)
+    return out
+
+
 def _pr_actions(conn: sqlite3.Connection, items: list, arch: Archive, cand: Mapping[str, tuple], rate: Callable | None,
                 worked: set[str] | None) -> list[dict]:
     cancelled = arch.cancelled()
@@ -2998,33 +3050,43 @@ def _pr_actions(conn: sqlite3.Connection, items: list, arch: Archive, cand: Mapp
             by_service[(x.bill, x.billed_code, x.dos)].append((f, x))
     if worked is None:
         worked = worked_ids(conn, [f["finding_id"] for v in by_service.values() for f, _x in v])
-    out = []
+    out, billed_837 = [], {}
     for lk in sorted(cand):
         a = arch.lines.get(lk)
         g, reason, amt = cand[lk]
-        if a is None or not a.dos or a.status not in PRIMARY_STATUSES or a.code in NO_CODE or (a.charge or 0) <= 100:
+        if a is None or not a.dos or a.code in NO_CODE or (a.charge or 0) <= 100 or lk in cancelled:
             continue
-        if lk in cancelled:
+        put = reason != "147"               # a refusal put on the patient; CO-147 is the payer's own
+        if a.status not in PRIMARY_STATUSES and not (put and _changed_its_mind(a, arch.answers_of(a), cancelled)):
             continue
-        if reason in PR_GROUP_CODES and (a.paid or 0) > 0:
-            continue
+        if put and ((a.paid or 0) > 0 or a.asks_only()):
+            continue                        # (an answer that only asks for something put nothing on anybody: detection lists it)
         if reason == "147" and (a.paid or 0) > 0 and not (a.allowed or 0):
             continue
         svc = arch.answers_of(a)
-        if any(x.line_key != lk and x.standing > 0 and _after(x, a) for x in svc):
+        mine = _less_the_other_lines(a, svc, max(_claim_units(a), claim_file_units(conn, a.bill, a.billed_code, a.dos, component_of(a.mods), cache=billed_837)))
+        if any(x.line_key != lk and x.standing > 0 and _after(x, a) for x in mine):
             continue                        # paid since, by this payer or another
-        pays = [x for x in svc if x.line_key != lk and x.standing > 0 and x.status in PAYMENT_STATUSES]
-        if pays and _units_paid(pays) >= _units_billed(a):
-            continue                        # every unit paid already (another payer as primary, or a repeat submission)
-        if any(x.line_key != lk and _same_payer(x, a) and _after(x, a) and x.status != REVERSAL_STATUS for x in svc):
+        pays = [x for x in mine if x.line_key != lk and x.standing > 0 and x.status in PAYMENT_STATUSES]
+        if pays and _units_paid(pays) >= a.billed_units:
+            # every unit paid already (another payer as primary, or a repeat submission): an item made of it before that was known leaves by this name
+            out.append(_act("leave_out", R_PR, {"finding_id": _raised_fid(on_patient.of(reason).signal if put else CO_147[0], lk)}, "proven", [], counter="pr_paid_already"))
+            continue
+        if any(x.line_key != lk and _same_payer(x, a) and _after(x, a) and x.status != REVERSAL_STATUS for x in mine):
             continue                        # the payer answered again: its newest answer counts
+        if put and _followed(a, svc, cancelled):
+            # another insurer answered it first: that answer is the one to work (an item made of this one before that was known leaves by this name)
+            out.append(_act("leave_out", R_PR, {"finding_id": _raised_fid(on_patient.of(reason).signal, lk)}, "proven", [], counter="pr_followed_another"))
+            continue
         if reason in COVERAGE_CODES and any(x.line_key != lk and _after(x, a) and x.status not in SECONDARY_STATUSES
                                             and x.status != REVERSAL_STATUS and not _void(x) and not _same_payer_loose(x, a)
                                             for x in svc):
             continue                        # another plan answered the service as primary since: that plan was billed
         kind = _claim_kind(a) or payer_group_kind(a.payer_name, None)[1]
-        signal, severity, actionable, _who, _fix = PR_REASONS[reason]
-        who, fix = _pr_words(reason, kind)
+        said = on_patient.of(reason)
+        signal, severity = (said.signal, said.severity) if put else CO_147[:2]
+        actionable = "correct_and_resubmit" if reason == "288" else "review"
+        who, fix = _pr_words(reason, "medicaid" if names_medicaid_plan(a.payer_name) else kind)        # (a company's Medicaid plan under its brand too)
         year = (a.dos or "")[:4]
         per, usual_basis, units = _rate_for(rate, a, year, reason)
         usual = int(round(min(per * units, a.charge))) if per else None
@@ -3048,14 +3110,13 @@ def _pr_actions(conn: sqlite3.Connection, items: list, arch: Archive, cand: Mapp
             # the owner's decision 2 (2026-11-26): the payer put the service on the patient, so the item is worth what the
             # patient owes as the payer set it (patient_share_of); the payer's usual rate stays in the evidence for the
             # other ways out (a retroactive referral, the plan that covered the day)
-            share, _paid_by = patient_share_of(a, svc)
-            if share <= 0:
-                continue                    # the payers paid the whole charge: the patient owes nothing
+            share, _paid_by = patient_share_of(a, mine)
+            if share <= ROUNDING_CENTS:
+                continue                    # the payers paid the whole charge, or all but a rounding: the patient owes nothing
             expected = shortfall = share
             if priced and (getattr(rate, "few_sized", None) or (lambda _lk: False))(lk):
                 usual = None        # the plan priced this very line: that comes before the middle of its few other payments
-        label = {"288": "referral absent", "27": "coverage had ended", "26": "coverage had not started", "200": "coverage had lapsed",
-                 "49": "routine service not covered", "204": "not covered by the plan", "147": "clinician not on the payer's contract"}[reason]
+        label = said.label if put else "clinician not on the payer's contract"
         rarc = ",".join(a.rem) if a.rem else None
         # the open listings of the same billed line from the payer's earlier answers: one service, one listing
         gm = _groups(a)
@@ -3082,7 +3143,7 @@ def _pr_actions(conn: sqlite3.Connection, items: list, arch: Archive, cand: Mapp
                         usual_basis or "no baseline for this code"),
               "carc_group": g, "who_should_pay": who, "what_to_fix": fix,
               "archive_rule": {"rule": R_PR, "action": "raise_item", "strength": "proven"}}
-        if reason in PR_GROUP_CODES:
+        if put:
             pr = [[f"{gg}-{rr}", c] for gg, rr, c in (a.adj or []) if gg == "PR" and c]
             ev["basis"] = (f"what the payer put on the patient on its 835 ({', '.join(f'{k} {_usd(c)}' for k, c in pr)}), at most the "
                            "charge less what any payer paid")
@@ -3697,6 +3758,7 @@ def evaluate(conn: sqlite3.Connection, items: Iterable[Mapping], *, standing: Ma
         if cur is not None and cur["action"] == "reclassify" and cur.get("shortfall_cents") is not None and cur.get("strength") == "proven":
             a = dict(a, shortfall_cents=cur["shortfall_cents"])        # the reclassification's size stands
         actions.append(a)
+    actions += [a for a in by_rule.get(R_PR, []) if a["action"] == "leave_out"]
     raised = [a for a in by_rule.get(R_PR, []) if a["action"] == "raise_item"]
     actions += raised
     if R_HIDE in wanted:
@@ -3879,6 +3941,7 @@ def apply_actions(det, actions: Iterable[Mapping]) -> dict:
                         the payer only reprocessed the same claim number, the carrier takes the earliest dispute deadline
                         (counted from the payer's first decision, C26)
       raise_item        Detector._emit on the line, then the hint and the rule's evidence
+      leave_out         an answer that makes no item (another insurer had answered before it): an item made of it once leaves by that name
       expected_cents    expected_cents and shortfall_cents, with evidence['expected_basis']
       hide_match        nothing here: hides apply after save (actions.apply_hide_rules)
     Returns counts by action."""
@@ -3928,6 +3991,8 @@ def apply_actions(det, actions: Iterable[Mapping]) -> dict:
                 # the item, while recovered_cents stays a closure's amount (the save clears it on an item still open)
                 _merge_evidence(f, "second_role", act["second_role"])
             n[kind] += 1
+        elif kind == "leave_out" and f is None and hasattr(det, "_retire"):
+            det._retire(fid, act["counter"])
         elif kind == "fold_into" and f is not None:
             into = det.findings.get(act["into"])
             if into is None:

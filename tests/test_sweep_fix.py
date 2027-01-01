@@ -22,6 +22,7 @@ import pytest
 
 from remitwatch import codes, states
 from tests import ema_fixtures as F
+from tests.limits import every_limit_confirmed
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
 from tests.test_states import (P, SVC, S, _env, charge, event, item, later, ledger, line_key, ln, load, pay,  # noqa: F401
                                remit)
@@ -246,10 +247,11 @@ def test_p1_a_a_new_send_of_the_bill_or_a_persons_to_do_brings_it_back(store, le
     assert y["work_state"] == "waiting" and y["follow_up_on"] > b(420), (y["rule"], y["state_basis"])
 
 
-def test_p1_b_a_resend_the_payer_answered_before_its_denial_is_no_corrected_claim_at_the_payer(store, ledger, tmp_path):
+def test_p1_b_a_resend_the_payer_answered_before_its_denial_is_no_corrected_claim_at_the_payer(store, ledger, tmp_path, monkeypatch):
     """The sweep's fourth: the claim was sent on day 1 and again on day 43; the payer answered OA-18 on day 48 and CO-97 on day 55
     (the item). EMA's action, first on the report of day 395, says a corrected claim; no 837 went after day 55, and every
     window closed (the payer's 180 days): lost to the deadline, never a follow-up of a claim that never went."""
+    every_limit_confirmed(monkeypatch)
     send(store, day=b(1), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
     send(store, day=b(43), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
     remit(store, trace=F.check_no(1), paid_on=b(48), payer=TESTCARE, claims=[
@@ -272,11 +274,12 @@ def test_p1_b_a_resend_the_payer_answered_before_its_denial_is_no_corrected_clai
     assert any("none after the answer of" in r["text"] for r in rows_of(x, "837")), x["evidence"]
 
 
-def test_p1_b_a_resend_the_payer_rejected_before_answering_an_earlier_claim_is_answered(store, ledger, tmp_path):
+def test_p1_b_a_resend_the_payer_rejected_before_answering_an_earlier_claim_is_answered(store, ledger, tmp_path, monkeypatch):
     """The mend's own measurement (Dec 3, 2026): the denial of day 55 answers a claim Medicare's 835 says it received on day
     30, before the resend of day 43 went; the resend was answered on day 48 (OA-18, a claim received on day 44). The resend
     is a claim the payer answered before the denial came, never one still at the payer: with every window closed the item
     is lost, the resend's answer as proof (P1 case b, as the sweep's spec has it)."""
+    every_limit_confirmed(monkeypatch)
     send(store, day=b(1), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
     send(store, day=b(43), payer=TESTCARE, payer_id="TC001", code="99212", svc=S1)
     remit(store, trace=F.check_no(1), paid_on=b(48), payer=TESTCARE, claims=[
@@ -324,10 +327,11 @@ def test_p1_d_an_837_feed_that_ends_before_the_last_window_proves_nothing(store,
     assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (x["rule"], x["state_basis"])
 
 
-def test_p1_e_a_leap_day_service_and_a_year_end_window(store, ledger, tmp_path):
+def test_p1_e_a_leap_day_service_and_a_year_end_window(store, ledger, tmp_path, monkeypatch):
     """Edge dates: a service on Feb 29, 2024, answered CO-16 on Mar 28; the item's last window closes on Dec 31, 2024 (its
     own deadline); EMA's corrected-claim action first shows on the report of Dec 30 and the run is on Jan 2, 2025. Lost on
     Dec 31, never a day early: on Dec 31 the window is still open and the item is not lost."""
+    every_limit_confirmed(monkeypatch)
     base = dt.date(2024, 2, 29)
     svc = base.isoformat()
     send(store, day="2024-03-20", payer=TESTCARE, payer_id="TC001", code="17000", svc=svc)

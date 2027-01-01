@@ -97,8 +97,9 @@ META_NAME_RULES = "ema:name_rules"          # the payer-name rules the stored pa
 META_MAP_RULE = "ema:map_rule"              # the map rule the stored link map was made by (MAP_RULE)
 # the claim-link map's own rule (_map): a store mapped by another one maps its links with no bill or a conflict again at
 # the next refresh, without waiting for a new report. 2: one visit's bills (one patient, one date of service) are no
-# conflict; 3: such a link goes to the bill the payer denied, whatever order EMA posted the answers in
-MAP_RULE = "3"
+# conflict; 3: such a link goes to the bill the payer denied, whatever order EMA posted the answers in; 4: a claim with no
+# number that is charged at the surgery center's own prices is the center's (_center_priced)
+MAP_RULE = "4"
 
 # the work database refresh() attaches to the store connection (and the ledger's alias there)
 _W = "emaw"
@@ -1346,8 +1347,12 @@ class _Work:
     def __enter__(self) -> "_Work":
         c = self.conn
         c.commit()
-        self.temp_store = c.execute("PRAGMA temp_store").fetchone()[0]
-        c.execute("PRAGMA temp_store=MEMORY" if runtime.serverless() else "PRAGMA temp_store=FILE")
+        # Changing this setting deletes every temporary table the connection holds. Detection, which maps EMA's claims anew in the middle of a run, holds one: the
+        # worklist as it was before, without which no item can be seen to vanish (until 1 Jan 2027 that check was skipped in such a run). The setting stays then
+        want, have = (2, "MEMORY") if runtime.serverless() else (1, "FILE"), c.execute("PRAGMA temp_store").fetchone()[0]
+        if have != want[0] and not c.execute("SELECT 1 FROM sqlite_temp_master LIMIT 1").fetchone():
+            c.execute(f"PRAGMA temp_store={want[1]}")
+            self.temp_store = have
         c.execute(f"ATTACH DATABASE ? AS {_W}", (self.path,))
         c.execute(f"PRAGMA {_W}.journal_mode=OFF")
         c.execute(f"PRAGMA {_W}.synchronous=OFF")
@@ -1918,6 +1923,7 @@ def _map(conn: sqlite3.Connection, *, full: bool, boxes: Sequence[Box]) -> dict:
         x(f"""CREATE TABLE {W}.pb_need AS SELECT DISTINCT l.link AS link FROM {W}.pa_full l LEFT JOIN {W}.pb_old m ON m.link = l.link
               WHERE m.link IS NULL OR COALESCE(m.conflict, 0) = 1 OR m.bill IS NULL OR l.link IN (SELECT link FROM {W}.pb_ar)""")
     x(f"CREATE UNIQUE INDEX {W}.ix_pb_need ON pb_need(link)")
+    _sent_names(conn)
     # payment votes
     x(f"""CREATE TABLE {W}.pb_ck AS SELECT CAST(check_no AS TEXT) AS check_no, CAST(rw_ckey(check_no) AS TEXT) AS ckey FROM (
               SELECT DISTINCT check_no FROM {W}.pa_pay WHERE in_835 = 1 AND check_no <> '')""")
@@ -1944,12 +1950,14 @@ def _map(conn: sqlite3.Connection, *, full: bool, boxes: Sequence[Box]) -> dict:
     x(f"CREATE INDEX {W}.ix_pb_k835 ON pb_k835(ckey, svc, code)")
     cand = f"""SELECT y.link AS link, y.svc AS svc, y.cpt AS cpt, y.check_no AS check_no, y.posted AS posted, y.payer AS payer,
                k.bill AS bill, k.pcn AS pcn, (k.st = '4') AS dn,
-               (y.name_key IS NOT NULL AND (y.name_key = k.nk OR y.name_key = k.cnk)) AS sn, (y.ins_paid = k.paid) AS sa
+               (y.name_key IS NOT NULL AND (y.name_key = k.nk OR y.name_key = k.cnk
+                    OR EXISTS (SELECT 1 FROM {W}.pb_sent n WHERE n.bill = k.bill AND n.nk = y.name_key))) AS sn, (y.ins_paid = k.paid) AS sa
         FROM {W}.pa_pay y JOIN {W}.pb_ck ck ON ck.check_no = y.check_no
         JOIN {W}.pb_k835 k ON k.ckey = ck.ckey AND k.svc = y.svc AND k.code = y.cpt
         WHERE y.in_835 = 1 AND y.link IN (SELECT link FROM {W}.pb_need)
           AND y.link NOT IN (SELECT link FROM {W}.pb_ar WHERE fac = 1)"""
-    # each payment votes for the bill of the first narrowing (name and amount, name, amount, any) that leaves exactly one;
+    # each payment votes for the bill of the first narrowing (name and amount, name, amount, any) that leaves exactly one (the name on
+    # the remittance, as the payer corrected it, or on the claim the practice sent for that bill: _sent_names);
     # `named`: the vote chose its bill by the patient's name (the first two narrowings), with its date and posting;
     # `denied`: the 835 claim it chose is the payer's denial of that bill (claim status 4)
     x(f"""CREATE TABLE {W}.pb_votes AS
@@ -2036,8 +2044,10 @@ def _map(conn: sqlite3.Connection, *, full: bool, boxes: Sequence[Box]) -> dict:
 def _facility(conn: sqlite3.Connection, *, full: bool, now: str) -> int:
     """G2: a link is the ASC's facility claim when its A/R claim id has the F shape, or when it has a twin link (same
     patient, date and code) mapped without conflict to an 835 bill, none of its own insurance checks is an 835 trace, and
-    the same payer group paid both. A link whose A/R claim id is not a facility claim, or that is itself mapped to an 835
-    bill, is never marked. Facility links with no row in the map get one (no bill, method 'facility')."""
+    the same payer group paid both; or when it is charged at the center's own prices (_center_priced). A link whose A/R claim id
+    is not a facility claim, or that is itself mapped to an 835 bill, is never marked; nor is the twin of a service the practice bills
+    in two parts (pathology: split_codes), whose second claim is the other part, paid by the same payer. Facility links with no row in the map get
+    one (no bill, method 'facility')."""
     x = conn.execute
     W = _W
     if not _table_exists(conn, W, "pb_b835"):
@@ -2045,17 +2055,23 @@ def _facility(conn: sqlite3.Connection, *, full: bool, now: str) -> int:
           "WHERE patient_control_number IS NOT NULL")
         x(f"CREATE UNIQUE INDEX {W}.ix_pb_b835 ON pb_b835(bill)")
     x(f"DROP TABLE IF EXISTS {W}.pb_fac")
+    from .ema_checks import split_codes
+    x(f"DROP TABLE IF EXISTS {W}.pb_split")
+    x(f"CREATE TABLE {W}.pb_split (cpt TEXT PRIMARY KEY) WITHOUT ROWID")
+    conn.executemany(f"INSERT OR IGNORE INTO {W}.pb_split VALUES (?)", [(c,) for c in sorted(split_codes(conn))])
     x(f"""CREATE TABLE {W}.pb_fac AS SELECT CAST(link AS INTEGER) AS link FROM (SELECT link FROM {W}.pb_ar WHERE fac = 1
         UNION SELECT l.link FROM {W}.pa_full l
         JOIN {W}.pa_full t ON t.person = l.person AND t.svc = l.svc AND t.cpt = l.cpt AND t.link <> l.link
         JOIN {W}.pb_map m ON m.link = t.link AND COALESCE(m.conflict, 0) = 0 AND m.bill IN (SELECT bill FROM {W}.pb_b835)
-        WHERE l.person IS NOT NULL
+        WHERE l.person IS NOT NULL AND l.cpt NOT IN (SELECT cpt FROM {W}.pb_split)
           AND l.link NOT IN (SELECT link FROM {W}.pb_ar WHERE fac = 0)
           AND l.link NOT IN (SELECT link FROM {W}.pb_map WHERE COALESCE(conflict, 0) = 0 AND bill IN (SELECT bill FROM {W}.pb_b835))
           AND NOT EXISTS (SELECT 1 FROM {W}.pa_pay y WHERE y.link = l.link AND y.in_835 = 1)
           AND EXISTS (SELECT 1 FROM {W}.pa_pay pa JOIN {W}.pa_pay pb ON pb.link = t.link AND pb.payer_group = pa.payer_group
                       AND COALESCE(pb.ins_paid, 0) <> 0 WHERE pa.link = l.link AND COALESCE(pa.ins_paid, 0) <> 0))""")
     x(f"CREATE UNIQUE INDEX {W}.ix_pb_fac ON pb_fac(link)")
+    x(f"DROP TABLE IF EXISTS {W}.pb_split")
+    _center_priced(conn)
     if not full:            # a facility mark from the last full refresh stands (the twin's payments may be pruned since)
         x(f"INSERT INTO {W}.pb_fac SELECT link FROM {W}.pb_old WHERE facility = 1 AND link NOT IN (SELECT link FROM {W}.pb_fac)")
     x(f"UPDATE {W}.pb_map SET facility = 1 WHERE link IN (SELECT link FROM {W}.pb_fac)")
@@ -2064,10 +2080,67 @@ def _facility(conn: sqlite3.Connection, *, full: bool, now: str) -> int:
     return conn.execute(f"SELECT COUNT(*) FROM {W}.pb_map WHERE facility = 1").fetchone()[0]
 
 
+# a price is the center's own when this many of its known claims carry it and no clinician's claim ever did
+CENTER_PRICE_CLAIMS = 2
+
+
+def _center_priced(conn: sqlite3.Connection) -> None:
+    """Adds to pb_fac the links charged at the surgery center's own prices (the past-date reruns of 1 Jan 2027: the center bills a code
+    at its own price, and EMA gives most of its claims no number. Until one payer had paid both claims of a visit nothing told them apart,
+    and the center's payment hid the surgeon's own unanswered claim of the same code and day). A price (a code's charge for one unit)
+    is the center's when CENTER_PRICE_CLAIMS of its known claims carry it and no clinician's claim ever did, sent, answered or numbered in
+    EMA. A link is marked when one of its lines has such a price and none has a price that only clinicians' claims carry; never one
+    with a clinician's claim id, a bill of its own, or a payment on a remittance that came here."""
+    x, W = conn.execute, _W
+    _drop(conn, "pb_cany", "pb_clink", "pb_want", "pb_dprice")
+    each = "CAST(ROUND({0} * 1.0 / CASE WHEN COALESCE({1}, 0) > 0 THEN {1} ELSE 1 END) AS INTEGER)".format
+    price = each("l.charges", "l.units")
+    x(f"""CREATE TABLE {W}.pb_cany AS SELECT CAST(l.cpt AS TEXT) AS cpt, {price} AS price, COUNT(DISTINCT l.link) AS n FROM {W}.pa_full l
+          WHERE l.link IN (SELECT link FROM {W}.pb_fac) AND COALESCE(l.charges, 0) > 0 AND l.cpt IS NOT NULL GROUP BY 1, 2""")
+    x(f"CREATE UNIQUE INDEX {W}.ix_pb_cany ON pb_cany(cpt, price)")
+    numbered = (f"(SELECT link FROM {W}.pb_ar WHERE fac = 0 UNION SELECT link FROM {W}.pb_map WHERE COALESCE(conflict, 0) = 0 "
+                f"AND bill IN (SELECT bill FROM {W}.pb_b835))")
+    x(f"""CREATE TABLE {W}.pb_clink AS SELECT DISTINCT CAST(l.link AS INTEGER) AS link FROM {W}.pa_full l
+          JOIN {W}.pb_cany c ON c.cpt = l.cpt AND c.price = {price} AND c.n >= ?
+          WHERE COALESCE(l.charges, 0) > 0 AND l.link NOT IN (SELECT link FROM {W}.pb_fac) AND l.link NOT IN {numbered}
+            AND NOT EXISTS (SELECT 1 FROM {W}.pa_pay y WHERE y.link = l.link AND y.in_835 = 1)""", (CENTER_PRICE_CLAIMS,))
+    if not x(f"SELECT 1 FROM {W}.pb_clink LIMIT 1").fetchone():
+        return
+    # the prices on those links, and which of them a clinician's claim ever carried
+    x(f"""CREATE TABLE {W}.pb_want AS SELECT DISTINCT CAST(l.cpt AS TEXT) AS cpt, {price} AS price FROM {W}.pa_full l
+          WHERE l.link IN (SELECT link FROM {W}.pb_clink) AND COALESCE(l.charges, 0) > 0 AND l.cpt IS NOT NULL""")
+    x(f"CREATE UNIQUE INDEX {W}.ix_pb_want ON pb_want(cpt, price)")
+    x(f"CREATE TABLE {W}.pb_dprice (cpt TEXT, price INTEGER, PRIMARY KEY (cpt, price)) WITHOUT ROWID")
+    for table, units in (("lines_837", "units"), ("lines", "original_units"), ("lines", "paid_units")):
+        if _table_exists(conn, "main", table) and {"procedure_code", "charge_cents", "patient_control_number", units} <= set(_columns(conn, "main", table)):
+            x(f"""INSERT OR IGNORE INTO {W}.pb_dprice SELECT w.cpt, w.price FROM main.{table} d JOIN {W}.pb_want w ON w.cpt = d.procedure_code
+                  AND w.price IN (d.charge_cents, {each('d.charge_cents', f'd.{units}')}) WHERE rw_is_facility(d.patient_control_number) = 0""")
+    x(f"""INSERT OR IGNORE INTO {W}.pb_dprice SELECT w.cpt, w.price FROM {W}.pa_full l JOIN {W}.pb_want w ON w.cpt = l.cpt AND w.price = {price}
+          WHERE COALESCE(l.charges, 0) > 0 AND l.link IN {numbered}""")
+    x(f"""INSERT OR IGNORE INTO {W}.pb_fac SELECT CAST(l.link AS INTEGER) FROM {W}.pa_full l JOIN {W}.pb_clink k ON k.link = l.link
+          LEFT JOIN {W}.pb_cany c ON c.cpt = l.cpt AND c.price = {price} LEFT JOIN {W}.pb_dprice d ON d.cpt = l.cpt AND d.price = {price}
+          WHERE COALESCE(l.charges, 0) > 0 GROUP BY l.link
+          HAVING MAX(COALESCE(c.n, 0) >= ? AND d.cpt IS NULL) = 1 AND MAX(c.cpt IS NULL AND d.cpt IS NOT NULL) = 0""", (CENTER_PRICE_CLAIMS,))
+    _drop(conn, "pb_cany", "pb_clink", "pb_want", "pb_dprice")
+
+
+def _sent_names(conn: sqlite3.Connection) -> None:
+    """pb_sent: the patient's name on the claims the practice sent for each bill, keyed as EMA's are. An insurer may spell it another way
+    (a married name, a second surname, a short first name). Where several patients of its check had the same visit, such a visit was tied to
+    nothing, and the site saw nothing of what EMA shows of it: shares the second insurer had paid stood on the list (1 Jan 2027)."""
+    W = _W
+    _drop(conn, "pb_sent")
+    conn.execute(f"CREATE TABLE {W}.pb_sent (bill TEXT, nk INTEGER, PRIMARY KEY (bill, nk)) WITHOUT ROWID")
+    if _table_exists(conn, "main", "claims_837") and {"patient_last", "patient_first"} <= set(_columns(conn, "main", "claims_837")):
+        conn.execute(f"""INSERT OR IGNORE INTO {W}.pb_sent SELECT b, k FROM (
+                             SELECT rw_bill(patient_control_number) AS b, rw_name_key(patient_last, patient_first) AS k FROM main.claims_837)
+                         WHERE b IS NOT NULL AND k IS NOT NULL""")
+
+
 def _patient_day(conn: sqlite3.Connection, boxes: Sequence[Box], now: str) -> dict:
     """patient_day (spec 7.2.1.4 with E7): an 835 bill inside the ledger's coverage that has no link yet takes the link
     whose lines share the most (name key, date, code) with it, with the fewest extra codes, when exactly one link is on
-    top. Every matched code's charge must equal the 835 line's billed charge within 2%; links already in the map, and
+    top (the name on the remittance, as the payer corrected it, or on the claim the practice sent: _sent_names). Every matched code's charge must equal the 835 line's billed charge within 2%; links already in the map, and
     facility links, are never candidates; a link on top for two bills maps to neither. Ties stay unmapped, which keeps an
     ASC twin from taking the professional bill."""
     x = conn.execute
@@ -2103,7 +2176,11 @@ def _patient_day(conn: sqlite3.Connection, boxes: Sequence[Box], now: str) -> di
                   UNION ALL SELECT bill, ck, pcn, cnk, svc, code, charge FROM {W}.pd_l
                             WHERE cnk IS NOT NULL AND cnk <> COALESCE(nk, 0) AND code IS NOT NULL
                   UNION ALL SELECT bill, ck, pcn, cnk, svc, ocode, charge FROM {W}.pd_l
-                            WHERE cnk IS NOT NULL AND cnk <> COALESCE(nk, 0) AND ocode IS NOT NULL AND ocode <> COALESCE(code, ''))
+                            WHERE cnk IS NOT NULL AND cnk <> COALESCE(nk, 0) AND ocode IS NOT NULL AND ocode <> COALESCE(code, '')
+                  UNION ALL SELECT l.bill, l.ck, l.pcn, n.nk, l.svc, l.code, l.charge FROM {W}.pd_l l JOIN {W}.pb_sent n ON n.bill = l.bill
+                            WHERE n.nk <> COALESCE(l.nk, 0) AND n.nk <> COALESCE(l.cnk, 0) AND l.code IS NOT NULL
+                  UNION ALL SELECT l.bill, l.ck, l.pcn, n.nk, l.svc, l.ocode, l.charge FROM {W}.pd_l l JOIN {W}.pb_sent n ON n.bill = l.bill
+                            WHERE n.nk <> COALESCE(l.nk, 0) AND n.nk <> COALESCE(l.cnk, 0) AND l.ocode IS NOT NULL AND l.ocode <> COALESCE(l.code, ''))
               GROUP BY bill, ck, nk, svc, code)
           GROUP BY bill, nk, svc, code""")
     x(f"CREATE INDEX {W}.ix_pd_key ON pd_key(nk, svc, code)")
@@ -2134,7 +2211,7 @@ def _patient_day(conn: sqlite3.Connection, boxes: Sequence[Box], now: str) -> di
         SELECT w.link, w.bill, (SELECT MAX(k.pcn) FROM {W}.pd_key k WHERE k.bill = w.bill), 'patient_day', w.shared,
                (SELECT COUNT(DISTINCT k.svc || '|' || k.code) FROM {W}.pd_key k WHERE k.bill = w.bill), 0, ?, 0
         FROM {W}.pd_win w""", (now,)).rowcount
-    _drop(conn, "pd_bill", "pd_l", "pd_key", "pd_cl", "pd_lk", "pd_pair", "pd_win")
+    _drop(conn, "pd_bill", "pd_l", "pd_key", "pd_cl", "pd_lk", "pd_pair", "pd_win", "pb_sent")
     return {"bills": bills, "mapped": n, "ties": ties, "charge_mismatch": mismatch}
 
 

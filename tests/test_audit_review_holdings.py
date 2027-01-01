@@ -40,6 +40,7 @@ from tests.test_audit_holdings import (BILL, G2211_KEY, SHORT_BILL, SHORT_SVC, S
                                        _owner_rule, _rate_item, _short_held, _short_paid)
 from tests.test_audit_money_rules import (AFTER, OTHER, SVC2, _env, _paid_then_taken, _partial,  # noqa: E402,F401
                                           _second_payer_world, _written_off, audit, gaps, kind, usual)
+from tests.limits import confirm_filing  # noqa: E402
 from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
 
 TB_BILL, TB_SVC = "ZZ00T0601", "2026-03-02"
@@ -551,15 +552,19 @@ def test_a_stale_decision_on_a_short_payment_gives_way_only_to_an_item_about_the
 NEXT_LAST_DAY = "2026-11-18"        # Aetna's last day for a claim it gets second: 90 days from the date of service (SVC2)
 
 
-def _next_payers_line(c, category: str, lst: str) -> None:
+def _next_payers_line(c, category: str, lst: str, confirmed: bool) -> None:
     """Bill 961's $30 of the next payer, once and in `lst` alone on that payer's last day ('gap' with no item, or 'held' by
-    F-961), and the day after (AFTER) past its window at the same dollars, named by the same item or by none."""
+    F-961), and the day after (AFTER) past its window at the same dollars, named by the same item or by none. Where nobody has
+    `confirmed` that day it closes nothing: the day after, the line is where it was (usual_limit)."""
     key, fid = f"ZZ00T0961|{SVC2}|99213", "F-961" if lst == "held" else None
-    audit(c, NEXT_LAST_DAY)
-    got = {k: [x for x in v if x[0] == key] for k, v in _lines(c).items()}
-    assert got[lst] == [(key, category, 3000, fid)], got
-    assert sum(len(v) for v in got.values()) == 1, got
-    assert gaps(c, lst="past_window") == [], gaps(c, lst="past_window")
+    for today in (NEXT_LAST_DAY, *(() if confirmed else (AFTER,))):
+        audit(c, today)
+        got = {k: [x for x in v if x[0] == key] for k, v in _lines(c).items()}
+        assert got[lst] == [(key, category, 3000, fid)], (today, got)
+        assert sum(len(v) for v in got.values()) == 1, (today, got)
+        assert gaps(c, lst="past_window") == [], (today, gaps(c, lst="past_window"))
+    if not confirmed:
+        return
     audit(c, AFTER)
     past = [(x["key"], x["category"], x["cents"], x["deadline"], x["finding_id"]) for x in gaps(c, lst="past_window")]
     assert past == [(key, category, 3000, NEXT_LAST_DAY, fid)], past
@@ -571,18 +576,21 @@ def _next_payers_line(c, category: str, lst: str) -> None:
     (dict(signal="SECONDARY_NOT_BILLED", carc=None, payment_date="2026-09-01"), "held"),   # the second payer's own item
     (dict(signal="FORWARDED_TO_CARRIER", carc="B11", payment_date="2026-09-01"), "held"),  # the claim sent on to it
 ])
-def test_a_stale_decision_holds_a_second_payers_line_only_when_it_was_about_the_second_payer(kind, item, lst):
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_stale_decision_holds_a_second_payers_line_only_when_it_was_about_the_second_payer(kind, item, lst, confirmed, monkeypatch):
     """Bill 961's 99213: the primary paid $90 on Sep 1 and left $30 for the second payer on file, never billed. A person let
     go an item of the service that the rules no longer raise. A Let go of the first payer's denial (before it paid) was
     never about the second payer: the $30 is a gap with no item. A Let go of the second payer's own item holds it. So it is
     to the second payer's last day (Aetna's 90 days from the date of service, C22), and the line past its window, from the
     day after, names the same item or none."""
+    if confirmed:
+        confirm_filing(monkeypatch, r"^Aetna$")
     c = kind.conn
     _second_payer_world(c, None)
     add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
              status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
     kind.reopen()
-    _next_payers_line(kind.conn, "secondary_not_billed", lst)
+    _next_payers_line(kind.conn, "secondary_not_billed", lst, confirmed)
 
 
 @pytest.mark.parametrize("new,lst,fid", [(CLOSED, "gap", "F-na-c024"), (dict(status="open", work_state="work_now"), "listed", "F-na-c024"),
@@ -892,14 +900,14 @@ def _crossed_over(c) -> None:
 ])
 def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_was_about_the_next_payer(kind, item, lst):
     """The open balance the second payer never answered after the crossover is the next payer's turn: held by a decision on
-    the next payer's item, never by one on the first payer's denial, to the second payer's last day (Aetna's 90 days from
-    the date of service, C22) and among the lines past their window from the day after."""
+    the next payer's item, never by one on the first payer's denial. Aetna had the claim in time and never answered, so its
+    last day for a first claim (C22) closes nothing, and the day after the line is where it was (usual_limit)."""
     c = kind.conn
     _crossed_over(c)
     add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
              status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
     kind.reopen()
-    _next_payers_line(kind.conn, "open_balance_in_window", lst)
+    _next_payers_line(kind.conn, "open_balance_in_window", lst, confirmed=False)
 
 
 # ================================================================================== holdings-2, second round: the day a decision came

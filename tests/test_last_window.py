@@ -13,6 +13,7 @@ import datetime as dt
 import pytest
 import sqlite3
 
+from tests.limits import every_limit_confirmed
 from tests.test_ema_pages import _items, _site, CATS, world  # noqa: F401,F811  (fixtures, as the suite imports them)
 
 
@@ -77,6 +78,7 @@ def test_an_item_states_keeps_in_work_now_by_a_later_window_is_at_risk_not_close
 def test_an_item_whose_payer_limit_closed_ten_days_ago_is_among_the_windows_closed_in_30_days(world, tmp_path, monkeypatch, mode):  # noqa: F811
     """Our target 40 days ago, the payer's own limit 10 days ago, every other window long closed: states closes it on the
     limit (10 days ago); Work's closed-in-30-days list and the brief's count date it by the target (40 days ago)."""
+    every_limit_confirmed(monkeypatch)
     site = _site(world, tmp_path, monkeypatch, "server")
     today = "2026-07-15"
     conn = sqlite3.connect(site.db)

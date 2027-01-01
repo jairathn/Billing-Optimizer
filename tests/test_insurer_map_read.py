@@ -922,6 +922,18 @@ def test_an_item_is_due_on_the_day_the_worklist_says(store):
                                                                                        (None, None)]
 
 
+def test_an_item_open_only_past_a_guessed_limit_names_no_day(store):
+    """The year such an item stays open is ours, not the payer's (remitwatch.usual_limit): the map says now, as the Worklist does. One under
+    a later window of the payer's own keeps that window's day."""
+    m = Map(store.conn)
+    plan = m.plan("mine")
+    m.item(plan, 500, appeal_deadline="2026-12-01", closes_on="2027-06-01", late_kind="appeal")
+    m.item(plan, 400, appeal_deadline="2026-12-01", closes_on="2026-12-15", late_kind="corrected", late_until="2026-12-15")
+    m.item(plan, 300, appeal_deadline="2026-12-20")
+    assert [(i["due"], i["days_left"], i["past_usual"]) for i in plan_of(store.conn, plan)["items"]] == [
+        (None, None, True), ("2026-12-15", 3, False), ("2026-12-20", 8, False)]
+
+
 def test_an_open_rate_cut_alert_is_shown_with_its_payers_plans(store):
     from remitwatch import alerts
     m = Map(store.conn)

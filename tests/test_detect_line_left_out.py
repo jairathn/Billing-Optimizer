@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import ema_ledger as el  # noqa: E402
 from remitwatch.detect import OPEN_837_ID, UNSEEN_KEY, WAITING_837_META, Detector, _fid  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_837_sends import clm837, member_of, send  # noqa: E402
 from tests.test_detect_unanswered_more import BCBS, KINDS, TC, TODAY, _decide, _name, _rates, _world, activity  # noqa: E402
 from tests.test_ema_wiring import Log, adj, charge, load, pay, remit  # noqa: E402
@@ -991,6 +992,7 @@ def test_NA1_a_line_sent_again_past_the_filing_limit_keeps_the_day_it_first_went
     went out on March 4, on time. In August, with no answer to the resend, it is on Work now, dated past that limit by the
     send of March 4. By the resend's day alone it had expired on May 31, on no list. `added`: the 17110 was not on the claim
     of March 4. It first went out on June 11, past the limit, so no earlier send keeps its filing: dated by the limit, as before."""
+    every_limit_confirmed(monkeypatch)
     s, lg = _world(tmp_path, kind, monkeypatch)
     _visit(s, lg, tmp_path, way, 444, billed=VISIT[:1] if added else VISIT, in_ema=VISIT)
     _answer(s, 444, [PAID])

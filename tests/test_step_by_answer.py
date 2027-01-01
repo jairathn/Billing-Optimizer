@@ -624,7 +624,8 @@ def test_coverage_not_in_effect_is_never_another_plan_pays_first(store, ledger, 
     out = told(store, ledger, tmp_path, host, dd(60))
     st, nx, said = out["state"], out["next_step"], words(out)
     assert (st["rule"], nx["route"]) == ("rebill_covering_payer", "cob"), (st["rule"], nx["route"])
-    assert nx["action"].startswith("Find the plan that covered the patient on Mar 2, 2026 and bill it: Anthem / BCBS says its coverage had ended"), nx
+    held = "" if sent_as else " (EMA also holds Humana for them)"       # (the plan the claim went to is not named as the next one to try)
+    assert nx["action"].startswith(f"Find the plan that covered the patient on Mar 2, 2026 and bill it{held}: Anthem / BCBS says its coverage had ended"), nx
     for wrong in ("pays first", "Coordination of benefits", "second payer", "not covered"):
         assert wrong not in said and wrong not in st["state_basis"], (wrong, said, st["state_basis"])
     assert "No plan covered that day: bill the patient" in said and "Mar 2, 2027" in said, said

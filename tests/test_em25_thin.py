@@ -37,10 +37,10 @@ def half(c: int) -> int:
     return (c + 1) // 2
 
 
-def line(code: str, allowed: int, mods: str = "") -> str:
+def line(code: str, allowed: int, mods: str = "", **day) -> str:
     """A paid line of the code at its own charge (twice its rate: each code its own fee, as a practice's fee schedule has)."""
     charge = 2 * RATE[code]
-    return svc(code, usd(charge), usd(allowed), usd(allowed), f"CAS*CO*45*{usd(charge - allowed)}~", mods=mods)
+    return svc(code, usd(charge), usd(allowed), usd(allowed), f"CAS*CO*45*{usd(charge - allowed)}~", mods=mods, **day)
 
 
 PROC = svc("17000", "61.33", "40.00", "40.00", "CAS*CO*45*21.33~")      # a minor procedure (10-day global) beside the visit
@@ -191,3 +191,116 @@ def test_the_owners_question_keeps_its_id_when_a_thin_rate_visit_joins_it(tmp_pa
     assert again[0]["shortfall_cents"] == 5 * 5431 + RATE["99204"] - half(RATE["99204"])
     assert ev(again[0])["codes"] == ["99204", "99214"]
     s.close()
+
+
+# ----------------------------------------------------------------------------------------------- half of the price of the year before
+def last_years(start: int, code: str, price: int, n: int = 25) -> list[str]:
+    """n plain visits of 2025 at the price the payer had for the code then."""
+    return [visit(start + i, line(code, price, dos="20251001"), dos="20251001") for i in range(n)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("allowed, joins", [(3550, True), (3551, True), (3300, False)], ids=["half of last year's price", "its half cent up", "half of no price"])
+def test_a_visit_still_priced_by_last_years_fee_is_halved_like_the_others(tmp_path, kind, allowed, joins):
+    """1 Jan 2027: the payer paid its January visits by the fees of the year before. Two of them, halved like every visit with 25 beside a minor procedure, stood on
+    the billers' list as short payments, and the owner's question about that habit left them out."""
+    s = _store(tmp_path, kind)
+    claims = routine_cut(1, "99213") + last_years(500, "99213", 7101) + [visit(900, line("99213", allowed, mods="25") + PROC)]
+    _remits(s, tmp_path, claims, "20260415", *AMB)
+    rows = run(s, "r1", today=TODAY)
+    (pol,) = [p for p in by_signal(rows, "EM25_REDUCTION_POLICY")]
+    mine = [r for r in items_of(rows, 900) if r["signal"] == "UNDERPAID_VS_OWN_RATE"]
+    assert (line_key_of(s, 900, "99213") in ev(pol)["line_keys"]) == joins and bool(mine) == (not joins), (pol["title"], [(r["signal"], r["title"]) for r in mine])
+    assert pol["shortfall_cents"] == 5 * (RATE["99213"] - half(RATE["99213"])) + (RATE["99213"] - allowed if joins else 0), pol["shortfall_cents"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_half_of_last_years_price_at_a_payer_with_no_such_habit_is_a_short_payment(tmp_path, kind):
+    s = _store(tmp_path, kind)
+    plain = [visit(1 + i, line("99213", RATE["99213"])) for i in range(25)]
+    _remits(s, tmp_path, plain + last_years(500, "99213", 7101) + [visit(900, line("99213", 3550, mods="25") + PROC)], "20260415", *AMB)
+    rows = run(s, "r1", today=TODAY)
+    assert not by_signal(rows, "EM25_REDUCTION_POLICY")
+    assert [r["signal"] for r in items_of(rows, 900)] == ["UNDERPAID_VS_OWN_RATE"], [(r["signal"], r["title"]) for r in items_of(rows, 900)]
+
+
+# ------------------------------------------------------------------------------------------------- the cut is never the usual price
+def new_visits(price: int, cut_to: int, mods: str = "25", beside: str = PROC) -> list[str]:
+    """Six new visits at the price and eight at `cut_to`: most of the code's visits."""
+    return [visit(700 + i, line("99203", price)) for i in range(6)] + [visit(900 + i, line("99203", cut_to, mods=mods) + beside) for i in range(8)]
+
+
+def learned(s, code: str = "99203") -> tuple:
+    """(usual amount, lines behind it) of a code of this year, as the run wrote it."""
+    (row,) = s.conn.execute("SELECT mode_cents, n FROM payer_rates WHERE code = ? AND year = '2026'", (code,)).fetchall()
+    return tuple(row)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("price, cut_to", [(11086, 5543), (11087, 5543), (11087, 5544)], ids=["half", "half a cent less", "half a cent more"])
+def test_a_price_read_mostly_off_halved_visits_is_the_whole_price(tmp_path, kind, price, cut_to):
+    """1 Jan 2027: a plan halved most of a physician's new visits with 25 beside a procedure, so half of the price became its usual price: no such visit was
+    short, the owner's question left them out, and a refused one was sized at half. What a payer allows at half of its own price for such a visit is no price."""
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, routine_cut(1, "99213") + new_visits(price, cut_to), "20260415", *AMB)
+    rows = run(s, "r1", today=TODAY)
+    (pol,) = by_signal(rows, "EM25_REDUCTION_POLICY")
+    keys = {line_key_of(s, 900 + i, "99203") for i in range(8)}
+    assert learned(s) == (price, 6)
+    assert keys < set(ev(pol)["line_keys"]) and ev(pol)["halved_of_visits_by_code"]["99203"] == [8, 8], ev(pol)["halved_of_visits_by_code"]
+    assert dict(ev(pol)["cents_by_line"])[min(keys)] == price - cut_to
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("beside, mods, cut_to", [("", "25", 5543), (PROC, "", 5543), (PROC, "25", 5243), (PROC, "25", 5541)],
+                         ids=["nothing beside it", "no modifier 25", "three dollars less than half", "two cents less than half"])
+def test_a_low_price_of_a_visit_that_was_not_halved_beside_a_procedure_stays_a_price(tmp_path, kind, beside, mods, cut_to):
+    """Half of another price is the payer's cut only on a visit with 25 beside a minor procedure, and only when it is the half: any other amount is a price it
+    allows, and its most common one counts."""
+    s = _store(tmp_path, kind)
+    _remits(s, tmp_path, routine_cut(1, "99213") + new_visits(11086, cut_to, mods, beside), "20260415", *AMB)
+    run(s, "r1", today=TODAY)
+    assert learned(s) == (cut_to, 14)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("habit", [True, False], ids=["the payer's habit", "no such habit"])
+def test_a_halved_visit_of_a_code_whose_fee_moved_in_the_year_joins_the_question(tmp_path, kind, habit):
+    """The plan changed its fee for the code twice in the year, so no amount is its usual one. A visit allowed half of one of them is the plan's cut all the
+    same: the owner's question holds it. Where the payer has no such habit it stays unlisted (nothing says what it usually pays), and is counted."""
+    s = _store(tmp_path, kind)
+    fees = [11000, 11050, 11100]
+    plain = [visit(700 + 10 * k + i, line("99203", p)) for k, p in enumerate(fees) for i in range(6)]
+    cut = [visit(900 + k, line("99203", p // 2, mods="25") + PROC) for k, p in enumerate(fees)]
+    other = routine_cut(1, "99213") if habit else [visit(1 + i, line("99213", RATE["99213"])) for i in range(25)]
+    _remits(s, tmp_path, other + plain + cut, "20260415", *AMB)
+    rows = run(s, "r1", today=TODAY)
+    assert not [r for k in range(3) for r in items_of(rows, 900 + k) if r["signal"] != "EM25_REDUCTION_POLICY"]
+    if not habit:
+        assert not by_signal(rows, "EM25_REDUCTION_POLICY")
+        return
+    (pol,) = by_signal(rows, "EM25_REDUCTION_POLICY")
+    gaps = dict(ev(pol)["cents_by_line"])
+    assert [gaps.get(line_key_of(s, 900 + k, "99203")) for k in range(3)] == [p // 2 for p in fees]
+    assert ev(pol)["halved_of_visits_by_code"] == {"99203": [3, 3], "99213": [5, 7]} and ev(pol)["lines"] == ev(pol)["listed_lines"] == 8
+    assert pol["shortfall_cents"] == 5 * (RATE["99213"] - half(RATE["99213"])) + sum(p // 2 for p in fees)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("habit, allowed, joins", [(True, 5543, True), (True, 5490, False), (False, 5543, False)],
+                         ids=["exactly half beside the habit", "about half beside the habit", "exactly half, no habit"])
+def test_a_code_the_payer_halves_now_and_then_follows_its_habit_on_the_others(tmp_path, kind, habit, allowed, joins):
+    """One of nine visits of a code was halved. Beside the owner's question about the payer's habit, the visit it allowed exactly half of its price for is the
+    same cut and joins it, rather than stand on the billers' list as a short payment. Any other low one, and one of a payer with no such habit, is listed."""
+    s = _store(tmp_path, kind)
+    price = RATE["99203"]
+    plain = [visit(700 + i, line("99203", price)) for i in range(25)] + [visit(800 + i, line("99203", price, mods="25") + PROC) for i in range(8)]
+    other = routine_cut(1, "99213") if habit else [visit(1 + i, line("99213", RATE["99213"])) for i in range(25)]
+    _remits(s, tmp_path, other + plain + [visit(900, line("99203", allowed, mods="25") + PROC)], "20260415", *AMB)
+    rows = run(s, "r1", today=TODAY)
+    mine = [r["signal"] for r in items_of(rows, 900)]
+    pol = by_signal(rows, "EM25_REDUCTION_POLICY")
+    assert mine == ([] if joins else ["UNDERPAID_VS_OWN_RATE"]) and len(pol) == int(habit)
+    if habit:
+        assert (line_key_of(s, 900, "99203") in ev(pol[0])["line_keys"]) == joins
+        assert ev(pol[0])["halved_of_visits_by_code"] == ({"99203": [1, 9], "99213": [5, 7]} if joins else {"99213": [5, 7]})

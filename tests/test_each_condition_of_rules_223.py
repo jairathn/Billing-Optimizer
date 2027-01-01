@@ -461,7 +461,8 @@ def test_a_refusal_with_no_reason_is_never_older_than_itself():
     ids=["no_coverage", "network", "referral_of_an_unclear_member", "referral", "not_covered", "the_bills_own_answer", "not_the_refusals"])
 def test_what_is_looked_at_before_a_bill_is_by_the_reason_of_the_answer_it_is_from(monkeypatch, carc, share, member, ask):
     monkeypatch.setattr(S, "referral_member", lambda fx: member)
-    fx = {"item": {"carc": carc, "procedure_code": "99213", "payer_group": "Aetna", "payer_kind": "commercial", "evidence": "{}"}, "dx": None}
+    fx = {"item": {"carc": carc, "procedure_code": "99213", "payer_group": "Aetna", "payer_kind": "commercial", "evidence": "{}"}, "dx": None,
+          "r835": {"rows": []}}
     assert (S.ask_before_bill(fx, share) or {}).get("ask") == ask
 
 

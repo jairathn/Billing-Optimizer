@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 import pytest
 
-from remitwatch import actions, cloud, mistakes, results
+from remitwatch import actions, api_results, cloud, mistakes, results
 from remitwatch import ema_ledger as el
 from remitwatch.detect import Detector, ensure_schema
 from remitwatch.state import LocalState
@@ -1037,6 +1037,8 @@ def test_an_answer_on_an_item_no_longer_listed_gives_the_hint_at_once_on_both_ho
     a1, a2, a3 = ids_of(site)["alike"]
     pick = {"finding_id": a1, "state": "work_now", "signal": "DENIED_AUTH", "payer_group": "Anthem / BCBS", "cents": 8000, "basis": "invented"}
     monkeypatch.setattr(results, "pick_spot_checks", lambda conn, day, salt, recent: [dict(pick, stratum="work_now", picked_at="2026-05-03T13:00:00+00:00")])
+    # (the page picks on the world's own day, as the lists read it: from 2027 on the clock's day left the picks in a year no list of 2026 reads)
+    monkeypatch.setattr(api_results, "_today", lambda: TODAY)
     got = site.c.get("/api/results/spot").json()
     assert [p["finding_id"] for p in got["items"]] == [a1]
     rows = {i["finding_id"]: i for i in _items(site, category=CATS, live=1, state="todo")}

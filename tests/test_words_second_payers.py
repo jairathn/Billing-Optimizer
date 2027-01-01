@@ -548,7 +548,7 @@ def refused_then_paid(w, *, crossover=False):
 def test_a_pending_claim_the_second_payer_answered_on_the_old_refusal_goes_out_with_the_new_remittance(w, seen, crossover):
     """EMA's A/R shows the claim to the second payer pending for weeks. Its own remittance, from before Medicare paid, said $0: it has not
     seen that payment, so asking whether it received the claim brings nothing. The same where Medicare forwarded its new answer too, and
-    nothing came of it in time."""
+    nothing came of it in time, and where its $0 came after that payment and still says that nothing was left."""
     refused_then_paid(w, crossover=crossover)
     second_835(w, 1, seen, [(S, "99213", 150, 0, [("OA", "23", 150)])], status="1", payer=SUP)
     w.load(ema_medicare(8, posted=D(2026, 5, 3)) + [late(D(2026, 7, 8))],
@@ -556,11 +556,13 @@ def test_a_pending_claim_the_second_payer_answered_on_the_old_refusal_goes_out_w
                      primary=P["medicare"], secondary=SUP)])
     w.run("2026-07-10")
     f = w.items("signal = 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0")
-    if seen > "2026-05-01":         # (its answer came after that payment: it has seen it)
-        assert not f or f[0]["state_rule"] != "second_needs_new_answer", f
-        return
-    assert state(w)[:2] == ("work_now", "second_needs_new_answer"), w.snb()
+    assert f and state(w)[:2] == ("work_now", "second_needs_new_answer"), w.snb()
     verdict, action, steps, _title, why = said(w, "2026-07-10")
+    if seen > "2026-05-01":         # (19 days after that payment, it still said that nothing was left: it had read the refusal, test_an_answer_that_read_the_old_remittance)
+        assert action.startswith(f"Send {MED835}'s new remittance to {HAVE} and ask it to process"), action
+        assert "its answer of May 20, 2026 says that nothing was left to pay" in action and "not by the one of May 1, 2026" in why, (action, why)
+        assert f"before {MED835} paid" not in action + why and "a date nobody recorded" not in action + steps + verdict, (action, why)
+        return
     assert action.startswith(f"Send {MED835}'s new remittance to {HAVE} and ask it to process") and f"it answered on Apr 10, 2026, before {MED835} paid" in action, action
     assert "its remittance of Apr 10, 2026 paid $0" in why and "a date nobody recorded" not in action + steps + verdict, (why, steps)
     assert f"before {MED835} paid" in action and f"before {MED835} paid" in why, (action, why)

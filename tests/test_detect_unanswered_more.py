@@ -40,6 +40,7 @@ from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er  # 
 from remitwatch.detect import UNSEEN_KEY, Detector, _fid  # noqa: E402
 from remitwatch.store import Store  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import confirm_filing  # noqa: E402
 from tests.test_ema_wiring import adj, charge, load, pay, remit  # noqa: E402
 
 KINDS = ["file", "compact"]
@@ -170,9 +171,10 @@ def test_NA7_control_a_fresh_status_stays_with_its_own_check_and_is_listed_once(
 @pytest.mark.parametrize("kind", KINDS)
 def test_NA7_an_old_rejected_status_past_the_filing_limit_is_listed_as_expired(tmp_path, kind, monkeypatch):
     """EMA claim 314: Blue Cross's 99213 of March 2, which EMA called Rejected on April 20 (charged March 4). Its first-filing
-    limit passed before June 10. It never reached the payer as far as EMA shows, so nothing runs past that limit: the item
+    limit (90 days, confirmed here: tests/limits.py) passed before June 10. It never reached the payer as far as EMA shows, so nothing runs past that limit: the item
     is on record, dated by the limit and past it (lost to the deadline, on the scoreboard), never on Work now and never on no
     list at all."""
+    confirm_filing(monkeypatch, "Anthem / BCBS")
     s, lg = _world(tmp_path, kind, monkeypatch)
     _rejected_world(s, lg, tmp_path, n=314, svc=D(2026, 3, 2))
     run(s, lg)

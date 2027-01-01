@@ -125,21 +125,22 @@ def test_the_route_reads_the_payers_answers_and_its_filing_limit():
     assert states.route_of(dict(fx, ctx={}), st) == "decide"         # no day to measure the limit by: as before
 
 
-def _refused_visit(store, ledger, tmp_path, *, payer_29: bool = False, until: str = "2027-09-30") -> None:
+def _refused_visit(store, ledger, tmp_path, *, payer_29: bool = False, until: str = "2027-09-30", payer: str = "HUMANA TEST", cfi: str = "16",
+                   group: str = "Humana", kind: str = "medicare_advantage") -> None:
     """Humana refused a visit billed with modifier 25 as bundled (CO-236) 20 days after it. EMA posted that answer at $0 and, on
     a later day with no remittance, wrote the visit off as filed late (CO-29), with ten other patients' lines."""
-    hum = "HUMANA TEST"
+    hum = payer
     tk = remit(store, trace=F.check_no(1), paid_on="2026-03-22", payer=hum,
-               claims=[{"pcn": F.claim_id(1), "cfi": "16", "received": "2026-03-07",
+               claims=[{"pcn": F.claim_id(1), "cfi": cfi, "received": "2026-03-07",
                         "lines": [ln("99213", 140, 0, [("CO", "236", 140)], svc=SVC.isoformat(), lcn="1", mods="25"),
                                   ln("17000", 160, 80, [("CO", "45", 80)], svc=SVC.isoformat(), lcn="2")]}])
     if payer_29:
         remit(store, trace=F.check_no(2), paid_on="2026-05-20", payer=hum,
-              claims=[{"pcn": F.claim_id(1, sub=2), "cfi": "16", "received": "2026-05-10",
+              claims=[{"pcn": F.claim_id(1, sub=2), "cfi": cfi, "received": "2026-05-10",
                        "lines": [ln("99213", 140, 0, [("CO", "29", 140)], svc=SVC.isoformat(), lcn="1", mods="25")]}])
     item(store, signal="EM_BUNDLED_MOD25", category="bundling", carc="236", rarc=None, actionable="appeal", modifiers="25",
          title="99213 (25) bundled", procedure_code="99213", billed_code="99213", charge_cents=14000, expected_cents=7230,
-         shortfall_cents=7230, payer_name=hum, payer_group="Humana", payer_kind="medicare_advantage", service_date=SVC.isoformat(),
+         shortfall_cents=7230, payer_name=hum, payer_group=group, payer_kind=kind, service_date=SVC.isoformat(),
          payment_date="2026-03-22", appeal_deadline=until, deadline_basis="the plan's window to dispute",
          line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, evidence={"same_day_codes": ["17000"]})
     kw = dict(cpt="99213", svc=SVC, payer=hum, primary=hum)
@@ -187,3 +188,23 @@ def test_a_refusal_the_payer_answered_as_late_too_is_never_told_that_no_proof_is
     out = _explain(store, ledger, tmp_path, host)
     n = out["next_step"]
     assert "proof of timely filing is needed" not in " ".join([out["verdict"]["sentence"], n["action"]] + list(n["steps"])), n["action"]
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+@pytest.mark.parametrize("payer_29", [False, True], ids=["no payer said late", "the payer said late"])
+def test_past_a_limit_nobody_confirmed_the_payers_own_answer_still_proves_it_was_in_time(store, ledger, tmp_path, host, payer_29, monkeypatch):
+    """1 Jan 2027: Cigna refused the visit 20 days after it, so it had the claim in time. Its usual 180 days to dispute had ended, and nobody has
+    confirmed Cigna's own, so the row stays. Its step asked for proof of timely filing, or to let it go as lost to it."""
+    monkeypatch.setitem(globals(), "TODAY", "2026-12-15")
+    _refused_visit(store, ledger, tmp_path, payer_29=payer_29, until="2026-09-18", payer="CIGNA TEST", cfi="12", group="Cigna", kind="commercial")
+    out = _explain(store, ledger, tmp_path, host)
+    n = out["next_step"]
+    words = " ".join([out["verdict"]["sentence"], n["action"]] + list(n["steps"]))
+    if payer_29:
+        assert "proof of timely filing is needed" not in words, words
+        return
+    assert (out["state"]["work_state"], out["state"]["rule"]) == ("work_now", "past_usual_limit"), out["state"]
+    assert n["route"] == "appeal" and "25" in n["action"], (n["route"], n["action"])
+    assert "lost to timely filing" not in words and "only with proof" not in words and "ran out of time" not in words, words
+    assert "no remittance says it was late" in words and "o proof of timely filing is needed" in words, words
+    assert "Mar 22, 2027" not in words and "None" not in words, words          # (the day the row ends is ours, not the payer's)

@@ -205,6 +205,8 @@ remitwatch/
   plan_price.py   is a payment that looks short the plan's own price? its other payments of the code, a PA's or NP's 85 percent, a new
                   price, a surgery center's price, a limit on units; what a refused line is worth at a plan that pays a share of the
                   charge or two prices; and what went wrong where a short payment's amount shows it
+  fee_share.py    the price of a procedure a Medicare plan seldom pays in full (a graft, a large repair): the share of Medicare's fee the
+                  plan pays to the cent on everything else, so that the day's dearest one paid at half is seen
   part_cut.py     a paid line with a part cut as "bundled" with another service: what the cut is worth, which service it was bundled with, the
                   modifier that was missing, and every word a biller reads about it
   answer_steps.py the step a payer's own answer asks for, in plain words (a coverage policy, the wrong payer, a claim Medicare returned, a document, a modifier, a payment taken back), with its own last day; story.py, appeals.py, the states' reasons and the stored titles read it
@@ -224,6 +226,14 @@ remitwatch/
   new_patient.py  a new-patient visit of a patient seen within three years, and what the payer's lower price for it means
   unanswered.py   a claim no payer answered, never sent, or refused before the payer: where it stands, whom it was sent to by the
                   newest claim file, its first-filing limit and the exact next step
+  on_patient.py   what an insurer files under the patient's group (PR): the patient's own part of a price, a fault of the claim (nobody's to bill
+                  the patient for), or a refusal, which is always listed, each with who should pay and what to do
+  medicaid_second.py  what a Medicaid plan that comes second still owes of the share another insurer's payment left, by its own answers:
+                  its price less the first payment; nothing on a clinician it does not take, which is the owner's enrollment question
+  cancelled.py    a claim the practice cancelled (a void): finished only where EMA charges the service no more, or another claim for
+                  it took its place; else it stays listed: bill the service again, or let it go
+  usual_limit.py  a payer's time limit nobody has confirmed closes nothing by itself: past it the item stays open for a year, says what is
+                  known and names no day to act by
   silence.py      an item listed only because nothing came back is work once EMA's reports run to the day its answer was due; until then
                   it cannot be checked, its dollars showing, and it comes back by itself; and how long each payer's claims usually sit
                   in EMA's print batch

@@ -16,6 +16,8 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
 
+from . import usual_limit
+
 OPEN = ("open", "in_progress", "appealed")
 TODO = ("open", "in_progress")          # still to do: an item sent to the payer waits on the payer, not on a person
 SMALL_CENTS = 2000                      # items known to be worth under $20: about a third of the list and a few percent of the money
@@ -317,6 +319,10 @@ def decided_no_appeal_step(item: dict, today: str) -> str:
     if own:
         return f"{lead}{act} by {day(own)}."
     passed = max(d for d in (target, legal) if d)
+    if usual_limit.taken(item) and closes and closes >= today:
+        # past a limit nobody confirmed: no day is known, so none is named
+        go = act if item["late_kind"] == process else f"{LATE_REQUEST.get(item['late_kind'], 'act')} ({shut} on {day(passed)})"
+        return f"{lead}{go} now: the usual limit is over, and nobody has confirmed this payer's own."
     late = item.get("late_kind") if until and until >= today else None
     by = until if late else closes if closes and closes >= today else None
     if not by:
@@ -345,6 +351,18 @@ def page_step(item: dict | None, state: str | None, today: str) -> str | None:
     if not said or state not in ("work_now", "waiting", "cant_check") or it.get("state_by_status") or (to and to < today):
         return None
     return said
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_BY_DAY = re.compile(rf"\bby ({'|'.join(_MONTHS)}) (\d{{1,2}}), (\d{{4}})\b")         # (a day as states.day writes it)
+
+
+def first_by(step: str | None, last: str | None, today: str) -> str | None:
+    """The day the first step of an item's page has to be done by (`step`: its first line), where that comes before the row's own last day (`last`): the row
+    says both. Twenty-one rows named only the later one on 1 Jan 2027: a visit Medicare reopens until January stood at April, its appeal's last day."""
+    days = [f"{y}-{_MONTHS.index(m) + 1:02d}-{int(d):02d}" for m, d, y in _BY_DAY.findall(step or "")]
+    first = min((d for d in days if d >= today), default=None)
+    return first if first and last and first < last else None
 
 
 def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None,
@@ -1163,6 +1181,7 @@ UNSEEN_WORDS = {
     "second_payer_not_matched": "the claim went to the visit's second payer, and EMA files the visit under its first payer",
     "voided_in_ema": "EMA shows the patient's charge for that day and code voided",
     "ema_claim_not_found": "no claim in EMA's reports matches it",
+    "surgery_center": "it is the surgery center's own claim: its remittances go to another payee, and EMA shows no answer yet",
 }
 NO_ERA_LINES = 10          # the payers whose claims get no ERA named one by one on the Data tab; the rest share one line
 

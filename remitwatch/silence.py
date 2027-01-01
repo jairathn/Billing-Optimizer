@@ -20,7 +20,7 @@ import json
 import sqlite3
 from typing import Any
 
-from . import runlog, unanswered
+from . import runlog, unanswered, usual_limit
 
 RULE = "cant_check_files_end"
 BATCH_WAIT = "print_batch_usual"        # still inside the time its payer's claims usually sit in the batch
@@ -41,8 +41,8 @@ DUE_WORDS = {ANSWER: ("its answer", "it may have come since", "so the answer may
              DAY: ("that day", "it may have been worked since", "so it may have been worked since")}      # (the day itself is named already)
 
 # the rules that list a second payer's share, or a claim no payer answered, because nothing came back by a day
-_SHARE_RULES = ("open", "open_late", "note_unread", "second_claim_not_seen", "second_skips_deductible", "second_needs_new_answer")
-_CLAIM_RULES = ("open", "open_late", "note_unread")
+_SHARE_RULES = ("open", "open_late", usual_limit.RULE, "note_unread", "second_claim_not_seen", "second_skips_deductible", "second_needs_new_answer")
+_CLAIM_RULES = ("open", "open_late", usual_limit.RULE, "note_unread")
 
 
 # ------------------------------------------------------------------------------------------------- the print batch
@@ -224,7 +224,9 @@ def hold(fx: dict, res: dict, today: str) -> None:
     else:
         when = f"{ends}, before that day" if kind == DAY else f"{noun} was due by {S.day(due)}, and {ends}"
         look = f"its reports here end on {S.day(seen)}, before " + ("that day" if kind == DAY else f"{noun} was due")
-    last = S.last_day(S._deadline(f)[0], S.row_legal(f), today, (res.get("last_window") or {}).get("date"))
+    # (past a limit nobody confirmed there is no later day to wait for: it stays listed as on the days before that one)
+    late = res.get("late_window") or {}
+    last = late["ended"] if late.get("unconfirmed") else S.last_day(S._deadline(f)[0], S.row_legal(f), today, (res.get("last_window") or {}).get("date"))
     back = S._add(last, -S.FOLLOW_UP_MARGIN) if last else None
     row = {"source": "production", "kind": "feed_gap", "date": seen,
            "text": f"{got['said'][:1].upper()}{got['said'][1:]}; {when}"}

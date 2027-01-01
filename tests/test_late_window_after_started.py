@@ -34,7 +34,7 @@ import subprocess
 
 import pytest
 
-from remitwatch import appeals, insights, states, story
+from remitwatch import appeals, insights, states, story, usual_limit
 from tests.test_dispute_after_corrected_limit import LATE, _item, _send, _send_site, _surgery_day
 from tests.test_expected_amounts import World
 
@@ -160,6 +160,8 @@ def _work_now_rules() -> set[str]:
     out = {"stored", "stored_person"}
     for x in re.findall(r'put\("work_now", ([A-Za-z_."]+)', src):
         out.add(x.strip('"') if x.startswith('"') else getattr(mistakes, x[2:]) if x.startswith("m.") else getattr(states, x))
+    if re.search(r'put\("work_now", "open_late" if [^,]+ else usual_limit\.RULE,', src):
+        out.add(usual_limit.RULE)               # (past a limit nobody confirmed)
     return out
 
 
@@ -361,7 +363,7 @@ def test_the_exports_file_by_is_the_day_the_rows_due_column_shows():
         (row("open", "2026-12-14", "2027-03-01", "2027-03-01"), "2026-12-14"),        # our target, today
         (row("open", "2026-11-30", "2027-03-01", "2027-03-01"), "2027-03-01"),        # the payer's own limit, last chance
         (row("person_started", "2026-05-31", "2027-04-06", "2027-04-06"), "2027-04-06"),  # a Started dispute
-        (row("person_started", "2026-08-08", "2026-09-12", "2027-04-01"), "2027-04-01"),  # a Started corrected claim
+        (row("person_started", "2026-08-08", "2026-09-12", "2027-04-01", "2027-04-01"), "2027-04-01"),  # a Started corrected claim
         (row("open_late", "2026-08-08", "2026-09-12", "2027-04-01", "2027-04-01"), "2027-04-01"),
         (row("open_late", "2026-08-08", "2026-09-12", None, "2027-02-01"), "2027-02-01"),  # a store from before closes_on
         (row("open", "2026-08-08", "2026-09-12", "2026-10-01"), "2026-10-01"),        # every window closed: the last of them
@@ -373,18 +375,27 @@ def test_the_exports_file_by_is_the_day_the_rows_due_column_shows():
     ]
     for r, want in cases:
         assert api.file_by_day(r, today) == want, (r, want)
+    # open only past a limit nobody confirmed (its later window's kind is kept and no day of it): the export dates the row by the usual limit that
+    # ended, the row's Due column says now
+    past = [(dict(row(rule, own, legal, closes), late_kind="corrected"), want) for rule, own, legal, closes, want in (
+        (usual_limit.RULE, "2026-08-08", None, "2027-02-04", "2026-08-08"), (usual_limit.RULE, "2026-08-08", "2026-09-12", "2027-02-04", "2026-09-12"),
+        ("person_started", "2026-08-08", None, "2027-02-04", "2026-08-08"))]
+    for r, want in past:
+        assert api.file_by_day(r, today) == want, (r, want)
     # the page's own Due cell (desk.js dueOf) names the same day, row by row
     node = shutil.which("node")
     if node:
         dated = [dict(r, finding_id=f"f{i}", status="open", work_state="work_now", signal="EM_BUNDLED_MOD24", actionable="appeal",
-                      carc="97", late_kind="corrected", want=want) for i, (r, want) in enumerate(cases) if want]
+                      carc="97", late_kind=r.get("late_kind") or ("corrected" if r["late_until"] else None), want=want)
+                 for i, (r, want) in enumerate([*cases, *past]) if want]
         r = subprocess.run([node, "-e", _DUE_DAYS_JS, os.path.join(os.path.dirname(HERE), "remitwatch", "static"),
                             json.dumps({"today": today, "rows": dated, "work_types": insights.WORK_TYPES, "claim_kinds": {},
                                         "work_again": states.WORK_AGAIN, "late_kind_rules": list(states.LATE_KIND_RULES), "labels": {}})],
                            capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, r.stdout + r.stderr
+        now = {f"f{i}" for i in range(len(cases), len(cases) + len(past))}
         for got in json.loads(r.stdout):
-            assert got["l1"].endswith(got["day"]), got
+            assert got["l1"] == "Correct now" if got["id"] in now else got["l1"].endswith(got["day"]), got
     # a routine-rate review by its claims in range, never the stored target
     assert api.file_by_day(row("open", "2026-01-01"), today, own="2027-01-05") == "2027-01-05"
     # a row waiting on the payer with a follow-up date: its Due column shows the follow-up, its File by the day to file by

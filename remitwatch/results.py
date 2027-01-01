@@ -1344,57 +1344,14 @@ def _same_payer(a: Any, b: Any) -> bool:
     return bool(same(a, b)) if same else bool(a) and a == b
 
 
-def _same_name(a: dict, b: dict) -> bool:
-    """The same payer by its name alone (a payer that reprocessed a claim under another product, a Medicare Advantage
-    plan of the same company say, reverses the first answer under the new product's filing indicator)."""
-    from .codes import normalize_payer
-    na, nb = normalize_payer(a.get("payer") or "")[0], normalize_payer(b.get("payer") or "")[0]
-    return bool(a.get("payer")) and na == nb and na != "Unknown"
-
-
-def _same_number(a: dict, b: dict) -> bool:
-    """One claim by the payer's own records whatever group its names fall in: the same non-empty payer claim number and
-    claim id (states._same_claim_number)."""
-    from . import states
-    same = getattr(states, "_same_claim_number", None)
-    return bool(same(a, b)) if same else False
-
-
 def _pair_group(rows: dict) -> None:
-    """Which earlier answer each 835 reversal of one group cancels, read again over the group's rows (copies), by the
-    rules states.facts_of pairs a bill with (same payer, code and charge, answered on or before the reversal, never a line
-    the payer received after the reversal's received date; the same received date first, then the reasons it negates
-    exactly, then the opposite payment, then an earlier remittance, then the newest), with one more: the same payer by name
-    counts when the filing indicator moved the claim to another of its products (a reversal then repeats the new
-    product's indicator, and the bill's pairing finds only the new answer sent on the reversal's own remittance); and any
-    payer group when the answer carries the reversal's own payer claim number and claim id (a company reversing under
-    another of its names, sweep fix 3 P3). An answer dated before the reversal is preferred after the reasons and the
-    amount, then the same payer group. Sets 'reverses' and 'reversed_by' on the rows."""
-    recs = list(rows.values())
-    for x in recs:
-        x["reversed_by"] = None
-        x["reverses"] = None
-    key = lambda r: r.get("line_key") or r.get("claim_key") or ""      # noqa: E731
-    for x in sorted((r for r in recs if r.get("status") == "22"), key=lambda r: (str(r.get("date") or ""), str(key(r)))):
-        rx = x.get("received")
-        gx = _row_payer(x)
-        cands = [o for o in recs if o is not x and o.get("status") != "22" and not o.get("reversed_by")
-                 and str(o.get("date") or "") <= str(x.get("date") or "") and o.get("code") == x.get("code")
-                 and abs(o.get("charge") or 0) == abs(x.get("charge") or 0)
-                 and (_same_payer(_row_payer(o), gx) or _same_name(o, x) or _same_number(o, x))
-                 and (o.get("pccn") == x.get("pccn") or not o.get("pccn") or not x.get("pccn") or o.get("pcn") == x.get("pcn"))
-                 and not (rx and o.get("received") and o["received"] > rx)]
-        if not cands:
-            continue
-        mirror = sorted((g, c, -a) for g, c, a in (x.get("adj") or []))
-
-        def score(o: dict) -> tuple:
-            return (bool(rx) and o.get("received") == rx, bool(mirror) and sorted(o.get("adj") or []) == mirror,
-                    _amount(o) == -_amount(x), str(o.get("date") or "") < str(x.get("date") or ""), _same_payer(_row_payer(o), gx),
-                    str(o.get("date") or ""), str(key(o)))
-        pick = max(cands, key=score)
-        pick["reversed_by"] = key(x)
-        x["reverses"] = key(pick)
+    """Which earlier answer each 835 reversal of one group cancels, read again over the group's rows (copies), by the rule states.facts_of
+    pairs a bill with (states._pair_reversals): the filing indicator can have moved the claim to another product of the payer, and the
+    bill's pairing finds only the answers of the bill. Sets 'reverses' and 'reversed_by' on the rows."""
+    from .states import _pair_reversals
+    for x in rows.values():
+        x["reversed_by"] = x["reverses"] = None
+    _pair_reversals(list(rows.values()), _amount)
 
 
 def _via835(conn: sqlite3.Connection, facts: dict[str, dict]) -> None:

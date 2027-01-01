@@ -353,6 +353,8 @@ function polWindow(x){
   if(!x.appeal_deadline) return '<span class="muted">no date</span>';
   const c = closesText(x.appeal_deadline), open = d => !!d && d >= siteDay();
   if(c.cls === 'muted' && open(x.legal_deadline)) return `<span class="due-soon" title="The safe date passed; the payer's own limit is later: send it now, one at a time">payer's limit ${esc(longDate(x.legal_deadline))}</span>`;
+  if(c.cls === 'muted' && pastUsual(x) && open(x.closes_on))
+    return `<span class="due-soon" title="Past the usual limit. Nobody has confirmed this payer's own, so it may still be taken">${esc(NOW_VERB[x.late_kind] || 'Act now')}, ${PAST_USUAL}</span>`;
   if(c.cls === 'muted' && open(x.closes_on)){
     const near = open(x.late_until) ? x.late_until : null;
     return `<span class="due-soon" title="Past its own deadline; a later window is open until ${esc(longDate(x.closes_on))}. Open the item for what can still go">${esc((near && LATE_VERB[x.late_kind]) || 'Act by')} ${esc(longDate(near || x.closes_on))}, late</span>`;

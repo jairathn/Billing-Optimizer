@@ -27,6 +27,7 @@ from datetime import date, timedelta
 import pytest
 
 from remitwatch import cloud, fax
+from tests.limits import every_limit_confirmed
 from tests.test_cloud import box  # noqa: F401  (a fixture)
 from tests.test_status_and_sends import XHR, _journal, _serve, _server, _serverless
 
@@ -617,7 +618,7 @@ def test_d2f_a_medicaid_members_missing_referral_is_never_billed(sstore):
     assert (st["work_state"], st["rule"]) == ("work_now", "bill_patient_denial"), st["state_basis"]
     assert st["state_basis"] == (f"{MEDICAID_GRP} put this service on the patient (PR-288: no referral on file), but the member is on a "
                                  "Medicaid plan, whose payment is payment in full: never a bill to the patient; get a retroactive "
-                                 "referral and send a corrected claim"), st["state_basis"]
+                                 "referral and send it to the plan"), st["state_basis"]
     n = story.next_step(sstore.conn, "F1", today=TODAY2)
     assert n["action"] == ("Get a retroactive referral and send a corrected claim; if the plan will not take one, mark it Done. The member "
                            f"is on a Medicaid plan ({MEDICAID_GRP}): a missing referral is never billed to the patient. Service year: 2026."), n["action"]
@@ -627,10 +628,11 @@ def test_d2f_a_medicaid_members_missing_referral_is_never_billed(sstore):
     assert n["deadline"] == "2027-01-31" and n["expected_cents"] == 15000, (n["deadline"], n["expected_cents"])
 
 
-def test_d2f_a_medicaid_members_missing_referral_past_the_plans_windows_is_expired_not_billed(sstore):
+def test_d2f_a_medicaid_members_missing_referral_past_the_plans_windows_is_expired_not_billed(sstore, monkeypatch):
     """The same denial past every window of the plan (its date was Sep 24): the corrected claim can no longer go, and the
     member is never billed, so nothing can be recovered: expired, with the reason. A member of a commercial plan in the
     same case is still billed (the owner's decision: a patient's share is not closed by a payer's window)."""
+    every_limit_confirmed(monkeypatch)
     from remitwatch import story
     _referral(sstore, kind="medicaid", group=MEDICAID_GRP, deadline="2026-09-24")
     st = _state(sstore)
@@ -639,6 +641,25 @@ def test_d2f_a_medicaid_members_missing_referral_past_the_plans_windows_is_expir
                                         "on a Medicaid plan, whose payment is payment in full: never a bill to the patient. The last "
                                         "window closed on"), st["state_basis"]
     assert "Bill the patient" not in story.next_step(sstore.conn, "F1", today=TODAY2)["action"]
+
+
+@pytest.mark.parametrize("limit, way", [("2026-09-24", "dispute"), ("2027-01-31", "corrected")], ids=["corrected claim over", "corrected claim open"])
+def test_d2f_the_way_to_send_a_late_referral_is_the_one_still_open(sstore, limit, way, monkeypatch):
+    """1 Jan 2027: the page of a Medicaid member's visit said not to send a corrected claim, its limit had passed, and in the next line to send one.
+    Past that limit the referral goes with a dispute of the answer, while one can still go."""
+    from remitwatch import answer_steps, states, story
+    _referral(sstore, kind="medicaid", group=MEDICAID_GRP)
+    monkeypatch.setattr(answer_steps, "corrected_limit", lambda f, today: {"state": "open" if limit >= today else "passed", "date": limit, "label": "a rule"})
+    monkeypatch.setattr(answer_steps, "dispute_day", lambda f, fx, today: "2027-03-28")
+    assert _state(sstore)["work_state"] == "work_now"
+    n = story.next_step(sstore.conn, "F1", today=TODAY2)
+    words = " ".join([n["action"], *n["steps"]])
+    assert n["action"].startswith({"dispute": "Get a retroactive referral and dispute the denial with it by Mar 28, 2027; if the plan will not take one, mark it Done.",
+                                   "corrected": "Get a retroactive referral and send a corrected claim; if the plan will not take one, mark it Done."}[way]), n["action"]
+    assert ("Do not send a corrected claim" in words) == (way == "dispute"), words
+    assert ("send a corrected claim" in words.replace("Do not send a corrected claim", "")) == (way == "corrected"), words
+    assert "billed_patient" not in n["buttons"] and "never billed to the patient" in words, n
+    assert states.day("2027-03-28") in words or way == "corrected", words
 
 
 def test_d2f_a_commercial_members_missing_referral_past_the_windows_is_still_billed(sstore):

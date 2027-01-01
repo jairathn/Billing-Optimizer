@@ -322,8 +322,11 @@ def _drugs(det: Any) -> dict[str, _Drug]:
     for code, c in _codes(det).items():
         mine, pool, second_only = [], [], 0
         for d in _doses(det, c):
-            # (a supplement that answers as a first payer does, with status 1, says by its reason 23 that another paid first)
-            d["first"] = first = [l for l in d["lines"] if l.get("claim_status_code") not in SECOND_STATUS and not det._after_other_payer(l)]
+            # a supplement that answers as a first payer does, with status 1, says by its reason 23 that another paid first. One that does not say
+            # so is the second payer all the same wherever a plan of another kind answered the dose: a supplement never pays first
+            others = any(l.get("payer_kind") != "supplement" for l in d["lines"])
+            d["first"] = first = [l for l in d["lines"] if l.get("claim_status_code") not in SECOND_STATUS and not det._after_other_payer(l)
+                                  and not (others and l.get("payer_kind") == "supplement")]
             if not first:
                 second_only += all(c.token[l["line_key"]] for l in d["lines"])
                 continue

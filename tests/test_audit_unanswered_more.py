@@ -33,6 +33,7 @@ from remitwatch.detect import Detector, ensure_schema  # noqa: E402
 from remitwatch.store import Store  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests import test_ema_wiring as wiring  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_audit_money_rules import OTHER, _env, audit, ema_check, gaps, kind, sent, usual  # noqa: E402,F401
 from tests.test_selfcheck import CAN_SERIALIZE, add_item, ema_line, remit  # noqa: E402
 
@@ -1298,12 +1299,13 @@ def one_claim(n: int, svc, posted, *, status="Payment Pending", ar=True, payer=N
     return rows, ([F.ar_row(claim=F.claim_id(n), link=lk, status=status, current=150, aging=D(2026, 6, 1), svc=svc, **kw)] if ar else [])
 
 
-def test_side_by_side_NA2_each_line_never_answered_ends_with_its_item(w):
+def test_side_by_side_NA2_each_line_never_answered_ends_with_its_item(w, monkeypatch):
     """Four claims no payer answered, each past the last day detection's item for it is worked on Jun 25, 2026: Medicare's
     year from a service of Apr 1, 2025 (its item ends Apr 1, 2026); Blue Cross's 90 days from a service of Jan 5, 2026 for a
     claim first charged on Apr 20 (Apr 5); a claim EMA's A/R calls Rejected (REJECTED_PRE_PAYER, Apr 5); a payer whose limit
     is not known, charged after the shortest common limit (Jun 2, 2026). Each item has expired, and the audit counts each
     line past its window on that same day, never a gap. Before: each was a gap held as expired until 2026-08 to 2028-04."""
+    every_limit_confirmed(monkeypatch)
     s = w.s
     med, small = P["medicare"], P["commercial"]
     usual_835(s, "99213", 80, 150, base=840, payer="MEDICARE TEST REGION", svc="2025-03-03", paid_on="2025-03-20")
@@ -1349,7 +1351,7 @@ def test_side_by_side_NA2_a_claim_charged_on_time_is_listed_to_the_last_day_its_
     ("Rejected", "Payment Pending", "NO_ANSWER", "waiting", "2026-04-05", ("listed", "2028-04-05")),
     ("Payment Pending", "Rejected", "REJECTED_PRE_PAYER", "expired", "2026-04-05", ("past_window", "2026-04-05"))])
 def test_side_by_side_NA2_a_line_is_dated_by_its_claims_newest_status_as_detection_routes_the_claim(
-        w, production_says, ar_says, signal, state, ends, want):
+        w, production_says, ar_says, signal, state, ends, want, monkeypatch):
     """Blue Cross claim 337 (service Jan 5, 2026, charged Jan 7), never answered: Production's line gives one status and the
     A/R of the same day another. Detection routes the claim by its newest status, the A/R's on a tie (G8 and C3f read
     ema_checks.claim_statuses). Production 'Rejected' and the A/R 'Payment Pending': G8 lists the claim as one the payer has,
@@ -1359,6 +1361,7 @@ def test_side_by_side_NA2_a_line_is_dated_by_its_claims_newest_status_as_detecti
     EMA still called the claim Rejected on Jun 1, so no send had reached the payer in time, whatever day it was charged.
     Production 'Payment Pending' and the A/R 'Rejected': C3f lists the claim as one that never reached the payer, its item
     expired after the limit, and the line is past its window that day (before: a gap to 2028)."""
+    every_limit_confirmed(monkeypatch)
     usual_835(w.s, "99213", 80, 150, base=1500)
     lk = F.link_no(337)
     rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 7), status=production_says)]
@@ -1400,12 +1403,13 @@ def _rejected_then_sent(w: World, second: str | None) -> int:
 @pytest.mark.parametrize("second,signal,state,want", [
     ("20260201", "NO_ANSWER", "cant_check", ("listed", "2028-04-05")),
     (None, "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05"))])
-def test_side_by_side_NA2_a_rejection_older_than_the_claims_newest_send_does_not_date_its_line(w, second, signal, state, want):
+def test_side_by_side_NA2_a_rejection_older_than_the_claims_newest_send_does_not_date_its_line(w, second, signal, state, want, monkeypatch):
     """The claim EMA called Rejected in January (_rejected_then_sent). Detection reads a claim's status only where it is
     newer than the claim's newest send (P2): sent again on Feb 1, after the rejection, P2 lists C002 as never answered, its
     date running the appeal window past the limit, and the audit's line is listed by that item to Apr 5, 2028 (before: past
     its window on Apr 5, 2026, the money counted lost while its item was worked). With no send after the rejection, C3f's
     item for the rejected claim ended with the limit, and the line is past its window that day."""
+    every_limit_confirmed(monkeypatch)
     lk = _rejected_then_sent(w, second)
     w.run("2026-06-10")
     o = observe(w, "2026-06-10")
@@ -1432,7 +1436,7 @@ def test_side_by_side_NA2_a_claim_sent_again_after_its_rejection_waits_with_dete
     (D(2026, 1, 25), "NO_ANSWER", "cant_check", ("listed", "2028-04-05")),
     (D(2026, 6, 5), "NOT_SENT", "expired", ("past_window", "2026-04-05"))])
 def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as_detection_lists_the_claim(
-        w, ar_as_of, signal, state, want):
+        w, ar_as_of, signal, state, want, monkeypatch):
     """Anthem claim ZZ00T0397C001 (99213 $150, service Jan 5, 2026, charged Jan 6) went out on Jan 8, and only the 837s show
     it (EMA's weekly exports do not list it). Production (as of Jan 20) and the A/R (as of `ar_as_of`) call it Batched for
     Printing, a day after that send; no later send and no answer. A later Production holds only other claims. The 837 pass
@@ -1441,6 +1445,7 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
     past the limit; the audit's line is listed by that item to Apr 5, 2028 (before: past its window on Apr 5, 2026, the
     money counted lost while a biller worked it). With the A/R of Jun 5, C3b lists it as never sent, dated by the limit,
     and the line is past its window that day."""
+    every_limit_confirmed(monkeypatch)
     from tests.test_837_sends import clm837, send
     s, lk = w.s, F.link_no(397)
     usual_835(s, "99213", 80, 150, base=880)
@@ -1471,7 +1476,7 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
     ("2026-03-10", None, "NO_ANSWER", "cant_check", ("listed", "2028-04-09")),
     (None, "20260312", "NO_ANSWER", "cant_check", ("listed", "2028-04-11"))])
 def test_side_by_side_NA2_a_print_batch_of_a_newer_submission_beside_an_older_send_dates_the_line_as_their_path_does(
-        w, c2_submitted, c2_837, signal, state, want):
+        w, c2_submitted, c2_837, signal, state, want, monkeypatch):
     """Anthem bill ZZ00T0398 (99213 $150, service Jan 5, 2026, charged Jan 6): C001 went out on Jan 8 (its 837, and the
     export of Jan 15 gives it that submission date and Payment Pending). C002, the bill made again, is in EMA's print batch
     in the export of Mar 15 (with the submission date `c2_submitted`, and an 837 of its own sent on `c2_837`). Production
@@ -1480,6 +1485,7 @@ def test_side_by_side_NA2_a_print_batch_of_a_newer_submission_beside_an_older_se
     first-filing limit: on Jun 10 its item has expired and the line is past its window on Apr 5, 2026 (before: C001's send
     counted for C002, so the audit read the line as reached and counted a gap to 2028 that named the expired item). With a
     submission date or an 837 of its own, C002 went out: never answered, the line listed by that item."""
+    every_limit_confirmed(monkeypatch)
     from tests.test_837_sends import clm837, send
     from tests.test_workable import ema
     s, lk = w.s, F.link_no(398)
@@ -1572,13 +1578,14 @@ def test_side_by_side_NA2_a_rejection_older_than_the_claims_own_submission_date_
 
 
 @pytest.mark.parametrize("ar_as_of,signal", [(D(2026, 1, 25), "REJECTED_PRE_PAYER"), (D(2026, 6, 5), "NOT_SENT")])
-def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_not_sent_keeps_the_limit(w, ar_as_of, signal):
+def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_not_sent_keeps_the_limit(w, ar_as_of, signal, monkeypatch):
     """The other side of the 837 pass's rule above: Anthem claim ZZ00T0396C001 (99213 $150, service Jan 5, 2026, charged
     Jan 6) went out on Jan 8 (its 837, and the submission date EMA's weekly exports of Jan 10 give, calling it Payment
     Pending). Production and the A/R (as of `ar_as_of`, after that export) call it Batched for Printing; no answer. The
     exports' path (P1) hands it to EMA's own check (C3b): a status of Jun 5 is listed NOT_SENT, and one of Jan 25, too old
     for C3b, is listed never sent all the same (_left_unsent: in EMA's print batch). Either way its item is dated by the
     first-filing limit and has expired on Jun 10, and the audit's line is past its window on Apr 5, 2026, never a gap."""
+    every_limit_confirmed(monkeypatch)
     from tests.test_837_sends import clm837, send
     from tests.test_workable import ema
     s, lk = w.s, F.link_no(396)
@@ -1616,7 +1623,7 @@ def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_
     ("Rejected", "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05")),
     ("Submitted", "NO_ANSWER", "cant_check", ("listed", "2028-04-05"))])
 def test_side_by_side_NA2_the_exports_own_status_after_their_submission_date_dates_the_line_as_their_path_does(
-        w, export_says, signal, state, want):
+        w, export_says, signal, state, want, monkeypatch):
     """Anthem claim ZZ00T0399C001 (99213 $150, service Jan 5, 2026, charged Jan 6) went out on Jan 8 (its 837). Production
     (as of Jan 20) and the A/R (as of Jan 25) call it Rejected. EMA's weekly exports of Feb 5 list it with a submission date
     of Feb 1 and the status `export_says`; no later 837 and no answer. The exports' path (P1) chases the claim and reads the
@@ -1624,6 +1631,7 @@ def test_side_by_side_NA2_the_exports_own_status_after_their_submission_date_dat
     limit, so on Jun 10 its item has expired and the line is past its window on Apr 5, 2026 (before: the A/R's Rejected was
     older than the submission date of Feb 1, so the audit read the claim as sent again and counted a gap to 2028 that no
     live item works). Submitted reached the payer: never answered, the line listed by that item to Apr 5, 2028."""
+    every_limit_confirmed(monkeypatch)
     from tests.test_837_sends import clm837, send
     from tests.test_workable import ema
     s, lk = w.s, F.link_no(399)

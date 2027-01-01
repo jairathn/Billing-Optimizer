@@ -481,31 +481,43 @@ def whole_kept(store) -> None:
     store.conn.commit()
 
 
-UNDONE = "took that claim's payment back on May 1, 2026"
+def asked_again(action: str, part: str, on: int, paid: bool = True) -> bool:
+    """While the payer still takes a first claim (here the 90 days from the visit that plans commonly set), the part goes out again as a new one
+    (1 Jan 2027: of the parts billed again after such a refusal as many were paid as of those corrected). After that day the payer is asked to work
+    the claim it has."""
+    what = "payment" if paid else "answer"
+    if on <= 90:
+        return action.replace("Today is the last day (May 31, 2026): do it today. ", "").startswith(f"Send {part} again as a new claim by May 31, 2026: ") \
+            and f"took that {what} back on May 1, 2026" in action
+    return action.startswith(f"Ask Anthem / BCBS to work {part} again") and f"{'that claim' + chr(39) + 's payment' if paid else 'its answer to that claim'} back on May 1, 2026" in action
 
 
+@pytest.mark.parametrize("on", [70, 90, 91], ids=["in time", "the last day for a claim", "the day after"])
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("carc,signal", [("B20", "DENIED_OTHER"), ("97", "PROCEDURE_BUNDLED")])
-def test_a_slide_counted_in_a_whole_code_taken_back_is_asked_for_again(store, ledger, tmp_path, host, carc, signal):
+def test_a_slide_counted_in_a_whole_code_taken_back_is_asked_for_again(store, ledger, tmp_path, host, carc, signal, on):
     refused(store, "88305", carc, payer=ANT, signal=signal, category="denial" if carc == "B20" else "bundling", actionable="appeal", mods="TC")
     billed_whole(store)
     if host != "server":
         whole_kept(store)
-    out = told(store, ledger, tmp_path, host, dd(90))
+    out = told(store, ledger, tmp_path, host, dd(on))
     action, all_ = out["next_step"]["action"], words(out)
-    assert action.startswith("Ask Anthem / BCBS to work 88305-TC again") and UNDONE in action, action
+    assert asked_again(action, "88305-TC", on), action
+    # (a new claim is no appeal, so no batch of appeals takes it. B20 asks whose service was counted, which is none either)
+    assert out["next_step"]["appeal_ok"] is (on > 90 and carc == "97"), out["next_step"]
     for never in ("which provider's service", "specimen of its own", "modifier indicator"):
         assert never not in all_, all_
 
 
+@pytest.mark.parametrize("on", [90, 91])
 @pytest.mark.parametrize("host", HOSTS)
-def test_a_whole_claim_for_a_reading_gets_the_same_step(store, ledger, tmp_path, host):
+def test_a_whole_claim_for_a_reading_gets_the_same_step(store, ledger, tmp_path, host, on):
     whole(store, [("88305", "26", "97", [], 60)], "97", payer=ANT, kept=True)
     billed_whole(store)
     if host != "server":
         whole_kept(store)
-    action = told(store, ledger, tmp_path, host, dd(90))["next_step"]["action"]
-    assert action.startswith("Ask Anthem / BCBS to work 88305-26 again") and UNDONE in action, action
+    action = told(store, ledger, tmp_path, host, dd(on))["next_step"]["action"]
+    assert asked_again(action, "88305-26", on), action
 
 
 @pytest.mark.parametrize("name,kw", [("still paid", dict(back=False)), ("paid again since", dict(again=True)), ("another patient's", dict(patient="MEMBER-TEST-2")),
@@ -518,32 +530,35 @@ def test_a_whole_code_that_stands_or_is_not_his_changes_nothing(store, ledger, t
     assert ("Answered as the whole service" if name in ("still paid", "paid again since") else "which provider's service it counted") in all_, all_
 
 
-@pytest.mark.parametrize("code,carc,signal,mods,want", [
-    ("88305", "97", "PROCEDURE_BUNDLED", "TC", "work 88305-TC again"), ("99214", "197", "DENIED_AUTH", None, "seldom needs an authorization")])
-def test_a_call_on_file_does_not_hide_that_step_by_phone(store, code, carc, signal, mods, want):
+@pytest.mark.parametrize("code,carc,signal,mods,on,want", [
+    ("88305", "97", "PROCEDURE_BUNDLED", "TC", 90, "Send 88305-TC again as a new claim"), ("88305", "97", "PROCEDURE_BUNDLED", "TC", 91, "work 88305-TC again"),
+    ("99214", "197", "DENIED_AUTH", None, 90, "seldom needs an authorization")])
+def test_a_call_on_file_does_not_hide_that_step_by_phone(store, code, carc, signal, mods, on, want):
     refused(store, code, carc, payer=ANT, signal=signal, category="bundling" if carc == "97" else "denial", actionable="appeal", mods=mods)
     billed_whole(store)
     f = story._load(store.conn, "F1")
     st = {"work_state": "work_now", "rule": "follow_up_due", "state_basis": "a call with no answer", "follow_up_on": dd(85),
           "work": dict(kind="call", source="ar", date=dd(30), dated_by="first_seen")}
-    action, steps, _who = story._call_step(store.conn, f, story._gather(store.conn, f, dd(90)), st, dd(90))
+    action, steps, _who = story._call_step(store.conn, f, story._gather(store.conn, f, dd(on)), st, dd(on))
     assert want in action and steps[0].startswith("Read the claim's notes in EMA first"), (action, steps[0])
 
 
+@pytest.mark.parametrize("on", [90, 91])
 @pytest.mark.parametrize("host", HOSTS)
-def test_a_whole_code_put_on_the_deductible_and_undone_says_so(store, ledger, tmp_path, host):
+def test_a_whole_code_put_on_the_deductible_and_undone_says_so(store, ledger, tmp_path, host, on):
     refused(store, "88305", "97", payer=ANT, signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal", mods="26")
-    for k, on, status, sign in ((71, 18, "1", 1), (72, 60, "22", -1)):
-        remit(store, trace=F.check_no(k), paid_on=dd(on), payer=ANT["payer_name"], claims=[
+    for k, day_, status, sign in ((71, 18, "1", 1), (72, 60, "22", -1)):
+        remit(store, trace=F.check_no(k), paid_on=dd(day_), payer=ANT["payer_name"], claims=[
             {"pcn": F.claim_id(7), "status": status, "cfi": "12", "pccn": f"W-{k}", "lines": [
                 ln("88305", sign * 200, 0, [("CO", "45", sign * 102), ("PR", "1", sign * 98)], svc=dd(0), lcn="1", allowed=sign * 98)]}])
     if host != "server":
         whole_kept(store)
-    action = told(store, ledger, tmp_path, host, dd(90))["next_step"]["action"]
-    assert "took its answer to that claim back on May 1, 2026, so nothing is allowed for it now" in action and "payment back" not in action, action
+    action = told(store, ledger, tmp_path, host, dd(on))["next_step"]["action"]
+    assert asked_again(action, "88305-26", on, paid=False) and "so nothing is allowed for it now" in action and "payment back" not in action, action
 
 
-def test_the_whole_code_is_found_by_emas_person_where_no_member_number_ties_them(store, ledger, tmp_path):
+@pytest.mark.parametrize("on", [90, 91])
+def test_the_whole_code_is_found_by_emas_person_where_no_member_number_ties_them(store, ledger, tmp_path, on):
     refused(store, "88305", "97", payer=ANT, signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal", mods="TC")
     billed_whole(store)
     load(store, ledger, tmp_path, [charge(F.link_no(k), cpt="88305", amount=200, patient=0, svc=SERVICE) for k in (1, 7)])
@@ -552,7 +567,8 @@ def test_the_whole_code_is_found_by_emas_person_where_no_member_number_ties_them
     store.conn.execute("UPDATE claims SET patient_id = claim_key")                 # (each remittance writes the member number its own way)
     store.conn.execute("UPDATE findings SET ema_link = ?", (F.link_no(1),))
     store.conn.commit()
-    assert UNDONE in told(store, ledger, tmp_path, "server", dd(90))["next_step"]["action"]
+    action = told(store, ledger, tmp_path, "server", dd(on))["next_step"]["action"]
+    assert asked_again(action, "88305-TC", on), action
 
 
 # ---------------------------------------- a corrected claim refused again, a visit refused for no authorization, a biopsy
@@ -704,7 +720,8 @@ def test_a_procedure_whose_level_of_care_was_changed_is_still_a_question_of_the_
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("part", ["both refused", "the other part paid"])
 def test_two_parts_the_payer_does_not_take_apart_go_back_as_one_code(store, ledger, tmp_path, host, part):
-    """TC and 26 refused with N390 (it cannot be billed separately), and the answer to the code billed whole taken back."""
+    """TC and 26 refused with N390 (it cannot be billed separately), and the answer to the code billed whole taken back. Where the payer paid the other
+    part, the same part sent once more by itself would get the same answer: the payer is asked to work the one it has."""
     refused(store, "88305", "97", "N390", payer=ANT, signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal", mods="TC", answers=(70,))
     billed_whole(store)
     other_day(store, 8, 0, "88305", payer=ANT, mods="26", on=dd(70), rmk=["N390"], reason="97", paid=0 if part == "both refused" else 40)

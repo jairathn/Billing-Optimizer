@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 from remitwatch import selfcheck as sc, story  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_sizes_and_rates import World, clean, clm, kind, sv  # noqa: E402,F401
 
 DOS = "20260105"
@@ -60,9 +61,10 @@ def test_the_window_runs_from_the_first_answer(tmp_path, kind, carc, again):  # 
 
 
 @pytest.mark.parametrize("again", ["CO*18", "OA*18"])
-def test_the_refusal_never_brings_an_expired_denial_back(tmp_path, kind, again):  # noqa: F811
+def test_the_refusal_never_brings_an_expired_denial_back(tmp_path, kind, again, monkeypatch):  # noqa: F811
     """After Jul 14 the denial is past its window, though the refusal is six weeks old: no new item, and the weekly check counts
     the money as past its window, never as missed."""
+    every_limit_confirmed(monkeypatch)
     w = World(tmp_path, kind)
     denied_then_refused(w, "50", again)
     w.run("2026-07-01")

@@ -23,12 +23,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import actions, appeals, codes, detect, states, story, x12_837  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
 from tests import test_states as T  # noqa: E402
+from tests.limits import every_limit_confirmed  # noqa: E402
 from tests.test_scoreboard_year import store  # noqa: E402,F401  (a fixture: the file store and the compact image)
 from tests.test_sizes_and_rates import World, clean, clm, denied, kind, paid, sv  # noqa: E402,F401  (kind: a fixture)
 from tests.test_states import ledger  # noqa: E402,F401  (a fixture)
 from tests.test_sweep_fix2 import _send837, _tables_837  # noqa: E402
 
 AETNA, ANTHEM_MCD, HUMANA_MCD = "Aetna", "Anthem / BCBS Medicaid", "Humana Medicaid"
+
+
+@pytest.fixture(autouse=True)
+def _limits(monkeypatch):
+    """A longer window marks an item that closed, so every payer's own limit is a confirmed one here. Past one nobody confirmed the item stays in
+    Work now, and its step names the longer window (tests/test_a_limit_nobody_confirmed_closes_nothing.py)."""
+    every_limit_confirmed(monkeypatch)
+
+
 WELLCARE_MCD, INDIANA = "WellCare / Ambetter (Centene) Medicaid", "Medicaid IN"
 KY = {"state": "KY"}
 

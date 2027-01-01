@@ -181,6 +181,54 @@ def test_a_claim_only_the_837s_know_is_chased_until_a_payer_answers_it(tmp_path,
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_an_answer_that_says_nothing_answers_nothing(tmp_path, kind):
+    """Anthem's remittance of October 1 lists four claims at $0. N21 and N22 with no reason at all: N21 never got more, so it is still unanswered, and its
+    page says what came; N22 was answered on October 20. N23 gives a reason, N24 a remark: both are answers. N25's whole amount is the patient's."""
+    from remitwatch import story
+    s = _store(tmp_path, kind)
+    ids = [f"CB0000N{n}C017" for n in range(21, 26)]
+    send(s, tmp_path, [clm837(i, V) for i in ids], "20260915")
+    quiet = [answer(i, paid="0.00", cas="") for i in ids]
+    quiet[2] = answer(ids[2], paid="0.00", cas="CAS*CO*96*223.65~")
+    quiet[3] = answer(ids[3], paid="0.00", cas="LQ*HE*N130~")
+    quiet[4] = answer(ids[4], paid="0.00", cas="").replace("*223.65*0.00*0.00*", "*223.65*0.00*223.65*")
+    _remits(s, tmp_path, quiet, "20261001")
+    _remits(s, tmp_path, [answer(ids[1])], "20261020")
+    _remits(s, tmp_path, _visits(), "20261110")
+    found = _chased(s, "t1")
+    assert set(found) == {ids[0]}, sorted(found)
+    f = found[ids[0]]
+    assert f["work_state"] == "work_now" and f["shortfall_cents"] == 11760, (f["work_state"], f["state_rule"], f["shortfall_cents"])
+    assert f["title"].endswith("its remittance of 2026-10-01 lists the claim at $0 and gives no reason: 99214"), f["title"]
+    got = story.explain(s.conn, f["finding_id"], today="2026-11-10")
+    told = " ".join([got["verdict"]["sentence"], got["next_step"]["action"], *got["next_step"]["steps"]])
+    print(told)
+    assert "ask how it decided this claim: its remittance of Oct 1, 2026 lists it at $0 and gives no reason" in told, told
+    assert told.startswith("Not decided: Anthem / BCBS's remittance of Oct 1, 2026 lists this claim at $0 and gives no reason, and nothing has come since"), told
+    assert "no answer from any payer" not in told and "—" not in told
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_another_companys_answer_that_says_nothing_is_asked_about(tmp_path, kind):
+    """The claim went to Anthem; a plan's administrator lists it at $0 with no reason. Only that company can say how it decided, and its own name is given."""
+    from remitwatch import story
+    s = _store(tmp_path, kind)
+    other = {f"CB0000N{n}C017": f"202609{n - 30:02d}" for n in range(31, 35)}            # the patient's other visits, which Anthem answers
+    member = member_of("CB0000N21C017")
+    send(s, tmp_path, [clm837("CB0000N21C017", V)] + [clm837(i, [("99214", "223.65", d)], member=member) for i, d in other.items()], "20260915")
+    _remits(s, tmp_path, [answer("CB0000N21C017", paid="0.00", cas="")], "20261001", payer="MERITAIN HEALTH TEST", payer_id="MERTS")
+    _remits(s, tmp_path, [answer(i, dos=d) for i, d in other.items()], "20261005")
+    _remits(s, tmp_path, _visits(), "20261110")
+    f = _chased(s, "t1")["CB0000N21C017"]
+    who = (json.loads(f["evidence"])["secondary_answer"].get("name") or json.loads(f["evidence"])["secondary_answer"]["payer"])
+    assert "; only " in f["title"] and "answered, with $0 and no reason" in f["title"] and "TPAs" not in f["title"], f["title"]
+    got = story.explain(s.conn, f["finding_id"], today="2026-11-10")
+    said, told = got["verdict"]["sentence"], got["next_step"]["action"]
+    assert said.startswith(f"Not decided: {who} answered this claim on Oct 1, 2026 with $0 and no reason, and nothing came from Anthem / BCBS, the payer it was"), said
+    assert told.startswith(f"Call {who} and ask how it decided this claim: it answered it on Oct 1, 2026 with $0 and no reason") and "TPAs" not in told, told
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_an_837_claim_is_held_and_counted_when_its_payers_remittances_stop_before_its_due_day(tmp_path, kind):
     """Humana's remittances stop on September 25 while the feed reaches November 10 (misuse check CH-8). The 837s show:
     - H01, sent to Humana September 20 (due October 20): nothing on file says whether Humana answered it. Not listed,

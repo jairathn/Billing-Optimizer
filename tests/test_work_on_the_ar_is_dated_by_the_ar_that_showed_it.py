@@ -169,7 +169,7 @@ def test_two_ars_of_one_day_loaded_before_show_no_change(store, ledger, tmp_path
     _refused(store)
     _report(store, ledger, tmp_path, "Payment Pending", 30)
     _ar_alone(store, ledger, tmp_path, 31, _ar("Denied"))
-    monkeypatch.setattr(ema_reports, "_now", lambda: "2027-01-01T00:00:00+00:00")
+    monkeypatch.setattr(ema_reports, "_now", lambda: "2099-01-01T00:00:00+00:00")
     _ar_alone(store, ledger, tmp_path, 31, _ar("Payment Pending"))
     _as_an_older_build_left_it(store)
     assert _sends(store, 91) == []
@@ -181,7 +181,7 @@ def test_two_production_reports_of_one_day_loaded_before_show_no_change(store, l
     _refused(store)
     _report(store, ledger, tmp_path, "Denied", 30)
     for reader in (ema_reports, ema_ledger):
-        monkeypatch.setattr(reader, "_now", lambda: "2027-01-01T00:00:00+00:00")
+        monkeypatch.setattr(reader, "_now", lambda: "2099-01-01T00:00:00+00:00")
     _report(store, ledger, tmp_path, "Payment Pending", 30)
     said = {tuple(r) for r in store.conn.execute("SELECT value, first_seen FROM ema_link_events WHERE kind = 'status' AND link = ?", (F.link_no(1),))}
     assert said == {("Denied", dd(30)), ("Payment Pending", dd(30))}, said

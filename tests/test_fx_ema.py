@@ -275,7 +275,8 @@ def _audit_gaps(s, today):
     ensure_schema(s.conn)
     selfcheck.self_audit(s.conn, today=today, force=True)
     return [dict(zip(("key", "category", "deadline", "cents"), r)) for r in s.conn.execute(
-        "SELECT key, category, deadline, cents FROM selfcheck_audit_items WHERE list='gap' ORDER BY key")]
+        """SELECT key, category, deadline, cents FROM selfcheck_audit_items WHERE list='gap' AND audit_id =
+           (SELECT audit_id FROM selfcheck_audits ORDER BY at DESC, rowid DESC LIMIT 1) ORDER BY key""")]
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -885,8 +886,9 @@ def test_the_self_audit_reads_an_anthem_medicaid_plans_state_from_its_contract_c
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_self_audit_dates_a_federal_employee_program_clinical_denial_as_the_product_does(tmp_path, kind):
     """fx-ema-r2-5, the other way: a Federal Employee Program clinical denial (CO-50) billed through Blue Cross. The product
-    reads the plan and dates it by the FEP's reconsideration, six months from the notice (2026-07-10); on September 1 it is
-    past its window, so the audit counts no gap (before: Anthem's commercial two years, a gap dated 2028-01-10)."""
+    reads the plan and dates it by the FEP's reconsideration, six months from the notice (2026-07-10), never by Anthem's commercial
+    two years (2028-01-10). Nobody has confirmed those six months for a practice in the plan's network, so on September 1 the line is
+    still a gap, until a year from the notice (usual_limit), and past that day it is none."""
     s, lg = _world(tmp_path, kind)
     lg.close()
     payer, cfi, plan = "BLUE CROSS TEST", "BL", "FEDERAL EMPLOYEE PROGRAM TEST"
@@ -896,8 +898,9 @@ def test_the_self_audit_dates_a_federal_employee_program_clinical_denial_as_the_
     want = _product_end(grp, gkind, "2026-01-10", "2026-01-02", {"payer_name": payer, "claim_filing_indicator": cfi,
                                                                 "contract_class": plan, "carc": "50", "paid_cents": 0})
     assert want == "2026-07-10", want
-    gaps = [g for g in _audit_gaps(s, "2026-09-01") if g["category"] == "denial_in_window"]
-    assert gaps == [], gaps
+    got = {day: [g["deadline"] for g in _audit_gaps(s, day) if g["category"] == "denial_in_window"]
+           for day in ("2026-07-10", "2026-09-01", "2027-01-11")}
+    assert got == {"2026-07-10": ["2026-07-10"], "2026-09-01": ["2027-01-10"], "2027-01-11": []}, got
 
 
 def _timely_world(s, lg, tmp_path, *, second_item: bool):

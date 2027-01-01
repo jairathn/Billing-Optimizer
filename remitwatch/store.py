@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Iterable, Iterator
 
 from .codes import nothing_allowed, own_claim_number
-from .x12_835 import Parsed835, iter_835_paths, parse_835_file
+from .x12_835 import Parsed835, iter_835_paths, parse_835_file, split_code
 
 SCHEMA_VERSION = 3
 
@@ -464,6 +464,171 @@ def own_numbers(conn: sqlite3.Connection) -> int:
         if table in has:
             conn.execute(f"UPDATE {table} SET {col} = rw_own_number({col}){more} WHERE {col} {letters} AND rw_own_number({col}) IS NOT NULL")
     conn.commit()
+    return len(got)
+
+
+NOT_OURS = "CLP01 PRINTED"      # what an answer names in place of a claim number of the practice's (0, a word, a name)
+_name = lambda last, first: (re.sub(r"[^A-Z]", "", str(last or "").upper()), re.sub(r"[^A-Z]", "", str(first or "").upper())[:5])     # noqa: E731
+
+
+def numbers_by_name(conn: sqlite3.Connection) -> set[str]:
+    """Give every answer that names no claim of the practice's the claim it answers, at the start of each analysis. A claim typed into a payer's
+    portal, or sent on paper, comes back under 0, a word or the patient's name, and every rule ties an answer to its claim by the number: of 107 such
+    answers since 2024 some stood on the list as claims nobody had answered (1 Jan 2027). The patient's name and every day and code of the answer have
+    to fit one bill alone in the practice's own claim files; with two of them, or none, nothing is changed. The number is that bill's newest one
+    sent by the day of the answer. What was printed is kept beside (NOT_OURS). The claims that were given their number."""
+    has = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not {"claims_837", "lines_837"} <= has:
+        return set()
+    unknown = [r for r in conn.execute("""SELECT c.claim_key, c.patient_control_number, c.patient_last, c.patient_first, c.statement_from, t.payment_date, c.other_refs
+                                          FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                                          WHERE COALESCE(c.patient_control_number, '') NOT GLOB '*[A-Z][A-Z][0-9][0-9]*C[0-9][0-9][0-9]'""")
+               if all(_name(r[2], r[3]))]
+    said: dict[str, list] = {}
+    for i in range(0, len(unknown), 500):
+        part = unknown[i:i + 500]
+        holes = ",".join("?" * len(part))
+        sent = {n for (n,) in conn.execute(f"SELECT patient_control_number FROM claims_837 WHERE patient_control_number IN ({holes})", [r[1] for r in part])}
+        for ck, day, code in conn.execute(f"""SELECT claim_key, service_date, COALESCE(NULLIF(original_procedure_code, ''), procedure_code) FROM lines
+                                              WHERE claim_key IN ({holes})""", [r[0] if r[1] not in sent else None for r in part]):
+            said.setdefault(ck, []).append((day, code))         # (a number the practice did send, whatever its shape, is read as it stands)
+    names = {_name(r[2], r[3]) for r in unknown if r[0] in said}
+    if not names:
+        return set()
+    ours: dict[str, tuple] = {}                 # a claim file's claim -> (the patient, its number, the day it was sent)
+    for k, n, last, first, on in conn.execute("SELECT claim_837_key, patient_control_number, patient_last, patient_first, bht_created FROM claims_837"):
+        if n and n[-4:-3] == "C" and (who := _name(last, first)) in names:
+            ours[k] = (who, n, str(on or "")[:10])
+    bills: dict[tuple, dict] = {}               # (the patient, a day, a code) -> {bill: [(the day sent, its number)]}
+    for k, day, code in conn.execute("SELECT claim_837_key, service_date, procedure_code FROM lines_837"):
+        if k in ours:
+            who, n, on = ours[k]
+            bills.setdefault((who, day, code), {}).setdefault(n[:-4], set()).add((on, n))
+    got = []
+    for ck, printed, last, first, opens, answered, refs in unknown:
+        fit = [bills.get((_name(last, first), day or opens, code), {}) for day, code in said.get(ck, ())]
+        one = set.intersection(*map(set, fit)) if fit else set()
+        if len(one) == 1:
+            numbers = {x for b in fit for x in b[next(iter(one))]}
+            by_then = {x for x in numbers if x[0] <= str(answered or "9999")[:10]} or numbers
+            got.append((max(by_then)[1], json.dumps({**json.loads(refs or "{}"), NOT_OURS: printed}), ck))
+    for own, kept, ck in got:
+        conn.execute("UPDATE claims SET patient_control_number = ?, other_refs = ? WHERE claim_key = ?", (own, kept, ck))
+        conn.execute("UPDATE lines SET patient_control_number = ? WHERE claim_key = ?", (own, ck))
+        if "findings" in has:
+            conn.execute("UPDATE findings SET patient_control_number = ? WHERE claim_key = ?", (own, ck))
+    if got:
+        if "ema_link_map" in has:
+            # what EMA shows of such a visit hung on the number that was printed: it is tied again by this analysis (detect._ema_prepare)
+            conn.executemany("UPDATE ema_link_map SET bill = NULL WHERE claim_id = ?", sorted({(json.loads(kept)[NOT_OURS],) for _own, kept, _ck in got
+                                                                                               if json.loads(kept)[NOT_OURS]}))
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:map_dirty', '1')")
+        conn.commit()
+    return {ck for _own, _kept, ck in got}
+
+
+PLAN_AS_READ, ADVANTAGE = "CLP06", "16"
+
+
+def own_plans(conn: sqlite3.Connection) -> dict[str, str]:
+    """Give every answer of a Medicare Advantage plan that its remittance files as another kind (a PPO, a POS, an HMO) that plan's own filing
+    indicator, at the start of each analysis: every rule and page reads the plan from it (its deadline, the law a letter cites, its prices, its
+    name). Two things prove it. The contract class on the remittance names Medicare, or a plan for people with Medicare and Medicaid. Or it says that the
+    member is another Blue plan's, and every charge EMA holds of the claim has a Medicare Advantage plan of the same company as its first insurer (of 250
+    such claims whose price could tell, 247 had been paid that plan's, 1 Jan 2027), or a payment of the claim bears the federal cut (CO-253), which only
+    Medicare and its Advantage plans hold back. What was printed is kept beside (PLAN_AS_READ), and comes back where EMA's plan changes. The claims that
+    changed, each with the indicator it had until now."""
+    from . import insurer_key as ik
+    from .codes import payer_group_kind
+    rows = conn.execute("""SELECT claim_key, patient_control_number, claim_status_code, payer_name, payer_id, contract_class, claim_filing_indicator, other_refs
+                           FROM claims WHERE COALESCE(claim_filing_indicator, '') <> ? AND COALESCE(contract_class, '') <> '' OR other_refs LIKE ?""",
+                        (ADVANTAGE, f'%"{PLAN_AS_READ}"%'))
+    said: dict[tuple, str] = {}
+    named: list[tuple] = []                 # [(claim, its indicator now, what was printed, its references)] whose remittance says it
+    asked: list[tuple] = []                 # those EMA has to say it of: the same, with the claim's bill and the company
+    for ck, pcn, status, name, pid, cc, now, refs in rows:
+        kept = json.loads(refs or "{}")
+        printed = kept.get(PLAN_AS_READ, now)
+        k = (name, pid, cc, printed)
+        if k not in said:
+            group, kind = payer_group_kind(name, printed)
+            p = ik.product_of(name, printed, cc, None, pid) if kind == "commercial" and payer_group_kind(name, ADVANTAGE)[1] == "medicare_advantage" else None
+            said[k] = "" if p is None else "named" if p.lob == "medicare_advantage" or ik.DUAL_PLAN.search(cc or "") else p.family if p.lob == "bluecard" else ""
+        if said[k] == "named":
+            named.append((ck, now, printed, kept))
+        elif said[k] and str(status or "") not in ("2", "20", "3", "21"):
+            asked.append((ck, now, printed, kept, str(pcn or "")[:-4], said[k]))
+    has = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    plans: dict[str, set] = {}
+    bills = sorted({x[4] for x in asked if x[4]}) if "ema_lines" in has else []
+    for i in range(0, len(bills), 500):
+        chunk = bills[i:i + 500]
+        for bill, group, kind, name in conn.execute(
+                f"""SELECT DISTINCT bill, payer_group, payer_kind, primary_payer FROM ema_lines
+                    WHERE bill IN ({','.join('?' * len(chunk))}) AND COALESCE(status_class, '') <> 'void' AND COALESCE(facility, 0) = 0""", chunk):
+            plans.setdefault(bill, set()).add((kind, ik.family_of(group or "", name)))
+    bear = _bear_the_federal_cut(conn, [x[0] for x in asked])
+    cut = {x[4] for x in asked if x[0] in bear} - {""}          # (the bills: one visit, one plan)
+    got, was = [], {}
+    for ck, now, printed, kept, *of in named + asked:
+        own = ADVANTAGE if not of or of[0] in cut or plans.get(of[0]) == {("medicare_advantage", of[1])} else printed
+        if own != now:
+            kept.pop(PLAN_AS_READ, None)
+            got.append((own, json.dumps({**kept, PLAN_AS_READ: printed} if own != printed else kept), ck))
+            was[ck] = now
+    if got:
+        conn.executemany("UPDATE claims SET claim_filing_indicator = ?, other_refs = ? WHERE claim_key = ?", got)
+        conn.commit()
+    return was
+
+
+def _bear_the_federal_cut(conn: sqlite3.Connection, claims: list[str]) -> set[str]:
+    """Those of the claims with a line whose payment was cut by the federal 2% (CO-253)."""
+    if not claims:
+        return set()
+    lines = {r[0] for r in conn.execute("SELECT line_key FROM adjustments WHERE reason_code = '253' AND group_code = 'CO' AND amount_cents > 0")}
+    out = set()
+    for i in range(0, len(claims), 500):
+        chunk = claims[i:i + 500]
+        out |= {ck for ck, lk in conn.execute(f"SELECT claim_key, line_key FROM lines WHERE claim_key IN ({','.join('?' * len(chunk))})", chunk) if lk in lines}
+    return out
+
+
+CODE_AS_READ = "SVC01"
+
+
+def own_codes(conn: sqlite3.Connection) -> set[str]:
+    """Take apart the codes printed with their modifiers inside them (x12_835.split_code) on the answers a store already holds, at the start of
+    each analysis: a file read since has them apart. What was printed is kept beside (CODE_AS_READ). The lines put right."""
+    got = []
+    for lk, printed, mods, refs in conn.execute(
+            """SELECT line_key, procedure_code, modifiers, other_refs FROM lines
+               WHERE length(procedure_code) > 7 AND substr(procedure_code, 6, 1) IN (' ', '-')"""):
+        own = split_code(printed)
+        if own:
+            mods = own[1] + [m for m in json.loads(mods or "[]") if m not in own[1]]
+            got.append((own[0], json.dumps(mods), mods[0], (mods + [None])[1], json.dumps({**json.loads(refs or "{}"), CODE_AS_READ: printed}), lk))
+    if got:
+        conn.executemany("UPDATE lines SET procedure_code = ?, modifiers = ?, modifier_1 = ?, modifier_2 = ?, other_refs = ? WHERE line_key = ?", got)
+        conn.commit()
+    return {x[-1] for x in got}
+
+
+def own_days(conn: sqlite3.Connection) -> int:
+    """A line printed with no day of its own but a period of several days (its first day a month before the visit, in one file) is of the day another answer of the
+    same bill gives for the same code, where one such day lies in that period: at the start of each analysis. Until 1 Jan 2027 a copy a plan had refused, of a visit the
+    same plan had paid, read as a visit of no day, and its whole charge was asked for again. How many lines were put right."""
+    got = []
+    for lk, pcn, code, first, last in conn.execute(
+            """SELECT line_key, patient_control_number, COALESCE(original_procedure_code, procedure_code), service_period_start, service_period_end FROM lines
+               WHERE service_date IS NULL AND service_period_start < service_period_end""").fetchall():
+        days = [d for (d,) in conn.execute("""SELECT DISTINCT l.service_date FROM claims c JOIN lines l USING (claim_key) WHERE c.patient_control_number = ?
+                                                 AND COALESCE(l.original_procedure_code, l.procedure_code) = ? AND l.service_date BETWEEN ? AND ?""", (pcn, code, first, last))]
+        if len(days) == 1:
+            got.append((days[0], lk))
+    if got:
+        conn.executemany("UPDATE lines SET service_date = ? WHERE line_key = ?", got)
+        conn.commit()
     return len(got)
 
 

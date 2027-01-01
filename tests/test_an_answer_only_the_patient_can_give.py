@@ -85,10 +85,11 @@ def test_the_form_for_a_dependent_is_the_members_to_send(w):
 
 def test_a_dependent_the_plan_does_not_cover_stays_the_patients(w):
     """With no form asked for, 'not an eligible dependent' is the plan's last word, and under PR the patient's to pay (the owner's decision of 7 Dec 2026
-    on days without coverage)."""
+    on days without coverage): its item is done on the day it comes, with that answer as its proof (until 1 Jan 2027 there was none)."""
     w.remit(_visit("PR*32"), "20260405")
     w.run(today=TODAY)
-    assert w.rows("patient_control_number=?", PCN) == []
+    got = [(r["signal"], r["work_state"], r["state_rule"], r["shortfall_cents"]) for r in w.rows("patient_control_number=?", PCN)]
+    assert got == [("DENIED_COVERAGE_DATES", "done", "patient_no_coverage", 21000)], got
 
 
 @pytest.mark.parametrize("group", ["PR", "CO"])

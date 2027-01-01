@@ -758,6 +758,29 @@ def test_part_b_alone_maps_a_link_once_its_remittance_arrives_and_keeps_its_line
     assert el.refresh(store, None, log=Log())["part_b"] is None      # nothing to do
 
 
+@pytest.mark.parametrize("serverless", [False, True], ids=["server", "serverless"])
+def test_a_refresh_leaves_the_temporary_tables_of_the_run_that_asked_for_it(store, ledger, tmp_path, monkeypatch, serverless):
+    """Detection keeps the worklist as it was before a run in a temporary table and, when a remittance came or an answer got its claim number, maps EMA's claims
+    anew in that same run: the map's own setting for its sorts must not delete that table."""
+    keep_world(store, ledger, tmp_path)
+    el.refresh(store, ledger, log=Log())
+    monkeypatch.setattr(el.runtime, "serverless", lambda: serverless)
+    store.conn.execute("CREATE TEMP TABLE before_the_run AS SELECT 7 AS n")
+    store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:map_dirty', '1')")
+    store.conn.commit()
+    assert el.refresh(store, None, log=Log())["part_b"] is not None
+    assert one(store.conn, "SELECT n FROM temp.before_the_run") == (7,)
+    # with none of its own the connection takes the setting for the refresh, and has its old one back afterwards
+    store.conn.execute("DROP TABLE temp.before_the_run")
+    store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:map_dirty', '1')")
+    store.conn.commit()
+    was = one(store.conn, "PRAGMA temp_store")
+    seen = []
+    with el._Work(store.conn, None):
+        seen.append(one(store.conn, "PRAGMA temp_store"))
+    assert seen == [(2,) if serverless else (1,)] and one(store.conn, "PRAGMA temp_store") == was
+
+
 def test_refresh_runs_part_a_only_when_the_ledger_changed(store, ledger, tmp_path):
     apply(store, ledger, prod_file(tmp_path, [charge(F.link_no(1))]))
     assert el.refresh(store, ledger, log=Log())["part_a"] is not None

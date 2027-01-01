@@ -554,6 +554,18 @@ def test_an_item_that_vanishes_with_no_reason_is_kept_and_a_replaced_one_is_not(
     assert out["kept"] == 0 and c.execute("SELECT COUNT(*) FROM findings WHERE finding_id='F-gone'").fetchone()[0] == 0
 
 
+def test_a_run_that_lost_the_list_it_began_with_says_so(kind):
+    """The list as it was before the run stands in a temporary table. Where it is gone by the end, the check could not run: that is an error the Data tab
+    names, never "no items before this run" (a skipped check), as items may have vanished unseen."""
+    c = kind.conn
+    add_item(c, "F-a", line_key="La")
+    run(c, None, "r1")
+    out = run(c, lambda cn: cn.execute(f"DROP TABLE temp.{sc.SNAPSHOT}"), "r2")
+    assert check_of(sc.meta_get(c, sc.K_LAST)["checks"], "vanished")["status"] == "error" and "vanished" in out["errors"]
+    empty = run(c, lambda cn: cn.execute("DELETE FROM findings"), "r3")       # (the lost run's own list stands again by the next one)
+    assert empty["kept"] == 1 and "vanished" not in empty["errors"]
+
+
 def test_the_real_detector_with_a_dropped_rule_keeps_its_items(kind, monkeypatch):
     """The owner's fault 1 (a code bug that drops a category of items) on the real Detector: the items stay listed."""
     c = kind.conn

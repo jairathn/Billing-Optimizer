@@ -37,6 +37,7 @@ from typing import Any
 from . import part_cut
 from .appeals import DOWNCODE_LETTER_SIGNALS, HELD_WORDS, PRACTICE, build_packet, global_modifier, global_period_remarks, money
 from .codes import CARC, EM_CODES
+from .store import NOT_OURS, PLAN_AS_READ
 
 MODEL = os.environ.get("REMITWATCH_NOTE_MODEL", "claude-opus-5-5")
 MAX_NOTE_CHARS = 60000
@@ -518,7 +519,8 @@ def identifiers_for(detail: dict, raw_claim: dict | None) -> list[str]:
     vals.append(f.get("patient_control_number"))
     try:        # other references on the claim loop (for example REF*SY, the social security number, and other subscriber names)
         other = json.loads(c.get("other_refs") or "{}")
-        vals += [str(v) for v in (other.values() if isinstance(other, dict) else other) if isinstance(v, (str, int))]
+        vals += [str(v) for k, v in (other.items() if isinstance(other, dict) else enumerate(other)) if isinstance(v, (str, int))
+                 and k != PLAN_AS_READ and not (k == NOT_OURS and len(str(v)) < 4)]       # (a 0 in the place of a claim number names nobody)
     except Exception:
         pass
     return [str(v) for v in vals if v]

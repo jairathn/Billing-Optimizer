@@ -27,6 +27,7 @@ import pytest
 
 from remitwatch import actions, selfcheck as sc, story
 from tests import ema_fixtures as F
+from tests.limits import confirm_filing
 from tests.test_detect_second_payer_more import (_env, w, MED835, S, SEC, SUP, SVC, ar, charge, ema_claim, first_payer,  # noqa: F401
                                                  late, patient_paid)
 from tests.test_ema_wiring import adj, pay, remit
@@ -352,10 +353,11 @@ def test_no_second_insurer_to_bill_makes_no_item_and_is_counted(w, second, count
 
 
 @pytest.mark.parametrize("first", ["wholly", "ordinary"])
-def test_the_bills_only_medicaid_could_be_asked_for_are_listed_where_the_first_payer_paid_nothing(w, first):
+def test_what_only_medicaid_could_be_asked_for_is_listed_whether_the_first_payer_paid_or_not(w, first):
     """Medicaid as the second insurer. A bill the first payer paid nothing on is listed (the owner's decision of 23 Dec 2026: until
-    then it was only counted, snb_medicaid_second_whole, to have a figure to decide on), so it is counted nowhere else. A share
-    beside the first payer's payment makes no item and is counted, as before (tests/test_deductible_with_medicaid_second.py)."""
+    then it was only counted, snb_medicaid_second_whole, to have a figure to decide on), so it is counted nowhere else. So is a share
+    beside the first payer's payment, at a plan whose price and record nothing on file shows, and the item says that less may come (1 Jan
+    2027: until then it was only counted; tests/test_what_a_medicaid_second_still_owes.py has the rest)."""
     if first == "wholly":
         on_patient(w)
         w.load(ema_on_patient(second="KENTUCKY MEDICAID") + [late(D(2026, 5, 18))])
@@ -364,10 +366,8 @@ def test_the_bills_only_medicaid_could_be_asked_for_are_listed_where_the_first_p
         w.load(ema_claim(8, second="KENTUCKY MEDICAID") + [late(D(2026, 5, 18))])
     w.run(TODAY)
     counts = {k: v for k, v in w.wiring().items() if k.startswith("snb_medicaid")}
-    if first == "wholly":
-        assert state(w) == ("work_now", "open", 12000) and counts == {}, (w.snb(), counts)
-    else:
-        assert item(w) is None and counts == {"snb_medicaid_second": 1, "snb_medicaid_second_cents": 3000}, counts
+    assert state(w) == ("work_now", "open", 12000 if first == "wholly" else 3000) and counts == {}, (w.snb(), counts)
+    assert "so less may come" in item(w)["title"], item(w)["title"]
 
 
 def test_an_answer_that_is_not_the_payers_ema_bills_first_is_no_share_of_its(w):
@@ -383,8 +383,9 @@ def test_an_answer_that_is_not_the_payers_ema_bills_first_is_no_share_of_its(w):
     assert lists["listed"] == [] and lists["gap"] == [], lists
 
 
-def test_a_bill_past_the_second_insurers_limit_is_counted_not_listed(w):
-    """Cigna's limit (May 31) has passed by more than a month: a loss, counted with its dollars in both."""
+def test_a_bill_past_the_second_insurers_limit_is_counted_not_listed(w, monkeypatch):
+    """Cigna's own limit (May 31), confirmed by its manual, has passed by more than a month: a loss, counted with its dollars in both."""
+    confirm_filing(monkeypatch, r"^Cigna$")
     on_patient(w)
     w.load(ema_on_patient() + [late(D(2026, 7, 8))])
     w.run("2026-07-10")

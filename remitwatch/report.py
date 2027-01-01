@@ -158,7 +158,9 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
     # what is due and still appealable is what Work now lists (the To do and Started items the rules keep there, as
     # Today's step 1 counts them), never an item the rules put in Waiting, Done or Expired (review E-3)
     todo = "status IN ('open','in_progress') AND " + todo_sql(store.conn, today)
-    due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, {last} AS appeal_deadline
+    # (one open only past a limit nobody confirmed has no day to name: remitwatch.usual_limit)
+    past = "(COALESCE(late_kind, '') <> '' AND COALESCE(late_until, '') = '')" if {"late_kind", "late_until"} <= fcols else "0"
+    due = q(f"""SELECT signal, payer_group, patient_control_number, service_date, procedure_code, shortfall_cents, {last} AS appeal_deadline, {past} AS past_usual
                FROM findings WHERE {todo} AND COALESCE(stale,0)=0 AND actionable IN ('appeal','correct_and_resubmit') AND {last} BETWEEN ? AND ?
                  AND signal NOT IN {OWNER_WORK_SQL}{skin}
                ORDER BY {last}, shortfall_cents DESC LIMIT 40""", (today, horizon))
@@ -172,7 +174,7 @@ def build_report(store: Store, run_id: str | None = None, sync_stats: dict | Non
         lines.append("| due | payer | claim | date of service | code | what | dollars |")
         lines.append("|---|---|---|---|---|---|---:|")
         for r in due:
-            lines.append(f"| {say_when(r['appeal_deadline'])} | {r['payer_group']} | {r['patient_control_number']} | {say_when(r['service_date'])} | "
+            lines.append(f"| {'now: past the usual limit' if r['past_usual'] else say_when(r['appeal_deadline'])} | {r['payer_group']} | {r['patient_control_number']} | {say_when(r['service_date'])} | "
                          f"{r['procedure_code'] or ''} | {say_what(r['signal'])} | {money(r['shortfall_cents'])} |")
     else:
         lines.append("Nothing due.")

@@ -29,7 +29,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import runlog, silence
+from . import runlog, silence, usual_limit
 from .codes import carc_text, plan_words, whose
 
 # ------------------------------------------------------------------ how a second payer's payments reach the files
@@ -376,10 +376,23 @@ def own_facts(fx: dict) -> None:
 LEFT_SIZE = "left_on_claim"     # the size of a share part of which the claim's other lines already cover (states._size)
 
 
+def from_the_first(fx: dict, p: dict) -> bool:
+    """Whether EMA made a posting from the remittance on which the item's own payer answered the claim as the one that pays first, whatever name
+    EMA posted it under (1 Jan 2027: a plan's own payment under its company's name, which was the second plan's too, had closed the share as paid)."""
+    from . import states as S
+    if not p.get("trace_key"):
+        return False                        # (a posting no remittance on file stands behind)
+    on = [x for x in [*fx["r835"]["rows"], *(fx["r835"].get("bill_rows") or [])] if x.get("tk") == p["trace_key"]]
+    return any(str(x.get("status")) in ("1", "19") and S._same_payer(S.row_group(x)[0], fx["item"].get("payer_group")) for x in on) \
+        and not any(str(x.get("status")) in ("2", "3", "20", "21") for x in on)
+
+
 def _of_second(fx: dict, p: dict) -> bool:
     """Whether a posting of EMA's is the item's second payer's: the payer EMA holds as the line's second, else its insurer."""
     from . import states as S
     f = fx["item"]
+    if from_the_first(fx, p):
+        return False
     if p.get("role") in ("primary", "secondary"):
         return p["role"] == "secondary"
     grp = p.get("group") or S.row_group({"payer": p.get("payer")})[0]
@@ -541,9 +554,13 @@ def answered(res: dict, fx: dict, work_ev: list, today: str, put, past_all: bool
 
     def worked_after(day_: str) -> bool:
         return any(str(e.get("date") or "")[:10] > day_ for e in known)
+    # (an answer that came since and went by the first payer's old one is no answer to this share: only what came after it is)
+    blind = answered_early(fx)
+    blind = blind if blind and blind.get("since") else None
+    after = S._add(blind["on"], 1) if blind else since
     posted = [p for p in fx["ema"]["pays"] if not (p.get("cents") or 0) and p.get("posted") and _of_second(fx, p)]
-    zero = sorted(str(p["posted"])[:10] for p in posted if answered_on(p) >= since)
-    sisters = on_other_lines(fx, since)
+    zero = sorted(str(p["posted"])[:10] for p in posted if answered_on(p) >= after)
+    sisters = on_other_lines(fx, after)
     patients = share == "deductible" and not never_the_patients(fx)
     other = ev.get("second_deductible") if patients else None
     if patients and (sisters or other) and not worked_after(sisters["date"] if sisters else since):
@@ -576,7 +593,8 @@ def answered(res: dict, fx: dict, work_ev: list, today: str, put, past_all: bool
                    [{"source": sisters["source"], "kind": "answer", "date": sisters["date"], "text": did}])
     # (where the first payer forwarded its new answer too, the second payer has it: its usual time runs first; and a billing note nobody has read
     # or a follow-up date in EMA comes before a claim that only went on with the old answer: it may say what was done about it)
-    return new_answer_needed(res, fx, put, owed, remitted=not ev.get("crossover"), sent_on=not work_ev) if not known else None
+    # (one that has answered since by the old answer has to look again)
+    return new_answer_needed(res, fx, put, owed, remitted=bool(blind) or not ev.get("crossover"), sent_on=not work_ev) if not known else None
 
 
 def answered_early(fx: dict) -> dict | None:
@@ -586,6 +604,14 @@ def answered_early(fx: dict) -> dict | None:
     ev = S._ev(fx["item"])
     old = ev.get("second_before")
     return old if isinstance(old, dict) and old.get("on") and (not old.get("payer") or S._same_payer(old["payer"], ev.get("second_payer"))) else None
+
+
+def never_saw_the_share(fx: dict, a: dict) -> bool:
+    """Whether the answer `a` to a claim for a share never looked at it (evidence 'second_before', 'since'): the second payer took the claim for one nobody
+    had paid yet (AS_FIRST), or went by the first payer's old answer, by which nothing was left. So its reason bills nobody: not the patient for a visit
+    the first payer paid, nor a dispute of its own. It is asked to work the claim again with the newest remittance (new_answer_needed)."""
+    old = answered_early(fx) if fx["item"].get("signal") == "SECONDARY_NOT_BILLED" else None
+    return bool(old and old.get("since")) and str(a.get("date") or "")[:10] <= str(old["on"])[:10]
 
 
 def _first_since(ev: dict, first: str) -> str:
@@ -615,6 +641,22 @@ def new_answer_needed(res: dict, fx: dict, put, owed: int | None = None, remitte
                    [{"source": old["source"], "kind": "answer", "date": old["on"],
                      "text": f"{whose(name)} answer of {on}: " + (f"{S.usd(old['paid'])} of the {S.usd(old['known'])} left by then" if not old["back"] else
                                                                   "nothing of what it had paid stands")},
+                    {"source": "835", "kind": "answer", "date": since,
+                     "text": f"{whose(first)} answer of {S.day(since)} left the {share} ({S.usd(int(ev.get('patient_share_cents') or 0))})"}])
+    if since and old and old.get("since"):
+        name, owed = S.second_payer_named(fx)[0], int(f.get("shortfall_cents") or 0) if owed is None else owed
+        first, share, on = S.first_words(f, "the first payer"), ev.get("share") or "share", S.day(old["on"])
+        res["second_said"], res["appeal_block"] = dict(old, early=True), "call"
+        if old.get("as_first"):
+            return put("work_now", "second_needs_new_answer", f"{name} answered on {on} as if it paid first ({old['as_first']}) and paid nothing: it has not looked at the "
+                       f"{share} {first} left. Ask it to work the claim again as the second insurer, with {_poss(first)} remittance of {S.day(since)} ({S.usd(owed)})",
+                       [{"source": old["source"], "kind": "answer", "date": old["on"], "text": f"{whose(name)} remittance of {on}: $0.00, {old['as_first']}, claim status 1 "
+                                                                                              "(processed as the first insurer)"},
+                        {"source": "835", "kind": "answer", "date": since,
+                         "text": f"{whose(first)} answer of {S.day(since)} left the {share} ({S.usd(int(ev.get('patient_share_cents') or 0))})"}])
+        return put("work_now", "second_needs_new_answer", f"{name} answered on {on} that nothing was left to pay: it went by {_poss(first)} first answer, not by "
+                   f"the one of {S.day(since)}. Send {_poss(first)} new remittance to {name} and ask it to process the {share} ({S.usd(owed)}) again",
+                   [{"source": old["source"], "kind": "answer", "date": old["on"], "text": f"{whose(name)} remittance of {on}: $0.00, all of it settled by the payer before it"},
                     {"source": "835", "kind": "answer", "date": since,
                      "text": f"{whose(first)} answer of {S.day(since)} left the {share} ({S.usd(int(ev.get('patient_share_cents') or 0))})"}])
     early = sorted([answered_on(p) for p in fx["ema"]["pays"] if not (p.get("cents") or 0) and p.get("posted") and _of_second(fx, p)
@@ -913,7 +955,8 @@ def visit_closed(fx: dict, work: list, put) -> dict | None:
 # ---------------------------------------------------------------- not due yet, then not known: what no file can show yet
 UNSEEN_WAIT = "second_unseen_wait"
 # the automatic Work now states that rest on "nothing came from the second payer": the only ones unseen reads again
-_NOTHING_CAME = ("open", "open_late", "follow_up_due", "note_unread")
+_OPEN = ("open", "open_late", usual_limit.RULE)           # simply open: inside its limit, in a later window, or past a limit nobody confirmed
+_NOTHING_CAME = (*_OPEN, "follow_up_due", "note_unread")
 
 
 def reach(fx: dict) -> str:
@@ -1030,12 +1073,13 @@ def duplicate(fx: dict) -> dict | None:
     'early': the first payer first refused the service (or left another share) and paid it on a later remittance: whatever the
         second payer answered before, it cannot have paid this share;
     'plan': the two are the patient's two plans of one insurer, which took the second plan's claim for a copy of the first one's (30 Dec 2026: it
-        had refused about 60 of these claims so since 2024, every one with the second plan's own member id on it, and paid about 150 others)."""
+        had refused about 60 of these claims so since 2024, every one with the second plan's own member id on it, and paid about 150 others).
+    A claim sent again that it answers with "prior processing information appears incorrect" (looked_again) is read as 'early' alone."""
     from . import states as S
     f = fx["item"]
     rows = [x for x in (fx.get("r835") or {}).get("rows") or [] if x.get("line_key")]
     own = next((x for x in rows if x["line_key"] == f.get("line_key")), None)
-    if f.get("signal") != "DENIED_DUPLICATE_UNPAID" or own is None or (own.get("paid") or 0) > 0 or not _as_second(fx, own):
+    if not (f.get("signal") == "DENIED_DUPLICATE_UNPAID" or looked_again(f)) or own is None or (own.get("paid") or 0) > 0 or not _as_second(fx, own):
         return None
     grp, svc = f.get("payer_group"), str(own.get("svc") or "")[:10]
     code = own.get("ocode") or own.get("code")
@@ -1049,6 +1093,8 @@ def duplicate(fx: dict) -> dict | None:
     base = {"first": S.row_words(now, "the first payer"), "on": str(now.get("date") or "")[:10], "paid": int(now.get("paid") or 0), "share": _share_of(now)}
     gone = [x for x in mine if (x.get("paid") or 0) > 0 and (x.get("reversed_by") or (x.get("taken") or 0) >= x["paid"])]
     held = [x for x in S.standing_rows(mine) if (x.get("paid") or 0) - int(x.get("taken") or 0) > 0]
+    if looked_again(f) and (gone or held):
+        return None
     if gone and not held:
         x = max(gone, key=lambda r: str(r.get("date") or ""))
         back = [str(r.get("date") or "")[:10] for r in rows if str(r.get("status")) == "22" and S._same_payer(S.row_group(r)[0], grp)
@@ -1062,6 +1108,8 @@ def duplicate(fx: dict) -> dict | None:
                         and S._same_payer(p.get("group"), grp)), key=lambda p: str(p["posted"]))
         plus = next((p for p in posts if p["cents"] > 0), None)
         minus = next((p for p in posts if plus and p["cents"] < 0 and str(p["posted"]) >= str(plus["posted"])), None)
+        if looked_again(f) and posts:
+            return None
         if minus and sum(p["cents"] for p in posts) <= 0:
             return dict(base, kind="restore", second_paid=int(plus["cents"]), second_on=str(plus["posted"])[:10], took_on=str(minus["posted"])[:10])
         held = [p for p in posts if p["cents"] > 0]
@@ -1077,9 +1125,15 @@ def duplicate(fx: dict) -> dict | None:
     if was is not None and (not held or told and not told["whole"]):
         return dict(base, kind="early", was_on=str(was.get("date") or "")[:10], was_paid=int(was.get("paid") or 0), was_share=_share_of(was),
                     **({"second_paid": told["paid"], "second_on": told["on"]} if told else {}))
-    if S.two_plans(f) and not held and base["first"] == plan_words(f.get("payer_group"), f.get("payer_name"), "first", f.get("payer_name")):
+    if S.two_plans(f) and not held and not looked_again(f) and base["first"] == plan_words(f.get("payer_group"), f.get("payer_name"), "first", f.get("payer_name")):
         return dict(base, kind="plan", own_member=(S.answered_file(fx) or {}).get("own_member"))
     return None
+
+
+def looked_again(f: dict) -> bool:
+    """Whether the payer answered a claim sent again with "prior processing information appears incorrect" (CARC 129) and nothing more: it notes that it looked at
+    the practice's correction (N770) and points to its earlier answer, as a duplicate's refusal does."""
+    return str(f.get("carc") or "") == "129"
 
 
 def allows_less(fx: dict, own: list[dict], paid: dict) -> str | None:
@@ -1110,7 +1164,8 @@ def refused_again(fx: dict, res: dict) -> None:
     of the same insurer: the practice bills the patient instead of asking it again. `res` is changed in place."""
     from . import states as S
     f = fx["item"]
-    if f.get("signal") != "DENIED_DUPLICATE_UNPAID" or res.get("work_state") != "work_now" or res.get("rule") not in ("open", "open_late", "work_answered"):
+    copy = f.get("signal") == "DENIED_DUPLICATE_UNPAID"
+    if not (copy or looked_again(f)) or res.get("work_state") != "work_now" or res.get("rule") not in (*_OPEN, "work_answered"):
         return
     if res["rule"] == "work_answered" and str((res.get("answered") or {}).get("date") or "")[:10] != str(f.get("payment_date") or "")[:10]:
         return              # (another answer than this refusal is the one to work)
@@ -1118,7 +1173,7 @@ def refused_again(fx: dict, res: dict) -> None:
     second = f.get("payer_group") or "The second payer"
     owed = int(f.get("shortfall_cents") or 0)
     own = next((x for x in fx["r835"]["rows"] if x.get("line_key") and x["line_key"] == f.get("line_key")), None)
-    if not (got and got["kind"] != "plan" or own is None or f.get("payer_kind") == "medicaid" or never_the_patients(fx) or not _as_second(fx, own)):
+    if copy and not (got and got["kind"] != "plan" or own is None or f.get("payer_kind") == "medicaid" or never_the_patients(fx) or not _as_second(fx, own)):
         def put(state: str, rule: str, basis: str, rows: list | None = None, follow: str | None = None) -> dict:
             _set(res, state, rule, basis, rows or [], "paid", follow)
             return res
@@ -1176,7 +1231,7 @@ def nothing_more(fx: dict, res: dict) -> None:
     from . import states as S
     f = fx["item"]
     owed, on = int(f.get("shortfall_cents") or 0), str(f.get("payment_date") or "")[:10]
-    if res.get("work_state") != "work_now" or res.get("rule") not in ("open", "open_late") or owed <= 0 or not on or not S.as_second_payer(fx):
+    if res.get("work_state") != "work_now" or res.get("rule") not in _OPEN or owed <= 0 or not on or not S.as_second_payer(fx):
         return
     name, code = S.payer_words(f, "the second payer"), f.get("procedure_code") or "this service"
 
@@ -1231,7 +1286,8 @@ def _dup_why(got: dict, second: str, f: dict) -> str:
                 f"{second} took it for a copy of the first plan's claim")
     was = (f"refused this service on {S.day(got['was_on'])}" if got["was_paid"] <= 0 and got["was_share"] <= 0 else
            f"left {S.usd(got['was_share'])} on {S.day(got['was_on'])}")
-    then = f"Not a duplicate: {first} first {was}, then paid {S.usd(got['paid'])} on {on} and left {S.usd(got['share'])}, "
+    then = (f"{'Not answered yet' if looked_again(f) else 'Not a duplicate'}: {first} first {was}, then paid {S.usd(got['paid'])} on {on} and left "
+            f"{S.usd(got['share'])}, ")
     if got.get("second_paid"):
         return f"{then}and the {S.usd(got['second_paid'])} {second} paid on {S.day(got['second_on'])} answered the first of the two: ask it to process the claim again"
     return f"{then}so an earlier answer of {second} cannot have paid this share: ask it to process the claim again"
@@ -1298,7 +1354,8 @@ def duplicate_step(fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]
         return (do, [f"The patient has two plans with {second}. The first one answered on {on}: it "
                      + (f"paid {S.usd(got['paid'])} and " if got["paid"] else "paid nothing and ") + f"left {S.usd(got['share'])}. This claim asked the second one for that.",
                      how, *alone, "Paid: post it and the item closes. Refused again: ask what the second plan needs, and work that.", facts], "A/R follow-up biller")
-    return (f"Ask {second} to process the claim again with {_poss(first)} remittance of {on}: it is no duplicate ({owed}).",
+    return (f"Ask {second} to process the claim again with {_poss(first)} remittance of {on}: "
+            + (f"its $0 was to an earlier one ({owed})." if looked_again(f) else f"it is no duplicate ({owed})."),
             [f"Send that remittance: {first} paid {S.usd(got['paid'])} and left {S.usd(got['share'])}. Say that {_poss(first)} earlier answer of "
              f"{S.day(got['was_on'])} " + ("paid nothing" if got["was_paid"] <= 0 else f"left {S.usd(got['was_share'])}")
              + (f", and the {S.usd(got['second_paid'])} {second} paid on {S.day(got['second_on'])} was for that." if got.get("second_paid") else
@@ -1472,19 +1529,100 @@ def refusal_facts(fx: dict) -> None:
 SENT_ON = "second_answer_wait"
 
 
+def first_in_ema(fx: dict) -> dict | None:
+    """The other insurer EMA bills first for the item's service, where only EMA shows its payment (no remittance of it is on file): {'name', 'paid', 'on' (the
+    day it was posted), 'left' (what it left to pay by EMA, with what the patient has paid of that)}, or None. The item's own payer came second then,
+    whatever its answer says, and nobody owes more than that (1 Jan 2027: a page billed the patient the whole visit, of which $25 was open)."""
+    from . import settled as G, states as S
+    f, ema = fx["item"], fx.get("ema") or {}
+    lines = ema.get("lines") or []
+    named = {str(ln.get("primary_payer") or "").strip() for ln in lines}
+    if len(named) != 1 or any(ln.get("facility") for ln in lines):
+        return None
+    raw = next(iter(named))
+    group = S._grp_kind(raw)[0] if raw and raw.lower() not in ("none", "-") else None
+    if not group or group in ("Unknown", "Patient", "Self Pay") or G.same_company(group, f.get("payer_group")) or same_insurer(raw, f.get("payer_name")):
+        return None
+    pays = [p for p in ema.get("pays") or [] if p.get("role") == "primary" and p.get("cents")]
+    paid = sum(p["cents"] for p in pays)
+    if paid <= 0 or any(p.get("in_835") for p in pays):
+        return None
+    off = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in ema.get("reasons") or [] if G.same_company(S._grp_kind(z.get("payer"))[0], group))
+    tot = S._ema_line_totals(fx)
+    left, still = tot["charges"] - paid - off, tot["balance"] + max(tot["pat_paid"], 0)
+    return {"name": S.name_words(raw, group), "paid": paid, "on": max(str(p.get("posted") or "")[:10] for p in pays) or None,
+            "left": max(0, min(left, still) if tot["balance"] > 0 else left)}
+
+
+def answered_as_first(fx: dict, own: list[dict]) -> dict | None:
+    """first_in_ema's insurer where the item's payer refused its service as if nobody had paid yet (on_patient.as_first, `own`: its lines), with the 'reason' it
+    gave, or None: that answer says nothing of what the first insurer left, so the payer is asked to work the claim again before anyone is billed."""
+    from . import on_patient, states as S
+    why = [on_patient.as_first(x.get("status"), x.get("adj") or (), S.row_group(x)[1]) if not x.get("paid") else None for x in own]
+    first = first_in_ema(fx) if why and all(why) else None
+    return dict(first, reason=why[-1]) if first and first["left"] > 0 else None
+
+
+def unasked(fx: dict) -> dict | None:
+    """The second insurer EMA holds for a service the first one put on the patient, while nothing shows its answer: {'name', 'group', 'kind', 'sent' (the
+    day the claim went to it since, or None)}, or None. What the first insurer does not cover the second one may: Medicare behind a commercial plan
+    paid seven of nine such services, and the plan behind one whose cover had ended nine of eleven (1 Jan 2027). Never a Medicare supplement, which pays
+    nothing where Medicare has not (6 of 57), nor where EMA has another insurer than the item's pay first, or lists several second ones."""
+    from . import settled as G, states as S
+    f, lines = fx["item"], [ln for ln in (fx.get("ema") or {}).get("lines") or []]
+    mine = f.get("payer_group")
+    other = lambda name: str(name or "").strip().lower() not in ("", "none", "-")       # noqa: E731
+    if not lines or any(other(ln.get("primary_payer")) and not G.same_company(S._grp_kind(str(ln["primary_payer"]))[0], mine) for ln in lines):
+        return None
+    named = {S._grp_kind(str(ln["secondary_payer"])): str(ln["secondary_payer"]) for ln in lines if other(ln.get("secondary_payer"))}
+    if len(named) != 1:
+        return None
+    (group, kind), raw = next(iter(named.items()))
+    if not group or group in ("Unknown", "Patient", "Self Pay") or kind == "supplement" or G.same_company(group, mine):
+        return None
+    theirs = lambda grp, name: bool(grp) and (G.same_company(grp, group) or same_insurer(name, raw))       # noqa: E731
+    if any(x.get("line_key") and theirs(S.row_group(x)[0], x.get("payer")) for x in (fx.get("r835") or {}).get("rows") or []) \
+            or any(p.get("role") == "secondary" or theirs(p.get("group") or S.row_group({"payer": p.get("payer")})[0], p.get("payer"))
+                   for p in fx["ema"].get("pays") or []):
+        return None
+    went = went_on(fx) or {}
+    return {"name": S.name_words(raw, group), "group": group, "kind": kind, "sent": went.get("on") if went.get("by") == "us" else None}
+
+
+def went_on(fx: dict) -> dict | None:
+    """Where a service the first insurer put on the patient went next: {'to' (the insurer's name), 'on' (the day), 'by': 'payer' where the first insurer forwarded
+    the claim, 'us' where a claim file shows our own claim to it after that answer}, or None. The newest of our own claims counts before a forwarding."""
+    from . import settled as G, states as S
+    f = fx["item"]
+    own = next((x for x in (fx.get("r835") or {}).get("rows") or [] if x.get("line_key") and x["line_key"] == f.get("line_key")), None)
+    if own is None:
+        return None
+    on = str(own.get("date") or f.get("payment_date") or "")[:10]
+    floor, keys = S._add(on, -G.SEND_LEAD_DAYS) or on, G._keys(f)
+    ours = []
+    for s in fx.get("s837") or []:
+        grp, _company = S._837_payer(s)
+        if s.get("freq") != "8" and str(s.get("date") or "") >= floor and grp and not G.same_company(grp, f.get("payer_group")) \
+                and not (keys and s.get("services") and not keys & {(str(d)[:10], code) for d, code in s["services"]}):
+            ours.append({"to": S.name_words(s.get("payer"), grp), "on": str(s["date"])[:10], "by": "us"})
+    if ours:
+        return max(ours, key=lambda x: x["on"])
+    to = " ".join(str(own.get("xover") or own.get("crossover") or "").split())
+    return {"to": to, "on": on, "by": "payer"} if to else None
+
+
 def sent_on_wait(fx: dict, today: str) -> tuple[str, dict, str, str] | None:
-    """A service the first payer refused as the patient's (PR-204, not covered) while it forwarded the claim to a second insurer:
-    (the state's words, its proof row, the day to look again, the insurer) until that insurer's usual day, or None once it answered
+    """A service the first payer refused as the patient's (PR-204, not covered) while it forwarded the claim to a second insurer, or we sent it there
+    since (went_on): (the state's words, its proof row, the day to look again, the insurer) until that insurer's usual day, or None once it answered
     or that day passed: then the patient is billed as before (the read of 24 Dec 2026: two patients were to be billed days after
     Medicare had sent the claim on). The insurer's own record gives the day where there is one (way_of), else USUAL_DAYS."""
     from . import states as S
     f = fx["item"]
-    rows = [x for x in (fx.get("r835") or {}).get("rows") or [] if x.get("line_key")]
-    own = next((x for x in rows if x["line_key"] == f.get("line_key")), None)
-    to = " ".join(str((own or {}).get("xover") or (own or {}).get("crossover") or "").split())
-    if own is None or not to:
+    went = went_on(fx)
+    if went is None:
         return None
-    on = str(own.get("date") or f.get("payment_date") or "")[:10]
+    rows = [x for x in (fx.get("r835") or {}).get("rows") or [] if x.get("line_key")]
+    to, on = went["to"], went["on"]
     other = lambda grp: grp and not S._same_payer(grp, f.get("payer_group"))        # noqa: E731
     if any(other(S.row_group(x)[0]) and str(x.get("date") or "")[:10] >= on for x in rows) \
             or any(other(p.get("group") or S.row_group({"payer": p.get("payer")})[0]) and str(p.get("posted") or "")[:10] >= on
@@ -1496,6 +1634,9 @@ def sent_on_wait(fx: dict, today: str) -> tuple[str, dict, str, str] | None:
     if not on or not due or due < today:
         return None
     first = S.payer_words(f, "The first payer")
+    if went["by"] == "us":
+        return (f"The claim went to {to} on {S.day(on)}, after {_poss(first)} answer: wait for its own until {S.day(due)}. Bill the patient only if {to} pays "
+                "nothing", {"source": "837", "kind": "sent", "date": on, "text": f"The claim went to {to} on {S.day(on)} (claim file)"}, due, to)
     return (f"{first} sent this claim on to {to} on {S.day(on)}: wait for its answer until {S.day(due)}. Bill the patient only if {to} pays nothing",
             {"source": "835", "kind": "answer", "date": on, "text": f"{first} answered on {S.day(on)} and forwarded the claim to {to}"}, due, to)
 
@@ -1504,9 +1645,10 @@ def sent_on_step(fx: dict, st: dict) -> tuple[str, list[str], str]:
     """The next step while that insurer has not answered (sent_on_wait)."""
     from . import states as S
     f, follow = fx["item"], S.day(st.get("follow_up_on"))
-    own = next((x for x in fx["r835"]["rows"] if x.get("line_key") and x["line_key"] == f.get("line_key")), {})
-    to = " ".join(str(own.get("xover") or own.get("crossover") or "the second insurer").split())
-    return (f"Wait for {_poss(to)} answer until {follow}: {S.payer_words(f, 'the first payer')} forwarded the claim to it.",
+    went = went_on(fx) or {"to": "the second insurer", "by": "payer"}
+    to = went["to"]
+    return (f"Wait for {_poss(to)} answer until {follow}: " + (f"the claim went to it on {S.day(went['on'])}." if went["by"] == "us" else
+                                                                f"{S.payer_words(f, 'the first payer')} forwarded the claim to it."),
             [f"Nothing by {follow}: look in EMA for its payment, then ask {to}. Bill the patient only once it has refused or paid nothing."], "Biller")
 
 
@@ -1639,13 +1781,16 @@ def rejected(fx: dict, res: dict) -> None:
 NEVER_BILLED = " is on file and was never billed"
 OLD_ANSWER = " answered before this payment came"
 TOO_EARLY = " refused the claim before that answer came"
+BLIND_ANSWER = " answered as if nothing were left"
+AS_FIRST = " answered as if it paid first"
 _SAID = {NOT_SENT: ": EMA lists a claim to it, and no claim file shows that it was sent", ZERO: " answered with $0: read its reason in EMA",
          LEFT_OUT: " answered the claim and paid nothing on this line", "second_needs_new_answer": OLD_ANSWER}
 
 
 def early_words(had: dict | None) -> str:
     """What a share's title says its second payer did so far: nothing, or an answer from before the share was left (Detector._snb_old_answer)."""
-    return NEVER_BILLED if not had else TOO_EARLY if had.get("too_early") else OLD_ANSWER
+    return (NEVER_BILLED if not had else TOO_EARLY if had.get("too_early") else AS_FIRST if had.get("as_first") else BLIND_ANSWER if had.get("since") else
+            OLD_ANSWER)
 
 
 def titled(f: dict, st: dict) -> str | None:
@@ -1713,6 +1858,8 @@ def label(f: dict) -> tuple[str, str] | None:
     rule, state = f.get("state_rule"), f.get("work_state")
     if f.get("signal") != "SECONDARY_NOT_BILLED" or state in ("done", "accepted", "expired"):
         return None
+    if rule == "second_needs_new_answer" and AS_FIRST in str(f.get("title") or ""):
+        return "The second payer answered as if it paid first", "Second payer answered as if first"
     if rule in _OPEN_LABELS:
         return _OPEN_LABELS[rule]
     if f.get("actionable") == ASK:
@@ -1795,6 +1942,12 @@ def verdict_words(fx: dict, st: dict, second: str) -> str | None:
                 "seen the new one.")
     if rule == "second_needs_new_answer" and said.get("early"):
         came = _first_since(ev, str(ev.get("first_payer") or f.get("payer_group")))
+        if said.get("as_first"):
+            return (f" {second} answered on {S.day(said.get('on'))} as if it paid first ({said['as_first']}): it has not looked at what "
+                    f"{ev.get('first_payer') or f.get('payer_group')} left.")
+        if said.get("since"):
+            return (f" {second} answered on {S.day(said.get('on'))} as if nothing were left: it went by {_poss(str(ev.get('first_payer') or f.get('payer_group')))} "
+                    f"first answer, not by this {'one' if ev.get('wholly_on_patient') else 'payment'}.")
         return (f" {second} {'refused the claim' if said.get('too_early') else 'answered'} on {S.day(said.get('on'))}, before {came}: it has not seen that "
                 f"{'answer' if ev.get('wholly_on_patient') else 'payment'}."
                 + (f" That answer came from {said['under']}." if said.get("under") else ""))
@@ -1874,6 +2027,8 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
         owed, share = S.usd(two[1]), two[2]
     remit = f"{_poss(first)} remittance of {S.day(f.get('payment_date'))}"
     by = f", before {S.day(deadline)}, {limit_of(ev)}" if deadline and deadline >= today else ""
+    if not by and deadline and ev.get("crossover") and str(ev.get("forwarded_on") or "9999")[:10] <= deadline:
+        by = f", which shows that it was sent on to {second} on {S.day(ev['forwarded_on'])}, inside {limit_of(ev)}"
     said = st.get("second_said") or {}
     # (every page that asks the second payer says when the patient is billed after all: three that looked in EMA first did not)
     bill = [] if never_the_patients(fx) else [f"Bill the patient only when {second} says it did not cover the patient that day, or that its plan "
@@ -1899,7 +2054,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                                                  f"ends before it would show (by {S.day(got.get('due'))}): look at the claim itself."),
                  f"None in EMA either: ask {second} whether it paid, when and by which check.",
                  f"It never had the claim: send it with {remit} attached{by}; keep the acceptance report as proof of timely filing."] + bill)
-    old = said if rule == "second_needs_new_answer" and said.get("sent") else sent_before(fx) if rule in ("open", "open_late") else None
+    old = said if rule == "second_needs_new_answer" and said.get("sent") else sent_before(fx) if rule in _OPEN else None
     if old:
         left = int(old.get("left") or 0)
         return (f"Send {_poss(first)} new remittance to {second} and ask it to process the {share} ({owed}) again: {first} sent it the claim on "
@@ -1917,12 +2072,18 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                 ["It did. " + _again(ev, second, remit, by, " and the proof of the cover"),
                  f"It did not: bill the plan that covered that day, with {remit} attached, and put that plan on the patient's account in EMA.",
                  never_patient_words(fx) or f"No other plan that day: move the {owed} to the patient's responsibility in EMA and send one statement."])
+    if rule == "second_needs_new_answer" and said.get("as_first"):
+        return (f"Ask {second} to work the claim again as the second insurer, with {_poss(first)} remittance of {S.day(f.get('payment_date'))} ({owed}, {share}): its "
+                f"answer of {S.day(said.get('on'))} took it for a claim nobody had paid yet ({said['as_first']}).",
+                [f"Call {second} or use its portal, with the claim number of that answer: say that {first} paid first, and that the remittance shows what it left to "
+                 "the patient.", "It wants the claim again: " + (lambda x: x[:1].lower() + x[1:])(_again(ev, second, remit, by))])
     if rule == "second_needs_new_answer" and said.get("early"):
         too_early = bool(said.get("too_early"))
         return (f"Send {second} the claim again as second payer, with {_poss(first)} remittance ({owed}, {share}): it refused the claim on "
                 f"{S.day(said.get('on'))}, before {_first_since(ev, first)}." if too_early else
-                f"Send {_poss(first)} new remittance to {second} and ask it to process the {share} ({owed}) again: it answered on "
-                f"{S.day(said.get('on'))}, before {_first_since(ev, first)}.",
+                f"Send {_poss(first)} new remittance to {second} and ask it to process the {share} ({owed}) again: " + (
+                    f"its answer of {S.day(said.get('on'))} says that nothing was left to pay." if said.get("since") else
+                    f"it answered on {S.day(said.get('on'))}, before {_first_since(ev, first)}."),
                 [_again(ev, second, remit, by),
                  *([f"That answer came from {said['under']}, and EMA lists {second}: take the claim number from that remittance and ask "
                     f"{said['under']} first."] if said.get("under") else []),
@@ -1930,6 +2091,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                  "patient." if too_early else
                  f"Say that it took its payment back, and that {first} has paid the claim again since." if said.get("back") else
                  f"Say that its answer was to the {S.usd(said['known'])} {first} had left by then: that remittance shows what it leaves now." if said.get("known") else
+                 f"Say that its answer of {S.day(said['on'])} went by the first payer's earlier answer, which that remittance replaces." if said.get("since") else
                  "Say that its first answer was to the first payer's refusal, which that remittance replaces." if refused_before(fx) else
                  f"Say that {first} had left it less to pay then: that remittance shows what it leaves now." if answered_early(fx) else
                  f"Say that {first} had not answered yet when {second} did: that remittance shows what it left to the patient."])
@@ -1950,7 +2112,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                  "forward claims to the right insurer.",
                  "Put the right second insurer on the patient's account in EMA."])
     blue = blue_plan(ev)
-    if blue and rule in ("open", "open_late") and ev.get("crossover"):
+    if blue and rule in _OPEN and ev.get("crossover"):
         sent = str(ev.get("forwarded_on") or f.get("payment_date") or "")[:10]
         return (f"Ask {blue} for its answer: {first} paid on {S.day(f.get('payment_date'))} and forwarded the claim to it on {S.day(sent)} "
                 f"({owed}, {share}).",
@@ -1959,7 +2121,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
                  f"It has no claim: send it from EMA with {remit} attached{by}; keep the acceptance report as proof of timely filing."]
                 + ([] if never_the_patients(fx) else [f"Bill the patient only when it says that it did not cover the patient that day, or that its plan "
                                                       f"leaves the {share} to the patient."]))
-    if rule in ("open", "open_late") and ev.get("crossover"):
+    if rule in _OPEN and ev.get("crossover"):
         sent = str(ev.get("forwarded_on") or f.get("payment_date") or "")[:10]
         silent, left = S._days(sent, today) or 0, S._days(today, deadline) if deadline and deadline >= today else None
         if left is not None and left <= NEAR_DAYS:
@@ -2105,9 +2267,22 @@ def order_step(fx: dict) -> tuple[str, list[str], str] | None:
              "Settle every line of this claim on the one call, and write down the call's number and what to send where."] + bill, "A/R follow-up biller")
 
 
-def behind_step(fx: dict, said: str) -> str | None:
+def sent_back(fx: dict) -> dict | None:
+    """The first payer's answer (behind), where a Medicaid plan that got the claim second refused it with "not ours to pay, send it to the right
+    payer" (CO-109). That payer had answered already, so nothing is left to send elsewhere: the plan is sent the claim again with that answer. None
+    for any other refusal. (1 Jan 2027: the page closed such a visit as the patient's share, or sent the claim to the plan that had answered it; the
+    state's program paid two of three within three months. Other insurers' refusals of that kind were their last word.)"""
+    f = fx["item"]
+    if str(f.get("carc") or "") != "109" or f.get("payer_kind") != "medicaid":
+        return None
+    got = behind(fx)
+    return got if got and (got["paid"] or got["share"]) else None
+
+
+def behind_step(fx: dict, said: str, to: str | None = None) -> str | None:
     """The step that goes with whatever is sent to a payer that got the claim second (behind): the first payer's answer goes with it.
-    `said`: the step's other words; None where they name that answer already."""
+    `said`: the step's other words; None where they name that answer already. `to`: the plan the claim goes to, in words, where that is not the one
+    that refused it (not its member, a managed plan had the patient)."""
     from . import states as S
     got = behind(fx)
     if not got or re.search(re.escape(str(got["first"])) + r"[^.;:]*?(remittance|EOB|payment|answer)", said):
@@ -2121,6 +2296,8 @@ def behind_step(fx: dict, said: str) -> str | None:
     else:
         parts = [f"{word} {S.usd(got[k])}" for word, k in (("paid", "paid"), ("left", "share")) if got[k]]
         how = f"{first} answered first, on {S.day(got['on'])}, " + ("and " if len(parts) == 1 else "") + " and ".join(parts)
+    if to:
+        return f"This is the claim to the second payer: {how}. Send {_poss(first)} remittance with it: {to} pays only its part of what is left."
     return (f"This is the claim to the second payer: {how}. Send {_poss(first)} remittance with whatever goes to {grp}, the claim or the "
             f"dispute: {grp} needs it to pay its part.")
 

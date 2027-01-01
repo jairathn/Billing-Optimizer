@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
@@ -198,6 +199,17 @@ def iter_segments(envelope: str, d: Delims) -> Iterator[Seg]:
         yield Seg(raw, d)
 
 
+# a code printed with its modifiers inside it ("99213 25"): five characters, one or two modifiers, and what is left of one a payer cut off
+_CODE_AND_MODIFIERS = re.compile(r"([A-Z0-9]{5})[ -]([A-Z0-9]{2})(?:[ -]([A-Z0-9]{2}))?(?:[ -][A-Z0-9])?")
+
+
+def split_code(printed: str | None) -> tuple[str, list[str]] | None:
+    """(the code, its modifiers) of a code printed with its modifiers inside it, None for any other: one administrator writes them so, and the
+    visit it paid read as a service nobody had billed."""
+    got = _CODE_AND_MODIFIERS.fullmatch(printed or "")
+    return (got[1], [m for m in got.groups()[1:] if m]) if got else None
+
+
 def parse_procedure(composite: list[str]) -> dict[str, Any]:
     """SVC01/SVC06 composite -> qualifier, code, modifiers list, description."""
     if not composite:
@@ -205,6 +217,9 @@ def parse_procedure(composite: list[str]) -> dict[str, Any]:
     qualifier = composite[0] or None
     code = composite[1] if len(composite) > 1 else None
     mods = [m for m in composite[2:6] if m]
+    glued = split_code(code)
+    if glued:
+        code, mods = glued[0], glued[1] + [m for m in mods if m not in glued[1]]
     desc = composite[6] if len(composite) > 6 else None
     return {"qualifier": qualifier, "code": code or None, "modifiers": mods, "description": desc or None}
 

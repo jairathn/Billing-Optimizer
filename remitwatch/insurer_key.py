@@ -116,6 +116,8 @@ EMPLOYER_POOL_MIN = 5       # a group number this long names one employer plan a
 _SUPP = re.compile("|".join(SUPPLEMENT_WORDS))
 _MCAID = re.compile("|".join(MEDICAID_WORDS))
 _MCARE = re.compile("|".join(MEDICARE_WORDS) + "|" + "|".join(rf"\b{w}\b" for w in MEDICARE_WHOLE_WORDS))
+# a plan that gives Medicare and Medicaid in one (fully integrated, for people with both): its first answer is a Medicare Advantage plan's (store.own_plans)
+DUAL_PLAN = re.compile(r"\bFIDE\b")
 _FEP = re.compile(codes.FEP_PLAN)
 _HOME = re.compile(codes.ANTHEM_HOME_PLAN)
 _TYPES = tuple((re.compile(rf"\b{w}\b"), label) for w, label in TYPE_WORDS)
@@ -251,6 +253,8 @@ def _line_of_business(family: str, group: str, kind: str, cfi: str | None, cc: s
     by_cfi = CFI_LOB.get(cfi or "")                             # 8
     plain = (_medicaid(family) if by_cfi == "medicaid_mco" else by_cfi) if by_cfi else _lob_of_kind(kind, family)   # 9
     by_cc = _by_contract_class(family, kind, cc)                # 4 to 7
+    if by_cc == "bluecard" and plain == "medicare_advantage":
+        by_cc = None                    # another Blue plan's Medicare Advantage member (store.own_plans): Medicare's prices, not the PPO's
     return (by_cc, True, plain) if by_cc else (plain, False, plain)
 
 
@@ -325,9 +329,9 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
     if by_cc:
         # the contract class says which plan this is: its kind's base, named from the group's stem. That is today's group
         # wherever the contract class only confirms CLP06 (a Medicare Advantage payer name filed MC included: today's rule
-        # names it by its family's Medicaid base since the people review's F8, 'Humana Medicaid'). Only the rates move:
-        # windows and routes keep codes.payer_group_kind's group and kind until the owner says whether they follow the
-        # plan the contract class names too (the insurer map's open question 5; some windows would shorten)
+        # names it by its family's Medicaid base since the people review's F8, 'Humana Medicaid'). Only the rates move here:
+        # windows, routes and filters read codes.payer_group_kind's group and kind, which for a Medicare Advantage plan filed as a
+        # commercial one is that plan's own since 1 Jan 2027 (store.own_plans gives the claim its indicator before anything reads it)
         rate_base, rate_kind = _corrected_base(group, kind, new_kind), new_kind
     else:
         rate_base, rate_kind = pg_group, pg_kind

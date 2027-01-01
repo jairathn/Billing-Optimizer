@@ -18,6 +18,7 @@ import pytest
 from remitwatch import detect, ema_checks as ec, ema_ledger as el, ema_reports as er, states
 from remitwatch.store import Store
 from tests import ema_fixtures as F
+from tests.limits import confirm_appeal
 
 D = dt.date
 P = F.PAYERS
@@ -664,8 +665,10 @@ def short_window_item(store, **kw):
     return item(store, **args), tk
 
 
-def test_past_every_window_is_expired_the_next_day_with_no_grace(store):
-    """Orchestrator decision 1 (H5): EXPIRED starts the day after the last window closes; no 30-day grace in the work queue."""
+def test_past_every_window_is_expired_the_next_day_with_no_grace(store, monkeypatch):
+    """Orchestrator decision 1 (H5): EXPIRED starts the day after the last window closes; no 30-day grace in the work queue. (The payer's 180
+    days are confirmed: a limit nobody confirmed closes nothing, tests/test_a_limit_nobody_confirmed_closes_nothing.py.)"""
+    confirm_appeal(monkeypatch, "Testcare Health")
     short_window_item(store)
     assert state(store, today="2026-03-30")["work_state"] == "work_now"
     st = state(store, today="2026-03-31")
@@ -675,10 +678,11 @@ def test_past_every_window_is_expired_the_next_day_with_no_grace(store):
     assert states.EXPIRE_GRACE_DAYS == 0 and states.ARCHIVE_GRACE_DAYS == 30
 
 
-def test_undated_work_does_not_hold_an_item_past_every_window_unless_ema_still_shows_it_pending(store, ledger, tmp_path):
+def test_undated_work_does_not_hold_an_item_past_every_window_unless_ema_still_shows_it_pending(store, ledger, tmp_path, monkeypatch):
     """C59: EMA's claim action was already on the first report, so its own date is unknown. While EMA's current claim
     action still shows the corrected claim and no answer to it is on file, it may be pending: follow it up (M1, related).
-    An action that no longer shows any work at the payer proves nothing: past every window, the item expires."""
+    An action that no longer shows any work at the payer proves nothing: past every window (confirmed), the item expires."""
+    confirm_appeal(monkeypatch, "Testcare Health")
     short_window_item(store)
     load(store, ledger, tmp_path, [charge(F.link_no(1), action="Submitted Corrected Claim Portal", status="Denied"),
                                    pay(F.link_no(1), F.check_no(1), 0, posted=D(2025, 10, 3)), later()])
@@ -882,9 +886,10 @@ def test_each_ema_outcome_gives_its_state(store, ledger, tmp_path, oc, extra, wa
 
 
 # ================================================================================================ the payer's own limit, the new signals, the archive's hints
-def test_the_payers_own_limit_keeps_an_item_open_past_its_safe_date(store):
+def test_the_payers_own_limit_keeps_an_item_open_past_its_safe_date(store, monkeypatch):
     """Detection keeps the safe date in appeal_deadline and the payer's own later limit in legal_deadline: an item
     expires only past the later of the two (and past every other window)."""
+    confirm_appeal(monkeypatch, "Testcare Health")
     short_window_item(store, appeal_deadline="2026-03-01", legal_deadline="2026-06-30")
     st = state(store, today="2026-05-10")
     assert (st["work_state"], st["rule"], st["legal_deadline"]) == ("work_now", "open", "2026-06-30")

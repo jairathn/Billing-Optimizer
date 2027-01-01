@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import ema_reports as er  # noqa: E402
 from remitwatch import selfcheck as sc  # noqa: E402
 from tests import ema_fixtures as F  # noqa: E402
+from tests.limits import confirm_filing  # noqa: E402
 from tests.test_selfcheck import CAN_SERIALIZE, TODAY, Kind, add_item, ema_line, payment, remit  # noqa: E402
 
 REAL_AUDIT_DUE = sc.audit_due          # taken before the Vercel box fixture turns the audit off
@@ -35,6 +36,7 @@ SVC = "2026-09-20"
 TC = dict(payer_name="TESTCARE HEALTH", payer_id="TC001", cfi="CI")      # the invented payer's plan facts (remit's defaults)
 # a row of lines past their window with none that no usual payment sizes (those are counted with their charge)
 NO_UNSIZED_PAST = {"unsized_n": 0, "unsized_charge_cents": 0, "recent_unsized_n": 0, "recent_unsized_charge_cents": 0}
+LONG_AFTER = "2030-01-01"           # a day past every window: what a limit nobody confirmed leaves open has ended too (usual_limit)
 
 
 @pytest.fixture(autouse=True)
@@ -264,7 +266,8 @@ def test_a_takeback_past_its_window_is_counted_past_the_window(kind):
     c = kind.conn
     _paid_then_taken(c)
     kind.reopen()
-    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", **TC, paid=True)
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", today=LONG_AFTER, **TC, paid=True)
+    assert deadline == "2027-05-01"                  # a year from the takeback: nobody has confirmed this payer's own (usual_limit)
     a = audit(kind.conn, plus(deadline, 10))
     assert a["rows"]["takebacks"]["gap_n"] == 0
     assert a["past_window"]["takebacks"] == {"n": 1, "cents": 9000, "recent_n": 1, "recent_cents": 9000, **NO_UNSIZED_PAST}
@@ -470,7 +473,8 @@ def test_a_takeback_moved_to_the_patient_past_its_window_is_not_counted_apart(ki
     c = kind.conn
     _taken_to_patient(c, "all")
     kind.reopen()
-    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", **TC, paid=True)
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-05-01", "2026-03-02", today=LONG_AFTER, **TC, paid=True)
+    assert deadline == "2027-05-01"                  # a year from the takeback: nobody has confirmed this payer's own (usual_limit)
     a = audit(kind.conn, plus(deadline, 10))
     r = a["rows"]["takebacks"]
     assert not r.get("to_patient_n") and r["gap_n"] == 0 and not a.get("past_window", {}).get("takebacks")
@@ -867,7 +871,8 @@ def test_a_denial_past_its_window_is_counted_past_the_window_never_dropped(kind)
     usual(c)
     denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
     denial(c, 92, svc="2025-05-20", paid_on="2025-06-01")              # closed long before: past, not of the last 90 days
-    deadline = sc._appeal_end("Testcare Health", "other", "2026-03-20", "2026-03-02", **TC, carc="197", paid=False)
+    deadline = sc._appeal_end("Testcare Health", "other", "2026-03-20", "2026-03-02", today=LONG_AFTER, **TC, carc="197", paid=False)
+    assert deadline == "2027-03-20"                  # a year from the denial: nobody has confirmed this payer's own (usual_limit)
     kind.reopen()
     a = audit(kind.conn, plus(deadline, 10))
     assert a["rows"]["denials"]["gap_n"] == 0 and not gaps(kind.conn, "denials")
@@ -1147,7 +1152,7 @@ def _route_world(c) -> None:
     usual(c)
     credit(c, 501, [-4500])
     _fees_world(c)
-    denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
+    denial(c, 91, svc="2025-10-01", paid_on="2025-10-15")
     _two_paid_11102(c)
     denial(c, 41, code="11102", charge=200)
 
@@ -1315,7 +1320,7 @@ def page(tmp_path):
         _two_paid_11102(c)
         denial(c, 41, code="11102", charge=200)
         usual(c)
-        denial(c, 91, svc="2026-03-02", paid_on="2026-03-20")
+        denial(c, 91, svc="2025-10-01", paid_on="2025-10-15")
         audit(c)
         data = {"table": sc.money_table(c, TODAY), "audit": sc.meta_get(c, sc.K_AUDIT), "items": gaps(c)}
     finally:
@@ -1437,12 +1442,16 @@ def _second_payer_world(c, second_answer: list | None) -> None:
     payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
 
 
-@pytest.mark.parametrize("answer", ["denied", "not_yet", "paid"])
-def test_the_second_payers_denied_share_is_money_to_collect(kind, answer):
+@pytest.mark.parametrize("answer", ["denied", "not_yet", "not_yet_by_its_manual", "paid"])
+def test_the_second_payers_denied_share_is_money_to_collect(kind, answer, monkeypatch):
     """The second payer answered the $30 with a denial it can be asked to correct (CO-16, information missing; OA-23 for
     the primary's part): $30 to collect from it, one line. Before it answered, the same $30 is a second-payer line while
     the second payer's limit lasts (Aetna's 90 days from the date of service end on Nov 18: C22, as detection dates the
-    item), and past its window the day after; once it paid, nothing."""
+    item), and past its window the day after where its own manual says so; where nobody has confirmed it, the line stays until
+    a year from the first payer's answer that left the share (usual_limit). Once it paid, nothing."""
+    confirmed, answer = answer == "not_yet_by_its_manual", "not_yet" if answer.startswith("not_yet") else answer
+    if confirmed:
+        confirm_filing(monkeypatch, r"^Aetna$")
     c = kind.conn
     second = {"denied": [("99213", 150, 0, [("OA", "23", 120), ("CO", "16", 30)], SVC2)], "not_yet": None,
               "paid": [("99213", 150, 30, [("OA", "23", 120)], SVC2)]}[answer]
@@ -1458,9 +1467,12 @@ def test_the_second_payers_denied_share_is_money_to_collect(kind, answer):
                                                    "second_payer_denied" if answer == "denied" else "secondary_not_billed")], lines
     if answer == "not_yet":
         a = audit(kind.conn, AFTER)
+        if not confirmed:
+            assert a["totals"]["on_table_cents"] == 3000 and [x["deadline"] for x in gaps(kind.conn)] == ["2027-09-01"], gaps(kind.conn)
+            a = audit(kind.conn, "2027-09-02")
         past = [(x["key"], x["category"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window")]
         assert a["totals"]["on_table_cents"] == 0 and _denied_lines(kind.conn) == [], _denied_lines(kind.conn)
-        assert past == [("ZZ00T0961|2026-08-20|99213", "secondary_not_billed", 3000, "2026-11-18")], past
+        assert past == [("ZZ00T0961|2026-08-20|99213", "secondary_not_billed", 3000, "2026-11-18" if confirmed else "2027-09-01")], past
 
 
 SECOND_BESIDE = {

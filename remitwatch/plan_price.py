@@ -12,6 +12,8 @@ own, that line was paid right. The answers are read here, from the payments on f
 - a Federal Employee Program claim priced from Medicare's fees, the most the law lets it pay for a retired member of 65 or older
   without Medicare's Part B (5 U.S.C. 8904(b)): to the cent where the year's fees are on file (Detector._at_medicare_fee), else by the
   share of its charges the claim's other lines were allowed, as other claims of the program were (_Index.one_list);
+- a plan that priced the whole claim from Medicare's fees: two or more other services of the claim have a published fee, and each was
+  allowed it to the cent (claim_at_the_fees);
 - the plan's new price: its newest payments of the code all sit at the amount paid;
 - no price known for the plan: it has too few payments of the code to say what it pays, and pays its other codes no price the
   company's plans share. Nothing proves the line short;
@@ -37,6 +39,8 @@ from collections.abc import Callable, Iterable, Mapping
 from itertools import groupby
 from typing import Any, NamedTuple
 
+from . import fee_share, part_cut
+
 SIGNAL = "UNDERPAID_VS_OWN_RATE"
 _USUAL = re.compile(r"usual \$[\d,]+\.\d\d")        # the amount in a short payment's title
 NP_SHARE = 0.85         # what most plans pay a PA or NP of the physician price
@@ -44,6 +48,7 @@ LEVEL_MIN = 0.75        # the lowest share of the physician price read as what a
 SAME = 0.01             # one price: within one percent, or a cent
 OWN_MIN, OWN_SHARE = 3, 0.6         # a plan's own price: this many other claims of the code, this share of them at one amount
 KNOWN_MIN = 2           # a plan that pays the company's usual price: this many other claims of the code at it
+FEES_MIN = 2            # a claim priced from Medicare's fees: this many of its other services at the fee, and none off it
 NEW_MIN, NEW_DAYS = 3, 2            # a new price: the newest payments, this many claims on this many days, all at one amount
 CLASS_MIN, CLASS_NEAR, CLASS_DAYS = 3, 5, 120      # PAs' and NPs' payments nearest the line's day that say what the plan pays them
 LIMIT_MIN = 2           # a limit on units: this many other claims above it, all allowed exactly that many units
@@ -365,6 +370,25 @@ def medicare_fee(det: Any, l: Any, code: str, comp: str, pos: str) -> float | No
     return medicare_amount(str(l.get("year") or ""), st, code, facility=pos == "facility")
 
 
+def claim_at_the_fees(others: Iterable[tuple[str, float]], year: str, state: str | None, facility: bool | None) -> bool:
+    """Whether a plan that is none of Medicare's kinds priced a claim from Medicare's fees: two or more of its other services (`others`: code, cents allowed a
+    unit) have a fee published for that year, and each of those was allowed it to the cent: whole, 85 percent of it (a PA or NP), or half of either for a
+    procedure billed beside another one. All by one state's fees and one setting's, either where nothing says which. Another state's Blue Cross plan comes
+    through the local one under its name, and the local plan's usual price says nothing of it (1 Jan 2027: one surgery of four services priced so was listed)."""
+    from .codes import ADD_ON_CODES, MPPR_CODES
+    from .mpfs import MPFS, medicare_amount
+    seen = [(c, a) for c, a in others if c and a > 0]
+
+    def cuts(code: str) -> tuple:
+        return (1, NP_SHARE, 0.5, 0.5 * NP_SHARE) if code in MPPR_CODES and code not in ADD_ON_CODES else (1, NP_SHARE)
+    for st in (state,) if state else tuple(MPFS.get(year, ())):
+        for fac in (False, True) if facility is None else (facility,):
+            at = [any(abs(a - fee * k) <= 1 for k in cuts(c)) for c, a in seen if (fee := medicare_amount(year, st, c, facility=fac))]
+            if len(at) >= FEES_MIN and all(at):
+                return True
+    return False
+
+
 def _visit(code: str | None) -> bool:
     return str(code or "").startswith("99")
 
@@ -656,7 +680,7 @@ def settle(det: Any) -> None:
             continue
         ev = f.get("evidence")
         ev = json.loads(ev) if isinstance(ev, str) else (ev or {})
-        if ev.get("clinician_by_837") or ev.get("part_cut") or ev.get("highest_valued"):
+        if ev.get("clinician_by_837") or ev.get("part_cut") or ev.get("highest_valued") or ev.get(part_cut.SAID_WHY) or ev.get(fee_share.KEY):
             continue
         todo.append((fid, f, ev))
     if not todo:
@@ -989,6 +1013,14 @@ def why_short(ev: Mapping, usd: Callable[[Any], str], day: Callable[[Any], str],
     """What went wrong on a short payment, where its amount says it (default_shares): for the item's note and drawer, or for the letter to
     the payer. '' where nothing says."""
     d, p, held = ev.get("default_share") or {}, ev.get("facility_price") or {}, ev.get("units_priced")
+    said = ev.get(part_cut.SAID_WHY)
+    if said:
+        from .codes import CARC
+        ask = (" [State the day the authorization was requested and its number, and attach the proof.]" if said["reason"] == part_cut.LATE_AUTHORIZATION else
+               " [State here why this reason does not apply.]")
+        return (f"The remittance takes {usd(said['cents'])} off this line under reason code {said['reason']}"
+                + (f" (\"{CARC[said['reason']]}\")" if said["reason"] in CARC else "") + f", not as a price.{ask}" if letter else
+                f"That is the amount it took off for a reason of its own, not as a price ({part_cut.said_words(said)}).")
     if held:
         most = ev.get("most_units_paid") or 0
         paid = f"{most} units of this code on one line" if most > float(held) else ""

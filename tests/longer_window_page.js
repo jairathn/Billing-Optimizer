@@ -84,8 +84,8 @@ const said = l => { const { v, link, ...rest } = l; return Object.assign(rest, {
   out.start_every = await start(every);
   out.expired = said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall' }));
   // a payer whose expired items have no longer window: its Expired list, and the filter's own
-  out.none = { expired: said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall', payer: 'Cigna' })),
-    longer: said(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', payer: 'Cigna' })) };
+  out.none = { expired: said(await list({ state: 'expired', status: 'all', deadline: '', sort: 'shortfall', payer: 'Anthem Medicare Advantage' })),
+    longer: said(await list({ state: 'expired', status: 'all', deadline: 'longer', sort: 'shortfall', payer: 'Anthem Medicare Advantage' })) };
   // the visit notes' batch, on a site joined to EMA: offered over Work now's appeals, never over these
   const joined = ctx.state.meta.modmed, batch = async f => !!(await list(f)).v.querySelector('#emaBatch');
   ctx.state.meta.modmed = true;

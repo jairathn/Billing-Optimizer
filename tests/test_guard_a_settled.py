@@ -24,6 +24,7 @@ import pytest
 
 from remitwatch import actions, codes, settled, states
 from tests import ema_fixtures as F
+from tests.limits import every_limit_confirmed
 from tests.test_guard_a import send_837
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
 from tests.test_states import (D, P, S, charge, denied, item, later, ledger, line_key, ln, load, pay,  # noqa: F401
@@ -807,10 +808,11 @@ def test_p_a_bill_to_another_payer_is_lost_only_when_that_payers_own_limit_close
     assert (x["work_state"], x["rule"]) == ("expired", "work_unanswered_expired"), x["state_basis"]
 
 
-def test_p_k7_d_the_bill_to_the_payer_that_pays_first_is_followed_up_inside_that_payers_limit(store):
+def test_p_k7_d_the_bill_to_the_payer_that_pays_first_is_followed_up_inside_that_payers_limit(store, monkeypatch):
     """The K7-d world: the plan answered OA-A1 (another payer's EOB is missing) and the practice billed Medicare on day 140.
     On day 330 the plan's windows have closed but Medicare's one-year limit for the claim is open: a follow-up, never
     lost; after Medicare's limit closed, with no answer and nothing pending, lost."""
+    every_limit_confirmed(monkeypatch)
     plan = "UMWA HEALTH AND RETIREMENT FUNDS"
     remit(store, trace=F.check_no(1), paid_on=d(29), payer=plan, claims=[{"pcn": F.claim_id(1), "received": d(22), "cfi": "15",
                                                                          "lines": [ln("15260", 900, 0, [("OA", "A1", 900)], rmk=("N479",))]}])

@@ -4,7 +4,7 @@ of the billers' list against its raw rows, 24 Dec 2026).
 A claim that bills one code on two or three lines (three destructions, two biopsies) can have one of them refused as an exact
 copy of another. No earlier payment stands behind that refusal, so there is nothing to look for: the payer could not tell the
 lines apart. What gets it paid is the note, which shows separate sites, and a request that sets the lines apart: a reopening for
-Original Medicare (or a redetermination by its day), a corrected claim for any other payer. Where the note shows one site, the
+Original Medicare within a year of its answer (or a redetermination by its day), a corrected claim for any other payer. Where the note shows one site, the
 line was billed twice and is written off.
 
 Rules only. What the claim billed is read from the claim file, what became of its other lines from the bill's answers, and the
@@ -81,20 +81,27 @@ def _index(det: Any) -> dict:
     if claims and not {"claims_837", "lines_837"} - {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
         for i in range(0, len(claims), 500):
             part = claims[i:i + 500]
-            for key, pcn, made, whole, seq, code, mods, units, day, charge in c.execute(
+            for key, pcn, made, whole, seq, code, mods, units, day, charge, number in c.execute(
                     f"""SELECT c.claim_837_key, l.patient_control_number, c.bht_created, c.service_date, l.line_seq, l.procedure_code,
-                               l.modifiers, l.units, l.service_date, l.charge_cents
+                               l.modifiers, l.units, l.service_date, l.charge_cents, l.line_control_number
                         FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key
                         WHERE l.patient_control_number IN ({','.join('?' * len(part))})""", part):
                 if code and (charge or 0) > 0:
                     sends[pcn].setdefault(key, (_day(made), []))[1].append(
-                        (seq or 0, code, [m.strip() for m in str(mods or "").split(",") if m.strip()], abs(units or 0) or 1, _day(day or whole)))
-    got = det._twin_lines = {"answers": answers, "sends": sends}
+                        (seq or 0, code, [m.strip() for m in str(mods or "").split(",") if m.strip()], abs(units or 0) or 1, _day(day or whole), charge,
+                         str(number or "")))
+    numbers: dict[str, str] = {}
+    keys = [x["line_key"] for rows in answers.values() for x in rows]
+    for i in range(0, len(keys), 500):
+        part = keys[i:i + 500]
+        numbers.update(c.execute("SELECT line_key, line_control_number FROM lines WHERE line_control_number IS NOT NULL "
+                                 f"AND line_key IN ({','.join('?' * len(part))})", part).fetchall())
+    got = det._twin_lines = {"answers": answers, "sends": sends, "numbers": numbers}
     return got
 
 
 def _as_sent(det: Any, l: Mapping) -> list[tuple]:
-    """The claim's lines as its newest send on or before the answer billed them: (line, code, modifiers, units, day)."""
+    """The claim's lines as its newest send on or before the answer billed them: (line, code, modifiers, units, day, charge, the line's number)."""
     by_key = _index(det)["sends"].get(l.get("patient_control_number")) or {}
     if not by_key:
         return []
@@ -103,12 +110,32 @@ def _as_sent(det: Any, l: Mapping) -> list[tuple]:
     return sorted(by_key[max(before or [(made, k) for k, (made, _ls) in by_key.items()])[1]][1])
 
 
+def _said_again(det: Any, x: Mapping, mine: list[Mapping], charged: set) -> bool:
+    """Whether a line refused as already answered is the payer's own payment said again, not a line of the claim. A plan can answer a claim again in one
+    line for each part of its first answer: what it had paid, the write-down and the patient's share, each on a line that charges only that part. Such a
+    line charges what the payer paid on a line billed at another charge, and nothing the claim billed. (1 Jan 2027: of 1,300 lines of that shape 1,121
+    were B13 at one plan, and ten had been read as second lesions nobody paid.)"""
+    c, who = x.get("charge_cents") or 0, det._who_answered(x)
+    return c > 0 and c not in charged and any((y.get("paid_cents") or 0) == c != (y.get("charge_cents") or 0) and det._who_answered(y) == who for y in mine)
+
+
+def _the_line_it_paid(det: Any, l: Mapping, sent: list[tuple], paid: list[Mapping]) -> bool:
+    """Whether the refusal names, by its number, the very line the payer paid: a copy of that one, never the claim's other lesion. The practice gives every
+    line a number of its own, which it keeps when the claim is sent again (not one of 314,000 stood for two services). A payer that numbers the lines
+    itself begins again with each claim, so such a number tells something on one claim alone."""
+    numbers, pcn = _index(det)["numbers"], l.get("patient_control_number")
+    own = numbers.get(l["line_key"])
+    ours = bool(own) and own in {t[6] for t in sent}
+    return bool(own) and any(numbers.get(x["line_key"]) == own and (ours or x.get("patient_control_number") == pcn) for x in paid)
+
+
 def find(det: Any, l: Mapping, code: str | None) -> dict | None:
     """The twin record of a line refused as a copy, or None: its claim billed the code, day and part on two lines or more, and the
     payer did not refuse them all as copies (that is a whole claim called a duplicate of an earlier one). {'lines', 'units' it
     billed, 'paid': the other lines paid, each {'date', 'cents', 'allowed', 'units', 'mods', 'claim'}, 'open': how many of them no
     remittance on file answers, 'rest_open': the claim's lines of other codes no remittance answers, 'mods', 'twins': the
-    modifiers of this line and of the others, 'specimens'}."""
+    modifiers of this line and of the others, 'every': True where as many lines were paid or put on the patient as it billed,
+    'specimens'}."""
     from .codes import component_of
     from .detect import bill_of
     if not code or code in getattr(det, "once_codes", ()):
@@ -121,8 +148,11 @@ def find(det: Any, l: Mapping, code: str | None) -> dict | None:
             and component_of(x.get("modifiers_list")) == part and x["line_key"] not in copies]
     here = [x for x in mine if x["claim_key"] == l["claim_key"] and (x.get("charge_cents") or 0) > 0]
     sent = _as_sent(det, l)
-    billed = [(t[2], t[3]) for t in sent if t[1] in names and component_of(t[2]) == part and t[4] == dos]
-    if len(billed) < len(here):
+    asked = [t for t in sent if t[1] in names and component_of(t[2]) == part and t[4] == dos]
+    billed, charged = [(t[2], t[3]) for t in asked], {t[5] for t in asked}
+    if _said_again(det, l, mine, charged):
+        return None
+    if len(billed) < len(here) and not any(_said_again(det, x, mine, charged) for x in here if _refused_as_copy(det, x)):
         # no claim file, or one that bills the code on fewer lines than the answer: the answer's own lines
         billed = [(list(x.get("modifiers_list") or ()), det.billed_units_of(x)) for x in here]
     n = len(billed)
@@ -132,22 +162,40 @@ def find(det: Any, l: Mapping, code: str | None) -> dict | None:
     paid = [x for x in mine if x["line_key"] != l["line_key"] and x.get("claim_status_code") not in ("2", "3", "20", "21")
             and det._who_answered(x) == who and (x.get("allowed_cents") or 0) + (x.get("paid_cents") or 0) > 0 and not det._gone(x)
             and not _refused_as_copy(det, x)]
+    if _the_line_it_paid(det, l, sent, paid):
+        return None
     refused = [x for x in mine if x["patient_control_number"] == pcn and _refused_as_copy(det, x)]
     if len([x for x in refused if x["claim_key"] == l["claim_key"]]) >= n or (not paid and len(refused) >= n):
         return None
+    every = len(paid) >= n                  # as many lines paid, or put on the patient, as the claim billed: this one is among them
     paid = sorted(paid, key=lambda x: (_day(x.get("payment_date") or x.get("txn_payment_date")), x["line_key"]))[:n - 1]
     others = [x for x in mine if x["line_key"] != l["line_key"] and x["claim_key"] == l["claim_key"] and x not in paid]
     out = {"lines": n, "units": _whole(sum(u for _m, u in billed)),
            "paid": [{"date": _day(x.get("payment_date") or x.get("txn_payment_date")), "cents": x.get("paid_cents") or 0,
                      "allowed": x.get("allowed_cents") or 0, "units": _whole(det.billed_units_of(x)), "mods": list(x.get("modifiers_list") or ()),
-                     "claim": x.get("patient_control_number"),
+                     "claim": x.get("patient_control_number"), "line": x["line_key"],
                      "share": sum(a for g, rc, a in det.adj.get(x["line_key"], ()) if g == "PR" and rc in COST_SHARE)} for x in paid],
            "open": max(0, n - 1 - len(paid) - len(others)), "rest_open": _unanswered(sent, answers, names, dos),
            "mods": list(l.get("modifiers_list") or ()), "twins": _less_one([m for m, _u in billed], list(l.get("modifiers_list") or ()))}
+    if every:
+        out["every"] = True
     proof = _specimens(det, l, sent, billed, code)
     if proof:
         out["specimens"] = proof
     return out
+
+
+def another_lines(f: Mapping | None) -> bool:
+    """Whether an answer of the payer that settled the code may be that of the claim's other line: the item is a second lesion refused as the first
+    one's copy, and fewer lines were paid or put on the patient than the claim billed (1 Jan 2027: the first lesion's share, put on the patient's
+    deductible, had closed the second's item)."""
+    t = of(f)
+    return bool(t) and not t.get("every")
+
+
+def others(f: Mapping | None) -> frozenset:
+    """The keys of the payer's answers that are those of the claim's other lines, for a second lesion that has none of its own (another_lines)."""
+    return frozenset(p["line"] for p in of(f)["paid"] if p.get("line")) if another_lines(f) else frozenset()
 
 
 def _whole(n: float) -> float | int:
@@ -264,8 +312,9 @@ def mode(f: Mapping, late: str | None = None) -> str:
     return "dispute" if late == "appeal" else "corrected claim"
 
 
-def step(f: Mapping, portal: str, by: str = "", late: str | None = None) -> tuple[str, list[str], str, list[str]]:
-    """(what to do, its steps, who, the buttons): the note first, then the request that sets the lines apart, or the line let go."""
+def step(f: Mapping, portal: str, by: str = "", late: str | None = None, until: str | None = None) -> tuple[str, list[str], str, list[str]]:
+    """(what to do, its steps, who, the buttons): the note first, then the request that sets the lines apart, or the line let go. At Medicare `by`
+    is the redetermination's day while that is ahead, and `until` the reopening's own last day, a year after the answer."""
     from .states import day, usd
     t, code, grp, how = of(f), f.get("procedure_code"), item_payer(f), mode(f, late)
     n, worth = t["lines"], usd(f.get("shortfall_cents"))
@@ -278,8 +327,9 @@ def step(f: Mapping, portal: str, by: str = "", late: str | None = None) -> tupl
              + (f": {paid_words(t)}." if t.get("paid") else ".")]
     steps += [x for x in (_proof(t), _rest(t, grp)) if x]
     if how == "reopening":
-        steps.append("A reopening corrects a clerical error and takes no records. If Medicare turns it down, file a redetermination with the "
-                     f"note{by}.")
+        steps.append("A reopening corrects a clerical error, a refusal as a duplicate among them, and takes no records. "
+                     + (f"If Medicare turns it down, file a redetermination with the note{by}." if by or not until else
+                        f"Medicare takes one until {until}. The time for a redetermination has passed, so if Medicare turns it down, let this line go."))
         steps.append("Write the reopening's reference number in Mark sent.")
     return action, steps, "Coder, then the biller", ["copy_instructions", "mark_sent", "log_outcome", "let_go"]
 
@@ -287,7 +337,7 @@ def step(f: Mapping, portal: str, by: str = "", late: str | None = None) -> tupl
 def next_step(f: Mapping, late: str | None = None) -> str:
     """The row's and the export's "What to do", in one line."""
     t, code = of(f), f.get("procedure_code")
-    how = {"reopening": f"ask Medicare for a reopening (or file a redetermination): {tell_apart(t)}",
+    how = {"reopening": f"ask Medicare for a reopening: {tell_apart(t)}",
            "corrected claim": f"send a corrected claim: {tell_apart(t)}", "dispute": "dispute the refusal with the note"}[mode(f, late)]
     return f"Read the note: if it shows {t['lines']} separate sites for {code}, {how}. If it shows fewer, let this line go."
 

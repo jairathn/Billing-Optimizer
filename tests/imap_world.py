@@ -932,7 +932,7 @@ def _items(plan: str = "", price_list: str = "") -> list[dict]:
     """The open items of a plan, or the questions of a price list, as findings holds them: Work now first, the largest first."""
     ids = {i["finding_id"] for i in tables()["imap_items"] if (i["plan_id"] == plan if plan else not i["plan_id"] and i["list_id"] == price_list)}
     out = [{"finding_id": f["finding_id"], "title": f["title"], "code": f["procedure_code"], "state": f["work_state"], "cents": f["shortfall_cents"],
-            "due": f["appeal_deadline"], "days_left": (date.fromisoformat(f["appeal_deadline"]) - date.fromisoformat(TODAY)).days
+            "due": f["appeal_deadline"], "past_usual": False, "days_left": (date.fromisoformat(f["appeal_deadline"]) - date.fromisoformat(TODAY)).days
             if f["appeal_deadline"] else None} for f in findings() if f["finding_id"] in ids]
     return sorted(out, key=lambda i: (i["state"] != "work_now", -i["cents"], i["due"] or "9", i["finding_id"]))
 

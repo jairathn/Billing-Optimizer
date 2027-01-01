@@ -156,7 +156,8 @@ def test_a_later_payment_under_half_leaves_the_denial_listed_at_the_rest(kind, l
     ([("99213", 150, 30, [("PR", "1", 42), ("CO", "45", 78)], SVC, {"allowed": 72})], 3000),             # 80% with the patient's
     ([("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], SVC, {"allowed": 90})], 7200),             # the usual amount
     ([("99213", 150, 150, [], SVC, {"allowed": 150})], 9000),                                            # more than the rate
-], ids=["half", "with_deductible", "80_with_patient", "usual", "more"])
+    ([("99213", 150, 44.10, [("CO", "59", 105), ("CO", "253", 0.90)], SVC, {"allowed": 45})], 4410),     # half, less the federal 2%
+], ids=["half", "with_deductible", "80_with_patient", "usual", "more", "half_before_the_federal_cut"])
 def test_a_later_payment_of_half_or_with_the_patients_share_still_closes_the_denial(kind, later, paid):
     """The guards: a later answer that brought half the visit's $90, or with the patient's share 80% of it, settles the
     denial as before (the payment its proof, what it brought recovered up to the item's size); the self-audit counts
@@ -2324,3 +2325,64 @@ def test_the_weekly_check_dates_a_returned_claim_by_the_new_claims_limit(kind, s
     mine = [x for x in items(c, "ZZ00T0150") if x["signal"] == "DENIED_MISSING_INFO"]
     assert [x["work_state"] for x in mine] == ["work_now" if still else "expired"]
     assert audit_line(c, key, "denial_in_window" if asked == "first" else "second_payer_denied") == [("listed", cents)] * still
+
+
+# ============================================================================== a cut a plan takes off everything it pays (1 Jan 2027)
+def _pays(c, n: int, cut: float, *, start: int = 700, reason: str = "96", payer: dict = TC, allowed: float = 100.0, on: str = "2026-03-05") -> None:
+    """`n` visits the plan paid at `allowed`, less `cut` of it under `reason`."""
+    for i in range(n):
+        off = round(allowed * cut, 2)
+        remit(c, on, f"ZZ00T{start + i:04d}C001",
+              [("99214", 250, round(allowed - off, 2), [("CO", "45", 250 - allowed)] + ([("CO", reason, off)] if off else []), "2026-03-01", {"allowed": allowed})],
+              **payer)
+
+
+@pytest.mark.parametrize("always, cut, rest", [
+    (0.02, 0.02, 0),            # the plan takes 2% off all it pays: a term of the plan
+    (0.02, 0.20, 2000),         # ten times that: a part it refused
+    (0, 0.02, 200),             # a plan that takes nothing off its other payments
+], ids=["the plan's 2 percent", "a part refused", "this service alone"])
+def test_a_share_the_plan_takes_off_everything_is_no_part_it_refused(kind, always, cut, rest):
+    """The plan refused a visit as not covered and paid it when asked again, less the 2% it takes off every payment under the same reason. That is no second
+    refusal a biller can work: one question to the plan covers them all (three rows of $1.66 to $6.20)."""
+    c = kind.conn
+    _pays(c, 12, always)
+    remit(c, "2026-09-25", "ZZ00T0111C001", [("99214", 250, 0, [("CO", "96", 250)], SVC)], **TC)
+    off = round(100 * cut, 2)
+    remit(c, "2026-10-20", "ZZ00T0111C002", [("99214", 250, 100 - off, [("CO", "45", 150), ("CO", "96", off)], SVC, {"allowed": 100})], **TC)
+    detect(kind)
+    got = sorted((i["work_state"], i["shortfall_cents"]) for i in items(kind.conn, "ZZ00T0111") if i["work_state"] != "done")
+    assert got == ([("work_now", rest)] if rest else []), items(kind.conn, "ZZ00T0111")
+
+
+@pytest.mark.parametrize("n, often, listed", [(9, 9, False), (8, 8, True), (26, 12, True), (25, 12, False)],
+                         ids=["ten with this one", "nine with this one", "under half of them", "half of them"])
+def test_such_a_share_has_to_be_the_plans_habit(kind, n, often, listed):
+    """Ten payments or more, and half of all it paid that year, show the habit."""
+    c = kind.conn
+    _pays(c, often, 0.02)
+    _pays(c, n - often, 0, start=600)
+    remit(c, "2026-09-25", "ZZ00T0111C001", [("99214", 250, 0, [("CO", "96", 250)], SVC)], **TC)
+    remit(c, "2026-10-20", "ZZ00T0111C002", [("99214", 250, 98, [("CO", "45", 150), ("CO", "96", 2)], SVC, {"allowed": 100})], **TC)
+    detect(kind)
+    assert bool([i for i in items(kind.conn, "ZZ00T0111") if i["work_state"] == "work_now"]) == listed, items(kind.conn, "ZZ00T0111")
+
+
+def test_an_item_made_of_that_share_before_leaves_by_name(kind, monkeypatch):
+    """An older version had listed the 2% as a rest the plan refused. The run that knows the habit says why the item is gone."""
+    from remitwatch import detect as dt
+    from remitwatch import selfcheck as sc
+    c = kind.conn
+    _pays(c, 12, 0.02)
+    remit(c, "2026-09-25", "ZZ00T0111C001", [("99214", 250, 0, [("CO", "96", 250)], SVC)], **TC)
+    remit(c, "2026-10-20", "ZZ00T0111C002", [("99214", 250, 98, [("CO", "45", 150), ("CO", "96", 2)], SVC, {"allowed": 100})], **TC)
+    with monkeypatch.context() as m:
+        m.setattr(dt, "HABIT_LINES", 10 ** 6)
+        detect(kind)
+    old = [i for i in items(kind.conn, "ZZ00T0111") if i["work_state"] == "work_now"]
+    assert [i["shortfall_cents"] for i in old] == [200]
+    sc._save_facts(kind.conn)
+    detect(kind)
+    assert [i for i in items(kind.conn, "ZZ00T0111") if i["work_state"] == "work_now"] == []
+    rules = [tuple(r)[0] for r in kind.conn.execute("SELECT DISTINCT rule FROM item_decisions ORDER BY 1")]
+    assert "detect:plan_takes_a_share" in rules, rules

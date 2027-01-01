@@ -69,14 +69,14 @@ NOTE = "the visit note of Mar 2, 2026"
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("carc,rarc,papers,why", [
     ("252", "", NOTE, "it asked for a document and pays nothing until it comes (CO-252)."),
-    ("252", "N710,N929", f"{NOTE}, with the photos", "it asked for the notes and the photos and pays nothing until it comes (CO-252 with N710 and N929)."),
+    ("252", "N710,N929", f"{NOTE}, with the photos", "it asked for the notes and the photos and pays nothing until they come (CO-252 with N710 and N929)."),
     ("250", "", NOTE, "it got the wrong paper, and it pays nothing until the right one comes (CO-250)."),
     ("251", "", NOTE, "the paper it got was incomplete, and it pays nothing until the right one comes (CO-251)."),
     ("163", "", NOTE, "the paper this claim names never reached it, and it pays nothing until the right one comes (CO-163)."),
     ("251", "N237", NOTE, "it asked for the complete medical record and pays nothing until it comes (CO-251 with N237)."),
     ("16", "N26", "an itemized bill", "it asked for the itemized bill and pays nothing until it comes (CO-16 with N26)."),
     ("252", "M23", "the supplier's invoice", "it asked for the invoice and pays nothing until it comes (CO-252 with M23)."),
-    ("252", "M23,N710", f"{NOTE} and the supplier's invoice", "it asked for the invoice and the notes and pays nothing until it comes (CO-252 with M23 and N710)."),
+    ("252", "M23,N710", f"{NOTE} and the supplier's invoice", "it asked for the invoice and the notes and pays nothing until they come (CO-252 with M23 and N710)."),
 ], ids=lambda x: x if len(str(x)) < 12 else "")
 def test_the_paper_a_payer_lacks_is_what_it_is_sent(store, ledger, tmp_path, host, carc, rarc, papers, why):     # noqa: F811
     refused(store, "99214", carc, rarc, signal="DENIED_MISSING_INFO", actionable="correct_and_resubmit")

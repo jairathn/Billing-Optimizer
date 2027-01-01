@@ -84,7 +84,7 @@ def test_two_payers_that_read_it_the_same_way_leave_it_to_the_patient(w, sent):
 
 @pytest.mark.parametrize("code, why", [("99395", PR49), ("99213", PR204)], ids=["a preventive visit", "a service the plan does not cover"])
 def test_another_refusal_is_no_question_of_the_diagnoses(w, code, why):
-    f, got = visit(w, code=code, why=why, second=None)
+    f, got = visit(w, code=code, why=why, second=why)       # (the second insurer said the same: nobody is left to ask)
     assert got["next_step"]["action"].startswith("Bill the patient $150.00"), got["next_step"]["action"]
     assert flags.BILL in flags.keys_of(f), json.dumps(flags.keys_of(f))
 

@@ -382,7 +382,7 @@ UNDONE = {
 WAYS = [(x, y) for x in UNDONE for y in ("paid", "the deductible") if (x, y) != ("withheld before", "the deductible")]      # (nothing paid, nothing withheld)
 
 
-@pytest.mark.parametrize("name", [k for k in REASONS if k != "PR-200"])
+@pytest.mark.parametrize("name", list(REASONS))
 @pytest.mark.parametrize("undone,had", WAYS)
 def test_an_insurer_that_takes_its_first_answer_back_has_one_plan(tmp_path, undone, had, name, kind):
     """It paid as the payer that pays first, took that back and refuses the visit as second payer: one plan that has changed its mind. Its refusal is

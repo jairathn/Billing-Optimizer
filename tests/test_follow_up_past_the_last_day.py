@@ -12,6 +12,7 @@ import pytest
 
 from remitwatch import story
 from tests import ema_fixtures as F
+from tests.limits import every_limit_confirmed
 from tests.test_sweep_fix import (_env, b, B1, dd, S1, st, store, ledger, TCARE, TESTCARE)  # noqa: F401
 from tests.test_states import charge, item, later, line_key, ln, load, pay, remit
 
@@ -35,10 +36,14 @@ def _appealed(s, lg, tmp_path, *, until: int) -> tuple[str, str]:
     return x["action"], " ".join(x["steps"])
 
 
-def test_nothing_new_can_be_sent_once_every_window_has_closed(store, ledger, tmp_path):     # noqa: F811
+@pytest.mark.parametrize("confirmed,last", [(True, "Aug 3, 2025"), (False, "Feb 4, 2026, after a year, the longest limit in common use")])
+def test_nothing_new_can_be_sent_once_every_window_has_closed(store, ledger, tmp_path, monkeypatch, confirmed, last):     # noqa: F811
+    """The plan's own last day where a source confirms its limit; where nobody has, the page says what the day is: the longest limit in common use."""
+    if confirmed:
+        every_limit_confirmed(monkeypatch)
     action, steps = _appealed(store, ledger, tmp_path, until=209)
     assert action.startswith(f"Follow up with {TCARE} on the appeal"), action
-    assert ("Nothing on file: every window for a new request has closed (the last on Aug 3, 2025). Let it go with that reason, unless a confirmation "
+    assert (f"Nothing on file: every window for a new request has closed (the last on {last}). Let it go with that reason, unless a confirmation "
             "shows that the appeal went in time.") in steps, steps
     assert f"Denied: ask {TCARE} whether its next level of appeal is still open, and until when." in steps, steps
     for never in ("It needs the visit note", "send it again", "appeal: "):

@@ -18,6 +18,7 @@ import pytest
 from remitwatch import cloud, ema_checks as ec, ema_ledger as el, ema_reports as er, states, story
 from remitwatch.store import Store
 from tests import ema_fixtures as F
+from tests.limits import every_limit_confirmed
 from tests.test_states import (BCBS, BCBS_PAYER, MEDICARE_PAYER, S, SVC, TODAY, _secondary_world, adj, charge, credit_on_the_line, denied,
                                event, item, later, line_key, ln, load, new_store, pay, patient_pay, remit, short_window_item)
 
@@ -270,6 +271,31 @@ def test_the_facility_twin_is_shown_apart_and_never_counted_on_the_line(store, l
     assert out["verdict"]["state"] == "work_now"
 
 
+def test_another_claim_of_the_practices_own_is_not_the_surgery_centers(store, ledger, tmp_path):
+    """A pathology service billed in its two parts, each on its own claim: the insurer refused the reading and paid the lab's part, on remittances of
+    the practice's own. The refused reading's page shows that payment apart, as the practice's other claim's. Before, it called that claim 'the surgery
+    center's facility claim', although the payment had come to the practice (1 Jan 2027: 13 open pages said so)."""
+    tk = denied(store, code="88305", charge_=70, reason=("CO", "B20"))
+    item(store, procedure_code="88305", billed_code="88305", charge_cents=7000, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    remit(store, trace=F.check_no(2), paid_on="2026-04-02", claims=[{"pcn": F.claim_id(2), "lines": [ln("88305", 60, 24, [("CO", "45", 36)])]}])
+    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="88305", amount=70, patient=1, status="Denied"),
+                                   pay(F.link_no(1), F.check_no(1), 0, cpt="88305", patient=1),
+                                   charge(F.link_no(2), cpt="88305", amount=60, patient=1),
+                                   pay(F.link_no(2), F.check_no(2), 24, cpt="88305", patient=1, posted=D(2026, 4, 3)),
+                                   adj(F.link_no(2), "CO-45", 36, cpt="88305", patient=1, posted=D(2026, 4, 3)), later()])
+    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    tw = out["story"]["twin"]
+    row, = [r for r in out["story"]["rows"] if "twin" in r["tags"]]
+    assert (tw["insurer_paid_cents"], row["amount_cents"], row["counted"]) == (2400, 2400, False)
+    assert row["text"].startswith("Another claim of the practice's own for the same patient, date and code"), row["text"]
+    assert tw["note"].startswith("The practice billed the same patient, date and code on another claim of its own too; insurance paid it $24.00."), tw["note"]
+    assert "The payment on this day belongs to another claim of the practice's own ($24.00), not this line" in out["verdict"]["sentence"], out["verdict"]
+    # (the serverless dashboard's copy holds no other claim of the patient's: it names none)
+    for told in (out, story.explain(dashboard_copy(store, tmp_path).conn, "F1", ledger=None, today=TODAY)):
+        assert not [t for t in texts(told) if "surgery center" in t], texts(told)
+        plain(told)
+
+
 @pytest.mark.parametrize("own", ["entered_again", "voided"])
 def test_the_claim_ema_voided_and_the_one_it_entered_again_are_named_as_they_are(store, ledger, tmp_path, own):
     """EMA voided claim 1 (its charge and unit taken back, the $90 it had posted still on it) and entered the service again on
@@ -435,9 +461,10 @@ def test_a_deadline_that_passed_inside_a_later_window_names_that_window(store, l
     assert any(c["what"] == "appeal" and c["date"] == "2028-03-28" for c in n["clocks"])
 
 
-def test_a_window_that_closed_with_every_other_one_is_expired_and_asks_for_nothing(store):
+def test_a_window_that_closed_with_every_other_one_is_expired_and_asks_for_nothing(store, monkeypatch):
     """H5, M2: past its last window the item expires that day; the step says nothing can be recovered and offers no Let go
     (an expired item already left the list and counts as lost to the deadline)."""
+    every_limit_confirmed(monkeypatch)
     short_window_item(store)
     out = story.explain(store.conn, "F1", today="2026-04-01")
     v, n = out["verdict"], out["next_step"]
@@ -641,7 +668,8 @@ def test_a_short_payment_of_a_second_procedure_says_check_first_and_is_not_appea
     assert n["route"] == "decide" and not n["appeal_ok"] and "let it go with that reason" in n["action"]
 
 
-def test_expired_and_accepted_and_waiting_sentences(store, ledger, tmp_path):
+def test_expired_and_accepted_and_waiting_sentences(store, ledger, tmp_path, monkeypatch):
+    every_limit_confirmed(monkeypatch)
     _f, tk = short_window_item(store)
     out = story.explain(store.conn, "F1", today=TODAY)
     assert out["verdict"]["sentence"].startswith("Expired: the last window closed on Mar 30, 2026 (Commercial plans: 180 days is the common "
@@ -913,7 +941,8 @@ def test_a_claim_the_first_payer_forwarded_asks_the_second_payer_for_its_payment
     assert n["action"].startswith(f"Ask {second} for its payment: {BCBS} paid on Mar 28, 2026 and forwarded the claim")
 
 
-def test_the_payers_own_limit_is_named_when_the_safe_date_passed(store):
+def test_the_payers_own_limit_is_named_when_the_safe_date_passed(store, monkeypatch):
+    every_limit_confirmed(monkeypatch)
     short_window_item(store, appeal_deadline="2026-03-01", legal_deadline="2026-06-30")
     out = story.explain(store.conn, "F1", today="2026-05-10")
     assert "The safe date to appeal passed on Mar 1, 2026; the payer's own limit is Jun 30, 2026, so it can still be sent." in out["verdict"]["sentence"]

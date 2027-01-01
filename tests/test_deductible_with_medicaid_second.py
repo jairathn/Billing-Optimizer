@@ -4,8 +4,8 @@ amount), with a Medicaid plan on file as the second insurer that nothing says wa
 second insurer is (the owner's decision of 23 Dec 2026). Until then it was only counted.
 
 What each test holds:
-- only the bills the first payer paid NOTHING on: a share left beside its payment stays counted, for Medicaid pays such a
-  share only up to its own price, normally nothing;
+- only the bills the first payer paid NOTHING on: what Medicaid owes of a share left beside its payment is read by the plan's
+  own answers (remitwatch.medicaid_second, tests/test_what_a_medicaid_second_still_owes.py);
 - the amount is what Medicaid can be expected to pay: the share left, and at most Medicaid's own usual price for the code and
   units where its remittances give one. Never Medicare's fee schedule, nor the price of the company's other plans. With no
   price on file the item says so; a known price of $1 or less makes no item and is counted apart;
@@ -250,22 +250,23 @@ def test_a_price_of_a_dollar_or_less_makes_no_item_and_is_counted_apart(w):
     assert not counts.get("snb_medicaid_second"), counts
 
 
-def test_a_share_beside_the_first_payers_payment_stays_counted(w):
-    """The first payer paid, and left $30: Medicaid pays such a share only up to its own price, normally nothing."""
+def test_a_share_beside_a_payment_of_more_than_medicaids_price_stays_counted(w):
+    """The first payer paid $90, and left $30: Medicaid pays such a share only up to its own price, and that is $70."""
     first_payer(w, 8)
     medicaid_pays(w, 70)
     w.load(ema_claim(8, second=KYM) + [late(D(2026, 5, 18))])
     w.run(TODAY)
     counts = w.wiring()
-    assert item(w) is None and (counts.get("snb_medicaid_second"), counts.get("snb_medicaid_second_cents")) == (1, 3000), counts
+    assert item(w) is None and (counts.get("snb_medicaid_pays_nothing"), counts.get("snb_medicaid_pays_nothing_cents")) == (1, 3000), counts
 
 
-@pytest.mark.parametrize("price", [70, None])
+@pytest.mark.parametrize("price,asked", [(70, 10), (60, None), (None, 60)])
 @pytest.mark.parametrize("listed_before", [False, True])
-def test_what_is_left_once_the_first_payer_paid_a_part_itself_stays_counted(w, price, listed_before):
+def test_what_is_left_once_the_first_payer_paid_a_part_itself_is_read_as_a_share_beside_its_payment(w, price, asked, listed_before):
     """Blue Cross put the $120 on the deductible and then paid $60 of it itself. What is left is a share beside its payment, and
-    Medicaid takes that payment off its own price: $10 of its $70 at most, never the $60. It is counted like any share beside a
-    payment; an item listed before the payment leaves by that named rule, and the weekly check has no line for it either."""
+    Medicaid takes that payment off its own price: $10 of its $70, never the $60; and nothing of a price of $60, which is then
+    counted. An item listed before the payment leaves by that named rule. With no price on file it is asked for the $60 left, and
+    the item says that less may come. The weekly check has no line for any of them."""
     fid = None
     if listed_before:
         f = open_bill(w, price=price)
@@ -278,14 +279,20 @@ def test_what_is_left_once_the_first_payer_paid_a_part_itself_stays_counted(w, p
             medicaid_pays(w, price)
         w.load(ema_on_patient(second=KYM) + [paid_on_paper(60, secondary=KYM), late(D(2026, 5, 18))])
     w.run("2026-05-28")
-    counts = w.wiring()
-    assert item(w) is None and (counts.get("snb_medicaid_second"), counts.get("snb_medicaid_second_cents")) == (1, 6000), (item(w), counts)
-    assert not counts.get("SECONDARY_NOT_BILLED"), counts
+    counts, f = w.wiring(), item(w)
     lists, notes = checked(w, "2026-05-28")
     assert lists["listed"] == [] and lists["gap"] == [], (lists, notes)
+    if asked:
+        ev = json.loads(f["evidence"])
+        assert f["shortfall_cents"] == asked * 100 and ev["medicaid_less_paid"] is True and ev["share_left_cents"] == 6000, (f, ev)
+        assert not listed_before or f["finding_id"] == fid
+        assert "less what the first insurer paid" in f["title"] and not sends_to_the_patient(every_text(w, "2026-05-28")), f["title"]
+        return
+    assert f is None and (counts.get("snb_medicaid_pays_nothing"), counts.get("snb_medicaid_pays_nothing_cents")) == (1, 6000), (f, counts)
+    assert not counts.get("SECONDARY_NOT_BILLED"), counts
     if listed_before:
         gone = w.conn.execute("SELECT rule FROM item_decisions WHERE kind = 'gone' AND finding_id = ?", (fid,)).fetchall()
-        assert [tuple(r) for r in gone] == [("detect:snb_medicaid_second",)], gone
+        assert [tuple(r) for r in gone] == [("detect:snb_medicaid_pays_nothing",)], gone
 
 
 def test_a_bill_a_person_sent_to_medicaid_stays_theirs_when_the_first_payer_pays_a_part(w):

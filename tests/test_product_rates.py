@@ -3,8 +3,9 @@
 Rate base: a line whose contract class (835 REF*CE) names its line of business is priced as that line of business,
 whatever its claim filing indicator says: a Medicare Advantage POS plan filed as POS, a Medicare plan filed as a
 commercial PPO or as Medicaid, a Medicaid plan filed as PPO. Its rates, its routine amounts, its split days and the
-payer's rate table are read in that base; its windows, routes and filters keep the payer group its name and filing
-indicator give (the owner has not said whether windows follow the contract class: the insurer map's question 5).
+payer's rate table are read in that base. A Medicare Advantage plan filed as a commercial one is that plan for its windows, routes
+and filters as well since 1 Jan 2027 (store.own_plans; tests/test_a_plan_filed_as_another_kind.py); every other plan keeps there
+the payer group its name and filing indicator give.
 Clinician type: Medicare's payments decide; a clinician they do not type is typed by the same vote on Medicare Advantage
 lines, then by the 837's rendering taxonomy; a group's NPI is never typed.
 Splits: an employer group (one plan across the payers of its family when its number is long enough), a product type and
@@ -60,9 +61,9 @@ CORRECTED = {
 def test_a_plan_whose_contract_class_names_its_line_of_business_is_priced_in_that_base(tmp_path, kind, case):
     """The payer's own lines of the plan's kind pay 99214 its fee; its lines filed with the other indicator and no
     contract class pay another. A claim of the plan filed with the other indicator and paid the plan's fee is not short
-    (main held it to the other group's fee). One paid $20.00 under the plan's fee is short against the plan's fee, and
-    its window is the one its payer group's rule gives, as on main (question 5). The payer's rate table counts the plan's
-    lines in the plan's base."""
+    (main held it to the other group's fee). One paid $20.00 under the plan's fee is short against the plan's fee. A Medicare Advantage
+    plan filed as a commercial one is filed under that plan, its window too; any other keeps its payer group's. The payer's rate table
+    counts the plan's lines in the plan's base."""
     payer, pid, own_cfi, filed, cls, fee, other = CORRECTED[case]
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
@@ -74,9 +75,10 @@ def test_a_plan_whose_contract_class_names_its_line_of_business_is_priced_in_tha
     item = w.one(f"patient_control_number='{pcn(901)}'")
     grp, gkind = codes.payer_group_kind(payer, filed)
     base, bkind = codes.payer_group_kind(payer, own_cfi)
-    assert (item["payer_group"], item["payer_kind"]) == (grp, gkind)
+    under = (base, bkind) if (gkind, bkind) == ("commercial", "medicare_advantage") else (grp, gkind)
+    assert (item["payer_group"], item["payer_kind"]) == under
     assert item["ev"]["basis"].startswith(f"{base} usual 2026 rate for 99214 ("), item["ev"]["basis"]
-    mine = codes.window_end("2026-06-01", codes.appeal_rule(grp, gkind, cls))
+    mine = codes.window_end("2026-06-01", codes.appeal_rule(*under, cls))
     assert item["appeal_deadline"] == mine, (item["appeal_deadline"], mine)
     rates = {(r["payer_group"], r["payer_kind"]): r["n"] for r in w.store.query(
         "SELECT payer_group, payer_kind, n FROM payer_rates WHERE code='99214' AND tier='physician'")}
@@ -113,7 +115,7 @@ def test_a_routine_amount_of_a_corrected_plan_is_one_review_in_its_base_with_its
     """Anthem Medicare Advantage-like: six claims of a Medicare plan filed as Medicaid, each paid $100.00 against the plan's
     usual $117.60: one routine-rate review in the plan's base (main read them as a Medicaid group's own $100.00 rate and
     listed nothing). The item's payer group and kind are the ones the claims' payer name and filing indicator give, and
-    each claim's window is that group's (question 5)."""
+    each claim's window is that group's."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     w.remit(many(100, 25, "99214", "223.65", "117.60", cfi="16")
@@ -221,7 +223,7 @@ def test_the_lines_derived_values_are_pinned():
     assert detect.LINE_DERIVED == ("modifiers_list", "year", "payer_group", "payer_kind", "pricing_mod", "pos", "pos_class", "plan",
                                    "month", "provider_tier", "surg_rank", "surg_count", "clean", "office_837", "iprod",
                                    "rate_base")
-    assert detect.DETECT_RULES == "2.28"
+    assert detect.DETECT_RULES == "2.29"
 
 
 def test_each_line_carries_its_product_and_rate_base(tmp_path, kind):
@@ -233,8 +235,8 @@ def test_each_line_carries_its_product_and_rate_base(tmp_path, kind):
              visit(3, "99214", "223.65", "140.00", cfi="12")], "20260415", payer="HUMANA", payer_id="HUMTEST")
     det = w.run(today="2026-06-15")
     got = {l.patient_control_number: (l.rate_base, det.products[l.iprod].lob, det.products[l.iprod].filed_as) for l in det.lines}
-    assert got == {pcn(1): ("Humana Medicare Advantage", "medicare_advantage", "POS"),
-                   pcn(2): ("Humana Medicare Advantage", "medicare_advantage", "POS"),
+    assert got == {pcn(1): ("Humana Medicare Advantage", "medicare_advantage", None),             # (store.own_plans gave it its own indicator)
+                   pcn(2): ("Humana Medicare Advantage", "medicare_advantage", None),
                    pcn(3): ("Humana", "commercial", None)}, got
     assert len(det.products) == 2
     w.store.close()
@@ -453,17 +455,17 @@ def test_an_hmo_product_too_new_to_judge_is_sized_by_its_base_and_never_called_s
 
 
 def test_a_fee_below_a_payer_groups_rate_keeps_the_groups_kind_when_its_lines_are_read_in_another_base(tmp_path, kind):
-    """Every claim of the payer group is the company's Medicare Advantage plan filed as POS: its fees are read in the plan's
+    """Every claim of the payer group is the company's Medicaid plan filed as POS: its fees are read in the plan's
     base, so the run knows no kind for the payer group itself. The fee item is keyed by the payer group and says its kind,
     as the lines do (it said none)."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
-    plan = dict(cfi="13", cls="TEST MEDICARE ADVANTAGE POS")
+    plan = dict(cfi="13", cls="TEST CAPITATED MEDICAID")
     w.remit(many(100, 6, "99213", "156.66", "76.15", **plan) + many(200, 8, "99213", "60.00", "60.00", **plan), "20260601",
             payer="HUMANA", payer_id="HUMTEST")
     det = w.run(today="2026-06-15")
     hum = {l.rate_base for l in det.lines if l.payer_group == "Humana"}
-    assert hum == {"Humana Medicare Advantage"} and "Humana" not in det.kinds, (hum, det.kinds)
+    assert hum == {"Humana Medicaid"} and "Humana" not in det.kinds, (hum, det.kinds)
     item = w.one("signal='CHARGE_BELOW_RATE'")
     assert (item["payer_group"], item["payer_kind"], item["shortfall_cents"]) == ("Humana", "commercial", 8 * 1615), item
     w.store.close()
@@ -471,12 +473,12 @@ def test_a_fee_below_a_payer_groups_rate_keeps_the_groups_kind_when_its_lines_ar
 
 def test_a_procedure_only_the_837_shows_is_priced_in_the_days_own_plan(tmp_path, kind):
     """A day's procedure only an 837 shows (_billed_lines) is priced as the day's own claim is: in the schedule read apart
-    that holds the claim's plan (the HMO type, which pays 30 percent less), and in its rate base (a Medicare Advantage
+    that holds the claim's plan (the HMO type, which pays 30 percent less), and in its rate base (a Medicaid
     plan's claim filed as POS). Without them the procedure was priced at the payer group's fees."""
     w = World(tmp_path, kind)
     types(w, (DOC, "127.80", DR, 1))
     w.remit(network(100) + at_share(500, (2, 2, 2), 0.7, cls="TEST HMO ONE") + at_share(520, (2, 2, 2), 0.7, cls="TEST HMO TWO")
-            + [visit(900, "11102", "150.00", "112.74", cfi="13", cls="TEST MEDICARE ADVANTAGE POS")], "20260601", payer="ANTHEM",
+            + [visit(900, "11102", "150.00", "112.74", cfi="13", cls="TEST CAPITATED MEDICAID")], "20260601", payer="ANTHEM",
             payer_id="ANTTEST")
     det = w.run(today="2026-06-15")
     hmo = next(x for x in det.lines if x.patient_control_number == pcn(500))

@@ -494,9 +494,26 @@ def test_a_line_written_off_in_ema_holds_nothing_to_bill_the_patient(store, ledg
     still open, EMA bills the patient and the item is done."""
     _lapse(store)
     link = F.link_no(1)
-    rows = [charge(link, amount=149, svc=dt.date.fromisoformat(DAY), posted=dt.date.fromisoformat(dd(2)))]
+    rows = [charge(link, amount=149, svc=dt.date.fromisoformat(DAY), posted=dt.date.fromisoformat(dd(2)), primary="Planco Health", payer="Planco Health",
+                   secondary="None")]      # (the one plan EMA holds)
     if off:
         rows.append(adj(link, "CO-29", off, svc=dt.date.fromisoformat(DAY), posted=dt.date.fromisoformat(dd(260))))
     load(store, ledger, tmp_path, rows + [later(posted=dt.date.fromisoformat(dd(290)))])
     x = TS.state(store, today=dd(300))
     assert (x["rule"] != "patient_no_coverage") is stays, (x["work_state"], x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("since, paid, done", [([("CO", "45", 50.00), ("OA", "23", 300.00)], 0, True), ([("PR", "2", 70.00), ("OA", "23", 280.00)], 0, True),
+                                               ([("OA", "23", 280.00), ("CO", "45", 30.00)], 40, False), ([("CO", "16", 350.00)], 0, False),
+                                               ([("CO", "45", 350.00)], 0, False), ([("OA", "18", 350.00)], 0, False)],
+                         ids=["nothing left to pay", "the share left on the patient", "paid", "another refusal", "no word of the first payer", "a copy again"])
+@pytest.mark.parametrize("carc", ["18", "129"])
+def test_the_plans_answer_since_settles_the_copy_it_had_refused(store, since, paid, done, carc):
+    """1 Jan 2027: the plan had refused every copy it got. Then it turned a refusal of the claim round and processed it as second payer, with nothing
+    left to pay: that is its last word, and the older refusal of a copy asks nothing of it."""
+    _second(store, earlier=[("OA", "18", 300)], carc=carc, later=(since, paid))
+    x = TS.state(store, today=dd(400))
+    assert ((x["work_state"], x["rule"]) == ("done", "share_already_answered")) is done, (x["work_state"], x["rule"], x["state_basis"])
+    if done:
+        assert x["state_basis"].startswith("Answered since:") and "nothing to recover" in x["state_basis"], x["state_basis"]
+        assert [r["date"] for r in x["evidence"]] == [dd(364), dd(336)], x["evidence"]

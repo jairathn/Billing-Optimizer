@@ -19,6 +19,7 @@ import pytest
 
 from remitwatch import actions, states, story
 from tests import ema_fixtures as F
+from tests.limits import confirm_filing
 from tests.test_detect_second_payer_more import (SEC, SUP, W, _env, ar, charge, ema_claim, ema_medicare, first_payer, late,  # noqa: F401
                                                  other_claim, patient_paid, pay, w)
 from tests.test_ema_wiring import adj
@@ -190,8 +191,14 @@ def test_the_second_payer_paying_the_whole_claim_on_one_line_settles_the_other_l
     assert got == [("11102", "done", "second_payer_paid")], got
 
 
-def test_past_the_second_payers_limit_it_is_counted_never_listed(w):
+def test_past_the_second_payers_limit_it_is_counted_never_listed(w, monkeypatch):
+    """Cigna's 90 days end on May 31. Where its own manual says so the share is counted from a month later on and not listed; where
+    nobody has confirmed them it stays listed until a year from the visit (usual_limit)."""
     load(w, ema_claim(8))
+    w.run("2026-12-01")
+    assert [(f["work_state"], f["state_rule"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")] == [("work_now", "past_usual_limit")]
+    assert not w.wiring().get("snb_past_limit"), w.wiring()
+    confirm_filing(monkeypatch, r"^Cigna$")
     w.run("2026-12-01")
     assert w.snb() == [] and w.wiring().get("snb_past_limit") == 1, w.wiring()
 

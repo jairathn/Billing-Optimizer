@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tests import ema_fixtures as F  # noqa: E402
 from tests.between_world import TODAY, Both, ar, ema_claim, first_payer, late, old_denials, raw_remit  # noqa: E402
+from tests.limits import confirm_the_tables_appeal
 from tests.test_ask_rates import _host  # noqa: E402
 from tests.test_sizes_and_rates import clean, paid  # noqa: E402
 from tests.test_detect_second_payer_more import _env  # noqa: E402,F401  (the EMA world's own settings)
@@ -44,6 +45,7 @@ def _denials_and_a_refused_share(w) -> None:
 def site(request, tmp_path, monkeypatch, _env):  # noqa: F811
     from remitwatch import insights
     w = Both("file", tmp_path, monkeypatch)
+    confirm_the_tables_appeal(monkeypatch, "Cigna")          # (its old denial is past a limit of its own)
     _denials_and_a_refused_share(w)
     w.run(TODAY)
     db = w.s.conn.execute("PRAGMA database_list").fetchone()[2]

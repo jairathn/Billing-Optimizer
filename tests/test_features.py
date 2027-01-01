@@ -488,6 +488,8 @@ def test_scrub_removes_known_and_patterned_identifiers():
     ids = notes.identifiers_for({"finding": {"patient_control_number": "CB1"}},
                                 {"patient_last": "Sample", "member_id_ref": "MEMB999888", "patient_middle": "Quincy", "other_refs": '{"SY": "123456789", "NM1_GB": "OTHERSUB"}'})
     assert {"MEMB999888", "Quincy", "123456789", "OTHERSUB", "CB1"} <= set(ids)
+    # the kind of plan a remittance printed (store.own_plans) names nobody: an "HM" in a note stays
+    assert "HM" not in notes.identifiers_for({"finding": {}}, {"other_refs": '{"CLP06": "HM", "SY": "123456789"}'})
 
 
 def test_unreadable_or_hostile_uploads_are_refused_quickly():

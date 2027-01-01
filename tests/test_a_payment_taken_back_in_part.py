@@ -305,6 +305,31 @@ def test_the_same_amount_for_two_services_says_nothing_of_which(w):
     assert {f["procedure_code"] for f in items(w)} == {"99214"}, brief(items(w))
 
 
+@pytest.mark.parametrize("taken, cents", [(("40.00", "28.59"), 6859), (("40.00", "28.62"), 6862), (("30.01", "20.01", "19.96"), 6998)],
+                         ids=["a cent under the payment", "two cents over it", "two cents under what it had allowed"])
+def test_a_takeback_split_over_checks_is_that_services_though_the_cents_do_not_add_up(w, taken, cents):
+    """1 Jan 2027, one real claim: the payer took a service's whole payment back in four pieces on four checks, and the pieces came to a cent less than
+    it. No payment of the claim is that amount to the cent, so the largest one was called cut in part, and nothing said that the service was unpaid,
+    three weeks before the last day to dispute it."""
+    w.remit([with_the_cut(("99214", 240, 120, "25"), ("17110", 180, 90, ""), ("88305", 140, 70, ""))], "20260415")
+    for i, dollars in enumerate(taken):
+        take(w, dollars, day=f"202608{3 + 7 * i:02d}")
+    w.run("r1", today=TODAY)
+    assert asked_for(w)[0] == {"88305": (min(cents, 6860), f"2026-08-{3 + 7 * (len(taken) - 1):02d}")}, brief(items(w))
+    assert not any(f["ev"].get("taken_part") for f in items(w)), brief(items(w))
+    # (the cent or two it has left pays nothing)
+    line, = w.rows("signal='TAKEBACK'")
+    assert w.store.conn.execute("SELECT standing_cents FROM ledger_taken WHERE line_key = ?", (line["line_key"],)).fetchone()[0] == 0
+
+
+def test_two_payments_a_cent_from_what_was_taken_say_nothing_of_which(w):
+    """Two services paid within a cent of each other and of the amount taken: it names neither, and it is read as before."""
+    w.remit([with_the_cut(("99214", 240, 120, "25"), ("17110", 180, 90, ""), ("88305", 140, 90, ""))], "20260415")
+    take(w, "88.19")
+    w.run("r1", today=TODAY)
+    assert {f["procedure_code"] for f in items(w)} <= {"99214"}, brief(items(w))
+
+
 def restated(code, charge, now, mods="", kept=0.0):
     """A service a later answer says was paid before, split as the payer sends it: the payment (CO-B13) on a line of its own, the rest beside it."""
     return (sv(code, f"{now:.2f}", "0.00", 1, f"CAS*CO*B13*{now:.2f}~", mods=mods)

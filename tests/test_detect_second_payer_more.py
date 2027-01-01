@@ -1512,3 +1512,30 @@ def test_SB18_a_second_policy_with_the_first_payers_own_company_is_left_as_it_wa
     w.run("2026-05-20")
     assert w.snb() == [], w.snb()
     assert (w.wiring().get("snb_same_payer"), w.wiring().get("snb_same_payer_cents")) == (1, 3000), w.wiring()
+
+
+# ------------------------------------------------------------------------------------------------- who is asked about a share
+@pytest.mark.parametrize("today,state", [("2026-08-20", "waiting"), ("2026-09-20", "work_now")], ids=["before the follow-up day", "after it"])
+def test_a_call_on_the_claim_is_followed_up_with_the_payer_that_owes_the_share(w, today, state):
+    """1 Jan 2027: Medicare had paid its part, a supplement owed the coinsurance, and EMA's claim action said that the claim was in process. The page said to
+    ask Medicare what came of the call."""
+    from remitwatch import story
+    medicare_crossed(w, 8)
+    w.load(ema_medicare(8, action="Claim In Process") + [late(D(2026, 7, 8))])
+    if state == "work_now":
+        w.load([late(D(2026, 9, 18))])          # (a newer report, past the day the call's answer was due)
+    w.run(today)
+    (f,) = w.items("signal = 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0")
+    assert f["work_state"] == state, (f["work_state"], f["state_rule"], f["state_basis"])
+    was, w.conn.row_factory = w.conn.row_factory, sqlite3.Row
+    try:
+        got = story.explain(w.conn, f["finding_id"], today=today)["next_step"]
+    finally:
+        w.conn.row_factory = was
+    lead, steps = got["action"], " ".join(got["steps"])
+    assert "TEST MEDIGAP LIFE" in lead and "MEDICARE TEST REGION's portal" not in steps and "sk MEDICARE" not in lead + steps, got
+    assert "what MEDICARE TEST REGION does" not in lead, lead
+    if state == "work_now":
+        assert "EMA shows a call or portal check on the claim" in lead and "read the claim's notes" in lead, lead
+        assert "$18.00" in lead and not lead.startswith("EMA"), lead
+    assert "the payer's claim number" not in steps, steps

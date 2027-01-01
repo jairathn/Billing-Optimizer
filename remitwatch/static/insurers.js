@@ -317,7 +317,7 @@ function imFigures(d){
 // the items behind a figure, the largest first; each opens its own panel, as on the Worklist (the j, k and o keys find tr.row there too)
 const IM_ITEMS = 25;
 const imItems = (rows, all) => imTable(['Item', 'State', 'Due', '#Amount'], rows.slice(0, all ? rows.length : IM_ITEMS).map(r => `<tr class="row" tabindex="0" data-id="${esc(r.finding_id)}"><td>${esc(r.title)}</td><td>${esc(IM_STATES[r.state] || r.state)}</td><td>${
-  r.due ? dayName(r.due) + (r.days_left == null ? '' : `<span class="sub">${r.days_left < 0 ? 'the date has passed' : r.days_left === 0 ? 'today' : `in ${plural(r.days_left, 'day', 'days')}`}</span>`) : imNone}</td>${imNum(money2(r.cents))}</tr>`), 'im-items')
+  r.past_usual ? 'Now<span class="sub">past the usual limit</span>' : r.due ? dayName(r.due) + (r.days_left == null ? '' : `<span class="sub">${r.days_left < 0 ? 'the date has passed' : r.days_left === 0 ? 'today' : `in ${plural(r.days_left, 'day', 'days')}`}</span>`) : imNone}</td>${imNum(money2(r.cents))}</tr>`), 'im-items')
   + (rows.length > IM_ITEMS && !all ? `<div class="mt-2">${imBtn('allitems', `Show all ${n0(rows.length)}`, {}, 'small')}</div>` : '');
 function imShortOpen(d, now){
   const p = d.plan, see = d.items.length ? ' ' + imBtn('items', now.items ? 'Hide them' : 'See them', {}, 'link', ` aria-expanded="${!!now.items}"`) : '';

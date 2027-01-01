@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import results  # noqa: E402
 from remitwatch import selfcheck as sc  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_audit_money_rules import (AFTER, SVC2, TC, _env, _two_paid_11102, _written_off, audit, check, denial,  # noqa: E402,F401
                                           ema_check, gaps, kind, plus, tk_of)
 from tests.test_selfcheck import TODAY, Kind, add_item, ema_line, remit  # noqa: E402
@@ -399,7 +400,8 @@ def all_words(c, day: str = TODAY) -> list[str]:
     return out
 
 
-def test_a_line_with_no_usual_payment_is_never_said_as_0_and_is_named_with_its_charge(kind):
+def test_a_line_with_no_usual_payment_is_never_said_as_0_and_is_named_with_its_charge(kind, monkeypatch):
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     sc.self_audit(c, today="2026-11-15", force=True)        # an earlier week's audit: this week's gaps are new and alert
     unsized_world(c)
@@ -515,7 +517,8 @@ def _cells(row_html: str) -> list[str]:
     return re.findall(r'<td class="num">(.*?)</td>', row_html, re.S)
 
 
-def test_the_results_panel_names_a_line_with_no_usual_payment_with_its_charge_in_every_cell_and_hover(tmp_path):
+def test_the_results_panel_names_a_line_with_no_usual_payment_with_its_charge_in_every_cell_and_hover(tmp_path, monkeypatch):
+    every_limit_confirmed(monkeypatch)
     page = _page(tmp_path, unsized_world)
     den = page["denials"]
     # the denials row: on the lists, no item and decided by a person each hold such a line; none says "$0", hover included

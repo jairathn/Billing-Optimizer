@@ -364,7 +364,7 @@ def _takebacks(args: dict) -> dict:
     items = [r for r in listed.get("items") or [] if isinstance(r, dict)][:lim]
     rows = [{"payer": r.get("payer_group"), "month_taken": str(r.get("payment_date") or "")[:7] or None,
              "dollars": _dollars(r.get("shortfall_cents")), "days_left_to_dispute": _days_left(r.get("appeal_deadline")),
-             **({"days_left_to_send_a_claim": _days_left(r.get("closes_on"))} if r.get("late_kind") == "corrected" else {}),
+             **({"days_left_to_send_a_claim": _days_left(r.get("closes_on"))} if r.get("late_kind") == "corrected" and r.get("late_until") else {}),
              "status": STATUS_LABELS.get(str(r.get("status") or ""), r.get("status"))} for r in items]
     out = {"view": "takebacks", "words": TAKEBACK_WORDS,
            "to_check": dict(_counted(now), still_disputable=_counted(open_now)),

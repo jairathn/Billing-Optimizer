@@ -142,8 +142,13 @@ Analysis (rules only)
   surgery_package.py, followup.py, new_patient.py, twin_lines.py: a refusal read beside what else was done for the patient
   (patient_days.py): in a surgery's own payment, in an earlier surgery's follow-up period, a patient seen within three years,
   a copy of another line. refused_day.py: what a refused procedure is worth beside the day's others. plan_price.py: a payment
-  that looks short and is the plan's own price. unanswered.py: a claim no payer answered, where it stands and its step.
+  that looks short and is the plan's own price. fee_share.py: the price of a procedure a plan seldom pays in full, from the share of
+  Medicare's fee it pays on everything else. unanswered.py: a claim no payer answered, where it stands and its step.
   silence.py: "nothing came back" is work only once EMA's reports run past the day the answer was due.
+  usual_limit.py: a time limit nobody has confirmed closes nothing by itself; the item stays open for a year.
+  on_patient.py: what an insurer files under the patient's group: their part of a price, a fault of the claim, or a refusal.
+  cancelled.py: a claim the practice cancelled is finished only where EMA charges the service no more or another claim took its place.
+  medicaid_second.py: what a Medicaid plan that comes second still owes, by its own answers, and the clinicians it does not take.
   refunds.py: money paid beyond what was owed: whose it is, and who has to ask for it. returned.py: money an insurer gave
   back by an entry of its own on a later check, whose it is, and a claim approved again whose payment never came.
   every_dollar.py: every dollar on the remittances in one named place, from the raw rows, and what nobody is working;

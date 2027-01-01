@@ -700,21 +700,21 @@
    "items": [
     {
      "finding_id": "25c29f7f1558e957785c9c9e", "title": "99213 allowed $57.60 vs usual $72.00 (Aetna)", "code": "99213", "state": "work_now",
-     "cents": 1440, "due": "2027-05-09", "days_left": 148
+     "cents": 1440, "due": "2027-05-09", "past_usual": false, "days_left": 148
     },
     {
      "finding_id": "2d8fcd0c46ca4e513051e5a5", "title": "99213 allowed $57.60 vs usual $72.00 (Aetna)", "code": "99213", "state": "work_now",
-     "cents": 1440, "due": "2027-05-09", "days_left": 148
+     "cents": 1440, "due": "2027-05-09", "past_usual": false, "days_left": 148
     },
     {
      "finding_id": "73ad6e9bc6ad1b88beead8e1", "title": "99213 allowed $57.60 vs usual $72.00 (Aetna)", "code": "99213", "state": "waiting",
-     "cents": 1440, "due": "2027-05-09", "days_left": 148
+     "cents": 1440, "due": "2027-05-09", "past_usual": false, "days_left": 148
     }
    ],
    "questions": [
     {
      "finding_id": "4b8a5b8c0060f03596e925c0", "title": "Aetna pays 99213 at 80% of Medicare (2026, physician, 71 lines)", "code": "99213",
-     "state": "work_now", "cents": 124392, "due": null, "days_left": null
+     "state": "work_now", "cents": 124392, "due": null, "past_usual": false, "days_left": null
     }
    ],
    "contracts": []

@@ -188,6 +188,24 @@ def test_the_whole_charge_as_a_reduction_is_one_request_to_price_every_line_of_i
     assert "Read the reason" not in all_ and "price it" in row_words(store)
 
 
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("left", [18, 0])
+def test_a_second_insurer_that_wrote_the_whole_charge_off_gets_the_first_ones_answer(store, ledger, tmp_path, host, left):
+    """Medicare paid and left $18.00. The plan that pays second took the whole charge as its contract's reduction, as if nobody had paid before it: its page
+    asked for a price, and its letter for the $18.00 (1 Jan 2027)."""
+    remit(store, trace=F.check_no(9), paid_on=dd(10), payer="MEDICARE TEST", claims=[{"pcn": F.claim_id(1), "status": "1", "cfi": "MB", "lines": [
+        ln("17000", 210, 72, [("CO", "45", 138 - left), *([("PR", "2", left)] if left else [])], svc=dd(0), lcn="1", allowed=72 + left)]}])
+    refused(store, "17000", "45", signal="DENIED_OTHER", claims=[{"pcn": F.claim_id(1), "status": "2", "cfi": "12", "received": dd(12), "pccn": "PCN-2", "lines": [
+        ln("17000", 210, 0, [("CO", "45", 210)], svc=dd(0), lcn="1")]}])
+    action, all_ = step(store, ledger, tmp_path, host)
+    if left:
+        assert action.startswith("Send Humana MEDICARE TEST's remittance of Mar 12, 2026 by Sep 18, 2026 and ask it, as the second payer, for the $18.00 of coinsurance "
+                                 "MEDICARE TEST left: Humana took"), action
+        assert "took the whole charge of 17000 as the contract's reduction (CO-45)" in action and "price" not in all_ and "fee schedule" not in all_, all_
+    else:
+        assert action.startswith("Ask Humana to price 17000"), action
+
+
 def answers(store, *each, payer=HUM, code="17000", svc=0) -> list[str]:
     """The payer's answers of one service, each (days after the service, paid, [(group, reason, dollars)], {claim fields})."""
     out = []
@@ -554,13 +572,14 @@ def test_a_reading_counted_in_a_full_code_the_payer_took_back_is_asked_for_again
         remit(store, trace=F.check_no(k), paid_on=dd(n), payer="HUMANA TEST", claims=[{"pcn": F.claim_id(1), "status": status, "cfi": "16", "pccn": "PCN-9", "lines": [
             ln("88305", 150 if paid > 0 else -150, paid, [("CO", "45", 70 if paid > 0 else -70)], svc=dd(0), lcn="1", allowed=abs(paid))]}])
     refused(store, "88305", "97", signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal", mods="26")
+    # (the payer still takes a claim: the part goes out again as a new one. Past that day it is asked instead: tests/test_a_cancelled_claim_is_...)
     action, all_ = step(store, ledger, tmp_path, host)
-    assert action.startswith("Ask Humana to work 88305-26 again") and "took that claim's payment back on Apr 21, 2026" in action, all_
+    assert action.startswith("Send 88305-26 again as a new claim by May 31, 2026") and "took that payment back on Apr 21, 2026" in action, all_
     # paid again since, as a correction does: the full code's payment stands, and the refusal with it
     remit(store, trace=F.check_no(9), paid_on=dd(55), payer="HUMANA TEST", claims=[{"pcn": F.claim_id(1), "status": "1", "cfi": "16", "pccn": "PCN-9", "lines": [
         ln("88305", 150, 80, [("CO", "45", 70)], svc=dd(0), lcn="1", allowed=80)]}])
     action, all_ = step(store, ledger, tmp_path)
-    assert "work 88305-26 again" not in all_, all_
+    assert "work 88305-26 again" not in all_ and "88305-26 again as a new claim" not in all_, all_
 
 
 @pytest.mark.parametrize("host", HOSTS)

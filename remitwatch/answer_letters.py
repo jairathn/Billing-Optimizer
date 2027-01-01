@@ -207,6 +207,12 @@ def _ask(f: dict, rows: list[dict], sizes: dict, how: str = "", verb: str = "rep
         return f"Requested action: {verb} the {len(rows)} services listed above{how} and pay " + (
             f"the allowed amount of each, {usd(total)} in all." if total else "the plan's allowed amount for each.")
     one, (what, many) = int(f.get("expected_cents") or 0), _what(f, fx)
+    if one > 0 and not many and fx is not None:
+        # (a plan that pays second owes what the payer before it left, never an allowed amount of its own: 1 Jan 2027)
+        from . import second_payer
+        before = second_payer.behind(fx) or {}
+        if before.get("share") == one:
+            return f"Requested action: {verb} {what}{how} and pay the {usd(one)} that {before['first']} left."
     return f"Requested action: {verb} {what}{how} and pay " + ((f"the allowed amount of each, {usd(one)} in all." if many else f"the allowed amount of {usd(one)}.") if one > 0 else
                                                               f"the plan's allowed amount{' for each' if many else ''}.")
 
@@ -350,7 +356,8 @@ def _document(f: dict, fx: dict | None, d: dict, clinical: list[str] | None) -> 
     """The plan pays nothing until a paper comes: the paper it asked for goes, and nothing is argued."""
     r = A.remarks(f)
     codes = sorted(r & (A.DOCUMENT_RARCS | A.EOB_RARCS))
-    eob = bool(r & A.EOB_RARCS) and not r & A.DOCUMENT_RARCS
+    goes_by = A.lacks_the_answer(f, fx)         # (a supplement that names no paper goes by the answer of the payer before it, as its page says)
+    eob = goes_by or bool(r & A.EOB_RARCS) and not r & A.DOCUMENT_RARCS
     medicare, (what, many) = A._medicare(f), _what(f, fx)
     if eob:
         first = first_payer(d) if fx is not None else None
@@ -369,7 +376,7 @@ def _document(f: dict, fx: dict | None, d: dict, clinical: list[str] | None) -> 
             name = _plan_named(f, fx) or "[the insurer that pays first]"
             asked, paper = "the other insurer's answer", f"Attached: {A._poss(name)} explanation of benefits for this service, [with what it allowed, paid and left]."
             encl = [f"{A._poss(name)} explanation of benefits for this service"]
-        lacks = None
+        lacks = A.PAPER_SAID.get(A._carc(f)) if goes_by else None
     else:
         named = [A.DOCUMENT_WORDS[c] for c in sorted(r & A.DOCUMENT_RARCS)]
         bills = [A.CLAIM_PAPERS[c] for c in sorted(r & set(A.CLAIM_PAPERS))]
@@ -387,7 +394,7 @@ def _document(f: dict, fx: dict | None, d: dict, clinical: list[str] | None) -> 
            "stands for, as the note has it]." if wrong else None)
     return {"subject": (f"Request for reconsideration: {what} with the record asked for ({A._carc(f)})" if medicare else f"Records the plan asked for: {what} ({', '.join([A._carc(f), *codes])})"),
             "body": _body(f"The plan answered {what} on the date of service above with {refusal(f)}." + (f" In plain words, {lacks}." if lacks else ""),
-                          f"It asked for {asked}. {paper}", _note(clinical, "The record shows", "") if clinical and not eob else None, fix,
+                          f"{'It did not say which paper it needs: if it is another one, please name it.' if goes_by else f'It asked for {asked}.'} {paper}", _note(clinical, "The record shows", "") if clinical and not eob else None, fix,
                           ("Please add it to the claim, finish the review and pay the claim." if not medicare else
                            f"We ask that {'the services' if many else 'the service'} be reviewed with it and paid.")),
             "ask": _ask(f, [], {}, verb="process", how=" with the record attached" if not eob else " with that answer", fx=fx), "attachments": encl,

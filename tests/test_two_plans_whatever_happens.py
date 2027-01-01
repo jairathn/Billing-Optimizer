@@ -134,11 +134,16 @@ def tell(w, other, story: dict) -> None:
         load(w.store, ema_ledger.Ledger.open(str(w.tmp / "ema_ledger.sqlite")), w.tmp, [*rows, later(posted=dt.date(2026, 6, 15))], None)
 
 
+ONLY_THAT = re.compile(r"Also open on this visit: \w+ \(second payer never billed, [^)]*\)\. Work them together\.")
+
+
 def both_ways(folder, number: int, kind: str = "compact") -> dict[str, list]:
-    """The items of either telling. Four things may differ: a second plan nobody asked is only counted where it is the insurer's own, a credit joins both
-    plans of one insurer, the rows of one day are numbered by payer, and a page names the insurer of the visit's other item only where it is another one."""
+    """The items of either telling. Four things may differ: a second plan nobody asked is only counted where it is the insurer's own (so no page of the
+    visit names that item either), a credit joins both plans of one insurer, the rows of one day are numbered by payer, and a page names the insurer of
+    the visit's other item only where it is another one."""
     story = story_of(number)
-    return {k: [tuple(re.sub(r"\brows? \d+|\bdue \w{3} \d+, 20\d\d", "row", x).replace(" for OTHER (", " (") if isinstance(x, str) else x for x in it)
+    same = lambda x: ONLY_THAT.sub("", re.sub(r"\brows? \d+|\bdue \w{3} \d+, 20\d\d", "row", x).replace(" for OTHER (", " ("))      # noqa: E731
+    return {k: [tuple(y for x in it for y in [same(x) if isinstance(x, str) else x] if y != "" or x == "")
                 for it in _told(w, words=story["words"])
                 if it[0] not in ("SECONDARY_NOT_BILLED", "CREDIT_BALANCE")]
             for k, w in _twice(folder, "file" if story["ema"] else kind, lambda w, other: tell(w, other, story)).items()}

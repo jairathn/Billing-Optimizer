@@ -41,6 +41,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from remitwatch import selfcheck as sc  # noqa: E402
+from tests.limits import every_limit_confirmed
 from tests.test_audit_money_rules import (OTHER, SP_PAID, SP_SVC, SP_TODAY, TC, _env, audit, gaps, kind, plus,  # noqa: E402,F401
                                           usual)
 from tests.test_selfcheck import add_item, remit  # noqa: E402
@@ -264,9 +265,10 @@ def test_a_plans_own_facility_rate_is_read_apart_from_its_office_rate(kind):
     assert lines == [] and r["gap_n"] == 0 and not r.get("no_facility_rate_n"), (lines, r)
 
 
-def test_a_facility_line_past_its_window_is_not_counted_apart(kind):
+def test_a_facility_line_past_its_window_is_not_counted_apart(kind, monkeypatch):
     """A facility line with no facility rate of its own whose window has closed is not counted apart, and never past its
     window either: nothing proves it short."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     _rate(c, "11102", 100, 60, start=400, pos="11")
     _visit(c, 31, "11102", 70, pos="22")
@@ -999,9 +1001,10 @@ def test_a_rate_fewer_than_twenty_lines_show_proves_no_line_an_item_lists_either
     assert (r["listed_n"], r["gap_n"], r["thin_rate_n"], r["thin_rate_cents"]) == (0, 0, 1, 2000), r
 
 
-def test_a_line_short_of_a_rate_too_few_lines_show_past_its_window_is_not_counted_apart(kind):
+def test_a_line_short_of_a_rate_too_few_lines_show_past_its_window_is_not_counted_apart(kind, monkeypatch):
     """A line short of a rate fewer than 20 lines show whose window has closed is not counted apart, and never past its
     window either: nothing proves it short."""
+    every_limit_confirmed(monkeypatch)
     c = kind.conn
     _rate(c, "17110", 100, 15, start=400, charge=180)
     _visit(c, 31, "17110", 80, charge=180)
