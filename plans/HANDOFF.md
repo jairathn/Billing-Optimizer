@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 31 Dec 2026, 23:00 UTC (the "Now" block: rules 2.28 are live and frozen, the test on new files is written down, the staff's files are awaited).
+Last updated: 1 Jan 2027, 19:30 UTC (the "Now" block: rules 2.29 are live, tested on five past days; the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,12 +32,65 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (31 Dec 2026, 15:55 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.28 live, the staff's files awaited
+### Now (1 Jan 2027, 19:30 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.29 live, the past as the test set
+
+**Start here.** Rules 2.29 are on main (45b35034; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read** (the staff's files: nothing
+had come by 1 Jan, 19:17 UTC).
+
+**The freeze of 31 Dec is lifted.** The owner, 31 Dec, 23:15 UTC: "it's not about 'stopping changing the rules' you have a massive training and test set, basically. But insurers operate on rules [...] I feel
+like just by checking everything by hand, you should have been able to build a piece of software that checks for every potential pitfall and finds everything our billers need to work." So the files on hand are
+the test: the site is run as of past days, and what insurers paid afterwards says what should have been on its lists. `plans/tools/pastdays/README.md` says how, and what has been read. Every miss that was real became a rule with a test. The written test on the staff's new files (`plans/tools/fairtest/README.md`) stays as an extra check.
+
+**What the past days say.** Of what insurers paid for later and the files could show on the day, the share that was on a list, on the half of the claims nobody read:
+| Day | 2.28 | 2.29 |
+|---|---|---|
+| 31 Oct 2025 | 161 of 192 services (83.9%), 93.8% of the money | 176 (91.7%), 97.8% |
+| 31 Dec 2025 | 217 of 233 (93.1%), 92.8% | 221 (94.8%), 98.3% |
+| 30 Jun 2026 | 237 of 251 (94.4%), 99.4% | 239 (95.2%), 99.5% |
+| 31 Jul 2026 | 192 of 201 (95.5%), 99.3% | 195 (97.0%), 99.5% |
+| 30 Sep 2026 | 96 of 107 (89.7%), 97.1% | 96 (89.7%), 97.8% |
+| **All five** | **903 of 984 (91.8%), 96.1%** | **927 of 984 (94.2%), 98.7%** |
+
+**What 2.29 changed**: `docs/OPERATIONS.md`, "What testing on the past added", says it for staff, and the note beside `DETECT_RULES` in `remitwatch/detect.py` for a reader of the code. The ones that moved the most
+rows: a second insurer's part is no longer dropped on a time limit nobody confirmed (`usual_limit`); a second insurer's old "nothing left" answers only what was left that day (`second_payer`, `settled`); every
+refusal put on the patient has an item (`on_patient`); a cancelled claim is finished only when something took its place (`cancelled`); a Medicaid plan that comes second is asked by its own record
+(`medicaid_second`); a procedure a Medicare Advantage plan seldom pays in full is priced by its own share of Medicare's fee (`fee_share`); a second lesion is never closed by the first one's money (`twin_lines`,
+`settled._every_lesion_answered`).
+
+**Where the list stands** (the data on file: remittances to Dec 9, ModMed to Nov 20): 2,403 rows, $219,243. The live list of 2.28 held 2,125 rows, $207,874. Every row that came on or went off was read by hand, and so was every
+changed amount.
+
+**The site's own check of every dollar** (`every_dollar`) now leaves 99 services inside a deadline that it cannot explain by a rule ($6,932 at the charge, about $2,500 where the insurer's price is known; 1,192 services before this work).
+
+**Left for 2.30 (on no list today; the amounts are what is open on the files of Dec 9).** The misses of all five days were read after their figures were told. Nothing large or general was
+left in them. What is:
+1. **A first insurer's answer that only ModMed holds and that left everything to the patient** (a deductible), with a second insurer on file that never answered: `Detector._ema_first_paid` asks for a payment above $1,
+   so `run_secondary_ema_alone` never sees it, and that function skips every Medicaid second insurer instead of asking `medicaid_second`. Three services today, $289.88. Tell a price apart from ModMed's default
+   (allowed = the whole charge, no reason): allowed below the charge or a CO-45 write-down, no refusal reason, a balance above $1.
+2. **A second insurer that puts a coinsurance on the patient** (PR-204 above all: 36 of 83 such refusals were paid later, PR-16 24 of 31; a deductible alone, 275 or 96, never in 800): `detect._second_share_denied`
+   returns None wherever the line puts anything on the patient. None open in time today.
+3. **A second insurer known only from another service of the same bill**, where ModMed has no line of the visit (`snb_no_ema_line`). None under a year old today.
+4. **What a second plan of the SAME insurer owes**: two shares never sent, $90 in all today; about eight functions have to change.
+5. **A share a Medicaid plan refused beside another insurer's payment**: about 19 services, $272 (`_second_share_denied` returns None for Medicaid, and every reader would have to follow).
+Numbers 4 and 5 are named today by the site's own check of every dollar. On the owner's enrollment question, how much Medicaid would owe on shares if the clinicians were enrolled is only counted in the run's wiring
+(`snb_medicaid_not_enrolled`).
+
+**The code of the work** is saved with its history as a bundle (plans/progress/money-gaps/, pushed as b39ff242 for the local commit cb937e38). The release is that tree on main as one signed commit. GitHub's twenty parts
+passed on it (run 53183964136). The workflow's push trigger is off again: to test the next candidate, put `on: push` back for `plans/progress/money-gaps/ci/ref.txt` and push a new ref.
+
+**Next:** the staff's files (a reminder looks on Monday, January 4, at noon Eastern); then 2.30 (the five above), proven on days nobody has read (`plans/tools/pastdays/README.md`); `mut_all` (every condition of
+the new functions broken one at a time) was run for about half of them.
+
+**Lessons of these two days.** A module-level name given twice in one test file silently changes the older tests: run the whole file after adding to it, never only the new ones. A check that reads "skip" is a finding: in
+2.28 the check for rows that disappear lost its own snapshot in every run and said nothing. After a rule that regroups claims, look at what stays behind in the old group: its usual price moves. The live rules
+crashed on one past day's data (one odd claim, `answer_steps.py`), so a past day is also a test that the analysis ends at all.
+
+### Before (31 Dec 2026, 15:55 UTC): rules 2.28 live, and the freeze that has been lifted since
 
 **Start here.** Rules 2.28 are on main (9159674a; /api/health says which commit the server runs). The block below ("rules 2.27") still says where the billers' list stands and what comes next, in that order:
 2.28 changed no row of it. **The billers have not started, and must not until newer reports are read.**
 
-**The rules are frozen at 2.28.** The owner, 31 Dec: "the principle is the site should be self sufficient. If it changes every time you run on it, doesn't that kind of defeat the purpose?" The rules had
+**The rules were frozen at 2.28 for some hours (lifted the same evening, see above).** The owner, 31 Dec: "the principle is the site should be self sufficient. If it changes every time you run on it, doesn't that kind of defeat the purpose?" The rules had
 changed nine times since Monday on the same files. So no rule changes until the staff's new files have gone through 2.28 as it is: they are the first files these rules have never seen, and that run is
 the test. Check its answers by hand against the raw remittances (every new or changed row, and a random sample of at least 59 refused or short-paid services that are on no list), fix nothing meanwhile, and
 give the owner two figures: the share of the list that is right and the share of the recoverable money it found. The goal is 95 and 95. Small mistakes already known stay in and count against it. A mistake

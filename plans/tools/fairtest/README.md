@@ -3,7 +3,10 @@
 Why: the rules were tuned on the files on hand, so being right about those files proves little. The owner is told two figures on new files, and the goal is 95% for each. This page says how they are
 worked out. It was written before the files arrived. Do not change it, or the seed, once they are here.
 
-**What is run.** Rules 2.28 exactly as they are on main, on a private copy with the new files. Run the old files too, for the same day, so that only the files differ. No rule is changed until both figures
+**Changed once, on 1 Jan 2027, before any of those files came:** the owner lifted the freeze on the rules on 31 Dec, and the past files are the test set now (`plans/tools/pastdays/README.md`). This test
+stays as an extra check, on the version that is live when the files come. Nothing else of it was changed.
+
+**What is run.** The released rules exactly as they are on main, on a private copy with the new files. Run the old files too, for the same day, so that only the files differ. No rule is changed until both figures
 have been told to the owner, whatever is found on the way. A mistake that would cost staff time or money before then is told to the owner at once.
 
 **Figure 1: how much of the list is right (goal 95% of the rows).** Every row of the billers' list that is new or changed is read by hand against the raw remittances, the claim files and ModMed's reports:
@@ -14,7 +17,7 @@ its page, its letter and its card. A row is right when all four hold:
 4. the next step is right, and the letter and the card say what the page says.
 
 **Figure 2: how much of the recoverable money the site found (goal 95% of the dollars; the count of services is told beside it).**
-- `python3 -B pick.py <checkout of 2.28> <private store with the new files> <private store without them> <day of the run> 20261231 60 <private folder>/picks.json` lists every service that could still bring
+- `python3 -B pick.py <checkout of main> <private store with the new files> <private store without them> <day of the run> 20261231 60 <private folder>/picks.json` lists every service that could still bring
   money, from the raw rows alone (its docstring names the kinds, A to H). New means that the store without the new files does not hold the remittance, whatever its date. The seed is 20261231.
 - What the site shows (work now, waiting, can't be checked) counts as found.
 - Of the rest, read the 20 dearest in full and the 60 random ones: `python3 -B read.py <picks> top | bash mask.sh` and the same with `pick`.
