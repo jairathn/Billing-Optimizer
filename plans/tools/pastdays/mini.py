@@ -31,7 +31,7 @@ by_bill = {"claims": "substr(patient_control_number,1,9) IN (SELECT bill FROM b)
            "lines_837": "substr(patient_control_number,1,9) IN (SELECT bill FROM b)", "lines": "claim_key IN (SELECT claim_key FROM main.claims)",
            "adjustments": "claim_key IN (SELECT claim_key FROM main.claims)", "remarks": "claim_key IN (SELECT claim_key FROM main.claims)", "line_links": "claim_key IN (SELECT claim_key FROM main.claims)",
            "ema_lines": "link IN (SELECT link FROM k)", "ema_line_payments": "link IN (SELECT link FROM k)", "ema_line_reasons": "link IN (SELECT link FROM k)", "ema_link_map": "link IN (SELECT link FROM k)",
-           "ema_claim_links": "link IN (SELECT link FROM k)", "ema_ar": "link IN (SELECT link FROM k)", "ema_ar_items": "link IN (SELECT link FROM k)", "ema_patient_side": "person IN (SELECT person FROM p)", "ema_link_events": "link IN (SELECT link FROM k)",
+           "ema_claim_links": "link IN (SELECT link FROM k)", "ema_ar": "link IN (SELECT link FROM k) OR rowid IN (SELECT MIN(rowid) FROM src.ema_ar GROUP BY as_of, svc_year)", "ema_ar_items": "link IN (SELECT link FROM k)", "ema_patient_side": "person IN (SELECT person FROM p)", "ema_link_events": "link IN (SELECT link FROM k)",
            "ema_rows": "substr(COALESCE(claim_id,''),1,9) IN (SELECT bill FROM b)"}
 skip = ("findings", "finding_", "item_", "selfcheck", "archive_", "exposure", "every_dollar", "hindsight", "claim_verdicts", "line_handling", "imap_lines", "imap_items", "ledger_", "detection_runs", "progress", "provider_services",
         "provider_days", "provider_payers", "provider_ema", "provider_panels", "provider_recall", "rate_points", "swing", "alerts", "run_log", "repair_log", "dropbox_seen", "faxes", "appeal_packets")
