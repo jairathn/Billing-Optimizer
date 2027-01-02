@@ -5332,6 +5332,10 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             whole = grp in MANY_PAYER_GROUPS and (name or "") == grp
             who = (grp, "*") if whole else g2211_who({"payer_group": grp, "payer_name": name, "payer_id": payer_id})
             by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
+    # the last day each open item can be worked, whatever way is left (_open_until)
+    until = {} if not {"closes_on", "stale"} <= cols else {
+        fid: str(day)[:10] for fid, day in conn.execute(f"""SELECT finding_id, closes_on FROM findings WHERE COALESCE(stale, 0) = 0
+            AND work_state IN ({','.join('?' * len(LISTED))}) AND COALESCE(closes_on, '') <> ''""", LISTED)}
     # insurers' own part of a credit that is listed for the rest of it ({EMA claim: (cents, the insurer)}: _cov_credits)
     asks: dict[int, tuple] = {}
     if {"evidence", "state_rule", "category", "ema_link", "stale"} <= cols:
@@ -5343,7 +5347,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "whole_of": whole_of,
             "payment": by_payment, "credit_link": by_credit, "credit_asks": asks, "fee": by_fee, "g2211": by_g2211,
             "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on, "answered": answered,
-            "groups": groups, "claim_lines": by_claim_lines, "claim_names": claim_names}
+            "groups": groups, "claim_lines": by_claim_lines, "claim_names": claim_names, "until": until}
 
 
 def _whole_services(evidence: Any, svc: Any) -> tuple[frozenset | None, frozenset]:
@@ -5811,6 +5815,11 @@ def _line_held(idx: dict, ln: dict) -> dict:
     return ln
 
 
+def _open_until(idx: dict, ln: dict) -> str:
+    """The last day any open item that lists the line can still be worked (states.last_day, as every list shows it), '' where none says."""
+    return max((idx["until"].get(e[0]) or "" for e in _line_entries(idx, ln) if _listed(e)), default="")
+
+
 def _hold_owner_codes(conn: sqlite3.Connection, lines: list[dict]) -> None:
     """The owner's rules for every payer that name codes (actions.owner_codes: never pursue 77600) hold the money of those
     codes to collect from a payer by that decision, item or not: detection leaves those codes out of a claim's item, so
@@ -6235,8 +6244,10 @@ ON_TABLE_KINDS = ("collect", "post")
 # (codes.unanswered_until), later than the payer's window to dispute an answer: such a claim was past its window before.
 # 10: money paid too much, after the owner's decision of 24 Dec 2026 (remitwatch.refunds): an insurer's own part of a credit is
 # a line of its own, held because the insurer has to ask for it, and Medicaid's credits have Medicare's 60 days.
+# 17: a second payer's $0 that took the whole charge off as its own contract's (CO-45) and named no payment before it, though it named one on the claim's
+# other services, after a first payer that had refused the service at first: it read that refusal (_names_no_payment), and the share was nobody's before.
 # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
-AUDIT_VERSION = "16"
+AUDIT_VERSION = "17"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
                    "3": "claims denied as a whole, a second payer's denial, each lesion of one code denied, money a payer paid "
@@ -6308,7 +6319,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                    "16": "a patient's share a second payer paid and then took back, by an entry on a later payment, on the very check "
                          "that says it paid or by a new answer, counted until it is paid again or a person settles it; a takeback "
                          "posted in EMA counted as no answer to a new share; and a service printed with a period of one day dated by "
-                         "that day"}
+                         "that day",
+                   "17": "a second payer's $0 that names no payment before it for one service alone, though it does on the claim's other "
+                         "services, read as an answer to the first payer's refusal"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "unseen", "past_window")
 # how RemitWatch holds a line nothing on file can judge yet ('unseen', in no share): its answer was due after the newest files end
 # and no item holds it (feed_behind: the never-answered rule's 'behind'), or its own item says it can't be checked
@@ -6934,6 +6947,7 @@ class _Facts:
         self.ema: dict[tuple, dict] = {}
         # (key, category, reason, payer group, month, cents, deadline, sized, charge, turn, (second payer's group, also_keys))
         self.past: list[tuple] = []
+        self.open_until: Any = None     # (the last day of the open item that holds a line: _open_until, which reads the items)
         self.timely: list[dict] = []         # timely-filing lines inside their window, waiting for _cov_timely's proof
         self.sized: dict[tuple, bool] = {}   # (key, category): whether a denial line the rule dated was sized (denied_sized)
         self.counted: dict[str, Counter] = {}    # {category: NOTE_FIGURES}: counted apart, never a line
@@ -8285,11 +8299,14 @@ class _Facts:
 
     def dated(self, ln: dict) -> dict | None:
         """A line inside its window as it is. One whose window closed (by RemitWatch's own window rules, codes.py's) is
-        counted past its window (self.past: never on the table, never dropped: hole 4). None for a line no window dates.
-        Either way a next payer's line is where its share is named (share_taken)."""
+        counted past its window (self.past: never on the table, never dropped: hole 4), unless the item that lists it can still be
+        worked another way until a later day (a reopening at Medicare, a corrected claim: states' open_late): it is on the list until
+        that day. None for a line no window dates. Either way a next payer's line is where its share is named (share_taken)."""
         d = ln.get("deadline")
         if not d:
             return None
+        if d < self.today and ln.get("held") == "listed" and self.open_until:
+            d = ln["deadline"] = max(d, self.open_until(ln))
         if _line_turn(ln) == "next":
             self.share_taken(_line_keys(ln))
         sized = ln.get("sized", True) is not False
@@ -8325,6 +8342,7 @@ def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> dict:
     note rows: what they counted apart, never a line), 'past' (the lines past their window), 'plb' (the account of the
     payments' own adjustments)}."""
     facts = _Facts(conn, today)
+    facts.open_until = lambda ln: _open_until(idx, ln)
     notes: list[str] = []
     found: list[dict] = []
     counted: list[dict] = []
@@ -9415,7 +9433,8 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
         # or the patient's) was not lost to a deadline
         owed = [x for x in stand if not x["no_payers"]]
         if owed:
-            facts.dated(max(owed, key=lambda x: x["line"]["deadline"])["line"])
+            ln = facts.dated(max(owed, key=lambda x: x["line"]["deadline"])["line"])
+            out += [ln] if ln else []       # (the item that lists it can still be worked until a later day)
             facts.second_counted.add(k)
     return out
 
@@ -11674,7 +11693,7 @@ def _heard_anew(facts: _Facts, group: Any, anew: str, paid: int, lks: list) -> s
     for r in filter(None, rows):
         told[r[1]] += sum(int(a or 0) for a, in conn.execute("SELECT amount_cents FROM adjustments WHERE line_key = ? AND reason_code IN ('23', '94')", (r[0],)))
     for lk, ck, cents, day in filter(None, rows):
-        blind = not cents and saw.get(lk) is not None and saw[lk] <= 100
+        blind = not cents and (saw[lk] <= 100 if saw.get(lk) is not None else _names_no_payment(conn, lk))
         if not blind and (str(day or "")[:10] >= since or abs(told[ck] - paid) <= 100):
             out.add(lk)
     return out
@@ -11700,7 +11719,8 @@ def _answered_early(facts: _Facts, e: dict, ans: list, posts: list, since: str, 
         return None
     saw = _saw_left(conn, [a[6] for a in theirs if a[2] != "22"])
     as_first = on >= day and _took_it_for_the_first(conn, [a for a in theirs if a[2] != "22" and at(a) >= day], posts, at, day)
-    if on >= day and not as_first and not _read_the_old([a for a in theirs if a[2] != "22"], [a for a in ans if a[0] and own(a) and a[2] != "22"], posts, saw, at, day):
+    if on >= day and not as_first and not _read_the_old([a for a in theirs if a[2] != "22"], [a for a in ans if a[0] and own(a) and a[2] != "22"], posts, saw, at, day,
+                                                        lambda lk: _names_no_payment(conn, lk)):
         return None
     mine = [a for a in ans if a[0] and own(a) and at(a) <= on and (on < day or as_first or at(a) < day)]
     if not any(a[2] != "22" for a in mine):
@@ -11768,9 +11788,32 @@ def _took_it_for_the_first(conn: sqlite3.Connection, late: list, posts: list, at
                                          _group_kind(a[3], a[4])[1]) for a in late)
 
 
-def _read_the_old(theirs: list, mine: list, posts: list, saw: dict, at, day: str) -> bool:
+def _names_no_payment(conn: sqlite3.Connection, line_key: str) -> bool:
+    """Whether an answer (by its line) took a service's whole charge off as its payer's own contract's (CO-45), with nothing paid, and names no payment
+    before it, though it names what the first payer paid (reason 23) on the claim's other services. As Detector._names_no_payment."""
+    row = conn.execute("SELECT claim_key, COALESCE(original_procedure_code, procedure_code), service_date FROM lines WHERE line_key = ?", (line_key,)).fetchone()
+    if not row or not row[0]:
+        return False
+    charge = own = 0
+    beside = False
+    for lk, code, day, billed, paid in conn.execute("SELECT line_key, COALESCE(original_procedure_code, procedure_code), service_date, COALESCE(charge_cents, 0), "
+                                                    "COALESCE(paid_cents, 0) FROM lines WHERE claim_key = ?", (row[0],)).fetchall():
+        why = conn.execute("SELECT group_code, reason_code, COALESCE(amount_cents, 0) FROM adjustments WHERE line_key = ?", (lk,)).fetchall()
+        before = any(r in ("23", "94") and a > 0 for _g, r, a in why)
+        if (code, day) != (row[1], row[2]):
+            beside = beside or before
+            continue
+        if before or paid:
+            return False
+        charge += int(billed)
+        own += sum(int(a) for g, r, a in why if r == "45" and g != "PR")
+    return beside and own > 0 and own >= charge - 1
+
+
+def _read_the_old(theirs: list, mine: list, posts: list, saw: dict, at, day: str, unpaid=lambda lk: False) -> bool:
     """Whether other payers' answers of `day`, on which the first payer left the share, or later went by its answer from before: $0, and nothing
-    left by their own figures, as the first payer had left nothing at first. Past 45 days only from a payer that had not answered before. As
+    left by their own figures (or `unpaid`: it names no payment of the first payer's for this service alone), as the first payer had left nothing at
+    first. Past 45 days only from a payer that had not answered before. As
     Detector._read_the_old, where the record behind it stands. EMA's postings of that time have to be of those remittances."""
     late = [a for a in theirs if at(a) >= day]
     days = {at(a) for a in late}
@@ -11778,7 +11821,7 @@ def _read_the_old(theirs: list, mine: list, posts: list, saw: dict, at, day: str
     for a in mine:
         if at(a) < day:
             refused[at(a)] += int(a[5] or 0)
-    return bool(late) and any(v <= 100 for v in refused.values()) and all(a[1] <= 0 and saw.get(a[6]) is not None and saw[a[6]] <= 100 for a in late) \
+    return bool(late) and any(v <= 100 for v in refused.values()) and all(a[1] <= 0 and (saw[a[6]] <= 100 if saw.get(a[6]) is not None else unpaid(a[6])) for a in late) \
         and all(p[1] < day or p[1] in days for p in posts) and ((_days(day, max(days)) or 0) <= 45 or not any(at(a) < day for a in theirs))
 
 

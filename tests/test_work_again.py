@@ -514,7 +514,7 @@ def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
     # the state's work again in both readings, so the page and the server must still name one kind for every row
     # and under every other rule route_of reads the later window under (states.LATE_KIND_RULES: a person's Started keeps
     # it, the review of 14 Dec 2026, M1): the page reads them from the brief (late_kind_rules)
-    lates = {r: [None, "corrected", "appeal", "something_else"] for r in states.LATE_KIND_RULES}
+    lates = {r: [None, "corrected", "reopening", "appeal", "something_else"] for r in states.LATE_KIND_RULES}
     cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule, late), late]
              for sig in sorted(insights.SIGNAL_LABELS) + ["NOT_A_KNOWN_SIGNAL", None]
              for act in (None, "appeal", "correct_and_resubmit", "review", "bill", "ask_second")
@@ -524,6 +524,7 @@ def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
     assert {"EMA_DENIED", "CLAIM_DENIED_UNPAID"} <= set(insights.CLAIM_DENIALS)
     # both later windows change some kinds here, so the check reads them
     assert any(c[4] == "fix" != insights.work_type(*c[:3]) for c in cases if c[3] == "open_late" and c[5] == "corrected")
+    assert any(c[4] == "fix" != insights.work_type(*c[:3]) for c in cases if c[3] == "open_late" and c[5] == "reopening")
     assert any(c[4] == insights.LATE_DISPUTE_TO and insights.work_type(*c[:3]) == "fix"
                for c in cases if c[3] == "open_late" and c[5] == "appeal")
     assert any(c[4] == insights.LATE_DISPUTE_TO and insights.work_type(*c[:3]) == "fix"

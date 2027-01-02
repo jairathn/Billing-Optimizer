@@ -232,6 +232,8 @@ remitwatch/
                   its price less the first payment; nothing on a clinician it does not take, which is the owner's enrollment question
   cancelled.py    a claim the practice cancelled (a void): finished only where EMA charges the service no more, or another claim for
                   it took its place; else it stays listed: bill the service again, or let it go
+  what_worked.py  what came of sending a refused claim again, counted from the practice's own claims and remittances by insurer, reason and kind
+                  of service: the line "What worked before" on a refusal's page, and a Medicare refusal not given up while a new claim is paid
   usual_limit.py  a payer's time limit nobody has confirmed closes nothing by itself: past it the item stays open for a year, says what is
                   known and names no day to act by
   silence.py      an item listed only because nothing came back is work once EMA's reports run to the day its answer was due; until then

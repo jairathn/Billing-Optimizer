@@ -855,6 +855,48 @@ rules brought was then read by hand. What had been missed or told wrong became t
 - **A rejected claim stays listed** when its insurer's time is read longer later. Only its answer, or a new claim, takes it off.
 - **Running the analysis twice** on the same files changes no row: one made and folded in a run gets its final state in that run.
 
+### What worked before, and refusals given up too early (rules 2.32, Jan 2, 2027)
+
+RemitWatch was run as if it were the end of 20 past months, and every claim an insurer paid later was looked up on that day's lists. What
+was missing became rules.
+
+- **What worked before.** A refusal's page says what came of refusals like it: the same insurer, the same reason and the same kind of
+  service. It reads, for example: "sent again with 79 added, 21 of 22 paid, sent up to 153 days after the service". The count comes from the
+  practice's own claim files and remittances, so it grows by itself. It tells six cases apart: a modifier added or taken off, other diagnoses
+  or another order of them, another place of service, an authorization number added, nothing changed, and no new claim sent. The same reason
+  can stand for several rules of an insurer, and the remark beside it tells them apart (97 with M144, 97 with N19). So the count is by reason
+  and remark first, and by the reason alone where fewer than three claims had that remark. Fewer than three claims say
+  nothing, and a modifier is named only where this claim lacks it. The files do not show appeals, so a refusal paid with no new claim may
+  have been appealed. Where nothing like it was ever sent again, the page gives how often the insurer paid such a refusal later, as before.
+- **A visit taken for a routine exam.** An insurer can refuse a visit as a routine exam (reason 49) because of the first diagnosis on its
+  claim, for example counseling. Where the claim names a skin problem further down, the row asks for the visit to go again with the
+  problem first. Medicare takes no corrected claims, so there it is a new claim, within a year of the visit. The row stays although the second
+  insurer put the visit on the practice under its contract, or EMA's posting rule wrote it off (reverse that write-off when the claim goes
+  out). A payment, the patient's own payment or a person's write-off takes it off. If the note says the visit was routine, let it go. The office can prevent this refusal: put the
+  problem first before the claim goes out.
+- **What the claim lacked can be added at Medicare for a year.** An appeal has to go within 120 days. But Medicare corrects a clerical error, such
+  as a missing modifier, until a year after its answer (42 CFR 405.980). Where the row's own step is such a correction, the row stays on the list
+  until that day, with its step, and its Due column names that day. At other insurers the same holds by their own limit for a
+  corrected claim. Once the appeal's day is over, every list calls such a row "Fix and resubmit", and the app does not fax an appeal for it.
+- **A refusal Medicare pays once the claim goes again.** Where every other window of a Medicare refusal has closed, and the practice's record
+  shows that Medicare pays such a claim when it is sent again, the row stays until a year after the visit. Its step is the new claim. If that
+  comes back as a duplicate (18), let it go. Once Medicare has paid the service, to the practice or to the patient, no new claim is asked for.
+- **What the first insurer left unpaid, hidden behind the second one's refusal.** Some insurers' answers reach EMA and never RemitWatch. Where such a
+  first insurer paid nothing for a service and gave no reason, and only the second insurer's refusal is on a remittance, the
+  refusal was taken for the answer to the service. Now the service is a row against the first insurer: get its EOB for the
+  reason first. Where the second insurer has paid the service, there is no such row, also while EMA has not posted that payment yet.
+  A deductible the first insurer left to the patient is asked of the second one, once.
+- **An answer the insurer took back.** An insurer answered a claim and paid nothing, for example because of the deductible, then took that
+  answer back and put nothing in its place. The office sent the claim again, to the same insurer or to another one. The old answer counted
+  as the new claim's answer, so nobody would have chased it. Now the claim sent again waits for its own answer, and is a row when none
+  comes in time. Money an insurer took back keeps its own row, as before.
+- **A second insurer that went by the first one's refusal.** Medicare refused a visit, later paid it and left a share. The second insurer's
+  $0 came after that payment, but it names no payment by Medicare for the visit, though it names one for the claim's other services.
+  So it had read the refusal. The share is a row now: send the second insurer the new remittance. Before, only an answer that said "nothing
+  was left" was read this way.
+- **The weekly check** counts a service past its insurer's window as on the list, as long as the row that holds it can still be worked another
+  way. It was counted past its window before.
+
 ### Takebacks and payments never posted: what the insurer's own remittance says (Dec 29, 2026)
 
 All 78 open items on the Payments tab were read against their remittances and EMA's postings. What was wrong became rules.
@@ -2339,7 +2381,8 @@ dropped.
     first-filing limit ends with that limit; with no send on file, the first charge EMA posted decides. A claim that
     never reached the payer ends with the limit too. Any other claim runs the payer's appeal window past the limit, and one
     with a send on file runs at least a year from the visit and then that window, 180 days at most, as its item does. The
-    plan's limit is read as well as the payer's. A line past that day is counted past its window.
+    plan's limit is read as well as the payer's. A line past that day is counted past its window, unless an open item that lists it
+    can still be worked another way until a later day (a reopening at Medicare, a corrected claim).
   - Whether it reached the payer. It did, unless every one of its EMA claims was rejected before the payer or never sent,
     by each claim's newest status (the A/R's, Production's or the weekly exports'). A status no newer than the bill's
     newest send is about the send before it: the claim went out again since.

@@ -244,7 +244,8 @@ def said(x) -> str:
 
 
 # payers whose windows nobody confirmed: a commercial plan, a plan an employer pays for, a federal employees' plan, a Medicare supplement, and
-# a Medicaid plan (whose own limit for a corrected claim is on file, so its claims to correct are open until that day)
+# a Medicaid plan (whose own limit for a corrected claim is on file, so its claims to correct are open until that day, one for a visit it took
+# as a routine exam among them: its diagnoses go in another order)
 GUESSED = [("CIGNA TEST PLAN", "62308", "12"), ("MERITAIN HEALTH", "41124", "12"), ("GEHA", "44054", "12"), ("AARP SUPPLEMENTAL HEALTH", "36273", "12"),
            ("HUMANA HEALTHY HORIZONS", "61101", "MC")]
 
@@ -259,7 +260,7 @@ def test_every_kind_of_refusal_reads_as_open_past_a_guessed_limit(tmp_path, comp
     rows, pages = refusals(tmp_path, compact, "2027-01-15", *payer)
     assert len(rows) >= len(REASONS) - 3, sorted((r["procedure_code"], r["carc"]) for r in rows)
     late = [r for r in rows if r["late_kind"] and not r["late_until"]]
-    assert len(late) >= (13 if payer[2] == "MC" else 25), [(r["procedure_code"], r["carc"], r["work_state"], r["state_rule"]) for r in rows if r not in late]
+    assert len(late) >= (12 if payer[2] == "MC" else 25), [(r["procedure_code"], r["carc"], r["work_state"], r["state_rule"]) for r in rows if r not in late]
     for r in late:
         who, page = (r["procedure_code"], r["carc"], r["rarc"]), pages[r["finding_id"]]
         assert r["work_state"] == "work_now" and r["closes_on"] == "2027-06-01", (who, r["work_state"], r["state_rule"], r["closes_on"])
@@ -297,7 +298,7 @@ def test_past_a_guessed_limit_the_step_is_the_one_the_refusal_had_inside_it(tmp_
     step = {(r["procedure_code"], r["carc"], r["rarc"]): the_work(pages[r["finding_id"]]["next_step"]["action"]) for r in rows}
     rows, pages = refusals(tmp_path / "past", compact, "2027-01-15", *payer)
     late = [r for r in rows if r["late_kind"] and not r["late_until"]]
-    assert len(late) >= (13 if payer[2] == "MC" else 25), len(late)
+    assert len(late) >= (12 if payer[2] == "MC" else 25), len(late)
     for r in late:
         who, page = (r["procedure_code"], r["carc"], r["rarc"]), pages[r["finding_id"]]["next_step"]
         if "Do not send a corrected claim" in " ".join([page["action"], *page["steps"]]) and "Do not send a corrected claim" not in step[who]:

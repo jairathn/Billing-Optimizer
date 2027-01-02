@@ -572,16 +572,22 @@ class StoreRules:
         self._ratios[key] = got
         return got
 
-    def has_835_finding(self, bill: str | None, svc: str | None, code: str | None) -> bool:
-        """An item the 835 rules made (any status) for this bill, date and code, or for the whole claim on that date."""
+    def has_835_finding(self, bill: str | None, svc: str | None, code: str | None, but: Iterable[str] = ()) -> bool:
+        """An item the 835 rules made (any status) for this bill, date and code, or for the whole claim on that date, `but` one of these payers'."""
         if self._f835 is None:
-            self._f835 = set()
+            self._f835 = defaultdict(set)
             if _table(self.conn, "findings"):
-                for pcn, svc_, code_, line in self.conn.execute(
-                        """SELECT patient_control_number, service_date, procedure_code, line_key IS NOT NULL FROM findings
+                for pcn, svc_, code_, line, group in self.conn.execute(
+                        """SELECT patient_control_number, service_date, procedure_code, line_key IS NOT NULL, payer_group FROM findings
                            WHERE patient_control_number IS NOT NULL AND claim_key IS NOT NULL"""):
-                    self._f835.add((_bill(pcn), svc_, code_ if line else None))
-        return (bill, svc, code) in self._f835 or (bill, svc, None) in self._f835
+                    self._f835[(_bill(pcn), svc_, code_ if line else None)].add(group)
+        return others_items(self._f835, bill, svc, code, but)
+
+
+def others_items(found: dict[tuple, set], bill: str | None, svc: str | None, code: str | None, but: Iterable[str] = ()) -> bool:
+    """Whether {(bill, date, code; None for a whole claim): the payers with an item} holds one for the service, `but` one of these payers'."""
+    got = found.get((bill, svc, code), set()) | found.get((bill, svc, None), set())
+    return any(not any(_same_payer(g, b) for b in but) for g in got)
 
 
 def store_rules(conn: sqlite3.Connection) -> StoreRules:
@@ -7642,33 +7648,48 @@ def policy_summary(conn: sqlite3.Connection, findings: Iterable[dict], outcomes:
 
 # ------------------------------------------------------------------------------------------ C5: denials only EMA saw
 def _lines_835_by_bill(conn: sqlite3.Connection, bills: Iterable[str]) -> dict[str, list]:
-    """Every 835 line of these bills: (date, code, original code, claim status, payment date, claim key, line key)."""
+    """Every 835 line of these bills: (date, code, original code, claim status, payment date, claim key, line key, payer, its filing indicator)."""
     out: dict[str, list] = defaultdict(list)
     if not _table(conn, "claims"):
         return out
     bl = sorted({b for b in bills if b})
     for part in _chunks(bl):
         _temp(conn, "ec_b5", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
-        for b, svc, code, ocode, st, paid_on, ck, lk in conn.execute("""SELECT b.bill, COALESCE(l.service_date, c.statement_from),
-                    l.procedure_code, l.original_procedure_code, c.claim_status_code, c.payment_date, c.claim_key, l.line_key
+        for b, *row in conn.execute("""SELECT b.bill, COALESCE(l.service_date, c.statement_from),
+                    l.procedure_code, l.original_procedure_code, c.claim_status_code, c.payment_date, c.claim_key, l.line_key,
+                    COALESCE(c.payer_name, t.payer_name), c.claim_filing_indicator
                 FROM temp.ec_b5 b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
                 JOIN transactions t ON t.transaction_key = c.transaction_key
                 LEFT JOIN lines l ON l.claim_key = c.claim_key
                 WHERE rw_bill(c.patient_control_number) = b.bill AND COALESCE(t.superseded, 0) = 0"""):
-            out[b].append((svc, code, ocode, st, paid_on, ck, lk))
+            out[b].append(tuple(row))
     _drop(conn, "ec_b5")
     return out
 
 
-def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dict[tuple, set[str]]:
-    """E1 (guard-ML): for EMA lines an 835 line seems to answer, {(link, svc, cpt): the payer groups of those 835s} where
+def _its_second_insurers(conn: sqlite3.Connection, ln: dict, payer: Any, cfi: Any) -> bool:
+    """Whether a remittance (its payer, its filing indicator) is the insurer's EMA holds as the line's second one, and not its first one's nor its
+    first one's company's: that insurer's word, whether it filed the claim as the second's, as the first's or as refused."""
+    from .codes import payer_group_kind
+    from .detect import payer_company
+    if not payer or not ln.get("primary_payer") or not ln.get("secondary_payer"):
+        return False
+    group = payer_group_kind(payer, cfi)[0]
+    first, second = (er.payer_group_of(conn, ln[k])[0] for k in ("primary_payer", "secondary_payer"))
+    company = payer_company(first)
+    return _same_payer(group, second) and not _same_payer(group, first) and not (company and company in (payer_company(group), payer_company(second)))
+
+
+def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dict[tuple, tuple[set[str], int]]:
+    """E1 (guard-ML): for EMA lines an 835 line seems to answer, {(link, svc, cpt): (the payer groups of those 835s, what they paid)} where
     every 835 line for the EMA line's bill (and, for a professional line, its patient), date and code is on a claim a payer
-    processed as a later payer (LATER_PAYER_STATUSES). Such a remittance is the second payer's answer (OA-23: the first
-    payer's decision stands): it is no remittance of the first payer's, so it cannot stand for a denial the first payer
-    posted in EMA when that payer's own 835 is not on file. A line with any other 835 line (an answer as primary, a whole
-    claim denied, a reversal) is left out: the 835 decides there, as before. lines: dicts with link, svc, cpt, bill,
-    map_method, name_key, facility."""
-    found: dict[tuple, list] = defaultdict(list)       # (link, svc, cpt) -> [(claim status, 835 payer)]
+    processed as a later payer (LATER_PAYER_STATUSES), or is the line's second insurer's own (_its_second_insurers: Medicaid refused a whole
+    claim as if it came first, and a repair the first plan had left unpaid stood on no list, 2 Jan 2027). Such a remittance is the second
+    payer's answer (OA-23: the first payer's decision stands): it is no remittance of the first payer's, so it cannot stand for a denial the
+    first payer posted in EMA when that payer's own 835 is not on file. A line with any other 835 line (an answer as primary, a whole
+    claim denied, a reversal) is left out: the 835 decides there, as before. What they paid is net of their takebacks. lines: dicts with link,
+    svc, cpt, bill, map_method, name_key, facility, primary_payer, secondary_payer."""
+    found: dict[tuple, dict] = defaultdict(dict)       # (link, svc, cpt) -> {835 line: (claim status, 835 payer, its filing indicator, paid)}
     if not lines or not _table(conn, "lines"):
         return {}
     by_bill: dict[str, list] = defaultdict(list)
@@ -7677,15 +7698,16 @@ def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dic
             by_bill[ln["bill"]].append(ln)
     for part in _chunks(sorted(by_bill)):
         _temp(conn, "ec_lp", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
-        for b, svc, code, ocode, st, payer in conn.execute("""SELECT b.bill, COALESCE(l.service_date, c.statement_from),
-                    l.procedure_code, l.original_procedure_code, c.claim_status_code, COALESCE(c.payer_name, t.payer_name)
+        for b, svc, code, ocode, lk, st, payer, cfi, paid in conn.execute("""SELECT b.bill, COALESCE(l.service_date, c.statement_from),
+                    l.procedure_code, l.original_procedure_code, l.line_key, c.claim_status_code, COALESCE(c.payer_name, t.payer_name),
+                    c.claim_filing_indicator, COALESCE(l.paid_cents, 0)
                 FROM temp.ec_lp b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
                 JOIN transactions t ON t.transaction_key = c.transaction_key
                 JOIN lines l ON l.claim_key = c.claim_key
                 WHERE rw_bill(c.patient_control_number) = b.bill AND COALESCE(t.superseded, 0) = 0"""):
             for ln in by_bill[b]:
                 if svc == ln["svc"] and ln["cpt"] in (code, ocode):
-                    found[(ln["link"], ln["svc"], ln["cpt"])].append((str(st or ""), payer))
+                    found[(ln["link"], ln["svc"], ln["cpt"])][lk] = (str(st or ""), payer, cfi, paid)
     _drop(conn, "ec_lp")
     nks: dict[tuple, list] = defaultdict(list)
     for ln in lines:
@@ -7694,13 +7716,13 @@ def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dic
     if nks:
         _temp(conn, "ec_lpd", ["svc TEXT PRIMARY KEY"], [(d,) for d in sorted({k[1] for k in nks if k[1]})])
         _temp(conn, "ec_lpc", ["cpt TEXT PRIMARY KEY"], [(c,) for c in sorted({k[2] for k in nks if k[2]})])
-        for nk, cnk, svc, code, ocode, st, payer in conn.execute(
+        for nk, cnk, svc, code, ocode, lk, st, payer, cfi, paid in conn.execute(
                 """SELECT rw_name_key(c.patient_last, c.patient_first),
                           CASE WHEN c.corrected_patient_last IS NOT NULL OR c.corrected_patient_first IS NOT NULL
                                THEN rw_name_key(COALESCE(c.corrected_patient_last, c.patient_last),
                                                 COALESCE(c.corrected_patient_first, c.patient_first)) END,
-                          l.service_date, l.procedure_code, l.original_procedure_code, c.claim_status_code,
-                          COALESCE(c.payer_name, t.payer_name)
+                          l.service_date, l.procedure_code, l.original_procedure_code, l.line_key, c.claim_status_code,
+                          COALESCE(c.payer_name, t.payer_name), c.claim_filing_indicator, COALESCE(l.paid_cents, 0)
                    FROM lines l JOIN claims c ON c.claim_key = l.claim_key
                    JOIN transactions t ON t.transaction_key = c.transaction_key
                    WHERE COALESCE(t.superseded, 0) = 0 AND l.service_date IN (SELECT svc FROM temp.ec_lpd)
@@ -7708,11 +7730,12 @@ def _later_payer_answers(conn: sqlite3.Connection, lines: Sequence[dict]) -> dic
             for n in {nk, cnk} - {None}:
                 for cd in {code, ocode} - {None}:
                     for key in nks.get((n, svc, cd), ()):
-                        found[key].append((str(st or ""), payer))
+                        found[key][lk] = (str(st or ""), payer, cfi, paid)
         _drop(conn, "ec_lpd", "ec_lpc")
     from .codes import normalize_payer
-    return {key: {normalize_payer(p)[0] for _st, p in rows if p} for key, rows in found.items()
-            if rows and all(st in LATER_PAYER_STATUSES for st, _p in rows)}
+    by_key = {(ln["link"], ln["svc"], ln["cpt"]): ln for ln in lines}
+    return {key: ({normalize_payer(p)[0] for _st, p, _cfi, _paid in rows.values() if p}, sum(paid for *_x, paid in rows.values())) for key, rows in found.items()
+            if all(st in LATER_PAYER_STATUSES or _its_second_insurers(conn, by_key[key], p, cfi) for st, p, cfi, _paid in rows.values())}
 
 
 def _first_payers_own_denial(conn: sqlite3.Connection, ln: dict, dgrp: str | None, later: set[str]) -> bool:
@@ -8265,13 +8288,22 @@ def ema_denials(conn: sqlite3.Connection, *, today: str | None = None, rate: Cal
             continue                # E2/N1: the first payer's remittance of the visit on file decides (never the next one's alone)
         if covered and key not in later_only:
             continue
-        others = later_only[key] if covered else None       # (only other insurers' answers are on file: below, once the one that refused is known)
+        # (only other insurers' answers are on file: below, once the one that refused is known)
+        others, theirs_835 = later_only[key] if covered else (None, 0)
+        if unpaid and theirs_835 > 0:
+            continue                # a line nobody paid is this rule's (_left_unpaid), and the next insurer has paid this one: EMA has not posted it yet
+        # whose refusal it is: the first insurer's own (its reason, or its silence on a service of an answer it gave), beside the second one's. What the
+        # first one priced and left to the patient is the second one's to pay, and a Denied status of the A/R with no reason posted is the newest
+        # answer's: where the second one refused the claim, its own item asks for both
+        apart = None if (unpaid and unpaid[1] == "write_down") or (ar_row and net < DENIAL_MIN) else others
         if ln["bill"] and ln["map_method"] != "conflict":
-            if any(x[3] == "4" and (x[0] == ln["svc"] or x[0] is None) for x in by_bill.get(ln["bill"], [])):
+            if any(x[3] == "4" and (x[0] == ln["svc"] or x[0] is None) and not (apart and _its_second_insurers(conn, ln, x[7], x[8]))
+                   for x in by_bill.get(ln["bill"], [])):
                 continue
             if has_835_finding is not None:
                 try:
-                    if has_835_finding(ln["bill"], ln["svc"], ln["cpt"]):
+                    # (the item of the second insurer's answer is no item of the first one's)
+                    if has_835_finding(ln["bill"], ln["svc"], ln["cpt"], *([apart] if apart else [])):
                         continue
                 except Exception as exc:       # noqa: BLE001  (the line is read as having no 835 item; logged once a pass)
                     if once("has_835_finding"):

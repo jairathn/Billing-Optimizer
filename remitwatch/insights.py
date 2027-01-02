@@ -217,8 +217,10 @@ SHORT_LABELS: dict[str, str] = {
 # visit note" over a step that says not to appeal). A denial only EMA saw gets its EOB first (route eob_first): its own kind.
 # today.js signalKindFor reads the same rule. The same holds under every rule route_of reads the later window under
 # (states.LATE_KIND_RULES): a person's Started keeps the later window's work (the review of 14 Dec 2026, M1).
+# Medicare takes no corrected claims: a reopening changes the claim it has ('reopening', rules 2.32), and is no appeal either.
 LATE_FIX_FROM = ("note", "rule", "check")
 LATE_FIX_NOT = ("EMA_DENIED",)
+LATE_FIX_KINDS = ("corrected", "reopening")
 # The other way round: a corrected claim's denial open only under its payer's later window to dispute the answer (open_late
 # with the late window 'appeal', route_of's appeal route: past the payer's corrected-claim limit) takes a dispute with the
 # note, never the corrected claim its signal names (the judge read of 11 Dec 2026). A denial only EMA saw gets its EOB first,
@@ -247,8 +249,8 @@ KIND_BY_ACTION = ((AS_BILLED_SIGNALS, "appeal", AS_BILLED_KIND), (ASKED_SIGNALS,
 def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None,
               late: str | None = None) -> str:
     """The kind of work an item takes (WORK_TYPES): what is due now when its state says it is back in Work now after its
-    work (states.WORK_AGAIN: a follow-up, or a check first), a corrected claim when it is open only under a later
-    corrected-claim window (LATE_FIX_FROM), a dispute with the note when a corrected claim's denial is open only under a
+    work (states.WORK_AGAIN: a follow-up, or a check first), a corrected claim when it is open only under a later window for
+    one, or for Medicare's reopening (LATE_FIX_FROM), a dispute with the note when a corrected claim's denial is open only under a
     later dispute window (LATE_DISPUTE_FROM), else what its signal's problem takes. A claim no payer ever answered stays
     "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's state rule as the
     run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
@@ -258,7 +260,7 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     own = _signal_kind(signal, actionable, carc)
     if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
         return WORK_AGAIN[rule]
-    if rule in LATE_KIND_RULES and late == "corrected" and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
+    if rule in LATE_KIND_RULES and late in LATE_FIX_KINDS and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
         return "fix"
     if rule in LATE_KIND_RULES and late == "appeal" and own in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
         return LATE_DISPUTE_TO
@@ -465,11 +467,11 @@ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
     if "late_kind" in cols and (kind == "fix" or kind in LATE_FIX_FROM):
         from .states import LATE_KIND_RULES
         rules = f"COALESCE(state_rule,'') IN ({','.join('?' * len(LATE_KIND_RULES))})"
-        # open only under a later corrected-claim window, under a rule route_of reads it under (work_type): a corrected
-        # claim, whatever the signal's own kind
-        late = (f"({rules} AND COALESCE(late_kind,'') = 'corrected' "
+        # open only under a later window for a corrected claim or a reopening, under a rule route_of reads it under (work_type):
+        # a correction, whatever the signal's own kind
+        late = (f"({rules} AND COALESCE(late_kind,'') IN ({','.join('?' * len(LATE_FIX_KINDS))}) "
                 f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
-        late_p = list(LATE_KIND_RULES) + list(LATE_FIX_NOT)
+        late_p = list(LATE_KIND_RULES) + list(LATE_FIX_KINDS) + list(LATE_FIX_NOT)
         # a corrected claim's denial open only under a later dispute window: a dispute with the note (work_type)
         dispute = (f"({rules} AND COALESCE(late_kind,'') = 'appeal' "
                    f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_DISPUTE_NOT))}))")

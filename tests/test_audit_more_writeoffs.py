@@ -1083,8 +1083,10 @@ def test_an_automatic_write_off_is_dated_by_the_835_ema_posted_it_from(kind):
 
 def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_expire(kstore, ledger, tmp_path):
     """The real run: Medicare's 835 of Jan 5 denied 17003 CO-97; EMA posted it on Jan 25 and wrote it off. On May 3 the line
-    is listed, dated as detection dates its item (May 10); on May 20 detection's item has expired and the line is past its
-    window, never a gap with an expired item."""
+    is listed, dated as detection dates its item (May 10). On May 20 the appeal's day is over, but Medicare still adds a modifier the line
+    lacked until a year after its answer (42 CFR 405.980: states.medicare_reopening), so the item stays Work now and the line is on the list
+    until that day, not past its window. After it detection's item has expired and the line is past its window, never a gap with an expired
+    item."""
     svc = D(2025, 12, 15)
     s = svc.isoformat()
     history(kstore, {"17000": (120, 65), "17003": (30, 6), "99213": (150, 90)}, payer=MC, svc="2025-11-03", paid_on="2025-11-20")
@@ -1108,10 +1110,14 @@ def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_e
                         if x["key"].endswith("|2025-12-15|17003")]
     assert mine("listed") == [(CAT, "2026-05-10")] and not mine("gap")
     run(kstore, today="2026-05-20")
-    assert [x["state_rule"] for x in items(kstore) if x["procedure_code"] == "17003"] == ["expired"]
+    assert [(x["state_rule"], x["closes_on"]) for x in items(kstore) if x["procedure_code"] == "17003"] == [("open_late", "2027-01-05")]
     sc.self_audit(kstore.conn, today="2026-05-20", force=True, why="world")
+    assert mine("listed") == [(CAT, "2027-01-05")] and not mine("gap") and not mine("past_window")
+    run(kstore, today="2027-01-20")
+    assert [x["state_rule"] for x in items(kstore) if x["procedure_code"] == "17003"] == ["expired"]
+    got = sc.self_audit(kstore.conn, today="2027-01-20", force=True, why="world")
     assert not mine("gap") and not mine("listed")
-    assert [x for x in mine("past_window")] == [(CAT, "2026-05-10")]
+    assert got["totals"]["past_window"]["n"] == 1       # (the list itself names what closed in the last 90 days)
 
 
 # ============================================================================== AW10: a claim EMA voided with its charge kept

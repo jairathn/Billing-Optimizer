@@ -401,6 +401,26 @@ def test_the_page_says_what_the_second_insurer_answered_and_when(w, story_, word
     assert f["state_rule"] == "second_needs_new_answer" and "newest remittance" in text or "new remittance" in text, text
 
 
+@pytest.mark.parametrize("beside", [True, False], ids=["it names the payment beside it", "it names none at all"])
+def test_one_that_names_no_payment_for_this_service_alone_went_by_the_refusal(w, beside):
+    """It took the whole visit off as its own contract's, and named Medicare's $64.00 on the procedure of the same claim: it knew the visit as refused. Where it names
+    no payment anywhere, its contract is all it says."""
+    wart = [(S, "17110", 100, 64, [("CO", "45", 20), ("PR", "2", 16)], {"allowed_cents": 8000})]
+    medicare(w, "2026-03-20", wart, k=5)
+    second_835(w, 3, "2026-05-20", [(S, "99213", 150, 0, [("CO", "45", 150)]),
+                                    (S, "17110", 100, 16, [("OA", "23", 64), ("CO", "45", 20)] if beside else [("CO", "45", 84)])], payer=SUP)
+    paid_refused_and_paid_again(w, *ema_medicare(8, posted=D(2026, 3, 25), paid=64, co45=20, cpt="17110", amount=100, check=F.check_no(213)),
+                                posting(D(2026, 5, 24), 16, k=3, cpt="17110"), posting(D(2026, 5, 24), 0, k=3))
+    w.run(TODAY)
+    if not beside:
+        assert opened(w) == [], (opened(w), w.wiring())
+        return
+    assert opened(w) == [("SECONDARY_NOT_BILLED", None, "work_now", 900)], (opened(w), w.wiring())
+    text = told(w, w.items(OPEN)[0])
+    assert "had paid nothing" in text and "nothing was left" not in text and "was never billed" not in text, text
+    assert checked(w) == ({"listed": [900]}, {"gap": [900]})
+
+
 def test_what_the_second_insurer_still_holds_of_the_old_share_is_more_than_the_new_one(w):
     """It paid $18.00 and took nothing back: it holds more than it owes now, and nothing is asked of it."""
     supplement(w, "2026-04-05", paid=18, charge_=18, k=1)

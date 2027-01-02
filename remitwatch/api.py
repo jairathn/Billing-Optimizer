@@ -7150,6 +7150,9 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         if live_state in CLOSED_STATES:
             return held("blocked", f"Not sent: {CLOSED_STATES[live_state]}. Its panel says what to do instead.")
     if kind not in fax.APPEALABLE:
+        from .appeals import late_fix
+        if f.get("late_kind") == "reopening" and late_fix(f):          # (Medicare takes no corrected claims)
+            return held("not_appealable", "Its window to appeal has passed. Medicare can still be asked to reopen the claim: its panel says how.")
         return held("not_appealable", {"fix": "This one is corrected in EMA and sent again as a claim, not appealed.",
                                        "auth": "This one needs the authorization record, or a retro-authorization, first.",
                                        "check": "This one needs a person to decide first: another payer, the patient, or let it go."}

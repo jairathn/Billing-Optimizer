@@ -3925,10 +3925,11 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
           other payer counts a denial from its newest whole-claim denial of the item's services since, the claim sent
           again and denied again, which the item carries (answered_again)
       the corrected-claim clock (codes.corrected_rule) where the route can be a corrected claim: an authorization number,
-          a modifier, a code, missing information
+          a modifier, a code, missing information, whatever the item's own step adds to the claim
       a Medicare reopening, one year from the remittance, where the fix can be clerical (medicare_reopening): a code or
-          modifier, a diagnosis (a medical-necessity denial, C24), a remark naming a missing or invalid code (C59); never a
-          medical-necessity decision made on the records or on Medicare's review of a claim it had paid (K6)
+          modifier, a diagnosis (a medical-necessity denial, C24), a remark naming a missing or invalid code (C59), whatever
+          the item's own step adds to the claim (answer_steps.clerical); never a medical-necessity decision made on the
+          records or on Medicare's review of a claim it had paid (K6)
           (a claim Medicare returned as unprocessable has neither a dispute window nor a reopening: unprocessable)
       the first-filing limit of a claim no payer answered, and, for one sent on time, the time to send it again with proof
           of that send (codes.unanswered_until): none of the payer's own windows has started
@@ -4024,6 +4025,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
         if sig == "BUNDLED_IN_PART":
             from . import part_cut
             unnamed = part_cut.clerical(f)          # a modifier the claim lacked, or may have lacked: a corrected claim can add it
+        elif kind != "medicare":
+            from .answer_steps import clerical
+            unnamed = clerical(f, fx)               # (the same of every line whose own step adds one)
         if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS
                                    or unnamed):
             cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
@@ -4289,8 +4293,9 @@ def unprocessable(f: dict) -> bool:
 
 def medicare_reopening(f: dict, fx: dict | None = None) -> bool:
     """Whether a Medicare reopening of a clerical error (42 CFR 405.980, a year from the remittance) can fix the item: a code
-    or modifier (MEDICARE_CLERICAL_SIGNALS, the claim-level CARCs), a remark naming a missing or invalid code or diagnosis
-    (CLERICAL_RARCS, C59), and a medical-necessity denial whose cause can be a wrong diagnosis (C24). Never a medical-
+    or modifier (MEDICARE_CLERICAL_SIGNALS, the claim-level CARCs, and every line whose own step adds one the claim lacked:
+    answer_steps.clerical), a remark naming a missing or invalid code or diagnosis (CLERICAL_RARCS, C59), and a
+    medical-necessity denial whose cause can be a wrong diagnosis (C24). Never a medical-
     necessity denial decided on the records (RECORDS_REVIEW_RARCS, RECORDS_REVIEW_CARCS) or on Medicare's review of a claim
     it had paid (post_payment_review): a reopening takes no records, so only the redetermination fits those (K6). Never a
     claim Medicare returned as unprocessable (unprocessable): it is corrected by a new claim alone."""
@@ -4306,7 +4311,10 @@ def medicare_reopening(f: dict, fx: dict | None = None) -> bool:
     if sig == "BUNDLED_IN_PART":
         from . import part_cut
         return part_cut.clerical(f)         # the pair billed with its modifier is a dispute, never a clerical error
-    return bool(sig in codes.MEDICARE_CLERICAL_SIGNALS or carc in codes.MEDICARE_CLERICAL_CARCS or rarcs & CLERICAL_RARCS)
+    if sig in codes.MEDICARE_CLERICAL_SIGNALS or carc in codes.MEDICARE_CLERICAL_CARCS or rarcs & CLERICAL_RARCS:
+        return True
+    from .answer_steps import clerical
+    return clerical(f, fx)                  # what the item's own step asks Medicare to add to the claim
 
 
 def first_same_denial(fx: dict | None) -> str | None:
@@ -7966,12 +7974,13 @@ def _ar_row(a: dict, side: str) -> dict:
 
 
 def patient_side_in_ema(fx: dict, res: dict, owed: int, put, held: list | tuple = (), medicaid: bool = False,
-                        settled_only: bool = False, back: dict | None = None) -> tuple[dict | str | None, list[dict]]:
+                        settled_only: bool = False, back: dict | None = None, goes_again: bool = False) -> tuple[dict | str | None, list[dict]]:
     """What EMA's reports say of a bill to the patient before it is put in Work now (the order above). `owed`: what the
     bill asks (the patient's share less what EMA shows the patient paid). `held`: work or a decision on file after the answer
     (guard A's exits for a person's write-off). `medicaid`: a Medicaid member's missing referral, fixed with the plan: only
     an insurance payment settles it here. `settled_only`: EMA's settled line of a patient-group denial (settled_in_ema): only
-    what settles it is read. `back`: a second payer's share it paid and took back (_share_back_in_ema). Returns (the state, or 'keep'
+    what settles it is read. `back`: a second payer's share it paid and took back (_share_back_in_ema). `goes_again`: a visit its payer
+    still takes again (answer_steps.exam_again): only an insurance payment and a person's write-off settle it. Returns (the state, or 'keep'
     for the bill as it stands because the owner or a person's exit holds, or None for the bill as it stands; the A/R rows its
     Work now carries as proof)."""
     tot = _ema_line_totals(fx)
@@ -8009,6 +8018,10 @@ def patient_side_in_ema(fx: dict, res: dict, owed: int, put, held: list | tuple 
             return _settled_by_insurance(fx, res, tot, later, net, since, put), []
         if medicaid:
             return None, []
+        if goes_again:
+            if one and closed and owed > SLACK_CENTS and (by_person or pat_adj > 0 and not wo and not undated):
+                return _share_written_off(fx, res, tot, wo, by_person, pat_adj, undated, min(owed, taken), since, remit, put, held), []
+            return None, _taken_off(wo)
         # 3: the patient's share written off in EMA (2, the patient's payment, is the bill's own rule: `owed` leaves it out)
         if one and closed and owed > SLACK_CENTS and taken > SLACK_CENTS:
             got = _share_written_off(fx, res, tot, wo, by_person, pat_adj, undated, min(owed, taken), since, remit, put, held)
@@ -8036,6 +8049,14 @@ def patient_side_in_ema(fx: dict, res: dict, owed: int, put, held: list | tuple 
     return None, rows
 
 
+def _taken_off(wo: list[dict]) -> list[dict]:
+    """The rows of what EMA took off a line with nobody's decision."""
+    return [{"source": "production", "kind": "write_off", "date": str(z["first"])[:10],
+             "text": f"EMA took {usd((z.get('contr') or 0) + (z.get('nonc') or 0))} off on {day(z['first'])} ("
+                     f"{z['grp'] + '-' + z['code'] if z.get('grp') else z.get('code') or 'no reason given'}), with no person's decision on file: nobody paid it"}
+            for z in wo]
+
+
 def _share_back_in_ema(fx: dict, res: dict, tot: dict, back: dict, wo: list[dict], by_person: list[dict], pat_adj: int, since: str,
                        remit: set, put, held: list | tuple) -> tuple[dict | str | None, list]:
     """Step 0, for a share its second payer paid and took back (`back`: the cents it took, the whole share, the day EMA posted the takeback,
@@ -8057,9 +8078,7 @@ def _share_back_in_ema(fx: dict, res: dict, tot: dict, back: dict, wo: list[dict
         return _share_written_off(fx, res, tot, wo, by_person, pat_adj, 0, back["cents"], since, remit, put, held), []
     if wo and not back["open"]:
         return _share_written_off(fx, res, tot, wo, [], 0, 0, min(back["cents"], cents(wo)), since, remit, put, held), []
-    return None, [{"source": "production", "kind": "write_off", "date": str(z["first"])[:10],
-                   "text": f"EMA took {usd(cents([z]))} off on {day(z['first'])} ({z['grp'] + '-' + z['code'] if z.get('grp') else z.get('code') or 'no reason given'}), "
-                           "with no person's decision on file: nobody paid it"} for z in wo]
+    return None, _taken_off(wo)
 
 
 def _settled_by_insurance(fx: dict, res: dict, tot: dict, later: list[dict], net: int, since: str, put) -> dict:
@@ -9325,7 +9344,7 @@ def decide(fx: dict, today: str, conn: sqlite3.Connection | None = None) -> dict
     by = answer_steps.send_by(fx["item"], fx, today)
     if by:
         ends = _search_ends(fx) or ""
-        if by["date"] > ends if by["over"] else by["plan"] or today <= ends:
+        if by["date"] > ends if by["over"] else by["plan"] or by.get("again") or today <= ends:
             # a claim another plan has to get is dated by that plan's own day (or the next one plans commonly set), as its page is: the appeal
             # of the payer that said the claim is not its own is no window of it (29 Dec 2026). While nobody knows the plan, that payer's
             # last window still ends the search; and a named plan's day closes the claim once it is over, where it is the later of the two
@@ -9687,7 +9706,11 @@ def ask_before_bill(fx: dict, share: dict | None = None) -> dict | None:
         return {"ask": "as_second", **before_it}
     exam = routine_to_check(fx, why)
     if exam is not None:
-        return {"ask": "diagnoses", **exam}
+        # ("settled": why a visit that was routine leaves no bill behind)
+        tot, nxt = _ema_line_totals(fx), next_payer_settled(fx)
+        settled = (f"{row_words(next_payer_answer(fx)['row'], 'the next insurer')} put it on the practice under its contract" if nxt else
+                   "EMA has closed the line with nothing open" if tot["n"] and not tot["several"] and tot["balance"] <= 0 else None)
+        return {"ask": "diagnoses", **exam, **({"settled": settled} if settled else {})}
     if why in on_patient.NOT_ITS_MEMBER:
         return {"ask": "plan"}
     if why == "242":
@@ -9714,7 +9737,8 @@ def bill_words(first: dict | None, amount: str) -> str:
     """The end of a state's sentence about a bill to the patient: the bill, or what comes before it (ask_before_bill) and when it goes."""
     return {"as_second": (f"{(first or {}).get('name')} had paid first, so ask it to work the claim again as the second insurer first; bill the patient {amount} "
                           "only once it has answered and left it to the patient"),
-            "diagnoses": f"check its diagnoses first. If it was routine, bill the patient {amount}",
+            "diagnoses": "check its diagnoses first. If it was routine, " + (f"let it go: {first['settled']}" if (first or {}).get("settled") else
+                                                                            f"bill the patient {amount}"),
             "plan": f"find the plan that covered the day and send it the claim; bill the patient {amount} only if none did",
             "network": f"check first whether the clinician was in the plan's network that day; bill the patient {amount} only if not",
             "authorization": f"look for its authorization first; bill the patient {amount} only if there is none",
@@ -9884,6 +9908,7 @@ def _decide(fx: dict, today: str) -> dict:
     noted: list = []            # what a rule adds to whichever state decides the item (P5's partial recode): words, rows
     ema_read: list = []         # the bill to the patient EMA's reports were read for (once: their own states come back here)
     share_back: dict = {}       # a second payer's share it paid and took back: what EMA's books may settle it by (_share_back_in_ema)
+    goes: dict = {}             # a visit taken for a routine exam that its payer still takes again (answer_steps.exam_again)
     if stale:
         res["note_answered"] = {k: v for k, v in stale[-1][1].items() if k != "row"}
     kept = [n["row"] for _e, n in stale]    # rows every state carries as proof (the stale note's reading)
@@ -9907,7 +9932,7 @@ def _decide(fx: dict, today: str) -> dict:
                 return _put(state_, rule_, basis_, list(rows_ or []) + list(rows or []), follow_)
             got, more = patient_side_in_ema(fx, res, share_back["cents"] if share_back else bill_owed(fx, res), instead,
                                             held=[e for e in seen if not e.get("crossover")] + decided_, medicaid=medicaid,
-                                            settled_only=rule == "settled_in_ema", back=share_back or None)
+                                            settled_only=rule == "settled_in_ema", back=share_back or None, goes_again=bool(goes))
             if isinstance(got, dict):
                 return got
             rows = list(rows or []) + more
@@ -10915,9 +10940,14 @@ def _decide(fx: dict, today: str) -> dict:
             res["patient_share"] = share
             return _paid_by_the_patient(res, share, put)
     if patient_denial(f) or G.claim_on_patient(fx):
+        # a visit taken for a routine exam though its own claim names a problem, while the payer still takes it again (2 Jan 2027: Medicare Kentucky
+        # had refused all 73 visits billed with counselling first, and paid or allowed every one sent again with the problem first). A second
+        # insurer that followed the refusal, and what EMA's posting rule wrote off, are nobody's decision on it
+        from . import answer_steps
+        goes.update(answer_steps.exam_again(fx, today) or {})
         # decision 2's follow-ups (fx-people): a next payer that put the service on the practice settles it (done, its
         # answer the proof); a Medicaid member's missing referral is fixed with the plan, never billed (below)
-        settled = next_payer_settled(fx)
+        settled = next_payer_settled(fx) if not goes else None
         if settled:
             res["proof"] = settled
             return put("done", settled["rule"], settled["text"], [{"source": "835", "kind": "proof", "date": settled["date"],

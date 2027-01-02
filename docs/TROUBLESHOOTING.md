@@ -519,7 +519,9 @@ first payer refused before it paid and no usual payment is on file; and a claim 
 its payer's own time reads over 90 days (version 15); a patient's share a second payer paid and then took back, by an
 entry on a later payment, on the very check that says it paid or by a new answer, counted until it is paid again or a
 person settles it; a takeback posted in EMA counted as no answer to a new share; and a service printed with a period of
-one day dated by that day (version 16). Most were there before.
+one day dated by that day (version 16); a second payer's $0 that names no payment before it for one service alone,
+though it does on the claim's other services, read as an answer to the first payer's refusal (version 17). Most were
+there before.
 Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit
 counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their
 charge, not in the dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.

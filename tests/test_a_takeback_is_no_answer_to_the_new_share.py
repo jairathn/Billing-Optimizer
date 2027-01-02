@@ -83,7 +83,7 @@ def test_the_page_says_what_became_of_the_old_payment(w):
     out = story.explain(w.conn, one(w)["finding_id"], today=TODAY)
     w.conn.row_factory = was
     said = " ".join([out["verdict"]["sentence"], out["next_step"]["action"], *out["next_step"]["steps"]])
-    for part in ("TEST MEDIGAP LIFE answered on Apr 15, 2026, before Medicare (other) paid: it has not seen that payment",
+    for part in ("TEST MEDIGAP LIFE answered on Apr 15, 2026, before MEDICARE TEST REGION paid: it has not seen that payment",
                  "ask it to process the coinsurance ($18.00) again",
                  "Say that it took its payment back, and that MEDICARE TEST REGION has paid the claim again since"):
         assert part in said, (part, said)

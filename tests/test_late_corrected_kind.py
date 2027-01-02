@@ -35,10 +35,33 @@ def test_a_late_corrected_claim_is_fix_and_nothing_else_moves():
     assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", "open_late", "appeal") == "note"
     assert insights.work_type("PROCEDURE_BUNDLED", "appeal", "236", "open_late", "corrected") == "fix"
     assert insights.work_type("DENIED_MISSING_PRIMARY", "review", "B15", "open_late", "corrected") == "fix"
+    # Medicare takes no corrected claims: a reopening changes the claim it has (rules 2.32), never an appeal with the note
+    assert insights.work_type("EM_BUNDLED_MOD57_MAJOR", "appeal", "97", "open_late", "reopening") == "fix"
+    assert insights.work_type("PROCEDURE_BUNDLED", "appeal", "236", "person_started", "reopening") == "fix"
+    assert insights.work_type("EMA_DENIED", "appeal", "97", "open_late", "reopening") == "rule"
     # its EOB first (route eob_first), its authorization first (route decide), a follow-up's own kind
     assert insights.work_type("EMA_DENIED", "appeal", "97", "open_late", "corrected") == "rule"
     assert insights.work_type("DENIED_AUTH", "appeal", "197", "open_late", "corrected") == "auth"
     assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", "follow_up_due", "corrected") == "follow"
+
+
+@pytest.mark.parametrize("signal, carc, rarc, late, says", [
+    ("EM_BUNDLED_MOD57_MAJOR", "97", None, "reopening", "Do not appeal: the window to appeal has passed. Medicare takes no corrected claims: ask it for a reopening"),
+    ("EM_BUNDLED_MOD57_MAJOR", "97", None, "corrected", "Do not appeal: the payer's window to appeal has passed. Send a corrected claim"),
+    ("PROCEDURE_BUNDLED", "236", None, "reopening", "Ask Medicare for a reopening to add modifier 59 or XS to 11403"),
+    # (an answer that names what the claim lacks has its own words, which speak of the reopening already: they stay, never the general ones)
+    ("DENIED_OTHER", "16", "N822", "reopening", "Add or correct the modifier on 11403, then ask Medicare for a reopening to change it")])
+def test_the_words_of_a_row_its_page_has_not_worded(signal, carc, rarc, late, says):
+    """Where no run kept the page's first line (the serverless site, a row a person has touched since), the row's own words: no appeal there."""
+    import datetime as dt
+
+    from remitwatch import appeals
+    ago = lambda n: (dt.date.today() - dt.timedelta(days=n)).isoformat()  # noqa: E731
+    f = {"finding_id": "L1", "signal": signal, "category": "bundling", "actionable": "appeal", "carc": carc, "rarc": rarc, "work_state": "work_now", "state_rule": "open_late",
+         "late_kind": late, "payer_kind": "medicare" if late == "reopening" else "commercial", "payer_group": "Medicare (other)" if late == "reopening" else "Cigna",
+         "procedure_code": "99213" if signal.startswith("EM") else "11403", "service_date": ago(220), "payment_date": ago(200), "evidence": "{}"}
+    said = appeals.next_step(f)
+    assert says in said and not any(x in said for x in ("letter", "redetermination", "Appeal only")), said
 
 
 def test_each_kind_lists_exactly_the_items_it_counts_with_the_later_window():

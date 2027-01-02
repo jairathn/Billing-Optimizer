@@ -210,3 +210,18 @@ def test_a_follow_up_on_a_refusal_ends_with_the_refusals_own_work(store, ledger,
     assert "If the notes show that nothing was sent, or Anthem / BCBS has nothing on file, " in act, act
     assert fallback is None or act.endswith(fallback + "."), act
     assert "send it again now" not in act.lower() + steps.lower(), (act, steps)
+
+
+def test_a_follow_up_whose_own_work_depends_on_the_note_says_if_once(store, ledger, tmp_path):
+    """"If the notes show that nothing was sent, or Medicare has nothing on file, if the visit note shows ...": the two conditions are one sentence."""
+    from remitwatch import story
+    refused(store, payer=MED, mods="57", beside=("14060", "17311"))
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=D.fromisoformat(dd(0)), cpt="99213", current=210, denial=210, status="Denied",
+                   follow=D.fromisoformat(dd(40)), aging=D.fromisoformat(dd(20)))]
+    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied", svc=D.fromisoformat(dd(0)), amount=210),
+                                   later(posted=D.fromisoformat(dd(50)))], ar_rows=ar)
+    out = story.explain(store.conn, "F1", ledger=ledger, today=dd(60))
+    assert out["state"]["rule"] == "follow_up_due", out["state"]
+    act = out["next_step"]["action"]
+    assert "If the notes show that nothing was sent, or Medicare KY (CGS J15) has nothing on file, and the visit note of " in act, act
+    assert "shows that the decision for 14060 (on this bill) was made at this visit" in act and ", if the " not in act, act

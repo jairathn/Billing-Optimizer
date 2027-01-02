@@ -227,6 +227,9 @@ LATE_MODIFIER_NEXT = ("Do not send a corrected claim: the payer's limit for one 
                       "dispute closes, and ask in it for the change: {change}.")
 LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a corrected claim before its corrected-claim limit, only "
                  "with what the claim can change (the item says what); if a corrected claim changes nothing, let it go.")
+# the same at Medicare, which takes no corrected claims: a reopening changes the claim it has (states.medicare_reopening)
+LATE_REOPENING_NEXT = ("Do not appeal: the window to appeal has passed. Medicare takes no corrected claims: ask it for a reopening to change the claim by the "
+                       "date shown, only with what the note supports (the item says what); if nothing on the claim can change, let it go.")
 # a late dispute whose corrected-claim limit RemitWatch only estimates (limit_unconfirmed): what to check before giving up on a
 # corrected claim
 UNCONFIRMED_LIMIT_NEXT = ("The corrected-claim limit used here is not confirmed for this practice: check the participation agreement "
@@ -434,7 +437,8 @@ def _step(f: dict) -> str | None:
     # an answer with a step of its own (a coverage policy, a claim Medicare returned, the wrong payer, ...), in one sentence;
     # one a corrected claim fixes keeps the words of its later window below, where only that window is left
     from . import answer_steps
-    later_words = (late_fix(f) or late_dispute(f)) and answer_steps.kind(f) in answer_steps.CORRECTED_KINDS
+    reopens = f.get("late_kind") == "reopening"         # (Medicare's own words speak of the reopening already)
+    later_words = (late_fix(f) and not reopens or late_dispute(f)) and answer_steps.kind(f) in answer_steps.CORRECTED_KINDS
     own = None if later_words else answer_steps.one_line(f)
     if own:
         return own
@@ -455,7 +459,7 @@ def _step(f: dict) -> str | None:
         # seen before (past a corrected-claim limit only estimated, with what to check first)
         return f"{said} {UNCONFIRMED_LIMIT_NEXT}" if late_dispute(f) and limit_unconfirmed(f) else said
     if late_fix(f):
-        return LATE_FIX_NEXT
+        return LATE_REOPENING_NEXT if reopens else LATE_FIX_NEXT
     if late_dispute(f):
         chg = named_change(f)
         if (chg is None or chg.get("supply")) and answer_steps.names_a_modifier(f):
@@ -689,14 +693,14 @@ def _cost_share_words(ev: dict) -> str:
 
 
 def late_fix(f: dict) -> bool:
-    """An appeal's (or a check's) denial open only under its payer's later corrected-claim window (states' open_late with the
-    late window 'corrected', as the analysis stored it: past its window to appeal), or under any rule route_of reads that
+    """An appeal's (or a check's) denial open only under its payer's later window for a corrected claim, or for Medicare's reopening (states'
+    open_late with the late window 'corrected' or 'reopening', as the analysis stored it: past its window to appeal), or under any rule route_of reads that
     window under (states.LATE_KIND_RULES: a person's Started keeps it): worked by a corrected claim, never an appeal, as its
     kind of work says in every list (insights.work_type, LATE_FIX_FROM; the review of 11 Dec 2026: the export said "Fix and
     resubmit" beside the signal's appeal)."""
-    from .insights import LATE_FIX_FROM, LATE_FIX_NOT, work_type
+    from .insights import LATE_FIX_FROM, LATE_FIX_KINDS, LATE_FIX_NOT, work_type
     from .states import LATE_KIND_RULES
-    return (f.get("state_rule") in LATE_KIND_RULES and f.get("late_kind") == "corrected" and f.get("signal") not in LATE_FIX_NOT
+    return (f.get("state_rule") in LATE_KIND_RULES and f.get("late_kind") in LATE_FIX_KINDS and f.get("signal") not in LATE_FIX_NOT
             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
 
 

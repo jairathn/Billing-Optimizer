@@ -63,6 +63,7 @@ from . import ema_only
 from . import followup, new_patient, surgery_package, twin_lines
 from . import unanswered
 from . import usual_limit
+from . import what_worked
 from .actions import OWNER_RULE_BACK
 from .appeals import SUPPLY_RARCS, has_letter
 from .refunds import INSURER_ASKS
@@ -1207,6 +1208,8 @@ def _more(conn: sqlite3.Connection, f: dict, fx: dict) -> dict:
     fx["sisters"] = answer_steps.sister_days(conn, [surgery_days.as_line(f, fx)]).get(f["finding_id"])     # ... by EMA's person, where the payer names no member number
     fx["whole"] = answer_steps.whole_taken_back(conn, [surgery_days.as_line(f, fx)]).get(f["finding_id"])      # the full code it was counted in, taken back
     fx["dx"] = answer_steps.billed_diagnoses(conn, f)     # the diagnoses the claim sent for this line
+    if answer_steps.taken_as_routine(f):
+        fx["dx_beside"] = answer_steps.diagnoses_beside(conn, f)        # ... and for its other lines: what a visit taken for a routine exam may have been for
     if str(f.get("carc") or "") == "186":
         fx["place"] = ema_only.place_of(conn, f.get("claim_key"))       # where the service was done: what this answer is about
     if f.get("signal") in ("DENIED_PROVIDER", "DENIED_ENROLLMENT") or answer_steps.remarks(f) & answer_steps.NOT_LINKED_REMARKS:
@@ -4267,7 +4270,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             steps.insert(0, _NOT_A_CALL.format(grp))
         buttons += ["copy_instructions", "mark_sent"] + (["build_packet", "upload_note"] if ownstep["packet"] else [])
     elif route == "corrected" and ownstep and late and late.get("process") == "corrected" and rule != "second_payer_share" \
-            and _corrected_change(f, fx, tail=False).startswith(AS_CODES_SAY) and answer_steps.corrected_limit(f, t)["state"] in ("open", "about"):
+            and (answer_steps.clerical(f, fx) or _corrected_change(f, fx, tail=False).startswith(AS_CODES_SAY)) \
+            and answer_steps.corrected_limit(f, t)["state"] in ("open", "about"):
         # open only for a corrected claim: the reason's own fix still says what to put right (the comparison of 24 Dec 2026: five
         # refusals over an enrollment told to "correct the claim as the codes say"), and what has closed comes under it
         action, steps, needs, who = ownstep["do"], [_late_lead(st, f), *ownstep["steps"]], list(ownstep["needs"]), ownstep["who"]
@@ -4587,10 +4591,13 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             steps.append(reopen)
         # (a share a second payer owes: the record read here is the first payer's, which has paid its part already. A claim that goes to
         # another plan: the refusing payer's record says nothing of that plan, 29 Dec 2026: "the odds are good, so file it now")
-        rs = _recovery_step(f, rec) if (route in ("appeal", "corrected", "rate", "decide") and rule not in S.CHECK_RULES
-                                        and f.get("signal") != "SECONDARY_NOT_BILLED" and not st.get("send_by")) else None
-        if rs and not (rec.get("paid") == 0 and route == "appeal" and _payer_paid_like(conn, f)):
-            steps.append(rs)
+        by = st.get("send_by")
+        if route in ("appeal", "corrected", "rate", "decide") and rule not in S.CHECK_RULES and f.get("signal") != "SECONDARY_NOT_BILLED" \
+                and (not by or by.get("again")):
+            # how such a refusal was paid once the claim went out again, by the practice's own claims and answers; else its record in general
+            rs = what_worked.words(f, fx, grp) or _recovery_step(f, rec)
+            if rs and not (rec.get("paid") == 0 and route == "appeal" and rs == _recovery_step(f, rec) and _payer_paid_like(conn, f)):
+                steps.append(rs)
         if deadline and rule not in ("follow_up_due", "work_stale", "person_reported_follow_up") and not late:
             left = S._days(t, deadline)
             legal = st.get("legal_deadline")
@@ -6230,9 +6237,7 @@ def _bill_patient_denial_step(f: dict, fx: dict, st: dict, tot: dict, deadline: 
     elif first_.get("ask") == "diagnoses":
         # a problem visit taken as a routine exam: the order of its diagnoses first (the read of 24 Dec 2026)
         fixed = answer_steps.correction(f, fx, today)
-        if first_.get("order"):
-            before.append(f"The claim lists {first_['order'][0]} first and {first_['order'][1]} after it, and {grp} went by the first one.")
-        before += fixed["steps"]
+        before += [x for x in [answer_steps.order_words(first_, grp), *fixed["steps"], what_worked.words(f, fx, grp)] if x]
         after = S.next_payer_answer(fx)
         if after and after["pr"] > 0:
             name = S.row_words(after["row"])
@@ -6241,9 +6246,18 @@ def _bill_patient_denial_step(f: dict, fx: dict, st: dict, tot: dict, deadline: 
                           "the new remittance.")
         only = "Only if the note says the visit was routine"
         action = (f"Look at the order of the diagnoses on {f.get('procedure_code')} first: {grp} took the visit as a routine exam ({pr}). If the note shows "
-                  f"a problem was treated, put that diagnosis first and {fixed['clause']}. Bill the patient {usd(owed)}{so_far} only if the note says the "
-                  "visit was routine" + (f", and only once {st['bill_after']['to']}, to which {grp} forwarded the claim, has answered (usually by "
-                                         f"{day(st['bill_after']['by'])})." if st.get("bill_after") else "."))
+                  f"a problem was treated, put that diagnosis first and {fixed['clause']}. ")
+        if first_.get("settled"):
+            # EMA's posting rule or a second insurer's contract took the share off: a visit that was routine leaves no bill
+            off = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in S.write_offs(fx))
+            if off > 0:
+                before.append(f"When you send it, reverse EMA's write-off of {usd(off)} so the line shows open until the payer answers.")
+            return (f"{action}If the note says the visit was routine, let it go: {first_['settled']}.{_service_year(f)}",
+                    [*before, "Once it has gone out again, press Mark sent: the item waits for the answer."], "Coder, then the biller", owed,
+                    [b for b in _patient_denial_buttons(carc, first=True) if b != "billed_patient"] + ["let_go"])
+        action += (f"Bill the patient {usd(owed)}{so_far} only if the note says the visit was routine"
+                   + (f", and only once {st['bill_after']['to']}, to which {grp} forwarded the claim, has answered (usually by "
+                      f"{day(st['bill_after']['by'])})." if st.get("bill_after") else "."))
     elif first_.get("ask") == "plan":
         # no cover with this payer that day: whoever did cover it pays first, and the patient only where nobody did (the comparison of 24 Dec
         # 2026: two claims billed to the patient at once, a year after the payer had taken its payment back)
@@ -7036,7 +7050,9 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
             # read of 24 Dec 2026: "follow up with the payer" on claims nobody had appealed or sent again)
             refused = f.get("category") in ("denial", "bundling")
             what, own_steps = _own_work(conn, f, fx, dict(st, answered=None, work_state="work_now", late_window=None), today) if refused else ("", [])
-            nothing = f" If the notes show that nothing was sent, or {grp} has nothing on file, {what}." if what else ""
+            # (a step that hangs on the note opens with an "if" of its own: the two conditions are one sentence, with one "if")
+            then = re.sub(r"^if (?=the )", "and ", what)
+            nothing = f" If the notes show that nothing was sent, or {grp} has nothing on file, {then}." if what else ""
             # the state's basis ends with the same instruction: said once
             said = re.sub(r"[:;] read the claim's notes in EMA, then follow up\.?$", "", (st.get("state_basis") or "").strip())
             lead = (f"Read EMA's billing note first: it mentions {wkind}, and only that word was read, not whether one went out. If one did, ask {grp} "
@@ -7642,6 +7658,9 @@ NO_LETTER = ("No letter can be built here: the payer's remittance of this answer
              "the claim number, the day and the code.")
 
 
+_LAST_REQUEST = "The window to appeal closed on {}. A reopening is the last request {} takes for this line, until {}, and its answer to one cannot be appealed."
+
+
 def _own_choice(own: dict, std: list[str]) -> tuple[str, list[str], str, list[str]]:
     """An answer's own step (answer_steps.own) as a decision's: its instruction, its steps, who does it, and the buttons."""
     return own["do"], list(own["steps"]), own["who"], (["build_packet"] if own["packet"] else []) + ["mark_sent"] + std
@@ -7773,6 +7792,11 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
         return lead + a, s_ + ([_on_patient_words(f, grp, fx)] if _on_patient(f) else []), w, b
     if late and late.get("process") == "reopening":
         other = _open_answer(st, today)
+        lacked = answer_steps.own(f, fx, S._today(today)) if not other and answer_steps.clerical(f, fx) else None
+        if lacked:
+            # what the claim went out without is known (2 Jan 2027): the answer's own step says what to add, and why the day is not the appeal's
+            a, s_, w, b = _own_choice(lacked, std)
+            return a, [_LAST_REQUEST.format(day(S._later(st.get("deadline"), st.get("legal_deadline"))), grp, day(late["date"]))] + s_, w, b
         if other:
             # traditional Medicare's own denial another payer answered (states._medicare_open): that payer's answer can still
             # be disputed, so nothing is closed and it is the other choice

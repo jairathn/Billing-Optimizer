@@ -15,7 +15,7 @@ import json
 
 import pytest
 
-from tests.test_detect_second_payer_more import MED835, S, SUP, _env, w  # noqa: F401
+from tests.test_detect_second_payer_more import MED835, S, SUP, _env, ema_medicare, w  # noqa: F401
 from tests.test_second_payer_read_by_hand import said, state
 from tests.test_the_second_payer_has_only_the_old_answer import (PAID, REFUSED, TODAY, agrees, back, in_ema, medicare, none, one, posting, supplement)
 from tests.test_words_second_payers import second_835
@@ -179,3 +179,56 @@ def test_where_medicare_sent_its_new_answer_on_the_usual_time_runs_first(w, toda
     assert state(w) == ("work_now", "second_needs_new_answer", 1800), (w.snb(), w.wiring())
     _verdict, action, _steps, _title, basis = said(w, today)
     assert "its answer of May 8, 2026 says that nothing was left to pay" in action, (action, basis)
+
+
+# ------------------------------------------------------------- it names Medicare's payment on every service but this one (2 Jan 2027)
+WHOLE_CUT = [("CO", "45", 150)]
+WART = (S, "17110", 100, 64, [("CO", "45", 20), ("PR", "2", 16)], {"allowed_cents": 8000})
+WART_PAID = (S, "17110", 100, 16, [("OA", "23", 64), ("CO", "45", 20)])
+
+
+def _beside_a_wart(w, *why, on="2026-05-18", first=REFUSED, wart=WART_PAID, answered_it=False, status="2"):
+    """A visit beside a procedure Medicare paid from the start; the supplement answers both on one claim, and pays the procedure's share."""
+    medicare(w, "2026-03-20", [*first, WART], status="19", crossover=SUP, k=1)
+    if answered_it:
+        second_835(w, 3, "2026-04-10", [(S, "99213", 150, 0, [NOTHING_LEFT]), WART_PAID], payer=SUP)
+    medicare(w, "2026-05-01", [*back(first), *back([WART])], status="22", k=2)
+    medicare(w, "2026-05-01", [*PAID, WART])
+    if why:
+        second_835(w, 1, on, [(S, "99213", 150, 0, list(why)), *([wart] if wart else [])], status=status, payer=SUP)
+    w.load(in_ema(*ema_medicare(8, posted=D(2026, 3, 22), paid=64, co45=20, cpt="17110", amount=100), posting(D(2026, 5, 21), 16, cpt="17110"), posting(D(2026, 5, 21))))
+    w.run(TODAY)
+
+
+@pytest.mark.parametrize("status", ["2", "3"])
+@pytest.mark.parametrize("on", ["2026-05-01", "2026-05-18"])
+def test_an_answer_that_names_no_payment_for_this_service_alone_read_the_refusal(w, on, status):
+    """The supplement paid the procedure's share and named Medicare's $64.00 there. The visit it took off whole, as its contract's, and named no payment by Medicare:
+    it knew the visit as Medicare had first answered it, refused. Two such shares of 2026 were on no list, for that $0 read as the plan's last word."""
+    _beside_a_wart(w, *WHOLE_CUT, on=on, status=status)
+    f = one(w)
+    assert (f["procedure_code"], *state(w)) == ("99213", "work_now", "second_needs_new_answer", 1800), (w.snb(), w.wiring())
+    verdict, action, steps, title, basis = said(w, TODAY)
+    day = {"2026-05-01": "May 1, 2026", "2026-05-18": "May 18, 2026"}[on]
+    assert action.startswith(f"Send {MED835}'s new remittance to ") and f"its answer of {day} names no payment by {MED835} for this service" in action, action
+    assert f"answered on {day} as if {MED835} had paid nothing: it went by {MED835}'s first answer, not by this payment" in verdict, verdict
+    assert f"answered on {day} as if {MED835} had paid nothing: it went by {MED835}'s first answer, not by the one of May 1, 2026" in basis, basis
+    assert "nothing was left" not in action + basis and "never billed" not in title + verdict + action, (title, action, basis)
+    before = json.loads(f["evidence"])["second_before"]
+    assert (before["on"], before["paid"], before["known"], before["since"], before["no_payment"]) == (on, 0, 0, True, True), before
+    agrees(w, 1800)
+
+
+@pytest.mark.parametrize("case", ["it names the payment here", "no other service says it", "a part of the charge", "another reason", "a discount of its own",
+                                  "Medicare had left the share from the start", "it had answered, and 45 days are over"])
+def test_every_other_cut_of_its_contract_settles_the_share(w, case):
+    """The controls: a plan whose contract pays nothing more says so with the same reason, and that is its word on the share. The weekly check agrees."""
+    why = {"it names the payment here": [("OA", "23", 72), ("CO", "45", 78)], "a part of the charge": [("CO", "45", 132)],
+           "another reason": [("CO", "96", 150)], "a discount of its own": [("CO", "131", 150)]}.get(case, WHOLE_CUT)
+    wart = (S, "17110", 100, 16, [("CO", "45", 84)]) if case == "no other service says it" else WART_PAID
+    first = PAID if case == "Medicare had left the share from the start" else REFUSED
+    late_ = case == "it had answered, and 45 days are over"
+    _beside_a_wart(w, *why, wart=wart, first=first, answered_it=late_, on="2026-06-25" if late_ else "2026-05-18")
+    got = [f for f in w.items("signal = 'SECONDARY_NOT_BILLED' AND procedure_code = '99213' AND COALESCE(stale, 0) = 0") if f["work_state"] in ("work_now", "waiting", "cant_check")]
+    assert got == [], [(f["work_state"], f["state_rule"]) for f in got]
+    agrees(w)

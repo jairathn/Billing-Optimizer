@@ -145,6 +145,7 @@ Analysis (rules only)
   that looks short and is the plan's own price. fee_share.py: the price of a procedure a plan seldom pays in full, from the share of
   Medicare's fee it pays on everything else. unanswered.py: a claim no payer answered, where it stands and its step.
   silence.py: "nothing came back" is work only once EMA's reports run past the day the answer was due.
+  what_worked.py: what came of sending a refused claim again, by insurer, reason and kind of service, from the practice's own files.
   usual_limit.py: a time limit nobody has confirmed closes nothing by itself; the item stays open for a year.
   on_patient.py: what an insurer files under the patient's group: their part of a price, a fault of the claim, or a refusal.
   cancelled.py: a claim the practice cancelled is finished only where EMA charges the service no more or another claim took its place.

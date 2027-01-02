@@ -654,9 +654,11 @@ def new_answer_needed(res: dict, fx: dict, put, owed: int | None = None, remitte
                                                                                               "(processed as the first insurer)"},
                         {"source": "835", "kind": "answer", "date": since,
                          "text": f"{whose(first)} answer of {S.day(since)} left the {share} ({S.usd(int(ev.get('patient_share_cents') or 0))})"}])
-        return put("work_now", "second_needs_new_answer", f"{name} answered on {on} that nothing was left to pay: it went by {_poss(first)} first answer, not by "
+        says, row = (("that nothing was left to pay", "all of it settled by the payer before it") if not old.get("no_payment") else
+                     (f"as if {first} had paid nothing", "the whole charge taken off as its own contract's (CO-45), and no payment before it named"))
+        return put("work_now", "second_needs_new_answer", f"{name} answered on {on} {says}: it went by {_poss(first)} first answer, not by "
                    f"the one of {S.day(since)}. Send {_poss(first)} new remittance to {name} and ask it to process the {share} ({S.usd(owed)}) again",
-                   [{"source": old["source"], "kind": "answer", "date": old["on"], "text": f"{whose(name)} remittance of {on}: $0.00, all of it settled by the payer before it"},
+                   [{"source": old["source"], "kind": "answer", "date": old["on"], "text": f"{whose(name)} remittance of {on}: $0.00, {row}"},
                     {"source": "835", "kind": "answer", "date": since,
                      "text": f"{whose(first)} answer of {S.day(since)} left the {share} ({S.usd(int(ev.get('patient_share_cents') or 0))})"}])
     early = sorted([answered_on(p) for p in fx["ema"]["pays"] if not (p.get("cents") or 0) and p.get("posted") and _of_second(fx, p)
@@ -1976,12 +1978,13 @@ def verdict_words(fx: dict, st: dict, second: str) -> str | None:
         return (f" {S.first_words(f)} sent {second} the claim on {S.day(said.get('on'))} with its first answer: it has not "
                 "seen the new one.")
     if rule == "second_needs_new_answer" and said.get("early"):
-        came = _first_since(ev, str(ev.get("first_payer") or f.get("payer_group")))
+        first = S.first_words(f, "the first insurer")           # (as the rest of the sentence names it, never the group's label)
+        came = _first_since(ev, first)
         if said.get("as_first"):
-            return (f" {second} answered on {S.day(said.get('on'))} as if it paid first ({said['as_first']}): it has not looked at what "
-                    f"{ev.get('first_payer') or f.get('payer_group')} left.")
+            return f" {second} answered on {S.day(said.get('on'))} as if it paid first ({said['as_first']}): it has not looked at what {first} left."
         if said.get("since"):
-            return (f" {second} answered on {S.day(said.get('on'))} as if nothing were left: it went by {_poss(str(ev.get('first_payer') or f.get('payer_group')))} "
+            how = f"{first} had paid nothing" if said.get("no_payment") else "nothing were left"
+            return (f" {second} answered on {S.day(said.get('on'))} as if {how}: it went by {_poss(first)} "
                     f"first answer, not by this {'one' if ev.get('wholly_on_patient') else 'payment'}.")
         return (f" {second} {'refused the claim' if said.get('too_early') else 'answered'} on {S.day(said.get('on'))}, before {came}: it has not seen that "
                 f"{'answer' if ev.get('wholly_on_patient') else 'payment'}."
@@ -2117,6 +2120,7 @@ def bill_step(fx: dict, st: dict, second: str, deadline: str | None, today: str)
         return (f"Send {second} the claim again as second payer, with {_poss(first)} remittance ({owed}, {share}): it refused the claim on "
                 f"{S.day(said.get('on'))}, before {_first_since(ev, first)}." if too_early else
                 f"Send {_poss(first)} new remittance to {second} and ask it to process the {share} ({owed}) again: " + (
+                    f"its answer of {S.day(said.get('on'))} names no payment by {first} for this service." if said.get("no_payment") else
                     f"its answer of {S.day(said.get('on'))} says that nothing was left to pay." if said.get("since") else
                     f"it answered on {S.day(said.get('on'))}, before {_first_since(ev, first)}."),
                 [_again(ev, second, remit, by),

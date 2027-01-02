@@ -373,10 +373,13 @@ def test_an_item_open_only_under_a_later_answers_window_can_be_sent(site):
     site.monkeypatch.setenv("REMITWATCH_BULK_APPEAL", "1")
     assert send(site, fid, bulk=True, **yes)["status"] == "held" and site.line.sent == {}
     # a later window that takes another request is no window for this letter: a clerical error reopened, a corrected claim
+    # (each is the item's kind of work then, in every list: rules 2.32, 2 Jan 2027)
     dated(site, fid, late_kind="reopening")
-    assert send(site, fid, **yes)["code"] == "expired"
+    got = send(site, fid, **yes)
+    assert got["code"] == "not_appealable" and "Medicare can still be asked to reopen the claim" in got["reason"] and "corrected" not in got["reason"], got
     dated(site, fid, late_kind="corrected")
-    assert send(site, fid, **yes)["code"] == "not_appealable" and site.line.sent == {}
+    got = send(site, fid, **yes)
+    assert got["code"] == "not_appealable" and "corrected in EMA and sent again as a claim" in got["reason"] and site.line.sent == {}, got
     dated(site, fid, late_kind="appeal")
     got = send(site, fid, **yes)
     assert got["status"] == "sent" and len(site.line.to(PAYER_FAX)) == 1, (got.get("code"), got.get("reason"))
