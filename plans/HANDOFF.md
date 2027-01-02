@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 1 Jan 2027, 19:30 UTC (the "Now" block: rules 2.29 are live, tested on five past days; the staff's files are awaited).
+Last updated: 2 Jan 2027, 13:45 UTC (the "Now" block: rules 2.32 are live, tested on 25 past days; 2.33 is being written; the staff's files are awaited).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -32,10 +32,201 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (1 Jan 2027, 19:30 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.29 live, the past as the test set
+### Now (2 Jan 2027, 13:45 UTC, session on `claude/epic-davinci-imb6tj`): rules 2.32 live
 
-**Start here.** Rules 2.29 are on main (45b35034; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read** (the staff's files: nothing
-had come by 1 Jan, 19:17 UTC).
+**Start here.** Rules 2.32 are on main (525988f6, live since 13:25 UTC on 2 Jan; /api/health says which commit the server runs). **The billers have not started, and must not until newer reports are read** (the
+staff's files: nothing had come by 13:25 UTC on 2 Jan). The freeze of 31 Dec stays lifted: the files on hand are the training and test set ("How the past days are used", below). The next version is being written ("What comes next").
+
+**How 2.32 came about.** RemitWatch was run as if it were the end of 20 past months (Sept 30, 2024 to Oct 31, 2026), and every service an insurer paid later was looked up on that day's lists. What was missing was read bill by bill,
+counted by kind, and became rules where the kind can happen again.
+
+**What 2.32 changed**: `docs/OPERATIONS.md`, "What worked before, and refusals given up too early", says it for staff, and the note beside `DETECT_RULES` in `remitwatch/detect.py` for a reader of the code:
+1. **The record of what worked** (`remitwatch/what_worked.py`): for every insurer, reason (with its remark first) and kind of service, what came of sending the claim again with a modifier added or taken off, other diagnoses or another
+   order of them, another place of service, an authorization number, nothing changed, and with no new claim. `keep(det)` puts it into each item's evidence; `words` is the line on its page; `due` keeps a Medicare refusal open until a year
+   after the visit where such a new claim was paid most times.
+2. **A visit Medicare Kentucky took for a routine exam** (reason 49): every visit whose first diagnosis was counseling was refused (72 of 73), and a new claim with the skin problem first was accepted 14 of 14 times. The item stays under rule
+   `bill_patient_denial`; `answer_steps.exam_again` says whether the claim names a problem, and ModMed's own write-off or the next insurer's contract no longer finishes it. A person's write-off, a payment and the patient's own payment do.
+3. **What a line lacked can be added at Medicare for a year** (`states.windows`, `states.medicare_reopening`, `answer_steps.clerical`): 34 items given up after the 125 days to appeal came back.
+4. **A first insurer's silent $0 hidden behind the second one's refusal** (`ema_checks.ema_denials`, `_later_payer_answers`, `_its_second_insurers`).
+5. **An answer an insurer took back with nothing in its place** is no answer to a claim sent again (`Detector._837_resends`). None open today.
+6. **A second insurer's $0 that names no payment of the first one's for one service alone** had read the first one's refusal (`Detector._names_no_payment`, `selfcheck._names_no_payment`, audit version 17): two shares of one
+   supplement, $36.95.
+7. **The kind of work of a late row that takes Medicare's reopening** is "Fix and resubmit", never an appeal (`insights.LATE_FIX_KINDS`; today.js, appeals.py and the fax send read the same).
+8. **The weekly check** dates a line by the item that holds it while that item is open (`_Facts.dated`).
+
+**Where the list stands** (the same data: remittances to Dec 9, ModMed to Nov 20): the billers' list is 2,477 rows, $224,896 (2.31: 2,425 rows, $221,222). 52 rows came on, $3,674, and none left: 27 refused visits that lacked modifier 25
+($1,845), 19 visits taken for routine exams ($1,346) and six single ones ($483). The owner's list (525 rows) and the other lists (228) did not move. Each new row was read whole against its raw rows before the release; two of the first
+52 were false ($279) and led to a mend (point 4: the second insurer's payment that ModMed had not posted yet).
+
+**The proof.** A second run on its own result moved nothing. All 3,230 open pages were drawn and compared with the live version's: five steps changed, all five read and right. The 972 letters are the same. The weekly check
+finds 97.6% of the services with recoverable money on a list and 97.3% of the list right. February 28, 2026: 287 of 301 services (95.3%) and 98.6% of the money on a list beforehand; April 30, 2026: 568 of 581 (97.8%) and 99.4%: both
+as before. GitHub's twenty parts passed (run 53299187739) on the local commit ef7829c5, whose tree is main's.
+
+**How the past days are used.** `plans/tools/pastdays/README.md` says how a past day is built and scored. Scored so far, both halves together (services on a list beforehand of those insurers paid later; the money):
+| Day | Services | Money | | Day | Services | Money |
+|---|---|---|---|---|---|---|
+| Sep 30, 2024 | 626 of 798 (78%) | 89% | | Sep 30, 2025 | 441 of 480 (92%) | 99% |
+| Oct 31, 2024 | 635 of 804 (79%) | 91% | | Oct 31, 2025 | 176 of 192 (92%) * | 98% |
+| Nov 30, 2024 | 524 of 664 (79%) | 91% | | Nov 30, 2025 | 389 of 407 (96%) | 98% |
+| Dec 31, 2024 | 526 of 634 (83%) | 96% | | Dec 31, 2025 | 221 of 233 (95%) * | 98% |
+| Jan 31, 2025 | 590 of 722 (82%) | 93% | | Jan 31, 2026 | 418 of 449 (93%) | 98% |
+| Feb 28, 2025 | 578 of 746 (78%) | 93% | | Feb 28, 2026 | 287 of 301 (95%) | 99% |
+| Mar 31, 2025 | 503 of 652 (77%) | 91% | | Apr 30, 2026 | 568 of 581 (98%) | 99% |
+| Apr 30, 2025 | 480 of 617 (78%) | 90% | | May 31, 2026 | 443 of 459 (97%) | 99% |
+| May 31, 2025 | 459 of 587 (78%) | 91% | | Jun 30, 2026 | 239 of 251 (95%) * | 100% |
+| Jun 30, 2025 | 402 of 530 (76%) | 87% | | Jul 31, 2026 | 195 of 201 (97%) * | 100% |
+| Jul 31, 2025 | 404 of 531 (76%) | 91% | | Aug 31, 2026 | 341 of 362 (94%) | 98% |
+| Aug 31, 2025 | 414 of 487 (85%) | 97% | | Sep 30, 2026 | 96 of 107 (90%) * | 98% |
+| | | | | Oct 31, 2026 | 208 of 223 (93%) | 98% |
+(* one half of the claims only, scored with 2.29.) The days of 2024 and early 2025 score lower for three reasons that are no gap of the rules: ModMed's report holds no visit before 2025, so nothing says who the second insurer was; one drug
+(J7345) that Medicare Kentucky priced too low for 20 months and corrected by itself; and payments by checks that never reached the files. Every miss of eight dates of 2025 (292 services, $16,034) was sorted so, and all but six
+small ones of the other kinds were read. **These days are used up as proof. What a past day can never show is money nobody ever corrected**: for that only arithmetic helps (what an insurer left unexplained), which is what comes next.
+
+**What comes next: rules 2.33.**
+1. **The patients' shares ModMed wrote off by itself.** A share the second insurer puts on the patient, a yearly deductible a supplement leaves without a word, and a share with no second insurer on file are sometimes closed by ModMed's
+   posting rule, with no person's decision and no bill. On visits of the past year about 43 services, $2,455, stand on no list; patients pay about nine of ten such shares when ModMed does bill them (292 of 325 at one supplement).
+   Design: one question for the owner per year of posting, with every service listed (the model: `token_drug.py`), which shrinks as shares are billed, paid or written off by a person. Left out: members with Medicaid or a Qualified
+   Medicare Beneficiary's remark, a second plan's own price, Medicare's price as second payer, the payment vendor's fee (OA-274 on one line of a check), the federal cut, a person's posting, the owner's codes, money under $1.
+2. **A second insurer that pays less than the first one left, and says nothing about it.** Payers that settle Medicare's whole share do so on 98 to 100% of bills (12,772 bills of Medicare Supplement carriers, 98.0%). Two carriers once paid an
+   exact 84% and 75.6% of every share for a while ($539 on 165 services in August 2025, $1,102 on 128 services until July 2025); ModMed wrote the rest off. Four $0 answers of Humana's supplement of July and August 2025
+   ($99) put the share into the contract column by mistake, and it corrected four others. Design: one row per payer and year that lists its services (the model: `OLD_FEE_SCHEDULE`, one request for many claims). Read bill by bill, never line
+   by line, and count ModMed's payments too: a check can have paid that never reached the remittance files. Exceptions: a visit's copay of $20 (supplement plan N), half of the share (plans K and L), answers of the difference alone, a
+   commercial plan's own price. Nobody has confirmed how long Kentucky lets a practice ask (24 months by KRS 304.17A-708 as quoted on search pages; whether it holds for supplements is open).
+3. Then the small kinds in "Measured, and left".
+
+**Measured, and left** (services or refusals over three years; nothing large is open today):
+- **Medicaid's refusals of a share beside another payment**: Indiana's CO-16 was paid later 24 of 27 times, CO-22 5 of 5. None open today. `Detector._second_share_denied` leaves Medicaid out; let in only reasons that can be put right.
+- **A second plan of the same insurer**: three shares were never sent, $110; the owner knows of two.
+- **"No coverage on the day"** (the owner's decision of 7 Dec: the patient's). Anthem's PR-200 sent again was paid 35 of 45 times, left alone 12 of 44. Nine such items of the past year, $1,785. Ask the owner whether the first step should
+  be to check eligibility and send it once more.
+- **Medicare Kentucky pays a visit with modifier 24 and takes it back about a week later** (CO-B15): 29 visits; 4 of the 5 sent again were paid, and 15 that nobody touched stay unpaid. Expired today $373, though a new claim could go until a
+  year after the visit.
+- **J7345 at the old price**: Medicare Kentucky never corrected its tubes of Oct 2023 to July 2024 (about 60 tubes, about $2,700). Only a reopening for good cause could bring it back: one letter, the owner's question. Some Medicare Advantage
+  plans copied the old price; Humana's time to dispute its own of August 2025 may end in February 2027. Add up every tube's standing payments first.
+- **What an insurer always refuses** (stop it before the claim goes out): Medicare Kentucky's visits with counseling first; Humana Medicare Advantage J7345 with modifier JZ (26 of 26 refused, 0 of 6 without it) and visits with 57 (168 of 183); Medicare
+  Indiana 88305 with no modifier (22 of 22); Medicare Advantage plans that want an authorization for G6001. One page for the owner.
+- **One reason, several rules: the remark tells them apart.** Visits refused 97 at Anthem: with M144 other diagnoses were paid 12 of 13 and the same claim 1 of 7; with N19 modifier 25 was paid 7 of 8. Procedures refused 97 at Humana Medicare Advantage: 79
+  was paid 18 of 18 alone, 0 of 2 beside M15. `what_worked` reads the remark first for that reason.
+- **The closing rules on past days**: of 4,011 services closed by a later answer 0.8% were paid again later; `surgery_package` 3 of 20, and it stays; of the owner's hidden codes 77600 and 96904 insurers later paid 83 of 392 refusals, $35,522 (the owner's decision stands).
+- **Small kinds of misses**: a second lesion refused as a copy on a claim Medicare had split while our claim file is missing; its share refused as a copy on a replacement claim; a second insurer that paid, took it back with "nothing left" and paid
+  again; a coinsurance a second insurer puts on the patient (PR-204: 31 of 70 paid later, mostly within 41 days).
+
+**What the site's own checks do not know** (left on purpose): the check of every dollar does not know that a second insurer read the first one's old answer, and it calls a rest that a second insurer left without a word the patient's share; the
+weekly check's list of unanswered claims does not know an answer that was taken back (no open case: 60 services read).
+
+**Questions the owner has not been asked yet**: the patients' shares (with 2.33), the eligibility step, the J7345 letter, the page of what insurers always refuse, and how their older decisions are kept since 2.29 (a limit nobody confirmed orders and
+warns but closes nothing within a year; a claim cancelled with nothing in its place comes back; a second insurer's takeback is settled by a payment or a person, never by ModMed's own closing). Asked and open: TriZetto's login for RemitWatch, and
+the sheet of the 80 rows closing January 5 to 15.
+
+**Lessons of 2.32.** Read new rows before giving the owner their number: 2 of 52 were false. Let GitHub run the whole suite before believing a change: two candidates failed in old tests that no neighbour run had shown, once over the words of one
+sentence. A full disk loses a run without a word (an empty out.txt): look at `df -m /` before every whole run, and let test runs delete their folders (`-o tmp_path_retention_policy=none`). ModMed's balance of 0 is no proof that
+a share is settled: its posting rule takes a second insurer's CO-45, OA-23 or PR-96 off by itself.
+
+**The code of the work** is saved with its history as a bundle on this branch (plans/progress/money-gaps/, c63f681b, and the candidate itself in ci/ref.bundle, 27d233ee). The workflow's push trigger is off again: to test the
+next candidate, put `on: push` back for `plans/progress/money-gaps/ci/ref.txt` and push a new ref. A failed part cannot be run again (GitHub refuses it here): push a new candidate.
+
+### Before (2 Jan 2027, 09:26 UTC): rules 2.31
+
+**What 2.31 changed**: `docs/OPERATIONS.md`, "A share a second insurer paid and took back", says it for staff, and the note beside `DETECT_RULES` in `remitwatch/detect.py` for a reader of the code:
+1. **A share a second insurer paid and took back**, which nobody has paid since. Its check names the claim and one sum, no service: `Detector._share_short` compares what it took, service by service, with what its
+   newest answer says it pays (`_emit_share_taken_in_part`). A check that prints a claim as paid and keeps the same money back: `_kept_beside`, only where no other payment of the claim is on file. A second lesion's share
+   taken back while the first one's stays: `_another_units_share`. An entry with the insurer's own claim number is taken from that claim of the visit (`_place_takes`, `number_of`).
+2. **ModMed closing a line by itself settles no such share** while the insurer can still be asked (`states._share_back_in_ema`, `patient_side_in_ema(back=)`): a payment does, or a person's write-off. What the patient has
+   paid of it comes off their bill (`states.share_to_bill`).
+3. **A line printed with a period of one day is of that day, in every module** (`store.own_days`, run at the start of detection and before the map of ModMed's visits is made, MAP_RULE 5): 10,269 answers of supplements in
+   three years, $338,296, that an item's state, its page and the map did not see.
+4. **The weekly check reads these shares by itself** (audit version 16, `selfcheck._cov_shares_taken`), visit by visit, without detection's ledger. A second plan that answers its refused claim again under the first
+   insurer's claim status has answered the share (`_Answers.second`).
+5. **The check of every dollar** has a part for them (`share_taken`, version 6), adds up a claim's payments (`_adding_up`), and knows a supplement by both of its printed names (`_one_company`).
+6. **The site notices an insurer's new name** (`selfcheck.check_payer_names`): over three years of files it would have named Humana's alone.
+7. **The care of a surgery's wound is work** (10140, 10180, 12020, 12021, 13160 refused inside the 10 or 90 days): the closing rule K15 (`once.inside_global`) is gone. It came from one read in December. The practice had sent all
+   six older refusals again with 78, 79 or 58, and all six were paid ($1,520). One was open and hidden (13160, $598).
+8. **CO-B7 from a payer that pays the clinician for the rest** (`stakes.paid_near`, page kind `this_service`): three other services or more paid to the same clinician within 31 days, and no remark that names an enrollment.
+   Medicare Kentucky paid 87 of 96 such refusals later, 12 by itself. The page asks it why, and names the surgery before a wound's care (`patient_days.surgery_before`).
+9. **Two waits that had no end.** `ema_checks.unanswered_claims` left a claim "unseen" while its payer had posted nothing for 30 days; a plan that seldom posts never does, so its claim is listed once it has waited 90 days
+   (`_posts_every_month`). And a payer that pays by paper check was waited for as long as its slowest checks took, 133 days for one: 90 at most now (`stakes.no835_lags`).
+10. **The check of every dollar reads ModMed's own postings of a second insurer's answer** (`_second_in_ema`): 31 false alarms fewer, none new. And a payment came on its remittance's day, however late ModMed posted it
+   (`states.paid_after`).
+
+**Where the list stands** (the same data: remittances to Dec 9, ModMed to Nov 20): the billers' list is 2,425 rows, $221,222 (2.30: 2,422 rows, $220,559): the wound closed again ($598), a pathology reading whose plan pays by
+paper check ($65) and a visit nobody answered in 150 days (no usual price). Ten rows, $343, came onto the other lists: $141.98, $26.16 and $24.50 of Humana's
+supplement and its Medicare Advantage plan, and seven shares a supplement's own check kept back ($150.65). Each was read whole against its raw rows. The weekly check's own reading and the list name the same shares.
+
+**The proof for 2.31**: a second run on its own result moved nothing on any list. February 28, 2026, a day nobody had looked at: 286 of 301 services (95.0%) and 98.4% of the money. GitHub's twenty parts passed (run 53274132723). The other days' scores stand in the block above.
+
+**Left on no list after that:**
+1. **A share a Medicaid plan refused beside another insurer's payment: read whole on 2 Jan, no rule needed.** Most such refusals (CO-24, OA-18) come after the member's managed plan had already paid. The check of every
+   dollar names six inside a deadline, all Kentucky, $101: its own price leaves nothing, or it does not know the clinician.
+2. **A second insurer that puts a coinsurance on the patient.** Measured, not built: after Medicare, reason PR-204 on a coinsurance alone was paid later 31 of 70 times, mostly by the insurer itself within 41 days; PR-27,
+   PR-96, PR-275 and any deductible practically never. None open in time today. If built: a row only after about 45 days, page kind `answer_steps.share_not_covered`.
+3. **What a second plan of the same insurer owes**: two shares never sent, $90 in all; the owner has been told both.
+4. **Patients with Medicare and Medicaid whose share nobody sent to Medicaid**: mostly the enrollment question (the owner's list). A small rule is left: the remittance says the patient has Medicaid, ModMed has no second
+   insurer, Indiana's plan takes the clinician (about 12 services a year).
+5. Where ModMed holds one visit twice, a second insurer's whole refusal after a payment only ModMed shows gets no row of its own (an invented case; the weekly check names it).
+6. **The check of every dollar does not know a deductible that only ModMed shows** (point 1 of 2.30): with the item taken away it names one of today's two, and takes the other for answered. The weekly check names both.
+7. **Four small kinds of misses from the proof below** (about $66): a second lesion refused as a copy on a claim Medicare had split, where our own claim file of that day is missing (only such a case in a year; count the
+   lines of the parts instead); a supplement that answers $0 with the whole charge under CO-45; a second lesion's share refused as a copy on a replacement claim; and a second insurer that paid, took its payment back
+   with "nothing left" and paid again (twelve in three years, none open today).
+8. **Refusals for "no coverage on the day"** are the patient's by the owner's decision of 7 Dec. Inside a year nine are open ($1,785). Over three years Anthem's commercial plan itself paid 39 of 150 such refusals (PR-200) later, mostly within a month and mostly once the claim went out
+   with another member number; after PR-27 another insurer paid 108 of 177. A question for the owner: should the first step be to check eligibility again?
+9. **A payment ModMed never posted makes no new row while the Production report on file is older than 14 days** (`ema_checks.unposted_remits`: an absence proves nothing then). Asked as of Dec 1 the rule lists 33 more; 31 of
+   them explain themselves, and two are work ($37.41 and $281.39). They come on by themselves with the next report.
+10. **A deductible a supplement does not cover beside the coinsurance it paid** makes no row while ModMed still holds it with the insurer (one, $58.43): whether it already sits with the patient is only in the full A/R.
+Numbers 1 and 3 are named by the site's own check of every dollar. Two small lines stay named there on purpose: a surgery halved because a dearer one of the day was paid on a check whose remittance never came, and the $12 add-on of a visit whose payment was taken back.
+
+**Claim files (837) still missing**: the app names them itself (Data tab): January 23, March 19, October 1 and 2, November 9, 18 and 25, 2026. The message written for the staff on 31 Dec names the October
+days and the first two November days only, and it is not known whether it went out; the owner was told of the other three on 2 Jan.
+
+**Lessons of this release.** Three readings that share one ledger share its blind spots: a check that reads the raw rows by itself found them at once, and named seven false ones first, so read every bill a new check
+names before believing it. A new check has to run on the whole data, not only on tests: this one crashed there while every test passed. Break every condition on purpose: about thirty of 120 had no test, and two of them
+were wrong. The neighbours' tests caught two faults in the new check that its own tests had not. Before calling a second insurer's share unpaid, read its rows that name no service, and what ModMed's posting of that very
+check says: 31 shares looked unpaid and were all paid. A small copy of the store made for one bill (`mini.py`) had no A/R rows, so rules that ask for that report's day never fired in it: an item read "work" there and
+"done" in the whole store; it keeps one row of each report now. The container was restarted once in the middle of the night: every background job dies, so look with `uptime` first.
+
+### Before (2 Jan 2027, 04:05 UTC): rules 2.30
+
+**What 2.30 changed**: `docs/OPERATIONS.md`, "What only EMA shows, and claims sent again", says it for staff, and the note beside `DETECT_RULES` in `remitwatch/detect.py` for a reader of the code:
+1. **A first insurer's answer that only ModMed holds and that left everything to the patient** (a deductible), with a second insurer on file that never answered, is a row: `Detector._ema_first_paid(whole=True)`,
+   `run_secondary_ema_alone`; a Medicaid plan that comes second is asked through `medicaid_second` (`_snb_ema_medicaid`).
+2. **A payment taken back and made again on a check whose remittance never came**: what the new payment left is the share (`ema_checks.PAID_ANEW_SQL`, `_snb_paid_anew`, `_snb_heard`), a second insurer's refusal
+   of it is listed (`_second_share_facts`, "alone"), one of the whole claim too (`_refused_after_first`), and what that insurer kept of its old payment for another service of the claim is no payment of this one
+   (`_kept_for_another_line`).
+3. **What a payer holds back of its own payment** (CO-253, CO-144, CO-237) is nobody's share (`ema_checks.own_cut`).
+4. **Rows that hang on ModMed's visit alone** now read the practice's own claim files (`states._with_our_number`, `claim_numbers.by_link`): modifiers, authorizations, claims sent again.
+5. **A claim sent to the first insurer again is none sent to the second** (`states._files_to_it`, `_left_the_share`).
+6. **An item made and folded in one run** gets its final state in that run (`Detector._restate_closed`): a second run on its own result moves no row.
+7. **One plan under two names** (EMA's name for Wellcare's Medicare plan and the remittances') is one payer: `ema_checks._family` translates by `codes.GROUP_TWINS`.
+8. **A learned answer time over 90 days is not the payer's** (`ema_checks.LONGEST_WAIT`): 45 days are waited for instead. Two states' Medicaid programs read 276 and 210 days, one of which takes no claim after 180.
+   The stored figure is kept beside it (`not_its_own`), and a page names a payer's own time only where it was measured (`story._usual_time`). A claim listed as rejected stays listed when its payer's time grows
+   (`Detector._due_as_listed`).
+9. **What the first insurer pays again is its own part**: a second insurer's refusal of the share was closed as "the work was answered with a payment" when Medicare took its payment back and paid the same again
+   (`settled.paid_on_work`, `states._evidence`, `states._put_right`). No real row stood so.
+10. **A claim taken back twice**: a second reversal of one claim number undoes what stood in between, never the payment of another claim number (`states._pair_reversals`).
+11. **A letter only where one can be written** (`appeals.has_letter`): rows that hang on ModMed's posting alone have no remittance to quote, so their page names the payer's portal instead.
+12. **One name for all of Humana's plans.** Since June 2026 every Humana remittance says HUMANA CARE PLAN. The name rules read that as its Medicare Advantage plan, its Medicare supplement's answers too (483 of
+   them), so what ModMed held under the supplement was no longer the same payer's. Beside filing indicator 12 or 15 the name now means what HUMANA meant (`codes.named_group`; `insurer_key.product_of` asks it too).
+   A reader that has the name alone (`normalize_payer`) still says Medicare Advantage, as most of those claims are.
+13. **A payment an insurer took back for the most part is no answer that stands** (`Detector._share_said`): what it kept can belong to another service of the claim.
+The weekly check (audit version 15) reads 1 to 3 by its own code (`selfcheck._paid_anew`, `_first_alone`, `_asked_behind`, `_left_by_ema`). It no longer calls refused what a second insurer's own answer put on the
+patient, and it no longer overlooks that insurer's refusal where the first one had refused before it paid and no usual price is on file (`_cov_denials`).
+
+**Where the list stands** (the same data: remittances to Dec 9, ModMed to Nov 20): 2,422 rows, $220,559 (2.29: 2,403 rows, $219,243). 20 rows came on ($1,965; 15 of them are radiation sessions UnitedHealthcare refused, see below) and one left ($650, filed too late). Every row that came on or went off was read by hand.
+
+**A second run on its own result moves nothing**: 19,000 items, sixteen columns each, and 16,075 claim verdicts came out the same.
+
+**The proof for 2.30**: April 30, 2026, a day nobody had looked at before it was scored: insurers later paid 581 services the files of that day could show as open; 568 (97.8%) had been on a list by then, and $77,920 of $78,360 (99.4%). 2.29 and 2.30 score the same there. All thirteen misses were read since: seven nobody could have known, one is the yardstick's own flaw, one is a rule of the owner's, four are real and small (about $66: point 7 below). Seven past days are used up now (their halves have been read): the next proof needs new days (February 28, 2026 and August 31, 2025 are untouched).
+
+**Radiation refused for lack of authorization (G6001, UnitedHealthcare Medicare Advantage)**: 15 of the new rows, $1,606. None of 260 such refusals since July 2024 was paid later, so they stand at the bottom of the
+list by their recovery rate. Nearly every claim carried the course's number. It is a question for the contract, or for the next course's request.
+
+**Lessons of this release.** When two names become one, every figure looked up by name can change: reading Wellcare's two names as one plan gave it a learned answer time of 160 days, a listed claim left without a reason, and only the run's own
+self-check ("vanished") saw it. Compare `claim_verdicts` and the run's counts as well as the list. Read every new item against its raw rows before a release, the ones on no list too: two kinds of wrong items (money listed twice, and the federal cut read as a share) passed every test and every
+self-check, and were found only that way. Draw every letter again when rows come on: fifteen pages offered a letter the app refuses. Compare the state of every item, closed ones too, before and after a change in
+`states.py` or `settled.py`: one closed row of $8.78 that moved led to a wrong pairing of reversals. Break each condition on purpose: three conditions no test saw hid real flaws. Run the whole suite, not only the files next to the change: sixteen cases of six older files failed that no neighbour run had shown. The insurer map's question 5 (which plan type a
+remittance means) is settled by `codes.payer_group_kind` since 2.29. An insurer can change the name it prints overnight: look at names by payer id and month (`renamed.py` among the private tools). And a mend needs its
+neighbours run as much as the change it mends: the first mend of the weekly check's reading of old refusals was too wide, and only the whole suite said so.
+
+### Before (1 Jan 2027, 19:30 UTC): rules 2.29, the past as the test set
 
 **The freeze of 31 Dec is lifted.** The owner, 31 Dec, 23:15 UTC: "it's not about 'stopping changing the rules' you have a massive training and test set, basically. But insurers operate on rules [...] I feel
 like just by checking everything by hand, you should have been able to build a piece of software that checks for every potential pitfall and finds everything our billers need to work." So the files on hand are
@@ -2285,7 +2476,8 @@ sites' health. Nothing waits for a big release.
 4. **The insurer map** (#683, #688, #694; the owner's second). wip/imap-integ (43dea2f) exists only in the bundle the
    owner holds (Start here, 2): its fix round needs its own independent check, then the merge of every release since,
    then units 6 to 9, which wait for the owner. Fold in #694. plans/progress/insurer-map.md on that branch has the
-   state; windows and routes stay on the payer group until the owner answers the map's open question 5.
+   state; windows and routes stay on the payer group until the owner answers the map's open question 5 (settled since rules 2.29:
+   `codes.payer_group_kind` reads the plan type from the remittance's filing indicator).
 5. **The scoreboard** (the owner's third). Rule fixes 1, 7 and 8 first (the earlier 5 Dec block's list; they move the
    lost count most), then 2 to 6, then the figures in 3 below in the order given there.
 6. **Pattern alerts.** POLICY_STALE first (the one gap that loses money with nobody seeing it), then COVERAGE_OPENED and
