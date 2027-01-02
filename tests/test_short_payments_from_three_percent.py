@@ -1486,8 +1486,11 @@ def test_the_weekly_check_never_counts_a_line_the_other_payers_paid_up(kind, cas
             _paid_line(c, 31, -paid, [("OA", "23", paid - 150)], allowed=-90, charge=-150, status="22", payer=OTHER,
                        paid_on="2026-05-10")
     got, lines = _short_gaps(kind)
-    assert lines == ([(_key(31, "99213"), gap)] if gap else []), (case, lines)
+    # (the other payer's $18 taken back is a line of its own on the service: each line's key then names its kind of money)
+    assert lines == ([(_key(31, "99213") + ("|short_payments" if case == "taken_back" else ""), gap)] if gap else []), (case, lines)
     assert got == ((1, gap) if gap else (0, 0)), (case, got)
+    other = [(x["key"], x["cents"]) for x in sc.audit_lists(kind.conn, "gap", limit=10_000) if x["category"] == "taken_back_in_window"]
+    assert other == ([(_key(31, "99213") + "|takebacks|next", 1800)] if case == "taken_back" else []), (case, other)
 
 
 def test_two_specimens_of_one_claim_at_a_price_in_doubt_are_counted_once(kind):

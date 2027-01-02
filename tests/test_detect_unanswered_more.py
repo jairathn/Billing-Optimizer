@@ -868,6 +868,34 @@ def test_NA4_a_quiet_payers_claim_is_counted_unseen_with_its_dollars(tmp_path, k
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("posted, charged, listed", [
+    ((), D(2026, 2, 4), True),                                              # it never posted a thing: this is its only claim
+    ((D(2025, 9, 15), D(2025, 12, 15), D(2026, 3, 15)), D(2026, 2, 4), True),       # ... a check every three months
+    ((D(2025, 9, 15), D(2025, 12, 15), D(2026, 3, 15)), D(2026, 3, 9), False),      # ... and this claim has waited 88 days: not yet
+    ((D(2026, 2, 20), D(2026, 3, 5)), D(2026, 2, 4), True),                 # two checks a fortnight apart make no habit
+    ((D(2025, 2, 15), D(2025, 3, 15), D(2025, 4, 15)), D(2026, 2, 4), True),        # every month, but over a year ago
+    ((D(2026, 1, 15), D(2026, 2, 15), D(2026, 3, 15)), D(2026, 2, 4), False)])      # one that posts every month and stopped: the feed, perhaps
+def test_a_payer_that_seldom_posts_is_no_reason_to_leave_its_claim_on_no_list(tmp_path, kind, monkeypatch, posted, charged, listed):
+    """EMA claim 334: a plan with a handful of patients posts nothing for months, so "nothing in the last 30 days" says nothing of its postings. Its
+    claim was never answered and would have stood on no list for ever (2 Jan 2027: $293.16, 150 days). It is listed once it has waited 90 days."""
+    s, lg = _world(tmp_path, kind, monkeypatch)
+    lk = F.link_no(334)
+    rows = [charge(lk, cpt="99213", amount=150, patient=_name(334), svc=charged - dt.timedelta(days=2), posted=charged, payer=TC, primary=TC,
+                   status="Payment Pending")]
+    for i, day in enumerate(posted):
+        rows += activity(day, 384 + i, payer=TC, lag=20)
+    load(s, lg, tmp_path, rows + activity(D(2026, 6, 5), 394) + activity(D(2026, 5, 20), 395))
+    run(s, lg)
+    f, left = chases(s).get(f"link:{lk}"), _unseen_claim(s, f"link:{lk}")
+    if listed:
+        assert f is not None and (f["signal"], f["work_state"]) == ("NO_ANSWER", "work_now") and left is None, (sorted(chases(s)), left)
+    else:
+        assert f is None and left is not None and left[2] == "payer_quiet", (f and f["state_basis"], left)
+    lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_NA4_control_the_same_claim_when_the_payer_posted_within_30_days_is_listed(tmp_path, kind, monkeypatch):
     """Control: Testcare's last posting is May 20, 16 days before Production's June 5: the claim is listed as never
     answered, and not counted unseen."""

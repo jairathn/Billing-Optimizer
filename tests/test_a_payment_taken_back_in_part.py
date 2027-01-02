@@ -110,6 +110,20 @@ def test_a_cut_of_a_single_service_is_a_takeback_item_at_what_is_short(w, reason
     assert (again["finding_id"], again["shortfall_cents"], again["work_state"], again["title"]) == (f["finding_id"], 4000, "work_now", f["title"])
 
 
+@pytest.mark.parametrize("says,cut", [("PC300A", "17110"), (f"PC300A {CLAIM}", "17110"), ("PC300B", "99214"), (CLAIM, "99214")],
+                         ids=["the smaller claim's number", "its number and the claim id", "the larger claim's number", "the claim id alone"])
+def test_the_payers_own_claim_number_says_which_claim_was_cut(w, says, cut):
+    """A day's two services went out on two claims, which the payer numbers apart: $120 paid for the visit on one, $90 for the treatment on
+    the other. A later check takes $25 back, an amount no payment has. Where it prints one claim's number, that one was cut; a claim
+    id of ours names both, and the larger payment stands for them."""
+    w.remit([paid("90.00", ctl="PC300A", code="17110", charge="180.00")], "20260415")
+    w.remit([paid(ctl="PC300B")], "20260417")
+    take(w, "25.00", claim=says)
+    w.run("r1", today=TODAY)
+    f = one(w)
+    assert (f["procedure_code"], f["shortfall_cents"], f["ev"]["left_cents"]) == (cut, 2500, {"17110": 6500, "99214": 9500}[cut]), f
+
+
 def test_the_patients_share_counts_as_paid(w):
     """The payer allowed its usual $120: $90 from it and $30 from the patient. It took back $40 of its $90."""
     w.remit([paid(share=30)], "20260415")
@@ -1427,15 +1441,21 @@ def test_a_charge_the_practice_voided_since_is_not_listed(w, tmp_path):
 
 
 @pytest.mark.parametrize("status,cas", [("2", "CAS*CO*45*216.00~"), ("1", "CAS*OA*23*216.00~")], ids=["by its claim status", "by its reason"])
-def test_a_second_payers_share_is_not_listed(w, status, cas):
-    """A supplement paid the $24 the first payer left, then took back $10 of it: its share is no price of its own. It says that it
-    pays second by its claim status, or by the reason 23 alone."""
-    w.remit([paid("120.00", share=24)], "20260415")
-    w.remit([clm(CLAIM, status, "240.00", "24.00", sv("99214", "240.00", "24.00", 1, cas, allowed="120.00"), WHO, "PG1")],
-            "20260501", **GAP)
-    take(w, "10.00", **GAP)
+def test_a_second_payers_share_is_measured_by_what_the_first_one_left(w, status, cas):
+    """A supplement paid the $24 the first payer left, then took back $10 of it: its share is no price of its own, so the $24 says that $10 is open
+    (until 2 Jan 2027 such a take was only counted). It says that it pays second by its claim status, or by the reason 23 alone. Without the
+    first payer's answer nobody knows the share."""
+    def supplement():
+        w.remit([clm(CLAIM, status, "240.00", "24.00", sv("99214", "240.00", "24.00", 1, cas, allowed="120.00"), WHO, "PG1")],
+                "20260501", **GAP)
+        take(w, "10.00", **GAP)
+    supplement()
     w.run("r1", today=TODAY)
-    assert items(w) == [] and apart(w) == {"second_payer": [1, 1000]}, (brief(items(w)), w.meta(TAKEN_IN_PART_META))
+    assert items(w) == [] and apart(w) == {"share_unknown": [1, 1000]}, (brief(items(w)), w.meta(TAKEN_IN_PART_META))
+    w.remit([paid("120.00", share=24)], "20260415")
+    w.run("r2", today=TODAY)
+    f = one(w)
+    assert (f["shortfall_cents"], f["work_state"], f["state_rule"]) == (1000, "work_now", "bill_patient") and not w.meta(TAKEN_IN_PART_META), f
 
 
 def test_a_post_operative_visit_is_not_listed(w):

@@ -143,7 +143,7 @@ NOT_BY_PHONE = frozenset({"returned", "wrong_payer", "no_coverage", "not_member"
 # the kinds surgery_days.py writes: a visit or a procedure refused as part of a surgery's payment
 AROUND = frozenset({"visit", "period", "apart"})
 # the refusals whose own reason leads though the payer had paid the service before it (kind): the step names that payment first
-REFUSED_SINCE = frozenset({"visit_auth", "course", "enrollment", "unloaded", "network"})
+REFUSED_SINCE = frozenset({"visit_auth", "course", "enrollment", "this_service", "unloaded", "network"})
 
 
 def _set(v: Any) -> set[str]:
@@ -1021,14 +1021,34 @@ def takeback_why(f: dict, fx: dict | None) -> str | None:
 
 def takeback_posted(f: dict, fx: dict | None) -> str | None:
     """The day EMA posted the takeback a TAKEBACK item is about: money going back on its own line of the service, on or after the day the payer took it,
-    for as much as it took. None where it is still to post."""
+    for as much as it took; or, for a part of a claim's money, what EMA posted from that check on any of the claim's services (fx ema.took). None
+    where it is still to post."""
     ev = S._ev(f)
     tb = ev.get("taken_back")
     if fx is None or not isinstance(tb, dict):
         return None
     took, on = int(ev.get("taken_cents") or tb.get("cents") or 0), str(tb.get("date") or "")[:10]
+    booked = fx["ema"].get("took")
+    if booked and -sum(c for _code, c in booked["by"]) >= took > 0:
+        return booked["posted"]
     gone = [p for p in fx["ema"]["pays"] if (p["cents"] or 0) < 0 and str(p.get("posted") or "")[:10] >= on]
     return max(str(p["posted"])[:10] for p in gone) if gone and -sum(p["cents"] for p in gone) >= took > 0 else None
+
+
+def takeback_closed(f: dict, fx: dict | None, posted: str | None) -> str:
+    """Why EMA's line shows nothing open though nobody paid what the payer took back: what EMA took off the service the day it posted the takeback
+    (`posted`: takeback_posted) or since. "" where the line has money open, or where that does not explain it. Whoever opens the claim in EMA sees a
+    balance of $0 there, and would let the money go as settled."""
+    tot = S._ema_line_totals(fx) if fx is not None and posted else None
+    if not tot or not tot["n"] or tot["several"] or tot["balance"] > 0:
+        return ""
+    off = [(str(z["first"])[:10], f"{z['grp']}-{z['code']}" if z.get("grp") else str(z.get("code") or "an adjustment"), (z.get("contr") or 0) + (z.get("nonc") or 0))
+           for z in fx["ema"]["reasons"] if str(z.get("first") or "")[:10] >= posted and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0]
+    ev = S._ev(f)
+    if sum(c for _d, _w, c in off) + S.SLACK_CENTS < int(ev.get("taken_cents") or (ev.get("taken_back") or {}).get("cents") or 0) or not off:
+        return ""
+    said = _listed([f"{usd(c)} as {why}" + ("" if on == posted else f" on {day(on)}") for on, why, c in sorted(off)])
+    return f", and its line shows nothing open only because EMA took off {said}: nobody paid it"
 
 
 def takeback_step(f: dict, fx: dict | None, until: str | None, post: str, today: str | None = None) -> dict | None:
@@ -1515,7 +1535,7 @@ def kind(f: dict, fx: dict | None = None) -> str | None:
     if sig in ("DENIED_PROVIDER", "DENIED_ENROLLMENT", "DENIED_AUTH") and (taken_back(f, fx) or {}).get("since"):
         return "taken_back"             # (paid since this refusal, and taken back: the refusal is not what the payer said last)
     if sig in ("DENIED_PROVIDER", "DENIED_ENROLLMENT"):
-        return ("network" if c == "242" else "unloaded" if c == UNLOADED_CARC and not r & ENROLLMENT_REMARKS else
+        return ("network" if c == "242" else "this_service" if paid_otherwise(f) else "unloaded" if c == UNLOADED_CARC and not r & ENROLLMENT_REMARKS else
                 "enrollment" if c in ENROLLMENT_CARCS or r & ENROLLMENT_REMARKS else None)
     if sig == "DENIED_AUTH":
         # (the VA's community care has a referral of its own: story._decide_step; a Medicaid plan wants one from the patient's own doctor)
@@ -1643,6 +1663,7 @@ LABELS = {
     "unnamed_drug": ("The payer has to be told which drug it was", "Drug not named"),
     "units": ("More units or days than the payer accepts", "Over the payer's most"),
     "enrollment": ("The clinician or the practice was not enrolled with the payer", "Not enrolled"),
+    "this_service": ("The payer would not pay this clinician for this service", "Refused for this service"),
     "unloaded": ("The clinician's contract rate is not on the payer's file", "Contract rate not loaded"),
     "routine": ("A problem visit taken as a routine exam", "Taken as routine"),
     "injury": ("The payer says work or accident insurance pays", "Work or accident insurance"),
@@ -1775,7 +1796,13 @@ def _policy_rule(f: dict, fx: dict | None = None) -> str | None:
 
 def letter_reason(f: dict) -> str | None:
     """The ground of a dispute's letter for a refusal under a coverage policy: the policy's own criteria, never "a covered
-    benefit under the member's plan" with an invitation to bill the patient. None for every other refusal."""
+    benefit under the member's plan" with an invitation to bill the patient; and for one over a clinician the plan pays for other services, those
+    payments, never an enrollment date left to fill in. None for every other refusal."""
+    if kind(f) == "this_service":
+        got = paid_otherwise(f)
+        return (f"The plan paid the same clinician {paid_otherwise_words(f).replace('that day', 'this date')} (dates of service {day(got['first'])} to "
+                f"{day(got['last'])}), so the clinician was enrolled with it and eligible to be paid. We request that the service be processed on the same terms, or "
+                "the specific rule that excludes it.")
     pol = coverage_policy(f) if kind(f) == "policy" else []
     if not pol:
         return None
@@ -3400,6 +3427,45 @@ def _enrollment(f: dict, fx: dict | None, t: str) -> dict:
             "needs": ["the enrollment letter with its start date"], "who": "Credentialing coordinator, then the biller", "until": until, "packet": False}
 
 
+def paid_otherwise(f: dict) -> dict:
+    """What the payer paid the same clinician for around the day of a CO-B7 that names no enrollment (stakes.paid_near), or {}."""
+    from . import stakes
+    got = S._ev(f).get(stakes.PAID_NEAR)
+    return got if isinstance(got, dict) and got.get("n") else {}
+
+
+def paid_otherwise_words(f: dict) -> str:
+    """'for 12 other services within a month of that day'."""
+    return f"for {paid_otherwise(f)['n']:,} other services within a month of that day"
+
+
+def _this_service(f: dict, fx: dict | None, t: str) -> dict:
+    """The payer says the clinician could not be paid for this service on this day (CO-B7), and paid the same clinician for others around it: nothing
+    of the enrollment is missing. The payer is asked why, and to work the service again. A wound's care names the surgery it came after: the two notes
+    decide whether the line needs 78, 58 or 79 as well, or whether it is let go."""
+    payer, code, svc, dis, got = _payer(f), _code(f), day(f.get("service_date")), dispute_day(f, fx, t), paid_otherwise(f)
+    cor = correction(f, fx, t) if _medicare(f) else {"way": "dispute", "until": dis, "steps": []}
+    ask = ((f"for a reopening, by {day(cor['until'])}" if cor["way"] == "reopening" else "to process it again")
+           + (f", by {day(dis)}" if cor["way"] != "reopening" and dis else ""))
+    after, notes, compare = got.get("after") or {}, [f"the note of {code} of {svc}"], []
+    if after.get("code"):
+        from . import patient_days
+        days = patient_days.days_between(after["date"], f.get("service_date"))
+        notes.append(f"the note of the {after['code']} of {day(after['date'])}")
+        compare = [f"Before you ask: {code} came {days} day{'s' if days != 1 else ''} after the {after['code']} of {day(after['date'])}"
+                   + (f", on claim {after['claim']}" if after.get("claim") else "")
+                   + f". That surgery's payment covers the care around it for {after['global_days']} days, so compare the two notes and ask for the modifier "
+                   "they support in the same request: 78 if the patient went back to the operating or procedure room for a complication, 58 if it was planned "
+                   "at that surgery or went further than it, 79 if it had nothing to do with it. None fits: let it go."]
+    return {"do": f"Ask {payer} why it refused {code}, and {ask}: it says {clinician_words(f, fx)} could not be paid for it on {svc} {_named(f, fx)}, but it paid "
+                  f"the same clinician {paid_otherwise_words(f)}. So the enrollment is in order: the refusal is about this service alone.",
+            "line": f"Ask the payer why it refused {code}, and to work it again: it paid the same clinician for other services in those weeks.",
+            "steps": compare + list(cor["steps"])
+            + [f"It names something missing from the clinician's record for {code}: have credentialing put it right, then ask again."]
+            + ([f"It will not pay: {dispute_words(f)} with the note by {day(dis)}."] if dis else []),
+            "needs": notes, "who": "Biller", "until": cor["until"], "packet": False}
+
+
 def _unloaded(f: dict, fx: dict | None, t: str) -> dict:
     """CO-147: the price agreed with this clinician has ended or is not on the payer's file. The clinician is enrolled: the payer
     has to load the rate and price the claim again (the read of 24 Dec 2026, 7 rows told to fix the enrollment instead)."""
@@ -3573,7 +3639,7 @@ def _visit_folded(f: dict, fx: dict | None, t: str) -> dict:
             "needs": [f"the visit note of {svc}"], "who": "Coder, then the biller", "until": cor["until"], "packet": False}
 
 
-_STEPS = {"injury": _injury, "under_review": _under_review, "visit_auth": _visit_auth, "course": _course, "repeat": _repeat, "enrollment": _enrollment, "unloaded": _unloaded, "routine": _routine,
+_STEPS = {"injury": _injury, "under_review": _under_review, "visit_auth": _visit_auth, "course": _course, "repeat": _repeat, "enrollment": _enrollment, "this_service": _this_service, "unloaded": _unloaded, "routine": _routine,
           "whole_back": _whole_back, "main": _main, "cancelled": _cancelled,
           "foot_care": _foot_care, "visit_folded": _visit_folded, "late": _late, "unpriced": _unpriced, "counted": _counted_elsewhere,
           "level": _level, "visit_level": _visit_level, "level_of_care": _level_of_care, "unnamed_drug": _unnamed_drug, "network": _network,

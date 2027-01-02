@@ -135,6 +135,12 @@ def _taken_besides(ev: dict) -> str:
     return f" (before a further {money(more)} withheld from the same payment in another recoupment)" if more > 0 else ""
 
 
+def _share_first(ev: dict) -> tuple[str, str]:
+    """The payer that left the share a second payer took its payment back from, as a letter names it, and the day of its remittance."""
+    from . import states as S
+    return S.group_words(ev.get("first_payer"), "the first insurer"), ev.get("first_paid_on") or "[date]"
+
+
 def _evidence_block(d: dict) -> str:
     f = d["finding"]
     remit = d.get("remit") or {}
@@ -170,8 +176,9 @@ def _evidence_block(d: dict) -> str:
     if own_payments(ev):
         out.append(f"  Expected amount basis: {usual_words(ev)}" + (", at half as a later procedure of the day" if "counted at half" in str(ev["basis"]) else ""))
     if ev.get("taken_part"):
-        # a payment taken back in part: what the line allowed says nothing of what it has left
-        out.append(f"  Usual allowed: {money(ev.get('usual_cents'))}   Left after {money(ev.get('taken_cents'))} was taken back on {ev.get('taken_on')}: "
+        # a payment taken back in part: what the line allowed says nothing of what it has left (a second payer's is measured by the share it was for)
+        whole = f"Share {_share_first(ev)[0]} left: {money(ev.get('share_cents'))}" if ev.get("second_payer") else f"Usual allowed: {money(ev.get('usual_cents'))}"
+        out.append(f"  {whole}   Left after {money(ev.get('taken_cents'))} was taken back on {ev.get('taken_on')}: "
                    f"{money(ev.get('left_cents'))}{_taken_besides(ev)}   Shortfall: {money(f.get('shortfall_cents'))}")
     elif f.get("expected_cents"):
         out.append(f"  Expected allowed: {money(f['expected_cents'])}   Actual allowed: {money(f.get('allowed_cents'))}   Shortfall: {money(f.get('shortfall_cents'))}"
@@ -1248,15 +1255,22 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         # a part of the payment taken back: the rest is still paid, so the letter names what was paid, what was withheld and what
         # that leaves of the plan's usual amount, and asks for what is missing alone (less than was withheld, at times)
         taken, asked, ref = money(ev0.get("taken_cents")), money(f.get("shortfall_cents")), ev0.get("reference") or "[reference]"
+        if share := ev0.get("second_payer"):
+            first, left_on = _share_first(ev0)
+            put = int(ev0.get("patient_share_cents") or 0)
+            attachments.append(f"The remittance of {first} of {left_on}")
+            left = (f"That leaves {money(ev0.get('left_cents'))} of the {money(ev0.get('share_cents'))} that {first} left for this service on its remittance of "
+                    f"{left_on}{_taken_besides(ev0)}{f'. The plan put {money(put)} of it on the patient' if put else ''}, so {asked} is missing.")
+        else:
+            left = (f"That leaves {money(ev0.get('left_cents'))} allowed for the service{_taken_besides(ev0)}. The plan's usual allowed amount for this code and "
+                    f"provider type is {money(ev0.get('usual_cents'))}, {usual_words(ev0)}, so {asked} is missing.")
         subject = f"Dispute of a partial overpayment recoupment of {taken} (remittance reference {ref})"
         body = "\n".join([
-            f"The plan paid {money(ev0.get('paid_cents'))} for {'CPT ' + code if code else 'the service'} on the date of service above "
+            f"The plan paid {money(ev0.get('paid_cents'))}{' as second payer' if share else ''} for {'CPT ' + code if code else 'the service'} on the date of service above "
             f"({((ev0.get('taken_back') or {}).get('paid') or {}).get('date') or '[date]'}). On its remittance of {ev0.get('taken_on')} it withheld {taken} of that "
             f"payment as recovery of an alleged overpayment (provider-level adjustment {ev0.get('reason_code') or 'WO'}, reference {ref}).",
             "",
-            f"That leaves {money(ev0.get('left_cents'))} allowed for the service{_taken_besides(ev0)}. The plan's usual allowed amount for this code and provider type is "
-            f"{money(ev0.get('usual_cents'))}, {usual_words(ev0)}, so {asked} is missing."
-            + (" The reference names the claim and not the service: please tell us which service was reduced." if ev0.get("claim_services") else ""),
+            left + (" The reference names the claim and not the service: please tell us which service was reduced." if ev0.get("claim_services") else ""),
             "",
             "We have no record of a written notice that identifies the covered person, the date of service, the claim reference and the basis for the "
             "overpayment determination, or we dispute the determination for the reason stated here: [state reason, or state that no notice was received].",

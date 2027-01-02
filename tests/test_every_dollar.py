@@ -818,6 +818,74 @@ def test_a_second_insurer_that_answered_is_no_gap(store, answered):
     assert a["gap"] == [], gap(a)
 
 
+@pytest.mark.parametrize("grp, code, who, answered", [("OA", "274", "Testgap Supplement", True), ("CO", "45", "Testgap Supplement", True),
+                                                      ("PR", "1", "Testgap Supplement", False), ("OA", "274", F.PAYERS["bcbs"], False),
+                                                      ("OA", "274", "Another Supplement", False)],
+                         ids=["its own refusal", "its own price", "the patient's share", "the first insurer's", "another insurer's"])
+def test_what_ema_took_off_under_the_second_insurers_name_is_its_answer(store, grp, code, who, answered):
+    """The second insurer paid another line of the visit and $0 of this one. EMA has no payment row here, only what it took off for that insurer."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, ins_paid=8000, balance=0, second="Testgap Supplement")
+    store.conn.execute("INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, payer, noncontractual, rows, first_posted, last_posted) "
+                       "VALUES (?, '2026-01-05', '99213', ?, ?, ?, 3000, 1, '2026-03-01', '2026-03-01')", (F.link_no(1), grp, code, who))
+    store.conn.commit()
+    assert gap(look(store)) == ([] if answered else [("share_unasked", "never asked", 3000)])
+
+
+def test_what_the_first_insurer_took_off_is_no_answer_of_a_second_plan_of_the_same_name(store):
+    """EMA names one insurer twice, as first and as second: its own write-down says nothing of the second plan."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, ins_paid=8000, balance=3000, second=PAYER)
+    store.conn.execute("UPDATE ema_lines SET primary_payer = ?, secondary_payer = ?", (PAYER, PAYER))
+    store.conn.execute("INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, payer, contractual, rows, first_posted, last_posted) "
+                       "VALUES (?, '2026-01-05', '99213', 'CO', '45', ?, 9000, 1, '2026-03-01', '2026-03-01')", (F.link_no(1), PAYER))
+    store.conn.commit()
+    assert gap(look(store)) == [("share_unasked", "never asked", 3000)]
+
+
+@pytest.mark.parametrize("case", ["its check", "a check on file", "a check that paid nothing", "the first insurer's check", "another visit's line"])
+def test_a_check_that_paid_the_visits_other_line_answered_this_one(store, case):
+    """EMA posted $0.00 for the visit under the check by which the supplement paid the lesion. EMA spells its name another way on the charge."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, ins_paid=8000, balance=3000, second="Testgap Supplement")
+    who = "Testgap Supplement" if case != "the first insurer's check" else "Blue Cross Blue Shield"
+    row = lambda svc, cpt, check, name, role, cents, on_file: store.conn.execute(      # noqa: E731
+        "INSERT INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, payer_group, role, ins_paid, in_835) VALUES (?,?,?,?, '2026-03-01', ?, ?, ?, ?, ?)",
+        (F.link_no(1), svc, cpt, check, name + " of Ohio", name, role, cents, on_file))
+    row("2026-01-05", "99213", F.check_no(70), "Blue Cross Blue Shield", "primary", 8000, 1)
+    row("2026-01-05", "99213", F.check_no(71), who, "other", 0, int(case == "a check on file"))
+    row("2026-01-06" if case == "another visit's line" else "2026-01-05", "11402", F.check_no(71), who, "other", 0 if case == "a check that paid nothing" else 2500,
+        int(case == "a check on file"))
+    store.conn.commit()
+    assert gap(look(store)) == ([] if case == "its check" else [("share_unasked", "never asked", 3000)])
+
+
+@pytest.mark.parametrize("balance, named", [(0, []), (1000, [("share_unasked", "never asked", 1000)])])
+def test_a_line_ema_closed_with_a_payment_no_remittance_shows_asks_nobody_for_the_rest(store, balance, named):
+    """EMA shows $20.00 of the $30.00 share paid by a check no remittance here carries. Where it closed the line with that payment, the rest was the
+    payer's own price; where it still holds $10.00 open, the second insurer on file was never asked for it."""
+    remit(store, claim(C1, ln(paid=8000, adj=[("CO", "45", 9000), ("PR", "1", 3000)])))
+    ema(store, 1, ins_paid=10000, balance=balance, second="Testgap Supplement")
+    assert gap(look(store)) == named
+
+
+@pytest.mark.parametrize("case", ["both plans paid", "sent the day the first one answered", "the same claim again", "nothing was sent to the second plan",
+                                  "sent the day the last one came", "it refused"])
+def test_a_second_plan_that_answers_as_a_first_one_does_has_answered(store, case):
+    """Two plans of one insurer: the first paid $11.00 and left $40.00, the second paid $40.80 as if it came first and put $10.20 on the patient. Nobody
+    owes those $10.20: the two paid more than the price."""
+    remit(store, claim(C1, ln(paid=1100, adj=[("CO", "45", 14900), ("PR", "3", 4000)])), on="2026-02-01")
+    if case != "nothing was sent to the second plan":
+        send(store, F.claim_id(1, sub=2), ("99213", 20000), on={"sent the day the last one came": "2026-03-01", "sent the day the first one answered": "2026-02-01"}.get(
+            case, "2026-02-10"), resp="S", payer=PAYER)
+    second = ln(adj=[("CO", "197", 20000)]) if case == "it refused" else ln(paid=4080, adj=[("CO", "45", 14900), ("PR", "2", 1020)])
+    remit(store, claim(C1 if case == "the same claim again" else F.claim_id(1, sub=2), second), on="2026-03-01")
+    ema(store, 1, ins_paid=1100 if case == "it refused" else 5180, balance=0, second=PAYER)
+    files_until(store, TODAY)
+    got = gap(look(store))
+    assert (not got) == (case in ("both plans paid", "sent the day the first one answered")) and all(g[0] == "share_unasked" for g in got), got
+
+
 @pytest.mark.parametrize("how, reason", [("837", "claim sent, no answer"), ("19", "sent on by the first insurer, no answer"),
                                          ("", "never asked")])
 def test_a_second_insurer_asked_and_silent_is_a_gap_once_its_answer_is_due(store, how, reason):

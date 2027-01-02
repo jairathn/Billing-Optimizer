@@ -1300,7 +1300,9 @@ def test_a_share_taken_back_is_no_share_beside_a_part_paid_denial_for_the_audit(
     c = kind.conn
     got = sorted((i["signal"], i["shortfall_cents"]) for i in items(c, "ZZ00T0141") if i["work_state"] == "work_now")
     assert got == [("DENIED_MISSING_INFO", 4000), ("TAKEBACK", 1000)], got
-    assert audit_line(c, SUPP_KEY) == [("listed", 4000)]
+    # two insurers' money on one service: a line each (2 Jan 2027: the check names a share taken back too, _cov_shares_taken)
+    assert audit_line(c, SUPP_KEY + "|denials") == [("listed", 4000)]
+    assert audit_line(c, SUPP_KEY + "|takebacks|next", "taken_back_in_window") == [("listed", 1000)]
 
 
 @REVERSES

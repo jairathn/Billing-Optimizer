@@ -954,6 +954,56 @@ def after_rules(det: Any) -> int:
     return n
 
 
+PAID_NEAR = "clinician_paid"            # evidence: what the payer paid the same clinician for around the day of a CO-B7
+PAID_NEAR_DAYS, PAID_NEAR_MIN = 31, 3
+# a wound drained, or closed again: by its nature the care of an earlier surgery
+WOUND_CARE = frozenset({"10140", "10180", "12020", "12021", "13160"})
+
+
+def paid_near(det: Any) -> int:
+    """CO-B7 with no remark about an enrollment: the clinician was not eligible to be paid for this service on this day. Where the payer paid the same
+    clinician for three other services or more within a month of it, no enrollment is missing: the refusal is about this service, and its page asks the
+    payer why (answer_steps, 'this_service') instead of sending credentialing after a record that is in order. Medicare paid 87 of 96 such refusals
+    later, 12 of them by itself (2 Jan 2027).
+    Evidence 'clinician_paid': {'n': the other services whose payment stands, 'same': those of this code, 'first', 'last': their days, 'after': the
+    surgery a wound's care came after, where one's follow-up period covers the day (patient_days.surgery_before)}. Run once, after every rule emitted."""
+    from . import patient_days
+    from .activity import identify_people
+    from .answer_steps import ENROLLMENT_REMARKS
+    want: dict[tuple, list] = defaultdict(list)
+    for f in det.findings.values():
+        if f.get("signal") in ("DENIED_PROVIDER", "CLAIM_DENIED_UNPAID") and str(f.get("carc") or "").upper() == "B7" \
+                and not _rarcs(f.get("rarc")) & ENROLLMENT_REMARKS and f.get("rendering_provider_npi") and f.get("service_date") \
+                and not {"second_share", "asked_share"} & set(_ev(f)):
+            want[(f["rendering_provider_npi"], f.get("payer_group"))].append(f)
+    if not want:
+        return 0
+    people = identify_people(det.conn)[0]           # (a number that stands for the practice says nothing of the clinician)
+    want = {k: fs for k, fs in want.items() if k[0] in people}
+    paid: dict[tuple, list] = defaultdict(list)
+    for l in det.lines:
+        k = (l.get("rendering_provider_npi"), l.get("payer_group"))
+        if k in want and l.get("service_date") and (l.get("paid_cents") or 0) > 0 and det.standing.get(l["line_key"]):
+            paid[k].append((str(l["service_date"])[:10], l.get("procedure_code"), _bill(l.get("patient_control_number"))))
+    n = 0
+    for k, fs in want.items():
+        for f in fs:
+            near = {x for x in paid[k] if abs(patient_days.days_between(x[0], f["service_date"]) or 0) <= PAID_NEAR_DAYS}
+            if len(near) < PAID_NEAR_MIN:
+                continue
+            days = sorted(x[0] for x in near)
+            got = {"n": len(near), "same": sum(1 for x in near if x[1] == f.get("procedure_code")), "first": days[0], "last": days[-1]}
+            # (by its claim's lines: an index of every line would be built again and kept, near 400,000 of them)
+            line = next((x for x in det.lines_by_claim.get(f.get("claim_key"), ()) if x["line_key"] == f.get("line_key")), None)
+            after = patient_days.surgery_before(det, line) if line and f.get("procedure_code") in WOUND_CARE else None
+            f["evidence"] = json.dumps(dict(_ev(f), **{PAID_NEAR: dict(got, **({"after": after} if after else {}))}), default=str)
+            if f["signal"] == "DENIED_PROVIDER":
+                f["title"] = f"{f.get('procedure_code')} denied: the payer says the clinician could not be paid for it that day (B7)"
+            n += 1
+    det.ema_counts["refused_over_one_service"] += n
+    return n
+
+
 WHOLE_CLAIM_SIGNALS = ("CLAIM_DENIED_UNPAID", ENROLLMENT_SIGNAL)
 
 
@@ -1089,7 +1139,9 @@ def _no835_lags(det: Any) -> dict[str, int]:
 def no835_lags(c: sqlite3.Connection) -> dict[str, int]:
     """{payer group: how many days after the visit its payments are posted in EMA (95th percentile)}, for the payers whose payments reach
     EMA with no 835 (on NO835_MIN_LINES lines or more, and NO835_SHARE of the lines they paid): what answer_wait waits for, and the
-    weekly self-audit with it (selfcheck._cov_unanswered)."""
+    weekly self-audit with it (selfcheck._cov_unanswered). Never longer than LONGEST_WAIT: a claim that never arrived has to be found while
+    it can still be sent again."""
+    from .ema_checks import LONGEST_WAIT
     out: dict[str, int] = {}
     if not _table(c, "ema_lines") or not {"ins_paid_no835", "first_ins_paid", "svc", "payer_group"} <= _cols(c, "ema_lines"):
         return out
@@ -1106,7 +1158,7 @@ def no835_lags(c: sqlite3.Connection) -> dict[str, int]:
         # their answer time; its few paper checks are no reason to hold back the rest)
         if len(xs) >= NO835_MIN_LINES and len(xs) >= NO835_SHARE * max(paid.get(grp, 0), 1):
             xs.sort()
-            out[grp] = xs[min(len(xs) - 1, int(round(0.95 * (len(xs) - 1))))]
+            out[grp] = min(xs[min(len(xs) - 1, int(round(0.95 * (len(xs) - 1))))], LONGEST_WAIT)
     return out
 
 

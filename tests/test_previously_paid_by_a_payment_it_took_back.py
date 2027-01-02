@@ -99,11 +99,12 @@ def test_with_no_payment_on_file_at_all_the_page_still_says_to_look_it_up(w):
 
 
 @pytest.mark.parametrize("carc", ["18", "B13"])
-@pytest.mark.parametrize("took,stands", [(0, True), (2, True), (5, False)], ids=["nothing taken back", "a little of it", "all of it"])
-def test_a_second_insurers_answer_stands_while_most_of_its_payment_does(w, took, stands, carc):
+@pytest.mark.parametrize("took, asked", [(0, []), (2, [("TAKEBACK", None, 200)]), (5, [("DENIED_DUPLICATE_UNPAID", "its own", 1800)])],
+                         ids=["nothing taken back", "a little of it", "all of it"])
+def test_a_second_insurers_answer_stands_while_most_of_its_payment_does(w, took, asked, carc):
     """Medicare left $18.00 on each of two lesions. The supplement paid $5.00 of each, by its own price, and refuses both as copies when the claim comes
-    again. Of a payment it took a little back from, the answer stands, and the copy's refusal asks for nothing. With all of one payment taken back,
-    nothing is left of that lesion's answer, and its share is asked for."""
+    again. Of a payment it took a little back from, the answer stands: the copy's refusal asks for nothing, only the $2.00 it took is a row of its own
+    (rules 2.31). With all of one payment taken back, nothing is left of that lesion's answer, and its share is asked for."""
     lesion = (S, "17000", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000})
     medicare(w, "2026-03-20", [lesion, lesion], k=1)
     second_835(w, 1, "2026-04-05", [(S, "17000", 18, 5, [("CO", "45", 13)])] * 2, payer=SUP)
@@ -116,4 +117,4 @@ def test_a_second_insurers_answer_stands_while_most_of_its_payment_does(w, took,
     second_835(w, 3, "2026-06-01", [(S, "17000", 18, 0, [("OA", carc, 18)])] * 2, payer=SUP)
     w.run(TODAY)
     got = [(f["signal"], f["carc"], f["work_state"], f["shortfall_cents"]) for f in w.items()]
-    assert got == ([] if stands else [("DENIED_DUPLICATE_UNPAID", carc, "work_now", 1800)]), got
+    assert got == [(signal, why and carc, "work_now", cents) for signal, why, cents in asked], got

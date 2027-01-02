@@ -325,6 +325,15 @@ def test_the_payers_own_remittance_of_its_answer_is_never_a_payment_after_it():
     assert [p["check"] for p in states.paid_after(fx, "2026-03-28")] == [F.check_no(2)]
 
 
+@pytest.mark.parametrize("came, cents, since", [("2026-03-20", 7200, False), ("2026-03-28", 7200, False), ("2026-03-29", 7200, True), ("2026-03-20", -7200, True),
+                                                (None, 7200, True)], ids=["before", "the same day", "after", "a takeback", "no remittance on file"])
+def test_a_payment_came_the_day_its_remittance_says(came, cents, since):
+    """EMA posted the first payer's payment in April, weeks after its remittance. The next payer had refused the share on Mar 28."""
+    fx = {"item": {"line_key": "L1", "claim_key": "C1", "transaction_key": "TX1"}, "r835": {"rows": []},
+          "ema": {"pays": [{"check": F.check_no(4), "posted": "2026-04-25", "cents": cents, "trace_key": "TX9", "trace_date": came}]}}
+    assert bool(states.paid_after(fx, "2026-03-28")) is since
+
+
 def test_insurance_money_that_leaves_the_balance_open_settles_nothing(store, ledger, tmp_path):
     """The control: the second plan paid $40.00 and $110.00 is still open on EMA's line, on Blue Cross's claim on the
     newest A/R: the money is still on the insurance side, so it stays the work."""

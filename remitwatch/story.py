@@ -4159,9 +4159,14 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             # what the payer's own remittance says leads, else why is the first thing to find out; and a biller is never asked to post what EMA
             # already shows (the hand read of 29 Dec 2026)
             posted, where = answer_steps.takeback_posted(f, fx), f"as a takeback on {_claim_it_was_for(f)}, so EMA's balance is right."
-            post = _post_the_takeback(f, posted)
+            post = _post_the_takeback(f, fx, posted)
             said = None if part or two else answer_steps.takeback_step(f, fx, deadline, post, t)
-            if said:
+            if S.kept_on_its_check(f) and not two:
+                action, steps = _kept_on_its_check_step(f, fx, int(f.get("shortfall_cents") or 0))
+                if deadline:
+                    steps.insert(2, f"{grp} says it was right to keep it: if it was not, dispute it by {day(deadline)}, and press Mark sent.")
+                posted = True           # (nothing to post: the payment itself is what EMA has to take off)
+            elif said:
                 action, who = said["do"], said["who"]
                 steps += said["steps"]
             elif part:
@@ -4177,7 +4182,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             if two.get("dispute_last") and t > two["dispute_last"]:
                 deadline, basis = two["claim"], two["basis"]        # the one request left, dated by its own limit
         if part:
-            steps += _taken_part_sums(f, part)
+            steps += _taken_part_sums(f, part, fx)
             expected, expected_basis = int(f.get("shortfall_cents") or 0), ("what the payer usually allows for the service less what the "
                                                                             "takeback left of it")
         claim = (S._ev(f).get("claim_until") or {}) if sig == "TAKEBACK" and not two else {}
@@ -4608,6 +4613,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             break
         if (p["cents"] or 0) <= 0:
             continue            # the payer gave money back: no takeback to post
+        if S.kept_on_its_check(f) and str(p["date"] or "")[:10] == str(S._ev(f)["taken_back"].get("date"))[:10]:
+            continue            # (the payment that check says it made never came: the steps say what to do with it in EMA)
+        # (the takeback's own steps said so without its day and amount: said once)
+        steps = [x for x in steps if not x.startswith("Either way post the takeback in EMA on ")]
         steps.append(f"{_kept_by(p)} took back {usd(abs(p['cents']))} on {day(p['date'])} (provider-level adjustment {p['reason']} naming this "
                      + ("claim). EMA had posted it under that check, and the posting was taken off again: post it again, so that EMA's balance is right."
                         if p.get("off") else
@@ -5966,37 +5975,58 @@ def _reversed_share_step(f: dict, st: dict, tot: dict, rs: dict):
     return action, steps, "Patient accounts", owed, extra
 
 
-def _taken_part_sums(f: dict, ev: dict) -> list[str]:
+def _booked_by_service(fx: dict | None) -> str:
+    """How EMA posted the check that took a part of a claim's money back, service by service, as a sentence; nothing where it is not posted, or
+    on one service alone. The remittance names the claim and one amount, so this is the only record of the services (2 Jan 2027: a
+    supplement had taken two surgery shares back and paid the visit's deductible in the same amount)."""
+    by = ((fx or {}).get("ema") or {}).get("took") or {}
+    off = [f"{usd(-c)} off {code}" for code, c in by.get("by") or () if c < 0]
+    on = [f"{usd(c)} on {code}" for code, c in by.get("by") or () if c > 0]
+    if len(off) + len(on) < 2:
+        return ""
+    return f" EMA posted it on {day(by['posted'])} as " + (f"{answer_steps._listed(off)}" if off else "") + (f"{', and ' if off else ''}{answer_steps._listed(on)}" if on else "") + "."
+
+
+def _taken_part_sums(f: dict, ev: dict, fx: dict | None = None) -> list[str]:
     """The sums of a payment taken back in part (evidence taken_part: detect._emit_taken_in_part), so a person can check the amount
     by hand: what is left, what the payer usually allows and on what basis, and each dollar between the two that the item does not
-    ask for, with where it is. With several paid services on the claim, how to find the one the payer meant."""
+    ask for, with where it is. With several paid services on the claim, how to find the one the payer meant. A second payer's is measured by
+    the share the first payer leaves (detect._share_short)."""
     n = lambda k: int(ev.get(k) or 0)      # noqa: E731
     paid_on, took_on = day(((ev.get("taken_back") or {}).get("paid") or {}).get("date")), day(ev.get("taken_on"))
     first = "its claim paid" if ev.get("repeats_payment") else "allowed"
-    out = [f"What is left: {usd(n('allowed_cents'))} {first} on {paid_on}"
+    share = bool(ev.get("second_payer"))
+    out = [f"What is open: {S.group_words(ev.get('first_payer'), 'the first payer')} left {usd(n('share_cents'))} to the patient, and "
+           f"{usd(n('left_cents'))} of that is paid." if share else
+           f"What is left: {usd(n('allowed_cents'))} {first} on {paid_on}"
            + (" (its line lists the payer's earlier payment again)" if ev.get("repeats_payment") else "")
            + f", less the {usd(n('taken_cents'))} taken on {took_on}"
            + (f", and {usd(n('other_left_cents'))} left of its other payment of the service" if n("other_left_cents") else "")
            + f": {usd(n('left_cents'))}. It usually allows {usd(n('usual_cents'))} ({_short(ev.get('basis') or '', 160)})."]
+    if share and n("patient_share_cents"):
+        out.append(f"{usd(n('patient_share_cents'))} of it is the patient's by its own answer, so this item does not ask for that.")
     if n("short_before_cents"):
         out.append(f"{usd(n('short_before_cents'))} of the difference was missing before the takeback, so this item does not ask for it.")
     if n("over_elsewhere_cents"):
         out.append(f"{usd(n('over_elsewhere_cents'))} of the difference is not asked for: another service of the claim was paid that much above "
-                   "its usual amount, or paid twice, and the takeback may have put that right.")
+                   f"{'the share the first payer left of it' if share else 'its usual amount'}, or paid twice, and the takeback may have put that right.")
     if n("asked_elsewhere_cents"):
         out.append(f"{usd(n('asked_elsewhere_cents'))} of the difference is on the item of its other payment of the service.")
     if n("on_a_listing_cents"):
         out.append(f"The payer took {usd(n('on_a_listing_cents'))} more of this payment in a larger takeback, which is an item of its own. "
                    "That money is not in these sums.")
-    if n("claim_services") > 1:
+    if n("claim_services") > 1 and not (ev.get("taken_back") or {}).get("claim"):       # (_kept_on_its_check_step says it of the whole claim)
+        kept = S.kept_on_its_check(f)
+        booked = "" if kept else _booked_by_service(fx)         # (that check's postings are the payment's, no takeback's)
         out.append(f"The remittance names the claim, not the service, and the claim has {n('claim_services')} paid services. The amount is counted "
-                   "on this service's payment: read in the letter which service the payer cut.")
+                   "on this service's payment" + (f".{booked}" if booked else ": ask which service it means." if kept else ": read in the letter which service the payer cut."))
     return out
 
 
-def _post_the_takeback(f: dict, posted: str | None) -> str:
-    """Whether a takeback is still to post in EMA, in a sentence of its own (`posted`: answer_steps.takeback_posted)."""
-    return (f"EMA already shows the takeback (posted {day(posted)})." if posted else
+def _post_the_takeback(f: dict, fx: dict | None, posted: str | None) -> str:
+    """Whether a takeback is still to post in EMA, in a sentence of its own (`posted`: answer_steps.takeback_posted), and what closed EMA's line
+    where it shows nothing open though nobody paid (answer_steps.takeback_closed)."""
+    return (f"EMA already shows the takeback (posted {day(posted)}){answer_steps.takeback_closed(f, fx, posted)}." if posted else
             f"Either way post the takeback in EMA on {_claim_it_was_for(f)}, so EMA's balance is right.")
 
 
@@ -6033,34 +6063,110 @@ def _claim_it_was_for(f: dict) -> str:
     return f"the claim it was for (the remittance of {day(f.get('payment_date'))} gives a number for that claim beside the amount)"
 
 
+def _other_units_step(f: dict, owed: int) -> tuple[str, list[str]] | None:
+    """The step of a second payer's share of one unit of a service (a lesion) that it took back, or kept on the check that says it paid, while its payment for
+    another unit of that day stands (evidence 'other_unit'): (the action, its steps). It counts the two as one; the first payer paid both, each with a share. None
+    for any other takeback."""
+    tb = S._ev(f).get("taken_back") or {}
+    other, code = tb.get("other_unit"), f.get("procedure_code")
+    if not other:
+        return None
+    grp, when = S.payer_words(f, "the second payer"), day(tb.get("date"))
+    whole = tb.get("claim") or {}
+    what = (f"its remittance of {when} says it paid {usd(owed)} for it, but it kept the money back on the same check" if S.kept_on_its_check(f) else
+            f"it paid {usd(owed)} for it and took the money back on {when}")
+    steps = [f"The first payer paid more than one {code} that day, and each left the patient a share. {S.whose(grp)} payment of {day(other['date'])} "
+             f"({usd(other['cents'])}) is for another one. It seems to have read this one as a copy of it."]
+    if whole:
+        steps.append(f"That check shows {usd(whole['paid'])} for the whole claim and takes {usd(whole['kept'])} of it back: {grp} counts that as paid before.")
+    return (f"Ask {grp} to pay the other {code} of this visit: {what}.",
+            [*steps, f"Send {grp} the first payer's remittances for both, ask it to process this {code} as a service of its own, and press Mark sent."])
+
+
+def _kept_on_its_check_step(f: dict, fx: dict | None, owed: int) -> tuple[str, list[str]]:
+    """The step of a payment that its own check kept back (states.kept_on_its_check): (the action, its steps: why an insurer does that and what to
+    ask, what to do where the first check never came, where it did, and EMA's line, which shows the money as paid)."""
+    grp, ev = S.payer_words(f, "the payer"), S._ev(f)
+    when, part = day((ev.get("taken_back") or {}).get("date")), ev.get("taken_part")
+    role = " as second payer" if ev.get("second_payer") else ""
+    shown = fx is not None and any((p["cents"] or 0) > 0 and str(p.get("trace_date") or "")[:10] == str(ev["taken_back"].get("date"))[:10] for p in fx["ema"]["pays"])
+    whole = ev["taken_back"].get("claim") or {}         # (the entry names the claim: one question covers all of its services)
+    said = (f"{usd(whole['paid'])} for this claim{role} and kept {usd(whole['kept']) if whole['kept'] != whole['paid'] else 'all'} of that back" if whole else
+            f"{usd(ev.get('paid_cents'))}{role} and kept {usd(ev.get('taken_cents'))} of that back" if part else f"{usd(owed)}{role} and kept the same money back")
+    steps = [f"An insurer does that when its books show the claim as paid before, by another check. No other payment of it is on file here"
+             f"{', and EMA shows only this one' if shown else ''}. Ask for that check's number and date, and whether it was cashed.",
+             f"It was never cashed, or there was none: ask {grp} to pay the {usd(owed)}, and press Mark sent.",
+             "The practice cashed it: find it at the bank, post it in EMA on this claim, and press Done."]
+    if whole:
+        steps.insert(1, f"{usd(owed)} of it is counted on this service. The remittance names the claim, not the service, and it paid {whole['services']} services of it.")
+    if shown:
+        steps.append("EMA shows this payment as received: once you know, correct it there, so EMA's balance is right.")
+    return f"Ask {grp} which check paid this claim first: its remittance of {when} says it paid {said} on that same check, so that money never came.", steps
+
+
 def _second_share_taken_back_step(f: dict, fx: dict, st: dict, tb: dict):
     """A second payer's share taken back in full (F1's money-2, routed to F5; states._decide gives it the rule bill_patient,
     never for a Medicaid plan, whose share is not its member's): the coinsurance it had paid is the patient's again unless
     the takeback is disputed. Bill the patient, or dispute it while its window is open; either way the takeback is posted
-    in EMA so its balance is right."""
+    in EMA so its balance is right. What EMA shows the patient paid of the share is never billed again (states.share_to_bill)."""
     grp = S.payer_words(f, "the second payer")
-    owed = int(tb.get("cents") or f.get("shortfall_cents") or 0)
+    ev = S._ev(f)
+    part = ev if ev.get("taken_part") else None
+    owed = int((f.get("shortfall_cents") if part else tb.get("cents")) or f.get("shortfall_cents") or 0)
     when = day(tb.get("date"))
     open_ = "window to dispute the takeback closed" not in str(st.get("state_basis") or "")
-    post, says = _post_the_takeback(f, answer_steps.takeback_posted(f, fx)), answer_steps.takeback_why(f, fx)
+    kept, posted, due = S.kept_on_its_check(f), answer_steps.takeback_posted(f, fx), S.share_to_bill(fx)
+    left = due["left"]
+    if due["paid"] and left <= S.SLACK_CENTS:
+        went = f"never sent (its remittance of {when} says it paid, but it kept the money back on the same check)" if kept else f"took back on {when}"
+        post = ("EMA shows that payment as received: take it off there, so EMA's balance is right." if kept else _post_the_takeback(f, fx, posted))
+        return (f"Send the patient no bill: EMA shows that they have paid the {usd(owed)} {grp} {went}." + ("" if kept or posted else " Post the takeback in EMA."),
+                [post, *([] if posted else ["Until that is done EMA can show a credit on this claim that is not there: refund none of it."]),
+                 *([f"If {grp} was wrong to keep the money, dispute it (send the remittance that paid it, and the first payer's) and press Mark sent: once it pays, the "
+                    "patient's money goes back to them."] if open_ else [])],
+                "Patient accounts", owed, ["mark_done", *(["mark_sent"] if open_ else []), "copy_instructions"])
+    rest = f" (EMA shows {usd(due['paid'])} of the {usd(owed)} paid by the patient)" if due["paid"] else ""
+    bill = f"put {usd(left)} on the patient's next statement{rest} and press Billed the patient: the item then waits for the patient's payment in EMA."
+    unit = _other_units_step(f, owed)
+    if unit:
+        post = [] if kept else [_post_the_takeback(f, fx, posted)]
+        return (unit[0], [*unit[1], f"{grp} says it owes nothing: {bill}", *post], "Patient accounts", owed, ["mark_sent", "billed_patient", "copy_instructions"])
+    if kept:
+        action, steps = _kept_on_its_check_step(f, fx, owed)
+        sums = _taken_part_sums(f, part, fx) if part else []
+        return (action, [steps[0], *sums, *steps[1:3], f"{grp} says it owes nothing: {bill}", *steps[3:]], "Patient accounts", owed,
+                ["mark_sent", "mark_done", "billed_patient", "copy_instructions"])
+    post, says = _post_the_takeback(f, fx, posted), answer_steps.takeback_why(f, fx)
+    if part:
+        # (it still pays the rest, so its coverage had not ended: no other plan is looked for first)
+        sums = _taken_part_sums(f, part, fx)
+        took = f"took back {usd(part.get('taken_cents'))} of the {usd(part.get('paid_cents'))} it had paid as second payer (on {when})"
+        if open_:
+            return (f"Ask {grp} why it {took}, before the patient is billed: if the takeback is wrong, dispute it; if it is right, bill the patient {usd(left)}{rest}.",
+                    [*([says] if says else []), *sums,
+                     f"The takeback is wrong: dispute it with {grp} (send the remittance that paid it, and the first payer's) and press Mark sent.",
+                     f"It is right: {bill}", post],
+                    "Patient accounts", owed, ["mark_sent", "billed_patient", "copy_instructions"])
+        return (f"Bill the patient {usd(left)}{rest}: {grp} {took}.",
+                [says or f"Find out why first: {grp} says it on the phone or in its portal, by the claim number and its remittance of {when}.", *sums,
+                 f"If it was right, {bill}", post],
+                "Patient accounts", owed, ["billed_patient", "copy_instructions"])
     if open_:
         # (29 Dec 2026: the first line and the red box said to bill the patient; two plans had taken the share back without a word why)
+        none = f"bill the patient the {usd(left)} left{rest}" if rest else "bill the patient"
         return (f"Ask {grp} why it took back the {usd(owed)} it had paid as second payer (on {when}), before the patient is billed: if another plan covers the "
-                "day, send it the claim; if none does, bill the patient; if the takeback is wrong, dispute it.",
+                f"day, send it the claim; if none does, {none}; if the takeback is wrong, dispute it.",
                 [says or f"Its remittance of {when} names the claim. The usual reasons: its coverage had ended, or another plan pays before it.",
                  "Another plan covers the day: put it on the patient's account in EMA, and send it the claim with the first payer's remittance.",
-                 f"No plan covers the day: put {usd(owed)} on the patient's next statement and press Billed the patient: the item then waits for the "
-                 "patient's payment in EMA.",
+                 f"No plan covers the day: {bill}",
                  f"It was not owed: dispute it with {grp} (send the remittance that paid it) and press Mark sent.", post],
                 "Patient accounts", owed, ["mark_sent", "billed_patient", "copy_instructions"])
     why = (f"Find out why {grp} took it back (its remittance of {when} names the claim): a coverage that had ended, or another plan "
            "that pays first, puts the share back on the patient.")
-    action = f"Bill the patient {usd(owed)}: {grp} paid the patient's share as second payer, then took it back on {when}."
+    action = f"Bill the patient {usd(left)}{rest}: {grp} paid the patient's share as second payer, then took it back on {when}."
     # Billed the patient (not Mark billed): the item then waits on the patient's payment in EMA (states._billed_patient),
     # never on a payer's answer to a claim marked sent
-    steps = [why, f"If the takeback was owed, put {usd(owed)} on the patient's next statement and press Billed the patient: the item "
-                  "then waits for the patient's payment in EMA.", post]
-    return action, steps, "Patient accounts", owed, ["billed_patient", "copy_instructions"]
+    return action, [why, f"If the takeback was owed, {bill}", post], "Patient accounts", owed, ["billed_patient", "copy_instructions"]
 
 
 def _patient_why(carc: str, pr: list) -> str:

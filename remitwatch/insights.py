@@ -124,7 +124,8 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
     "DENIED_FREQUENCY": ("Denied: too many units or too often", "If the units were right, appeal with the note; if not, resubmit with the right units."),
     "DENIED_NONCOVERED": ("Not covered by this plan", "Check benefits: send it to the right payer, bill the patient where allowed, or let it go."),
     "DENIED_TIMELY_FILING": ("Denied: sent too late", "If the clearinghouse report shows it went out on time, appeal with that proof; otherwise let it go."),
-    "DENIED_PROVIDER": ("Denied: the clinician is not enrolled with this payer", "Fix the enrollment, then ask the payer to reprocess."),
+    "DENIED_PROVIDER": ("Denied: the payer would not pay this clinician", "Where it pays the clinician for other services, ask it why it refused this "
+                        "one; where it does not, fix the enrollment. Then ask it to reprocess."),
     "DENIED_ENROLLMENT": ("A credentialing question for the owner: the clinician's enrollment with this payer",
                           "Enroll or credential the clinician with the payer (back to the start date where it allows), then send the claims "
                           "it denied again inside their windows."),
@@ -143,7 +144,7 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
     "OLD_FEE_SCHEDULE": ("Payer paid new-year services on its old fee schedule", "Send the payer one repricing request listing every claim at its new rates."),
     "MPPR_EXCESS": ("Multiple-procedure reduction cut too deep", "Ask the payer to reprocess: add-ons are not reduced, and later procedures are cut by half, not more."),
     "FEE_SKIM": ("Payment fee taken out of a payment", "Ask the payer or its payment vendor for standard direct deposit with no fee."),
-    "TAKEBACK": ("Money taken back from a later payment", "Match it to the payer's overpayment letter; if it was not owed, dispute it."),
+    "TAKEBACK": ("Money the payer took back", "Match it to the payer's overpayment letter; if it was not owed, dispute it."),
     "CONTRACT_RATE_GAP": ("Commercial payer pays far below Medicare for a common code", "Bring it to the payer's contract review."),
     "MA_BELOW_MEDICARE": ("Medicare Advantage plan pays below Medicare", "Check the contract; if it promises a share of Medicare, ask for the difference."),
     "MPPR_POLICY": ("Payer pays third and later procedures below half", "Raise the multiple-procedure terms at contract review."),
@@ -191,7 +192,7 @@ SHORT_LABELS: dict[str, str] = {
     "DENIED_MISSING_PRIMARY": "Add-on without its main code", "DENIED_MISSING_INFO": "Information missing on the claim",
     "DENIED_AUTH": "No authorization", "DENIED_LEVEL_OF_SERVICE": "Records do not support it", "DENIED_MEDICAL_NECESSITY": "Medical necessity",
     "DENIED_FREQUENCY": "Frequency or units", "DENIED_NONCOVERED": "Not covered by the plan", "DENIED_TIMELY_FILING": "Filed too late",
-    "DENIED_PROVIDER": "Clinician not enrolled", "DENIED_ENROLLMENT": "Enrollment question for the owner",
+    "DENIED_PROVIDER": "Payer would not pay this clinician", "DENIED_ENROLLMENT": "Enrollment question for the owner",
     "DENIED_DUPLICATE_UNPAID": "Called a duplicate, never paid", "DENIED_OTHER": "Paid $0, other reason",
     "CLAIM_DENIED_UNPAID": "Whole claim denied", "NO_ANSWER": "No answer from the payer", "REJECTED_PRE_PAYER": "Never reached the payer", "UNDERPAID_VS_OWN_RATE": "Below the payer's usual rate", "SECOND_RATE": "Payer's second, lower rate",
     "BUNDLED_IN_PART": "Part cut as bundled",
@@ -1337,7 +1338,9 @@ def _feeds_837(conn: sqlite3.Connection) -> list[dict]:
 TAKEN_IN_PART_WHY = {
     "still_paid": "what is left is what the payer usually allows (most recover a double payment)",
     "no_price": "nothing on file says what the payer usually allows",
-    "second_payer": "a second payer's share",
+    "share_paid": "a second insurer's share of the service is paid all the same, or that insurer answered it again",
+    "share_unknown": "a second insurer's share, and no answer of the first insurer is on file to say how much it owes",
+    "second_payer": "what a Medicaid plan had paid beside another insurer",
     "other_item": "another item of the service on the work list carries it",
     "voided": "the practice voided the charge",
     "not_pursued": "a visit after surgery, G2211, or no date of service",
@@ -1491,7 +1494,8 @@ def data_health(conn: sqlite3.Connection, newest: str | None, today: str, feed: 
                                 f"(${cents / 100:,.2f})"),
                       "detail": ("A recoupment naming the claim (an overpayment under $500, a balance carried forward, or Medicare's "
                                  "withholding) took part of the payment and left the rest paid. A service it took in full, or left "
-                                 "under what the payer usually allows, is on the work list; this is not"
+                                 "under what the payer usually allows (for a second insurer: under the share the first one left), is on the "
+                                 "work list; this is not"
                                  + _taken_in_part_why(part.get("why")) + "."),
                       "who": "Billing lead: match each recoupment to the payer's letter, and dispute it if the first payment was right."})
     # A payment below the payer's own rate found after our target date for it had passed: the analysis makes no item (trace

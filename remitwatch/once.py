@@ -504,7 +504,8 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
     answer of the service put nothing on the patient: the newest standing answer by another payer of the code and date,
     on or before the takeback, paid nothing and left no patient share (a denial on the practice: CO, OA or PI). The
     second payer owes only what the first leaves on the patient, so it took back what it did not owe. Done, that answer
-    as proof. None otherwise (no first answer on file, or one that left a share: the patient's or the takeback's work)."""
+    as proof. None otherwise (no first answer on file, or one that left a share: the patient's or the takeback's work; nor
+    while an earlier answer still pays the service: the refusal was of a copy of the claim, 2 Jan 2027)."""
     f = fx["item"]
     ev = _ev(f)
     tb = ev.get("taken_back") if isinstance(ev.get("taken_back"), dict) else {}
@@ -522,6 +523,8 @@ def second_share_correct(fx: dict, res: dict, put) -> dict | None:
     if not prior:
         return None
     x = max(prior, key=lambda r: (str(r.get("date") or ""), r.get("line_key") or ""))
+    if any(int(r.get("paid") or 0) > 0 for r in prior):
+        return None
     adj = x.get("adj") or []
     # what it filed under the patient's group is a share it left, unless it only asks for something: that refuses the service
     asks = only_asks({c for g, c, a in adj if g == "PR" and a > 0}, [*(x.get("rmk") or ()), *(x.get("crmk") or ())])
@@ -1475,11 +1478,11 @@ def refusal_repeated(det, l: dict, e: tuple, code: str | None) -> float:
     return sent if 0 < sent <= det.paid_units_of(paid) else 0
 
 
-# ------------------------------------------------------------- the visit paid on another claim (K16), a complication
-# inside a surgery's global period (K15)
+# ------------------------------------------------------------- the visit paid on another claim (K16)
+# A wound's care (drained, closed again) refused inside a surgery's follow-up period was closed here as part of the surgery's fee until 2 Jan 2027. The
+# practice had sent all six refusals like it again with the modifier its note supported (78, 79 or 58), and every one was paid: it is work, and the
+# page compares the two notes (followup.py, answer_steps).
 NOT_PROCEDURES = frozenset({"G2211", "99024", "99211", "36415"})     # a visit's add-ons and a blood draw: no procedure
-COMPLICATION_CODES = frozenset({"10140", "10180", "12020", "12021", "13160"})   # a wound's complication: drained, closed again
-RETURN_MODIFIERS = frozenset({"78", "79"})
 
 
 def _person_lines(conn, f: dict, lo: str, hi: str) -> list[dict]:
@@ -1565,45 +1568,6 @@ def visit_paid_elsewhere(fx: dict, put) -> dict | None:
                  "claim")
     return put("done", "visit_paid_other_claim", text, [{"source": "835", "kind": "proof", "date": str(x["date"] or "")[:10] or None,
                                                          "text": text}])
-
-
-def inside_global(fx: dict, put) -> dict | None:
-    """K15: a wound complication's care (drained or closed again: COMPLICATION_CODES) denied inside the global period of a
-    surgery the patient had paid (its global days, 10 or 90, from the surgery's date), by any clinician of the practice,
-    with no return-to-the-operating-room modifier (78, 79) on it. That care is part of the surgery's fee: no separate
-    payment is owed. Done, the surgery's payment as proof, the period named. None otherwise."""
-    from datetime import date, timedelta
-    from .codes import GLOBAL_DAYS
-    f = fx["item"]
-    conn = fx.get("_conn")
-    code, svc = f.get("procedure_code"), str(f.get("service_date") or "")[:10]
-    if conn is None or code not in COMPLICATION_CODES or f.get("category") not in ("denial", "bundling") or (f.get("paid_cents") or 0) > 0 \
-            or _mods(f.get("modifiers")) & RETURN_MODIFIERS or not svc:
-        return None
-    try:
-        lo = (date.fromisoformat(svc) - timedelta(days=90)).isoformat()
-    except ValueError:
-        return None
-    best = None
-    for x in _person_lines(conn, f, lo, svc):
-        g = GLOBAL_DAYS.get(x["code"] or "", 0)
-        if g not in (10, 90) or (x["paid"] or 0) <= 0 or str(x["status"] or "") not in ("1", "19", "2", "3") or x["code"] == code:
-            continue
-        try:
-            start = date.fromisoformat(str(x["svc"])[:10])
-        except ValueError:
-            continue
-        if start.isoformat() < svc <= (start + timedelta(days=g)).isoformat():
-            if best is None or (str(x["svc"]), x["line_key"] or "") > (str(best["svc"]), best["line_key"] or ""):
-                best = dict(x, global_days=g)
-    if best is None:
-        return None
-    other = "another clinician" if best["npi"] and best["npi"] != f.get("rendering_provider_npi") else "the same practice"
-    text = (f"Inside the {best['global_days']}-day global period of {best['code']} ({other}, done {str(best['svc'])[:10]}, paid "
-            f"{_usd(best['paid'])}): a complication's care is part of that surgery's fee, payable only as a return to the "
-            "operating room (modifier 78)")
-    return put("done", "inside_global_period", text, [{"source": "835", "kind": "proof", "date": str(best["date"] or "")[:10] or None,
-                                                       "text": text}])
 
 
 # ------------------------------------------------------------------------------ C03: a credit sized from the 835s

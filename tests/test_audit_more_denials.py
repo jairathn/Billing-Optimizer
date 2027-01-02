@@ -1255,6 +1255,30 @@ def test_a_second_payers_reprocessing_of_the_same_claim_is_dated_by_its_first_an
     assert _dated(kind) == ([], [(RS_KEY, 1800, "2026-09-16")])
 
 
+@pytest.mark.parametrize("number, status, adjs, left", [
+    ("PC-ONE", "1", [("CO", "45", 70), ("PR", "1", 80)], []),                       # the very claim it had refused, answered again as if it paid first
+    ("PC-ONE", "2", [("CO", "45", 70), ("PR", "1", 80)], []),
+    ("PC-TWO", "1", [("CO", "45", 70), ("PR", "1", 80)], []),                       # on another claim of its own
+    ("PC-ONE", "1", [("CO", "16", 150)], [("second_payer_denied", 9000)]),          # refused again: the share the first one left, still
+], ids=["as the first payer", "as the second", "another claim", "refused again"])
+def test_a_second_plan_that_answers_its_refused_claim_again_has_answered_the_share(kind, number, status, adjs, left):
+    """Two plans of one company share a payer id. The first put its $90 on the patient's deductible. The second refused the claim for a paper it wanted (A1), then
+    answered the same claim of its own again and put what it allows on the patient, this time under the first payer's status: its refusal asks for nothing more
+    (2 Jan 2027: the weekly check named it as money on no list)."""
+    c = kind.conn
+    usual(c)
+    one = dict(payer="UMR", payer_id="PP001", cfi="12")
+    two = dict(payer="UHC INTEGRATED SERVICES", payer_id="PP001", cfi="12")
+    remit(c, "2026-08-10", RS + "C001", [("99213", 150, 0, [("PR", "1", 90), ("CO", "45", 60)], "2026-07-20", {"allowed": 90})], **one)
+    for day, st, adj, no in (("2026-09-20", "2", [("CO", "A1", 150)], "PC-ONE"), ("2026-10-02", "1", [("OA", "18", 150)], "PC-COPY"),
+                             ("2026-10-15", status, adjs, number)):
+        lk = remit(c, day, RS + "C002", [("99213", 150, 0, adj, "2026-07-20")], status=st, **two)[0]
+        c.execute("UPDATE claims SET payer_claim_control_number = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)", (no, lk))
+    c.commit()
+    audit(c)
+    assert [(x["category"], x["cents"]) for x in gaps(c)] == left, gaps(c)
+
+
 def test_a_claim_reprocessed_across_a_years_end_is_dated_by_its_first_answer(kind):
     """The visit of Dec 15, 2025 answered on Dec 30, its claim processed again on Mar 2, 2026: Aetna's 180 days ran from Dec
     30 to Jun 28, 2026."""

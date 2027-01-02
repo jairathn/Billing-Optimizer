@@ -240,6 +240,14 @@ and paid amount: a reprocessing at the same amount, or the plan's network answer
 money, nor is a reversal of the item's own amount beside it, whatever order the lines of one remittance come in. To
 do: hand-check the examples; a real offender is an item a rule should have closed.
 
+**An insurer prints a new name** (the self-check `payer_names`, a warning). Insurers change the name on their remittances
+overnight: Humana's went from HUMANA to HUMANA CARE PLAN in June 2026, for every plan at once. RemitWatch reads a plan from
+that name, so a new one can put claims under a plan they are none of, and what EMA holds under the old name then looks like
+another insurer's. The check looks at one payer id and one filing indicator at a time. It names a name that took over from
+an older one within the last year where the rules read the two as different kinds of plan. To do: compare a few claims from
+before and after. If only the name changed, the maintainer teaches remitwatch/codes.py the new one. If the insurer really
+moved those patients to another plan, the warning goes away a year after the new name began.
+
 **A claim the link map leaves out** (`ema_link_map.conflict` = 1: EMA's claim is joined to no bill, and its items get no
 EMA facts). A link takes the bill that holds at least 2/3 of its payment votes. A split under that is no conflict when
 it is one visit's: every vote chose its bill by the patient's name and every vote is for one date of service (the visit
@@ -248,7 +256,8 @@ was the payer's denial (835 claim status 4), whatever order EMA posted the answe
 needs EMA's facts (the other payer paid before it); of several such answers, the first EMA posted. With none, it keeps
 the bill of its first vote, the one it held before the second bill was answered. The visit's other bill reads no EMA
 claim (one bill per link). A split between two patients, or over two dates, stays a conflict. The map rule is meta
-ema:map_rule (3): a store mapped by another rule maps its conflicts again at the next refresh, once, with no new report.
+ema:map_rule (ema_ledger.MAP_RULE): a store mapped by another rule maps its conflicts and the visits with no bill again
+at the next refresh, once, with no new report.
 To do: for a conflict that stays, compare the two bills' 835 claims (patient, date, codes) with EMA's claim.
 
 **A code bug** (an exception in a step, a category of items gone, a wrong verdict). The exception is logged with its
@@ -507,7 +516,10 @@ one back, counted at what the new payment left; a second payer's denial of such 
 too; what a payer kept of an old payment for another service of the claim counted as no payment of this one; what a
 second payer's answer put on the patient itself never counted as refused; a second payer's denial counted too where the
 first payer refused before it paid and no usual payment is on file; and a claim called late after the usual wait where
-its payer's own time reads over 90 days (version 15). Most were there before.
+its payer's own time reads over 90 days (version 15); a patient's share a second payer paid and then took back, by an
+entry on a later payment, on the very check that says it paid or by a new answer, counted until it is paid again or a
+person settles it; a takeback posted in EMA counted as no answer to a new share; and a service printed with a period of
+one day dated by that day (version 16). Most were there before.
 Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit
 counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their
 charge, not in the dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.

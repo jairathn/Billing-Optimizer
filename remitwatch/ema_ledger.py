@@ -47,6 +47,7 @@ from typing import Any, Iterable, Sequence
 
 from . import ema_reports as er
 from . import runtime
+from .store import own_days
 
 # ---------------------------------------------------------------------------------------------------------- constants
 LEDGER_SCHEMA = "1"
@@ -98,8 +99,9 @@ META_MAP_RULE = "ema:map_rule"              # the map rule the stored link map w
 # the claim-link map's own rule (_map): a store mapped by another one maps its links with no bill or a conflict again at
 # the next refresh, without waiting for a new report. 2: one visit's bills (one patient, one date of service) are no
 # conflict; 3: such a link goes to the bill the payer denied, whatever order EMA posted the answers in; 4: a claim with no
-# number that is charged at the surgery center's own prices is the center's (_center_priced)
-MAP_RULE = "4"
+# number that is charged at the surgery center's own prices is the center's (_center_priced); 5: a remittance line printed
+# with a period in place of its day is of that day (store.own_days)
+MAP_RULE = "5"
 
 # the work database refresh() attaches to the store connection (and the ledger's alias there)
 _W = "emaw"
@@ -2455,6 +2457,8 @@ def refresh(store: Any, ledger: Ledger | None = None, *, parts: str = "auto", lo
                                                           or _meta_get(conn, META_MAP_DIRTY) is not None))
     if not (want_a or want_b):
         return out
+    if want_b:
+        own_days(conn)          # (Part B finds a remittance's line by its day, as detection does)
     boxes = ledger.boxes() if ledger is not None else _catalog_boxes(conn)
     where = os.path.dirname(os.path.abspath(ledger.path)) if ledger is not None and ledger.path != ":memory:" else None
     meta: dict = {}

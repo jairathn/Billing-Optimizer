@@ -615,9 +615,13 @@ def own_codes(conn: sqlite3.Connection) -> set[str]:
 
 
 def own_days(conn: sqlite3.Connection) -> int:
-    """A line printed with no day of its own but a period of several days (its first day a month before the visit, in one file) is of the day another answer of the
-    same bill gives for the same code, where one such day lies in that period: at the start of each analysis. Until 1 Jan 2027 a copy a plan had refused, of a visit the
-    same plan had paid, read as a visit of no day, and its whole charge was asked for again. How many lines were put right."""
+    """A line printed with no day of its own but a period is of the period's day where that is one day, and of the day another answer of the same bill gives for
+    the same code where the period is of several (its first day a month before the visit, in one file) and one such day lies in it: at the start of each analysis.
+    Until 1 Jan 2027 a copy a plan had refused, of a visit the same plan had paid, read as a visit of no day, and its whole charge was asked for again. Until
+    2 Jan 2027 detection alone read the period of one day (a group of supplements prints every visit so: a tenth of all second insurers' answers), and an item's
+    state and page knew nothing of those answers. How many lines were put right."""
+    one = conn.execute("""UPDATE lines SET service_date = service_period_start
+                          WHERE service_date IS NULL AND service_period_start = COALESCE(service_period_end, service_period_start)""").rowcount
     got = []
     for lk, pcn, code, first, last in conn.execute(
             """SELECT line_key, patient_control_number, COALESCE(original_procedure_code, procedure_code), service_period_start, service_period_end FROM lines
@@ -628,8 +632,9 @@ def own_days(conn: sqlite3.Connection) -> int:
             got.append((days[0], lk))
     if got:
         conn.executemany("UPDATE lines SET service_date = ? WHERE line_key = ?", got)
+    if got or one:
         conn.commit()
-    return len(got)
+    return len(got) + one
 
 
 # versions of one remittance that differ (both counted), and broken copies holding claims no standing version holds (not

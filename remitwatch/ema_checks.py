@@ -4991,6 +4991,17 @@ def _group_last_posting(conn: sqlite3.Connection) -> dict:
     return got
 
 
+def _posts_every_month(conn: sqlite3.Connection, upto: str) -> set:
+    """The payer groups whose postings in the year up to `upto` came 30 days apart or less (three posting days or more): for these alone, 30 days
+    with nothing posted say that their postings may have stopped. A plan with a handful of patients posts nothing for months."""
+    out = set()
+    for g, first, last, n in conn.execute("""SELECT payer_group, MIN(last_posted), MAX(last_posted), COUNT(DISTINCT last_posted) FROM ema_checks
+                                             WHERE last_posted > ? AND last_posted <= ? GROUP BY payer_group""", (_add(upto, -365), upto)):
+        if g and n >= 3 and (_days(first, last) or 0) <= 30 * (n - 1):
+            out.add(g)
+    return out
+
+
 def answers_through(conn: sqlite3.Connection, payer_group: str | None, newest_835: str | None, *,
                     today: str | None = None) -> str | None:
     """C3d: the day up to which a payer group's answers are known: the newest 835, or EMA's postings through Production's
@@ -6094,7 +6105,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
     the 30 days before that as_of. A claim that fails only that last test, or that came due after a Production report more than 14
     days old ends, is not listed: its payer's postings may have stopped, or EMA may have posted its answer since. It comes back
     marked 'unseen' with the reason (production_stale: due since the old report's as_of, and by today; payer_quiet: the group posted
-    nothing in those 30 days; never for a claim EMA last called Rejected or unsent, which never reached the payer: NA7), when the
+    nothing in those 30 days; never for a claim EMA last called Rejected or unsent, which never reached the payer: NA7; nor for one
+    that has waited LONGEST_WAIT days for a payer that seldom posts at all: _posts_every_month), when the
     caller asks for them (unseen=True: the detection run), so that it counts each with its
     dollars (meta ema:unanswered_unseen) unless its item is on record (NA4: before, such a claim was skipped and counted
     nowhere); without unseen they are left out, as before. Keyed EMA_OPEN_CLAIM by the claim id when the A/R knows it, else
@@ -6118,7 +6130,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
     stale = not fr["production_fresh"]      # NA4: what came due since the report's day comes back unseen
     upto = t if stale else prod
     skip = {x for x in skip_claim_ids if x}
-    last = _group_last_posting(conn)
+    last, monthly = _group_last_posting(conn), dict.fromkeys(_posts_every_month(conn, prod), True)
     tat = _turnaround(conn).get("groups") or {}
     rows = conn.execute(f"""SELECT link, MIN(svc), MIN(first_charge_posted), SUM(COALESCE(charges, 0)), SUM(COALESCE(balance, 0)),
                                   SUM(COALESCE(ins_answer_rows, 0)), MAX(COALESCE(flags, 0) & 17), MAX(payer_group), MAX(payer_kind),
@@ -6138,6 +6150,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
             continue
         lp = _by_group(last, grp, None)
         quiet = not lp or lp < (_add(prod, -30) or "")
+        if quiet and (_add(fc, LONGEST_WAIT) or "9") <= prod and not _by_group(monthly, grp, False):
+            quiet = False           # (a payer that seldom posts: its silence says nothing, and the claim has waited as long as any may)
         cands.append({"unseen": "production_stale" if stale and due > prod else "payer_quiet" if quiet else None, "link": lk, "svc": svc0,
                       "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown", "kind": kind or "other",
                       "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due, "answered": bool(answered),

@@ -804,10 +804,11 @@ def test_k16_controls_another_clinician_or_a_procedure_that_day_keep_the_visit_d
         assert not any(r["state_rule"] == "visit_paid_other_claim" for r in mine), (kw, brief(mine))
 
 
-def test_k15_a_wound_closed_again_inside_another_clinicians_global_period_is_not_owed(world):
+def test_k15_a_wound_closed_again_inside_another_clinicians_global_period_is_work(world):
     """3097fcfd: a nonphysician's 13160 (the wound closed again) seven days after the physician's 13101, inside its 10-day
-    global period, denied CO-B7. That care is part of the surgery's fee: done, the period named. Control: the same
-    denial eleven days after (past the period) is decided as before."""
+    global period, denied CO-B7; and the same denial eleven days after. The first was closed as part of the surgery's fee until
+    2 Jan 2027: the practice had sent all six refusals like it again with the modifier the note supported, and every one was paid.
+    Both are work (the page: tests/test_one_service_of_a_clinician_the_payer_pays.py)."""
     store, _lg = world
     rates_for(store, "13160", 380.0, 700.0, n0=50)
     remit(store, trace="880000901", paid_on="2026-03-20", claims=[{"pcn": F.claim_id(12), "lines": [
@@ -820,11 +821,9 @@ def test_k15_a_wound_closed_again_inside_another_clinicians_global_period_is_not
     set_npi(store, F.claim_id(13), "1999999991")
     set_npi(store, F.claim_id(14), "1999999991")
     run(store, today="2026-04-15")
-    inside = items(store, where=f"patient_control_number = '{F.claim_id(13)}'")
-    assert inside and all((r["work_state"], r["state_rule"]) == ("done", "inside_global_period") for r in inside), brief(inside)
-    assert "10-day global period of 13101" in inside[0]["state_basis"], inside[0]["state_basis"]
-    past = items(store, where=f"patient_control_number = '{F.claim_id(14)}'")
-    assert past and not any(r["state_rule"] == "inside_global_period" for r in past), brief(past)
+    for n in (13, 14):
+        got = items(store, where=f"patient_control_number = '{F.claim_id(n)}'")
+        assert [(r["work_state"], r["state_rule"]) for r in got] == [("work_now", "open")], brief(got)
 
 
 def test_k15_one_claim_level_item_per_bill_the_newest_answer_carries_it():

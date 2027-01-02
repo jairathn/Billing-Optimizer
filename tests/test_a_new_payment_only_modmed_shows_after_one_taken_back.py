@@ -376,12 +376,13 @@ def test_a_bare_zero_of_the_second_insurer_has_to_be_read(w):
 
 @pytest.mark.parametrize("story_,words", [
     ("refused", "answered on Apr 25, 2026, before"),
-    ("took back", "answered on May 1, 2026, before"),
+    ("took back", "answered on Apr 5, 2026, before"),
     ("nothing left", "as if nothing were left"),
 ])
 def test_the_page_says_what_the_second_insurer_answered_and_when(w, story_, words):
-    """Never "nothing from it on file" beside an answer of its: it refused after Medicare's refusal, or took its payment back, or said after the new
-    payment that nothing was left (it went by the old answer)."""
+    """Never "nothing from it on file" beside an answer of its: it refused after Medicare's refusal, or paid and took its payment back on May 1 (its
+    answer is the payment's: taking it back says nothing of the share), or said after the new payment that nothing was left (it went by the old
+    answer)."""
     if story_ == "refused":
         supplement(w, "2026-04-25", ("CO", "16", 150), charge_=150, k=3)
         more = [posting(D(2026, 4, 28), 0, k=3)]
@@ -396,6 +397,7 @@ def test_the_page_says_what_the_second_insurer_answered_and_when(w, story_, word
     f = w.items(OPEN)[0]
     text = told(w, f)
     assert words in text and "Nothing from" not in text and "was never billed" not in f["title"] + text, text
+    assert ("it took its payment back" in text) == (story_ == "took back"), text
     assert f["state_rule"] == "second_needs_new_answer" and "newest remittance" in text or "new remittance" in text, text
 
 

@@ -1093,6 +1093,22 @@ def test_c15_a_payer_paid_by_checks_with_no_835_is_waited_for_as_long_as_they_ta
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_c15_no_claim_waits_over_90_days_for_a_check_on_paper(tmp_path, kind):
+    """A plan's checks with no 835 came 50 days after the visit, two of 25 after 140: claims somebody chased for months. Waited for 140 days, a claim that
+    never arrived would be found after the day it could still be sent again (many such plans take one for 90 days). The lists and the weekly check wait
+    90 days at most (ema_checks.LONGEST_WAIT), as they do for the 835s' times."""
+    s = _store(tmp_path, kind)
+    er.ensure_schema(s.conn)
+    for i in range(25):
+        s.conn.execute("INSERT INTO ema_lines (link, svc, cpt, payer_group, ins_paid_no835, first_ins_paid) VALUES (?,?,?,?,?,?)",
+                       (i + 1, "2026-01-01", "99213", "Paper Plan", 5000, (dt.date(2026, 1, 1) + dt.timedelta(days=140 if i < 2 else 50)).isoformat()))
+    s.conn.commit()
+    assert stakes.no835_lags(s.conn) == {"Paper Plan": 90}
+    assert stakes.answer_wait(Detector(s, run_id="w"), "Paper Plan", 35) == 90
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_c15_a_claim_waiting_only_for_paper_checks_leaves_by_that_rule_never_vanishes(tmp_path, kind):
     """A payer whose checks reach EMA with no 835 78 days after the service (its 835s take 45): a claim sent 40 days ago,
     due under the 835 wait but not under the checks', goes to the waiting view; the item it had leaves by the named rule

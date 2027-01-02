@@ -15,8 +15,8 @@ from collections import defaultdict
 from typing import Any, Iterable, Mapping
 
 # the refusals whose answer lies in the patient's other procedures: bundled, a follow-up period, a duplicate, a modifier missing
-# or wrong, no primary service, a strap put on with a surgery
-CARCS = frozenset({"97", "B10", "236", "234", "231", "M15", "B20", "18", "B13", "4", "16", "B15", "107", "96"})
+# or wrong, no primary service, a strap put on with a surgery; a wound's care refused over the clinician (stakes.paid_near)
+CARCS = frozenset({"97", "B10", "236", "234", "231", "M15", "B20", "18", "B13", "4", "16", "B15", "107", "96", "B7"})
 RARCS = frozenset({"M144", "N525", "M86"})
 PATHOLOGY = frozenset({"88300", "88302", "88304", "88305", "88307", "88309"})
 SENT = "sent"                   # a procedure on a claim as sent: no answer to it is on file
