@@ -321,7 +321,7 @@ def product_of(payer_name: str | None, cfi: str | None, contract_class: str | No
             raise ValueError("group_kind is for EMA's payer names only")
         cfi = cfi or None
         cc = normalize_cc(contract_class)
-        group, kind = codes.normalize_payer(payer_name)
+        group, kind = codes.named_group(payer_name, cfi)
         pg_group, pg_kind = codes.payer_group_kind(payer_name, cfi)
     family = family_of(group, payer_name, pid)
     lob, by_cc, plain = _line_of_business(family, group, kind, cfi, cc, pid)

@@ -101,6 +101,48 @@ def test_an_older_answer_of_the_claim_is_undone_whatever_reason_is_printed(pairs
     assert pairs(older, new, back) == {"back": "older"} and new["reversed_by"] is None
 
 
+@pytest.mark.parametrize("other_pays, left", [(5000, None), (4000, None)], ids=["the like amount", "another amount"])
+@pytest.mark.parametrize("day", ["2026-04-20", "2026-05-20"], ids=["before it", "on its day"])
+def test_a_claim_taken_back_twice_undoes_no_payment_of_another_number(pairs, day, other_pays, left):
+    """A supplement took the same claim back a second time (what it had paid again in between never reached us). Its payment of the corrected claim, under
+    another number, for the like amount, was read as the one taken back, and a paid lesion as unpaid (2 Jan 2027)."""
+    adj = [("OA", "23", 15000 - 5000)]
+    first = rec("first", "2026-02-20", "2", 5000, adj, received="2026-02-05")
+    corrected = rec("corrected", day, "2", other_pays, [("OA", "23", 15000 - other_pays)], received="2026-03-25", number="P2")
+    backs = [undo("back 1", "2026-03-20", first, received="2026-05-01"), undo("back 2", "2026-05-20", first, received="2026-05-01")]
+    assert pairs(first, corrected, *backs) == {"back 1": "first", "back 2": left}
+    assert corrected["reversed_by"] is None
+
+
+def test_a_payment_that_names_no_claim_number_can_be_the_one_taken_back(pairs):
+    """Nothing says that it was another claim's."""
+    adj = [("OA", "23", 10000)]
+    first = rec("first", "2026-02-20", "2", 5000, adj, received="2026-02-05")
+    nameless = rec("nameless", "2026-04-20", "2", 5000, adj, received="2026-03-25", number=None)
+    backs = [undo("back 1", "2026-03-20", first, received="2026-05-01"), undo("back 2", "2026-05-20", first, received="2026-05-01")]
+    assert pairs(first, nameless, *backs) == {"back 1": "first", "back 2": "nameless"}
+
+
+def test_an_older_answer_is_undone_under_the_new_ones_number(pairs):
+    """The insurer ran the claim again under a new number, and prints the reversal of the old payment under that number beside its new answer."""
+    old = rec("old", "2026-04-20", "1", 5000, [("PR", "3", 2000), ("CO", "45", 8000)])
+    new = rec("new", "2026-05-20", "1", 0, [("CO", "97", 15000)], number="P2")
+    assert pairs(old, new, undo("back", "2026-05-20", old, number="P2")) == {"back": "old"}
+
+
+def test_the_payment_in_between_is_the_one_taken_back_the_second_time(pairs):
+    """Where it is on file, under either number."""
+    adj = [("OA", "23", 10000)]
+    first = rec("first", "2026-02-20", "2", 5000, adj, received="2026-02-05")
+    for number in ("P1", "P3"):
+        again = rec("again", "2026-04-20", "2", 5000, adj, received="2026-02-05", number=number)
+        corrected = rec("corrected", "2026-04-25", "2", 5000, adj, received="2026-03-25", number="P2")
+        for x in (first, again, corrected):
+            x.update(reversed_by=None, reverses=None)
+        backs = [undo("back 1", "2026-03-20", first, received="2026-05-01"), undo("back 2", "2026-05-20", first, received="2026-05-01", number=number)]
+        assert pairs(first, again, corrected, *backs) == {"back 1": "first", "back 2": "again"}, number
+
+
 def test_a_reversal_that_gives_no_reasons_goes_by_its_payment(pairs):
     paid = rec("paid", "2026-05-20", "1", 5000, [("CO", "45", 10000)])
     back = rec("back", "2026-05-20", "22", -5000, [])

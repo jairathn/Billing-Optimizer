@@ -176,7 +176,8 @@ def test_the_va_and_a_states_own_medicaid_never_sell_a_medicare_advantage_plan()
 @pytest.mark.parametrize("name,cfi,lob", [
     ("HUMANA", "16", "medicare_advantage"), ("HUMANA", "MC", "medicaid_mco"), ("KY MEDICAID", "MC", "medicaid_ffs"),
     ("HUMANA", "CH", "tricare"), ("HUMANA", "TV", "tricare"), ("HUMANA", "VA", "va"), ("HUMANA", "12", "commercial"),
-    ("HUMANA CARE PLAN", "15", "medicare_advantage"), ("ACME HEALTH PLAN", "12", "other"), ("TRICARE", None, "tricare"),
+    ("HUMANA CARE PLAN", "15", "commercial"), ("HUMANA CARE PLAN", "16", "medicare_advantage"), ("HUMANA CARE PLAN", None, "medicare_advantage"),
+    ("ACME HEALTH PLAN", "12", "other"), ("TRICARE", None, "tricare"),
     ("VETERANS AFFAIRS", None, "va"), ("TESTSTATE MEDICAID", None, "medicaid_mco"), ("AARP MEDICARE SUPPLEMENT", "15", "supplement"),
     ("IN MEDICAID", None, "medicaid_ffs"), (None, None, "other")])
 def test_with_no_contract_class_clp06_then_the_names_kind_decide(name, cfi, lob):

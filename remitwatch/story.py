@@ -64,7 +64,7 @@ from . import followup, new_patient, surgery_package, twin_lines
 from . import unanswered
 from . import usual_limit
 from .actions import OWNER_RULE_BACK
-from .appeals import SUPPLY_RARCS
+from .appeals import SUPPLY_RARCS, has_letter
 from .refunds import INSURER_ASKS
 from .codes import GLOBAL_DAYS, PAPER_CARCS, is_radiation_code, shared_group, whose
 from .states import day, tail, usd
@@ -2164,11 +2164,7 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         tat = due if since else ev.get("turnaround_days") or _turnaround(conn, f.get("payer_group"))
         both = not fx["r835"]["rows"] and not fx["ema"]["pays"]
         ns = _mark(rows, "charge", "claim_status", limit=2)
-        try:
-            from .ema_checks import turnaround_text
-            usual = turnaround_text(f.get("payer_group"), tat) + since
-        except Exception:       # noqa: BLE001  (an older checks module)
-            usual = f"{S.payer_words(f, 'This payer')} answers 95% of claims within {tat} days{since}"
+        usual = _usual_time(conn, f, tat, bool(since)) + since
         ip = ev.get("answered_in_part")
         if isinstance(ip, dict) and (ip.get("source") == "835" or ip.get("codes")):
             # the payer did answer the claim, on its other lines: its remittance names them (NA1), or EMA posted its answer (NA9:
@@ -2381,6 +2377,7 @@ def _started_words(st: dict, conn: sqlite3.Connection | None = None, finding_id:
 def _secondary_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[str, list[int]]:
     """A second payer never billed: what the first payer paid and left, how EMA closed the share instead of billing the
     second payer, and the second payer's filing limit (never the words of a denial to appeal, M14)."""
+    from . import second_payer
     f = fx["item"]
     rows = story["rows"]
     ev = S._ev(f)
@@ -2406,13 +2403,19 @@ def _secondary_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[st
         # known to EMA alone (detect.run_secondary_ema_alone): its postings are the proof, and nothing says whether the first
         # payer forwarded the claim
         ns = _mark(rows, "pay_no835", limit=1)
-        return (f"Nothing from {second} on file: EMA posted {_poss(first)} payment of {usd(f.get('paid_cents'))} on "
-                f"{day(f.get('payment_date'))}" + (f" {_refs(ns)}" if ns else "") + f", which left {'at most ' if ev.get('share_unknown') else ''}"
-                f"{usd(share)}. {_poss(first)} remittance is not on file, so whether it forwarded the claim to {second} is not known.{by}", ns)
+        refs, price = f" {_refs(ns)}" if ns else "", S.medicaid_price_words(ev, second)
+        did = (f"by EMA's postings {first} {S.first_payer_left(f)}{refs}" if ev.get("wholly_on_patient") else
+               f"EMA posted {_poss(first)} payment of {usd(f.get('paid_cents'))} on {day(f.get('payment_date'))}{refs}, which left "
+               f"{'at most ' if ev.get('share_unknown') else ''}{usd(int(ev.get('share_left_cents') or share))}")
+        told = second_payer.verdict_words(fx, st, S.second_payer_named(fx)[0])
+        if told:
+            # (the second payer has answered: before that payment, or with a $0 whose reason is still to be read)
+            return f"No payment from {S.second_payer_named(fx)[0]} on file: {did}.{told}{f' {price}.' if price else ''}", ns
+        return (f"Nothing from {second} on file: {did}. {_poss(first)} remittance is not on file, so whether it forwarded the claim to {second} "
+                f"is not known.{by}{f' {price}.' if price else ''}", ns)
     did = f"{first} {S.first_payer_left(f, share=ev.get('share') if ev.get('share') in S.SHARE_NAMES.values() else None, of=True)}"
     price = S.medicaid_price_words(ev, second)
     price = f" {price}." if price else ""
-    from . import second_payer
     told, two = second_payer.verdict_words(fx, st, S.second_payer_named(fx)[0]), second_payer.two_named(ev)
     if told:
         second = S.second_payer_named(fx)[0]
@@ -2439,8 +2442,16 @@ def _medicaid_basis(ev: dict, second: str) -> str | None:
     if not S.medicaid_price_words(ev):
         return None
     less = ", less what the first payer paid," if ev.get("medicaid_less_paid") else ","
-    return (f"what {second} usually allows for the service{less} at most the share the first payer left (its 835)" if ev.get("medicaid_price_cents")
-            else f"the share the first payer left (its 835); {_poss(second)} price for the code is not on file, so less may come")
+    return (f"what {second} usually allows for the service{less} at most {_share_basis(ev)}" if ev.get("medicaid_price_cents")
+            else f"{_share_basis(ev)}; {_poss(second)} price for the code is not on file, so less may come")
+
+
+def _share_basis(ev: dict) -> str:
+    """What the share a second payer is asked for rests on: the first payer's remittance, or EMA's postings of it alone."""
+    if ev.get("share_unknown"):
+        return "the most the first payer's share can be: EMA's balance after its payment (its remittance is not on file)"
+    return ("the share the first payer left, by EMA's postings (its remittance is not on file)" if ev.get("first_remittance") == "not on file" else
+            "the share the first payer left (its 835)")
 
 
 def _second_odds_step(ev: dict, second: str) -> list[str]:
@@ -2672,6 +2683,21 @@ def _cob_sentence(fx: dict, story: dict, st: dict, today: str, claimed: str = ""
                   "This is a task to find the plan that pays first, not an appeal.") + _window(st.get("deadline"), today, st.get("legal_deadline"),
                                                                                              "cob", basis=st.get("deadline_basis")))
     return " ".join(parts), ns, "one_source", None
+
+
+def _usual_time(conn: sqlite3.Connection, f: dict, days: int, after_send: bool) -> str:
+    """How long an answer takes, in words: the payer's own time only where it is measured ("Blue Cross answers 95% of claims within 45 days" stood
+    on pages where nobody had measured it: 1 Jan 2027). Told after a send, by the claim files' measure where there is one (S.own_answer_days)."""
+    from . import ema_checks as ec
+    group = f.get("payer_group")
+    own = S.own_answer_days(conn, group) if after_send else None
+    if own:
+        known = own <= days
+    else:
+        charged = None if after_send else S._ev(f).get("turnaround_days")       # (EMA's pass counts from the charge, and the item keeps what it read)
+        known = (ec.time_known(conn, group, "charge_p95" if charged else "svc_p95")
+                 or (charged or ec.DEFAULT_TURNAROUND) != ec.DEFAULT_TURNAROUND)
+    return ec.turnaround_text(group, days, known)
 
 
 def _turnaround(conn: sqlite3.Connection, group: str | None) -> int:
@@ -4023,9 +4049,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             # the first payer's payment is in EMA alone (detect.run_secondary_ema_alone): its EOB says what it left, and whether
             # it sent the claim on to the second payer itself
             action = _first_eob_says(f, second)
-            steps.append(f"{_poss(first_payer)} remittance is not on file here: get the EOB from its portal, or the paper one the payment was "
+            what = "answer" if ev.get("wholly_on_patient") else "payment"
+            steps.append(f"{_poss(first_payer)} remittance is not on file here: get the EOB from its portal, or the paper one the {what} was "
                          f"posted from, and check the share it left. If it says the claim was forwarded to {second}, ask {second} for its "
-                         "payment instead of sending the claim again.")
+                         f"{what} instead of sending the claim again.")
             steps.append(f"Send the claim to {second} from EMA with that EOB attached{ahead}; keep the acceptance report as proof of timely filing.")
         else:
             # (a part of the share the first payer paid itself since is off it: the second payer needs that payment's EOB too)
@@ -4071,10 +4098,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             steps.append("Medicaid pays last: never bill the patient for what Medicaid covers.")
         who = "Biller"
         buttons += ["copy_instructions", "mark_billed"]
-        expected, expected_basis = owed, ("the most the first payer's share can be: EMA's balance after its payment (its remittance is not on file)"
-                                          if ev.get("share_unknown") else "the share the first payer left, by EMA's postings (its remittance is not on file)"
-                                          if ev.get("first_remittance") == "not on file" else
-                                          _medicaid_basis(ev, second) or "the share the first payer left (its 835)")
+        expected, expected_basis = owed, _medicaid_basis(ev, second) or _share_basis(ev)
     elif route == "contract" and answer_steps.kind(f, fx) == "unpriced":
         # an HMO's $0 on a code it changed: one claim's own question first, with its day to dispute (the read of 24 Dec 2026)
         said = answer_steps.own(f, fx, t)
@@ -4416,6 +4440,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             action, steps, who, extra = _own_choice(ownstep, ["copy_instructions", "log_outcome", "let_go"])
         else:
             action, steps, who, extra = _decide_step(conn, f, fx, st, t)
+        if "build_packet" in extra and not has_letter(f):
+            steps = [*steps, NO_LETTER]
         if rule == S.NOTHING_SENT_RULE:
             steps = [_NOT_A_CALL.format(grp)] + steps
         buttons += extra
@@ -4672,7 +4698,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
     for b in buttons:
         if b in BUTTONS and b not in btn:
             btn.append(b)
-    if rule in S.CHECK_RULES:
+    if rule in S.CHECK_RULES or not has_letter(f):
         btn = [b for b in btn if b not in ("build_packet", "fax_payer")]
     stored_ev = f.get("expected_value_cents")
     ranked = (min(int(stored_ev), expected) if stored_ev is not None and expected else
@@ -6489,10 +6515,14 @@ def _found_payment_says(f: dict) -> str:
 
 
 def _first_eob_says(f: dict, second: str) -> str:
-    """What a second payer's share says to do when the first payer's payment is in EMA alone (detect.run_secondary_ema_alone)."""
+    """What a second payer's share says to do when the first payer's answer is in EMA alone (detect.run_secondary_ema_alone): its payment, or a price
+    it put wholly on the patient. A Medicaid plan's price is said as the other second payer items say it."""
     ev = S._ev(f)
     first, share = S.first_words(f, "the payer"), ev.get("share") or "the patient's share"
-    owed = usd(int(f.get("shortfall_cents") or 0))
+    owed, price = usd(int(f.get("shortfall_cents") or 0)), S.medicaid_price_words(ev, "It")
+    if price or ev.get("wholly_on_patient"):
+        return (f"Get {_poss(first)} EOB, then bill {second}: by EMA's postings {first} {S.first_payer_left(f)}, and nothing from {second} is on file."
+                + (f" {price}." if price else ""))
     # where EMA holds no allowed amount and no write-down from the first payer, only that EOB says the share
     what = f"the share it says, {owed} at most by EMA's postings" if ev.get("share_unknown") else f"{owed} (the {share.removeprefix('the ')})"
     return (f"Get {_poss(first)} EOB, then bill {second} for {what}: EMA shows {first} paid "
@@ -7499,6 +7529,11 @@ def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: s
         action = _no_appeal_words(action)
         steps = [_no_appeal_words(x) for x in steps] + [na[:1].upper() + na[1:] + "."]
     return action, steps, who, buttons
+
+
+# (the app writes its letters from the payer's remittance: fifteen rows known to EMA alone offered one that ended in an error, 2 Jan 2027)
+NO_LETTER = ("No letter can be built here: the payer's remittance of this answer is not on file. Send the request on the payer's portal or its dispute form, with "
+             "the claim number, the day and the code.")
 
 
 def _own_choice(own: dict, std: list[str]) -> tuple[str, list[str], str, list[str]]:

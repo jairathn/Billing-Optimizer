@@ -769,6 +769,12 @@ def late_dispute(f: dict) -> bool:
             and f.get("signal") not in ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
 
+def has_letter(f: dict) -> bool:
+    """Whether the app can write a letter for the item (`f`: its row). It writes one from the payer's remittance: a refusal that only EMA's postings
+    show has none, nor does a pattern or a context row. A takeback and a card fee are written from the payment itself."""
+    return bool(f.get("claim_key")) or f.get("signal") in ("TAKEBACK", "FEE_SKIM")
+
+
 def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = None) -> dict[str, Any]:
     """`clinical` is the list of paragraphs written from the reviewed note; without it the letter carries prompts in brackets."""
     f = d.get("answer") or d["finding"]        # (under the payer's newest answer, where the item's page works that one: answer_letters.facts)

@@ -31,21 +31,22 @@ def _measured(s) -> dict:
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_answer_is_measured_from_the_latest_send_of_its_claim_before_it(tmp_path, kind):
     """25 claims sent to Anthem on June 1, sent again under the same claim ids on September 15, and answered October 5: 20
-    days each (the June sends had no answer). 25 claims sent to Humana once on June 1 and answered September 9: 100 days
-    each. Anthem's 95th percentile is the floor (NO_ANSWER_DAYS), not 126 days; Humana's stays 100."""
+    days each (the June sends had no answer). 25 claims sent to Humana once on June 1 and answered August 20: 80 days
+    each. Anthem's 95th percentile is the floor (NO_ANSWER_DAYS), not 126 days; Humana's stays 80. (A time over 90 days is not
+    waited for, whoever measured it: tests/test_how_long_a_claim_waits.py, 1 Jan 2027.)"""
     s = _store(tmp_path, kind)
     resent = [f"CB0000R{i:02d}C017" for i in range(1, 26)]
     once = [f"CB0000S{i:02d}C017" for i in range(1, 26)]
     send(s, tmp_path, [clm837(c, LINE) for c in resent] + [clm837(c, LINE, payer=HUMANA) for c in once], "20260601")
     send(s, tmp_path, [clm837(c, LINE) for c in resent], "20260915")
-    _remits(s, tmp_path, [answer(c, dos="20260520") for c in once], "20260909", payer="HUMANA", payer_id="HUMNA")
+    _remits(s, tmp_path, [answer(c, dos="20260520") for c in once], "20260820", payer="HUMANA", payer_id="HUMNA")
     _remits(s, tmp_path, [answer(c, dos="20260520") for c in resent], "20261005")
     got = _measured(s)
     groups = got["groups"]
     anthem = next(v for k, v in groups.items() if k.startswith("Anthem"))
     humana = next(v for k, v in groups.items() if k.startswith("Humana"))
     assert anthem == {"p95": max(NO_ANSWER_DAYS, 20), "n": 25}, groups
-    assert humana == {"p95": 100, "n": 25}, groups
+    assert humana == {"p95": 80, "n": 25}, groups
     assert got["all"]["n"] == 50, got["all"]
     s.close()
 

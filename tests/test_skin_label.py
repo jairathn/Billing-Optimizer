@@ -253,7 +253,9 @@ def figures(store, today: str = TODAY) -> dict:
     eng = alerts.AlertEngine(c, today=today)
     eng.deadline_rule()
     out["alerts"] = sorted([a["kind"], a.get("n_recent"), a.get("cents_recent")] for a in eng.active.values())
-    out["report"] = report.build_report(store)
+    # (without its title, which holds the minute it was written: two reports of one store differed where the clock's minute turned over
+    # between them)
+    out["report"] = report.build_report(store).split("\n", 1)[1]
     return json.loads(json.dumps(out, default=str, sort_keys=True))
 
 

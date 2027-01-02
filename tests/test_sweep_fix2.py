@@ -618,6 +618,40 @@ def test_p5_an_837_of_the_bill_inside_the_limit_keeps_it_listed(store, ledger, t
     assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
 
 
+@pytest.mark.parametrize("sent, reach, rule", [("2025-08-28", True, "filed_late"), ("2025-08-28", False, None), ("2025-01-20", True, None)],
+                         ids=["sent_after_it", "an_entry_voided_before_the_report_begins", "sent_inside_it"])
+def test_p5_a_claim_on_file_sent_after_the_limit_leaves_the_charge_entry_its_proof(store, ledger, tmp_path, sent, reach, rule):
+    """The only 837 on file is this claim's own, five days after its charge went into EMA, and the 837s on file begin that day: an earlier
+    send could lie before them, so they alone prove nothing. EMA's charge entry does, as it does where no 837 is on file (1 Jan 2027: once the
+    page of a refusal only EMA shows read our own claim, six lost treatments came back on the list). Not where EMA's reports could hide an
+    earlier entry, nor where the claim left inside the limit."""
+    _tables_837(store)
+    _send837(store, "K0", F.claim_id(1), sent, [("99213", "", 1, "2025-01-10")], payer=VA_835, payer_id="VACCN", sub="M-VA-1")
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4), reach=reach)
+    store.conn.execute("UPDATE findings SET payment_date = '2025-09-04'")       # (the day EMA posted the refusal, as detection gives it)
+    store.conn.commit()
+    x = st(store, "2025-10-01")
+    if rule:
+        assert (x["work_state"], x["rule"], x["closed_on"]) == ("expired", rule, "2025-07-09"), (x["work_state"], x["rule"], x["state_basis"])
+        assert "the charge first went into EMA on Aug 23, 2025" in x["state_basis"], x["state_basis"]
+    else:
+        assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_p5_a_claim_sent_in_time_with_no_member_number_still_says_so(store, ledger, tmp_path):
+    """This claim's own file, sent ten days after the visit, names no member number, so no search by the member finds it. It went out in time: EMA's later
+    charge entry (the charge was entered anew) proves nothing."""
+    _tables_837(store)
+    _send837(store, "K0", F.claim_id(1), "2025-01-20", [("99213", "", 1, "2025-01-10")], payer=VA_835, payer_id="VACCN", sub="M-VA-1")
+    store.conn.execute("UPDATE claims_837 SET subscriber_id = NULL")
+    store.conn.commit()
+    ema_denied_late(store, ledger, tmp_path, dos=D(2025, 1, 10), entered=D(2025, 8, 23), denied=D(2025, 9, 4))
+    store.conn.execute("UPDATE findings SET payment_date = '2025-09-04'")
+    store.conn.commit()
+    x = st(store, "2025-10-01")
+    assert x["rule"] != "filed_late" and listed(x, "2025-10-01"), (x["work_state"], x["rule"], x["state_basis"])
+
+
 def test_p5_another_patients_claim_whose_id_starts_with_this_bill_is_not_one_of_its_sends(store, ledger, tmp_path):
     """P5 counts every 837 of the bill's subscribers for the code and day as a send. Another patient's claim whose id
     starts with this bill, sent inside VA's limit, is not one: this claim (no 837 of its own) is still lost on EMA's

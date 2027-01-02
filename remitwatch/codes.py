@@ -2057,10 +2057,23 @@ GROUP_TWINS = {
 GROUP_TWINS.update({v: k for k, v in list(GROUP_TWINS.items())})
 
 
+# One name for all of a company's plans. In June 2026 Humana's remittances went from HUMANA to HUMANA CARE PLAN for every plan at once, its payer id and
+# filing indicators staying as they were. Most of those claims are Medicare Advantage, and the name rules say so; beside the indicator of an indemnity or PPO
+# plan (15, 12) it is the plan HUMANA was there: the supplement that pays after Original Medicare, or a commercial plan (2 Jan 2027: 483 answers of the
+# supplement were filed under a plan nobody with Original Medicare can have, and ModMed's "Humana Commercial" was no longer the same payer)
+_ONE_NAME_FOR_ALL = re.compile(r"\s*HUMANA CARE PLAN\b", re.I)
+
+
+def named_group(name: str | None, cfi: str | None) -> tuple[str, str]:
+    """(payer group, kind) as the payer's name gives them (normalize_payer), but for a name the company prints for all its plans, which
+    the claim filing indicator has to tell apart."""
+    return ("Humana", "commercial") if cfi in ("12", "15") and _ONE_NAME_FOR_ALL.match(name or "") else normalize_payer(name)
+
+
 def payer_group_kind(name: str | None, cfi: str | None) -> tuple[str, str]:
     """Payer group and kind for a claim: the payer name rules refined by the claim filing indicator (CLP06).
     Medicare Advantage and Medicaid products that share a commercial payer's name get their own group."""
-    grp, kind = normalize_payer(name)
+    grp, kind = named_group(name, cfi)
     if grp in FIXED_KIND_GROUPS:
         return grp, kind            # a plan whose kind its claim filing indicator misreports
     refined = payer_kind_from_cfi(cfi, kind)

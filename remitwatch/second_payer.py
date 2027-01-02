@@ -1088,9 +1088,13 @@ def duplicate(fx: dict) -> dict | None:
     first = sorted((x for x in rows if str(x.get("status")) in ("1", "4", "19") and not S._same_payer(S.row_group(x)[0], grp)),
                    key=lambda x: (str(x.get("date") or ""), x["line_key"]))
     now = next((x for x in reversed(S.standing_rows(first)) if (x.get("paid") or 0) > 0 or _share_of(x) > 0), None)
-    if now is None or _share_of(now) <= 0:
+    alone = _first_in_ema_alone(fx) if now is None else None        # (paid again since on a check whose remittance is not on file)
+    if now is None and not (alone and alone["share"]) or now is not None and _share_of(now) <= 0:
         return None
-    base = {"first": S.row_words(now, "the first payer"), "on": str(now.get("date") or "")[:10], "paid": int(now.get("paid") or 0), "share": _share_of(now)}
+    base = {k: alone[k] for k in ("first", "on", "paid", "share", "by")} if alone else \
+        {"first": S.row_words(now, "the first payer"), "on": str(now.get("date") or "")[:10], "paid": int(now.get("paid") or 0), "share": _share_of(now)}
+    # (what the first payer had left by a day: its newest answer of that day or before)
+    by_then = lambda on: next((_share_of(x) for x in reversed(first) if str(x.get("date") or "")[:10] <= on and str(x.get("date") or "")[:10] < base["on"]), 0)  # noqa: E731
     gone = [x for x in mine if (x.get("paid") or 0) > 0 and (x.get("reversed_by") or (x.get("taken") or 0) >= x["paid"])]
     held = [x for x in S.standing_rows(mine) if (x.get("paid") or 0) - int(x.get("taken") or 0) > 0]
     if looked_again(f) and (gone or held):
@@ -1099,7 +1103,8 @@ def duplicate(fx: dict) -> dict | None:
         x = max(gone, key=lambda r: str(r.get("date") or ""))
         back = [str(r.get("date") or "")[:10] for r in rows if str(r.get("status")) == "22" and S._same_payer(S.row_group(r)[0], grp)
                 and str(r.get("date") or "") >= str(x.get("date") or "")]
-        return dict(base, kind="restore", second_paid=int(x["paid"]), second_on=str(x.get("date") or "")[:10], took_on=min(back, default=None))
+        on = str(x.get("date") or "")[:10]
+        return dict(base, kind="restore", second_paid=int(x["paid"]), second_on=on, took_on=min(back, default=None), then_left=by_then(on))
     if not gone and not held:
         # (no remittance of that payment on file: EMA's postings of the second payer's money, put on the line and taken off again)
         # (EMA posts both plans of one insurer as the primary's: the first plan's carry its name)
@@ -1111,7 +1116,8 @@ def duplicate(fx: dict) -> dict | None:
         if looked_again(f) and posts:
             return None
         if minus and sum(p["cents"] for p in posts) <= 0:
-            return dict(base, kind="restore", second_paid=int(plus["cents"]), second_on=str(plus["posted"])[:10], took_on=str(minus["posted"])[:10])
+            on = str(plus["posted"])[:10]
+            return dict(base, kind="restore", second_paid=int(plus["cents"]), second_on=on, took_on=str(minus["posted"])[:10], then_left=by_then(on))
         held = [p for p in posts if p["cents"] > 0]
     paid = [x for x in S.standing_rows(first) if (x.get("paid") or 0) > 0]
     # (a line the first payer had itself refused as a duplicate and then paid beside the other one is a lesion of its own, on whatever day)
@@ -1125,7 +1131,7 @@ def duplicate(fx: dict) -> dict | None:
     if was is not None and (not held or told and not told["whole"]):
         return dict(base, kind="early", was_on=str(was.get("date") or "")[:10], was_paid=int(was.get("paid") or 0), was_share=_share_of(was),
                     **({"second_paid": told["paid"], "second_on": told["on"]} if told else {}))
-    if S.two_plans(f) and not held and not looked_again(f) and base["first"] == plan_words(f.get("payer_group"), f.get("payer_name"), "first", f.get("payer_name")):
+    if S.two_plans(f) and not held and not alone and not looked_again(f) and base["first"] == plan_words(f.get("payer_group"), f.get("payer_name"), "first", f.get("payer_name")):
         return dict(base, kind="plan", own_member=(S.answered_file(fx) or {}).get("own_member"))
     return None
 
@@ -1259,11 +1265,23 @@ def nothing_more(fx: dict, res: dict) -> None:
     S._billed_in_ema(fx, res, ar, [S._ar_row(a, "patient") for a in ar["patient"]], owed, on, put, left_by=before["first"])
 
 
+# (of the first payer's payment that EMA alone shows)
+NOT_ON_FILE = "That remittance is not on file here: get the EOB first, from EMA's posting or from the payer's portal."
+
+
 def _paid_as_if_first(got: dict, f: dict) -> bool:
-    """Whether the payment the second payer took back was more than the share it owes: it had paid as if no other plan did."""
+    """Whether the payment the second payer took back was more than the share it owes: it had paid as if no other plan did, or the larger share
+    the first payer had left by then (_older_share)."""
     from . import states as S
     owed = f.get("shortfall_cents") or 0
     return owed > 0 and got["second_paid"] > owed + S.SLACK_CENTS
+
+
+def _older_share(got: dict) -> bool:
+    """Whether the payment the second payer took back was no more than what the first payer had left by then, which is not what it leaves now."""
+    from . import states as S
+    then = got.get("then_left") or 0
+    return 0 < (got.get("second_paid") or 0) <= then + S.SLACK_CENTS and abs(then - got["share"]) > S.SLACK_CENTS
 
 
 def _dup_why(got: dict, second: str, f: dict) -> str:
@@ -1271,8 +1289,13 @@ def _dup_why(got: dict, second: str, f: dict) -> str:
     from . import states as S
     first, on = got["first"], S.day(got["on"])
     if got["kind"] == "restore" and _paid_as_if_first(got, f):
-        return (f"{second} paid {S.usd(got['second_paid'])} on {S.day(got['second_on'])} as if no other plan had paid, took it back"
-                + (f" on {S.day(got['took_on'])}" if got.get("took_on") else "") + " and calls the claim a duplicate: ask which claim it points to, "
+        took = f" on {S.day(got['took_on'])}" if got.get("took_on") else ""
+        if _older_share(got):
+            return (f"{second} paid {S.usd(got['second_paid'])} on {S.day(got['second_on'])}, of the {S.usd(got['then_left'])} {first} had left by then, took it "
+                    f"back{took} and calls the newer claim a duplicate: ask which claim it points to, and for the {S.usd(got['share'])} {first} leaves since "
+                    f"{on} if that one never paid")
+        return (f"{second} paid {S.usd(got['second_paid'])} on {S.day(got['second_on'])} as if no other plan had paid, took it back{took}"
+                " and calls the claim a duplicate: ask which claim it points to, "
                 f"and for the share {first} left if that one never paid")
     if got["kind"] == "restore":
         return (f"{second} paid {S.usd(got['second_paid'])} of this share on {S.day(got['second_on'])}, took it back"
@@ -1312,19 +1335,31 @@ def forwarded_copy(fx: dict) -> str | None:
 
 
 def duplicate_step(fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]:
-    """The next step of a second payer's duplicate refusal that is no duplicate (duplicate): (the action, its steps, who)."""
+    """The next step of a second payer's duplicate refusal that is no duplicate (duplicate): (the action, its steps, who). Where EMA alone shows
+    the first payer's payment, its EOB comes first: nobody finds that remittance here."""
+    from . import states as S
+    got = st["second_dup"]
+    do, steps, who = _duplicate_step(fx, st, facts)
+    if got.get("by") == "ema":
+        steps = [f"EMA shows {_poss(got['first'])} payment of {S.usd(got['paid'])}, posted on {S.day(got['on'])}, which left {S.usd(got['share'])}. {NOT_ON_FILE}", *steps]
+    return do, steps, who
+
+
+def _duplicate_step(fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]:
     from . import states as S
     f, got = fx["item"], st["second_dup"]
     second, first, on = S.payer_words(f, "the second payer"), got["first"], S.day(got["on"])
-    owed = S.usd(f.get("shortfall_cents"))
+    owed, newest = S.usd(f.get("shortfall_cents")), "newest " if _older_share(got) else ""
     closing = f"Paid: post it and the item closes. Refused again: ask for the claim number and check that paid {_poss(first)} share, and work that."
     if got["kind"] == "restore" and _paid_as_if_first(got, f):
         # it had paid as if no other plan did: that payment was too much and stays taken back, the share alone is owed
         return (f"Ask {second} which claim its duplicate refusal points to, and to pay the {owed} {first} left.",
                 [forwarded_copy(fx) or f"{first[:1].upper()}{first[1:]} may have forwarded the claim itself too: {second} then has two copies and must pay one of "
                  "them. Ask for the number of the other claim, and whether and when it paid.",
-                 f"Do not ask for the {S.usd(got['second_paid'])} it took back: on {S.day(got['second_on'])} it paid as if no other plan had paid.",
-                 f"That one never paid: ask {second} to process this claim with {_poss(first)} remittance and pay {owed}. That one paid: find its "
+                 f"Do not ask for the {S.usd(got['second_paid'])} it took back: " + (
+                     f"that answered the {S.usd(got['then_left'])} {first} had left by {S.day(got['second_on'])}, and {first} has answered again since."
+                     if _older_share(got) else f"on {S.day(got['second_on'])} it paid as if no other plan had paid."),
+                 f"That one never paid: ask {second} to process this claim with {_poss(first)} {newest}remittance and pay {owed}. That one paid: find its "
                  "check and post it here.", facts], "A/R follow-up biller")
     if got["kind"] == "restore":
         return (f"Ask {second} which claim its duplicate refusal points to, and to restore the {S.usd(got['second_paid'])} it paid on "
@@ -2198,6 +2233,9 @@ def behind(fx: dict) -> dict | None:
         return {"first": S.row_words(last, "the first payer"), "kind": S.row_group(last)[1], "on": str(last.get("date") or "")[:10], "by": "835",
                 "paid": sum(max(0, int(x.get("paid") or 0)) for x in newest.values()), "share": sum(_share_of(x) for x in newest.values()),
                 "of": ", ".join(w for c, w in S.SHARE_NAMES.items() if c in left)}
+    alone = _first_in_ema_alone(fx)
+    if alone:
+        return alone
     said = ev.get("asked_share")
     if isinstance(said, dict) and said.get("first") and int(said.get("cents") or 0) > 0:
         return {"first": said["first"], "on": str(said.get("on") or "")[:10], "by": said.get("by") or "837", "paid": 0, "share": int(said["cents"])}
@@ -2206,14 +2244,36 @@ def behind(fx: dict) -> dict | None:
                 and (not on or s["date"] <= on) and S._same_payer(S._837_payer(s)[0], grp)), key=lambda s: s["date"], default=None)
     if send:
         return {"first": " ".join(str(send["other_payer"]).split()), "on": send["date"], "by": "837", "paid": 0, "share": 0}
-    paid = [p for p in (fx.get("ema") or {}).get("pays") or [] if p.get("role") == "primary" and int(p.get("cents") or 0) > 0
-            and (str(p.get("svc") or "")[:10], p.get("cpt")) in wanted and (not on or str(p.get("posted") or "")[:10] <= on)
-            and S._grp_kind(p.get("payer"))[1] not in PAY_LAST and not G.same_company(p.get("group") or p.get("payer"), grp)]
-    if paid:
-        last = max(paid, key=lambda p: str(p.get("posted") or ""))
-        return {"first": called(last.get("group"), last.get("payer")), "on": str(last.get("posted") or "")[:10], "by": "ema",
-                "paid": sum(int(p["cents"]) for p in paid), "share": 0}
+    paid = [p for p in _firsts_money(fx, wanted) if not on or str(p.get("posted") or "")[:10] <= on]
+    last = max((p for p in paid if int(p["cents"]) > 0), key=lambda p: str(p.get("posted") or ""), default=None)
+    left = sum(int(p["cents"]) for p in paid)           # (less what it has taken back)
+    if last and left > 0:
+        return {"first": called(last.get("group"), last.get("payer")), "on": str(last.get("posted") or "")[:10], "by": "ema", "paid": left, "share": 0,
+                "paper": not last.get("in_835")}
     return None
+
+
+def _firsts_money(fx: dict, wanted: set[tuple]) -> list[dict]:
+    """What EMA posted on the item's services (`wanted`: (day, code)) as the money of the payer before the item's own, and as taken back by it."""
+    from . import settled as G, states as S
+    f = fx["item"]
+    return [p for p in (fx.get("ema") or {}).get("pays") or [] if p.get("role") == "primary" and int(p.get("cents") or 0)
+            and (str(p.get("svc") or "")[:10], p.get("cpt")) in wanted
+            and S._grp_kind(p.get("payer"))[1] not in PAY_LAST and not G.same_company(p.get("group") or p.get("payer"), f.get("payer_group"))]
+
+
+def _first_in_ema_alone(fx: dict) -> dict | None:
+    """The first payer's payment behind a second payer's refusal of its share, where EMA alone shows it (evidence 'second_share': its remittance is not
+    on file), as `behind` gives one, or None: what it paid and left as the run read them, whichever of the two EMA posted first."""
+    from . import states as S
+    told = S._ev(fx["item"]).get("second_share")
+    if not isinstance(told, dict) or told.get("first_remittance") != "not on file" or int(told.get("first_paid_cents") or 0) <= 0:
+        return None
+    wanted = {(str(d or "")[:10], c) for d, c in S._service_keys(fx["item"])}
+    last = max((p for p in _firsts_money(fx, wanted) if int(p["cents"]) > 0), key=lambda p: str(p.get("posted") or ""), default=None)
+    return {"first": called(last.get("group"), last.get("payer")) if last else told.get("first_payer") or "the first payer",
+            "on": str(told.get("first_paid_on") or "")[:10], "by": "ema", "paper": True, "paid": int(told["first_paid_cents"]),
+            "share": 0 if told.get("share_unknown") else int(told.get("share_cents") or 0)}
 
 
 def medicare_first(fx: dict) -> bool:
@@ -2292,13 +2352,14 @@ def behind_step(fx: dict, said: str, to: str | None = None) -> str | None:
     if got["by"] == "837":
         how = f"the claim sent to {grp} says that {first} answered first" + (f" and left {S.usd(got['share'])}" if got["share"] else "")
     elif got["by"] == "ema":
-        how = f"EMA shows {_poss(first)} payment of {S.usd(got['paid'])}, posted on {S.day(got['on'])}"
+        how = f"EMA shows {_poss(first)} payment of {S.usd(got['paid'])}, posted on {S.day(got['on'])}" + (f", which left {S.usd(got['share'])}" if got["share"] else "")
     else:
         parts = [f"{word} {S.usd(got[k])}" for word, k in (("paid", "paid"), ("left", "share")) if got[k]]
         how = f"{first} answered first, on {S.day(got['on'])}, " + ("and " if len(parts) == 1 else "") + " and ".join(parts)
+    get = f" {NOT_ON_FILE}" if got.get("paper") else ""
     if to:
-        return f"This is the claim to the second payer: {how}. Send {_poss(first)} remittance with it: {to} pays only its part of what is left."
-    return (f"This is the claim to the second payer: {how}. Send {_poss(first)} remittance with whatever goes to {grp}, the claim or the "
+        return f"This is the claim to the second payer: {how}.{get} Send {_poss(first)} remittance with it: {to} pays only its part of what is left."
+    return (f"This is the claim to the second payer: {how}.{get} Send {_poss(first)} remittance with whatever goes to {grp}, the claim or the "
             f"dispute: {grp} needs it to pay its part.")
 
 

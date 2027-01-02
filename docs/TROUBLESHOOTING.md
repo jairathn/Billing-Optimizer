@@ -501,10 +501,16 @@ as open until a year after the payer's answer; a service under a claim the pract
 payer kept back from a later check, counted as owed where nothing took its place; a second payer's $0 that went by the
 first payer's old remittance, or took the claim for a first payer's, counted as no answer to the share; a Medicare
 Advantage plan's payment EMA posted under its company's plain name counted as the first payer's own; and a share only
-a Medicaid plan that does not take the clinician could owe left out (version 14). Most were there before. Read the
-Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next
-week's audit counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
-dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+a Medicaid plan that does not take the clinician could owe left out (version 14); a deductible that EMA alone shows
+counted as the second payer's to answer; a share left by a payment EMA alone shows, made after its payer took an older
+one back, counted at what the new payment left; a second payer's denial of such a share counted, one of the whole claim
+too; what a payer kept of an old payment for another service of the claim counted as no payment of this one; what a
+second payer's answer put on the patient itself never counted as refused; a second payer's denial counted too where the
+first payer refused before it paid and no usual payment is on file; and a claim called late after the usual wait where
+its payer's own time reads over 90 days (version 15). Most were there before.
+Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit
+counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with their
+charge, not in the dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
 **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
 practice is), in the first run of the week that may send it, after that week's self-audit (`report.report_due`; meta

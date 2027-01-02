@@ -198,6 +198,24 @@ def test_a_run_whose_hide_pass_lets_an_item_go_passes_its_own_self_check(tmp_pat
     w.store.close()
 
 
+@pytest.mark.parametrize("today,once", [("2026-05-03", "open"), ("2029-05-03", "past its last day")], ids=["in time", "past its last day"])
+def test_an_item_the_rule_lets_go_reads_so_from_its_first_run(tmp_path, kind, today, once):
+    """An item made and hidden by the same run, whose last day to act had passed already, read "expired" until the next run changed it to "let go by
+    the rule" (1 Jan 2027: the live version run a second time on its own result moved five such items). A second run changes nothing."""
+    w = World(tmp_path, kind)
+    conn = w.store.conn
+    _add_rule(conn, "2026-05-02T15:00:00+00:00")
+    w.remit([clm("CB0000460C017", "1", "400.00", "0.00", sv(CODE, "400.00", "0.00", 1, "CAS*CO*50*400.00~", DOS), dos=DOS)],
+            "20260425", payer="CIGNA", payer_id="CIGNA")
+    seen = []
+    for run in ("r1", "r2"):
+        w.run(run, today=today)
+        f, = _by_pcn(w).values()
+        seen.append((f["status"], f["work_state"], f["state_rule"]))
+    assert seen == [("dismissed", "accepted", "hidden_rule")] * 2, (once, seen)
+    w.store.close()
+
+
 def test_a_claim_with_77600_and_17311_leaves_77600_out_and_keeps_17311s_money(tmp_path, kind):
     w = _world(tmp_path, kind)
     mixed = [k for k, r in _by_pcn(w).items() if r["signal"] == "CLAIM_DENIED_UNPAID" and len(_ev(r).get("codes") or []) == 2]

@@ -25,6 +25,7 @@ from tests.test_features import clean_visits  # noqa: E402
 from tests.test_takebacks_and_recoveries import World, kind  # noqa: E402,F401
 
 HUMANA = {"payer": "HUMANA CARE PLAN", "payer_id": "HUMNA"}
+ADVANTAGE = {"cfi": "16"}       # how Humana marks a claim of its Medicare Advantage plans: since June 2026 its name is the same for every plan
 MEDICAID = {"payer": "IN MEDICAID", "payer_id": "INMCD"}
 BILL = "CB0000700"
 TODAY = "2026-06-01"            # the run's day (pinned: the windows below are open on it)
@@ -42,7 +43,7 @@ def primary_answer(coinsurance: bool = True) -> str:
     paid, cas = ("23.00", "CAS*PR*2*6.00~CAS*CO*253*0.50~CAS*CO*45*32.50~") if coinsurance else ("29.50", "CAS*CO*45*32.50~")
     return clm(f"{BILL}C017", "1", "172.00", paid,
                sv("17000", "62.00", paid, 1, cas, allowed="29.50", mods="59")
-               + sv("99203", "110.00", "0.00", 1, "CAS*PR*1*105.00~CAS*CO*45*5.00~", allowed="105.00", mods="25"), payer_ctl="HU1")
+               + sv("99203", "110.00", "0.00", 1, "CAS*PR*1*105.00~CAS*CO*45*5.00~", allowed="105.00", mods="25"), payer_ctl="HU1", **ADVANTAGE)
 
 
 @pytest.mark.parametrize("coinsurance", [True, False], ids=["both_left_a_share", "one_paid_in_full"])
@@ -96,7 +97,7 @@ def test_a_share_a_supplement_paid_in_full_is_never_written_down_to_a_row_of_no_
     w = World(tmp_path, kind)
     w.remit(clean_visits(1, 25, "17000", "62.00", "20.00"), "20260301", **MEDICAID)
     w.remit([clm(f"{BILL}C017", "1", "62.00", "0.00", sv("17000", "62.00", "0.00", 1, "CAS*PR*1*29.50~CAS*CO*45*32.50~", allowed="29.50", mods="59"),
-                 payer_ctl="HU1")], "20260501", **HUMANA)
+                 payer_ctl="HU1", **ADVANTAGE)], "20260501", **HUMANA)
     w.remit([clm(f"{BILL}C018", "2", "62.00", "29.50", sv("17000", "62.00", "29.50", 1, "CAS*OA*23*32.50~", mods="59"), payer_ctl="G1")],
             "20260506", payer="MEDIGAP PLAN", payer_id="MEDIGAP01")
     w.remit([clm(f"{BILL}C019", "1", "62.00", "0.00", sv("17000", "62.00", "0.00", 0, "CAS*CO*B7*62.00~", mods="59"), payer_ctl="MD1")],
@@ -113,7 +114,7 @@ def test_a_refusal_of_one_lesion_asks_for_that_lesions_share(tmp_path, kind, pai
     not $0.00 where a supplement has paid the other."""
     w = World(tmp_path, kind)
     lesion = sv("17000", "62.00", "0.00", 1, "CAS*PR*1*29.50~CAS*CO*45*32.50~", allowed="29.50", mods="59")
-    w.remit([clm(f"{BILL}C017", "1", "124.00", "0.00", lesion + lesion, payer_ctl="HU1")], "20260501", **HUMANA)
+    w.remit([clm(f"{BILL}C017", "1", "124.00", "0.00", lesion + lesion, payer_ctl="HU1", **ADVANTAGE)], "20260501", **HUMANA)
     if paid:
         w.remit([clm(f"{BILL}C018", "2", "62.00", "29.50", sv("17000", "62.00", "29.50", 1, "CAS*OA*23*32.50~", mods="59"), payer_ctl="G1")],
                 "20260506", payer="MEDIGAP PLAN", payer_id="MEDIGAP01")

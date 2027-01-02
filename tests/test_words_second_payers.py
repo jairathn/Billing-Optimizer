@@ -232,7 +232,8 @@ def test_emas_posting_of_the_first_payer_counts_where_no_file_names_it(w):
     finally:
         w.conn.row_factory = was
     got = second_payer.behind_step(fx, "Send the claim again.")
-    assert got and "EMA shows Medicare Test Region's payment of $72.00, posted on Apr 3, 2026. Send Medicare Test Region's remittance" in got, got
+    assert got and ("EMA shows Medicare Test Region's payment of $72.00, posted on Apr 3, 2026. That remittance is not on file here: get the EOB first, from "
+                    "EMA's posting or from the payer's portal. Send Medicare Test Region's remittance") in got, got
 
 
 @pytest.mark.parametrize("how", ["the only payer", "answered after the refusal", "Medicaid, the last payer", "taken back"])

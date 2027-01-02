@@ -3702,11 +3702,11 @@ def _with_payer_rules(detail: dict) -> dict:
 
 @app.get("/api/appeal/{finding_id}")
 def appeal(finding_id: str, _: str = Depends(require_auth)):
-    from .appeals import build_packet
+    from .appeals import build_packet, has_letter
 
     detail = _with_payer_rules(_letter_detail(finding_id))
     f = detail["finding"]
-    if not f.get("claim_key") and f.get("signal") not in ("TAKEBACK", "FEE_SKIM"):
+    if not has_letter(f):
         # context rows (sequestration, MIPS) and contract-level findings have no letter: there is nothing to reprocess
         raise HTTPException(400, "There is no letter for this kind of finding.")
     if SHOW_PHI and detail.get("claim"):

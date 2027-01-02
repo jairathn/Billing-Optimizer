@@ -336,15 +336,16 @@ def test_a_claim_dated_by_its_filing_limit_says_to_send_it_again(store, ledger, 
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("evidence,says", [
     # sent on day 20, waited for 36 days, an answer due 30 days after the send
-    ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 36}, "in 36 days; Anthem / BCBS answers 95% of claims within 30 days after they are sent"),
+    ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 36}, "in 36 days; insurers usually answer claims within 30 days after they are sent"),
     # not due yet by that count: it is not told by it
-    ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 20}, "in 20 days; Anthem / BCBS answers 95% of claims within 45 days"),
-    # nothing says when it was due: the payer's own time from the visit
-    ({"sent": dd(20), "days_waiting": 36}, "in 36 days; Anthem / BCBS answers 95% of claims within 45 days"),
+    ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 20}, "in 20 days; insurers usually answer claims within 45 days"),
+    # nothing says when it was due: the usual time from the visit
+    ({"sent": dd(20), "days_waiting": 36}, "in 36 days; insurers usually answer claims within 45 days"),
     # EMA's own measure stays as it is
     ({"sent": dd(20), "answer_due": dd(50), "days_waiting": 36, "turnaround_days": 28}, "in 36 days; Anthem / BCBS answers 95% of claims within 28 days")])
 def test_a_claim_is_overdue_by_the_time_its_wait_is_counted_from(store, ledger, tmp_path, host, evidence, says):
-    """"No answer in 36 days; answers 95% of claims within 45 days" read as too early to chase: the 45 days are counted from the visit."""
+    """"No answer in 36 days; answers 95% of claims within 45 days" read as too early to chase: the 45 days are counted from the visit. Nobody has
+    measured Anthem's time here, so the sentence names no payer (1 Jan 2027: tests/test_how_long_a_claim_waits.py)."""
     never_answered(store, ANT, until=820, evidence=evidence)
     load(store, ledger, tmp_path, [ema_charge(F.link_no(1), cpt="99213", amount=210), later(posted=D.fromisoformat(dd(60)))])
     said = told(store, ledger, tmp_path, host, dd(60))["verdict"]["sentence"]

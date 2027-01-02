@@ -1568,8 +1568,12 @@ def paid_on_work(fx: dict, anchor: str | None, text: str, rows: list, put) -> di
     rows835 = fx["r835"]["rows"]
     standing = S.still_paid(fx, rows835)
 
+    # a second payer refused what the first one left: what that one pays, the same claim sent to it again, is its own part and never the share
+    first = S._left_the_share(fx)
+
     def of_payer(x: dict) -> bool:
-        return x.get("status") in ("1", "19") or same_company(S.row_group(x)[0], f.get("payer_group"))
+        return same_company(S.row_group(x)[0], f.get("payer_group")) or (
+            x.get("status") in ("1", "19") and not any(same_company(S.row_group(x)[0], g) for g in first))
 
     def ours(x: dict) -> bool:
         return (str(x.get("date") or "") > anchor and x.get("line_key") != f.get("line_key") and (x.get("paid") or 0) > 0

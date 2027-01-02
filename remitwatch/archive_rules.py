@@ -1416,6 +1416,10 @@ def same_payer_paid_before(conn: sqlite3.Connection, items: Iterable[Mapping], *
         # the item is the payer's own restatement of an earlier payment (a B13 piece)
         if own_piece:
             match = _restates(a, [x for x in same if x.standing > 0 and not _after(x, a)])
+            if match is None and not stand and any((x.paid or 0) > 0 and x.status in PAYMENT_STATUSES and not _after(x, a) for x in same):
+                # (all it had paid for the service is on file, and it took all of that back: there is no payment left for it to repeat. 1 Jan 2027:
+                # the page sent a biller to look up a payment whose takeback was on file)
+                continue
             proof = ([_proof(match, "payment", True)] if match else []) + [_proof(a, "denial", True, f"{who} restated {_usd(a.restated_cents())} "
                                                                            f"as paid before (B13) on {a.paid_on}")]
             hint = (f"{who} says it already paid this line {_usd(a.restated_cents())} (B13, previously paid)"

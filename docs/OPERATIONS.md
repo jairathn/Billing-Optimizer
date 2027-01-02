@@ -814,6 +814,43 @@ rules brought was then read by hand. What had been missed or told wrong became t
   reasons the first one never saved. The check for items that vanish runs in every analysis. Where it cannot run, it says so and
   counts as an error.
 
+### What only EMA shows, and claims sent again (rules 2.30, Jan 1, 2027)
+
+- **A deductible only EMA shows.** Some insurers' answers reach EMA and never RemitWatch. Where such an answer priced a service, paid
+  nothing and left it to the patient, and a second insurer on file never answered, the service is a row: bill the second insurer. Its
+  claim needs the first insurer's EOB, which comes from EMA's posting or the payer's portal. A Medicaid plan that comes second is asked
+  for what its own price leaves, and never for a clinician it does not take.
+- **A payment taken back and made again.** Where only EMA shows an insurer's new payment, made after it took an older one back, the
+  share is what the new payment left. A second insurer's answer from before that day says nothing about it. What the second insurer
+  still holds of the older share comes off. Where the second insurer refused the whole claim after that day, its refusal is the one
+  row.
+- **What an insurer keeps of its own payment is nobody's share.** Medicare and its Advantage plans pay 2 percent less than their
+  price (CO-253), and Medicare's quality program adds or takes a little (CO-144, CO-237). The price less the payment holds that
+  too, so it comes off before the second insurer's share is counted.
+- **Money kept for another service.** An insurer can take back part of an old payment and keep the rest for another service on the
+  same claim. Its answer to that other service says so: "previously paid" (B13), for just that amount. The rest then counts as
+  payment of the other service only. It doesn't matter whether the insurer answers the service in one line or in several.
+- **Claims sent again, on rows with no claim number.** Some rows hang on a visit in EMA that no remittance ties to a claim. RemitWatch
+  now finds the practice's own claim for that visit by patient, day and services, so the row sees the modifiers and the authorization
+  that went out, and a claim sent again since.
+- **Which insurer a claim went to.** A claim sent to the first insurer again is not one sent to the second. The second insurer's
+  refusal stays on the list, and the first insurer's answer to the new claim is not work on it. If the first insurer takes its payment
+  back and pays again, that is its own part: the share the second one refused is still open.
+- **A claim taken back twice.** An insurer can take the same claim back two times. The second time undoes what it had paid again in
+  between, never its payment of another claim for a like amount.
+- **Letters.** A letter is offered only where RemitWatch can write one. Where the insurer's remittance is not on file, the page says to
+  send the request on the insurer's portal or its dispute form, with the claim number, the day and the code.
+- **One plan, two names.** EMA and the remittances can name one plan differently, as they do with Wellcare's Medicare plan. Both names are
+  one insurer now. Its own answer is never taken for the second insurer's, and a deductible it left is the second insurer's to answer.
+- **Many plans, one name.** Since June 2026 Humana prints one name, HUMANA CARE PLAN, on every remittance, for its Medicare Advantage plans
+  and for its supplement to Medicare alike. The kind of plan is now read from the claim itself, where the insurer names it in a code. So what
+  the supplement answers after Medicare counts as its answer again, as it did under the old name.
+- **How long a claim waits for its answer.** RemitWatch learns each insurer's time from its own answers. A time over 90 days is not the insurer's:
+  it comes from a few claims somebody had to chase, or that went to another insurer first. Such a claim is now called late after the usual
+  45 days, long before its last day to be sent again. A page says "answers 95% of claims within ... days" only where that time was measured.
+- **A rejected claim stays listed** when its insurer's time is read longer later. Only its answer, or a new claim, takes it off.
+- **Running the analysis twice** on the same files changes no row: one made and folded in a run gets its final state in that run.
+
 ### Takebacks and payments never posted: what the insurer's own remittance says (Dec 29, 2026)
 
 All 78 open items on the Payments tab were read against their remittances and EMA's postings. What was wrong became rules.

@@ -61,7 +61,7 @@ from . import stakes            # guard JLM: EMA's items read against the 835s (
 from .answer_steps import reason_words      # what a reason says by itself, for a denial with no remittance on file
 from . import twin_lines
 from . import unanswered
-from .codes import (ADD_ON_CODES, COMPONENTS, EM_CODES, MPPR_CODES, UNKNOWN_PART, appeal_rule, component_of, corrected_rule,
+from .codes import (ADD_ON_CODES, COMPONENTS, EM_CODES, GROUP_TWINS, MPPR_CODES, UNKNOWN_PART, appeal_rule, component_of, corrected_rule,
                     filing_rule, part_fits, rule_at, unanswered_until, window_end)
 from .codes import legal_deadline as _legal_deadline
 from .ema_reports import status_class  # noqa: F401  (re-exported: the spec's ema_checks.status_class)
@@ -107,6 +107,8 @@ POLICY_CODES = frozenset({"G2211", "99024"})                            # never 
 WORK_ACTIONS = re.compile(r"APPEAL|CORRECTED|REPROCESS|RESUBMIT|RECORDS SENT|SENT MEDICAL RECORDS|ADJUSTMENT REQUEST", re.I)
 
 DEFAULT_TURNAROUND = 45             # days, for a payer group with fewer than MIN_GROUP answers
+LONGEST_WAIT = 90                   # days: an answer time above it is not the payer's (a few claims chased for months, or sent to another payer
+                                    # first), and DEFAULT_TURNAROUND is waited for. One state's program read 210 days and takes no claim after 180
 MIN_GROUP = 20
 TURNAROUND_YEARS = 2                # the 835 answers measured: service in the two years before the newest remittance
 DEFAULT_LAG_P50, DEFAULT_LAG_P95 = 3, 8
@@ -273,6 +275,28 @@ FIRST_ALLOWED_SQL = ("CASE WHEN MAX(COALESCE(l.units, 1)) > 1 AND SUM(COALESCE(y
                      "ELSE MAX(COALESCE(y.allowed, 0)) END")
 
 
+# What a payer takes off its own payment, or adds to it: the federal 2 percent cut, and the incentive or penalty of Medicare's quality program
+OWN_CUT_CODES = ("253", "144", "237")
+
+
+def own_cut(reasons: Iterable[tuple], paid: int) -> int:
+    """What a payer that paid `paid` cents held back of its own payment, less what it added to it, by EMA's postings of the line (`reasons`: (code,
+    contractual cents)). It is no price and nobody's share: what the payer allowed, less its payment, holds it too (1 Jan 2027: three lines a second
+    payer had paid in full stood open for $3 to $9). The federal cut is never more than 2 percent of what the payment would have been: EMA's posting of a
+    line sums a reason over its payers, and a supplement can repeat Medicare's."""
+    got = Counter()
+    for code, cents in reasons:
+        got[code] += int(cents or 0)
+    return min(max(0, got["253"]), round(max(0, paid) / 49) + 2) + got["144"] + got["237"]
+
+
+_NEWEST_PAID = "MAX(CASE WHEN COALESCE(y.in_835, 0) = {} AND COALESCE(y.ins_paid, 0) > 0 THEN y.posted ELSE '' END)"
+# Whether the payment that stands on a line came on a check of no remittance on file: EMA posted none on one that is, or all it paid on those was taken
+# back since and its newest payment is on none of them (the first payer's postings `y` of a line, grouped by line: 1 Jan 2027)
+PAID_ANEW_SQL = (f"({_NEWEST_PAID.format(0)} > '' AND {_NEWEST_PAID.format(0)} >= {_NEWEST_PAID.format(1)} "
+                 "AND SUM(CASE WHEN COALESCE(y.in_835, 0) = 1 THEN COALESCE(y.ins_paid, 0) ELSE 0 END) <= 100)")
+
+
 def _temp(conn: sqlite3.Connection, name: str, cols: Sequence[str], rows: Iterable[Sequence] = (),
           indexes: Sequence[str] = ()) -> None:
     """A temporary key table (dropped first if it exists), filled with `rows`, with the given indexes."""
@@ -350,10 +374,14 @@ _FAMILY_ALIASES = {"unitedhealthcare": "uhc", "united": "uhc", "uhc": "uhc", "aa
 def _family(group: Any) -> str:
     """A payer group as two vocabularies can both spell it: the 835's (codes.payer_group_kind, which may append "Medicare
     Advantage" or "Medicaid" to a company's group) and EMA's (ema_reports.payer_group_of). Medicare Advantage and Medicaid
-    products compare by company; every other group by its exact name."""
-    g = " ".join(str(group or "").lower().split())
+    products compare by company; every other group by its exact name. EMA's group of Wellcare's Medicare plan names no product: it
+    is read as its remittances' group does (codes.GROUP_TWINS), or that plan's own answers pass for another payer's (1 Jan 2027)."""
+    g = " ".join(str(group or "").split())
     if not g:
         return ""
+    if "medicare advantage" not in g.lower():
+        g = GROUP_TWINS.get(g, g)
+    g = g.lower()
     tag = "ma" if "medicare advantage" in g else "medicaid" if "medicaid" in g else ""
     if not tag:
         return "=" + g
@@ -611,7 +639,8 @@ def turnaround(conn: sqlite3.Connection, *, ledger: Any = None, today: str | Non
                   answer with its proof, or a reason code: first_answer_days; a bare $0 row under a check answers
                   nothing); at least 20 claims, else 45 days. Worked out from the store's EMA lines, which hold every
                   line of the posting ledger, when the ledger is given (basis 'ledger'), else kept from the last time it
-                  was (while the ledger has not changed since), else from the lines as they are"""
+                  was (while the ledger has not changed since), else from the lines as they are
+    A time over LONGEST_WAIT is not waited for: the group reads 45 days there, and 'not_its_own' keeps what was measured."""
     _prepare(conn)
     svc: dict = {}
     if _table(conn, "claims") and _table(conn, "transactions"):
@@ -655,9 +684,10 @@ def turnaround(conn: sqlite3.Connection, *, ledger: Any = None, today: str | Non
         if not g:
             continue
         s, c = svc.get(g) or {}, charge.get(g) or {}
-        out[g] = {"svc_p95": s["p95"] if (s.get("n") or 0) >= MIN_GROUP else DEFAULT_TURNAROUND,
-                  "charge_p95": c["p95"] if (c.get("n") or 0) >= MIN_GROUP else DEFAULT_TURNAROUND,
-                  "n": s.get("n") or 0, "n_charge": c.get("n") or 0}
+        own = {k: v["p95"] for k, v in (("svc_p95", s), ("charge_p95", c)) if (v.get("n") or 0) >= MIN_GROUP}
+        over = {k: d for k, d in own.items() if d > LONGEST_WAIT}
+        out[g] = {**{k: DEFAULT_TURNAROUND if k in over else own.get(k, DEFAULT_TURNAROUND) for k in ("svc_p95", "charge_p95")},
+                  "n": s.get("n") or 0, "n_charge": c.get("n") or 0, **({"not_its_own": over} if over else {})}
     _set_meta(conn, TURNAROUND_KEY, {"groups": out, "default": DEFAULT_TURNAROUND, "charge_basis": basis, "ledger_rev": rev,
                                      "charge": charge, "all": {"svc": svc.get(""), "charge": charge.get("")}, "at": _now()})
     conn.commit()
@@ -679,7 +709,16 @@ def turnaround_days(conn: sqlite3.Connection, group: str | None, which: str = "s
     return int(g.get(which) or DEFAULT_TURNAROUND)
 
 
-def turnaround_text(group: str | None, days: int) -> str:
+def time_known(conn: sqlite3.Connection, group: str | None, which: str = "svc_p95") -> bool:
+    """Whether the days waited for a payer group's answer are its own (turnaround), and not the usual ones of a group nobody could measure."""
+    g = _by_group((_meta(conn, TURNAROUND_KEY, None) or {}).get("groups") or {}, group, {}) or {}
+    return (g.get("n" if which == "svc_p95" else "n_charge") or 0) >= MIN_GROUP and which not in (g.get("not_its_own") or ())
+
+
+def turnaround_text(group: str | None, days: int, known: bool = True) -> str:
+    """How long the payer usually takes, in words. `known`: whether that is its own time (time_known)."""
+    if not known:
+        return f"insurers usually answer claims within {days} days"
     from .codes import shared_group
     # (in a group of many companies the time is all of theirs, never the one's this item names)
     return f"{'payers like it answer' if shared_group(group) else (group or 'This payer') + ' answers'} 95% of claims within {days} days"
@@ -6272,7 +6311,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
             expected=expected, shortfall=expected, deadline=deadline, basis=basis, legal_deadline=legal,
             evidence={"codes": codes, "lines": [[ln[1], ln[0], ln[2]] for ln in ls], "charged": c["fc"], "answer_due": c["due"],
                       "days_waiting": waited, "production_as_of": prod, "turnaround_days": c["p95"],
-                      "turnaround": turnaround_text(grp, c["p95"]) + " of the charge being posted",
+                      "turnaround": turnaround_text(grp, c["p95"], time_known(conn, grp, "charge_p95")) + " of the charge being posted",
                       "balance_cents": c["balance"], "source": "production", "ema_link": lk,
                       **({"ema_bare_zero": bare[lk]} if lk in bare else {}), **more},
             hint=hint, link=lk, heir_keys=[("EMA_OPEN_CLAIM", f"link:{lk}")] if cid else []))

@@ -1267,7 +1267,8 @@ def _pair_reversals(recs: list[dict], amount: Callable[[dict], int] = lambda x: 
     new product's indicator); and so does any payer group when the answer carries the reversal's own payer claim number
     (CLP07) and claim id (a company that reverses under another of its names: UMR's reversal of an answer it gave as
     Wausau, sweep fix 3 P3). Results pairs them by this very function (results._pair_group). A reversal of an answer the archive
-    does not hold stays unpaired."""
+    does not hold stays unpaired: so does a second one of a claim number whose own answers on file were undone before (2 Jan 2027: a
+    supplement took a claim back twice, and its payment of the corrected claim for the like amount was read as the one undone)."""
     for x in recs:
         x.setdefault("reversed_by", None)
         x.setdefault("reverses", None)
@@ -1296,6 +1297,10 @@ def _pair_reversals(recs: list[dict], amount: Callable[[dict], int] = lambda x: 
                 continue
             pick = max(cands, key=lambda o: (on(o) < on(x), bool(rx) and o.get("received") == rx, one_number(o, x), amount(o) == -amount(x),
                                              _same_payer(row_group(o)[0], gx), on(o), key(o)))
+            own = [o for o in recs if o.get("status") != "22" and one_number(o, x) and o.get("code") == x.get("code")
+                   and abs(o.get("charge") or 0) == abs(x.get("charge") or 0) and on(o) <= on(x)]
+            if own and pick.get("pccn") and not one_number(pick, x) and all(o.get("reversed_by") for o in own):
+                continue
             pick["reversed_by"] = key(x)
             x["reverses"] = key(pick)
 
@@ -2383,6 +2388,35 @@ def _837_elsewhere(s: dict, mine: str) -> bool:
     return company == "va" or _placed(s.get("payer"))
 
 
+def _one_company(a: Any, b: Any) -> bool:
+    from .settled import same_company
+    return same_company(a, b)
+
+
+def _left_the_share(fx: dict) -> set:
+    """The payers that left what this item asks its payer for, a second one: those whose standing answer had processed the service before it answered
+    (first_payer_rows), and the one whose payment EMA alone shows (evidence 'second_share')."""
+    groups = {row_group(x)[0] for x in first_payer_rows(fx, own_rows(fx)).values() if (x.get("paid") or 0) > 0 or put_on_patient(x)}
+    share = _ev(fx["item"]).get("second_share")
+    return (groups | {share.get("first_payer") if isinstance(share, dict) else None}) - {None}
+
+
+def _files_to_it(fx: dict, mine: str) -> list[dict]:
+    """The claim files of the item's claim whose payer number can be the answering payer's (`mine`: its company). Where it answered as a second payer, our
+    claim to the payer that comes first is none: that payer passed the claim on by itself, as Medicare does, and the number on the file is its own. Read as
+    the second insurer's, the next claim to Medicare stood as "Sent again electronically to" that insurer, and its refusal left the list to wait for an
+    answer nobody had been asked for (1 Jan 2027). Medicaid passes no claim on, and a file under a state's name can be that of the plan that runs it."""
+    pcn = fx["item"].get("patient_control_number")
+    files = [s for s in fx.get("s837") or [] if s.get("claim_id") == pcn and s.get("payer_id")]
+    first = lambda s: s.get("resp") == "P" and _837_elsewhere(s, mine)      # noqa: E731
+    if not any(map(first, files)) or not as_second_payer(fx):
+        return files
+    came_first = {row_group(x)[0] for x in fx["r835"]["rows"] if x.get("status") in FIRST_PAYER_STATUS} \
+        | {_grp_kind(ln.get("primary_payer"))[0] for ln in fx["ema"]["lines"]} | _left_the_share(fx)
+    return [s for s in files if not (first(s) and _grp_kind(s.get("payer"))[1] != "medicaid"
+                                     and any(_one_company(_837_payer(s)[0], g) for g in came_first if g))]
+
+
 def _known_ids(fx: dict, raw: str | None, recv: str | None, mine: str, *, voids: bool) -> set | None:
     """The payer ids the answering payer is known by, read from the claim it received ([4] of the second check of 5 Dec
     2026): the sends of the item's claim id on or before the 835's received date (`raw`), or dated the day after it to the
@@ -2395,9 +2429,7 @@ def _known_ids(fx: dict, raw: str | None, recv: str | None, mine: str, *, voids:
     None when the 835 gives no received date, or no send is on file by then: the caller keeps every send up to the answer."""
     if not (raw and recv):
         return None
-    pcn = fx["item"].get("patient_control_number")
-    upto = [s for s in (fx.get("s837") or []) if s.get("claim_id") == pcn and s.get("payer_id")
-            and (voids or s.get("freq") != "8")
+    upto = [s for s in _files_to_it(fx, mine) if (voids or s.get("freq") != "8")
             and (s["date"] <= raw or (s["date"] <= recv and bool(mine) and _837_payer(s)[1] == mine))]
     if not upto:
         return None
@@ -2502,11 +2534,10 @@ def _resends_837(fx: dict) -> list[dict]:
     # received (_known_ids), so a bill of the claim to the patient's other plan gives none; with no received date on file,
     # those of the sends of the claim id up to the answer
     known = _known_ids(fx, raw, recv, mine, voids=True)
-    answered = known if known is not None else {s["payer_id"] for s in sends if s["claim_id"] == pcn and s["date"] <= after
-                                                and s.get("payer_id")}
+    files = _files_to_it(fx, mine)
+    answered = known if known is not None else {s["payer_id"] for s in files if s["date"] <= after}
     before = ((_known_ids(fx, raw, recv, mine, voids=False) or set()) if recv and raw else
-              {x.get("payer_id") for x in sends if x["claim_id"] == pcn and x["freq"] != "8" and x.get("payer_id")
-               and x["date"] < lead})
+              {x["payer_id"] for x in files if x["freq"] != "8" and x["date"] < lead})
     answered |= before          # the claim the payer received, though its 837 is dated the day after an answer that day
     last = max((str(x.get("date") or "")[:10] for x in fx["r835"]["rows"] if x.get("pcn") == pcn and x.get("status") != "22"
                 and str(x.get("date") or "")[:10] < ans), default="")
@@ -2675,6 +2706,12 @@ def _answer_wait(ctx: dict, group: Any) -> int | None:
         return None
 
 
+def own_answer_days(conn: sqlite3.Connection, group: Any) -> int | None:
+    """The payer group's own answer time after a send, where the claim files measure it (detect.ANSWER_DAYS_META); None where they do not."""
+    g = ((_meta(conn, "detect:answer_days_837", {}) or {}).get("groups") or {}).get(group or "")
+    return int(g["p95"]) if isinstance(g, dict) and g.get("p95") else None
+
+
 def _context(conn: sqlite3.Connection, today: str) -> dict:
     """What every item's state shares: the reports' dates, freshness, the first report of each kind, the write-off policy."""
     ctx: dict = {"today": today, "prod_as_of": None, "prod_fresh": False, "ar_as_of": None, "first_prod": None, "first_ar": None,
@@ -2759,6 +2796,19 @@ def _outcomes(conn: sqlite3.Connection, items: list[dict], today: str) -> dict:
         return {}
 
 
+def _with_our_number(conn: sqlite3.Connection, items: list[dict]) -> list[dict]:
+    """These copies of items, each that hangs on EMA's visit number alone with the number of the claim we sent for that visit, where one claim is
+    meant (claim_numbers.by_link). EMA's Production report names no claim, and a refusal no payment and no A/R report ties to one of ours had
+    none, so a claim sent again since and the payer's new answer went unseen until EMA's next report (1 Jan 2027: 106 open rows). Only what is
+    read here has it: the stored item keeps the number, or none, the analysis gave it."""
+    from . import claim_numbers
+    bare = [f for f in items if f.get("ema_link") is not None and not f.get("patient_control_number")]
+    got = claim_numbers.by_link(conn, [f["ema_link"] for f in bare]) if bare else {}
+    for f in bare:
+        f["patient_control_number"] = got.get(claim_numbers.visit_no(f["ema_link"]))
+    return items
+
+
 def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | None = None, today: str | None = None,
              context: dict | None = None) -> dict[str, dict]:
     """Every fact the states (and the story) rest on, for each item: {'r835', 'ema', 'ar', 'ar_patient', 'patient_side',
@@ -2767,7 +2817,8 @@ def facts_of(conn: sqlite3.Connection, items: list[dict], *, outcomes: dict | No
     t = _today(today)
     items = [dict(f) for f in items if f.get("finding_id")]
     if outcomes is None:
-        outcomes = _outcomes(conn, items, t)
+        outcomes = _outcomes(conn, items, t)        # (by the numbers the analysis gave, as the run works them out)
+    items = _with_our_number(conn, items)
     ctx = context or _context(conn, t)
     r835 = _r835(conn, items)
     ema = _ema(conn, items, outcomes)
@@ -2962,7 +3013,7 @@ def _evidence(fx: dict) -> list[dict]:
                             "set_on": set_on, "follow_up": str(a["follow_up"])[:10],
                             "text": f"EMA follow-up date set for {day(a['follow_up'])} (first on the A/R of {day(a.get('as_of'))})"})
     # the payer received a corrected or new claim for the same services after this item's remittance
-    first_place = refused_first(fx)
+    first_place, came_first = refused_first(fx), _left_the_share(fx)
     for x in fx["r835"]["rows"]:
         if not x.get("received") or not after or x["status"] == "22" or answers_a_void(fx, x):
             continue            # (the practice's own cancellation: nobody sent the claim again)
@@ -2974,6 +3025,11 @@ def _evidence(fx: dict) -> list[dict]:
         if (x["date"] or "") > after and x["received"] > after:
             same = _same_payer(row_group(x)[0], f.get("payer_group"))
             if not same and x["status"] not in ("1", "4", "19"):
+                continue
+            # (the payer that had left this share got the claim again: nothing went on to this one, which still has what it had. Medicare calling such a
+            # claim a duplicate read as work on the second insurer's refusal (1 Jan 2027), and Medicare paying its own part again as the answer to it:
+            # the row was closed with the share still unpaid (2 Jan 2027))
+            if not same and any(_one_company(row_group(x)[0], g) for g in came_first):
                 continue
             # (a cut or a refusal over the claim's codes is the first payer's to change: what the visit's second payer says of the claim,
             # whatever place its remittance names, is no answer to it: the read of 24 Dec 2026)
@@ -4858,14 +4914,26 @@ def _put_right(fx: dict, by: dict[str, list[dict]]) -> None:
     lies between the two: together they are the new payment, which its standing answer shows, and they are told as that one. `by` (ema_money's payments by their
     kind) is changed in place."""
     keys = set(_service_keys(fx["item"]))
+
+    def stands(g: str, cents: int) -> dict | None:
+        return next((x for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key") and row_group(x)[0] == g and (x.get("paid") or 0) > 0
+                     and not x.get("taken") and x["paid"] == cents and (str(x.get("svc") or "")[:10], x.get("ocode") or x.get("code")) in keys), None)
+    if as_second_payer(fx):
+        # the payer that came first took its payment back and paid the very same again: on one check EMA's two postings make nothing, and the page told of
+        # the payment taken back alone (two rows of 2 Jan 2027)
+        mine = fx["item"].get("payer_group")
+        for g in {m["group"] for m in by.get("back") or []} - {m["group"] for k in ("first", "own", "next") for m in by.get(k) or []}:
+            both = [m for m in by["back"] if m["group"] == g]
+            now = None if _same_payer(g, mine) else stands(g, sum(m["cents"] for m in both))
+            if now:
+                by["first"] = [*(by.get("first") or []), dict(both[0], kind="first", cents=now["paid"], date=now.get("date") or both[0]["date"])]
+                by["back"] = [m for m in by["back"] if m["group"] != g]
     for kind in ("first", "own", "next"):
         for g in {m["group"] for m in by.get(kind) or []} & {m["group"] for m in by.get("back") or []}:
             both = [m for m in by["back"] + by[kind] if m["group"] == g]
             if len({m["n"] for m in both}) < len(both):
                 continue            # (one payment of which a part was taken back: what is left of it is no second payment)
-            now = next((x for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key") and row_group(x)[0] == g and (x.get("paid") or 0) > 0
-                        and not x.get("taken") and x["paid"] == sum(m["cents"] for m in both)
-                        and (str(x.get("svc") or "")[:10], x.get("ocode") or x.get("code")) in keys), None)
+            now = stands(g, sum(m["cents"] for m in both))
             if now:
                 one = next(m for m in by[kind] if m["group"] == g)
                 by[kind] = [m for m in by[kind] if m["group"] != g] + [dict(one, cents=now["paid"], date=now.get("date") or one["date"])]
@@ -8614,8 +8682,7 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis: 
     # the payer ids the payer is known by, from the claim it received (_known_ids: never a bill to the patient's other
     # plan, [4] of 5 Dec 2026); with no received date on file, those of the sends of the claim id up to the answer
     known = _known_ids(fx, answer_receipt(fx, answer)[0], recv, mine, voids=True)
-    answered = known if known is not None else {s["payer_id"] for s in sends if s["claim_id"] == f.get("patient_control_number")
-                                                and s["date"] <= answer and s.get("payer_id")}
+    answered = known if known is not None else {s["payer_id"] for s in _files_to_it(fx, mine) if s["date"] <= answer}
     # every send of the bill to the payer, whatever services it carried (a corrected claim may bill the service under
     # another code): a void is no claim
     ours = sorted((s for s in sends if s.get("freq") != "8" and ((s.get("payer_id") in answered)

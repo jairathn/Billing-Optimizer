@@ -247,7 +247,8 @@ def _left_of_price(det: Any, rec: Record, x: Mapping, plan: str, more: int = 0) 
     """(what the plan's own price leaves after the first payment of line `x` and the `more` it paid since, at most the line's share, and
     how that price is known); (None, None) where it is not known. What it paid on a share like this one comes before what it pays as the
     only insurer."""
-    had, units, at = (det.standing.get(x["line_key"]) or 0) + more, _units(det, x), _place(x, plan)
+    paid = x["ema_paid_cents"] if "ema_paid_cents" in x else det.standing.get(x["line_key"])       # (EMA's own posting, where no remittance holds it)
+    had, units, at = (paid or 0) + more, _units(det, x), _place(x, plan)
     if at in rec.exact:
         price, basis = int(round(rec.exact[at][1] * units)), f"what {plan} paid on another patient's share of this service shows its price"
     elif had / units >= rec.most.get(at, float("inf")):

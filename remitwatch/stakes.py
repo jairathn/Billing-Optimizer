@@ -2311,7 +2311,8 @@ def _filed_late(fx, j, today, put, res, past_all):
     first_835 = j.get("first_835")
     if not (first_837 <= dos or (first_837 <= limit and first_835 and first_835 <= dos
                                  and not any(d < first for d, _p, _r in answers))):
-        return None             # an earlier send could lie before the 837s on file: nothing is proven
+        # an earlier send could lie before the 837s on file, which prove nothing then; but none left before the charge went into EMA
+        return _filed_late_by_charge(fx, j, tp, put, res) if first > limit else None
     grp = item_payer(f, "The payer")
     what = f"{code} of {_day(dos)}" if code else f"the claim of {_day(dos)}"
     sub = tp.get("submitted")

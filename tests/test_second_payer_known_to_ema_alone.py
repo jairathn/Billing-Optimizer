@@ -20,6 +20,7 @@ import pytest
 from remitwatch import actions, states, story
 from tests import ema_fixtures as F
 from tests.limits import confirm_filing
+from tests.test_deductible_with_medicaid_second import medicaid_pays
 from tests.test_detect_second_payer_more import (SEC, SUP, W, _env, ar, charge, ema_claim, ema_medicare, first_payer, late,  # noqa: F401
                                                  other_claim, patient_paid, pay, w)
 from tests.test_ema_wiring import adj
@@ -71,11 +72,13 @@ def test_it_waits_as_long_as_a_forwarded_claim_does(w):
 
 
 @pytest.mark.parametrize("what,counter", [
-    ("medicaid", "snb_medicaid_second"), ("same", "snb_same_payer"), ("self", "snb_self_pay"), ("paid", "snb_other_paid_ema"),
+    ("medicaid", "snb_medicaid_pays_nothing"), ("same", "snb_same_payer"), ("self", "snb_self_pay"), ("paid", "snb_other_paid_ema"),
     ("refused", "snb_second_answered_ema"), ("other_claim", "snb_other_paid_ema")])
 def test_what_the_remittances_rule_leaves_out_is_left_out_here_too(w, what, counter):
-    """The second payer is a Medicaid plan, the first payer's own company or the patient; it paid the line, or refused it, in EMA; or
-    it paid the service on another of the patient's EMA claims. No item, each counted once under the name the other rule uses."""
+    """The second payer is a Medicaid plan whose own price ($70) the first payment ($90) covers, the first payer's own company or the
+    patient; it paid the line, or refused it, in EMA; or it paid the service on another of the patient's EMA claims. No item, each
+    counted once under the name the other rule uses. (Until rules 2.30 any Medicaid plan's share was only counted here:
+    tests/test_a_deductible_only_modmed_shows.py.)"""
     second = {"medicaid": "Medicaid of KY", "same": P["bcbs"], "self": "Self Pay"}.get(what, SEC)
     rows = [ema_claim(8, second=second)]
     kk = dict(patient=2, secondary=second, primary=P["bcbs"])
@@ -86,6 +89,8 @@ def test_what_the_remittances_rule_leaves_out_is_left_out_here_too(w, what, coun
                  adj(F.link_no(8), "CO-16", 0.01, posted=D(2026, 4, 28), payer=SEC, **kk)]
     elif what == "other_claim":
         rows.append(other_claim(9))
+    elif what == "medicaid":
+        medicaid_pays(w, 70)
     load(w, *rows)
     w.run(LATER)
     assert w.snb() == [], w.snb()

@@ -525,6 +525,7 @@ def test_unanswered_claims_from_production(store, ledger, tmp_path):
     assert it["signal"] == "NO_ANSWER" and it["id_signal"] == "EMA_OPEN_CLAIM" and it["expected_cents"] == 7000
     assert it["title"] == f"Charged 2026-03-03, no answer from {BCBS} in 59 days: 99213"
     assert it["evidence"]["answer_due"] == "2026-04-17" and it["ema_link"] == F.link_no(1)
+    assert it["evidence"]["turnaround"] == "insurers usually answer claims within 45 days of the charge being posted"   # nobody measured Blue Cross's
     # EMA claim 6's only answer is a bare $0 row: listed, and the item says what EMA shows
     z = items[1]
     assert z["evidence"]["ema_bare_zero"]["on"] == "2026-04-01"

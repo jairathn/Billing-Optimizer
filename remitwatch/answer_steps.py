@@ -872,7 +872,7 @@ def taken_back(f: dict, fx: dict | None) -> dict | None:
     step, the payer paying less in between; 'since': the item's own answer came before the payment, so what the payer last said is the
     takeback's day (row 143). A payment the payer undid the day it made it was never one. The read of 24 Dec 2026: such a line said it
     'was paid before this denial, which may be a duplicate or a second payer's answer', or was argued as never paid."""
-    if fx is None or not f.get("payment_date"):
+    if fx is None or not f.get("payment_date") or _answered_an_older_share(f):
         return None
     from .settled import same_company
     grp, answer = f.get("payer_group"), str(f.get("payment_date"))[:10]
@@ -913,6 +913,15 @@ def taken_back(f: dict, fx: dict | None) -> dict | None:
     return {"paid": most["paid"], "on": most["on"], "back_on": gone, "parts": any(a["paid"] < most["paid"] and a["on"] > most["on"] for a in answers.values()),
             "since": gone > answer, "said": said, "kept": bool(kept), "as": S.row_group(most["row"])[0] if most["row"] in aliased else None,
             "received": min((str(x["received"])[:10] for x in got if x.get("received")), default=None)}
+
+
+def _answered_an_older_share(f: dict) -> bool:
+    """Whether what the payer took back was its part of an older answer of the payer before it, which has answered again since and left another share (evidence
+    'second_share'): that takeback was right, and this refusal is of the newer share (1 Jan 2027: a page told the biller to dispute it)."""
+    sh = S._ev(f.get("_item") or f).get("second_share")
+    told = sh.get("answered_before") if isinstance(sh, dict) else None
+    return bool(told and told.get("back") and str(sh.get("first_paid_on") or "")[:10] > str(told.get("on") or "")[:10]
+                and abs(int(told.get("paid") or 0) + int(told.get("patient") or 0) - int(sh.get("share_cents") or 0)) > 100)
 
 
 def claim_taken_back(f: dict, fx: dict | None) -> dict | None:

@@ -23,9 +23,9 @@ def sv(code, charge, paid, units=1, cas="", dos="20260401", allowed=None, mods="
     return out + (f"AMT*B6*{allowed}~" if allowed else "")
 
 
-def clm(pcn, status, charge, paid, lines="", who=WHO, payer_ctl="PC1", dos="20260401", claim_cas=""):
-    """One claim. lines="" gives a claim with no service lines (claim-level only)."""
-    return (f"CLP*{pcn}*{status}*{charge}*{paid}*0.00*12*{payer_ctl}*11~NM1*QC*1*{who}~NM1*82*2*TEST PROVIDER*****XX*{NPI}~"
+def clm(pcn, status, charge, paid, lines="", who=WHO, payer_ctl="PC1", dos="20260401", claim_cas="", cfi="12"):
+    """One claim. lines="" gives a claim with no service lines (claim-level only). `cfi`: the kind of plan by its claim filing indicator."""
+    return (f"CLP*{pcn}*{status}*{charge}*{paid}*0.00*{cfi}*{payer_ctl}*11~NM1*QC*1*{who}~NM1*82*2*TEST PROVIDER*****XX*{NPI}~"
             f"DTM*232*{dos}~{claim_cas}{lines}")
 
 

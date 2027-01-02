@@ -160,7 +160,7 @@ def test_only_two_payments_that_make_up_the_standing_answer_are_told_as_one(case
     """What is left of one payment that was taken back in part is no second payment, nor are two sums that no answer on file explains."""
     row = {"line_key": "L1", "claim_key": "C1", "status": "1", "date": "2026-05-01", "svc": S, "code": "99214" if case == "another service" else "99213", "ocode": None,
            "paid": 7200 if case != "another sum" else 7100, "payer": "TESTCARE", "cfi": "CI", "adj": [], "cadj": [], "reversed_by": None}
-    fx = {"item": {"line_key": "L1", "service_date": S, "procedure_code": "99213"}, "r835": {"rows": [row]}}
+    fx = {"item": {"line_key": "L1", "service_date": S, "procedure_code": "99213"}, "r835": {"rows": [row]}, "ema": {"lines": []}}
     group = states.row_group(row)[0]
     gone = {"n": 0, "kind": "back", "cents": 7000, "group": group, "payer": group, "date": "2026-03-20", "back_on": "2026-05-01"}
     left = {"n": 0 if case == "one payment" else 1, "kind": "first", "cents": 200, "group": group if case != "another payer" else "Cigna", "payer": group, "date": "2026-05-01"}

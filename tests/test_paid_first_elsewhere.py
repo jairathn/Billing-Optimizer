@@ -191,7 +191,8 @@ def _world(store, ledger, tmp_path) -> None:
 
 
 def _by_claim(store) -> dict[str, dict]:
-    return {r["patient_control_number"]: r for r in W.items(store, "category IN ('denial','bundling') AND patient_control_number LIKE 'ZZ00T%'")}
+    """The item of each claim's refusal (a second payer's share of the same claim has an item of its own)."""
+    return {r["patient_control_number"]: r for r in W.items(store, "category IN ('denial','bundling') AND signal <> 'SECONDARY_NOT_BILLED' AND patient_control_number LIKE 'ZZ00T%'")}
 
 
 DONE_FIRST = {F.claim_id(n) for n in (31, 32, 33, 41, 42)}
@@ -234,6 +235,9 @@ def test_a_second_payers_denial_of_a_service_the_first_payer_paid_is_done_with_i
         assert dup[0] == "open" and dup[1] == "done", dup
         assert dup[3].startswith(f"Already paid: EMA posted $90.00 from {BCBS} on "), dup
         assert "duplicate denial" in dup[3] and "the second payer's share of $30.00 is still open in EMA" in dup[3], dup
+        # that share, which EMA alone shows and nobody answered, is the one second payer's item here (rules 2.30)
+        shares = [(r["patient_control_number"], r["shortfall_cents"], r["work_state"], r["state_basis"]) for r in W.items(s, "signal = 'SECONDARY_NOT_BILLED'")]
+        assert [x[:3] for x in shares] == [(F.claim_id(39), 3000, "work_now")] and shares[0][3].startswith(f"Nothing from {OTHER} on file"), shares
     finally:
         lg.close()
         s.close()
